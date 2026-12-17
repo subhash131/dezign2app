@@ -970,7 +970,9 @@ ${(binding.elements || [])
       'import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@workspace/ui/components/sheet";',
     );
   } else if (compType === "popover") {
-    neededImports.add('import { Popover, PopoverContent, PopoverTrigger } from "@workspace/ui/components/popover";');
+    neededImports.add(
+      'import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@workspace/ui/components/popover";',
+    );
   } else if (compType === "dropdown-menu") {
     neededImports.add(
       'import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@workspace/ui/components/dropdown-menu";',
@@ -1022,7 +1024,9 @@ ${innerElementsJsx || `          <div className="col-span-12 text-xs text-muted-
         <Button variant="${binding.variant || "outline"}" className="w-full h-full">${triggerLabel}</Button>
       </PopoverTrigger>
       <PopoverContent className="w-80">
-        <div className="font-medium text-sm mb-1">${title}</div>
+        <PopoverHeader>
+          <PopoverTitle>${title}</PopoverTitle>${description ? `\n          <PopoverDescription>${description}</PopoverDescription>` : ""}
+        </PopoverHeader>
         ${bodyBlock}
       </PopoverContent>
     </Popover>

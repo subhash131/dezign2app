@@ -191,6 +191,32 @@ const RADIUS_PX: Record<string, string> = {
   full: "9999px",
 };
 
+export const LIGHT_PREVIEW_CSS_VARS = {
+  "--background": "oklch(1 0 0)",
+  "--foreground": "oklch(0.141 0.005 285.823)",
+  "--card": "oklch(1 0 0)",
+  "--card-foreground": "oklch(0.141 0.005 285.823)",
+  "--popover": "oklch(1 0 0)",
+  "--popover-foreground": "oklch(0.141 0.005 285.823)",
+  "--primary": "oklch(0.21 0.006 285.885)",
+  "--primary-foreground": "oklch(0.985 0 0)",
+  "--secondary": "oklch(0.967 0.001 286.375)",
+  "--secondary-foreground": "oklch(0.21 0.006 285.885)",
+  "--muted": "oklch(0.967 0.001 286.375)",
+  "--muted-foreground": "oklch(0.552 0.016 285.938)",
+  "--accent": "oklch(0.967 0.001 286.375)",
+  "--accent-foreground": "oklch(0.21 0.006 285.885)",
+  "--border": "oklch(0.92 0.004 286.32)",
+  "--input": "oklch(0.92 0.004 286.32)",
+  "--ring": "oklch(0.705 0.015 286.067)",
+} as React.ComponentProps<typeof PopoverContent>["style"];
+
+export const StudioPreviewThemeContext = React.createContext<{
+  darkPreview: boolean;
+} | null>(null);
+
+const StudioPopoverContext = React.createContext<boolean>(false);
+
 class SafeSidebarMenuButton extends React.Component<
   {
     isActive?: boolean;
@@ -362,6 +388,8 @@ export function StudioBrickRenderer({
   renderSlotFrame,
   onOpenOverlay,
 }: StudioBrickRendererProps) {
+  const inPopoverContext = React.useContext(StudioPopoverContext);
+  const previewTheme = React.useContext(StudioPreviewThemeContext);
   const source: StudioComponentNode | SectionComponentBinding = studioNode ?? binding;
   const labelPrev = resolvePreviewBinding(
     source,
@@ -1167,24 +1195,64 @@ export function StudioBrickRenderer({
           renderSlotOrFallback("overlay", null)
         ) : (
           <div className="text-xs text-muted-foreground">
-            {overlayDescription || "Configure this overlay in the Studio sub-artboard."}
+            {overlayDescription ||
+              (binding.componentType === "popover"
+                ? "Description text here."
+                : "Configure this overlay in the Studio sub-artboard.")}
           </div>
         );
 
         if (binding.componentType === "popover") {
+          const overlayChildren = slots?.overlay?.children || [];
+          const hasCustomPopoverContent = overlayChildren.some(
+            (c) => c.nodeType === "component" && c.componentType === "popover-content",
+          );
+          const hasCustomPopoverHeader = overlayChildren.some(
+            (c) =>
+              c.nodeType === "component" &&
+              (c.componentType === "popover-header" ||
+                c.componentType === "popover-title" ||
+                c.componentType === "popover-description"),
+          );
+
           return (
             <Popover>
               <PopoverTrigger asChild>{triggerBtn}</PopoverTrigger>
-              <PopoverContent>
-                {(overlayTitle || overlayDescription) && (
-                  <PopoverHeader>
-                    {overlayTitle && <PopoverTitle>{overlayTitle}</PopoverTitle>}
-                    {overlayDescription && (
-                      <PopoverDescription>{overlayDescription}</PopoverDescription>
-                    )}
-                  </PopoverHeader>
+              <PopoverContent
+                className={cn(
+                  previewTheme?.darkPreview
+                    ? "dark bg-popover text-popover-foreground"
+                    : previewTheme
+                      ? "bg-white text-zinc-900"
+                      : undefined,
                 )}
-                {hasOverlayChildren && renderSlotOrFallback("overlay", null)}
+                style={
+                  previewTheme && !previewTheme.darkPreview
+                    ? LIGHT_PREVIEW_CSS_VARS
+                    : undefined
+                }
+              >
+                <StudioPopoverContext.Provider value={true}>
+                  {hasCustomPopoverContent ? (
+                    renderSlotOrFallback("overlay", null)
+                  ) : (
+                    <>
+                      {!hasCustomPopoverHeader && (overlayTitle || overlayDescription) && (
+                        <PopoverHeader>
+                          {overlayTitle && <PopoverTitle>{overlayTitle}</PopoverTitle>}
+                          {overlayDescription && (
+                            <PopoverDescription>{overlayDescription}</PopoverDescription>
+                          )}
+                        </PopoverHeader>
+                      )}
+                      {hasOverlayChildren
+                        ? renderSlotOrFallback("overlay", null)
+                        : !overlayTitle && !overlayDescription
+                          ? overlayBody
+                          : null}
+                    </>
+                  )}
+                </StudioPopoverContext.Provider>
               </PopoverContent>
             </Popover>
           );
@@ -1298,6 +1366,84 @@ export function StudioBrickRenderer({
             </DialogContent>
           </Dialog>
         );
+      }
+      case "popover-trigger": {
+        const trigBtn = (
+          <Button
+            variant={
+              (binding.variant as
+                | "default"
+                | "outline"
+                | "secondary"
+                | "destructive"
+                | "ghost") || "outline"
+            }
+            size="sm"
+            data-slot="popover-trigger"
+            className={cn(
+              "w-full h-full text-xs",
+              buttonJustifyClass,
+              !devicePreview && "pointer-events-none",
+            )}
+            onClick={devicePreview ? (e) => e.stopPropagation() : undefined}
+          >
+            <span className="truncate">{labelText || "Open Popover"}</span>
+          </Button>
+        );
+        return inPopoverContext && devicePreview ? (
+          <PopoverTrigger asChild>{trigBtn}</PopoverTrigger>
+        ) : (
+          trigBtn
+        );
+      }
+      case "popover-content": {
+        const body = slots?.content ? (
+          renderSlotOrFallback("content", null)
+        ) : (
+          <div className="text-xs text-muted-foreground border border-dashed rounded p-2 text-center">
+            Drop Popover Header, Title, Description, or content here
+          </div>
+        );
+        if (inPopoverContext) {
+          return <div className="flex flex-col gap-4">{body}</div>;
+        }
+        return (
+          <div
+            data-slot="popover-content"
+            className="bg-popover text-popover-foreground ring-foreground/10 flex flex-col gap-4 rounded-lg p-2.5 text-xs shadow-md ring-1 w-full"
+          >
+            {body}
+          </div>
+        );
+      }
+      case "popover-header": {
+        const hasHeaderChildren = Boolean(slots?.content?.children.length);
+        const hdrTitle = resolvePreviewBinding(source, "title", "").text;
+        const hdrDesc = resolvePreviewBinding(source, "description", "").text;
+        return (
+          <PopoverHeader>
+            {hasHeaderChildren ? (
+              renderSlotOrFallback("content", null)
+            ) : (
+              <>
+                <PopoverTitle>{hdrTitle || labelText || "Title"}</PopoverTitle>
+                {hdrDesc && <PopoverDescription>{hdrDesc}</PopoverDescription>}
+              </>
+            )}
+          </PopoverHeader>
+        );
+      }
+      case "popover-title": {
+        const titleText = resolvePreviewBinding(source, "text", labelText || "Title").text;
+        return <PopoverTitle>{titleText}</PopoverTitle>;
+      }
+      case "popover-description": {
+        const descText = resolvePreviewBinding(
+          source,
+          "text",
+          labelText || "Description text here.",
+        ).text;
+        return <PopoverDescription>{descText}</PopoverDescription>;
       }
       case "topbar": {
         const pm = binding.propMappings || {};

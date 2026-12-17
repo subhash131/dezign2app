@@ -591,6 +591,7 @@ export function getDefaultBoxForComponentType(
     case "sheet":
     case "drawer":
     case "popover":
+    case "popover-trigger":
     case "hover-card":
     case "tooltip":
     case "dropdown-menu":
@@ -625,6 +626,10 @@ export function getDefaultBoxForComponentType(
     case "slider":
     case "progress":
     case "calendar":
+    case "popover-content":
+    case "popover-header":
+    case "popover-title":
+    case "popover-description":
     case "text":
       return { position: "relative", widthMode: "fill", heightMode: "hug" };
     case "chat":
@@ -985,6 +990,60 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "popover-trigger") {
+    comp.label = name === "Popover Trigger" ? "Open Popover" : name;
+  }
+
+  if (componentType === "popover-content") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Popover Content", {
+        display: "stack-v",
+        gap: 8,
+        padding: { top: 2, right: 2, bottom: 2, left: 2 },
+      }),
+    };
+  }
+
+  if (componentType === "popover-header") {
+    const defaultTitle: StudioComponentNode = {
+      id: `${id}-title`,
+      nodeType: "component",
+      name: "Title",
+      label: "Title",
+      componentType: "popover-title",
+      variant: "default",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    };
+    const defaultDescription: StudioComponentNode = {
+      id: `${id}-desc`,
+      nodeType: "component",
+      name: "Description text here.",
+      label: "Description text here.",
+      componentType: "popover-description",
+      variant: "default",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Popover Header", {
+        display: "stack-v",
+        gap: 4,
+        children: [defaultTitle, defaultDescription],
+      }),
+    };
+  }
+
+  if (componentType === "popover-title") {
+    comp.label = name === "Popover Title" ? "Title" : name;
+  }
+
+  if (componentType === "popover-description") {
+    comp.label = name === "Popover Description" ? "Description text here." : name;
+  }
+
   if (componentType === "link") {
     comp.href = "/";
   }
@@ -993,17 +1052,20 @@ export function buildDefaultStudioNode(params: {
   }
 
   if (spec.defaultInteractionKind === "overlay") {
+    const isPopover = componentType === "popover";
     comp.overlayConfig = {
-      triggerLabel: `Open ${name}`,
-      title: name,
-      description: "Configure this overlay in the Studio sub-artboard.",
+      triggerLabel: isPopover ? "Open Popover" : `Open ${name}`,
+      title: isPopover ? "Title" : name,
+      description: isPopover
+        ? "Description text here."
+        : "Configure this overlay in the Studio sub-artboard.",
       side: componentType === "sheet" ? "right" : componentType === "drawer" ? "bottom" : undefined,
       size: "md",
     };
     comp.slots = {
       overlay: createStudioSlotFrame(`${id}-slot-overlay`, `${name} Overlay Body`, {
         gap: 12,
-        padding: { top: 4, right: 4, bottom: 4, left: 4 },
+        padding: isPopover ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
       }),
     };
   }

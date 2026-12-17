@@ -1882,15 +1882,73 @@ ${actionEntries.join("\n")}
         return `<Drawer><DrawerTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DrawerTrigger><DrawerContent><DrawerHeader><DrawerTitle>${titleBody}</DrawerTitle>${descBody ? `<DrawerDescription>${descBody}</DrawerDescription>` : ""}</DrawerHeader>${overlaySlot}</DrawerContent></Drawer>`;
       }
       case "popover": {
-        addShadcnImport("@workspace/ui/components/popover", [
-          "Popover",
-          "PopoverContent",
-          "PopoverTrigger",
-        ]);
         addShadcnImport("@workspace/ui/components/button", ["Button"]);
         const trigBody = renderTextSlotContent(item, "triggerLabel", item.overlayConfig?.triggerLabel || labelText);
+        const titleBody = renderTextSlotContent(item, "title", item.overlayConfig?.title || "");
+        const descBody = renderTextSlotContent(item, "description", item.overlayConfig?.description || "");
+        const overlayChildren = item.slots?.overlay?.children || [];
+        const hasCustomPopoverContent = overlayChildren.some(
+          (c) => c.nodeType === "component" && c.componentType === "popover-content",
+        );
+        const hasCustomPopoverHeader = overlayChildren.some(
+          (c) =>
+            c.nodeType === "component" &&
+            (c.componentType === "popover-header" ||
+              c.componentType === "popover-title" ||
+              c.componentType === "popover-description"),
+        );
         const overlaySlot = renderSlotChildrenJsx(item, "overlay", depth + 1);
-        return `<Popover><PopoverTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></PopoverTrigger><PopoverContent>${overlaySlot || labelText}</PopoverContent></Popover>`;
+        if (hasCustomPopoverContent) {
+          addShadcnImport("@workspace/ui/components/popover", [
+            "Popover",
+            "PopoverTrigger",
+          ]);
+          return `<Popover><PopoverTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></PopoverTrigger>${overlaySlot}</Popover>`;
+        }
+        const popoverImports = ["Popover", "PopoverContent", "PopoverTrigger"];
+        let headerJsx = "";
+        if (!hasCustomPopoverHeader && (titleBody || descBody)) {
+          popoverImports.push("PopoverHeader");
+          if (titleBody) popoverImports.push("PopoverTitle");
+          if (descBody) popoverImports.push("PopoverDescription");
+          headerJsx = `<PopoverHeader>${titleBody ? `<PopoverTitle>${titleBody}</PopoverTitle>` : ""}${descBody ? `<PopoverDescription>${descBody}</PopoverDescription>` : ""}</PopoverHeader>`;
+        }
+        addShadcnImport("@workspace/ui/components/popover", popoverImports);
+        const bodyJsx = `${headerJsx}${overlaySlot}`;
+        return `<Popover><PopoverTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></PopoverTrigger><PopoverContent>${bodyJsx || labelText}</PopoverContent></Popover>`;
+      }
+      case "popover-trigger": {
+        addShadcnImport("@workspace/ui/components/popover", ["PopoverTrigger"]);
+        addShadcnImport("@workspace/ui/components/button", ["Button"]);
+        return `<PopoverTrigger asChild><Button variant="${item.variant || "outline"}">${labelJsx}</Button></PopoverTrigger>`;
+      }
+      case "popover-content": {
+        addShadcnImport("@workspace/ui/components/popover", ["PopoverContent"]);
+        const contentSlot = renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<PopoverContent>${contentSlot}</PopoverContent>`;
+      }
+      case "popover-header": {
+        const contentSlot = renderSlotChildrenJsx(item, "content", depth + 1);
+        if (contentSlot) {
+          addShadcnImport("@workspace/ui/components/popover", ["PopoverHeader"]);
+          return `<PopoverHeader>${contentSlot}</PopoverHeader>`;
+        }
+        const titleBody = renderTextSlotContent(item, "title", labelText);
+        const descBody = renderTextSlotContent(item, "description", "");
+        const syms = ["PopoverHeader", "PopoverTitle"];
+        if (descBody) syms.push("PopoverDescription");
+        addShadcnImport("@workspace/ui/components/popover", syms);
+        return `<PopoverHeader><PopoverTitle>${titleBody}</PopoverTitle>${descBody ? `<PopoverDescription>${descBody}</PopoverDescription>` : ""}</PopoverHeader>`;
+      }
+      case "popover-title": {
+        addShadcnImport("@workspace/ui/components/popover", ["PopoverTitle"]);
+        const titleBody = renderTextSlotContent(item, "text", labelText);
+        return `<PopoverTitle>${titleBody}</PopoverTitle>`;
+      }
+      case "popover-description": {
+        addShadcnImport("@workspace/ui/components/popover", ["PopoverDescription"]);
+        const descBody = renderTextSlotContent(item, "text", labelText);
+        return `<PopoverDescription>${descBody}</PopoverDescription>`;
       }
       case "hover-card": {
         addShadcnImport("@workspace/ui/components/hover-card", [
@@ -2018,6 +2076,7 @@ ${actionEntries.join("\n")}
         "sheet",
         "drawer",
         "popover",
+        "popover-trigger",
         "hover-card",
         "tooltip",
         "dropdown-menu",

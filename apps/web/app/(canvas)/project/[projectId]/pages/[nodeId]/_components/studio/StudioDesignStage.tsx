@@ -49,6 +49,7 @@ import {
 } from "./DevicePreviewFrame";
 import { StudioNodeRenderer } from "./StudioNodeRenderer";
 import { StudioOverlaySubArtboard } from "./StudioOverlaySubArtboard";
+import { StudioPreviewThemeContext } from "./StudioBrickRenderer";
 import { StudioEditorOverlay } from "./StudioEditorOverlay";
 import {
   HoveredOverlayTarget,
@@ -887,15 +888,22 @@ export function StudioDesignStage({
 
       if (
         targetNode.nodeType === "component" &&
-        (targetNode.componentType === "sidebar" || targetNode.componentType === "sidebar-group") &&
+        (targetNode.componentType === "sidebar" ||
+          targetNode.componentType === "sidebar-group" ||
+          targetNode.componentType === "popover-content" ||
+          targetNode.componentType === "popover-header") &&
         targetNode.slots?.content &&
         draggedType !== "sidebar" &&
         draggedType !== "topbar" &&
-        !(targetNode.componentType === "sidebar-group" && draggedType === "sidebar-group")
+        !(targetNode.componentType === "sidebar-group" && draggedType === "sidebar-group") &&
+        !(targetNode.componentType === "popover-content" && draggedType === "popover-content") &&
+        !(targetNode.componentType === "popover-header" && draggedType === "popover-header")
       ) {
         const rect = nodeEl?.getBoundingClientRect();
         const inEdgeBand =
-          targetNode.componentType === "sidebar-group" &&
+          (targetNode.componentType === "sidebar-group" ||
+            targetNode.componentType === "popover-content" ||
+            targetNode.componentType === "popover-header") &&
           rect &&
           rect.height > 0 &&
           (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||
@@ -1317,6 +1325,7 @@ export function StudioDesignStage({
     !selectedStudioNode?.locked;
 
   return (
+    <StudioPreviewThemeContext.Provider value={{ darkPreview }}>
     <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#111113]">
       {/* Next.js App Router Segment Breadcrumb + Stage Controls */}
       <div className="px-3 py-1.5 border-b border-white/10 bg-[#18181b] flex flex-wrap items-center justify-between gap-2 shrink-0 select-none">
@@ -1576,6 +1585,7 @@ export function StudioDesignStage({
             overlayNode={overlayNode}
             viewport={viewport}
             darkPreview={darkPreview}
+            anchorContainerRef={stageRef}
             selectedNodeId={selectedNodeId}
             hoveredNodeId={hoveredTarget?.nodeId ?? null}
             customComponents={customComponents}
@@ -1599,5 +1609,6 @@ export function StudioDesignStage({
         )}
       </div>
     </div>
+    </StudioPreviewThemeContext.Provider>
   );
 }

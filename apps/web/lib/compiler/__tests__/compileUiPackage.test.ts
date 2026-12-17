@@ -70,6 +70,11 @@ describe("compileUiPackage (modular)", () => {
     const filenames = overlays.map((f) => f.filename);
     expect(filenames).toContain("src/components/dialog.tsx");
     expect(filenames).toContain("src/components/popover.tsx");
+    const popoverFile = overlays.find((f) => f.filename === "src/components/popover.tsx");
+    expect(popoverFile?.content).toContain("radix-ui");
+    expect(popoverFile?.content).toContain("PopoverHeader");
+    expect(popoverFile?.content).toContain("PopoverTitle");
+    expect(popoverFile?.content).toContain("PopoverDescription");
     expect(filenames).toContain("src/components/tooltip.tsx");
     expect(filenames).toContain("src/components/sheet.tsx");
     expect(filenames).toContain("src/components/dropdown-menu.tsx");

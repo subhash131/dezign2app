@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ComponentBindingType,
   CustomStudioComponent,
@@ -10,15 +10,44 @@ import {
   StudioNode,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
+} from "@workspace/ui/components/popover";
 import { cn } from "@workspace/ui/lib/utils";
 import { X } from "lucide-react";
+import { LIGHT_PREVIEW_CSS_VARS } from "./StudioBrickRenderer";
 import { StudioNodeRenderer } from "./StudioNodeRenderer";
 import { StudioDropTarget } from "./studioInteractions";
+
+function findVisibleTriggerElement(
+  container: HTMLElement | null | undefined,
+  nodeId: string,
+): HTMLElement | null {
+  if (!container) return null;
+  const escaped =
+    typeof CSS !== "undefined" && typeof CSS.escape === "function"
+      ? CSS.escape(nodeId)
+      : nodeId.replace(/["\\]/g, "\\$&");
+  const candidates = container.querySelectorAll<HTMLElement>(
+    `[data-node-id="${escaped}"]`,
+  );
+  for (const el of candidates) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) return el;
+  }
+  return candidates[0] ?? null;
+}
 
 export interface StudioOverlaySubArtboardProps {
   overlayNode: StudioComponentNode;
   viewport: StudioBreakpoint;
   darkPreview: boolean;
+  anchorContainerRef?: React.RefObject<HTMLElement | null>;
   selectedNodeId: string | null;
   hoveredNodeId: string | null;
   customComponents: CustomStudioComponent[];
@@ -56,6 +85,7 @@ export function StudioOverlaySubArtboard({
   overlayNode,
   viewport,
   darkPreview,
+  anchorContainerRef,
   selectedNodeId,
   hoveredNodeId,
   customComponents,
@@ -80,17 +110,26 @@ export function StudioOverlaySubArtboard({
   const overlaySlot = overlayNode.slots?.overlay;
   const hasSlotChildren = Boolean(overlaySlot && overlaySlot.children.length > 0);
 
+  const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
+  const virtualTriggerRef = useRef<HTMLElement | null>(null);
+  const [hasAnchoredTrigger, setHasAnchoredTrigger] = useState(false);
+
+  useEffect(() => {
+    if (type !== "popover") return;
+    const triggerEl = findVisibleTriggerElement(
+      anchorContainerRef?.current,
+      overlayNode.id,
+    );
+    virtualTriggerRef.current = triggerEl;
+    setHasAnchoredTrigger(Boolean(triggerEl));
+  }, [type, anchorContainerRef, overlayNode.id]);
+
   const themeSurface = darkPreview
     ? "dark bg-popover text-popover-foreground"
     : "bg-white text-zinc-900";
 
-  const slotCanvas = overlaySlot ? (
-    <div
-      className={cn(
-        "rounded-md border border-dashed border-border/70 p-2 min-h-[72px]",
-        darkPreview ? "dark bg-background/30 text-foreground" : "bg-muted/20 text-zinc-900",
-      )}
-    >
+  const renderSlotNode = () =>
+    overlaySlot ? (
       <StudioNodeRenderer
         node={overlaySlot}
         viewport={viewport}
@@ -110,6 +149,16 @@ export function StudioOverlaySubArtboard({
         onDragOverNode={onDragOverNode}
         onDropNode={onDropNode}
       />
+    ) : null;
+
+  const slotCanvas = overlaySlot ? (
+    <div
+      className={cn(
+        "rounded-md border border-dashed border-border/70 p-2 min-h-[72px]",
+        darkPreview ? "dark bg-background/30 text-foreground" : "bg-muted/20 text-zinc-900",
+      )}
+    >
+      {renderSlotNode()}
     </div>
   ) : null;
 
@@ -185,26 +234,75 @@ export function StudioOverlaySubArtboard({
   }
 
   if (type === "popover") {
+    const hasCustomPopoverContent = Boolean(
+      overlaySlot?.children.some(
+        (c) => c.nodeType === "component" && c.componentType === "popover-content",
+      ),
+    );
+    const hasCustomPopoverHeader = Boolean(
+      overlaySlot?.children.some(
+        (c) =>
+          c.nodeType === "component" &&
+          (c.componentType === "popover-header" ||
+            c.componentType === "popover-title" ||
+            c.componentType === "popover-description"),
+      ),
+    );
+    const displayDescription =
+      overlayDescription === "Configure this overlay in the Studio sub-artboard."
+        ? "Description text here."
+        : overlayDescription;
+
     return (
-      <div
-        className="absolute inset-0 z-[10050] bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-6"
-        onClick={onClose}
-      >
+      <div className="absolute inset-0 z-[10050]" onClick={onClose}>
+        {/* Backdrop sits on its own layer so backdrop-filter does not offset fixed Popper positioning */}
+        <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px]" />
         <div
-          onClick={stopProp}
-          className={cn(
-            "w-80 rounded-lg p-3 text-xs shadow-xl ring-1 ring-foreground/10 border border-border space-y-2.5",
-            themeSurface,
+          ref={setPortalContainer}
+          className={cn(darkPreview ? "dark" : "")}
+          style={!darkPreview ? LIGHT_PREVIEW_CSS_VARS : undefined}
+        />
+        <Popover open={true} modal={false}>
+          {hasAnchoredTrigger ? (
+            <PopoverAnchor virtualRef={virtualTriggerRef} />
+          ) : (
+            <PopoverAnchor className="pointer-events-none absolute left-1/2 top-1/2 size-0" />
           )}
-        >
-          <div className="flex flex-col gap-0.5">
-            <div className="text-sm font-medium leading-snug">{overlayTitle}</div>
-            {overlayDescription && (
-              <p className="text-xs text-muted-foreground">{overlayDescription}</p>
+          <PopoverContent
+            container={portalContainer ?? undefined}
+            side={hasAnchoredTrigger ? "bottom" : "bottom"}
+            align={hasAnchoredTrigger ? "start" : "center"}
+            sideOffset={8}
+            collisionBoundary={anchorContainerRef?.current ?? undefined}
+            collisionPadding={12}
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            onInteractOutside={(e) => e.preventDefault()}
+            onFocusOutside={(e) => e.preventDefault()}
+            onEscapeKeyDown={(e) => {
+              e.preventDefault();
+              onClose();
+            }}
+            onClick={stopProp}
+            className={cn("z-[10051]", themeSurface)}
+            style={!darkPreview ? LIGHT_PREVIEW_CSS_VARS : undefined}
+          >
+            {!hasCustomPopoverContent &&
+              !hasCustomPopoverHeader &&
+              (overlayTitle || displayDescription) && (
+                <PopoverHeader>
+                  {overlayTitle && <PopoverTitle>{overlayTitle}</PopoverTitle>}
+                  {displayDescription && (
+                    <PopoverDescription>{displayDescription}</PopoverDescription>
+                  )}
+                </PopoverHeader>
+              )}
+            {overlaySlot && (
+              <div className={cn(darkPreview ? "dark text-foreground" : "text-zinc-900")}>
+                {renderSlotNode()}
+              </div>
             )}
-          </div>
-          {slotCanvas}
-        </div>
+          </PopoverContent>
+        </Popover>
       </div>
     );
   }

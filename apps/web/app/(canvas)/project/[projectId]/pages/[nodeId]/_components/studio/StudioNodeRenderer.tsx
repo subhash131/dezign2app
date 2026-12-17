@@ -477,7 +477,10 @@ export function StudioNodeRenderer({
       node.componentType === "button" ||
       node.componentType === "badge" ||
       node.componentType === "link" ||
-      node.componentType === "sidebar-item");
+      node.componentType === "sidebar-item" ||
+      node.componentType === "popover-trigger" ||
+      node.componentType === "popover-title" ||
+      node.componentType === "popover-description");
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {

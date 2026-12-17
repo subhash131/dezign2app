@@ -6,6 +6,7 @@ import {
   CustomStudioComponent,
   LEGO_COMPONENT_REGISTRY,
   LEGO_PALETTE_CATEGORIES,
+  LegoComponentSpec,
   StudioFrameNode,
   StudioNode,
   findStudioNodeById,
@@ -100,10 +101,20 @@ export function StudioLeftPanel({
   const [search, setSearch] = useState("");
   const [layerSearch, setLayerSearch] = useState("");
   const [collapsedFrames, setCollapsedFrames] = useState<Set<string>>(new Set());
+  const [collapsedToolGroups, setCollapsedToolGroups] = useState<Set<string>>(new Set());
   const [layerDropTarget, setLayerDropTarget] = useState<{
     nodeId: string;
     position: "before" | "inside" | "after";
   } | null>(null);
+
+  const toggleToolGroup = (groupId: string) => {
+    setCollapsedToolGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  };
 
   const query = search.trim().toLowerCase();
   const allSpecs = Object.values(LEGO_COMPONENT_REGISTRY).filter(
@@ -654,47 +665,123 @@ export function StudioLeftPanel({
 
               {/* Shadcn UI Categories */}
               {LEGO_PALETTE_CATEGORIES.map((cat) => {
-                const items = allSpecs.filter(
+                const categorySpecs = allSpecs.filter((spec) => spec.category === cat.id);
+                const groupMemberCounts = new Map<string, number>();
+                for (const spec of categorySpecs) {
+                  if (spec.toolGroup) {
+                    groupMemberCounts.set(
+                      spec.toolGroup.id,
+                      (groupMemberCounts.get(spec.toolGroup.id) ?? 0) + 1,
+                    );
+                  }
+                }
+
+                const items = categorySpecs.filter(
                   (spec) =>
-                    spec.category === cat.id &&
-                    (!query ||
-                      spec.label.toLowerCase().includes(query) ||
-                      spec.type.toLowerCase().includes(query)),
+                    !query ||
+                    spec.label.toLowerCase().includes(query) ||
+                    spec.type.toLowerCase().includes(query) ||
+                    (spec.toolGroup?.label.toLowerCase().includes(query) ?? false),
                 );
                 if (items.length === 0) return null;
+
+                const standaloneItems: LegoComponentSpec[] = [];
+                const groupedBuckets = new Map<
+                  string,
+                  { id: string; label: string; items: LegoComponentSpec[] }
+                >();
+
+                for (const spec of items) {
+                  if (
+                    spec.toolGroup &&
+                    (groupMemberCounts.get(spec.toolGroup.id) ?? 0) >= 2
+                  ) {
+                    let bucket = groupedBuckets.get(spec.toolGroup.id);
+                    if (!bucket) {
+                      bucket = {
+                        id: spec.toolGroup.id,
+                        label: spec.toolGroup.label,
+                        items: [],
+                      };
+                      groupedBuckets.set(spec.toolGroup.id, bucket);
+                    }
+                    bucket.items.push(spec);
+                  } else {
+                    standaloneItems.push(spec);
+                  }
+                }
+
+                const renderPaletteBrick = (spec: LegoComponentSpec) => (
+                  <div
+                    key={spec.type}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = "copy";
+                      e.dataTransfer.setData(
+                        "application/x-lego-brick",
+                        JSON.stringify({ componentType: spec.type }),
+                      );
+                      onActiveDragChange?.({
+                        kind: "new-brick",
+                        componentType: spec.type,
+                      });
+                    }}
+                    onDragEnd={() => onActiveDragChange?.(null)}
+                    onClick={() => onInsertComponent(spec.type)}
+                    className="p-2 rounded-md border border-border/70 bg-background/70 hover:bg-accent/60 hover:border-primary/40 transition-all cursor-grab active:cursor-grabbing flex flex-col gap-1"
+                    title={spec.description}
+                  >
+                    <span className="text-[11px] font-medium truncate">
+                      {spec.label}
+                    </span>
+                  </div>
+                );
 
                 return (
                   <div key={cat.id} className="space-y-1.5">
                     <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                       {cat.label}
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {items.map((spec) => (
+                    {standaloneItems.length > 0 && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {standaloneItems.map(renderPaletteBrick)}
+                      </div>
+                    )}
+                    {Array.from(groupedBuckets.values()).map((grp) => {
+                      const isGroupCollapsed =
+                        !query && collapsedToolGroups.has(grp.id);
+                      return (
                         <div
-                          key={spec.type}
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.effectAllowed = "copy";
-                            e.dataTransfer.setData(
-                              "application/x-lego-brick",
-                              JSON.stringify({ componentType: spec.type }),
-                            );
-                            onActiveDragChange?.({
-                              kind: "new-brick",
-                              componentType: spec.type,
-                            });
-                          }}
-                          onDragEnd={() => onActiveDragChange?.(null)}
-                          onClick={() => onInsertComponent(spec.type)}
-                          className="p-2 rounded-md border border-border/70 bg-background/70 hover:bg-accent/60 hover:border-primary/40 transition-all cursor-grab active:cursor-grabbing flex flex-col gap-1"
-                          title={spec.description}
+                          key={grp.id}
+                          data-tool-group={grp.id}
+                          className="rounded-md border border-border/60 bg-background/40 p-1.5 space-y-1.5"
                         >
-                          <span className="text-[11px] font-medium truncate">
-                            {spec.label}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleToolGroup(grp.id)}
+                            aria-expanded={!isGroupCollapsed}
+                            className="w-full flex items-center justify-between px-1 py-0.5 rounded text-[11px] font-semibold text-foreground/90 hover:bg-accent/50 transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-1 min-w-0">
+                              {isGroupCollapsed ? (
+                                <ChevronRight className="w-3 h-3 text-muted-foreground shrink-0" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3 text-muted-foreground shrink-0" />
+                              )}
+                              <span className="truncate">{grp.label}</span>
+                            </span>
+                            <span className="text-[9px] font-mono px-1 rounded bg-muted text-muted-foreground shrink-0">
+                              {grp.items.length}
+                            </span>
+                          </button>
+                          {!isGroupCollapsed && (
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {grp.items.map(renderPaletteBrick)}
+                            </div>
+                          )}
                         </div>
-                      ))}
-                    </div>
+                      );
+                    })}
                   </div>
                 );
               })}

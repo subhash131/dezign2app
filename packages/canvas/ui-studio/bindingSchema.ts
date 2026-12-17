@@ -566,9 +566,46 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     props: [
       { key: "triggerLabel", label: "Trigger Label", kind: "text", category: "content", placeholder: "Open Popover" },
       { key: "title", label: "Popover Title", kind: "text", category: "content", placeholder: "Popover" },
+      { key: "description", label: "Popover Description", kind: "text", category: "content", placeholder: "Set the dimensions for the layer." },
+    ],
+    events: [{ event: "openChange", label: "On Open Change" }],
+    slots: [{ key: "overlay", label: "Popover Content" }],
+  },
+  "popover-trigger": {
+    componentType: "popover-trigger",
+    props: [
+      { key: "label", label: "Trigger Label", kind: "text", category: "content", placeholder: "Open Popover" },
     ],
     events: [],
-    slots: [{ key: "overlay", label: "Popover Content" }],
+  },
+  "popover-content": {
+    componentType: "popover-content",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Popover Body" }],
+  },
+  "popover-header": {
+    componentType: "popover-header",
+    props: [
+      { key: "title", label: "Header Title", kind: "text", category: "content", placeholder: "Dimensions" },
+      { key: "description", label: "Header Description", kind: "text", category: "content", placeholder: "Set the dimensions for the layer." },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Header Elements" }],
+  },
+  "popover-title": {
+    componentType: "popover-title",
+    props: [
+      { key: "text", label: "Title Text", kind: "text", category: "content", placeholder: "Dimensions" },
+    ],
+    events: [],
+  },
+  "popover-description": {
+    componentType: "popover-description",
+    props: [
+      { key: "text", label: "Description Text", kind: "text", category: "content", placeholder: "Set the dimensions for the layer." },
+    ],
+    events: [],
   },
   "hover-card": {
     componentType: "hover-card",
