@@ -70,6 +70,7 @@ interface StudioLeftPanelProps {
   onOpenOverlayArtboard: (nodeId: string) => void;
   onOpenCreateCustomComponent: () => void;
   onAddStackSection: () => void;
+  className?: string;
 }
 
 export function StudioLeftPanel({
@@ -93,6 +94,7 @@ export function StudioLeftPanel({
   onOpenOverlayArtboard,
   onOpenCreateCustomComponent,
   onAddStackSection,
+  className,
 }: StudioLeftPanelProps) {
   const [activeTab, setActiveTab] = useState<"router" | "layers" | "insert">("layers");
   const [search, setSearch] = useState("");
@@ -443,7 +445,12 @@ export function StudioLeftPanel({
   const routePages = appRouterEntries.filter((e) => e.kind === "page");
 
   return (
-    <aside className="w-64 h-full shrink-0 border-r border-sidebar-border bg-sidebar/90 flex flex-col min-h-0 overflow-hidden select-none">
+    <aside
+      className={cn(
+        "w-64 h-full shrink-0 border-r border-sidebar-border bg-sidebar/90 flex flex-col min-h-0 overflow-hidden select-none",
+        className,
+      )}
+    >
       {/* Framer-style 3-Tab Switcher: Pages | Layers | Assets */}
       <div className="p-2 border-b border-sidebar-border grid grid-cols-3 gap-1 shrink-0">
         {(

@@ -138,4 +138,89 @@ describe("Next.js v16 Framer Studio Tree Compiler (Layouts & Pages)", () => {
     expect(pageViewCss?.content).toContain("@media (max-width: 767px)");
     expect(pageViewCss?.content).not.toContain("grid-column:");
   });
+
+  it("compiles viewport 100vh/100vw sizing and full-height flex-1 min-h-0 chain for chat-style internal scroll", () => {
+    const webAppNode: BackendNode = {
+      id: "webapp-chat",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "ChatApp",
+        appSlug: "chat-app",
+        zones: [
+          {
+            id: "zone-public",
+            name: "Public",
+            handleId: "public-in",
+            accessType: "public",
+          },
+        ],
+      },
+    };
+
+    const pageRootBase = buildDefaultPageStudioRoot("ChatPage", false);
+    pageRootBase.layout = {
+      position: "relative",
+      widthMode: "viewport",
+      widthValue: "100vw",
+      heightMode: "viewport",
+      heightValue: "100dvh",
+      overflow: "hidden",
+    };
+
+    const chatScrollFrame = buildDefaultStudioNode({
+      id: "chat-scroll",
+      name: "Messages",
+      componentType: "stack-v",
+    });
+    chatScrollFrame.layout = {
+      position: "relative",
+      widthMode: "fill",
+      heightMode: "fill",
+      overflow: "auto",
+    };
+
+    const chatRoot = insertStudioNode(pageRootBase, pageRootBase.id, chatScrollFrame, 0);
+
+    const pageNode: BackendNode = {
+      id: "page-chat",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "/",
+        isRoot: true,
+        zoneId: "zone-public",
+        studioEnabled: true,
+        studioSchemaVersion: 2,
+        studioRoot: chatRoot,
+      },
+    };
+
+    const result = compileWebPageNodes(
+      [pageNode],
+      [],
+      [],
+      [webAppNode, pageNode],
+      [],
+      "ChatApp",
+      [],
+      "chat-app",
+      webAppNode,
+    );
+
+    const rootLayout = result.files.find((f) => f.filename === "app/layout.tsx");
+    const pageViewCss = result.files.find(
+      (f) => f.filename === "app/(public)/_components/studio/StudioPageView.module.css",
+    );
+
+    expect(rootLayout?.content).toContain('className="flex-1 flex flex-col min-h-0"');
+    expect(pageViewCss?.content).toContain("width: 100vw;");
+    expect(pageViewCss?.content).toContain("height: 100dvh;");
+    expect(pageViewCss?.content).toContain("overflow: hidden;");
+    expect(pageViewCss?.content).toContain("flex: 1 1 0%;");
+    expect(pageViewCss?.content).toContain("min-height: 0;");
+    expect(pageViewCss?.content).toContain("overflow: auto;");
+  });
 });

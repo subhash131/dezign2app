@@ -363,3 +363,40 @@ export function computeDropIndicatorLine(params: {
     orientation: "vertical",
   };
 }
+
+export interface StudioVirtualViewport {
+  width: number;
+  height: number;
+}
+
+const VIEWPORT_UNIT_RE = /(-?\d*\.?\d+)\s*(dvh|svh|lvh|vh|dvw|svw|lvw|vw|vmin|vmax)\b/gi;
+
+/**
+ * Resolves viewport-relative CSS units (vh, dvh, svh, lvh, vw, dvw, svw, lvw, vmin, vmax)
+ * against the active Studio artboard's virtual viewport dimensions so 100vh/100vw and
+ * calc(100vh - 64px) preview accurately inside the Stage instead of using the IDE window size.
+ */
+export function resolveStudioViewportCssLength(
+  value: string | undefined,
+  viewportSize?: StudioVirtualViewport,
+): string | undefined {
+  if (!value || !viewportSize) return value;
+  if (!VIEWPORT_UNIT_RE.test(value)) return value;
+  VIEWPORT_UNIT_RE.lastIndex = 0;
+
+  return value.replace(VIEWPORT_UNIT_RE, (_match, rawNum: string, rawUnit: string) => {
+    const num = Number(rawNum);
+    if (!Number.isFinite(num)) return _match;
+    const unit = rawUnit.toLowerCase();
+    let basis = viewportSize.height;
+    if (unit === "vw" || unit === "dvw" || unit === "svw" || unit === "lvw") {
+      basis = viewportSize.width;
+    } else if (unit === "vmin") {
+      basis = Math.min(viewportSize.width, viewportSize.height);
+    } else if (unit === "vmax") {
+      basis = Math.max(viewportSize.width, viewportSize.height);
+    }
+    const px = Math.round(((num / 100) * basis) * 100) / 100;
+    return `${px}px`;
+  });
+}

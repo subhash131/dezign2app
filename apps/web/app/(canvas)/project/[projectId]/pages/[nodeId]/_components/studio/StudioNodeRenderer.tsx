@@ -22,14 +22,17 @@ import {
   styleConfigToReactStyle,
 } from "./StudioBrickRenderer";
 import { resolvePreviewBinding } from "./studioBindingPreview";
-import type {
-  ActiveLiveBoxOverride,
-  StudioDropTarget,
+import {
+  resolveStudioViewportCssLength,
+  type ActiveLiveBoxOverride,
+  type StudioDropTarget,
+  type StudioVirtualViewport,
 } from "./studioInteractions";
 
 export interface StudioNodeRendererProps {
   node: StudioNode;
   viewport: StudioBreakpoint;
+  virtualViewport?: StudioVirtualViewport;
   artboardId?: string;
   parentDisplay?: StudioFrameDisplay;
   isRoot?: boolean;
@@ -137,6 +140,7 @@ function buildBoxReactStyle(
   box: StudioBoxLayout,
   parentDisplay?: StudioFrameDisplay,
   stackZ: number = 0,
+  virtualViewport?: StudioVirtualViewport,
 ): React.CSSProperties {
   const s: React.CSSProperties = {
     position: box.position || "relative",
@@ -145,10 +149,18 @@ function buildBoxReactStyle(
     box.pins &&
     (box.position === "absolute" || box.position === "sticky" || box.position === "fixed")
   ) {
-    if (box.pins.top !== undefined) s.top = box.pins.top;
-    if (box.pins.right !== undefined) s.right = box.pins.right;
-    if (box.pins.bottom !== undefined) s.bottom = box.pins.bottom;
-    if (box.pins.left !== undefined) s.left = box.pins.left;
+    if (box.pins.top !== undefined) {
+      s.top = resolveStudioViewportCssLength(box.pins.top, virtualViewport);
+    }
+    if (box.pins.right !== undefined) {
+      s.right = resolveStudioViewportCssLength(box.pins.right, virtualViewport);
+    }
+    if (box.pins.bottom !== undefined) {
+      s.bottom = resolveStudioViewportCssLength(box.pins.bottom, virtualViewport);
+    }
+    if (box.pins.left !== undefined) {
+      s.left = resolveStudioViewportCssLength(box.pins.left, virtualViewport);
+    }
   }
 
   if (box.widthMode === "fill") {
@@ -168,8 +180,15 @@ function buildBoxReactStyle(
       s.flexShrink = 0;
       s.flexBasis = "auto";
     }
+  } else if (box.widthMode === "viewport") {
+    s.width = resolveStudioViewportCssLength(box.widthValue || "100vw", virtualViewport);
+    if (parentDisplay === "stack-h") {
+      s.flexGrow = 0;
+      s.flexShrink = 0;
+      s.flexBasis = "auto";
+    }
   } else {
-    s.width = box.widthValue || "auto";
+    s.width = resolveStudioViewportCssLength(box.widthValue || "auto", virtualViewport);
     if (parentDisplay === "stack-h") {
       s.flexGrow = 0;
       s.flexShrink = 0;
@@ -188,17 +207,29 @@ function buildBoxReactStyle(
     }
   } else if (box.heightMode === "hug") {
     s.height = "auto";
+  } else if (box.heightMode === "viewport") {
+    s.height = resolveStudioViewportCssLength(box.heightValue || "100vh", virtualViewport);
+    if (parentDisplay === "stack-v") {
+      s.flexGrow = 0;
+      s.flexShrink = 0;
+      s.flexBasis = "auto";
+    }
   } else {
-    s.height = box.heightValue || "auto";
+    s.height = resolveStudioViewportCssLength(box.heightValue || "auto", virtualViewport);
+    if (parentDisplay === "stack-v") {
+      s.flexGrow = 0;
+      s.flexShrink = 0;
+      s.flexBasis = "auto";
+    }
   }
 
-  if (box.minWidth) s.minWidth = box.minWidth;
+  if (box.minWidth) s.minWidth = resolveStudioViewportCssLength(box.minWidth, virtualViewport);
   if (box.maxWidth) {
-    s.maxWidth = box.maxWidth;
+    s.maxWidth = resolveStudioViewportCssLength(box.maxWidth, virtualViewport);
     s.marginInline = "auto";
   }
-  if (box.minHeight) s.minHeight = box.minHeight;
-  if (box.maxHeight) s.maxHeight = box.maxHeight;
+  if (box.minHeight) s.minHeight = resolveStudioViewportCssLength(box.minHeight, virtualViewport);
+  if (box.maxHeight) s.maxHeight = resolveStudioViewportCssLength(box.maxHeight, virtualViewport);
   if (box.aspectRatio) s.aspectRatio = box.aspectRatio;
   if (box.overflow) s.overflow = box.overflow;
 
@@ -217,6 +248,7 @@ function containsChildrenSlot(n: StudioNode): boolean {
 export function StudioNodeRenderer({
   node,
   viewport,
+  virtualViewport,
   artboardId = "default",
   parentDisplay,
   isRoot = false,
@@ -271,7 +303,7 @@ export function StudioNodeRenderer({
     dropTarget?.highlightFrame;
 
   const stackZ = resolveStackTierZIndex(node.stackTier, node.zOrder);
-  const boxStyle = buildBoxReactStyle(effective.box, parentDisplay, stackZ);
+  const boxStyle = buildBoxReactStyle(effective.box, parentDisplay, stackZ, virtualViewport);
   if (
     node.nodeType === "component" &&
     node.componentType === "sidebar" &&
@@ -344,6 +376,12 @@ export function StudioNodeRenderer({
     }
     if (fl.padding) {
       frameStyle.padding = `${fl.padding.top}px ${fl.padding.right}px ${fl.padding.bottom}px ${fl.padding.left}px`;
+    }
+  } else if (node.nodeType === "children-slot" && renderChildrenSlot) {
+    frameStyle.display = "flex";
+    frameStyle.flexDirection = "column";
+    if (effective.box.heightMode === "fill") {
+      frameStyle.minHeight = 0;
     }
   }
 
@@ -486,6 +524,7 @@ export function StudioNodeRenderer({
           key={child.id}
           node={child}
           viewport={viewport}
+          virtualViewport={virtualViewport}
           artboardId={artboardId}
           parentDisplay={effective.frameLayout?.display}
           readOnly={readOnly}
@@ -572,6 +611,7 @@ export function StudioNodeRenderer({
             key={slotFrame.id}
             node={slotFrame}
             viewport={viewport}
+            virtualViewport={virtualViewport}
             artboardId={artboardId}
             parentDisplay={effective.box.position === "relative" ? "stack-v" : parentDisplay}
             readOnly={readOnly}
@@ -704,7 +744,7 @@ export function StudioNodeRenderer({
       {showInlineSelection && isSelected && (
         <div className="absolute -top-5 left-0 z-[10000] flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono shadow-sm pointer-events-none whitespace-nowrap">
           <span>
-            {node.label || node.name} · {sizePill} ({effective.box.widthMode === "hug" ? "Fit" : effective.box.widthMode}×{effective.box.heightMode === "hug" ? "Fit" : effective.box.heightMode})
+            {node.label || node.name} · {sizePill} ({effective.box.widthMode === "hug" ? "Fit" : effective.box.widthMode === "viewport" ? effective.box.widthValue || "100vw" : effective.box.widthMode}×{effective.box.heightMode === "hug" ? "Fit" : effective.box.heightMode === "viewport" ? effective.box.heightValue || "100vh" : effective.box.heightMode})
           </span>
           {node.locked && <Lock className="w-2.5 h-2.5" />}
         </div>

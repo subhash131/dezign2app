@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
@@ -64,6 +64,10 @@ import {
   MonitorSmartphone,
   Moon,
   Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Play,
   RotateCw,
   Rows,
@@ -76,6 +80,7 @@ import {
   Type,
 } from "lucide-react";
 import { toast } from "sonner";
+import { cn } from "@workspace/ui/lib/utils";
 import { StudioLeftPanel } from "./StudioLeftPanel";
 import { StudioDesignStage } from "./StudioDesignStage";
 import {
@@ -100,6 +105,224 @@ import {
 import type { ActiveStudioDrag } from "./studioInteractions";
 
 export const STUDIO_GENERATED_DIR = ".studio-generated";
+
+const LEFT_SIDEBAR_DEFAULT_WIDTH = 256;
+const LEFT_SIDEBAR_MIN_WIDTH = 192;
+const LEFT_SIDEBAR_MAX_WIDTH = 480;
+const RIGHT_SIDEBAR_DEFAULT_WIDTH = 288;
+const RIGHT_SIDEBAR_MIN_WIDTH = 240;
+const RIGHT_SIDEBAR_MAX_WIDTH = 520;
+const MIN_CENTER_STAGE_WIDTH = 260;
+
+interface ResizableStudioSidebarProps {
+  side: "left" | "right";
+  collapsed: boolean;
+  width: number;
+  minWidth: number;
+  maxWidth: number;
+  defaultWidth: number;
+  otherSidebarWidth: number;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  onWidthChange: (nextWidth: number) => void;
+  children: React.ReactNode;
+}
+
+/**
+ * Resizable and collapsible sidebar container for the Studio workspace.
+ * Keeps its child panel mounted while collapsed so internal tab/search state is preserved.
+ */
+function ResizableStudioSidebar({
+  side,
+  collapsed,
+  width,
+  minWidth,
+  maxWidth,
+  defaultWidth,
+  otherSidebarWidth,
+  containerRef,
+  onWidthChange,
+  children,
+}: ResizableStudioSidebarProps) {
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const isResizing = dragWidth !== null;
+  const activeWidth = dragWidth ?? width;
+  const cleanupResizeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupResizeRef.current?.();
+    };
+  }, []);
+
+  const clampWidth = useCallback(
+    (rawWidth: number) => {
+      const containerWidth = containerRef.current?.clientWidth ?? 0;
+      const effectiveMax =
+        containerWidth > 0
+          ? Math.min(
+              maxWidth,
+              Math.max(
+                minWidth,
+                containerWidth - otherSidebarWidth - MIN_CENTER_STAGE_WIDTH,
+              ),
+            )
+          : maxWidth;
+      return Math.round(Math.max(minWidth, Math.min(effectiveMax, rawWidth)));
+    },
+    [containerRef, maxWidth, minWidth, otherSidebarWidth],
+  );
+
+  const handleResizeMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || collapsed) return;
+      e.preventDefault();
+      cleanupResizeRef.current?.();
+
+      const startX = e.clientX;
+      const startWidth = width;
+      let latestWidth = startWidth;
+      const prevCursor = document.body.style.cursor;
+      const prevUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      setDragWidth(startWidth);
+
+      const onMove = (moveEvent: MouseEvent) => {
+        const delta =
+          side === "left"
+            ? moveEvent.clientX - startX
+            : startX - moveEvent.clientX;
+        latestWidth = clampWidth(startWidth + delta);
+        setDragWidth(latestWidth);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("keydown", onKeyDown, true);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        setDragWidth(null);
+        cleanupResizeRef.current = null;
+      };
+
+      const onUp = () => {
+        const committedWidth = latestWidth;
+        cleanup();
+        if (committedWidth !== startWidth) {
+          onWidthChange(committedWidth);
+        }
+      };
+
+      const onKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === "Escape") {
+          keyEvent.preventDefault();
+          keyEvent.stopPropagation();
+          cleanup();
+        }
+      };
+
+      cleanupResizeRef.current = cleanup;
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      window.addEventListener("keydown", onKeyDown, true);
+    },
+    [collapsed, width, side, onWidthChange, clampWidth],
+  );
+
+  const handleResizeKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (collapsed) return;
+      const step = e.shiftKey ? 48 : 16;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        onWidthChange(clampWidth(width + (side === "left" ? -step : step)));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        onWidthChange(clampWidth(width + (side === "left" ? step : -step)));
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        onWidthChange(minWidth);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        onWidthChange(clampWidth(maxWidth));
+      }
+    },
+    [collapsed, width, side, minWidth, maxWidth, onWidthChange, clampWidth],
+  );
+
+  const panelNode = (
+    <div
+      data-testid={`studio-${side}-sidebar`}
+      data-collapsed={collapsed ? "true" : "false"}
+      aria-hidden={collapsed || undefined}
+      style={{ width: collapsed ? "0px" : `${activeWidth}px` }}
+      className={cn(
+        "h-full shrink-0 overflow-hidden flex",
+        side === "left" ? "justify-end" : "justify-start",
+        !isResizing &&
+          "transition-[width,opacity,visibility] duration-200 ease-out",
+        collapsed
+          ? "opacity-0 invisible pointer-events-none"
+          : "opacity-100 visible",
+      )}
+    >
+      <div
+        style={{ width: `${activeWidth}px` }}
+        className="h-full shrink-0 flex flex-col overflow-hidden"
+      >
+        {children}
+      </div>
+    </div>
+  );
+
+  const resizeHandle = (
+    <div
+      role="separator"
+      tabIndex={collapsed ? -1 : 0}
+      aria-hidden={collapsed || undefined}
+      aria-orientation="vertical"
+      aria-label={`Resize ${side} sidebar`}
+      aria-valuenow={activeWidth}
+      aria-valuemin={minWidth}
+      aria-valuemax={maxWidth}
+      data-testid={`studio-${side}-resize-handle`}
+      title={`Drag to resize ${side} sidebar (double-click to reset)`}
+      onMouseDown={handleResizeMouseDown}
+      onDoubleClick={() => {
+        if (!collapsed) onWidthChange(clampWidth(defaultWidth));
+      }}
+      onKeyDown={handleResizeKeyDown}
+      className={cn(
+        "relative h-full shrink-0 bg-sidebar-border/80 hover:bg-primary/70 active:bg-primary cursor-col-resize flex items-center justify-center group select-none z-20 focus-visible:outline-none focus-visible:bg-primary",
+        !isResizing && "transition-[width,opacity] duration-200 ease-out",
+        collapsed
+          ? "w-0 opacity-0 pointer-events-none overflow-hidden"
+          : "w-1 opacity-100 after:absolute after:inset-y-0 after:-left-1 after:-right-1 after:content-['']",
+        isResizing && "bg-primary",
+      )}
+    >
+      <div
+        className={cn(
+          "w-0.5 h-8 rounded-full bg-muted-foreground/35 group-hover:bg-primary-foreground/80 transition-colors pointer-events-none",
+          isResizing && "bg-primary-foreground",
+        )}
+      />
+    </div>
+  );
+
+  return side === "left" ? (
+    <>
+      {panelNode}
+      {resizeHandle}
+    </>
+  ) : (
+    <>
+      {resizeHandle}
+      {panelNode}
+    </>
+  );
+}
 
 interface WebpageStudioWorkspaceProps {
   projectId: string;
@@ -208,6 +431,11 @@ export function WebpageStudioWorkspace({
   const [isSyncing, setIsSyncing] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
   const [activeDrag, setActiveDrag] = useState<ActiveStudioDrag | null>(null);
+  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
+  const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
+  const [leftSidebarWidth, setLeftSidebarWidth] = useState(LEFT_SIDEBAR_DEFAULT_WIDTH);
+  const [rightSidebarWidth, setRightSidebarWidth] = useState(RIGHT_SIDEBAR_DEFAULT_WIDTH);
+  const workspaceBodyRef = useRef<HTMLDivElement | null>(null);
 
   // Keep selection valid when switching between Layouts and Pages
   useEffect(() => {
@@ -858,6 +1086,23 @@ export function WebpageStudioWorkspace({
       {/* Studio Sub-Toolbar */}
       <div className="h-10 px-3 border-b border-sidebar-border bg-sidebar/70 flex items-center justify-between gap-2 shrink-0 select-none">
         <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            variant={leftSidebarCollapsed ? "ghost" : "secondary"}
+            size="sm"
+            className="h-7 w-7 p-0 shrink-0"
+            onClick={() => setLeftSidebarCollapsed((c) => !c)}
+            aria-label={leftSidebarCollapsed ? "Expand left sidebar" : "Collapse left sidebar"}
+            aria-expanded={!leftSidebarCollapsed}
+            title={leftSidebarCollapsed ? "Expand left sidebar" : "Collapse left sidebar"}
+          >
+            {leftSidebarCollapsed ? (
+              <PanelLeftOpen className="w-3.5 h-3.5" />
+            ) : (
+              <PanelLeftClose className="w-3.5 h-3.5" />
+            )}
+          </Button>
+
           {/* Viewport Switcher */}
           <div className="flex items-center bg-background/70 border border-border rounded-md p-0.5">
             {(
@@ -1011,6 +1256,22 @@ export function WebpageStudioWorkspace({
             <Save className="w-3.5 h-3.5" />
             <span>{isSyncing ? "Compiling..." : "Generate Code & UI Files"}</span>
           </Button>
+          <Button
+            type="button"
+            variant={rightSidebarCollapsed ? "ghost" : "secondary"}
+            size="sm"
+            className="h-7 w-7 p-0 shrink-0"
+            onClick={() => setRightSidebarCollapsed((c) => !c)}
+            aria-label={rightSidebarCollapsed ? "Expand right sidebar" : "Collapse right sidebar"}
+            aria-expanded={!rightSidebarCollapsed}
+            title={rightSidebarCollapsed ? "Expand right sidebar" : "Collapse right sidebar"}
+          >
+            {rightSidebarCollapsed ? (
+              <PanelRightOpen className="w-3.5 h-3.5" />
+            ) : (
+              <PanelRightClose className="w-3.5 h-3.5" />
+            )}
+          </Button>
         </div>
       </div>
 
@@ -1132,34 +1393,47 @@ export function WebpageStudioWorkspace({
       )}
 
       {/* 3-Pane Framer-Style Studio Workspace */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <StudioLeftPanel
-          studioRoot={studioRoot}
-          selectedNodeId={selectedNodeId}
-          activeTargetNodeId={activeTargetNode.id}
-          isLayoutTarget={isLayoutTarget}
-          appRouterEntries={appRouterEntries}
-          customComponents={customComponents}
-          layoutNodeLabel={
-            directLayoutNode ? `Layout: ${directLayoutNode.data?.label || "layout"}` : null
-          }
-          activeDrag={activeDrag}
-          onActiveDragChange={setActiveDrag}
-          onSelectTargetNode={(targetId) => setActiveTargetNodeId(targetId)}
-          onSelectNode={(nId) => setSelectedNodeId(nId)}
-          onInsertComponent={handleInsertFromPalette}
-          onInsertIntoFrame={handleInsertIntoFrame}
-          onMoveNode={handleMoveNode}
-          onToggleNodeHidden={handleToggleNodeHidden}
-          onToggleNodeLocked={handleToggleNodeLocked}
-          onDeleteNode={handleDeleteNode}
-          onOpenOverlayArtboard={(nId) => setActiveOverlayNodeId(nId)}
-          onOpenCreateCustomComponent={() => {
-            setCustomSourceBinding(null);
-            setCustomModalOpen(true);
-          }}
-          onAddStackSection={() => handleInsertIntoFrame(studioRoot.id, "stack-v")}
-        />
+      <div ref={workspaceBodyRef} className="flex-1 min-h-0 flex overflow-hidden">
+        <ResizableStudioSidebar
+          side="left"
+          collapsed={leftSidebarCollapsed}
+          width={leftSidebarWidth}
+          minWidth={LEFT_SIDEBAR_MIN_WIDTH}
+          maxWidth={LEFT_SIDEBAR_MAX_WIDTH}
+          defaultWidth={LEFT_SIDEBAR_DEFAULT_WIDTH}
+          otherSidebarWidth={rightSidebarCollapsed ? 0 : rightSidebarWidth}
+          containerRef={workspaceBodyRef}
+          onWidthChange={setLeftSidebarWidth}
+        >
+          <StudioLeftPanel
+            className="w-full"
+            studioRoot={studioRoot}
+            selectedNodeId={selectedNodeId}
+            activeTargetNodeId={activeTargetNode.id}
+            isLayoutTarget={isLayoutTarget}
+            appRouterEntries={appRouterEntries}
+            customComponents={customComponents}
+            layoutNodeLabel={
+              directLayoutNode ? `Layout: ${directLayoutNode.data?.label || "layout"}` : null
+            }
+            activeDrag={activeDrag}
+            onActiveDragChange={setActiveDrag}
+            onSelectTargetNode={(targetId) => setActiveTargetNodeId(targetId)}
+            onSelectNode={(nId) => setSelectedNodeId(nId)}
+            onInsertComponent={handleInsertFromPalette}
+            onInsertIntoFrame={handleInsertIntoFrame}
+            onMoveNode={handleMoveNode}
+            onToggleNodeHidden={handleToggleNodeHidden}
+            onToggleNodeLocked={handleToggleNodeLocked}
+            onDeleteNode={handleDeleteNode}
+            onOpenOverlayArtboard={(nId) => setActiveOverlayNodeId(nId)}
+            onOpenCreateCustomComponent={() => {
+              setCustomSourceBinding(null);
+              setCustomModalOpen(true);
+            }}
+            onAddStackSection={() => handleInsertIntoFrame(studioRoot.id, "stack-v")}
+          />
+        </ResizableStudioSidebar>
 
         <StudioDesignStage
           activeTargetNode={activeTargetNode}
@@ -1192,25 +1466,38 @@ export function WebpageStudioWorkspace({
           onCloseOverlay={() => setActiveOverlayNodeId(null)}
         />
 
-        <StudioRightInspector
-          selectedNode={selectedNode}
-          studioRoot={studioRoot}
-          isRootNode={selectedNode?.id === studioRoot.id}
-          viewport={viewport}
-          sections={activeSections}
-          appRouterEntries={appRouterEntries}
-          onSelectNode={(nId) => setSelectedNodeId(nId)}
-          onUpdateNode={handleUpdateNode}
-          onDeleteNode={handleDeleteNode}
-          onDuplicateNode={handleDuplicateNode}
-          onWrapInFrame={handleWrapInFrame}
-          onUnwrapFrame={handleUnwrapFrame}
-          onOpenOverlayArtboard={(nId) => setActiveOverlayNodeId(nId)}
-          onSaveAsCustomComponent={(b) => {
-            setCustomSourceBinding(b);
-            setCustomModalOpen(true);
-          }}
-        />
+        <ResizableStudioSidebar
+          side="right"
+          collapsed={rightSidebarCollapsed}
+          width={rightSidebarWidth}
+          minWidth={RIGHT_SIDEBAR_MIN_WIDTH}
+          maxWidth={RIGHT_SIDEBAR_MAX_WIDTH}
+          defaultWidth={RIGHT_SIDEBAR_DEFAULT_WIDTH}
+          otherSidebarWidth={leftSidebarCollapsed ? 0 : leftSidebarWidth}
+          containerRef={workspaceBodyRef}
+          onWidthChange={setRightSidebarWidth}
+        >
+          <StudioRightInspector
+            className="w-full"
+            selectedNode={selectedNode}
+            studioRoot={studioRoot}
+            isRootNode={selectedNode?.id === studioRoot.id}
+            viewport={viewport}
+            sections={activeSections}
+            appRouterEntries={appRouterEntries}
+            onSelectNode={(nId) => setSelectedNodeId(nId)}
+            onUpdateNode={handleUpdateNode}
+            onDeleteNode={handleDeleteNode}
+            onDuplicateNode={handleDuplicateNode}
+            onWrapInFrame={handleWrapInFrame}
+            onUnwrapFrame={handleUnwrapFrame}
+            onOpenOverlayArtboard={(nId) => setActiveOverlayNodeId(nId)}
+            onSaveAsCustomComponent={(b) => {
+              setCustomSourceBinding(b);
+              setCustomModalOpen(true);
+            }}
+          />
+        </ResizableStudioSidebar>
       </div>
 
       <CustomComponentDialog

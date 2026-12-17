@@ -68,7 +68,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body className="bg-background text-foreground min-h-screen antialiased flex flex-col font-sans">${navBar}
-        <div className="flex-1">
+        <div className="flex-1 flex flex-col min-h-0">
           ${childrenJsx}
         </div>${hasEventsDrawer ? `\n        <LayoutEventsDrawer />` : ""}
       </body>
@@ -590,12 +590,12 @@ ${topbarItemsJsx}
 ${authButtonsJsx}
         </div>
       </header>
-      <main className="flex-1">
+      <main className="flex-1 flex flex-col min-h-0">
         {children}
       </main>${hasEventsDrawer ? `\n      <LayoutEventsDrawer />` : ""}
     </div>`
     : `    <div className="min-h-screen flex flex-col bg-background text-foreground">
-${sectionsJsx ? `${sectionsJsx}\n` : ""}      <div className="flex-1">{children}</div>${hasEventsDrawer ? `\n      <LayoutEventsDrawer />` : ""}
+${sectionsJsx ? `${sectionsJsx}\n` : ""}      <div className="flex-1 flex flex-col min-h-0">{children}</div>${hasEventsDrawer ? `\n      <LayoutEventsDrawer />` : ""}
     </div>`;
 
   const isBetterAuth =
@@ -785,7 +785,7 @@ export default async function ${componentName}({
 ${sessionBlock}${guardBlock}
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
-      <div className="flex-1">{children}</div>${hasEventsDrawer ? `\n      <LayoutEventsDrawer />` : ""}
+      <div className="flex-1 flex flex-col min-h-0">{children}</div>${hasEventsDrawer ? `\n      <LayoutEventsDrawer />` : ""}
     </div>
   );
 }

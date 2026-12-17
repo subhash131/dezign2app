@@ -64,6 +64,7 @@ import {
   STUDIO_RESIZE_CURSOR_MAP,
   StudioDropTarget,
   StudioResizeDirection,
+  StudioVirtualViewport,
   buildViewportLayoutPatch,
   computeDropIndicatorLine,
   computeInsertionIndexInFrame,
@@ -117,6 +118,12 @@ const BREAKPOINT_WIDTH_PX: Record<StudioBreakpoint, number> = {
   desktop: 1280,
   tablet: 768,
   mobile: 390,
+};
+
+const BREAKPOINT_VIEWPORT_SIZE: Record<StudioBreakpoint, StudioVirtualViewport> = {
+  desktop: { width: 1280, height: 720 },
+  tablet: { width: 768, height: 1024 },
+  mobile: { width: 390, height: 844 },
 };
 
 function escapeAttr(value: string): string {
@@ -340,8 +347,18 @@ export function StudioDesignStage({
         : selectedStudioNode.nodeType === "children-slot"
           ? "{children}"
           : selectedStudioNode.componentType;
-    const wMode = effective.box.widthMode === "hug" ? "Fit" : effective.box.widthMode;
-    const hMode = effective.box.heightMode === "hug" ? "Fit" : effective.box.heightMode;
+    const wMode =
+      effective.box.widthMode === "hug"
+        ? "Fit"
+        : effective.box.widthMode === "viewport"
+          ? effective.box.widthValue || "100vw"
+          : effective.box.widthMode;
+    const hMode =
+      effective.box.heightMode === "hug"
+        ? "Fit"
+        : effective.box.heightMode === "viewport"
+          ? effective.box.heightValue || "100vh"
+          : effective.box.heightMode;
     return {
       label: selectedStudioNode.label || selectedStudioNode.name,
       meta: `${kindLabel} (${wMode}×${hMode})`,
@@ -1001,8 +1018,55 @@ export function StudioDesignStage({
     ],
   );
 
+  const resolveArtboardViewport = useCallback(
+    (bp: StudioBreakpoint): StudioVirtualViewport => {
+      if (devicePreview) {
+        const isLandscape = resolvedPreset.rotatable && deviceLandscape;
+        return {
+          width: isLandscape ? resolvedPreset.height : resolvedPreset.width,
+          height: isLandscape ? resolvedPreset.width : resolvedPreset.height,
+        };
+      }
+      if (bp === "desktop" && !multiBreakpoint) {
+        const desktopWidth =
+          stageSize.width > 0
+            ? Math.min(BREAKPOINT_WIDTH_PX.desktop, Math.max(320, stageSize.width - 48))
+            : BREAKPOINT_WIDTH_PX.desktop;
+        return {
+          width: desktopWidth,
+          height: BREAKPOINT_VIEWPORT_SIZE.desktop.height,
+        };
+      }
+      return BREAKPOINT_VIEWPORT_SIZE[bp];
+    },
+    [devicePreview, resolvedPreset, deviceLandscape, multiBreakpoint, stageSize.width],
+  );
+
+  const resolveOuterArtboardMinHeight = useCallback(
+    (bp: StudioBreakpoint): string | undefined => {
+      const startIdx = isolateActive ? activeTargetIndexInChain : 0;
+      const outerNode =
+        startIdx < activeTargetIndexInChain && segmentChain[startIdx]?.node
+          ? resolveNodeStudioRoot(segmentChain[startIdx]!.node!)
+          : studioRoot;
+      const outerEff = resolveNodeEffectiveLayout(outerNode, bp);
+      if (outerEff.box.heightMode === "fill") {
+        return `${resolveArtboardViewport(bp).height}px`;
+      }
+      return undefined;
+    },
+    [
+      isolateActive,
+      activeTargetIndexInChain,
+      segmentChain,
+      studioRoot,
+      resolveArtboardViewport,
+    ],
+  );
+
   const renderComposedBreakpoint = (bp: StudioBreakpoint, artboardId: string) => {
-    const renderChainAt = (idx: number): React.ReactNode => {
+    const virtualViewport = resolveArtboardViewport(bp);
+    const renderChainAt = (idx: number, isOutermost: boolean): React.ReactNode => {
       const seg = segmentChain[idx];
       if (!seg) return null;
 
@@ -1013,7 +1077,9 @@ export function StudioDesignStage({
             key={`${artboardId}-active-${studioRoot.id}`}
             node={studioRoot}
             viewport={bp}
+            virtualViewport={virtualViewport}
             artboardId={artboardId}
+            parentDisplay={isOutermost ? "stack-v" : undefined}
             isRoot
             readOnly={false}
             devicePreview={devicePreview}
@@ -1027,9 +1093,9 @@ export function StudioDesignStage({
             renderChildrenSlot={
               previewChildRoot
                 ? () => (
-                    <div className="relative w-full h-full">
+                    <div className="relative w-full flex-1 flex flex-col min-h-0">
                       {!devicePreview && (
-                        <div className="px-2.5 py-1 bg-indigo-500/15 border-b border-indigo-500/30 text-[10px] font-mono text-indigo-300 flex items-center justify-between">
+                        <div className="px-2.5 py-1 bg-indigo-500/15 border-b border-indigo-500/30 text-[10px] font-mono text-indigo-300 flex items-center justify-between shrink-0">
                           <span>
                             {"{children}"} → {previewChildPageNode?.data?.label || "Page"}
                           </span>
@@ -1050,7 +1116,9 @@ export function StudioDesignStage({
                       <StudioNodeRenderer
                         node={previewChildRoot}
                         viewport={bp}
+                        virtualViewport={virtualViewport}
                         artboardId={`${artboardId}-child`}
+                        parentDisplay="stack-v"
                         isRoot
                         readOnly
                         devicePreview={devicePreview}
@@ -1094,7 +1162,7 @@ export function StudioDesignStage({
 
       // Ancestor Layout node
       if (!seg.node) {
-        return renderChainAt(idx + 1);
+        return renderChainAt(idx + 1, isOutermost);
       }
 
       const ancestorNode = seg.node;
@@ -1114,7 +1182,7 @@ export function StudioDesignStage({
             )
           }
           className={cn(
-            "relative w-full transition-shadow",
+            "relative w-full flex-1 flex flex-col min-h-0 transition-shadow",
             !devicePreview && isAncestorHovered && "ring-1 ring-inset ring-indigo-500/60",
           )}
         >
@@ -1144,7 +1212,9 @@ export function StudioDesignStage({
           <StudioNodeRenderer
             node={ancestorRoot}
             viewport={bp}
+            virtualViewport={virtualViewport}
             artboardId={`${artboardId}-ancestor-${ancestorNode.id}`}
+            parentDisplay={isOutermost ? "stack-v" : undefined}
             isRoot
             readOnly
             devicePreview={devicePreview}
@@ -1164,7 +1234,7 @@ export function StudioDesignStage({
                   e.stopPropagation();
                 }}
               >
-                {renderChainAt(idx + 1)}
+                {renderChainAt(idx + 1, false)}
               </div>
             )}
             onSelectNode={() => {}}
@@ -1177,7 +1247,7 @@ export function StudioDesignStage({
     };
 
     const startIdx = isolateActive ? activeTargetIndexInChain : 0;
-    return renderChainAt(startIdx);
+    return renderChainAt(startIdx, true);
   };
 
   const overlayNodeRaw = activeOverlayNodeId
@@ -1364,7 +1434,7 @@ export function StudioDesignStage({
                 pageUrl={pageUrl}
                 onReplayMotion={onReplayMotion}
               >
-                <div className="flex-1 flex flex-col min-h-full">
+                <div className="flex-1 flex flex-col min-h-0">
                   {renderComposedBreakpoint(viewport, "device")}
                 </div>
               </DevicePreviewFrame>
@@ -1376,6 +1446,7 @@ export function StudioDesignStage({
             >
               {(["desktop", "tablet", "mobile"] as const).map((bp) => {
                 const abId = `multi-${bp}`;
+                const abMinHeight = resolveOuterArtboardMinHeight(bp);
                 return (
                   <div key={bp} data-studio-artboard={abId} className="flex flex-col gap-1.5 shrink-0">
                     <div className="flex items-center justify-between px-0.5 text-[11px] font-mono">
@@ -1386,10 +1457,13 @@ export function StudioDesignStage({
                     </div>
                     <div
                       className={cn(
-                        "rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col min-h-[680px]",
+                        "rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col",
                         darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
                       )}
-                      style={{ width: `${BREAKPOINT_WIDTH_PX[bp]}px` }}
+                      style={{
+                        width: `${BREAKPOINT_WIDTH_PX[bp]}px`,
+                        ...(abMinHeight ? { minHeight: abMinHeight } : {}),
+                      }}
                     >
                       {renderComposedBreakpoint(bp, abId)}
                     </div>
@@ -1410,9 +1484,14 @@ export function StudioDesignStage({
             >
               <div
                 className={cn(
-                  "w-full rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col min-h-[680px] relative",
+                  "w-full rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col relative",
                   darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
                 )}
+                style={
+                  resolveOuterArtboardMinHeight(viewport)
+                    ? { minHeight: resolveOuterArtboardMinHeight(viewport) }
+                    : undefined
+                }
               >
                 {renderComposedBreakpoint(viewport, `single-${viewport}`)}
               </div>

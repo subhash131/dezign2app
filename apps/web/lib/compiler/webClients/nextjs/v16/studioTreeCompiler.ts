@@ -236,8 +236,13 @@ function buildBoxCssDeclarations(
   } else if (box.widthMode === "hug") {
     decls.push(`  width: fit-content;`);
     if (parentDisplay === "stack-h") decls.push(`  flex-shrink: 0;`);
-  } else if (box.widthMode === "fixed" || box.widthMode === "relative") {
-    decls.push(`  width: ${box.widthValue || "auto"};`);
+  } else if (
+    box.widthMode === "fixed" ||
+    box.widthMode === "relative" ||
+    box.widthMode === "viewport"
+  ) {
+    const fallbackWidth = box.widthMode === "viewport" ? "100vw" : "auto";
+    decls.push(`  width: ${box.widthValue || fallbackWidth};`);
     if (parentDisplay === "stack-h") decls.push(`  flex-shrink: 0;`);
   }
 
@@ -249,8 +254,14 @@ function buildBoxCssDeclarations(
     }
   } else if (box.heightMode === "hug") {
     decls.push(`  height: auto;`);
-  } else if (box.heightMode === "fixed" || box.heightMode === "relative") {
-    decls.push(`  height: ${box.heightValue || "auto"};`);
+  } else if (
+    box.heightMode === "fixed" ||
+    box.heightMode === "relative" ||
+    box.heightMode === "viewport"
+  ) {
+    const fallbackHeight = box.heightMode === "viewport" ? "100vh" : "auto";
+    decls.push(`  height: ${box.heightValue || fallbackHeight};`);
+    if (parentDisplay === "stack-v") decls.push(`  flex-shrink: 0;`);
   }
 
   if (box.minWidth) decls.push(`  min-width: ${box.minWidth};`);
@@ -806,7 +817,11 @@ ${actionEntries.join("\n")}
       }
     }
     const frameDecls =
-      node.nodeType === "frame" ? buildFrameCssDeclarations(node.frameLayout) : [];
+      node.nodeType === "frame"
+        ? buildFrameCssDeclarations(node.frameLayout)
+        : node.nodeType === "children-slot"
+          ? [`  display: flex;`, `  flex-direction: column;`, `  min-height: 0;`]
+          : [];
     const styleDecls = buildStyleTokenCssDeclarations(node.style);
 
     cssBaseRules.push(
@@ -847,7 +862,7 @@ ${actionEntries.join("\n")}
     }
   };
 
-  emitCssRecursive(rootFrame);
+  emitCssRecursive(rootFrame, "stack-v");
 
   const cssBlocks = [
     cssBaseRules.join("\n\n"),

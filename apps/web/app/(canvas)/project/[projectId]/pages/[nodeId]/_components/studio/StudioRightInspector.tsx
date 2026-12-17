@@ -125,6 +125,7 @@ interface StudioRightInspectorProps {
   onUnwrapFrame: (frameId: string) => void;
   onOpenOverlayArtboard: (nodeId: string) => void;
   onSaveAsCustomComponent: (binding: SectionComponentBinding) => void;
+  className?: string;
 }
 
 export function StudioRightInspector({
@@ -142,6 +143,7 @@ export function StudioRightInspector({
   onUnwrapFrame,
   onOpenOverlayArtboard,
   onSaveAsCustomComponent,
+  className,
 }: StudioRightInspectorProps) {
   const [tab, setTab] = useState<"layout" | "style" | "data" | "motion">("layout");
 
@@ -168,7 +170,12 @@ export function StudioRightInspector({
 
   if (!selectedNode) {
     return (
-      <aside className="w-72 shrink-0 border-l border-sidebar-border bg-sidebar/90 p-4 flex items-center justify-center text-xs text-muted-foreground text-center">
+      <aside
+        className={cn(
+          "w-72 h-full shrink-0 border-l border-sidebar-border bg-sidebar/90 p-4 flex items-center justify-center text-xs text-muted-foreground text-center",
+          className,
+        )}
+      >
         Select a Frame, Stack, or Component on the canvas to inspect its Framer layout &amp; Next.js props.
       </aside>
     );
@@ -286,7 +293,12 @@ export function StudioRightInspector({
   };
 
   return (
-    <aside className="w-72 h-full shrink-0 border-l border-sidebar-border bg-sidebar/90 flex flex-col min-h-0 overflow-hidden select-none">
+    <aside
+      className={cn(
+        "w-72 h-full shrink-0 border-l border-sidebar-border bg-sidebar/90 flex flex-col min-h-0 overflow-hidden select-none",
+        className,
+      )}
+    >
       {parentOwner && onSelectNode && (
         <div className="px-2.5 py-1 border-b border-sidebar-border/70 bg-muted/25 shrink-0">
           <button
@@ -561,7 +573,7 @@ export function StudioRightInspector({
                 )}
             </div>
 
-            {/* Size (Width / Height Modes: Fill / Fit / Fixed / Relative) */}
+            {/* Size (Width / Height Modes: Fill / Fit / Fixed / Relative / Viewport) */}
             <div className="space-y-2 pt-2 border-t border-border/50">
               <Label className="text-[11px] font-semibold">Size</Label>
               <div className="space-y-1.5">
@@ -570,15 +582,24 @@ export function StudioRightInspector({
                   <Input
                     disabled={
                       effective.box.widthMode !== "fixed" &&
-                      effective.box.widthMode !== "relative"
+                      effective.box.widthMode !== "relative" &&
+                      effective.box.widthMode !== "viewport"
                     }
                     value={
                       effective.box.widthMode === "fixed" ||
-                        effective.box.widthMode === "relative"
+                        effective.box.widthMode === "relative" ||
+                        effective.box.widthMode === "viewport"
                         ? effective.box.widthValue || ""
                         : effective.box.widthMode === "fill"
                           ? "1fr"
                           : "Fit"
+                    }
+                    placeholder={
+                      effective.box.widthMode === "viewport"
+                        ? "100vw"
+                        : effective.box.widthMode === "relative"
+                          ? "50%"
+                          : "320px"
                     }
                     onChange={(e) =>
                       patchLayoutForViewport({ widthValue: e.target.value })
@@ -596,7 +617,11 @@ export function StudioRightInspector({
                             ? effective.box.widthValue || "320px"
                             : mode === "relative"
                               ? effective.box.widthValue || "50%"
-                              : undefined,
+                              : mode === "viewport"
+                                ? effective.box.widthValue && /vw/i.test(effective.box.widthValue)
+                                  ? effective.box.widthValue
+                                  : "100vw"
+                                : undefined,
                       });
                     }}
                     className="px-1.5 text-[11px]"
@@ -605,6 +630,7 @@ export function StudioRightInspector({
                       { value: "hug", label: "Fit" },
                       { value: "fixed", label: "Fixed" },
                       { value: "relative", label: "Rel %" },
+                      { value: "viewport", label: "Viewport" },
                     ]}
                   />
                 </div>
@@ -614,15 +640,24 @@ export function StudioRightInspector({
                   <Input
                     disabled={
                       effective.box.heightMode !== "fixed" &&
-                      effective.box.heightMode !== "relative"
+                      effective.box.heightMode !== "relative" &&
+                      effective.box.heightMode !== "viewport"
                     }
                     value={
                       effective.box.heightMode === "fixed" ||
-                        effective.box.heightMode === "relative"
+                        effective.box.heightMode === "relative" ||
+                        effective.box.heightMode === "viewport"
                         ? effective.box.heightValue || ""
                         : effective.box.heightMode === "fill"
                           ? "1fr"
                           : "Fit"
+                    }
+                    placeholder={
+                      effective.box.heightMode === "viewport"
+                        ? "100vh"
+                        : effective.box.heightMode === "relative"
+                          ? "50%"
+                          : "200px"
                     }
                     onChange={(e) =>
                       patchLayoutForViewport({ heightValue: e.target.value })
@@ -640,7 +675,11 @@ export function StudioRightInspector({
                             ? effective.box.heightValue || "200px"
                             : mode === "relative"
                               ? effective.box.heightValue || "50%"
-                              : undefined,
+                              : mode === "viewport"
+                                ? effective.box.heightValue && /vh/i.test(effective.box.heightValue)
+                                  ? effective.box.heightValue
+                                  : "100vh"
+                                : undefined,
                       });
                     }}
                     className="px-1.5 text-[11px]"
@@ -649,20 +688,13 @@ export function StudioRightInspector({
                       { value: "fill", label: "Fill" },
                       { value: "fixed", label: "Fixed" },
                       { value: "relative", label: "Rel %" },
+                      { value: "viewport", label: "Viewport" },
                     ]}
                   />
                 </div>
 
-                <div className="grid grid-cols-[54px_1fr_78px] items-center gap-1.5">
-                  <span className="text-[11px] text-muted-foreground">Max W</span>
-                  <Input
-                    value={effective.box.maxWidth || ""}
-                    onChange={(e) =>
-                      patchLayoutForViewport({ maxWidth: e.target.value || undefined })
-                    }
-                    placeholder="None"
-                    className="h-7 text-xs font-mono"
-                  />
+                <div className="grid grid-cols-[54px_1fr] items-center gap-1.5">
+                  <span className="text-[11px] text-muted-foreground">Overflow</span>
                   <InspectorSelect
                     value={effective.box.overflow || "visible"}
                     onValueChange={(val) =>
@@ -670,7 +702,7 @@ export function StudioRightInspector({
                         overflow: val as StudioBoxLayout["overflow"],
                       })
                     }
-                    className="px-1 text-[10px]"
+                    className="px-1.5 text-[11px]"
                     title="Overflow"
                     options={[
                       { value: "visible", label: "Visible" },
@@ -678,6 +710,53 @@ export function StudioRightInspector({
                       { value: "auto", label: "Scroll" },
                     ]}
                   />
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                  <div className="space-y-0.5">
+                    <Label className="text-[9px] text-muted-foreground">Min W</Label>
+                    <Input
+                      value={effective.box.minWidth || ""}
+                      onChange={(e) =>
+                        patchLayoutForViewport({ minWidth: e.target.value || undefined })
+                      }
+                      placeholder="None"
+                      className="h-6 text-[11px] font-mono px-1.5"
+                    />
+                  </div>
+                  <div className="space-y-0.5">
+                    <Label className="text-[9px] text-muted-foreground">Max W</Label>
+                    <Input
+                      value={effective.box.maxWidth || ""}
+                      onChange={(e) =>
+                        patchLayoutForViewport({ maxWidth: e.target.value || undefined })
+                      }
+                      placeholder="None"
+                      className="h-6 text-[11px] font-mono px-1.5"
+                    />
+                  </div>
+                  <div className="space-y-0.5">
+                    <Label className="text-[9px] text-muted-foreground">Min H</Label>
+                    <Input
+                      value={effective.box.minHeight || ""}
+                      onChange={(e) =>
+                        patchLayoutForViewport({ minHeight: e.target.value || undefined })
+                      }
+                      placeholder="None"
+                      className="h-6 text-[11px] font-mono px-1.5"
+                    />
+                  </div>
+                  <div className="space-y-0.5">
+                    <Label className="text-[9px] text-muted-foreground">Max H</Label>
+                    <Input
+                      value={effective.box.maxHeight || ""}
+                      onChange={(e) =>
+                        patchLayoutForViewport({ maxHeight: e.target.value || undefined })
+                      }
+                      placeholder="None"
+                      className="h-6 text-[11px] font-mono px-1.5"
+                    />
+                  </div>
                 </div>
               </div>
             </div>

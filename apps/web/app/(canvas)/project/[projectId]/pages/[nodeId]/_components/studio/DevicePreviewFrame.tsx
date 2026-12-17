@@ -400,7 +400,7 @@ export function DevicePreviewFrame({
                 data-device-viewport-clip="true"
                 onScroll={syncScrollMetrics}
                 className={cn(
-                  "w-full h-full relative",
+                  "w-full h-full relative flex flex-col",
                   darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
                   scrollMode === "scrollable"
                     ? showScrollbar
@@ -409,7 +409,7 @@ export function DevicePreviewFrame({
                     : "overflow-hidden",
                 )}
               >
-                <div ref={contentMeasureRef} className="min-h-full flex flex-col">
+                <div ref={contentMeasureRef} className="flex-1 flex flex-col shrink-0 min-h-full">
                   {children}
                 </div>
               </div>

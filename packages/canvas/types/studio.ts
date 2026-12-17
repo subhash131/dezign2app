@@ -12,7 +12,7 @@ import type {
 
 export type StudioBreakpoint = "desktop" | "tablet" | "mobile";
 
-export type StudioSizingMode = "fill" | "hug" | "fixed" | "relative";
+export type StudioSizingMode = "fill" | "hug" | "fixed" | "relative" | "viewport";
 
 export type StudioPositionMode = "relative" | "absolute" | "sticky" | "fixed";
 
