@@ -45,6 +45,7 @@ import type { ActiveStudioDrag } from "./studioInteractions";
 interface StudioLeftPanelProps {
   studioRoot: StudioFrameNode;
   selectedNodeId: string | null;
+  selectedNodeIds?: string[];
   activeTargetNodeId: string;
   isLayoutTarget: boolean;
   appRouterEntries: AppRouterTreeEntry[];
@@ -53,7 +54,7 @@ interface StudioLeftPanelProps {
   activeDrag?: ActiveStudioDrag | null;
   onActiveDragChange?: (drag: ActiveStudioDrag | null) => void;
   onSelectTargetNode: (nodeId: string) => void;
-  onSelectNode: (nodeId: string) => void;
+  onSelectNode: (nodeId: string, options?: { toggle?: boolean }) => void;
   onInsertComponent: (
     componentType: ComponentBindingType,
     customComponent?: CustomStudioComponent,
@@ -77,6 +78,7 @@ interface StudioLeftPanelProps {
 export function StudioLeftPanel({
   studioRoot,
   selectedNodeId,
+  selectedNodeIds,
   activeTargetNodeId,
   isLayoutTarget,
   appRouterEntries,
@@ -168,7 +170,9 @@ export function StudioLeftPanel({
       node.nodeType === "component" &&
       Boolean(node.slots && Object.keys(node.slots).length > 0);
     const isChildrenSlot = node.nodeType === "children-slot";
-    const isSelected = selectedNodeId === node.id;
+    const isSelected = selectedNodeIds
+      ? selectedNodeIds.includes(node.id)
+      : selectedNodeId === node.id;
     const isCollapsed = collapsedFrames.has(node.id);
     const isHidden = Boolean(node.hidden || node.visibilityRule?.studioHidden);
     const isOverlay =
@@ -293,7 +297,13 @@ export function StudioLeftPanel({
                 onMoveNode(movedId, targetFrameId, targetIndex);
               }
             }}
-            onClick={() => onSelectNode(node.id)}
+            onClick={(e) => {
+              if (e.shiftKey || e.metaKey || e.ctrlKey) {
+                onSelectNode(node.id, { toggle: true });
+              } else {
+                onSelectNode(node.id);
+              }
+            }}
             style={{ paddingLeft: `${8 + depth * 12}px` }}
             className={cn(
               "group pr-1.5 py-1 rounded-md text-[11px] flex items-center justify-between gap-1 cursor-pointer transition-colors border",

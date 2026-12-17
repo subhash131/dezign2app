@@ -444,10 +444,25 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             c.nodeType === "component" &&
             (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
         );
+        const alertSize = source.overlayConfig?.size === "sm" ? "sm" : "default";
         return (
           <AlertDialog>
             <AlertDialogTrigger asChild>{triggerBtn}</AlertDialogTrigger>
-            <AlertDialogContent>
+            <AlertDialogContent
+              size={alertSize}
+              className={cn(
+                previewTheme?.darkPreview
+                  ? "dark bg-background text-foreground"
+                  : previewTheme
+                    ? "bg-white text-zinc-900"
+                    : undefined,
+              )}
+              style={
+                previewTheme && !previewTheme.darkPreview
+                  ? LIGHT_PREVIEW_POPOVER_STYLE
+                  : undefined
+              }
+            >
               {hasOverlayChildren ? (
                 <StudioOverlayKindContext.Provider value={{ kind: "alert-dialog", inPortal: true }}>
                   {!hasOverlayHeaderOrTitle && (
@@ -458,10 +473,11 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
               ) : (
                 <>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>{overlayTitle}</AlertDialogTitle>
-                    {overlayDescription && (
-                      <AlertDialogDescription>{overlayDescription}</AlertDialogDescription>
-                    )}
+                    <AlertDialogTitle>{overlayTitle || "Are you absolutely sure?"}</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {overlayDescription ||
+                        "This action cannot be undone. This will permanently delete your account and remove your data from our servers."}
+                    </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>

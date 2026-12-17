@@ -326,10 +326,19 @@ export function buildDefaultStudioNode(params: {
   if (spec.defaultInteractionKind === "overlay") {
     const isPopover = componentType === "popover";
     const isDropdownMenu = componentType === "dropdown-menu";
-    const defaultTitle = isPopover ? "Title" : isDropdownMenu ? "My Account" : name;
+    const isAlertDialog = componentType === "alert-dialog";
+    const defaultTitle = isPopover
+      ? "Title"
+      : isDropdownMenu
+        ? "My Account"
+        : isAlertDialog
+          ? "Are you absolutely sure?"
+          : name;
     const defaultDescription = isPopover
       ? "Description text here."
-      : "Configure this overlay in the Studio sub-artboard.";
+      : isAlertDialog
+        ? "This action cannot be undone. This will permanently delete your account and remove your data from our servers."
+        : "Configure this overlay in the Studio sub-artboard.";
     comp.overlayConfig = {
       triggerLabel: isPopover ? "Open Popover" : `Open ${name}`,
       title: defaultTitle,
@@ -339,8 +348,8 @@ export function buildDefaultStudioNode(params: {
     };
     comp.slots = {
       overlay: createStudioSlotFrame(`${id}-slot-overlay`, `${name} Overlay Body`, {
-        gap: isDropdownMenu ? 0 : isPopover ? 8 : 10,
-        padding: isPopover || isDropdownMenu ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
+        gap: isDropdownMenu ? 0 : isAlertDialog ? 12 : isPopover ? 8 : 10,
+        padding: isPopover || isDropdownMenu || isAlertDialog ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
         children: createDefaultOverlayChildren(
           id,
           componentType,

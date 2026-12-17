@@ -268,27 +268,21 @@ export function duplicateStudioNode(
   return { root: nextRoot, duplicatedId: copy.id };
 }
 
-export function wrapStudioNodeInFrame(
-  root: StudioFrameNode,
-  nodeId: string,
+function createWrapperFrame(
+  children: StudioNode[],
   display: StudioFrameDisplay = "stack-v",
-): { root: StudioFrameNode; frameId: string | null } {
-  if (root.id === nodeId) return { root, frameId: null };
-  const parentInfo = findParentFrame(root, nodeId);
-  if (!parentInfo) return { root, frameId: null };
-  const target = parentInfo.parent.children[parentInfo.index];
-  if (!target) return { root, frameId: null };
-
+): StudioFrameNode {
+  const firstChild = children[0];
   const wrapperId = `frame-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const wrapper: StudioFrameNode = {
+  return {
     id: wrapperId,
     nodeType: "frame",
     name: display === "stack-h" ? "Row Stack" : "Stack",
     label: display === "stack-h" ? "Row Stack" : "Stack",
     layout: {
       position: "relative",
-      widthMode: target.layout.widthMode,
-      widthValue: target.layout.widthValue,
+      widthMode: firstChild?.layout.widthMode ?? "fill",
+      widthValue: firstChild?.layout.widthValue,
       heightMode: "hug",
       overflow: "visible",
     },
@@ -300,8 +294,22 @@ export function wrapStudioNodeInFrame(
       alignItems: display === "stack-h" ? "center" : "stretch",
       justifyContent: "start",
     },
-    children: [target],
+    children,
   };
+}
+
+export function wrapStudioNodeInFrame(
+  root: StudioFrameNode,
+  nodeId: string,
+  display: StudioFrameDisplay = "stack-v",
+): { root: StudioFrameNode; frameId: string | null } {
+  if (root.id === nodeId) return { root, frameId: null };
+  const parentInfo = findParentFrame(root, nodeId);
+  if (!parentInfo) return { root, frameId: null };
+  const target = parentInfo.parent.children[parentInfo.index];
+  if (!target) return { root, frameId: null };
+
+  const wrapper = createWrapperFrame([target], display);
 
   const nextRoot = updateStudioNodeById(root, parentInfo.parent.id, (p) => {
     if (p.nodeType !== "frame") return p;
@@ -310,7 +318,136 @@ export function wrapStudioNodeInFrame(
     return { ...p, children: nextChildren };
   });
 
-  return { root: nextRoot, frameId: wrapperId };
+  return { root: nextRoot, frameId: wrapper.id };
+}
+
+export type StudioGroupFailureReason =
+  | "empty"
+  | "root-selected"
+  | "locked"
+  | "slot-frame"
+  | "different-parents";
+
+export interface StudioGroupResult {
+  ok: boolean;
+  root: StudioFrameNode;
+  frameId: string | null;
+  reason: StudioGroupFailureReason | null;
+}
+
+/**
+ * Normalizes a multi-node selection by deduplicating IDs and pruning any node
+ * whose ancestor is already in the selection.
+ */
+export function normalizeStudioSelectionIds(
+  root: StudioFrameNode,
+  nodeIds: string[],
+): string[] {
+  const uniqueIds: string[] = [];
+  const seen = new Set<string>();
+  for (const id of nodeIds) {
+    if (!id || seen.has(id)) continue;
+    if (!findStudioNodeById(root, id)) continue;
+    seen.add(id);
+    uniqueIds.push(id);
+  }
+  if (uniqueIds.length <= 1) return uniqueIds;
+
+  return uniqueIds.filter((candidateId) => {
+    return !uniqueIds.some((otherId) => {
+      if (otherId === candidateId) return false;
+      const otherNode = findStudioNodeById(root, otherId);
+      return otherNode ? isDescendantOf(otherNode, candidateId) : false;
+    });
+  });
+}
+
+/**
+ * Groups one or more sibling StudioNodes into a new container frame.
+ * Blocks grouping across different parent containers (e.g. Header vs Footer)
+ * to preserve DOM/Stack tree integrity.
+ */
+export function groupStudioNodesInFrame(
+  root: StudioFrameNode,
+  nodeIds: string[],
+  display: StudioFrameDisplay = "stack-v",
+): StudioGroupResult {
+  const normalizedIds = normalizeStudioSelectionIds(root, nodeIds);
+  if (normalizedIds.length === 0) {
+    return { ok: false, root, frameId: null, reason: "empty" };
+  }
+  if (normalizedIds.includes(root.id)) {
+    return { ok: false, root, frameId: null, reason: "root-selected" };
+  }
+
+  const entries: Array<{
+    node: StudioNode;
+    parent: StudioFrameNode;
+    index: number;
+  }> = [];
+
+  for (const id of normalizedIds) {
+    const node = findStudioNodeById(root, id);
+    if (!node) continue;
+    if (node.locked) {
+      return { ok: false, root, frameId: null, reason: "locked" };
+    }
+    const parentInfo = findParentFrame(root, id);
+    if (!parentInfo) {
+      return { ok: false, root, frameId: null, reason: "slot-frame" };
+    }
+    entries.push({ node, parent: parentInfo.parent, index: parentInfo.index });
+  }
+
+  if (entries.length === 0) {
+    return { ok: false, root, frameId: null, reason: "empty" };
+  }
+
+  if (entries.length === 1) {
+    const { root: nextRoot, frameId } = wrapStudioNodeInFrame(
+      root,
+      entries[0]!.node.id,
+      display,
+    );
+    return {
+      ok: Boolean(frameId),
+      root: nextRoot,
+      frameId,
+      reason: frameId ? null : "empty",
+    };
+  }
+
+  const firstParentId = entries[0]!.parent.id;
+  if (entries.some((entry) => entry.parent.id !== firstParentId)) {
+    return { ok: false, root, frameId: null, reason: "different-parents" };
+  }
+
+  const sorted = [...entries].sort((a, b) => a.index - b.index);
+  const earliestIndex = sorted[0]!.index;
+  const selectedSet = new Set(sorted.map((entry) => entry.node.id));
+  const wrapper = createWrapperFrame(
+    sorted.map((entry) => entry.node),
+    display,
+  );
+
+  const nextRoot = updateStudioNodeById(root, firstParentId, (p) => {
+    if (p.nodeType !== "frame") return p;
+    const nextChildren: StudioNode[] = [];
+    let inserted = false;
+    for (let i = 0; i < p.children.length; i++) {
+      const child = p.children[i]!;
+      if (i === earliestIndex && !inserted) {
+        nextChildren.push(wrapper);
+        inserted = true;
+      }
+      if (!selectedSet.has(child.id)) {
+        nextChildren.push(child);
+      }
+    }
+    return { ...p, children: nextChildren };
+  });
+
+  return { ok: true, root: nextRoot, frameId: wrapper.id, reason: null };
 }
 
 export function unwrapStudioFrame(

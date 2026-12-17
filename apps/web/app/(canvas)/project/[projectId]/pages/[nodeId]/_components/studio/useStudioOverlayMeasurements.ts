@@ -19,6 +19,7 @@ export interface UseStudioOverlayMeasurementsOptions {
   stageViewportRef: React.RefObject<HTMLElement | null>;
   artboardIds: string[];
   selectedNodeId: string | null;
+  selectedNodeIds?: string[];
   hoveredTarget: HoveredOverlayTarget | null;
   enabled?: boolean;
   layoutDeps?: unknown[];
@@ -127,6 +128,7 @@ export function useStudioOverlayMeasurements({
   stageViewportRef,
   artboardIds,
   selectedNodeId,
+  selectedNodeIds,
   hoveredTarget,
   enabled = true,
   layoutDeps = [],
@@ -146,6 +148,13 @@ export function useStudioOverlayMeasurements({
   const transitionEndTimeRef = useRef<number>(0);
 
   const artboardIdsKey = artboardIds.join("|");
+  const effectiveSelectedIds =
+    selectedNodeIds && selectedNodeIds.length > 0
+      ? selectedNodeIds
+      : selectedNodeId
+        ? [selectedNodeId]
+        : [];
+  const selectedIdsKey = effectiveSelectedIds.join("|");
   const hoveredNodeId = hoveredTarget?.nodeId ?? null;
   const hoveredArtboardId = hoveredTarget?.artboardId;
 
@@ -183,8 +192,11 @@ export function useStudioOverlayMeasurements({
 
     const activeArtboards = artboardIdsKey ? artboardIdsKey.split("|") : [];
 
-    if (selectedNodeId) {
-      const escapedNode = escapeAttrValue(selectedNodeId);
+    const activeSelectedIds = selectedIdsKey ? selectedIdsKey.split("|") : [];
+    const activeSelectedSet = new Set(activeSelectedIds);
+
+    for (const selId of activeSelectedIds) {
+      const escapedNode = escapeAttrValue(selId);
       for (const abId of activeArtboards) {
         const escapedAb = escapeAttrValue(abId);
         const el = viewportEl.querySelector(
@@ -196,7 +208,7 @@ export function useStudioOverlayMeasurements({
             viewportEl,
             viewportRect,
             abId,
-            selectedNodeId,
+            selId,
           );
           if (measured) nextSelected.push(measured);
         }
@@ -210,7 +222,7 @@ export function useStudioOverlayMeasurements({
         : activeArtboards;
 
       for (const abId of hoverArtboards) {
-        if (hoveredNodeId === selectedNodeId) {
+        if (activeSelectedSet.has(hoveredNodeId)) {
           continue;
         }
         const escapedAb = escapeAttrValue(abId);
@@ -242,7 +254,7 @@ export function useStudioOverlayMeasurements({
     stageViewportRef,
     enabled,
     artboardIdsKey,
-    selectedNodeId,
+    selectedIdsKey,
     hoveredNodeId,
     hoveredArtboardId,
   ]);

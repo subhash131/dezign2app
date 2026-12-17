@@ -24,6 +24,7 @@ import {
   findParentFrame,
   findStudioNodeById,
   flattenStudioTreeToRecords,
+  groupStudioNodesInFrame,
   hydrateStudioTreeFromRecords,
   insertStudioNode,
   isSidebarStudioNode,
@@ -507,7 +508,29 @@ export function WebpageStudioWorkspace({
     [activeTargetNode],
   );
 
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(studioRoot.id);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([studioRoot.id]);
+  const selectedNodeId = selectedNodeIds[selectedNodeIds.length - 1] ?? studioRoot.id;
+  const setSelectedNodeId = useCallback((nodeId: string | null) => {
+    setSelectedNodeIds(nodeId ? [nodeId] : [studioRoot.id]);
+  }, [studioRoot.id]);
+  const handleSelectNode = useCallback(
+    (nodeId: string, options?: { toggle?: boolean }) => {
+      if (!options?.toggle) {
+        setSelectedNodeIds([nodeId]);
+        return;
+      }
+      if (nodeId === studioRoot.id) return;
+      setSelectedNodeIds((prev) => {
+        const withoutRoot = prev.filter((id) => id !== studioRoot.id);
+        if (withoutRoot.includes(nodeId)) {
+          const next = withoutRoot.filter((id) => id !== nodeId);
+          return next.length > 0 ? next : [studioRoot.id];
+        }
+        return [...withoutRoot, nodeId];
+      });
+    },
+    [studioRoot.id],
+  );
   const [activeOverlayNodeId, setActiveOverlayNodeId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<StudioBreakpoint>("desktop");
   const [devicePreview, setDevicePreview] = useState(false);
@@ -578,7 +601,7 @@ export function WebpageStudioWorkspace({
 
   // Keep selection valid when switching between Layouts and Pages
   useEffect(() => {
-    setSelectedNodeId(studioRoot.id);
+    setSelectedNodeIds([studioRoot.id]);
     setActiveOverlayNodeId(null);
   }, [activeTargetNode.id, studioRoot.id]);
 
@@ -940,7 +963,63 @@ export function WebpageStudioWorkspace({
         setSelectedNodeId(frameId);
       }
     },
-    [studioRoot, persistStudioRoot],
+    [studioRoot, persistStudioRoot, setSelectedNodeId],
+  );
+
+  const handleGroupSelection = useCallback(
+    (nodeIds?: string[], display: StudioFrameDisplay = "stack-v") => {
+      const targetIds = nodeIds ?? selectedNodeIds;
+      const res = groupStudioNodesInFrame(studioRoot, targetIds, display);
+      if (res.ok && res.frameId) {
+        persistStudioRoot(res.root);
+        setSelectedNodeIds([res.frameId]);
+        return;
+      }
+      if (res.reason === "different-parents") {
+        toast.info(
+          "Cannot group elements from different containers (e.g. Header and Footer). Select siblings in the same container.",
+        );
+      } else if (res.reason === "locked") {
+        toast.info("Unlock selected elements before grouping.");
+      } else if (res.reason === "slot-frame") {
+        toast.info("Container slots cannot be grouped.");
+      } else if (res.reason === "root-selected") {
+        toast.info("Cannot group the root page container.");
+      }
+    },
+    [studioRoot, selectedNodeIds, persistStudioRoot],
+  );
+
+  const handleDeleteSelection = useCallback(
+    (nodeIds: string[]) => {
+      const targets = nodeIds
+        .filter((id) => id !== studioRoot.id)
+        .map((id) => findStudioNodeById(studioRoot, id))
+        .filter((n): n is StudioNode => Boolean(n));
+      if (targets.length === 0) return;
+
+      if (targets.some((n) => n.locked)) {
+        toast.info("One or more selected components are locked. Unlock them to delete.");
+        return;
+      }
+      if (targets.some((n) => n.nodeType === "frame" && !findParentFrame(studioRoot, n.id))) {
+        toast.info("Container slots cannot be deleted.");
+        return;
+      }
+
+      let next = studioRoot;
+      for (const t of targets) {
+        next = deleteStudioNode(next, t.id, { protectChildrenSlot: isLayoutTarget });
+      }
+      if (next !== studioRoot) {
+        persistStudioRoot(next);
+        setSelectedNodeIds([studioRoot.id]);
+        if (activeOverlayNodeId && nodeIds.includes(activeOverlayNodeId)) {
+          setActiveOverlayNodeId(null);
+        }
+      }
+    },
+    [studioRoot, isLayoutTarget, activeOverlayNodeId, persistStudioRoot],
   );
 
   const handleUnwrapFrame = useCallback(
@@ -1232,13 +1311,19 @@ export function WebpageStudioWorkspace({
       const mod = e.metaKey || e.ctrlKey;
 
       if (mod && e.key.toLowerCase() === "g") {
-        if (!selectedNode || selectedNode.id === studioRoot.id) return;
         e.preventDefault();
-        if (e.shiftKey && selectedNode.nodeType === "frame") {
-          handleUnwrapFrame(selectedNode.id);
-        } else {
-          handleWrapInFrame(selectedNode.id, "stack-v");
+        if (e.shiftKey) {
+          if (selectedNodeIds.length === 1 && selectedNode?.nodeType === "frame" && selectedNode.id !== studioRoot.id) {
+            handleUnwrapFrame(selectedNode.id);
+          }
+          return;
         }
+        if (selectedNodeIds.length > 1) {
+          handleGroupSelection(selectedNodeIds, "stack-v");
+          return;
+        }
+        if (!selectedNode || selectedNode.id === studioRoot.id) return;
+        handleWrapInFrame(selectedNode.id, "stack-v");
         return;
       }
 
@@ -1251,6 +1336,11 @@ export function WebpageStudioWorkspace({
 
       if (e.key !== "Delete" && e.key !== "Backspace") return;
       if (mod || e.altKey) return;
+      if (selectedNodeIds.length > 1) {
+        e.preventDefault();
+        handleDeleteSelection(selectedNodeIds);
+        return;
+      }
       if (!selectedNode || selectedNode.id === studioRoot.id) return;
 
       if (selectedNode.locked) {
@@ -1272,12 +1362,15 @@ export function WebpageStudioWorkspace({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     selectedNode,
+    selectedNodeIds,
     studioRoot.id,
     devicePreview,
     customModalOpen,
     activeOverlayNodeId,
     handleDeleteNode,
+    handleDeleteSelection,
     handleDuplicateNode,
+    handleGroupSelection,
     handleWrapInFrame,
     handleUnwrapFrame,
   ]);
@@ -1635,6 +1728,7 @@ export function WebpageStudioWorkspace({
             className="w-full"
             studioRoot={studioRoot}
             selectedNodeId={selectedNodeId}
+            selectedNodeIds={selectedNodeIds}
             activeTargetNodeId={activeTargetNode.id}
             isLayoutTarget={isLayoutTarget}
             appRouterEntries={appRouterEntries}
@@ -1645,7 +1739,7 @@ export function WebpageStudioWorkspace({
             activeDrag={activeDrag}
             onActiveDragChange={setActiveDrag}
             onSelectTargetNode={(targetId) => setActiveTargetNodeId(targetId)}
-            onSelectNode={(nId) => setSelectedNodeId(nId)}
+            onSelectNode={handleSelectNode}
             onInsertComponent={handleInsertFromPalette}
             onInsertIntoFrame={handleInsertIntoFrame}
             onMoveNode={handleMoveNode}
@@ -1667,6 +1761,7 @@ export function WebpageStudioWorkspace({
           studioRoot={studioRoot}
           childPagesForLayout={childPagesForLayout}
           selectedNodeId={selectedNodeId}
+          selectedNodeIds={selectedNodeIds}
           activeOverlayNodeId={activeOverlayNodeId}
           viewport={viewport}
           darkPreview={darkPreview}
@@ -1686,7 +1781,7 @@ export function WebpageStudioWorkspace({
           onActiveDragChange={setActiveDrag}
           onReplayMotion={() => setMotionReplayKey((k) => k + 1)}
           onSelectTargetNode={(targetId) => setActiveTargetNodeId(targetId)}
-          onSelectNode={(nId) => setSelectedNodeId(nId)}
+          onSelectNode={handleSelectNode}
           onUpdateNode={handleUpdateNode}
           onInsertIntoFrame={handleInsertIntoFrame}
           onMoveNode={handleMoveNode}
@@ -1709,16 +1804,19 @@ export function WebpageStudioWorkspace({
           <StudioRightInspector
             className="w-full"
             selectedNode={selectedNode}
+            selectedNodeIds={selectedNodeIds}
             studioRoot={studioRoot}
             isRootNode={selectedNode?.id === studioRoot.id}
             viewport={viewport}
             sections={activeSections}
             appRouterEntries={appRouterEntries}
-            onSelectNode={(nId) => setSelectedNodeId(nId)}
+            onSelectNode={handleSelectNode}
             onUpdateNode={handleUpdateNode}
             onDeleteNode={handleDeleteNode}
+            onDeleteSelection={handleDeleteSelection}
             onDuplicateNode={handleDuplicateNode}
             onWrapInFrame={handleWrapInFrame}
+            onGroupSelection={handleGroupSelection}
             onUnwrapFrame={handleUnwrapFrame}
             onOpenOverlayArtboard={(nId) => setActiveOverlayNodeId(nId)}
             onSaveAsCustomComponent={(b) => {

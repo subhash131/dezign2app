@@ -382,7 +382,7 @@ export function createDefaultOverlayChildren(
         makeOverlayBodyFrame(id, "Alert Body"),
         makeOverlayRowFrame(`${id}-footer`, "Alert Footer", [
           makeOverlayButtonNode(`${id}-cancel`, "Cancel", "outline"),
-          makeOverlayButtonNode(`${id}-continue`, "Continue", "destructive"),
+          makeOverlayButtonNode(`${id}-continue`, "Continue", "default"),
         ]),
       ];
     case "sheet":
@@ -508,12 +508,23 @@ export function ensureOverlaySlots(node: StudioComponentNode): StudioComponentNo
 
   const isPopover = node.componentType === "popover";
   const isDropdownMenu = node.componentType === "dropdown-menu";
+  const isAlertDialog = node.componentType === "alert-dialog";
   const defaultTitle =
     node.overlayConfig?.title ||
-    (isPopover ? "Title" : isDropdownMenu ? "My Account" : node.label || node.name || node.componentType);
+    (isPopover
+      ? "Title"
+      : isDropdownMenu
+        ? "My Account"
+        : isAlertDialog
+          ? "Are you absolutely sure?"
+          : node.label || node.name || node.componentType);
   const defaultDescription =
     node.overlayConfig?.description ||
-    (isPopover ? "Description text here." : undefined);
+    (isPopover
+      ? "Description text here."
+      : isAlertDialog
+        ? "This action cannot be undone. This will permanently delete your account and remove your data from our servers."
+        : undefined);
 
   const seededChildren = createDefaultOverlayChildren(
     node.id,
@@ -529,8 +540,8 @@ export function ensureOverlaySlots(node: StudioComponentNode): StudioComponentNo
       `${node.id}-slot-overlay`,
       `${node.name || node.componentType} Overlay Body`,
       {
-        gap: isDropdownMenu ? 0 : isPopover ? 8 : 10,
-        padding: isPopover || isDropdownMenu ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
+        gap: isDropdownMenu ? 0 : isAlertDialog ? 12 : isPopover ? 8 : 10,
+        padding: isPopover || isDropdownMenu || isAlertDialog ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
         children: seededChildren,
       },
     );

@@ -41,13 +41,14 @@ export interface StudioNodeRendererProps {
   devicePreview?: boolean;
   showInlineSelection?: boolean;
   selectedNodeId: string | null;
+  selectedNodeIds?: string[];
   hoveredNodeId: string | null;
   customComponents: CustomStudioComponent[];
   motionReplayKey: number;
   activeLiveBox?: ActiveLiveBoxOverride | null;
   dropTarget?: StudioDropTarget | null;
   renderChildrenSlot?: (slotNode: StudioNode) => React.ReactNode;
-  onSelectNode: (nodeId: string) => void;
+  onSelectNode: (nodeId: string, options?: { toggle?: boolean }) => void;
   onHoverNode: (nodeId: string | null, artboardId?: string) => void;
   onDoubleClickReadOnlyNode?: () => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
@@ -265,6 +266,7 @@ export function StudioNodeRenderer({
   devicePreview = false,
   showInlineSelection = true,
   selectedNodeId,
+  selectedNodeIds,
   hoveredNodeId,
   customComponents,
   motionReplayKey,
@@ -292,7 +294,10 @@ export function StudioNodeRenderer({
     return null;
   }
 
-  const isSelected = !readOnly && !devicePreview && selectedNodeId === node.id;
+  const isSelected =
+    !readOnly &&
+    !devicePreview &&
+    (selectedNodeIds ? selectedNodeIds.includes(node.id) : selectedNodeId === node.id);
   const containsSelectedDescendant =
     !readOnly &&
     !devicePreview &&
@@ -563,6 +568,7 @@ export function StudioNodeRenderer({
           devicePreview={devicePreview}
           showInlineSelection={showInlineSelection}
           selectedNodeId={selectedNodeId}
+          selectedNodeIds={selectedNodeIds}
           hoveredNodeId={hoveredNodeId}
           customComponents={customComponents}
           motionReplayKey={motionReplayKey}
@@ -677,6 +683,7 @@ export function StudioNodeRenderer({
             devicePreview={devicePreview}
             showInlineSelection={showInlineSelection}
             selectedNodeId={selectedNodeId}
+            selectedNodeIds={selectedNodeIds}
             hoveredNodeId={hoveredNodeId}
             customComponents={customComponents}
             motionReplayKey={motionReplayKey}
@@ -769,7 +776,11 @@ export function StudioNodeRenderer({
           return;
         }
         e.stopPropagation();
-        onSelectNode(node.id);
+        if (e.shiftKey || e.metaKey || e.ctrlKey) {
+          onSelectNode(node.id, { toggle: true });
+        } else {
+          onSelectNode(node.id);
+        }
       }}
       onDoubleClick={(e) => {
         if (devicePreview) return;

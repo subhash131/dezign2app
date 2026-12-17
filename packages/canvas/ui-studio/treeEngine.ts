@@ -20,12 +20,16 @@ export {
   ensureLayoutHasChildrenSlot,
   findParentFrame,
   findStudioNodeById,
+  groupStudioNodesInFrame,
   insertStudioNode,
   isDescendantOf,
   moveStudioNode,
+  normalizeStudioSelectionIds,
   unwrapStudioFrame,
   updateStudioNodeById,
   wrapStudioNodeInFrame,
+  type StudioGroupFailureReason,
+  type StudioGroupResult,
 } from "./treeEngine/treeOps";
 
 export {

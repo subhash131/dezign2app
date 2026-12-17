@@ -10,11 +10,13 @@ import {
   ensureLayoutHasChildrenSlot,
   findStudioNodeById,
   flattenStudioTreeToRecords,
+  groupStudioNodesInFrame,
   hydrateStudioTreeFromRecords,
   insertStudioNode,
   isSidebarStudioNode,
   migrateSectionsGridToStudioTree,
   moveStudioNode,
+  normalizeStudioSelectionIds,
   resolveNodeEffectiveLayout,
   sanitizeSidebarStudioNode,
   unwrapStudioFrame,
@@ -304,5 +306,101 @@ describe("Studio treeEngine", () => {
 
     const hydrated = hydrateStudioTreeFromRecords(records);
     expect(hydrated).toEqual(root);
+  });
+
+  it("groups sibling nodes in order and prunes ancestor/descendant duplicates", () => {
+    let root = buildDefaultPageStudioRoot("GroupTest", false);
+    const a = buildDefaultStudioNode({ id: "node-a", name: "A", componentType: "text" });
+    const b = buildDefaultStudioNode({ id: "node-b", name: "B", componentType: "button" });
+    const c = buildDefaultStudioNode({ id: "node-c", name: "C", componentType: "badge" });
+    const nestedFrame = buildDefaultStudioNode({
+      id: "frame-d",
+      name: "D",
+      componentType: "stack-v",
+    });
+    const inner = buildDefaultStudioNode({ id: "inner-1", name: "Inner", componentType: "text" });
+
+    root = insertStudioNode(root, root.id, a);
+    root = insertStudioNode(root, root.id, b);
+    root = insertStudioNode(root, root.id, c);
+    root = insertStudioNode(root, root.id, nestedFrame);
+    root = insertStudioNode(root, nestedFrame.id, inner);
+
+    // Selecting b, a (out of order) + inner (descendant of frame-d) + frame-d
+    expect(normalizeStudioSelectionIds(root, ["node-c", "inner-1", "frame-d", "node-c"])).toEqual([
+      "node-c",
+      "frame-d",
+    ]);
+
+    const res = groupStudioNodesInFrame(root, ["node-c", "node-a"], "stack-h");
+    expect(res.ok).toBe(true);
+    expect(res.frameId).toBeTruthy();
+
+    // Order should be: [newGroup(a, c), b, frame-d] because a was at index 0
+    expect(res.root.children.map((n) => n.id)).toEqual([res.frameId, "node-b", "frame-d"]);
+    const groupNode = findStudioNodeById(res.root, res.frameId!);
+    expect(groupNode?.nodeType).toBe("frame");
+    if (groupNode?.nodeType === "frame") {
+      expect(groupNode.frameLayout.display).toBe("stack-h");
+      expect(groupNode.children.map((n) => n.id)).toEqual(["node-a", "node-c"]);
+    }
+  });
+
+  it("blocks grouping isolated nodes from different containers (e.g. header vs footer)", () => {
+    let root = buildDefaultPageStudioRoot("IsolatedGroup", false);
+    const header = buildDefaultStudioNode({
+      id: "hdr-frame",
+      name: "Header",
+      componentType: "stack-h",
+    });
+    const footer = buildDefaultStudioNode({
+      id: "ftr-frame",
+      name: "Footer",
+      componentType: "stack-h",
+    });
+    const headerChild = buildDefaultStudioNode({
+      id: "hdr-btn",
+      name: "Header Button",
+      componentType: "button",
+    });
+    const footerChild = buildDefaultStudioNode({
+      id: "ftr-btn",
+      name: "Footer Button",
+      componentType: "button",
+    });
+
+    root = insertStudioNode(root, root.id, header);
+    root = insertStudioNode(root, root.id, footer);
+    root = insertStudioNode(root, header.id, headerChild);
+    root = insertStudioNode(root, footer.id, footerChild);
+
+    const res = groupStudioNodesInFrame(root, ["hdr-btn", "ftr-btn"]);
+    expect(res.ok).toBe(false);
+    expect(res.reason).toBe("different-parents");
+    expect(res.frameId).toBeNull();
+    expect(res.root).toBe(root);
+  });
+
+  it("blocks grouping locked or root nodes", () => {
+    let root = buildDefaultPageStudioRoot("GuardTest", false);
+    const locked = {
+      ...buildDefaultStudioNode({ id: "locked-1", name: "Locked", componentType: "text" }),
+      locked: true,
+    };
+    const unlocked = buildDefaultStudioNode({
+      id: "unlocked-1",
+      name: "Unlocked",
+      componentType: "text",
+    });
+    root = insertStudioNode(root, root.id, locked);
+    root = insertStudioNode(root, root.id, unlocked);
+
+    const lockedRes = groupStudioNodesInFrame(root, ["locked-1", "unlocked-1"]);
+    expect(lockedRes.ok).toBe(false);
+    expect(lockedRes.reason).toBe("locked");
+
+    const rootRes = groupStudioNodesInFrame(root, [root.id, "unlocked-1"]);
+    expect(rootRes.ok).toBe(false);
+    expect(rootRes.reason).toBe("root-selected");
   });
 });

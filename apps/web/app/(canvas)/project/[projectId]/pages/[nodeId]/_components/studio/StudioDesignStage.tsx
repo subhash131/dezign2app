@@ -84,6 +84,7 @@ export interface StudioDesignStageProps {
   studioRoot: StudioFrameNode;
   childPagesForLayout: BackendNode[];
   selectedNodeId: string | null;
+  selectedNodeIds?: string[];
   activeOverlayNodeId: string | null;
   viewport: StudioBreakpoint;
   darkPreview: boolean;
@@ -104,7 +105,7 @@ export interface StudioDesignStageProps {
   onActiveDragChange?: (drag: ActiveStudioDrag | null) => void;
   onReplayMotion?: () => void;
   onSelectTargetNode: (nodeId: string) => void;
-  onSelectNode: (nodeId: string) => void;
+  onSelectNode: (nodeId: string, options?: { toggle?: boolean }) => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
   onInsertIntoFrame: (
     frameId: string,
@@ -157,6 +158,7 @@ export function StudioDesignStage({
   studioRoot,
   childPagesForLayout,
   selectedNodeId,
+  selectedNodeIds,
   activeOverlayNodeId,
   viewport,
   darkPreview,
@@ -328,11 +330,23 @@ export function StudioDesignStage({
     return [`single-${viewport}`];
   }, [devicePreview, multiBreakpoint, viewport]);
 
+  const effectiveSelectedIds = useMemo(
+    () =>
+      selectedNodeIds && selectedNodeIds.length > 0
+        ? selectedNodeIds
+        : selectedNodeId
+          ? [selectedNodeId]
+          : [],
+    [selectedNodeIds, selectedNodeId],
+  );
+  const isMultiSelected = effectiveSelectedIds.length > 1;
+
   const { selectedRects, hoveredRects, viewportBounds, recompute } =
     useStudioOverlayMeasurements({
       stageViewportRef: stageRef,
       artboardIds: activeArtboardIds,
       selectedNodeId,
+      selectedNodeIds: effectiveSelectedIds,
       hoveredTarget,
       enabled: !devicePreview,
       layoutDeps: [
@@ -367,6 +381,13 @@ export function StudioDesignStage({
   );
 
   const selectedOverlayInfo = useMemo(() => {
+    if (isMultiSelected) {
+      return {
+        label: `${effectiveSelectedIds.length} selected`,
+        meta: "Cmd/Ctrl+G to Group",
+        locked: false,
+      };
+    }
     if (!selectedStudioNode) return null;
     const effective = resolveNodeEffectiveLayout(selectedStudioNode, viewport);
     const kindLabel =
@@ -398,7 +419,7 @@ export function StudioDesignStage({
       meta: `${kindLabel} (${wMode}×${hMode})`,
       locked: Boolean(selectedStudioNode.locked),
     };
-  }, [selectedStudioNode, viewport]);
+  }, [isMultiSelected, effectiveSelectedIds.length, selectedStudioNode, viewport]);
 
   const queryArtboardNodeElement = useCallback(
     (artboardId: string, nodeId: string): HTMLElement | null => {
@@ -1184,6 +1205,7 @@ export function StudioDesignStage({
             devicePreview={devicePreview}
             showInlineSelection={showInlineSelection}
             selectedNodeId={selectedNodeId}
+            selectedNodeIds={effectiveSelectedIds}
             hoveredNodeId={hoveredNodeId}
             customComponents={customComponents}
             motionReplayKey={motionReplayKey}
@@ -1364,6 +1386,7 @@ export function StudioDesignStage({
 
   const canResizeSelected =
     !devicePreview &&
+    !isMultiSelected &&
     Boolean(selectedStudioNode) &&
     selectedStudioNode?.id !== studioRoot.id &&
     !selectedStudioNode?.locked;

@@ -463,40 +463,49 @@ export function StudioOverlaySubArtboard({
   }
 
   if (type === "alert-dialog") {
+    const isSmall = overlayNode.overlayConfig?.size === "sm";
     return (
       <div
-        className="absolute inset-0 z-[10050] bg-black/50 backdrop-blur-xs flex items-center justify-center p-6"
+        className="absolute inset-0 z-[10050] bg-black/80 backdrop-blur-xs flex items-center justify-center p-6"
         onClick={onClose}
       >
         <div
           onClick={stopProp}
+          style={!darkPreview ? (LIGHT_PREVIEW_POPOVER_STYLE as React.CSSProperties) : undefined}
           className={cn(
-            "w-full max-w-md rounded-xl p-5 shadow-2xl ring-1 ring-foreground/10 border border-border space-y-4",
+            "w-full rounded-xl p-4 shadow-2xl ring-1 ring-foreground/10 grid gap-3",
+            isSmall ? "max-w-64" : "max-w-xs sm:max-w-sm",
             themeSurface,
           )}
         >
-          {hasSlotChildren ? (
-            renderSlotNode()
-          ) : (
-            <>
-              <div className="space-y-1.5">
-                <div className="text-sm font-semibold">{overlayTitle}</div>
-                <p className="text-xs text-muted-foreground">
-                  {overlayDescription ||
-                    "Are you sure you want to continue? This action cannot be undone."}
-                </p>
+          <StudioOverlayKindContext.Provider value={{ kind: "alert-dialog", inPortal: false }}>
+            {hasSlotChildren ? (
+              <div className={cn(darkPreview ? "dark text-foreground" : "text-zinc-900")}>
+                {renderSlotNode()}
               </div>
-              {slotCanvas}
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <Button type="button" variant="outline" size="sm" onClick={onClose}>
-                  Cancel
-                </Button>
-                <Button type="button" variant="destructive" size="sm" onClick={onClose}>
-                  Continue
-                </Button>
-              </div>
-            </>
-          )}
+            ) : (
+              <>
+                <div className="grid gap-1 text-center sm:text-left">
+                  <div className="text-sm font-medium">
+                    {overlayTitle || "Are you absolutely sure?"}
+                  </div>
+                  <p className="text-xs/relaxed text-muted-foreground text-balance md:text-pretty">
+                    {overlayDescription ||
+                      "This action cannot be undone. This will permanently delete your account and remove your data from our servers."}
+                  </p>
+                </div>
+                {slotCanvas}
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <Button type="button" variant="outline" size="sm" onClick={onClose}>
+                    Cancel
+                  </Button>
+                  <Button type="button" variant="default" size="sm" onClick={onClose}>
+                    Continue
+                  </Button>
+                </div>
+              </>
+            )}
+          </StudioOverlayKindContext.Provider>
         </div>
       </div>
     );
