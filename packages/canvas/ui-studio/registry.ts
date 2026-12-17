@@ -1188,7 +1188,7 @@ export const LEGO_COMPONENT_REGISTRY: Record<string, LegoComponentSpec> = {
     defaultInteractionKind: "overlay",
     defaultStackTier: "overlay",
     shadcnImport: "@workspace/ui/components/alert-dialog",
-    supportedVariants: ["destructive", "outline", "default"],
+    supportedVariants: ["outline", "default", "destructive"],
     sizePresets: [],
   },
   drawer: {
