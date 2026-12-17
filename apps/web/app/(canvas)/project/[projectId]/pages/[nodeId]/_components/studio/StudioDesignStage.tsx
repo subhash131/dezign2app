@@ -13,6 +13,7 @@ import {
   findParentFrame,
   findStudioNodeById,
   isDescendantOf,
+  isSidebarStudioNode,
   resolveNodeEffectiveLayout,
 } from "@workspace/canvas";
 import { BackendNode } from "@/types/canvas";
@@ -392,7 +393,9 @@ export function StudioDesignStage({
     ) => {
       if (devicePreview) return;
       const targetNode = findStudioNodeById(studioRoot, rect.nodeId);
-      if (!targetNode || targetNode.id === studioRoot.id || targetNode.locked) return;
+      if (!targetNode || targetNode.id === studioRoot.id || targetNode.locked) {
+        return;
+      }
 
       const el = queryArtboardNodeElement(rect.artboardId, rect.nodeId);
       if (!el) return;
@@ -405,9 +408,9 @@ export function StudioDesignStage({
       const effective = resolveNodeEffectiveLayout(targetNode, bp);
       const metrics = measureElementUnscaledMetrics(el, stageZoom);
       const isPinned =
-        effective.box.position === "absolute" ||
-        effective.box.position === "fixed" ||
-        effective.box.position === "sticky";
+        (effective.box.position === "absolute" ||
+          effective.box.position === "fixed") &&
+        !isSidebarStudioNode(targetNode);
 
       const startX = e.clientX;
       const startY = e.clientY;
@@ -543,12 +546,17 @@ export function StudioDesignStage({
     (e: React.MouseEvent, rect: MeasuredOverlayRect, axis: "x" | "y") => {
       if (devicePreview) return;
       const targetNode = findStudioNodeById(studioRoot, rect.nodeId);
-      if (!targetNode || targetNode.id === studioRoot.id || targetNode.locked) return;
+      if (!targetNode || targetNode.id === studioRoot.id || targetNode.locked) {
+        return;
+      }
       e.stopPropagation();
       e.preventDefault();
       const bp = resolveBreakpointFromArtboardId(rect.artboardId, viewport);
-      const patch: StudioNodeLayoutPatch =
-        axis === "x"
+      const patch: StudioNodeLayoutPatch = isSidebarStudioNode(targetNode)
+        ? axis === "x"
+          ? { widthMode: "hug", widthValue: undefined }
+          : { heightMode: "fill", heightValue: undefined }
+        : axis === "x"
           ? { widthMode: "fill", widthValue: undefined }
           : { heightMode: "hug", heightValue: undefined };
       onUpdateNode(rect.nodeId, buildViewportLayoutPatch(targetNode, bp, patch));
@@ -563,7 +571,14 @@ export function StudioDesignStage({
       artboardId: string,
       nodeEl: HTMLElement,
     ) => {
-      if (devicePreview || node.id === studioRoot.id || node.locked) return;
+      if (
+        devicePreview ||
+        node.id === studioRoot.id ||
+        node.locked ||
+        isSidebarStudioNode(node)
+      ) {
+        return;
+      }
       const targetEl = e.target as HTMLElement | null;
       if (
         targetEl?.closest(

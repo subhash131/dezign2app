@@ -20,6 +20,7 @@ import {
   StudioSizingMode,
   VisibilityRule,
   getLegoComponentSpec,
+  isSidebarStudioNode,
   resolveNodeEffectiveLayout,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
@@ -54,6 +55,7 @@ import {
   Layers,
   LayoutTemplate,
   Link2,
+  Lock,
   Minus,
   Palette,
   Plus,
@@ -83,6 +85,7 @@ function InspectorSelect({
   placeholder,
   className,
   title,
+  disabled,
 }: {
   value: string;
   onValueChange: (value: string) => void;
@@ -90,10 +93,12 @@ function InspectorSelect({
   placeholder?: string;
   className?: string;
   title?: string;
+  disabled?: boolean;
 }) {
   return (
-    <Select value={value} onValueChange={onValueChange}>
+    <Select value={value} onValueChange={onValueChange} disabled={disabled}>
       <SelectTrigger
+        disabled={disabled}
         className={cn("w-full bg-background px-2 text-xs", className)}
         title={title}
       >
@@ -284,6 +289,7 @@ export function StudioRightInspector({
     selectedNode.nodeType === "component"
       ? getLegoComponentSpec(selectedNode.componentType)
       : null;
+  const isSidebarNode = isSidebarStudioNode(selectedNode);
 
   const currentPadding = effective.frameLayout?.padding || {
     top: 16,
@@ -516,15 +522,30 @@ export function StudioRightInspector({
 
             {/* Position & Z-Index */}
             <div className="space-y-2 pt-2 border-t border-border/50">
-              <Label className="text-[11px] font-semibold">Position</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-[11px] font-semibold">Position</Label>
+                {isSidebarNode && (
+                  <span
+                    data-testid="sidebar-position-frozen-badge"
+                    className="inline-flex items-center gap-1 text-[9px] font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded"
+                    title="Sidebar position is managed automatically by Shadcn Sidebar"
+                  >
+                    <Lock className="w-2.5 h-2.5" />
+                    Frozen
+                  </span>
+                )}
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <InspectorSelect
+                  disabled={isSidebarNode}
                   value={effective.box.position}
-                  onValueChange={(val) =>
+                  onValueChange={(val) => {
+                    if (isSidebarNode) return;
                     patchLayoutForViewport({
                       position: val as StudioPositionMode,
-                    })
-                  }
+                    });
+                  }}
+                  title={isSidebarNode ? "Sidebar position is frozen" : undefined}
                   options={[
                     { value: "relative", label: "Relative (Flow)" },
                     { value: "absolute", label: "Absolute" },
@@ -555,15 +576,17 @@ export function StudioRightInspector({
                           {pinKey[0]}
                         </Label>
                         <Input
+                          disabled={isSidebarNode}
                           value={effective.box.pins?.[pinKey] || ""}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            if (isSidebarNode) return;
                             patchLayoutForViewport({
                               pins: {
                                 ...(effective.box.pins || {}),
                                 [pinKey]: e.target.value || undefined,
                               },
-                            })
-                          }
+                            });
+                          }}
                           placeholder="0px"
                           className="h-6 text-[10px] font-mono px-1.5"
                         />

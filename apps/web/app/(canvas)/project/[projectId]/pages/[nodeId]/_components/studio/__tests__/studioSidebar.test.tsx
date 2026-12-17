@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
   StudioComponentNode,
   buildDefaultPageStudioRoot,
@@ -9,10 +9,12 @@ import {
 } from "@workspace/canvas";
 import type { BackendNode } from "@/types/canvas";
 import { compileStudioTreeToFiles } from "@/lib/compiler/webClients/nextjs/v16/studioTreeCompiler";
+import { StudioDesignStage } from "../StudioDesignStage";
 import { StudioNodeRenderer } from "../StudioNodeRenderer";
 import { StudioBindingInspector } from "../StudioBindingInspector";
 import { StudioRightInspector } from "../StudioRightInspector";
 import { WebpageStudioWorkspace } from "../WebpageStudioWorkspace";
+import { resolveNextjsSegmentChain } from "../studioLayoutUtils";
 
 const mockUpsertStudioDocument = vi.fn().mockResolvedValue(undefined);
 
@@ -466,5 +468,348 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
     expect(cssFile?.content).toContain("margin-left: auto;");
     expect(cssFile?.content).toContain("align-self: flex-end;");
     expect(tsxFile?.content).toContain('<Sidebar side="right"');
+  });
+
+  it("freezes Position controls while allowing Size edits for Sidebar in StudioRightInspector", () => {
+    const sidebar = buildDefaultStudioNode({
+      id: "sb-inspector-frozen",
+      name: "Sidebar",
+      componentType: "sidebar",
+    }) as StudioComponentNode;
+    sidebar.layout = {
+      ...sidebar.layout,
+      widthMode: "fixed",
+      widthValue: "280px",
+    };
+    const root = insertStudioNode(
+      buildDefaultPageStudioRoot("Dashboard", false),
+      "root-page-dashboard",
+      sidebar,
+    );
+    const onUpdateNode = vi.fn();
+
+    const { container } = render(
+      <StudioRightInspector
+        selectedNode={sidebar}
+        studioRoot={root}
+        isRootNode={false}
+        viewport="desktop"
+        sections={[]}
+        onSelectNode={vi.fn()}
+        onUpdateNode={onUpdateNode}
+        onDeleteNode={vi.fn()}
+        onDuplicateNode={vi.fn()}
+        onWrapInFrame={vi.fn()}
+        onUnwrapFrame={vi.fn()}
+        onOpenOverlayArtboard={vi.fn()}
+        onSaveAsCustomComponent={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("sidebar-position-frozen-badge")).toHaveTextContent("Frozen");
+    expect(screen.queryByTestId("sidebar-size-frozen-badge")).toBeNull();
+
+    const selectTriggers = container.querySelectorAll('[data-slot="select-trigger"]');
+    // Position is frozen (disabled), while WidthMode, HeightMode, Overflow remain enabled
+    expect(selectTriggers.length).toBe(4);
+    expect(selectTriggers[0]).toBeDisabled();
+    expect(selectTriggers[1]).not.toBeDisabled();
+    expect(selectTriggers[2]).not.toBeDisabled();
+    expect(selectTriggers[3]).not.toBeDisabled();
+
+    // Pin input is disabled, while Size Width input is editable
+    expect(screen.getByDisplayValue("0px")).toBeDisabled();
+    const widthInput = screen.getByDisplayValue("280px");
+    expect(widthInput).not.toBeDisabled();
+
+    fireEvent.change(widthInput, { target: { value: "340px" } });
+    expect(onUpdateNode).toHaveBeenCalledWith(
+      "sb-inspector-frozen",
+      expect.objectContaining({
+        layout: expect.objectContaining({
+          widthValue: "340px",
+        }),
+      }),
+    );
+  });
+
+  it("resizes Sidebar live on canvas and compiles --sidebar-width while keeping Position sticky", async () => {
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      return window.setTimeout(() => cb(performance.now()), 0);
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      window.clearTimeout(id);
+    });
+
+    try {
+      const sidebar = buildDefaultStudioNode({
+        id: "sb-stage-resize",
+        name: "Sidebar",
+        componentType: "sidebar",
+      }) as StudioComponentNode;
+      // Dirty position should still resolve to sticky while custom width applies
+      sidebar.layout = {
+        position: "relative",
+        widthMode: "fixed",
+        widthValue: "280px",
+        heightMode: "fill",
+      };
+      const root = insertStudioNode(
+        buildDefaultPageStudioRoot("Dashboard", false),
+        "root-page-dashboard",
+        sidebar,
+      );
+      const pageNode: BackendNode = {
+        id: "page-dash",
+        type: "webPage",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a1",
+        data: {
+          label: "/dashboard",
+          studioSchemaVersion: 2,
+          studioRoot: root,
+        },
+      };
+      const chain = resolveNextjsSegmentChain(pageNode, null, [pageNode], []);
+      const onUpdateNode = vi.fn();
+
+      const { container } = render(
+        <StudioDesignStage
+          activeTargetNode={pageNode}
+          segmentChain={chain}
+          studioRoot={root}
+          childPagesForLayout={[]}
+          selectedNodeId="sb-stage-resize"
+          activeOverlayNodeId={null}
+          viewport="desktop"
+          darkPreview={false}
+          motionReplayKey={0}
+          customComponents={[]}
+          onSelectTargetNode={vi.fn()}
+          onSelectNode={vi.fn()}
+          onUpdateNode={onUpdateNode}
+          onInsertIntoFrame={vi.fn()}
+          onMoveNode={vi.fn()}
+          onOpenOverlay={vi.fn()}
+          onCloseOverlay={vi.fn()}
+        />,
+      );
+
+      const stageEl = screen.getByTestId("studio-stage-viewport");
+      Object.defineProperty(stageEl, "clientWidth", { configurable: true, value: 1200 });
+      Object.defineProperty(stageEl, "clientHeight", { configurable: true, value: 800 });
+      Object.defineProperty(stageEl, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({
+          left: 0,
+          top: 0,
+          right: 1200,
+          bottom: 800,
+          width: 1200,
+          height: 800,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }),
+      });
+
+      const sbEl = container.querySelector(
+        '[data-artboard-id="single-desktop"][data-node-id="sb-stage-resize"]',
+      ) as HTMLElement;
+      expect(sbEl.style.width).toBe("280px");
+      expect(sbEl.style.position).toBe("sticky");
+      const sidebarWrapper = sbEl.querySelector('[data-slot="sidebar-wrapper"]') as HTMLElement;
+      expect(sidebarWrapper.className).toContain("w-full");
+      const sidebarSlot = sbEl.querySelector('[data-slot="sidebar"]') as HTMLElement;
+      expect(sidebarSlot.className).toContain("w-full");
+      expect(sidebarSlot.className).toContain("flex-1");
+
+      Object.defineProperty(sbEl, "offsetWidth", { configurable: true, value: 280 });
+      Object.defineProperty(sbEl, "offsetHeight", { configurable: true, value: 600 });
+      Object.defineProperty(sbEl, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({
+          left: 24,
+          top: 24,
+          right: 304,
+          bottom: 624,
+          width: 280,
+          height: 600,
+          x: 24,
+          y: 24,
+          toJSON: () => ({}),
+        }),
+      });
+
+      await act(async () => {
+        fireEvent.scroll(stageEl);
+        await new Promise((r) => setTimeout(r, 15));
+      });
+
+      const eHandle = container.querySelector('[data-resize-handle="e"]') as HTMLElement;
+      expect(eHandle).toBeTruthy();
+
+      fireEvent.mouseDown(eHandle, { clientX: 304, clientY: 320 });
+      fireEvent.mouseMove(window, { clientX: 364, clientY: 320 });
+      expect(sbEl.style.width).toBe("340px");
+      fireEvent.mouseUp(window, { clientX: 364, clientY: 320 });
+
+      expect(onUpdateNode).toHaveBeenCalledWith("sb-stage-resize", {
+        layout: expect.objectContaining({
+          widthMode: "fixed",
+          widthValue: "340px",
+        }),
+      });
+
+      // Double-click East handle resets Sidebar width to Fit (hug)
+      onUpdateNode.mockClear();
+      fireEvent.doubleClick(eHandle);
+      expect(onUpdateNode).toHaveBeenCalledWith("sb-stage-resize", {
+        layout: expect.objectContaining({
+          widthMode: "hug",
+          widthValue: undefined,
+        }),
+      });
+
+      // Freeform pointer drag must not convert sidebar to position: absolute
+      onUpdateNode.mockClear();
+      fireEvent.mouseDown(sbEl, { button: 0, clientX: 100, clientY: 100 });
+      fireEvent.mouseMove(window, { clientX: 200, clientY: 180 });
+      fireEvent.mouseUp(window, { clientX: 200, clientY: 180 });
+      expect(onUpdateNode).not.toHaveBeenCalled();
+
+      // Compiled TSX & CSS honor custom width + --sidebar-width while keeping position sticky
+      const files = compileStudioTreeToFiles({
+        rootFrame: root,
+        outputDir: "components/pages",
+        compName: "DashboardPage",
+      });
+      const tsxFile = files.find((f) => f.filename.endsWith("DashboardPage.tsx"));
+      const cssFile = files.find((f) => f.filename.endsWith("DashboardPage.module.css"));
+      expect(tsxFile?.content).toContain('"--sidebar-width": "280px"');
+      expect(cssFile?.content).toContain("position: sticky;");
+      expect(cssFile?.content).toContain("width: 280px;");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("persists resized Sidebar width after mouseUp inside full WebpageStudioWorkspace", async () => {
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      return window.setTimeout(() => cb(performance.now()), 0);
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      window.clearTimeout(id);
+    });
+
+    try {
+      mockUpsertStudioDocument.mockClear();
+      const layoutNode: BackendNode = {
+        id: "layout-ws-resize",
+        type: "webPage",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: {
+          label: "layout",
+          isLayout: true,
+          sections: [
+            {
+              id: "sec-nav",
+              name: "Navigation",
+              renderMode: "server",
+              loadStrategy: "eager",
+              actions: [],
+              componentBindings: [
+                {
+                  id: "sb-ws",
+                  name: "AppSidebar",
+                  label: "AppSidebar",
+                  componentType: "sidebar",
+                  variant: "sidebar",
+                  propMappings: {
+                    sidebarTitle: "Workspace",
+                    sidebarSide: "left",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      };
+
+      const { container } = render(
+        <WebpageStudioWorkspace
+          projectId="proj-1"
+          projectName="Test"
+          pageNode={layoutNode}
+          webAppNode={null}
+          allNodes={[layoutNode]}
+          allEdges={[]}
+          outputDir="D:/mock-workspace"
+        />,
+      );
+
+      const stageEl = screen.getByTestId("studio-stage-viewport");
+      Object.defineProperty(stageEl, "clientWidth", { configurable: true, value: 1200 });
+      Object.defineProperty(stageEl, "clientHeight", { configurable: true, value: 800 });
+      Object.defineProperty(stageEl, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({
+          left: 0,
+          top: 0,
+          right: 1200,
+          bottom: 800,
+          width: 1200,
+          height: 800,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }),
+      });
+
+      const sbEl = container.querySelector(
+        '[data-artboard-id="single-desktop"][data-node-id="sb-ws"]',
+      ) as HTMLElement;
+      expect(sbEl.style.width).toBe("fit-content");
+      Object.defineProperty(sbEl, "offsetWidth", { configurable: true, value: 248 });
+      Object.defineProperty(sbEl, "offsetHeight", { configurable: true, value: 600 });
+      Object.defineProperty(sbEl, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({
+          left: 24,
+          top: 24,
+          right: 272,
+          bottom: 624,
+          width: 248,
+          height: 600,
+          x: 24,
+          y: 24,
+          toJSON: () => ({}),
+        }),
+      });
+
+      // Select sidebar
+      fireEvent.click(sbEl);
+      await act(async () => {
+        fireEvent.scroll(stageEl);
+        await new Promise((r) => setTimeout(r, 15));
+      });
+
+      const eHandle = container.querySelector('[data-resize-handle="e"]') as HTMLElement;
+      expect(eHandle).toBeTruthy();
+
+      // Drag East handle +100px (248 -> 348) and release
+      fireEvent.mouseDown(eHandle, { clientX: 272, clientY: 320 });
+      fireEvent.mouseMove(window, { clientX: 372, clientY: 320 });
+      expect(sbEl.style.width).toBe("348px");
+      fireEvent.mouseUp(window, { clientX: 372, clientY: 320 });
+
+      // Width must remain 348px after activeLiveBox clears on mouseUp!
+      expect(sbEl.style.width).toBe("348px");
+      expect(screen.getByDisplayValue("348px")).toBeInTheDocument();
+      expect(mockUpsertStudioDocument).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

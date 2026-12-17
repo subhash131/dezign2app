@@ -23,10 +23,12 @@ import {
   findParentFrame,
   findStudioNodeById,
   insertStudioNode,
+  isSidebarStudioNode,
   moveStudioNode,
   pageRouteToUrl,
   parsePageRoute,
   resolveNodeEffectiveLayout,
+  sanitizeSidebarStudioNode,
   unwrapStudioFrame,
   updateStudioNodeById,
   wrapStudioNodeInFrame,
@@ -380,6 +382,9 @@ export function WebpageStudioWorkspace({
     return merged;
   }, [dbStudioDocs, localStudioDocs]);
 
+  const studioDocsMapRef = useRef<Record<string, StudioDocumentRecord>>({});
+  studioDocsMapRef.current = studioDocsMap;
+
   const effectiveAllNodes = useMemo(
     () => mergeStudioDocumentsIntoNodes(allNodes, studioDocsMap),
     [allNodes, studioDocsMap],
@@ -524,7 +529,8 @@ export function WebpageStudioWorkspace({
       const normalizedRoot = isLayoutTarget
         ? ensureLayoutHasChildrenSlot(nextRoot)
         : nextRoot;
-      const now = Date.now();
+      const prevUpdatedAt = studioDocsMapRef.current[activeTargetNode.id]?.updatedAt ?? 0;
+      const now = Math.max(Date.now(), prevUpdatedAt + 1);
       const layoutScope = activeTargetNode.data?.layoutScope;
 
       setLocalStudioDocs((prev) => ({
@@ -560,13 +566,18 @@ export function WebpageStudioWorkspace({
 
   const handleUpdateNode = useCallback(
     (nodeId: string, patch: Partial<StudioNode>) => {
-      let next = updateStudioNodeById(studioRoot, nodeId, (node) => ({
-        ...node,
-        ...patch,
-      }) as StudioNode);
+      let next = updateStudioNodeById(studioRoot, nodeId, (node) => {
+        const merged = {
+          ...node,
+          ...patch,
+        } as StudioNode;
+        return isSidebarStudioNode(merged) ? sanitizeSidebarStudioNode(merged) : merged;
+      });
 
       const nextSidebarSide =
-        patch.propMappings && "sidebarSide" in patch.propMappings
+        "propMappings" in patch &&
+        patch.propMappings &&
+        "sidebarSide" in patch.propMappings
           ? patch.propMappings.sidebarSide
           : undefined;
       if (nextSidebarSide === "left" || nextSidebarSide === "right") {
@@ -606,15 +617,16 @@ export function WebpageStudioWorkspace({
         componentType,
         customComponentId,
       });
-      const newNode: StudioNode = initialLayoutPatch
-        ? {
-            ...baseNode,
-            layout: {
-              ...baseNode.layout,
-              ...initialLayoutPatch,
-            },
-          }
-        : baseNode;
+      const newNode: StudioNode =
+        initialLayoutPatch && componentType !== "sidebar"
+          ? {
+              ...baseNode,
+              layout: {
+                ...baseNode.layout,
+                ...initialLayoutPatch,
+              },
+            }
+          : baseNode;
 
       const next = insertStudioNode(studioRoot, frameId, newNode, index);
       persistStudioRoot(next);

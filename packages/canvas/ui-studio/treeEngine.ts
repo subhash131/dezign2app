@@ -33,6 +33,82 @@ export const DEFAULT_FRAME_LAYOUT: StudioFrameLayout = {
   justifyContent: "start",
 };
 
+export function isSidebarStudioNode(
+  node: StudioNode | null | undefined,
+): node is StudioComponentNode {
+  return Boolean(
+    node && node.nodeType === "component" && node.componentType === "sidebar",
+  );
+}
+
+export function applyFrozenSidebarPosition(
+  layout?: Partial<StudioBoxLayout>,
+): StudioBoxLayout {
+  return {
+    ...(layout || {}),
+    position: "sticky",
+    pins: { top: "0px" },
+    widthMode: layout?.widthMode || "hug",
+    heightMode: layout?.heightMode || "fill",
+    minHeight:
+      layout?.heightMode === undefined ? layout?.minHeight ?? "420px" : layout?.minHeight,
+    overflow: layout?.overflow ?? "visible",
+    zIndex: layout?.zIndex ?? 20,
+  };
+}
+
+export function stripSidebarFrozenPositionFromPatch(
+  patch: StudioNodeLayoutPatch | undefined,
+): StudioNodeLayoutPatch | undefined {
+  if (!patch) return undefined;
+  const next: StudioNodeLayoutPatch = { ...patch };
+  delete next.position;
+  delete next.pins;
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+export function sanitizeSidebarStudioNode(
+  node: StudioComponentNode,
+): StudioComponentNode {
+  if (!isSidebarStudioNode(node)) return node;
+  const frozenLayout = applyFrozenSidebarPosition(node.layout);
+  const layoutChanged =
+    node.layout.position !== frozenLayout.position ||
+    node.layout.pins?.top !== frozenLayout.pins?.top ||
+    node.layout.pins?.right !== undefined ||
+    node.layout.pins?.bottom !== undefined ||
+    node.layout.pins?.left !== undefined;
+
+  const cleanTablet = stripSidebarFrozenPositionFromPatch(node.responsive?.tablet);
+  const cleanMobile = stripSidebarFrozenPositionFromPatch(node.responsive?.mobile);
+  const hasResponsive = Boolean(cleanTablet || cleanMobile);
+  const nextResponsive = hasResponsive
+    ? {
+        ...(cleanTablet ? { tablet: cleanTablet } : {}),
+        ...(cleanMobile ? { mobile: cleanMobile } : {}),
+      }
+    : undefined;
+
+  const tabletChanged =
+    JSON.stringify(node.responsive?.tablet ?? null) !==
+    JSON.stringify(cleanTablet ?? null);
+  const mobileChanged =
+    JSON.stringify(node.responsive?.mobile ?? null) !==
+    JSON.stringify(cleanMobile ?? null);
+  const responsiveChanged =
+    tabletChanged || mobileChanged || (!hasResponsive && node.responsive !== undefined);
+
+  if (!layoutChanged && !responsiveChanged) {
+    return node;
+  }
+
+  return {
+    ...node,
+    layout: frozenLayout,
+    responsive: nextResponsive,
+  };
+}
+
 export interface EffectiveNodeLayout {
   box: StudioBoxLayout;
   frameLayout?: StudioFrameLayout;
@@ -59,7 +135,7 @@ export function resolveNodeEffectiveLayout(
     };
   }
 
-  const box: StudioBoxLayout = {
+  const rawBox: StudioBoxLayout = {
     ...node.layout,
     ...(patch.position !== undefined ? { position: patch.position } : {}),
     ...(patch.pins !== undefined ? { pins: patch.pins } : {}),
@@ -72,7 +148,11 @@ export function resolveNodeEffectiveLayout(
     ...(patch.minHeight !== undefined ? { minHeight: patch.minHeight } : {}),
     ...(patch.maxHeight !== undefined ? { maxHeight: patch.maxHeight } : {}),
     ...(patch.overflow !== undefined ? { overflow: patch.overflow } : {}),
+    ...(patch.zIndex !== undefined ? { zIndex: patch.zIndex } : {}),
   };
+  const box: StudioBoxLayout = isSidebarStudioNode(node)
+    ? applyFrozenSidebarPosition(rawBox)
+    : rawBox;
 
   let frameLayout: StudioFrameLayout | undefined =
     node.nodeType === "frame" ? { ...node.frameLayout } : undefined;
@@ -484,7 +564,13 @@ export function getDefaultBoxForComponentType(
     case "topbar":
       return { position: "sticky", pins: { top: "0px" }, widthMode: "fill", heightMode: "hug", zIndex: 30 };
     case "sidebar":
-      return { position: "sticky", pins: { top: "0px" }, widthMode: "hug", heightMode: "fill", minHeight: "420px", zIndex: 20 };
+      return applyFrozenSidebarPosition({
+        widthMode: "hug",
+        heightMode: "fill",
+        minHeight: "420px",
+        overflow: "visible",
+        zIndex: 20,
+      });
     case "button":
     case "button-group":
     case "badge":
@@ -972,7 +1058,7 @@ function convertSectionBindingToStudioNode(
       ...baseBox,
       ...(widthRatio ? { widthMode: "relative", widthValue: widthRatio } : {}),
     },
-    ...(b.grid?.mobile?.mode === "custom"
+    ...(isSidebar || b.grid?.mobile?.mode === "custom"
       ? {}
       : {
           responsive: {

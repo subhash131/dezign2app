@@ -3,11 +3,13 @@ import {
   ensureSidebarSlots,
   findParentFrame,
   findStudioNodeById,
+  isSidebarStudioNode,
   migrateSectionsGridToStudioTree,
   moveStudioNode,
   pageRouteToFolderPath,
   pageRouteToUrl,
   resolveNodeEffectiveLayout,
+  sanitizeSidebarStudioNode,
   updateStudioNodeById,
 } from "@workspace/canvas";
 import type {
@@ -593,6 +595,9 @@ function normalizeStudioNodeTree(node: StudioNode): StudioNode {
   }
   if (node.nodeType === "component") {
     let nextNode = ensureSidebarSlots(node);
+    if (isSidebarStudioNode(nextNode)) {
+      nextNode = sanitizeSidebarStudioNode(nextNode);
+    }
     if (nextNode.slots) {
       let slotsChanged = false;
       const nextSlots: Record<string, StudioFrameNode> = {};
@@ -639,25 +644,6 @@ export function syncSidebarNodePositionForSide(
     if (isAlreadyAtTarget) return root;
     const targetIndex = side === "right" ? parentInfo.parent.children.length : 0;
     return moveStudioNode(root, nodeId, parentInfo.parent.id, targetIndex);
-  }
-
-  if (
-    parentDisplay === "free" ||
-    target.layout.position === "absolute" ||
-    target.layout.position === "fixed"
-  ) {
-    const pins = target.layout.pins || {};
-    const nextPins =
-      side === "right"
-        ? { ...pins, right: pins.right ?? pins.left ?? "0px", left: undefined }
-        : { ...pins, left: pins.left ?? pins.right ?? "0px", right: undefined };
-    return updateStudioNodeById(root, nodeId, (n) => ({
-      ...n,
-      layout: {
-        ...n.layout,
-        pins: nextPins,
-      },
-    }));
   }
 
   return root;

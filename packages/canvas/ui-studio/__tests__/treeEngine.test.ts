@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PageSection } from "../../types/simulation";
 import {
+  applyFrozenSidebarPosition,
   buildDefaultPageStudioRoot,
   buildDefaultStudioNode,
   countChildrenSlots,
@@ -9,12 +10,15 @@ import {
   ensureLayoutHasChildrenSlot,
   findStudioNodeById,
   insertStudioNode,
+  isSidebarStudioNode,
   migrateSectionsGridToStudioTree,
   moveStudioNode,
   resolveNodeEffectiveLayout,
+  sanitizeSidebarStudioNode,
   unwrapStudioFrame,
   wrapStudioNodeInFrame,
 } from "../treeEngine";
+import type { StudioComponentNode } from "../../types/studio";
 
 describe("Studio treeEngine", () => {
   it("supports insert, wrap, unwrap, duplicate, and move without cycles", () => {
@@ -200,5 +204,64 @@ describe("Studio treeEngine", () => {
       expect(divNode.frameLayout.padding).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
       expect(divNode.children).toEqual([]);
     }
+  });
+
+  it("freezes sidebar position across breakpoints while preserving editable sizes", () => {
+    const sidebar = buildDefaultStudioNode({
+      id: "sb-frozen-pos",
+      name: "Sidebar",
+      componentType: "sidebar",
+    }) as StudioComponentNode;
+    expect(isSidebarStudioNode(sidebar)).toBe(true);
+
+    const mutated: StudioComponentNode = {
+      ...sidebar,
+      layout: {
+        position: "relative",
+        pins: { left: "24px", top: "40px" },
+        widthMode: "fixed",
+        widthValue: "340px",
+        heightMode: "fixed",
+        heightValue: "560px",
+        minWidth: "200px",
+        maxWidth: "480px",
+        overflow: "auto",
+        zIndex: 35,
+      },
+      responsive: {
+        tablet: { position: "fixed", widthMode: "fixed", widthValue: "280px", hidden: true },
+        mobile: { position: "absolute", pins: { right: "0px" }, widthMode: "fill" },
+      },
+    };
+
+    const effectiveDesktop = resolveNodeEffectiveLayout(mutated, "desktop");
+    expect(effectiveDesktop.box).toEqual(
+      applyFrozenSidebarPosition({
+        widthMode: "fixed",
+        widthValue: "340px",
+        heightMode: "fixed",
+        heightValue: "560px",
+        minWidth: "200px",
+        maxWidth: "480px",
+        overflow: "auto",
+        zIndex: 35,
+      }),
+    );
+
+    const effectiveMobile = resolveNodeEffectiveLayout(mutated, "mobile");
+    expect(effectiveMobile.box.position).toBe("sticky");
+    expect(effectiveMobile.box.pins).toEqual({ top: "0px" });
+    expect(effectiveMobile.box.widthMode).toBe("fill");
+    expect(effectiveMobile.hidden).toBe(true);
+
+    const sanitized = sanitizeSidebarStudioNode(mutated);
+    expect(sanitized.layout.position).toBe("sticky");
+    expect(sanitized.layout.pins).toEqual({ top: "0px" });
+    expect(sanitized.layout.widthMode).toBe("fixed");
+    expect(sanitized.layout.widthValue).toBe("340px");
+    expect(sanitized.responsive).toEqual({
+      tablet: { widthMode: "fixed", widthValue: "280px", hidden: true },
+      mobile: { widthMode: "fill" },
+    });
   });
 });

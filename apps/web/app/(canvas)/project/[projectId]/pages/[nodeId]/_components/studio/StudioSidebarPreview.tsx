@@ -47,12 +47,16 @@ import { resolveSidebarLucideIcon } from "./studioSidebarIcons";
 interface StudioSidebarPreviewProps {
   binding: SectionComponentBinding;
   studioNode?: StudioComponentNode;
+  fillContainerWidth?: boolean;
+  disableWidthTransition?: boolean;
   renderSlotFrame?: (slotFrame: StudioFrameNode, slotKey: string) => React.ReactNode;
 }
 
 export function StudioSidebarPreview({
   binding,
   studioNode,
+  fillContainerWidth,
+  disableWidthTransition = false,
   renderSlotFrame,
 }: StudioSidebarPreviewProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -120,9 +124,17 @@ export function StudioSidebarPreview({
 
   const isIconCollapsed = collapsible === "icon" && collapsed;
   const isOffcanvasCollapsed = collapsible === "offcanvas" && collapsed;
+  const stretchExpandedWidth =
+    !isIconCollapsed &&
+    (fillContainerWidth ??
+      Boolean(studioNode && studioNode.layout?.widthMode !== "hug"));
 
   const providerStyle = {
-    "--sidebar-width": isIconCollapsed ? "3.25rem" : "15.5rem",
+    "--sidebar-width": isIconCollapsed
+      ? "3.25rem"
+      : stretchExpandedWidth
+        ? "100%"
+        : "15.5rem",
     "--sidebar-width-icon": "3.25rem",
   } as React.ComponentProps<typeof SidebarProvider>["style"];
 
@@ -162,7 +174,8 @@ export function StudioSidebarPreview({
   return (
     <SidebarProvider
       className={cn(
-        "min-h-0 h-full w-auto relative",
+        "min-h-0 h-full relative",
+        stretchExpandedWidth ? "w-full" : "w-auto",
         side === "right" && "justify-end",
         variant === "inset" && "bg-sidebar/40 p-1.5",
       )}
@@ -175,6 +188,7 @@ export function StudioSidebarPreview({
         data-side={side}
         className={cn(
           "group relative h-full flex",
+          stretchExpandedWidth && "w-full min-w-0",
           side === "right" && "ml-auto",
         )}
       >
@@ -183,8 +197,13 @@ export function StudioSidebarPreview({
           variant={variant}
           side={side}
           className={cn(
-            "relative transition-[width] duration-200 ease-linear h-full",
-            isIconCollapsed ? "w-13" : "w-62",
+            "relative h-full",
+            !disableWidthTransition && "transition-[width] duration-200 ease-linear",
+            isIconCollapsed
+              ? "w-13"
+              : stretchExpandedWidth
+                ? "flex-1 min-w-0 w-full"
+                : "w-62",
             variant === "floating"
               ? "rounded-xl border border-sidebar-border shadow-md m-1.5 h-[calc(100%-0.75rem)]"
               : variant === "inset"

@@ -214,6 +214,8 @@ interface StudioBrickRendererProps {
   studioNode?: StudioComponentNode;
   customComponents?: CustomStudioComponent[];
   motionReplayKey?: number;
+  fillSidebarWidth?: boolean;
+  disableSidebarWidthTransition?: boolean;
   renderSlotFrame?: (slotFrame: StudioFrameNode, slotKey: string) => React.ReactNode;
   onOpenOverlay?: (bindingId: string) => void;
 }
@@ -223,6 +225,8 @@ export function StudioBrickRenderer({
   studioNode,
   customComponents = [],
   motionReplayKey = 0,
+  fillSidebarWidth,
+  disableSidebarWidthTransition = false,
   renderSlotFrame,
   onOpenOverlay,
 }: StudioBrickRendererProps) {
@@ -1060,6 +1064,8 @@ export function StudioBrickRenderer({
           <StudioSidebarPreview
             binding={binding}
             studioNode={studioNode}
+            fillContainerWidth={fillSidebarWidth}
+            disableWidthTransition={disableSidebarWidthTransition}
             renderSlotFrame={renderSlotFrame}
           />
         );

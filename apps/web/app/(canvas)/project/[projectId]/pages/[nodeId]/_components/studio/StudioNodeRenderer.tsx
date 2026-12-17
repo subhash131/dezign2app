@@ -11,6 +11,7 @@ import {
   StudioFrameDisplay,
   StudioNode,
   isDescendantOf,
+  isSidebarStudioNode,
   resolveNodeEffectiveLayout,
   resolveStackTierZIndex,
 } from "@workspace/canvas";
@@ -450,6 +451,7 @@ export function StudioNodeRenderer({
     !isRoot &&
     !node.locked &&
     !editingText &&
+    !isSidebarStudioNode(node) &&
     (effective.box.position === "absolute" || parentDisplay === "free");
 
   const isHtml5Draggable =
@@ -606,6 +608,13 @@ export function StudioNodeRenderer({
         studioNode={node}
         customComponents={customComponents}
         motionReplayKey={motionReplayKey}
+        fillSidebarWidth={
+          effective.box.widthMode !== "hug" ||
+          Boolean(isLiveTarget && activeLiveBox?.width !== undefined)
+        }
+        disableSidebarWidthTransition={Boolean(
+          isLiveTarget && activeLiveBox?.width !== undefined,
+        )}
         renderSlotFrame={(slotFrame) => (
           <StudioNodeRenderer
             key={slotFrame.id}

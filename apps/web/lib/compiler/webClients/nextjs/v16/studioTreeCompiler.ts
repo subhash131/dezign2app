@@ -12,9 +12,12 @@ import {
   StudioNode,
   StudioNodeLayoutPatch,
   VisibilityRule,
+  applyFrozenSidebarPosition,
   collectStudioComponentNodes,
+  isSidebarStudioNode,
   resolveNodeBinding,
   resolveStackTierZIndex,
+  stripSidebarFrozenPositionFromPatch,
 } from "@workspace/canvas";
 import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
 import { EventComponentMeta } from "./eventGenerators";
@@ -787,11 +790,14 @@ ${actionEntries.join("\n")}
     const safeId = toSafeCssIdent(node.id);
     const className = `node_${safeId}`;
     const stackZ = resolveStackTierZIndex(node.stackTier, node.zOrder);
-    const boxDecls = buildBoxCssDeclarations(node.layout, parentDisplay, stackZ);
+    const isSidebar = isSidebarStudioNode(node);
+    const resolvedBoxLayout = isSidebar
+      ? applyFrozenSidebarPosition(node.layout)
+      : node.layout;
+    const boxDecls = buildBoxCssDeclarations(resolvedBoxLayout, parentDisplay, stackZ);
     if (
-      node.nodeType === "component" &&
-      node.componentType === "sidebar" &&
-      node.layout.widthMode !== "fill"
+      isSidebar &&
+      resolvedBoxLayout.widthMode !== "fill"
     ) {
       const sideBinding = resolveNodeBinding(node, "sidebarSide");
       const rawSide =
@@ -799,13 +805,19 @@ ${actionEntries.join("\n")}
           ? String(sideBinding.value ?? "")
           : node.propMappings?.sidebarSide || "left";
       if (rawSide === "right") {
-        if (node.layout.position === "absolute" || node.layout.position === "fixed") {
-          if (node.layout.pins?.left === undefined && node.layout.pins?.right === undefined) {
+        if (
+          resolvedBoxLayout.position === "absolute" ||
+          resolvedBoxLayout.position === "fixed"
+        ) {
+          if (
+            resolvedBoxLayout.pins?.left === undefined &&
+            resolvedBoxLayout.pins?.right === undefined
+          ) {
             boxDecls.push(`  right: 0px;`);
           }
         } else {
           boxDecls.push(`  margin-left: auto;`);
-          if (node.layout.maxWidth) {
+          if (resolvedBoxLayout.maxWidth) {
             boxDecls.push(`  margin-right: 0;`);
           }
           if (parentDisplay === "stack-v" || !parentDisplay) {
@@ -833,9 +845,12 @@ ${actionEntries.join("\n")}
       `}`,
     );
 
-    if (node.responsive?.tablet) {
+    const tabletPatch = isSidebar
+      ? stripSidebarFrozenPositionFromPatch(node.responsive?.tablet)
+      : node.responsive?.tablet;
+    if (tabletPatch) {
       const tDecls = buildResponsivePatchDeclarations(
-        node.responsive.tablet,
+        tabletPatch,
         parentDisplay,
       );
       if (tDecls.length > 0) {
@@ -843,9 +858,12 @@ ${actionEntries.join("\n")}
       }
     }
 
-    if (node.responsive?.mobile) {
+    const mobilePatch = isSidebar
+      ? stripSidebarFrozenPositionFromPatch(node.responsive?.mobile)
+      : node.responsive?.mobile;
+    if (mobilePatch) {
       const mDecls = buildResponsivePatchDeclarations(
-        node.responsive.mobile,
+        mobilePatch,
         parentDisplay,
       );
       if (mDecls.length > 0) {
@@ -1555,7 +1573,21 @@ ${actionEntries.join("\n")}
 
         addShadcnImport("@workspace/ui/components/sidebar", sidebarSymbols);
 
-        return `<SidebarProvider className="min-h-0 h-full w-auto">
+        const customWidthVal =
+          (item.layout.widthMode === "fixed" ||
+            item.layout.widthMode === "viewport" ||
+            item.layout.widthMode === "relative") &&
+          item.layout.widthValue
+            ? item.layout.widthValue
+            : item.layout.widthMode === "fill"
+              ? "100%"
+              : null;
+        const providerWidthClass = customWidthVal ? "w-full" : "w-auto";
+        const providerStyleAttr = customWidthVal
+          ? ` style={{ "--sidebar-width": ${JSON.stringify(customWidthVal)} } as React.CSSProperties}`
+          : "";
+
+        return `<SidebarProvider className="min-h-0 h-full ${providerWidthClass}"${providerStyleAttr}>
           <Sidebar side="${side}" variant="${variant}" collapsible="${collapsible}">
             <SidebarHeader>
               <div className="flex items-center justify-between gap-2 px-2 py-1">
