@@ -9,6 +9,7 @@ import {
   SectionComponentBinding,
   StudioComponentNode,
   StudioFrameNode,
+  resolveBorderRadiusCss,
 } from "@workspace/canvas";
 import type { PopoverContent } from "@workspace/ui/components/popover";
 
@@ -87,8 +88,9 @@ export function styleConfigToReactStyle(style?: DesignStyleConfig): React.CSSPro
   if (style.borderColor || style.borderWidth) {
     css.border = `${style.borderWidth || "1"}px solid ${style.borderColor || "hsl(var(--border))"}`;
   }
-  if (style.borderRadius && RADIUS_PX[style.borderRadius]) {
-    css.borderRadius = RADIUS_PX[style.borderRadius];
+  const resolvedRadius = resolveBorderRadiusCss(style.borderRadius, RADIUS_PX);
+  if (resolvedRadius) {
+    css.borderRadius = resolvedRadius;
   }
   if (style.shadow && SHADOW_CSS[style.shadow]) {
     css.boxShadow = SHADOW_CSS[style.shadow];

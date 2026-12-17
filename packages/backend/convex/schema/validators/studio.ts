@@ -235,16 +235,7 @@ export const designStyleConfigValidator = v.object({
   borderWidth: v.optional(
     v.union(v.literal("0"), v.literal("1"), v.literal("2"), v.literal("4")),
   ),
-  borderRadius: v.optional(
-    v.union(
-      v.literal("none"),
-      v.literal("sm"),
-      v.literal("md"),
-      v.literal("lg"),
-      v.literal("xl"),
-      v.literal("full"),
-    ),
-  ),
+  borderRadius: v.optional(v.string()),
   shadow: v.optional(
     v.union(v.literal("none"), v.literal("sm"), v.literal("md"), v.literal("lg")),
   ),

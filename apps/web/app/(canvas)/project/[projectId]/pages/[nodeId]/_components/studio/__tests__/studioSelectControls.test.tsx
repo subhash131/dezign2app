@@ -52,10 +52,7 @@ describe("Studio shadcn Select controls", () => {
     expect(container.querySelectorAll('[data-slot="select-trigger"]').length).toBeGreaterThan(0);
     expect(screen.getAllByRole("combobox").length).toBeGreaterThan(0);
     expect(screen.getByText("Relative (Flow)")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /Tokens/i }));
-    expect(container.querySelectorAll("select")).toHaveLength(0);
-    expect(container.querySelectorAll('[data-slot="select-trigger"]').length).toBeGreaterThan(0);
+    expect(screen.getByText("Appearance")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Data/i }));
     expect(container.querySelectorAll("select")).toHaveLength(0);

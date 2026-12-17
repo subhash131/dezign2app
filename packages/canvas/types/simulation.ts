@@ -487,12 +487,14 @@ export interface ContainerLayoutConfig {
   justify?: "start" | "center" | "end" | "between";
 }
 
+export type BorderRadiusPreset = "none" | "sm" | "md" | "lg" | "xl" | "full";
+
 export interface DesignStyleConfig {
   background?: string;
   textColor?: string;
   borderColor?: string;
   borderWidth?: "0" | "1" | "2" | "4";
-  borderRadius?: "none" | "sm" | "md" | "lg" | "xl" | "full";
+  borderRadius?: BorderRadiusPreset | (string & {});
   shadow?: "none" | "sm" | "md" | "lg";
   padding?: string;
   fontSize?: "xs" | "sm" | "base" | "lg" | "xl" | "2xl" | "3xl";

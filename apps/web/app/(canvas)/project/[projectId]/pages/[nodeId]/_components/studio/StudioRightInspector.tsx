@@ -153,7 +153,7 @@ export function StudioRightInspector({
   onSaveAsCustomComponent,
   className,
 }: StudioRightInspectorProps) {
-  const [tab, setTab] = useState<"layout" | "style" | "data" | "motion">("layout");
+  const [tab, setTab] = useState<"style" | "data" | "motion">("style");
 
   const parentOwner = React.useMemo(() => {
     if (!studioRoot || !selectedNode || selectedNode.id === studioRoot.id) return null;
@@ -386,12 +386,11 @@ export function StudioRightInspector({
         </div>
       )}
 
-      {/* 4 Inspector Tabs */}
-      <div className="p-1.5 border-b border-sidebar-border grid grid-cols-4 gap-1 shrink-0">
+      {/* 3 Inspector Tabs */}
+      <div className="p-1.5 border-b border-sidebar-border grid grid-cols-3 gap-1 shrink-0">
         {(
           [
-            { id: "layout", label: "Style", icon: Box },
-            { id: "style", label: "Tokens", icon: Palette },
+            { id: "style", label: "Style", icon: Palette },
             { id: "data", label: "Data", icon: Database },
             { id: "motion", label: "Motion", icon: Zap },
           ] as const
@@ -447,7 +446,7 @@ export function StudioRightInspector({
 
       <ScrollArea className="flex-1 min-h-0">
         <div className="p-3 pb-10">
-        {tab === "layout" && (
+        {tab === "style" && (
           <div className="space-y-4">
             {selectedNode.nodeType === "component" &&
               selectedNode.componentType === "sidebar" && (
@@ -1117,6 +1116,205 @@ export function StudioRightInspector({
               </div>
             )}
 
+            {/* Appearance / Design Tokens */}
+            <div className="space-y-3 pt-2 border-t border-border/50">
+              <Label className="text-[11px] font-semibold">Appearance</Label>
+              {spec && spec.supportedVariants.length > 1 && selectedNode.nodeType === "component" && (
+                <div className="space-y-1">
+                  <Label className="text-[11px]">Variant</Label>
+                  <InspectorSelect
+                    value={selectedNode.variant || "default"}
+                    onValueChange={(val) =>
+                      onUpdateNode(selectedNode.id, { variant: val })
+                    }
+                    options={spec.supportedVariants.map((v) => ({
+                      value: v,
+                      label: v,
+                    }))}
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Background</Label>
+                  <Input
+                    value={style.background || ""}
+                    onChange={(e) => patchStyle({ background: e.target.value || undefined })}
+                    placeholder="e.g. #1e293b"
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Text Color</Label>
+                  <Input
+                    value={style.textColor || ""}
+                    onChange={(e) => patchStyle({ textColor: e.target.value || undefined })}
+                    placeholder="e.g. #f8fafc"
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Radius</Label>
+                  {(() => {
+                    const PRESETS = new Set(["none", "sm", "md", "lg", "xl", "full"]);
+                    const rawRadius = style.borderRadius;
+                    const isCustomRadius = Boolean(rawRadius && !PRESETS.has(rawRadius));
+                    return (
+                      <>
+                        <InspectorSelect
+                          value={isCustomRadius ? "custom" : rawRadius || "md"}
+                          onValueChange={(val) => {
+                            if (val === "custom") {
+                              patchStyle({
+                                borderRadius: isCustomRadius ? rawRadius : "8px",
+                              });
+                            } else {
+                              patchStyle({
+                                borderRadius: val as DesignStyleConfig["borderRadius"],
+                              });
+                            }
+                          }}
+                          options={[
+                            { value: "none", label: "None" },
+                            { value: "sm", label: "SM" },
+                            { value: "md", label: "MD" },
+                            { value: "lg", label: "LG" },
+                            { value: "xl", label: "XL" },
+                            { value: "full", label: "Full" },
+                            { value: "custom", label: "Custom" },
+                          ]}
+                        />
+                        {isCustomRadius && (
+                          <Input
+                            value={rawRadius || ""}
+                            onChange={(e) =>
+                              patchStyle({ borderRadius: e.target.value || undefined })
+                            }
+                            placeholder="e.g. 12, 12px, 50%"
+                            className="h-7 text-xs font-mono"
+                          />
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Shadow</Label>
+                  <InspectorSelect
+                    value={style.shadow || "none"}
+                    onValueChange={(val) =>
+                      patchStyle({ shadow: val as DesignStyleConfig["shadow"] })
+                    }
+                    options={[
+                      { value: "none", label: "None" },
+                      { value: "sm", label: "SM" },
+                      { value: "md", label: "MD" },
+                      { value: "lg", label: "LG" },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Border Width</Label>
+                  <InspectorSelect
+                    value={style.borderWidth || "0"}
+                    onValueChange={(val) =>
+                      patchStyle({
+                        borderWidth: val as DesignStyleConfig["borderWidth"],
+                      })
+                    }
+                    options={[
+                      { value: "0", label: "0px" },
+                      { value: "1", label: "1px" },
+                      { value: "2", label: "2px" },
+                      { value: "4", label: "4px" },
+                    ]}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Border Color</Label>
+                  <Input
+                    value={style.borderColor || ""}
+                    onChange={(e) => patchStyle({ borderColor: e.target.value || undefined })}
+                    placeholder="var(--border)"
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Font Size</Label>
+                  <InspectorSelect
+                    value={style.fontSize || "sm"}
+                    onValueChange={(val) =>
+                      patchStyle({ fontSize: val as DesignStyleConfig["fontSize"] })
+                    }
+                    options={[
+                      { value: "xs", label: "XS" },
+                      { value: "sm", label: "SM" },
+                      { value: "base", label: "Base" },
+                      { value: "lg", label: "LG" },
+                      { value: "xl", label: "XL" },
+                      { value: "2xl", label: "2XL" },
+                      { value: "3xl", label: "3XL" },
+                    ]}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Opacity</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={1}
+                    step={0.1}
+                    value={style.opacity ?? 1}
+                    onChange={(e) => patchStyle({ opacity: Number(e.target.value) })}
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-[10px] text-muted-foreground">Text Align</Label>
+                <div className="grid grid-cols-3 gap-1 bg-muted/40 p-0.5 rounded-md border">
+                  {(
+                    [
+                      { value: "left", label: "Align Left", Icon: AlignLeft },
+                      { value: "center", label: "Align Center", Icon: AlignCenter },
+                      { value: "right", label: "Align Right", Icon: AlignRight },
+                    ] as const
+                  ).map(({ value, label, Icon }) => {
+                    const active = style.textAlign === value;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        title={label}
+                        aria-label={label}
+                        onClick={() =>
+                          patchStyle({ textAlign: active ? undefined : value })
+                        }
+                        className={`h-6 rounded flex items-center justify-center transition-colors cursor-pointer ${
+                          active
+                            ? "bg-background text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
             {/* Quick Frame / Overlay / Custom Actions */}
             {!isRootNode && (
               <div className="space-y-1.5 pt-2 border-t border-border/50">
@@ -1184,179 +1382,6 @@ export function StudioRightInspector({
                 )}
               </div>
             )}
-          </div>
-        )}
-
-        {tab === "style" && (
-          <div className="space-y-3">
-            {spec && spec.supportedVariants.length > 1 && selectedNode.nodeType === "component" && (
-              <div className="space-y-1">
-                <Label className="text-[11px]">Variant</Label>
-                <InspectorSelect
-                  value={selectedNode.variant || "default"}
-                  onValueChange={(val) =>
-                    onUpdateNode(selectedNode.id, { variant: val })
-                  }
-                  options={spec.supportedVariants.map((v) => ({
-                    value: v,
-                    label: v,
-                  }))}
-                />
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label className="text-[10px] text-muted-foreground">Background</Label>
-                <Input
-                  value={style.background || ""}
-                  onChange={(e) => patchStyle({ background: e.target.value || undefined })}
-                  placeholder="e.g. #1e293b"
-                  className="h-7 text-xs font-mono"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-[10px] text-muted-foreground">Text Color</Label>
-                <Input
-                  value={style.textColor || ""}
-                  onChange={(e) => patchStyle({ textColor: e.target.value || undefined })}
-                  placeholder="e.g. #f8fafc"
-                  className="h-7 text-xs font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label className="text-[10px] text-muted-foreground">Radius</Label>
-                <InspectorSelect
-                  value={style.borderRadius || "md"}
-                  onValueChange={(val) =>
-                    patchStyle({
-                      borderRadius: val as DesignStyleConfig["borderRadius"],
-                    })
-                  }
-                  options={[
-                    { value: "none", label: "None" },
-                    { value: "sm", label: "SM" },
-                    { value: "md", label: "MD" },
-                    { value: "lg", label: "LG" },
-                    { value: "xl", label: "XL" },
-                    { value: "full", label: "Full" },
-                  ]}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-[10px] text-muted-foreground">Shadow</Label>
-                <InspectorSelect
-                  value={style.shadow || "none"}
-                  onValueChange={(val) =>
-                    patchStyle({ shadow: val as DesignStyleConfig["shadow"] })
-                  }
-                  options={[
-                    { value: "none", label: "None" },
-                    { value: "sm", label: "SM" },
-                    { value: "md", label: "MD" },
-                    { value: "lg", label: "LG" },
-                  ]}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label className="text-[10px] text-muted-foreground">Border Width</Label>
-                <InspectorSelect
-                  value={style.borderWidth || "0"}
-                  onValueChange={(val) =>
-                    patchStyle({
-                      borderWidth: val as DesignStyleConfig["borderWidth"],
-                    })
-                  }
-                  options={[
-                    { value: "0", label: "0px" },
-                    { value: "1", label: "1px" },
-                    { value: "2", label: "2px" },
-                    { value: "4", label: "4px" },
-                  ]}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-[10px] text-muted-foreground">Border Color</Label>
-                <Input
-                  value={style.borderColor || ""}
-                  onChange={(e) => patchStyle({ borderColor: e.target.value || undefined })}
-                  placeholder="var(--border)"
-                  className="h-7 text-xs font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label className="text-[10px] text-muted-foreground">Font Size</Label>
-                <InspectorSelect
-                  value={style.fontSize || "sm"}
-                  onValueChange={(val) =>
-                    patchStyle({ fontSize: val as DesignStyleConfig["fontSize"] })
-                  }
-                  options={[
-                    { value: "xs", label: "XS" },
-                    { value: "sm", label: "SM" },
-                    { value: "base", label: "Base" },
-                    { value: "lg", label: "LG" },
-                    { value: "xl", label: "XL" },
-                    { value: "2xl", label: "2XL" },
-                    { value: "3xl", label: "3XL" },
-                  ]}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-[10px] text-muted-foreground">Opacity</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={1}
-                  step={0.1}
-                  value={style.opacity ?? 1}
-                  onChange={(e) => patchStyle({ opacity: Number(e.target.value) })}
-                  className="h-7 text-xs font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <Label className="text-[10px] text-muted-foreground">Text Align</Label>
-              <div className="grid grid-cols-3 gap-1 bg-muted/40 p-0.5 rounded-md border">
-                {(
-                  [
-                    { value: "left", label: "Align Left", Icon: AlignLeft },
-                    { value: "center", label: "Align Center", Icon: AlignCenter },
-                    { value: "right", label: "Align Right", Icon: AlignRight },
-                  ] as const
-                ).map(({ value, label, Icon }) => {
-                  const active = style.textAlign === value;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      title={label}
-                      aria-label={label}
-                      onClick={() =>
-                        patchStyle({ textAlign: active ? undefined : value })
-                      }
-                      className={`h-6 rounded flex items-center justify-center transition-colors cursor-pointer ${
-                        active
-                          ? "bg-background text-foreground shadow-sm"
-                          : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
           </div>
         )}
 

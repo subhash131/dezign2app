@@ -1560,7 +1560,7 @@ export function StudioDesignStage({
                     </div>
                     <div
                       className={cn(
-                        "rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col",
+                        "border border-white/10 shadow-2xl overflow-visible flex flex-col",
                         darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
                       )}
                       style={{
@@ -1587,7 +1587,7 @@ export function StudioDesignStage({
             >
               <div
                 className={cn(
-                  "w-full rounded-xl border border-white/10 shadow-2xl overflow-visible flex flex-col relative",
+                  "w-full border border-white/10 shadow-2xl overflow-visible flex flex-col relative",
                   darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
                 )}
                 style={
@@ -1603,7 +1603,7 @@ export function StudioDesignStage({
                   ref={setStageOverlayPortalEl}
                   data-testid="studio-stage-overlay-portal"
                   className={cn(
-                    "pointer-events-none absolute inset-0 z-50 rounded-xl overflow-hidden",
+                    "pointer-events-none absolute inset-0 z-50 overflow-hidden",
                     darkPreview ? "dark" : undefined,
                   )}
                 />

@@ -508,7 +508,7 @@ export function StudioNodeRenderer({
       return (
         <div
           data-testid="children-slot-placeholder"
-          className="w-full h-full min-h-[260px] p-6 rounded-xl border-2 border-dashed border-indigo-500/45 bg-indigo-500/5 flex flex-col items-center justify-center text-center"
+          className="w-full h-full min-h-[260px] p-6 rounded-[inherit] border-2 border-dashed border-indigo-500/45 bg-indigo-500/5 flex flex-col items-center justify-center text-center"
         >
           <LayoutTemplate className="w-7 h-7 text-indigo-400 mb-2" />
           <div className="text-sm font-semibold text-indigo-400">

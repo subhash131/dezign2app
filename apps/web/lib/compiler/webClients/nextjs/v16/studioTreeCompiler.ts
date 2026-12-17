@@ -15,6 +15,7 @@ import {
   applyFrozenSidebarPosition,
   collectStudioComponentNodes,
   isSidebarStudioNode,
+  resolveBorderRadiusCss,
   resolveNodeBinding,
   resolveStackTierZIndex,
   stripSidebarFrozenPositionFromPatch,
@@ -131,15 +132,6 @@ const FONT_WEIGHT_MAP: Record<string, string> = {
   bold: "700",
 };
 
-const RADIUS_MAP: Record<string, string> = {
-  none: "0px",
-  sm: "0.25rem",
-  md: "0.5rem",
-  lg: "0.75rem",
-  xl: "1rem",
-  full: "9999px",
-};
-
 const SHADOW_MAP: Record<string, string> = {
   none: "none",
   sm: "0 1px 2px 0 rgb(0 0 0 / 0.05)",
@@ -157,8 +149,9 @@ function buildStyleTokenCssDeclarations(style?: DesignStyleConfig): string[] {
     const bc = style.borderColor || "var(--border)";
     rules.push(`  border: ${bw} solid ${bc};`);
   }
-  if (style.borderRadius && RADIUS_MAP[style.borderRadius]) {
-    rules.push(`  border-radius: ${RADIUS_MAP[style.borderRadius]};`);
+  const resolvedRadius = resolveBorderRadiusCss(style.borderRadius);
+  if (resolvedRadius) {
+    rules.push(`  border-radius: ${resolvedRadius};`);
   }
   if (style.shadow && SHADOW_MAP[style.shadow]) {
     rules.push(`  box-shadow: ${SHADOW_MAP[style.shadow]};`);
