@@ -7,10 +7,23 @@ import {
   buildDefaultStudioNode,
   insertStudioNode,
 } from "@workspace/canvas";
+import type { BackendNode } from "@/types/canvas";
 import { compileStudioTreeToFiles } from "@/lib/compiler/webClients/nextjs/v16/studioTreeCompiler";
 import { StudioNodeRenderer } from "../StudioNodeRenderer";
 import { StudioBindingInspector } from "../StudioBindingInspector";
 import { StudioRightInspector } from "../StudioRightInspector";
+import { WebpageStudioWorkspace } from "../WebpageStudioWorkspace";
+
+const mockUpsertStudioDocument = vi.fn().mockResolvedValue(undefined);
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
+vi.mock("convex/react", () => ({
+  useQuery: () => [],
+  useMutation: () => mockUpsertStudioDocument,
+}));
 
 vi.mock("sonner", () => ({
   toast: {
@@ -315,5 +328,143 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
         onSaveAsCustomComponent={vi.fn()}
       />,
     );
+  });
+
+  it("moves Sidebar to the right side of Body Row in WebpageStudioWorkspace when selecting Right and back on Left", () => {
+    mockUpsertStudioDocument.mockClear();
+
+    const layoutNode: BackendNode = {
+      id: "layout-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "layout",
+        isLayout: true,
+        sections: [
+          {
+            id: "sec-nav",
+            name: "Navigation",
+            renderMode: "server",
+            loadStrategy: "eager",
+            actions: [],
+            componentBindings: [
+              {
+                id: "sb-layout",
+                name: "AppSidebar",
+                label: "AppSidebar",
+                componentType: "sidebar",
+                variant: "sidebar",
+                propMappings: {
+                  sidebarTitle: "Workspace",
+                  sidebarSide: "left",
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const { container } = render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={layoutNode}
+        webAppNode={null}
+        allNodes={[layoutNode]}
+        allEdges={[]}
+        outputDir="D:/mock-workspace"
+      />,
+    );
+
+    const artboard = container.querySelector('[data-studio-artboard="single-desktop"]')!;
+    const bodyRow = artboard.querySelector('[data-node-id="layout-body-row"]')!;
+    expect(bodyRow).not.toBeNull();
+
+    const initialChildIds = Array.from(bodyRow.children).map((el) =>
+      el.getAttribute("data-node-id"),
+    );
+    expect(initialChildIds).toEqual(["sb-layout", "layout-main-content"]);
+
+    // Select the sidebar node on the stage, then switch to the Data tab
+    const sidebarWrapper = artboard.querySelector('[data-node-id="sb-layout"]')!;
+    fireEvent.click(sidebarWrapper);
+    fireEvent.click(screen.getByRole("button", { name: /^Data$/i }));
+
+    // Click "right" in the Sidebar inspector
+    fireEvent.click(screen.getByRole("button", { name: /^right$/i }));
+
+    const rightChildIds = Array.from(bodyRow.children).map((el) =>
+      el.getAttribute("data-node-id"),
+    );
+    expect(rightChildIds).toEqual(["layout-main-content", "sb-layout"]);
+    expect(
+      artboard.querySelector('[data-node-id="sb-layout"] [data-side="right"]'),
+    ).not.toBeNull();
+
+    expect(mockUpsertStudioDocument).toHaveBeenCalled();
+    const lastSavedRoot =
+      mockUpsertStudioDocument.mock.calls[mockUpsertStudioDocument.mock.calls.length - 1]![0]
+        .studioRoot;
+    const savedRow = lastSavedRoot.children.find(
+      (c: { id: string }) => c.id === "layout-body-row",
+    );
+    expect(savedRow.children.map((c: { id: string }) => c.id)).toEqual([
+      "layout-main-content",
+      "sb-layout",
+    ]);
+
+    // Click "left" to move it back
+    fireEvent.click(screen.getByRole("button", { name: /^left$/i }));
+    const leftChildIds = Array.from(bodyRow.children).map((el) =>
+      el.getAttribute("data-node-id"),
+    );
+    expect(leftChildIds).toEqual(["sb-layout", "layout-main-content"]);
+  });
+
+  it("aligns Sidebar to the right in stack-v containers in both preview and compiled CSS", () => {
+    const sidebar = buildDefaultStudioNode({
+      id: "sb-right-v",
+      name: "Sidebar",
+      componentType: "sidebar",
+    }) as StudioComponentNode;
+    sidebar.propMappings = {
+      ...(sidebar.propMappings || {}),
+      sidebarSide: "right",
+    };
+
+    let root = buildDefaultPageStudioRoot("Dashboard", false);
+    root = insertStudioNode(root, root.id, sidebar, 0);
+
+    const { container } = render(
+      <StudioNodeRenderer
+        node={root}
+        viewport="desktop"
+        isRoot
+        selectedNodeId={null}
+        hoveredNodeId={null}
+        customComponents={[]}
+        motionReplayKey={0}
+        onSelectNode={vi.fn()}
+        onHoverNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+      />,
+    );
+
+    const wrapper = container.querySelector('[data-node-id="sb-right-v"]') as HTMLElement;
+    expect(wrapper.style.marginLeft).toBe("auto");
+    expect(wrapper.style.alignSelf).toBe("flex-end");
+
+    const files = compileStudioTreeToFiles({
+      rootFrame: root,
+      outputDir: "components/pages",
+      compName: "DashboardPage",
+    });
+    const cssFile = files.find((f) => f.filename.endsWith("DashboardPage.module.css"));
+    const tsxFile = files.find((f) => f.filename.endsWith("DashboardPage.tsx"));
+    expect(cssFile?.content).toContain("margin-left: auto;");
+    expect(cssFile?.content).toContain("align-self: flex-end;");
+    expect(tsxFile?.content).toContain('<Sidebar side="right"');
   });
 });

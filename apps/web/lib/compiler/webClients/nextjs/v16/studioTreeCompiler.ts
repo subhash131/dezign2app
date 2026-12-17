@@ -777,6 +777,34 @@ ${actionEntries.join("\n")}
     const className = `node_${safeId}`;
     const stackZ = resolveStackTierZIndex(node.stackTier, node.zOrder);
     const boxDecls = buildBoxCssDeclarations(node.layout, parentDisplay, stackZ);
+    if (
+      node.nodeType === "component" &&
+      node.componentType === "sidebar" &&
+      node.layout.widthMode !== "fill"
+    ) {
+      const sideBinding = resolveNodeBinding(node, "sidebarSide");
+      const rawSide =
+        sideBinding?.kind === "static"
+          ? String(sideBinding.value ?? "")
+          : node.propMappings?.sidebarSide || "left";
+      if (rawSide === "right") {
+        if (node.layout.position === "absolute" || node.layout.position === "fixed") {
+          if (node.layout.pins?.left === undefined && node.layout.pins?.right === undefined) {
+            boxDecls.push(`  right: 0px;`);
+          }
+        } else {
+          boxDecls.push(`  margin-left: auto;`);
+          if (node.layout.maxWidth) {
+            boxDecls.push(`  margin-right: 0;`);
+          }
+          if (parentDisplay === "stack-v" || !parentDisplay) {
+            boxDecls.push(`  align-self: flex-end;`);
+          } else if (parentDisplay === "grid") {
+            boxDecls.push(`  justify-self: end;`);
+          }
+        }
+      }
+    }
     const frameDecls =
       node.nodeType === "frame" ? buildFrameCssDeclarations(node.frameLayout) : [];
     const styleDecls = buildStyleTokenCssDeclarations(node.style);

@@ -26,6 +26,7 @@ import {
   moveStudioNode,
   pageRouteToUrl,
   parsePageRoute,
+  resolveNodeEffectiveLayout,
   unwrapStudioFrame,
   updateStudioNodeById,
   wrapStudioNodeInFrame,
@@ -94,6 +95,7 @@ import {
   resolveLayoutNodeForPage,
   resolveNextjsSegmentChain,
   resolveNodeStudioRoot,
+  syncSidebarNodePositionForSide,
 } from "./studioLayoutUtils";
 import type { ActiveStudioDrag } from "./studioInteractions";
 
@@ -330,13 +332,22 @@ export function WebpageStudioWorkspace({
 
   const handleUpdateNode = useCallback(
     (nodeId: string, patch: Partial<StudioNode>) => {
-      const next = updateStudioNodeById(studioRoot, nodeId, (node) => ({
+      let next = updateStudioNodeById(studioRoot, nodeId, (node) => ({
         ...node,
         ...patch,
       }) as StudioNode);
+
+      const nextSidebarSide =
+        patch.propMappings && "sidebarSide" in patch.propMappings
+          ? patch.propMappings.sidebarSide
+          : undefined;
+      if (nextSidebarSide === "left" || nextSidebarSide === "right") {
+        next = syncSidebarNodePositionForSide(next, nodeId, nextSidebarSide, viewport);
+      }
+
       persistStudioRoot(next);
     },
-    [studioRoot, persistStudioRoot],
+    [studioRoot, viewport, persistStudioRoot],
   );
 
   const handleInsertIntoFrame = useCallback(
@@ -414,13 +425,52 @@ export function WebpageStudioWorkspace({
 
   const handleMoveNode = useCallback(
     (nodeId: string, targetFrameId: string, targetIndex?: number) => {
-      const next = moveStudioNode(studioRoot, nodeId, targetFrameId, targetIndex);
+      let next = moveStudioNode(studioRoot, nodeId, targetFrameId, targetIndex);
       if (next !== studioRoot) {
+        const movedNode = findStudioNodeById(next, nodeId);
+        const parentInfo = findParentFrame(next, nodeId);
+        if (
+          movedNode &&
+          movedNode.nodeType === "component" &&
+          movedNode.componentType === "sidebar" &&
+          parentInfo &&
+          parentInfo.parent.children.length > 1
+        ) {
+          const parentDisplay = resolveNodeEffectiveLayout(
+            parentInfo.parent,
+            viewport,
+          ).frameLayout?.display;
+          if (parentDisplay === "stack-h") {
+            const inferredSide =
+              parentInfo.index === parentInfo.parent.children.length - 1
+                ? "right"
+                : parentInfo.index === 0
+                  ? "left"
+                  : null;
+            if (inferredSide) {
+              next = updateStudioNodeById(next, nodeId, (n) =>
+                n.nodeType === "component"
+                  ? {
+                      ...n,
+                      propMappings: {
+                        ...(n.propMappings || {}),
+                        sidebarSide: inferredSide,
+                      },
+                      bindings: {
+                        ...(n.bindings || {}),
+                        sidebarSide: { kind: "static", value: inferredSide },
+                      },
+                    }
+                  : n,
+              );
+            }
+          }
+        }
         persistStudioRoot(next);
         setSelectedNodeId(nodeId);
       }
     },
-    [studioRoot, persistStudioRoot],
+    [studioRoot, viewport, persistStudioRoot],
   );
 
   const handleDeleteNode = useCallback(

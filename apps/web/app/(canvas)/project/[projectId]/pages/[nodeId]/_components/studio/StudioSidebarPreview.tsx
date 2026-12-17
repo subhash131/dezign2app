@@ -31,6 +31,9 @@ import {
   PanelLeft,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRight,
+  PanelRightClose,
+  PanelRightOpen,
   Search,
 } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
@@ -125,7 +128,13 @@ export function StudioSidebarPreview({
 
   if (isOffcanvasCollapsed) {
     return (
-      <SidebarProvider className="min-h-0 h-full w-auto" style={providerStyle}>
+      <SidebarProvider
+        className={cn(
+          "min-h-0 h-full w-auto",
+          side === "right" && "justify-end",
+        )}
+        style={providerStyle}
+      >
         <div className="h-full p-2 flex items-start">
           <Button
             type="button"
@@ -138,7 +147,11 @@ export function StudioSidebarPreview({
             className="h-7 px-2 text-xs gap-1.5"
             title="Open Sidebar"
           >
-            <PanelLeftOpen className="w-3.5 h-3.5" />
+            {side === "right" ? (
+              <PanelRightOpen className="w-3.5 h-3.5" />
+            ) : (
+              <PanelLeftOpen className="w-3.5 h-3.5" />
+            )}
             <span>Sidebar</span>
           </Button>
         </div>
@@ -150,6 +163,7 @@ export function StudioSidebarPreview({
     <SidebarProvider
       className={cn(
         "min-h-0 h-full w-auto relative",
+        side === "right" && "justify-end",
         variant === "inset" && "bg-sidebar/40 p-1.5",
       )}
       style={providerStyle}
@@ -159,7 +173,10 @@ export function StudioSidebarPreview({
         data-collapsible={isIconCollapsed ? "icon" : ""}
         data-variant={variant}
         data-side={side}
-        className="group relative h-full flex"
+        className={cn(
+          "group relative h-full flex",
+          side === "right" && "ml-auto",
+        )}
       >
         <Sidebar
           collapsible="none"
@@ -190,7 +207,11 @@ export function StudioSidebarPreview({
                     )}
                   >
                     <div className="flex aspect-square size-7 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground shrink-0">
-                      <PanelLeft className="size-3.5" />
+                      {side === "right" ? (
+                        <PanelRight className="size-3.5" />
+                      ) : (
+                        <PanelLeft className="size-3.5" />
+                      )}
                     </div>
                     {!isIconCollapsed && (
                       <div className="grid flex-1 text-left text-xs leading-tight min-w-0">
@@ -214,7 +235,11 @@ export function StudioSidebarPreview({
                       title="Collapse Sidebar"
                       className="h-6 w-6 rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground text-sidebar-foreground/70 flex items-center justify-center shrink-0 cursor-pointer"
                     >
-                      <PanelLeftClose className="w-3.5 h-3.5" />
+                      {side === "right" ? (
+                        <PanelRightClose className="w-3.5 h-3.5" />
+                      ) : (
+                        <PanelLeftClose className="w-3.5 h-3.5" />
+                      )}
                     </button>
                   )}
                 </div>
@@ -230,7 +255,11 @@ export function StudioSidebarPreview({
                       title="Expand Sidebar"
                       className="h-6 w-6 rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground text-sidebar-foreground/70 flex items-center justify-center cursor-pointer"
                     >
-                      <PanelLeftOpen className="w-3.5 h-3.5" />
+                      {side === "right" ? (
+                        <PanelRightOpen className="w-3.5 h-3.5" />
+                      ) : (
+                        <PanelLeftOpen className="w-3.5 h-3.5" />
+                      )}
                     </button>
                   </div>
                 )}

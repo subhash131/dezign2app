@@ -1,9 +1,14 @@
 import {
   buildDefaultPageStudioRoot,
   ensureSidebarSlots,
+  findParentFrame,
+  findStudioNodeById,
   migrateSectionsGridToStudioTree,
+  moveStudioNode,
   pageRouteToFolderPath,
   pageRouteToUrl,
+  resolveNodeEffectiveLayout,
+  updateStudioNodeById,
 } from "@workspace/canvas";
 import type {
   CustomStudioComponent,
@@ -11,6 +16,7 @@ import type {
   SectionComponentBinding,
   SidebarGroupConfig,
   SidebarStaticItem,
+  StudioBreakpoint,
   StudioFrameNode,
   StudioNode,
   ThemeDesignTokens,
@@ -602,6 +608,59 @@ function normalizeStudioNodeTree(node: StudioNode): StudioNode {
     return nextNode;
   }
   return node;
+}
+
+/**
+ * Keeps a Sidebar node's tree order / pins synchronized with its `sidebarSide` ("left" | "right"):
+ * reorders inside horizontal stacks (`stack-h`) and flips horizontal pins for absolute/fixed/free nodes.
+ */
+export function syncSidebarNodePositionForSide(
+  root: StudioFrameNode,
+  nodeId: string,
+  side: "left" | "right",
+  viewport: StudioBreakpoint = "desktop",
+): StudioFrameNode {
+  const target = findStudioNodeById(root, nodeId);
+  if (!target || target.nodeType !== "component" || target.componentType !== "sidebar") {
+    return root;
+  }
+
+  const parentInfo = findParentFrame(root, nodeId);
+  if (!parentInfo) return root;
+
+  const parentEff = resolveNodeEffectiveLayout(parentInfo.parent, viewport);
+  const parentDisplay = parentEff.frameLayout?.display;
+
+  if (parentDisplay === "stack-h") {
+    const isAlreadyAtTarget =
+      side === "right"
+        ? parentInfo.index === parentInfo.parent.children.length - 1
+        : parentInfo.index === 0;
+    if (isAlreadyAtTarget) return root;
+    const targetIndex = side === "right" ? parentInfo.parent.children.length : 0;
+    return moveStudioNode(root, nodeId, parentInfo.parent.id, targetIndex);
+  }
+
+  if (
+    parentDisplay === "free" ||
+    target.layout.position === "absolute" ||
+    target.layout.position === "fixed"
+  ) {
+    const pins = target.layout.pins || {};
+    const nextPins =
+      side === "right"
+        ? { ...pins, right: pins.right ?? pins.left ?? "0px", left: undefined }
+        : { ...pins, left: pins.left ?? pins.right ?? "0px", right: undefined };
+    return updateStudioNodeById(root, nodeId, (n) => ({
+      ...n,
+      layout: {
+        ...n.layout,
+        pins: nextPins,
+      },
+    }));
+  }
+
+  return root;
 }
 
 /**

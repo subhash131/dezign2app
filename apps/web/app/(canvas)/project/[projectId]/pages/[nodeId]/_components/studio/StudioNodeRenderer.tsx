@@ -21,6 +21,7 @@ import {
   resolveMotionAnimation,
   styleConfigToReactStyle,
 } from "./StudioBrickRenderer";
+import { resolvePreviewBinding } from "./studioBindingPreview";
 import type {
   ActiveLiveBoxOverride,
   StudioDropTarget,
@@ -271,6 +272,37 @@ export function StudioNodeRenderer({
 
   const stackZ = resolveStackTierZIndex(node.stackTier, node.zOrder);
   const boxStyle = buildBoxReactStyle(effective.box, parentDisplay, stackZ);
+  if (
+    node.nodeType === "component" &&
+    node.componentType === "sidebar" &&
+    effective.box.widthMode !== "fill"
+  ) {
+    const rawSide = resolvePreviewBinding(
+      node,
+      "sidebarSide",
+      node.propMappings?.sidebarSide || "left",
+    ).text;
+    if (rawSide === "right") {
+      if (effective.box.position === "absolute" || effective.box.position === "fixed") {
+        if (
+          effective.box.pins?.left === undefined &&
+          effective.box.pins?.right === undefined
+        ) {
+          boxStyle.right = "0px";
+        }
+      } else {
+        boxStyle.marginLeft = "auto";
+        if (effective.box.maxWidth) {
+          boxStyle.marginRight = 0;
+        }
+        if (parentDisplay === "stack-v" || !parentDisplay) {
+          boxStyle.alignSelf = "flex-end";
+        } else if (parentDisplay === "grid") {
+          boxStyle.justifySelf = "end";
+        }
+      }
+    }
+  }
   const tokenStyle = styleConfigToReactStyle(node.style);
   if (effective.fontSize) {
     tokenStyle.fontSize =
