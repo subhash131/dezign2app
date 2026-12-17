@@ -9,7 +9,7 @@ import {
 import { resolveStudioViewportCssLength } from "../studioInteractions";
 import { StudioNodeRenderer } from "../StudioNodeRenderer";
 import { StudioDesignStage } from "../StudioDesignStage";
-import { resolveNextjsSegmentChain } from "../studioLayoutUtils";
+import { resolveNextjsSegmentChain, resolveNodeStudioRoot } from "../studioLayoutUtils";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
 
 describe("Studio virtual viewport sizing & locked scroll chain", () => {
@@ -150,5 +150,80 @@ describe("Studio virtual viewport sizing & locked scroll chain", () => {
       '[data-studio-artboard="single-mobile"] > div',
     ) as HTMLElement;
     expect(editorMobileSurface.style.minHeight).toBe("844px");
+  });
+
+  it("defaults page roots and legacy 640px roots to 100% fill width & height inside {children}", () => {
+    const defaultRoot = buildDefaultPageStudioRoot("Home", false);
+    expect(defaultRoot.layout.widthMode).toBe("fill");
+    expect(defaultRoot.layout.heightMode).toBe("fill");
+    expect(defaultRoot.layout.minHeight).toBeUndefined();
+
+    const legacyPage: BackendNode = {
+      id: "page-legacy",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/",
+        studioSchemaVersion: 2,
+        studioRoot: {
+          ...defaultRoot,
+          layout: {
+            position: "relative",
+            widthMode: "fill",
+            heightMode: "hug",
+            minHeight: "640px",
+          },
+        },
+      },
+    };
+    const upgraded = resolveNodeStudioRoot(legacyPage);
+    expect(upgraded.layout.widthMode).toBe("fill");
+    expect(upgraded.layout.heightMode).toBe("fill");
+    expect(upgraded.layout.minHeight).toBeUndefined();
+
+    const layoutRoot = buildDefaultPageStudioRoot("RootLayout", true);
+    const layoutNode: BackendNode = {
+      id: "layout-root",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Root Layout",
+        isLayout: true,
+        layoutScope: "root",
+        studioSchemaVersion: 2,
+        studioRoot: layoutRoot,
+      },
+    };
+    const allNodes = [layoutNode, legacyPage];
+    const chain = resolveNextjsSegmentChain(legacyPage, null, allNodes, []);
+    const { container } = render(
+      <StudioDesignStage
+        activeTargetNode={legacyPage}
+        segmentChain={chain}
+        studioRoot={upgraded}
+        childPagesForLayout={[]}
+        selectedNodeId={null}
+        activeOverlayNodeId={null}
+        viewport="desktop"
+        darkPreview={false}
+        motionReplayKey={0}
+        customComponents={[]}
+        onSelectTargetNode={() => {}}
+        onSelectNode={() => {}}
+        onUpdateNode={() => {}}
+        onInsertIntoFrame={() => {}}
+        onMoveNode={() => {}}
+        onOpenOverlay={() => {}}
+        onCloseOverlay={() => {}}
+      />,
+    );
+
+    const activeRootEl = container.querySelector(
+      `[data-artboard-id="single-desktop"][data-node-id="${upgraded.id}"]`,
+    ) as HTMLElement;
+    expect(activeRootEl.style.width).toBe("100%");
+    expect(activeRootEl.style.flexGrow).toBe("1");
   });
 });

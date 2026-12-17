@@ -1157,7 +1157,7 @@ export function StudioDesignStage({
             viewport={bp}
             virtualViewport={virtualViewport}
             artboardId={artboardId}
-            parentDisplay={isOutermost ? "stack-v" : undefined}
+            parentDisplay="stack-v"
             isRoot
             readOnly={false}
             devicePreview={devicePreview}

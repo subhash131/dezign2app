@@ -143,6 +143,7 @@ function buildBoxReactStyle(
   parentDisplay?: StudioFrameDisplay,
   stackZ: number = 0,
   virtualViewport?: StudioVirtualViewport,
+  isRoot: boolean = false,
 ): React.CSSProperties {
   const s: React.CSSProperties = {
     position: box.position || "relative",
@@ -200,10 +201,16 @@ function buildBoxReactStyle(
 
   if (box.heightMode === "fill") {
     if (parentDisplay === "stack-v") {
-      s.flexGrow = 1;
-      s.flexShrink = 1;
-      s.flexBasis = "0%";
-      s.minHeight = 0;
+      if (isRoot && (!box.overflow || box.overflow === "visible")) {
+        s.flexGrow = 1;
+        s.flexShrink = 0;
+        s.flexBasis = "auto";
+      } else {
+        s.flexGrow = 1;
+        s.flexShrink = 1;
+        s.flexBasis = "0%";
+        s.minHeight = 0;
+      }
     } else {
       s.height = "100%";
     }
@@ -306,7 +313,7 @@ export function StudioNodeRenderer({
     dropTarget?.highlightFrame;
 
   const stackZ = resolveStackTierZIndex(node.stackTier, node.zOrder);
-  const boxStyle = buildBoxReactStyle(effective.box, parentDisplay, stackZ, virtualViewport);
+  const boxStyle = buildBoxReactStyle(effective.box, parentDisplay, stackZ, virtualViewport, isRoot);
   if (
     node.nodeType === "component" &&
     node.componentType === "sidebar" &&
@@ -383,7 +390,11 @@ export function StudioNodeRenderer({
   } else if (node.nodeType === "children-slot" && renderChildrenSlot) {
     frameStyle.display = "flex";
     frameStyle.flexDirection = "column";
-    if (effective.box.heightMode === "fill") {
+    if (
+      effective.box.heightMode === "fill" &&
+      effective.box.overflow &&
+      effective.box.overflow !== "visible"
+    ) {
       frameStyle.minHeight = 0;
     }
   }

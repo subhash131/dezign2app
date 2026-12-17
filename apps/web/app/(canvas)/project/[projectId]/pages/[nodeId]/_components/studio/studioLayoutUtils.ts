@@ -662,7 +662,21 @@ export function resolveNodeStudioRoot(node: BackendNode): StudioFrameNode {
   const isLayout = isLayoutPageNode(node);
   const rawLabel = typeof node.data?.label === "string" ? node.data.label : "Page";
   if (node.data?.studioSchemaVersion === 2 && node.data?.studioRoot) {
-    return normalizeStudioNodeTree(node.data.studioRoot) as StudioFrameNode;
+    const normalized = normalizeStudioNodeTree(node.data.studioRoot) as StudioFrameNode;
+    if (
+      normalized.layout?.heightMode === "hug" &&
+      normalized.layout?.minHeight === "640px"
+    ) {
+      return {
+        ...normalized,
+        layout: {
+          ...normalized.layout,
+          heightMode: "fill",
+          minHeight: undefined,
+        },
+      };
+    }
+    return normalized;
   }
   const sections: PageSection[] = Array.isArray(node.data?.sections)
     ? node.data.sections

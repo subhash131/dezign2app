@@ -1400,8 +1400,7 @@ export function buildDefaultPageStudioRoot(
     layout: {
       position: "relative",
       widthMode: "fill",
-      heightMode: "hug",
-      minHeight: "640px",
+      heightMode: "fill",
       overflow: "visible",
     },
     frameLayout: {
@@ -1536,8 +1535,7 @@ export function migrateSectionsGridToStudioTree(
       layout: {
         position: "relative",
         widthMode: "fill",
-        heightMode: "hug",
-        minHeight: "640px",
+        heightMode: "fill",
       },
       frameLayout: {
         display: "stack-v",
@@ -1660,8 +1658,7 @@ export function migrateSectionsGridToStudioTree(
     layout: {
       position: "relative",
       widthMode: "fill",
-      heightMode: "hug",
-      minHeight: "640px",
+      heightMode: "fill",
     },
     frameLayout: {
       display: "stack-v",
