@@ -455,10 +455,44 @@ export function WebpageStudioWorkspace({
   );
 
   // Active Next.js App Router target node (can switch in-place between Layouts and Pages)
-  const [activeTargetNodeId, setActiveTargetNodeId] = useState<string>(pageNode.id);
+  const [activeTargetNodeId, setActiveTargetNodeId] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const match = window.location.pathname.match(/\/pages\/([^/]+)/);
+        if (match?.[1]) {
+          const urlNodeId = decodeURIComponent(match[1]);
+          if (allNodes.some((n) => n.id === urlNodeId)) {
+            return urlNodeId;
+          }
+        }
+      } catch {
+        // Ignore malformed URL segments
+      }
+    }
+    return pageNode.id;
+  });
+
+  const prevPageNodeIdRef = useRef(pageNode.id);
   useEffect(() => {
-    setActiveTargetNodeId(pageNode.id);
+    if (prevPageNodeIdRef.current !== pageNode.id) {
+      prevPageNodeIdRef.current = pageNode.id;
+      setActiveTargetNodeId(pageNode.id);
+    }
   }, [pageNode.id]);
+
+  // Keep the browser URL in sync with the active in-place target page/layout
+  // without triggering a Next.js route navigation or component remount.
+  useEffect(() => {
+    if (typeof window === "undefined" || !activeTargetNodeId) return;
+    const targetPath = `/project/${encodeURIComponent(projectId)}/pages/${encodeURIComponent(activeTargetNodeId)}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${targetPath}${window.location.search}${window.location.hash}`,
+      );
+    }
+  }, [projectId, activeTargetNodeId]);
 
   const activeTargetNode = useMemo(
     () =>
@@ -483,7 +517,54 @@ export function WebpageStudioWorkspace({
   const [deviceLandscape, setDeviceLandscape] = useState(false);
   const [scrollMode, setScrollMode] = useState<DeviceScrollMode>("scrollable");
   const [showScrollbar, setShowScrollbar] = useState(true);
-  const [deviceZoom, setDeviceZoom] = useState<DeviceZoomMode>("fit");
+  const [deviceZoom, setDeviceZoom] = useState<DeviceZoomMode>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = sessionStorage.getItem(`studio_device_zoom_${projectId}`);
+        if (saved === "fit") return "fit";
+        if (saved === "1" || saved === "0.75" || saved === "0.5") {
+          return Number(saved) as DeviceZoomMode;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return "fit";
+  });
+  const [stageZoom, setStageZoom] = useState<number>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = sessionStorage.getItem(`studio_stage_zoom_${projectId}`);
+        if (saved !== null) {
+          const parsed = Number(saved);
+          if (Number.isFinite(parsed) && parsed >= 0.4 && parsed <= 1.5) {
+            return parsed;
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return 1;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      sessionStorage.setItem(`studio_device_zoom_${projectId}`, String(deviceZoom));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [projectId, deviceZoom]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      sessionStorage.setItem(`studio_stage_zoom_${projectId}`, String(stageZoom));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [projectId, stageZoom]);
   const [darkPreview, setDarkPreview] = useState(true);
   const [motionReplayKey, setMotionReplayKey] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -1597,6 +1678,8 @@ export function WebpageStudioWorkspace({
           scrollMode={scrollMode}
           showScrollbar={showScrollbar}
           deviceZoom={deviceZoom}
+          stageZoom={stageZoom}
+          onStageZoomChange={setStageZoom}
           pageTitle={pageTitle}
           pageUrl={pageUrl}
           activeDrag={activeDrag}

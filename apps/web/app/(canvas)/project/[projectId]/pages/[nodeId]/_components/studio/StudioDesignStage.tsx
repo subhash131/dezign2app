@@ -95,6 +95,8 @@ export interface StudioDesignStageProps {
   scrollMode?: DeviceScrollMode;
   showScrollbar?: boolean;
   deviceZoom?: DeviceZoomMode;
+  stageZoom?: number;
+  onStageZoomChange?: (zoom: number) => void;
   pageTitle?: string;
   pageUrl?: string;
   showInlineSelection?: boolean;
@@ -166,6 +168,8 @@ export function StudioDesignStage({
   scrollMode = "scrollable",
   showScrollbar = true,
   deviceZoom = "fit",
+  stageZoom: stageZoomProp,
+  onStageZoomChange,
   pageTitle = "Page",
   pageUrl = "http://localhost:3000/",
   showInlineSelection: showInlineSelectionProp,
@@ -185,7 +189,19 @@ export function StudioDesignStage({
   const [hoveredAncestorLayoutId, setHoveredAncestorLayoutId] = useState<string | null>(null);
   const [isolateActive, setIsolateActive] = useState(false);
   const [multiBreakpoint, setMultiBreakpoint] = useState(false);
-  const [stageZoom, setStageZoom] = useState(1);
+  const [localStageZoom, setLocalStageZoom] = useState(1);
+  const stageZoom = stageZoomProp !== undefined ? stageZoomProp : localStageZoom;
+  const setStageZoom = useCallback(
+    (next: number | ((prev: number) => number)) => {
+      if (onStageZoomChange) {
+        const resolved = typeof next === "function" ? next(stageZoom) : next;
+        onStageZoomChange(resolved);
+      } else {
+        setLocalStageZoom(next);
+      }
+    },
+    [onStageZoomChange, stageZoom],
+  );
   const [previewChildPageId, setPreviewChildPageId] = useState<string>("");
   const [inlineSelectionToggle, setInlineSelectionToggle] = useState(false);
   const [stageOverlayPortalEl, setStageOverlayPortalEl] = useState<HTMLDivElement | null>(null);
