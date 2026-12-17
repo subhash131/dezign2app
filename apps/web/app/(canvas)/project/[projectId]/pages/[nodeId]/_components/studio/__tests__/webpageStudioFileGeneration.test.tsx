@@ -175,4 +175,56 @@ describe("WebpageStudioWorkspace isolated file generation & removal", () => {
     expect(mockOnFilesSynced).toHaveBeenCalledTimes(1);
     expect(mockToastSuccess).toHaveBeenCalledTimes(1);
   });
+
+  it("inserts a Div container from the quick-insert toolbar", async () => {
+    const { pageNode, webAppNode } = makeNodes();
+    const { getByTitle, findAllByText } = render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={pageNode}
+        webAppNode={webAppNode}
+        allNodes={[webAppNode, pageNode]}
+        allEdges={[]}
+        outputDir="D:/mock-workspace"
+        onFilesSynced={mockOnFilesSynced}
+      />,
+    );
+
+    const insertDivBtn = getByTitle("Insert Div");
+    fireEvent.click(insertDivBtn);
+
+    const divMatches = await findAllByText("Div");
+    expect(divMatches.length).toBeGreaterThan(0);
+    expect(mockPatchNodeData).toHaveBeenCalled();
+  });
+
+  it("does not render a dotted box on an empty page and keeps sidebar ScrollAreas constrained", () => {
+    const { pageNode, webAppNode } = makeNodes();
+    const { container } = render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={pageNode}
+        webAppNode={webAppNode}
+        allNodes={[webAppNode, pageNode]}
+        allEdges={[]}
+        outputDir="D:/mock-workspace"
+        onFilesSynced={mockOnFilesSynced}
+      />,
+    );
+
+    const artboard = container.querySelector('[data-studio-artboard="single-desktop"]');
+    expect(artboard).not.toBeNull();
+    expect(artboard!.querySelector(".border-dashed")).toBeNull();
+
+    const scrollAreas = Array.from(
+      container.querySelectorAll('[data-slot="scroll-area"]'),
+    );
+    expect(scrollAreas.length).toBeGreaterThanOrEqual(2);
+    for (const sa of scrollAreas) {
+      expect(sa.className).toContain("overflow-hidden");
+      expect(sa.className).toContain("min-h-0");
+    }
+  });
 });

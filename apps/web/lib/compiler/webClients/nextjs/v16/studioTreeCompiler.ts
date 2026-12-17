@@ -1685,6 +1685,10 @@ ${actionEntries.join("\n")}
           .join("");
         return `<DropdownMenu><DropdownMenuTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DropdownMenuTrigger><DropdownMenuContent>${itemsJsx}</DropdownMenuContent></DropdownMenu>`;
       }
+      case "div": {
+        const slotJsx = renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<div className="w-full h-full"${clickAttr}>${slotJsx}</div>`;
+      }
       default:
         return `<div className="p-2 border rounded text-xs"${clickAttr}>${labelJsx}</div>`;
     }

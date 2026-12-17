@@ -418,6 +418,9 @@ export function StudioNodeRenderer({
 
     if (node.nodeType === "frame") {
       if (node.children.length === 0) {
+        if (isRoot || Boolean(node.sectionId) || readOnly || devicePreview) {
+          return null;
+        }
         return (
           <div
             className={cn(

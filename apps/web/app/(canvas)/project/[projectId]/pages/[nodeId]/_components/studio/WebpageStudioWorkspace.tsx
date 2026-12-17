@@ -68,6 +68,7 @@ import {
   Rows,
   Save,
   Smartphone,
+  Square,
   Sun,
   Tablet,
   Trash2,
@@ -355,9 +356,11 @@ export function WebpageStudioWorkspace({
           ? "Stack"
           : componentType === "stack-h"
             ? "Row Stack"
-            : componentType === "children-slot"
-              ? "{children}"
-              : `${componentType.charAt(0).toUpperCase() + componentType.slice(1)}`;
+            : componentType === "div"
+              ? "Div"
+              : componentType === "children-slot"
+                ? "{children}"
+                : `${componentType.charAt(0).toUpperCase() + componentType.slice(1)}`;
       const baseNode = buildDefaultStudioNode({
         id: `node-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name: baseName,
@@ -832,11 +835,12 @@ export function WebpageStudioWorkspace({
             })}
           </div>
 
-          {/* Framer Quick-Insert Tools (Frame, Stack H, Stack V, Text) */}
+          {/* Framer Quick-Insert Tools (Frame, Div, Stack H, Stack V, Text) */}
           <div className="hidden md:flex items-center bg-background/70 border border-border rounded-md p-0.5 gap-0.5">
             {(
               [
                 { type: "frame" as ComponentBindingType, icon: Box, title: "Insert Frame" },
+                { type: "div" as ComponentBindingType, icon: Square, title: "Insert Div" },
                 { type: "stack-h" as ComponentBindingType, icon: Columns, title: "Insert Horizontal Stack" },
                 { type: "stack-v" as ComponentBindingType, icon: Rows, title: "Insert Vertical Stack" },
                 { type: "text" as ComponentBindingType, icon: Type, title: "Insert Text" },

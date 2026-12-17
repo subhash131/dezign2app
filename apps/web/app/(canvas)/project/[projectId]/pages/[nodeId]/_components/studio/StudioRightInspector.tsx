@@ -263,9 +263,9 @@ export function StudioRightInspector({
   };
 
   return (
-    <aside className="w-72 shrink-0 border-l border-sidebar-border bg-sidebar/90 flex flex-col min-h-0 select-none">
+    <aside className="w-72 h-full shrink-0 border-l border-sidebar-border bg-sidebar/90 flex flex-col min-h-0 overflow-hidden select-none">
       {/* Node Header */}
-      <div className="p-2.5 border-b border-sidebar-border flex items-center justify-between gap-2">
+      <div className="p-2.5 border-b border-sidebar-border flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
           <div className="text-xs font-semibold truncate flex items-center gap-1.5">
             {selectedNode.nodeType === "children-slot" ? (
@@ -313,7 +313,7 @@ export function StudioRightInspector({
 
       {/* Breakpoint Indicator Bar */}
       {isBreakpointOverride && (
-        <div className="px-2.5 py-1 border-b border-sidebar-border bg-primary/10 flex items-center justify-between text-[10px]">
+        <div className="px-2.5 py-1 border-b border-sidebar-border bg-primary/10 flex items-center justify-between text-[10px] shrink-0">
           <span className="font-medium text-primary uppercase tracking-wider">
             {viewport} override
           </span>
@@ -331,7 +331,7 @@ export function StudioRightInspector({
       )}
 
       {/* 4 Inspector Tabs */}
-      <div className="p-1.5 border-b border-sidebar-border grid grid-cols-4 gap-1">
+      <div className="p-1.5 border-b border-sidebar-border grid grid-cols-4 gap-1 shrink-0">
         {(
           [
             { id: "layout", label: "Style", icon: Box },
@@ -362,7 +362,7 @@ export function StudioRightInspector({
 
       {/* Framer Top Alignment Strip */}
       {selectedNode.nodeType === "frame" && effective.frameLayout && (
-        <div className="px-2.5 py-1.5 border-b border-sidebar-border grid grid-cols-8 gap-0.5">
+        <div className="px-2.5 py-1.5 border-b border-sidebar-border grid grid-cols-8 gap-0.5 shrink-0">
           {[
             { icon: AlignStartHorizontal, title: "Align Start", action: () => patchLayoutForViewport({ alignItems: "start" }) },
             { icon: AlignCenterHorizontal, title: "Align Center", action: () => patchLayoutForViewport({ alignItems: "center" }) },
@@ -389,7 +389,8 @@ export function StudioRightInspector({
         </div>
       )}
 
-      <ScrollArea className="flex-1 p-3">
+      <ScrollArea className="flex-1 min-h-0">
+        <div className="p-3">
         {tab === "layout" && (
           <div className="space-y-4">
             <div className="space-y-1">
@@ -1346,6 +1347,7 @@ export function StudioRightInspector({
             )}
           </div>
         )}
+        </div>
       </ScrollArea>
     </aside>
   );

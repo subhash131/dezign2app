@@ -404,6 +404,7 @@ export type ComponentBindingType =
   | "topbar"
   | "chat"
   | "text"
+  | "div"
   | "container"
   | "frame"
   | "stack-v"

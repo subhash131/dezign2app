@@ -789,6 +789,7 @@ export function StudioBrickRenderer({
           </Card>
         );
       }
+      case "div":
       case "container":
         return (
           <div className="w-full h-full rounded-md border border-dashed border-border/80 bg-muted/20 p-2 flex flex-col gap-1.5 overflow-hidden">

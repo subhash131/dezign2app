@@ -185,4 +185,20 @@ describe("Studio treeEngine", () => {
     expect(findStudioNodeById(layoutTree, "tb")).toBeTruthy();
     expect(findStudioNodeById(layoutTree, "sb")).toBeTruthy();
   });
+
+  it("builds a nestable div container frame with htmlTag='div'", () => {
+    const divNode = buildDefaultStudioNode({
+      id: "div-1",
+      name: "Div",
+      componentType: "div",
+    });
+
+    expect(divNode.nodeType).toBe("frame");
+    if (divNode.nodeType === "frame") {
+      expect(divNode.htmlTag).toBe("div");
+      expect(divNode.frameLayout.display).toBe("stack-v");
+      expect(divNode.frameLayout.padding).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+      expect(divNode.children).toEqual([]);
+    }
+  });
 });

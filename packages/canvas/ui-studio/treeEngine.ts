@@ -509,6 +509,7 @@ export function getDefaultBoxForComponentType(
       return { position: "relative", widthMode: "hug", heightMode: "hug" };
     case "card":
     case "form":
+    case "div":
     case "container":
     case "frame":
     case "stack-v":
@@ -572,15 +573,18 @@ export function buildDefaultStudioNode(params: {
     componentType === "frame" ||
     componentType === "stack-v" ||
     componentType === "stack-h" ||
-    componentType === "container"
+    componentType === "container" ||
+    componentType === "div"
   ) {
     const display: StudioFrameDisplay =
       componentType === "stack-h" ? "stack-h" : "stack-v";
+    const isDiv = componentType === "div";
     return {
       id,
       nodeType: "frame",
       name,
       label: name,
+      ...(isDiv ? { htmlTag: "div" as const } : {}),
       layout: {
         position: "relative",
         widthMode: "fill",
@@ -590,9 +594,11 @@ export function buildDefaultStudioNode(params: {
       },
       frameLayout: {
         display,
-        gap: 12,
+        gap: isDiv ? 8 : 12,
         wrap: false,
-        padding: { top: 16, right: 16, bottom: 16, left: 16 },
+        padding: isDiv
+          ? { top: 0, right: 0, bottom: 0, left: 0 }
+          : { top: 16, right: 16, bottom: 16, left: 16 },
         alignItems: display === "stack-h" ? "center" : "stretch",
         justifyContent: "start",
       },
@@ -807,6 +813,7 @@ function convertSectionBindingToStudioNode(
   // Container bindings with nested elements become real Framer Stack Frames
   if (
     (b.componentType === "container" ||
+      b.componentType === "div" ||
       b.componentType === "frame" ||
       b.componentType === "stack-v" ||
       b.componentType === "stack-h") &&

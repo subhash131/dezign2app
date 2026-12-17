@@ -31,6 +31,7 @@ import {
   Plus,
   Rows,
   Search,
+  Square,
   Type,
   Sparkles,
   Trash2,
@@ -107,6 +108,7 @@ export function StudioLeftPanel({
     (s) =>
       s.type !== "custom" &&
       s.type !== "frame" &&
+      s.type !== "div" &&
       s.type !== "stack-v" &&
       s.type !== "stack-h" &&
       s.type !== "children-slot",
@@ -437,9 +439,9 @@ export function StudioLeftPanel({
   const routePages = appRouterEntries.filter((e) => e.kind === "page");
 
   return (
-    <aside className="w-64 shrink-0 border-r border-sidebar-border bg-sidebar/90 flex flex-col min-h-0 select-none">
+    <aside className="w-64 h-full shrink-0 border-r border-sidebar-border bg-sidebar/90 flex flex-col min-h-0 overflow-hidden select-none">
       {/* Framer-style 3-Tab Switcher: Pages | Layers | Assets */}
-      <div className="p-2 border-b border-sidebar-border grid grid-cols-3 gap-1">
+      <div className="p-2 border-b border-sidebar-border grid grid-cols-3 gap-1 shrink-0">
         {(
           [
             { id: "router", label: "Pages", icon: FolderTree },
@@ -468,8 +470,8 @@ export function StudioLeftPanel({
       </div>
 
       {activeTab === "insert" && (
-        <div className="flex-1 flex flex-col min-h-0">
-          <div className="p-2 border-b border-sidebar-border/60">
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div className="p-2 border-b border-sidebar-border/60 shrink-0">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-2" />
               <Input
@@ -481,7 +483,7 @@ export function StudioLeftPanel({
             </div>
           </div>
 
-          <ScrollArea className="flex-1">
+          <ScrollArea className="flex-1 min-h-0">
             <div className="p-2 space-y-4">
               {/* Framer Auto-Layout & Next.js Primitives */}
               <div className="space-y-1.5">
@@ -507,6 +509,12 @@ export function StudioLeftPanel({
                       label: "Frame",
                       icon: Box,
                       desc: "Nestable container frame",
+                    },
+                    {
+                      type: "div" as ComponentBindingType,
+                      label: "Div",
+                      icon: Square,
+                      desc: "Plain HTML <div> container",
                     },
                     {
                       type: "link" as ComponentBindingType,
@@ -685,8 +693,8 @@ export function StudioLeftPanel({
       )}
 
       {activeTab === "layers" && (
-        <div className="flex-1 flex flex-col min-h-0">
-          <div className="p-2 border-b border-sidebar-border/60 space-y-1.5">
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div className="p-2 border-b border-sidebar-border/60 space-y-1.5 shrink-0">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-2" />
               <Input
@@ -712,7 +720,7 @@ export function StudioLeftPanel({
             </div>
           </div>
 
-          <ScrollArea className="flex-1">
+          <ScrollArea className="flex-1 min-h-0">
             <div className="p-2 space-y-2">
               {layoutNodeLabel && !isLayoutTarget && (
                 <div className="px-2 py-1.5 rounded-md border border-indigo-500/30 bg-indigo-500/5 flex items-center justify-between gap-2">
@@ -739,8 +747,8 @@ export function StudioLeftPanel({
       )}
 
       {activeTab === "router" && (
-        <div className="flex-1 flex flex-col min-h-0">
-          <div className="px-2.5 py-2 border-b border-sidebar-border/60">
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div className="px-2.5 py-2 border-b border-sidebar-border/60 shrink-0">
             <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
               Next.js App Router (app/)
             </div>
@@ -749,7 +757,7 @@ export function StudioLeftPanel({
             </div>
           </div>
 
-          <ScrollArea className="flex-1">
+          <ScrollArea className="flex-1 min-h-0">
             <div className="p-2 space-y-3">
               {rootLayouts.length > 0 && (
                 <div className="space-y-1">
