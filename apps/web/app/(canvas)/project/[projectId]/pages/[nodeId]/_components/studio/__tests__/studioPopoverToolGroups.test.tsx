@@ -15,6 +15,8 @@ import { StudioLeftPanel } from "../StudioLeftPanel";
 import { StudioNodeRenderer } from "../StudioNodeRenderer";
 import { StudioBrickRenderer } from "../StudioBrickRenderer";
 import { StudioOverlaySubArtboard } from "../StudioOverlaySubArtboard";
+import { DevicePreviewFrame, getDevicePresetById } from "../DevicePreviewFrame";
+import { usePortalContainer } from "@workspace/ui/components/portal-container";
 
 // Keep real PopoverHeader / PopoverTitle / PopoverDescription while avoiding
 // Radix Popper (@floating-ui/react-dom) dual-React hook mismatch in Vitest.
@@ -508,5 +510,33 @@ describe("Studio Popover Sub-Components & Palette Tool Sub-Groups", () => {
     const drawerPanel = backdrop.firstElementChild as HTMLElement;
     expect(drawerPanel.className).toContain("w-full");
     expect(drawerPanel.className).not.toContain("max-w-lg");
+  });
+
+  it("provides the device-preview-overlay-portal element to PortalContainerProvider inside DevicePreviewFrame", () => {
+    let capturedContainer: HTMLElement | null = null;
+    function Probe() {
+      capturedContainer = usePortalContainer();
+      return <div data-testid="probe" />;
+    }
+
+    render(
+      <DevicePreviewFrame
+        viewport="desktop"
+        preset={getDevicePresetById("laptop-1280")}
+        landscape={false}
+        scrollMode="scrollable"
+        showScrollbar={false}
+        zoom={1}
+        stageSize={{ width: 1400, height: 900 }}
+        darkPreview={false}
+        pageTitle="Preview"
+        pageUrl="/preview"
+      >
+        <Probe />
+      </DevicePreviewFrame>,
+    );
+
+    const portal = screen.getByTestId("device-preview-overlay-portal");
+    expect(capturedContainer).toBe(portal);
   });
 });

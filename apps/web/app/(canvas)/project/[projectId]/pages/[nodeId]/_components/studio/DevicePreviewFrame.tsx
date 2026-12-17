@@ -15,6 +15,7 @@ import {
   Wifi,
 } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
+import { PortalContainerProvider } from "@workspace/ui/components/portal-container";
 import type { StudioViewport } from "./StudioCanvasBoard";
 import { StudioOverlayPortalContext } from "./bricks/brickRendererTypes";
 
@@ -416,9 +417,11 @@ export function DevicePreviewFrame({
                   className="w-full grow flex flex-col shrink-0"
                   style={{ minHeight: `${viewHeight}px` }}
                 >
-                  <StudioOverlayPortalContext.Provider value={overlayPortalEl}>
-                    {children}
-                  </StudioOverlayPortalContext.Provider>
+                  <PortalContainerProvider container={overlayPortalEl}>
+                    <StudioOverlayPortalContext.Provider value={overlayPortalEl}>
+                      {children}
+                    </StudioOverlayPortalContext.Provider>
+                  </PortalContainerProvider>
                 </div>
               </div>
 

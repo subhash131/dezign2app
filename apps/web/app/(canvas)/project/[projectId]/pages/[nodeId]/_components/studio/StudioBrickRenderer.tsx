@@ -73,7 +73,9 @@ export function StudioBrickRenderer({
   onNavigateRoute,
 }: StudioBrickRendererProps) {
   const inPopoverContext = React.useContext(StudioPopoverContext);
-  const overlayKind = React.useContext(StudioOverlayKindContext)?.kind;
+  const overlayCtx = React.useContext(StudioOverlayKindContext);
+  const overlayKind = overlayCtx?.kind;
+  const overlayInPortal = overlayCtx?.inPortal;
   const previewTheme = React.useContext(StudioPreviewThemeContext);
   const overlayPortalContainer = React.useContext(StudioOverlayPortalContext);
   const source: StudioComponentNode | SectionComponentBinding = studioNode ?? binding;
@@ -183,6 +185,7 @@ export function StudioBrickRenderer({
     previewTheme,
     inPopoverContext,
     overlayKind,
+    overlayInPortal,
     overlayPortalContainer,
     renderSlotOrFallback,
     renderInnerElement,

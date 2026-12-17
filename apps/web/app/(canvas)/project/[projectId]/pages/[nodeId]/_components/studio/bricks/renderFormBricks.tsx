@@ -35,6 +35,11 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@workspace/ui/components/popover";
+import {
+  AlertDialogAction,
+  AlertDialogCancel,
+} from "@workspace/ui/components/alert-dialog";
+import { DialogClose } from "@workspace/ui/components/dialog";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { StudioLucideIcon } from "../studioIcons";
 import { cn } from "@workspace/ui/lib/utils";
@@ -270,29 +275,66 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       const isLoading = resolvePreviewBool(source, "loading", false);
       const isIconOnly = sizeVal === "icon" && Boolean(iconName);
       const linkTo = studioNode?.linkTo;
-      return (
+      const btnVariant =
+        (binding.variant as "default" | "secondary" | "outline" | "destructive" | "ghost" | "link") || "default";
+      const btnSize = (sizeVal as "default" | "sm" | "lg" | "icon") || "default";
+      const btnClassName = cn(
+        "w-full h-full gap-1.5",
+        !devicePreview && "pointer-events-none",
+        buttonJustifyClass,
+      );
+      const btnContent = (
+        <>
+          {isLoading && <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />}
+          {!isLoading && iconName && iconPos !== "right" && <StudioLucideIcon name={iconName} className="size-4 shrink-0" />}
+          {!isIconOnly && labelText}
+          {!isLoading && iconName && iconPos === "right" && !isIconOnly && <StudioLucideIcon name={iconName} className="size-4 shrink-0" />}
+        </>
+      );
+
+      if (devicePreview && ctx.overlayInPortal && ctx.overlayKind === "alert-dialog") {
+        const isCancel =
+          binding.id.endsWith("-cancel") || labelText.trim().toLowerCase() === "cancel";
+        const AlertBtn = isCancel ? AlertDialogCancel : AlertDialogAction;
+        return (
+          <AlertBtn
+            variant={btnVariant === "secondary" || btnVariant === "ghost" || btnVariant === "link" ? "outline" : btnVariant}
+            size={btnSize === "lg" ? "default" : btnSize}
+            onClick={linkTo && onNavigateRoute ? () => onNavigateRoute(linkTo) : undefined}
+            className={btnClassName}
+          >
+            {btnContent}
+          </AlertBtn>
+        );
+      }
+
+      const buttonNode = (
         <Button
           type="button"
-          variant={(binding.variant as "default" | "secondary" | "outline" | "destructive" | "ghost" | "link") || "default"}
-          size={(sizeVal as "default" | "sm" | "lg" | "icon") || "default"}
+          variant={btnVariant}
+          size={btnSize}
           aria-label={isIconOnly ? labelText : undefined}
           onClick={
             devicePreview && linkTo && onNavigateRoute
               ? () => onNavigateRoute(linkTo)
               : undefined
           }
-          className={cn(
-            "w-full h-full gap-1.5",
-            !devicePreview && "pointer-events-none",
-            buttonJustifyClass,
-          )}
+          className={btnClassName}
         >
-          {isLoading && <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />}
-          {!isLoading && iconName && iconPos !== "right" && <StudioLucideIcon name={iconName} className="size-4 shrink-0" />}
-          {!isIconOnly && labelText}
-          {!isLoading && iconName && iconPos === "right" && !isIconOnly && <StudioLucideIcon name={iconName} className="size-4 shrink-0" />}
+          {btnContent}
         </Button>
       );
+
+      if (
+        devicePreview &&
+        ctx.overlayInPortal &&
+        ctx.overlayKind === "dialog" &&
+        (binding.id.endsWith("-cancel") || labelText.trim().toLowerCase() === "cancel")
+      ) {
+        return <DialogClose asChild>{buttonNode}</DialogClose>;
+      }
+
+      return buttonNode;
     }
     case "button-group": {
       const orient = resolvePreviewBinding(source, "orientation", "horizontal").text as "horizontal" | "vertical";

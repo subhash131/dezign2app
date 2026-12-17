@@ -500,7 +500,7 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         return (
           <Sheet>
             <SheetTrigger asChild>{triggerBtn}</SheetTrigger>
-            <SheetContent portalContainer={overlayPortalContainer}>
+            <SheetContent>
               {hasOverlayChildren ? (
                 <StudioOverlayKindContext.Provider value={{ kind: "sheet", inPortal: true }}>
                   {!hasOverlayHeaderOrTitle && (
@@ -537,7 +537,6 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             <SheetContent
               side="bottom"
               className="rounded-t-xl"
-              portalContainer={overlayPortalContainer}
             >
               <div className="mx-auto mt-2 h-1.5 w-12 rounded-full bg-muted" />
               {hasOverlayChildren ? (

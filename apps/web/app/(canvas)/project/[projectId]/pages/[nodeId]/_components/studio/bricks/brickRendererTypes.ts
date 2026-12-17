@@ -170,6 +170,7 @@ export interface StudioBrickRenderContext {
   previewTheme: { darkPreview: boolean } | null;
   inPopoverContext: boolean;
   overlayKind?: StudioOverlayKind;
+  overlayInPortal?: boolean;
   overlayPortalContainer: HTMLElement | null;
   renderSlotOrFallback: (slotKey: string, fallbackNode: React.ReactNode) => React.ReactNode;
   renderInnerElement: (el: ComponentElementBinding) => React.ReactNode;
