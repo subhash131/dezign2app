@@ -33,6 +33,7 @@ import { Box, Plus, Trash2, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppRouterTreeEntry } from "./studioLayoutUtils";
 import { StudioSidebarInspector } from "./StudioSidebarInspector";
+import { StudioIconPicker } from "./StudioIconPicker";
 import { buildFakeDataPatchForNode } from "./studioFakeData";
 
 const NONE_VALUE = "__none__";
@@ -219,6 +220,18 @@ function StudioBindingField({
                   ))}
               </datalist>
             </>
+          ) : descriptor.key === "icon" || descriptor.key === "sidebarItemIcon" ? (
+            <StudioIconPicker
+              value={
+                value?.kind === "static"
+                  ? String(value.value ?? descriptor.defaultValue ?? "")
+                  : String(descriptor.defaultValue ?? "")
+              }
+              placeholder={descriptor.placeholder || "Search icons..."}
+              onChange={(nextIcon) =>
+                onChange(nextIcon ? { kind: "static", value: nextIcon } : undefined)
+              }
+            />
           ) : (
             <Input
               value={value?.kind === "static" ? String(value.value ?? "") : ""}

@@ -72,6 +72,7 @@ import {
 } from "lucide-react";
 import type { AppRouterTreeEntry } from "./studioLayoutUtils";
 import { StudioBindingInspector } from "./StudioBindingInspector";
+import { StudioIconPicker } from "./StudioIconPicker";
 import { cn } from "@workspace/ui/lib/utils";
 
 const NONE_SELECT_VALUE = "__none__";
@@ -503,6 +504,88 @@ export function StudioRightInspector({
                   />
                 </div>
               )}
+
+            {/* Icon Picker & Sizing (for Icon bricks directly in Style tab) */}
+            {selectedNode.nodeType === "component" &&
+              selectedNode.componentType === "icon" && (() => {
+                const iconBinding = selectedNode.bindings?.icon;
+                const currentIcon =
+                  iconBinding?.kind === "static"
+                    ? String(iconBinding.value ?? "Sparkles")
+                    : selectedNode.propMappings?.icon || "Sparkles";
+                const sizeBinding = selectedNode.bindings?.iconSize;
+                const currentSize =
+                  sizeBinding?.kind === "static"
+                    ? Number(sizeBinding.value ?? 20)
+                    : selectedNode.propMappings?.iconSize ?? 20;
+                const swBinding = selectedNode.bindings?.iconStrokeWidth;
+                const currentStrokeWidth =
+                  swBinding?.kind === "static"
+                    ? Number(swBinding.value ?? 2)
+                    : selectedNode.propMappings?.iconStrokeWidth ?? 2;
+
+                return (
+                  <div className="space-y-2 pt-2 border-t border-border/50">
+                    <Label className="text-[11px] font-semibold flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-muted-foreground" />
+                      Icon
+                    </Label>
+                    <StudioIconPicker
+                      value={currentIcon}
+                      onChange={(nextIcon) =>
+                        onUpdateNode(selectedNode.id, {
+                          bindings: {
+                            ...selectedNode.bindings,
+                            icon: { kind: "static", value: nextIcon || "Sparkles" },
+                          },
+                        })
+                      }
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Size (px)</Label>
+                        <Input
+                          type="number"
+                          min={8}
+                          max={128}
+                          value={currentSize}
+                          onChange={(e) =>
+                            onUpdateNode(selectedNode.id, {
+                              bindings: {
+                                ...selectedNode.bindings,
+                                iconSize: { kind: "static", value: Number(e.target.value) || 20 },
+                              },
+                            })
+                          }
+                          className="h-7 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Stroke</Label>
+                        <Input
+                          type="number"
+                          min={0.5}
+                          max={4}
+                          step={0.25}
+                          value={currentStrokeWidth}
+                          onChange={(e) =>
+                            onUpdateNode(selectedNode.id, {
+                              bindings: {
+                                ...selectedNode.bindings,
+                                iconStrokeWidth: {
+                                  kind: "static",
+                                  value: Number(e.target.value) || 2,
+                                },
+                              },
+                            })
+                          }
+                          className="h-7 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
             {/* Framer Link Section (Next.js <Link>) */}
             {!(

@@ -243,6 +243,12 @@ export interface ComponentPropMappings {
   // Button
   buttonSize?: "default" | "sm" | "lg" | "icon";
 
+  // Icon (standalone & inline brick icons)
+  icon?: string;
+  iconPosition?: "left" | "right";
+  iconSize?: number;
+  iconStrokeWidth?: number;
+
   // Progress
   max?: number;
   showPercent?: boolean;
@@ -449,6 +455,7 @@ export type ComponentBindingType =
   | "children-slot"
   | "link"
   | "image"
+  | "icon"
   | "custom"
   | (string & {});
 

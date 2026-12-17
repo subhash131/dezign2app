@@ -36,6 +36,7 @@ import {
   PopoverTrigger,
 } from "@workspace/ui/components/popover";
 import { Check, ChevronsUpDown } from "lucide-react";
+import { StudioLucideIcon } from "../studioIcons";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   resolvePreviewBinding,
@@ -240,6 +241,8 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
 
   switch (binding.componentType) {
     case "button": {
+      const iconName = resolvePreviewBinding(source, "icon", "").text.trim();
+      const iconPos = resolvePreviewBinding(source, "iconPosition", "left").text;
       if (ctx.overlayKind === "dropdown-menu") {
         const isDestructive = binding.variant === "destructive";
         const isDisabled = Boolean(binding.propMappings?.disabled);
@@ -257,18 +260,22 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
               !devicePreview && "pointer-events-none",
             )}
           >
+            {iconName && iconPos !== "right" && <StudioLucideIcon name={iconName} className="size-3.5 shrink-0" />}
             <span className="truncate">{labelText}</span>
+            {iconName && iconPos === "right" && <StudioLucideIcon name={iconName} className="size-3.5 shrink-0 ml-auto" />}
           </div>
         );
       }
       const sizeVal = resolvePreviewBinding(source, "buttonSize", binding.propMappings?.buttonSize || "default").text;
       const isLoading = resolvePreviewBool(source, "loading", false);
+      const isIconOnly = sizeVal === "icon" && Boolean(iconName);
       const linkTo = studioNode?.linkTo;
       return (
         <Button
           type="button"
           variant={(binding.variant as "default" | "secondary" | "outline" | "destructive" | "ghost" | "link") || "default"}
           size={(sizeVal as "default" | "sm" | "lg" | "icon") || "default"}
+          aria-label={isIconOnly ? labelText : undefined}
           onClick={
             devicePreview && linkTo && onNavigateRoute
               ? () => onNavigateRoute(linkTo)
@@ -281,7 +288,9 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           )}
         >
           {isLoading && <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />}
-          {labelText}
+          {!isLoading && iconName && iconPos !== "right" && <StudioLucideIcon name={iconName} className="size-4 shrink-0" />}
+          {!isIconOnly && labelText}
+          {!isLoading && iconName && iconPos === "right" && !isIconOnly && <StudioLucideIcon name={iconName} className="size-4 shrink-0" />}
         </Button>
       );
     }
@@ -337,6 +346,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       const prefix = resolvePreviewBinding(source, "prefixText", "https://").text;
       const suffix = resolvePreviewBinding(source, "suffixText", "").text;
       const placeholder = resolvePreviewBinding(source, "placeholder", "example.com").text;
+      const iconName = resolvePreviewBinding(source, "icon", "").text.trim();
       const valPrev = resolvePreviewBinding(source, "value", "");
       return (
         <div className="w-full h-full flex flex-col justify-center gap-1">
@@ -347,9 +357,12 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
             )}
           </div>
           <InputGroup className={cn("h-8", !devicePreview && "pointer-events-none")}>
-            {prefix && (
+            {(iconName || prefix) && (
               <InputGroupAddon align="inline-start">
-                <InputGroupText>{prefix}</InputGroupText>
+                <InputGroupText className="gap-1">
+                  {iconName && <StudioLucideIcon name={iconName} className="size-3.5 shrink-0" />}
+                  {prefix}
+                </InputGroupText>
               </InputGroupAddon>
             )}
             <InputGroupInput readOnly={!devicePreview} placeholder={placeholder} className="text-xs" />

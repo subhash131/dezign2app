@@ -110,6 +110,18 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     componentType: "button",
     props: [
       { key: "label", label: "Button Label", kind: "text", category: "content", placeholder: "Submit" },
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "Sparkles" },
+      {
+        key: "iconPosition",
+        label: "Icon Position",
+        kind: "enum",
+        category: "content",
+        defaultValue: "left",
+        enumOptions: [
+          { value: "left", label: "Left" },
+          { value: "right", label: "Right" },
+        ],
+      },
       {
         key: "buttonSize",
         label: "Size",
@@ -182,6 +194,7 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     componentType: "input-group",
     props: [
       { key: "label", label: "Label", kind: "text", category: "content", placeholder: "Website" },
+      { key: "icon", label: "Leading Icon", kind: "text", category: "content", placeholder: "Search" },
       { key: "prefixText", label: "Prefix Addon", kind: "text", category: "content", placeholder: "https://" },
       { key: "suffixText", label: "Suffix Addon", kind: "text", category: "content", placeholder: ".com" },
       { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "example" },
@@ -338,6 +351,18 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     componentType: "badge",
     props: [
       { key: "label", label: "Badge Text", kind: "text", category: "content", placeholder: "Active" },
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "Check" },
+      {
+        key: "iconPosition",
+        label: "Icon Position",
+        kind: "enum",
+        category: "content",
+        defaultValue: "left",
+        enumOptions: [
+          { value: "left", label: "Left" },
+          { value: "right", label: "Right" },
+        ],
+      },
     ],
     events: [{ event: "click", label: "On Click" }],
   },
@@ -346,6 +371,7 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     props: [
       { key: "title", label: "Alert Title", kind: "text", category: "content", placeholder: "Heads up!" },
       { key: "description", label: "Alert Description", kind: "text", category: "content", placeholder: "Status notification banner" },
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "AlertCircle" },
     ],
     events: [],
   },
@@ -403,9 +429,19 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     props: [
       { key: "title", label: "Empty Title", kind: "text", category: "content", placeholder: "No items yet" },
       { key: "description", label: "Empty Description", kind: "text", category: "content", placeholder: "Create your first record to get started." },
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "Inbox" },
     ],
     events: [],
     slots: [{ key: "actions", label: "Empty Actions", description: "Buttons or links inside empty state" }],
+  },
+  icon: {
+    componentType: "icon",
+    props: [
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", defaultValue: "Sparkles", placeholder: "Sparkles" },
+      { key: "iconSize", label: "Size (px)", kind: "number", category: "content", defaultValue: 20 },
+      { key: "iconStrokeWidth", label: "Stroke Width", kind: "number", category: "content", defaultValue: 2 },
+    ],
+    events: [{ event: "click", label: "On Click" }],
   },
   separator: {
     componentType: "separator",
@@ -1010,6 +1046,14 @@ export function resolveNodeBinding(
       return { kind: "static", value: pm.sidebarItemActive ?? false };
     case "showPercent":
       return { kind: "static", value: pm.showPercent ?? true };
+    case "icon":
+      return pm.icon !== undefined ? { kind: "static", value: pm.icon } : undefined;
+    case "iconPosition":
+      return pm.iconPosition !== undefined ? { kind: "static", value: pm.iconPosition } : undefined;
+    case "iconSize":
+      return pm.iconSize !== undefined ? { kind: "static", value: pm.iconSize } : undefined;
+    case "iconStrokeWidth":
+      return pm.iconStrokeWidth !== undefined ? { kind: "static", value: pm.iconStrokeWidth } : undefined;
 
     default:
       return undefined;

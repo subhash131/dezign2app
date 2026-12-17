@@ -907,6 +907,29 @@ ${actionEntries.join("\n")}
   const reactImports = new Set<string>();
   const customImports = new Set<string>();
   const lucideImports = new Set<string>();
+  const resolveOptionalLucideIconSym = (
+    item: StudioComponentNode,
+    fallback?: string,
+  ): string | undefined => {
+    const iconRes = resolveBindingExpr(item, "icon");
+    const raw =
+      iconRes.isStatic && iconRes.staticValue !== undefined
+        ? String(iconRes.staticValue).trim()
+        : item.propMappings?.icon?.trim() || "";
+    const candidate = raw || fallback || "";
+    if (!candidate) return undefined;
+    const pascal = candidate
+      .split(/[-_\s]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join("");
+    if (!/^[A-Za-z][A-Za-z0-9]*$/.test(pascal)) {
+      if (fallback) lucideImports.add(fallback);
+      return fallback;
+    }
+    lucideImports.add(pascal);
+    return pascal;
+  };
   let needsFramerMotion = false;
   let needsAnimatePresence = false;
   let needsReadFieldHelper = false;
@@ -1100,7 +1123,20 @@ ${actionEntries.join("\n")}
         if (spinnerJsx) {
           addShadcnImport("@workspace/ui/components/spinner", ["Spinner"]);
         }
-        return `<Button variant="${item.variant || "default"}" size="${btnSize}"${disabledAttr}${clickAttr} className="cursor-pointer">${spinnerJsx}${labelJsx}</Button>`;
+        const iconSym = resolveOptionalLucideIconSym(item);
+        const posRes = resolveBindingExpr(item, "iconPosition");
+        const iconPos =
+          posRes.isStatic && posRes.staticValue
+            ? String(posRes.staticValue)
+            : item.propMappings?.iconPosition || "left";
+        const iconJsx = iconSym ? `<${iconSym} className="size-4 shrink-0" />` : "";
+        const isIconOnly = btnSize === "icon" && Boolean(iconSym);
+        const innerJsx = isIconOnly
+          ? `${spinnerJsx}${iconJsx}`
+          : iconPos === "right"
+            ? `${spinnerJsx}${labelJsx}${iconJsx}`
+            : `${spinnerJsx}${iconJsx}${labelJsx}`;
+        return `<Button variant="${item.variant || "default"}" size="${btnSize}"${disabledAttr}${clickAttr} className="cursor-pointer gap-1.5">${innerJsx}</Button>`;
       }
       case "button-group": {
         addShadcnImport("@workspace/ui/components/button-group", ["ButtonGroup"]);
@@ -1138,6 +1174,10 @@ ${actionEntries.join("\n")}
         ]);
         const prefixText = renderTextSlotContent(item, "prefixText", "");
         const suffixText = renderTextSlotContent(item, "suffixText", "");
+        const iconSym = resolveOptionalLucideIconSym(item);
+        const startAddon = iconSym || prefixText
+          ? `<InputGroupAddon align="inline-start"><InputGroupText className="gap-1">${iconSym ? `<${iconSym} className="size-3.5 shrink-0" />` : ""}${prefixText}</InputGroupText></InputGroupAddon>`
+          : "";
         const phAttr = renderStringPropAttr(item, "placeholder", "placeholder", "Enter value...");
         const valProps =
           valExpr && setterVar
@@ -1145,7 +1185,7 @@ ${actionEntries.join("\n")}
             : valExpr
               ? ` defaultValue={String(${valExpr} ?? "")}`
               : "";
-        return `<InputGroup>${prefixText ? `<InputGroupAddon align="inline-start"><InputGroupText>${prefixText}</InputGroupText></InputGroupAddon>` : ""}<InputGroupInput${phAttr}${valProps}${disabledAttr}${readOnlyAttr} />${suffixText ? `<InputGroupAddon align="inline-end"><InputGroupText>${suffixText}</InputGroupText></InputGroupAddon>` : ""}</InputGroup>`;
+        return `<InputGroup>${startAddon}<InputGroupInput${phAttr}${valProps}${disabledAttr}${readOnlyAttr} />${suffixText ? `<InputGroupAddon align="inline-end"><InputGroupText>${suffixText}</InputGroupText></InputGroupAddon>` : ""}</InputGroup>`;
       }
       case "input-otp": {
         addShadcnImport("@workspace/ui/components/input-otp", ["InputOTP"]);
@@ -1331,13 +1371,37 @@ ${actionEntries.join("\n")}
       case "badge": {
         addShadcnImport("@workspace/ui/components/badge", ["Badge"]);
         const badgeBody = renderTextSlotContent(item, "label", labelText);
-        return `<Badge variant="${item.variant || "secondary"}"${clickAttr}>${badgeBody}</Badge>`;
+        const iconSym = resolveOptionalLucideIconSym(item);
+        const posRes = resolveBindingExpr(item, "iconPosition");
+        const iconPos =
+          posRes.isStatic && posRes.staticValue
+            ? String(posRes.staticValue)
+            : item.propMappings?.iconPosition || "left";
+        const iconJsx = iconSym ? `<${iconSym} className="size-3 shrink-0" />` : "";
+        const innerJsx = iconPos === "right" ? `${badgeBody}${iconJsx}` : `${iconJsx}${badgeBody}`;
+        return `<Badge variant="${item.variant || "secondary"}"${clickAttr} className="gap-1">${innerJsx}</Badge>`;
+      }
+      case "icon": {
+        const iconSym = resolveOptionalLucideIconSym(item, "Sparkles")!;
+        const sizeRes = resolveBindingExpr(item, "iconSize");
+        const iconSize =
+          sizeRes.isStatic && sizeRes.staticValue !== undefined
+            ? Number(sizeRes.staticValue) || 20
+            : item.propMappings?.iconSize ?? 20;
+        const swRes = resolveBindingExpr(item, "iconStrokeWidth");
+        const strokeWidth =
+          swRes.isStatic && swRes.staticValue !== undefined
+            ? Number(swRes.staticValue) || 2
+            : item.propMappings?.iconStrokeWidth ?? 2;
+        return `<${iconSym} size={${iconSize}} strokeWidth={${strokeWidth}} className="shrink-0"${clickAttr} />`;
       }
       case "alert": {
         addShadcnImport("@workspace/ui/components/alert", ["Alert", "AlertDescription", "AlertTitle"]);
         const titleBody = renderTextSlotContent(item, "title", labelText);
         const descBody = renderTextSlotContent(item, "description", item.description || "Alert message");
-        return `<Alert variant="${item.variant === "destructive" ? "destructive" : "default"}"><AlertTitle>${titleBody}</AlertTitle><AlertDescription>${descBody}</AlertDescription></Alert>`;
+        const iconSym = resolveOptionalLucideIconSym(item);
+        const iconJsx = iconSym ? `<${iconSym} className="size-4" />` : "";
+        return `<Alert variant="${item.variant === "destructive" ? "destructive" : "default"}">${iconJsx}<AlertTitle>${titleBody}</AlertTitle><AlertDescription>${descBody}</AlertDescription></Alert>`;
       }
       case "avatar": {
         addShadcnImport("@workspace/ui/components/avatar", ["Avatar", "AvatarFallback", "AvatarImage"]);
@@ -1377,8 +1441,12 @@ ${actionEntries.join("\n")}
         ]);
         const titleBody = renderTextSlotContent(item, "title", "No items yet");
         const descBody = renderTextSlotContent(item, "description", "Create your first record to get started.");
+        const iconSym = resolveOptionalLucideIconSym(item);
+        const iconJsx = iconSym
+          ? `<div className="mb-1 flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground"><${iconSym} className="size-4" /></div>`
+          : "";
         const actionsJsx = renderSlotChildrenJsx(item, "actions", depth + 1);
-        return `<Empty><EmptyHeader><EmptyTitle>${titleBody}</EmptyTitle><EmptyDescription>${descBody}</EmptyDescription></EmptyHeader>${actionsJsx ? `<EmptyContent>${actionsJsx}</EmptyContent>` : ""}</Empty>`;
+        return `<Empty><EmptyHeader>${iconJsx}<EmptyTitle>${titleBody}</EmptyTitle><EmptyDescription>${descBody}</EmptyDescription></EmptyHeader>${actionsJsx ? `<EmptyContent>${actionsJsx}</EmptyContent>` : ""}</Empty>`;
       }
       case "separator": {
         addShadcnImport("@workspace/ui/components/separator", ["Separator"]);

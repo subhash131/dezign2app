@@ -52,6 +52,7 @@ import {
   PaginationPrevious,
 } from "@workspace/ui/components/pagination";
 import { MessageSquare, Sparkles } from "lucide-react";
+import { StudioLucideIcon } from "../studioIcons";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   resolvePreviewBinding,
@@ -225,14 +226,38 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
   }
 
   switch (binding.componentType) {
-    case "badge":
+    case "badge": {
+      const iconName = resolvePreviewBinding(source, "icon", "").text.trim();
+      const iconPos = resolvePreviewBinding(source, "iconPosition", "left").text;
       return (
         <div className="w-full h-full flex items-center">
-          <Badge variant={(binding.variant as "default" | "secondary" | "outline" | "destructive") || "secondary"}>
-            {labelText}
+          <Badge
+            variant={(binding.variant as "default" | "secondary" | "outline" | "destructive") || "secondary"}
+            className="gap-1"
+          >
+            {iconName && iconPos !== "right" && <StudioLucideIcon name={iconName} className="size-3 shrink-0" />}
+            <span>{labelText}</span>
+            {iconName && iconPos === "right" && <StudioLucideIcon name={iconName} className="size-3 shrink-0" />}
           </Badge>
         </div>
       );
+    }
+    case "icon": {
+      const iconName = resolvePreviewBinding(source, "icon", labelText || "Sparkles").text;
+      const iconSize = resolvePreviewNum(source, "iconSize", 20);
+      const strokeWidth = resolvePreviewNum(source, "iconStrokeWidth", 2);
+      return (
+        <div className="w-full h-full flex items-center justify-center">
+          <StudioLucideIcon
+            name={iconName}
+            fallbackIcon={Sparkles}
+            size={iconSize}
+            strokeWidth={strokeWidth}
+            className="shrink-0"
+          />
+        </div>
+      );
+    }
     case "text":
       if (ctx.overlayKind === "dropdown-menu") {
         return (
@@ -252,11 +277,13 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
     case "alert": {
       const title = resolvePreviewBinding(source, "title", labelText).text;
       const desc = resolvePreviewBinding(source, "description", "Status notification banner").text;
+      const iconName = resolvePreviewBinding(source, "icon", "").text.trim();
       return (
         <Alert
           variant={binding.variant === "destructive" ? "destructive" : "default"}
           className="w-full h-full py-2 px-3 overflow-hidden"
         >
+          {iconName && <StudioLucideIcon name={iconName} className="size-4" />}
           <AlertTitle className="text-xs font-semibold">{title}</AlertTitle>
           <AlertDescription className="text-[11px] truncate">{desc}</AlertDescription>
         </Alert>
@@ -310,9 +337,15 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
     case "empty": {
       const title = resolvePreviewBinding(source, "title", "No items yet").text;
       const desc = resolvePreviewBinding(source, "description", "Create your first item to get started.").text;
+      const iconName = resolvePreviewBinding(source, "icon", "").text.trim();
       return (
         <Empty className="border bg-card/50 p-4">
           <EmptyHeader>
+            {iconName && (
+              <div className="mb-1 flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                <StudioLucideIcon name={iconName} className="size-4" />
+              </div>
+            )}
             <EmptyTitle>{title}</EmptyTitle>
             <EmptyDescription>{desc}</EmptyDescription>
           </EmptyHeader>

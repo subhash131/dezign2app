@@ -15,6 +15,7 @@ import { Badge } from "@workspace/ui/components/badge";
 import { Switch } from "@workspace/ui/components/switch";
 import { cn } from "@workspace/ui/lib/utils";
 import { resolvePreviewBinding } from "./studioBindingPreview";
+import { StudioLucideIcon } from "./studioIcons";
 import {
   LIGHT_PREVIEW_CSS_VARS,
   LIGHT_PREVIEW_POPOVER_STYLE,
@@ -103,6 +104,8 @@ export function StudioBrickRenderer({
 
   const renderInnerElement = (el: ComponentElementBinding) => {
     const elLabel = el.label || el.name || el.elementType;
+    const elIconName = el.propMappings?.icon?.trim();
+    const elIconPos = el.propMappings?.iconPosition;
     switch (el.elementType) {
       case "button":
         return (
@@ -111,9 +114,11 @@ export function StudioBrickRenderer({
             type="button"
             size="sm"
             variant={(el.variant as "default" | "secondary" | "outline" | "destructive" | "ghost") || "default"}
-            className={cn(!devicePreview && "pointer-events-none")}
+            className={cn("gap-1.5", !devicePreview && "pointer-events-none")}
           >
+            {elIconName && elIconPos !== "right" && <StudioLucideIcon name={elIconName} className="size-3.5 shrink-0" />}
             {elLabel}
+            {elIconName && elIconPos === "right" && <StudioLucideIcon name={elIconName} className="size-3.5 shrink-0" />}
           </Button>
         );
       case "input":
@@ -127,8 +132,10 @@ export function StudioBrickRenderer({
         );
       case "badge":
         return (
-          <Badge key={el.id} variant={(el.variant as "default" | "secondary" | "outline" | "destructive") || "secondary"}>
+          <Badge key={el.id} variant={(el.variant as "default" | "secondary" | "outline" | "destructive") || "secondary"} className="gap-1">
+            {elIconName && elIconPos !== "right" && <StudioLucideIcon name={elIconName} className="size-3 shrink-0" />}
             {elLabel}
+            {elIconName && elIconPos === "right" && <StudioLucideIcon name={elIconName} className="size-3 shrink-0" />}
           </Badge>
         );
       case "switch":

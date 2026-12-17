@@ -192,6 +192,7 @@ export function getDefaultBoxForComponentType(
     case "toggle-group":
     case "spinner":
     case "kbd":
+    case "icon":
     case "link":
     case "dialog":
     case "alert-dialog":

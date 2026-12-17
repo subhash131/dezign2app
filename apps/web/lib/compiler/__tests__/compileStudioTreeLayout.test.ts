@@ -223,4 +223,99 @@ describe("Next.js v16 Framer Studio Tree Compiler (Layouts & Pages)", () => {
     expect(pageViewCss?.content).toContain("min-height: 0;");
     expect(pageViewCss?.content).toContain("overflow: auto;");
   });
+
+  it("compiles standalone icon bricks and inline lucide icons on button and badge bricks", () => {
+    const webAppNode: BackendNode = {
+      id: "webapp-icons",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "IconApp",
+        appSlug: "icon-app",
+        zones: [{ id: "zone-public", name: "Public", handleId: "public-in", accessType: "public" }],
+      },
+    };
+
+    const pageBase = buildDefaultPageStudioRoot("IconsPage", false);
+    const iconBrick = buildDefaultStudioNode({
+      id: "icon-1",
+      name: "StarIcon",
+      componentType: "icon",
+    });
+    if (iconBrick.nodeType === "component") {
+      iconBrick.bindings = {
+        icon: { kind: "static", value: "star" },
+        iconSize: { kind: "static", value: 24 },
+      };
+    }
+
+    const btnBrick = buildDefaultStudioNode({
+      id: "btn-1",
+      name: "CreateButton",
+      componentType: "button",
+    });
+    btnBrick.label = "Create";
+    if (btnBrick.nodeType === "component") {
+      btnBrick.bindings = {
+        icon: { kind: "static", value: "plus" },
+        iconPosition: { kind: "static", value: "left" },
+      };
+    }
+
+    const badgeBrick = buildDefaultStudioNode({
+      id: "badge-1",
+      name: "VerifiedBadge",
+      componentType: "badge",
+    });
+    badgeBrick.label = "Verified";
+    if (badgeBrick.nodeType === "component") {
+      badgeBrick.bindings = {
+        icon: { kind: "static", value: "check-circle-2" },
+        iconPosition: { kind: "static", value: "right" },
+      };
+    }
+
+    let pageRoot = insertStudioNode(pageBase, pageBase.id, iconBrick, 0);
+    pageRoot = insertStudioNode(pageRoot, pageRoot.id, btnBrick, 1);
+    pageRoot = insertStudioNode(pageRoot, pageRoot.id, badgeBrick, 2);
+
+    const pageNode: BackendNode = {
+      id: "page-icons",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "/",
+        isRoot: true,
+        zoneId: "zone-public",
+        studioEnabled: true,
+        studioSchemaVersion: 2,
+        studioRoot: pageRoot,
+      },
+    };
+
+    const result = compileWebPageNodes(
+      [pageNode],
+      [],
+      [],
+      [webAppNode, pageNode],
+      [],
+      "IconApp",
+      [],
+      "icon-app",
+      webAppNode,
+    );
+
+    const pageViewTsx = result.files.find(
+      (f) => f.filename === "app/(public)/_components/studio/StudioPageView.tsx",
+    );
+
+    expect(pageViewTsx?.content).toContain(
+      'import { CheckCircle2, Plus, Star } from "lucide-react";',
+    );
+    expect(pageViewTsx?.content).toContain("<Star size={24} strokeWidth={2}");
+    expect(pageViewTsx?.content).toContain('<Plus className="size-4 shrink-0" />');
+    expect(pageViewTsx?.content).toContain('<CheckCircle2 className="size-3 shrink-0" />');
+  });
 });
