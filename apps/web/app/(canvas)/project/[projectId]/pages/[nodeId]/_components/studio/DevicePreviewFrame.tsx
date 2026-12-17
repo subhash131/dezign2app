@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import type { StudioViewport } from "./StudioCanvasBoard";
+import { StudioOverlayPortalContext } from "./bricks/brickRendererTypes";
 
 export type DeviceScrollMode = "scrollable" | "fixed";
 export type DeviceZoomMode = "fit" | 1 | 0.75 | 0.5;
@@ -140,6 +141,7 @@ export function DevicePreviewFrame({
 }: DevicePreviewFrameProps) {
   const viewportScrollRef = useRef<HTMLDivElement | null>(null);
   const contentMeasureRef = useRef<HTMLDivElement | null>(null);
+  const [overlayPortalEl, setOverlayPortalEl] = useState<HTMLDivElement | null>(null);
   const [scrollStats, setScrollStats] = useState({
     scrollTop: 0,
     scrollHeight: 0,
@@ -414,9 +416,20 @@ export function DevicePreviewFrame({
                   className="w-full grow flex flex-col shrink-0"
                   style={{ minHeight: `${viewHeight}px` }}
                 >
-                  {children}
+                  <StudioOverlayPortalContext.Provider value={overlayPortalEl}>
+                    {children}
+                  </StudioOverlayPortalContext.Provider>
                 </div>
               </div>
+
+              <div
+                ref={setOverlayPortalEl}
+                data-testid="device-preview-overlay-portal"
+                className={cn(
+                  "pointer-events-none absolute inset-0 z-50 overflow-hidden",
+                  darkPreview ? "dark" : undefined,
+                )}
+              />
 
               {/* Above-the-fold overflow hint when locked */}
               {scrollMode === "fixed" && overflowPx > 0 && (

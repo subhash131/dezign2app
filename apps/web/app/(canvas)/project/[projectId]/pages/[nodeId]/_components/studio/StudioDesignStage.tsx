@@ -50,6 +50,7 @@ import {
 import { StudioNodeRenderer } from "./StudioNodeRenderer";
 import { StudioOverlaySubArtboard } from "./StudioOverlaySubArtboard";
 import { StudioPreviewThemeContext } from "./StudioBrickRenderer";
+import { StudioOverlayPortalContext } from "./bricks/brickRendererTypes";
 import { StudioEditorOverlay } from "./StudioEditorOverlay";
 import {
   HoveredOverlayTarget,
@@ -187,6 +188,7 @@ export function StudioDesignStage({
   const [stageZoom, setStageZoom] = useState(1);
   const [previewChildPageId, setPreviewChildPageId] = useState<string>("");
   const [inlineSelectionToggle, setInlineSelectionToggle] = useState(false);
+  const [stageOverlayPortalEl, setStageOverlayPortalEl] = useState<HTMLDivElement | null>(null);
 
   const [localActiveDrag, setLocalActiveDrag] = useState<ActiveStudioDrag | null>(null);
   const activeDrag = activeDragProp !== undefined ? activeDragProp : localActiveDrag;
@@ -1490,6 +1492,7 @@ export function StudioDesignStage({
       </div>
 
       {/* Stage Viewport + Viewport-Aligned Editor Overlay */}
+      <StudioOverlayPortalContext.Provider value={stageOverlayPortalEl}>
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
         <div
           ref={stageRef}
@@ -1594,6 +1597,45 @@ export function StudioDesignStage({
                 }
               >
                 {renderComposedBreakpoint(viewport, `single-${viewport}`)}
+
+                {/* Artboard-scoped portal for interactive overlays (Drawer / Sheet) */}
+                <div
+                  ref={setStageOverlayPortalEl}
+                  data-testid="studio-stage-overlay-portal"
+                  className={cn(
+                    "pointer-events-none absolute inset-0 z-50 rounded-xl overflow-hidden",
+                    darkPreview ? "dark" : undefined,
+                  )}
+                />
+
+                {/* Overlay Sub-Artboard Modal scoped to the single-breakpoint artboard */}
+                {overlayNode && (
+                  <StudioOverlaySubArtboard
+                    overlayNode={overlayNode}
+                    viewport={viewport}
+                    darkPreview={darkPreview}
+                    anchorContainerRef={stageRef}
+                    selectedNodeId={selectedNodeId}
+                    hoveredNodeId={hoveredTarget?.nodeId ?? null}
+                    customComponents={customComponents}
+                    motionReplayKey={motionReplayKey}
+                    dropTarget={dropTarget}
+                    onClose={onCloseOverlay}
+                    onSelectNode={onSelectNode}
+                    onHoverNode={(nodeId, abId) =>
+                      setHoveredTarget(
+                        nodeId ? { nodeId, artboardId: abId || "overlay-sub-artboard" } : null,
+                      )
+                    }
+                    onUpdateNode={onUpdateNode}
+                    onInsertIntoFrame={onInsertIntoFrame}
+                    onOpenOverlay={onOpenOverlay}
+                    onDragStartNode={(nodeId) => setActiveDrag({ kind: "existing-node", nodeId })}
+                    onDragEndAny={clearDragAndDrop}
+                    onDragOverNode={handleDragOverNode}
+                    onDropNode={handleDropNode}
+                  />
+                )}
               </div>
             </div>
           )}
@@ -1616,8 +1658,8 @@ export function StudioDesignStage({
           onResetSizeAxis={handleResetSizeAxis}
         />
 
-        {/* Overlay Sub-Artboard Modal */}
-        {overlayNode && (
+        {/* Overlay Sub-Artboard Modal (multi-breakpoint / fallback) */}
+        {overlayNode && (devicePreview || multiBreakpoint) && (
           <StudioOverlaySubArtboard
             overlayNode={overlayNode}
             viewport={viewport}
@@ -1644,7 +1686,19 @@ export function StudioDesignStage({
             onDropNode={handleDropNode}
           />
         )}
+
+        {!devicePreview && multiBreakpoint && (
+          <div
+            ref={setStageOverlayPortalEl}
+            data-testid="studio-stage-overlay-portal"
+            className={cn(
+              "pointer-events-none absolute inset-0 z-50 overflow-hidden",
+              darkPreview ? "dark" : undefined,
+            )}
+          />
+        )}
       </div>
+      </StudioOverlayPortalContext.Provider>
     </div>
     </StudioPreviewThemeContext.Provider>
   );

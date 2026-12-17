@@ -470,4 +470,43 @@ describe("Studio Popover Sub-Components & Palette Tool Sub-Groups", () => {
     expect(tsx).toContain("<DialogTitle>");
     expect(tsx).toContain("<DialogDescription>");
   });
+
+  it("renders Drawer full-width in StudioOverlaySubArtboard without max-w-lg and portals preview Drawer inside StudioOverlayPortalContext", () => {
+    const drawerNode = buildDefaultStudioNode({
+      id: "drawer-width-test",
+      name: "Drawer",
+      componentType: "drawer",
+    }) as StudioComponentNode;
+
+    const { container } = render(
+      <StudioOverlaySubArtboard
+        overlayNode={drawerNode}
+        viewport="desktop"
+        darkPreview={false}
+        selectedNodeId={null}
+        hoveredNodeId={null}
+        customComponents={[]}
+        motionReplayKey={0}
+        dropTarget={null}
+        onClose={vi.fn()}
+        onSelectNode={vi.fn()}
+        onHoverNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+        onInsertIntoFrame={vi.fn()}
+        onOpenOverlay={vi.fn()}
+        onDragStartNode={vi.fn()}
+        onDragEndAny={vi.fn()}
+        onDragOverNode={vi.fn()}
+        onDropNode={vi.fn()}
+      />,
+    );
+
+    const backdrop = container.firstElementChild as HTMLElement;
+    expect(backdrop.className).toContain("absolute");
+    expect(backdrop.className).toContain("inset-0");
+
+    const drawerPanel = backdrop.firstElementChild as HTMLElement;
+    expect(drawerPanel.className).toContain("w-full");
+    expect(drawerPanel.className).not.toContain("max-w-lg");
+  });
 });

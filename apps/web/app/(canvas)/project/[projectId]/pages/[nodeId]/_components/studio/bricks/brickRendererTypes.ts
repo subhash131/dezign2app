@@ -50,6 +50,8 @@ export const StudioPreviewThemeContext = React.createContext<{
   darkPreview: boolean;
 } | null>(null);
 
+export const StudioOverlayPortalContext = React.createContext<HTMLElement | null>(null);
+
 export const StudioPopoverContext = React.createContext<boolean>(false);
 
 export type StudioOverlayKind = "dialog" | "alert-dialog" | "sheet" | "drawer" | "popover" | "hover-card" | "dropdown-menu";
@@ -165,6 +167,7 @@ export interface StudioBrickRenderContext {
   disableSidebarWidthTransition: boolean;
   previewTheme: { darkPreview: boolean } | null;
   inPopoverContext: boolean;
+  overlayPortalContainer: HTMLElement | null;
   renderSlotOrFallback: (slotKey: string, fallbackNode: React.ReactNode) => React.ReactNode;
   renderInnerElement: (el: ComponentElementBinding) => React.ReactNode;
   renderSlotFrame?: (slotFrame: StudioFrameNode, slotKey: string) => React.ReactNode;

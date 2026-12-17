@@ -183,12 +183,16 @@ export function StudioOverlaySubArtboard({
   ) : null;
 
   const stopProp = (e: React.MouseEvent) => e.stopPropagation();
+  const handleClose = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    onClose();
+  };
 
   if (type === "sheet") {
     return (
       <div
-        className="absolute inset-0 z-[10050] bg-black/50 backdrop-blur-xs flex justify-end"
-        onClick={onClose}
+        className="absolute inset-0 z-[10050] rounded-xl overflow-hidden bg-black/50 backdrop-blur-xs flex justify-end"
+        onClick={handleClose}
       >
         <div
           onClick={stopProp}
@@ -238,20 +242,20 @@ export function StudioOverlaySubArtboard({
   if (type === "drawer") {
     return (
       <div
-        className="absolute inset-0 z-[10050] bg-black/50 backdrop-blur-xs flex items-end justify-center"
-        onClick={onClose}
+        className="absolute inset-0 z-[10050] rounded-xl overflow-hidden bg-black/50 backdrop-blur-xs flex items-end justify-center"
+        onClick={handleClose}
       >
         <div
           onClick={stopProp}
           className={cn(
-            "w-full max-w-lg rounded-t-2xl border-t border-x border-border px-5 pb-6 pt-3 shadow-2xl space-y-3 relative",
+            "w-full rounded-t-2xl border-t border-border px-5 pb-6 pt-3 shadow-2xl space-y-3 relative max-h-[85%] overflow-y-auto",
             themeSurface,
           )}
         >
           <div className="mx-auto h-1.5 w-12 rounded-full bg-muted" />
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="absolute top-3 right-3 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer z-10"
             title="Close"
           >

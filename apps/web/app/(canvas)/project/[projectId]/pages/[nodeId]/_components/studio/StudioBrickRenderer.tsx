@@ -20,6 +20,7 @@ import {
   LIGHT_PREVIEW_POPOVER_STYLE,
   StudioBrickRenderContext,
   StudioOverlayKindContext,
+  StudioOverlayPortalContext,
   StudioPopoverContext,
   StudioPreviewThemeContext,
   resolveMotionAnimation,
@@ -72,6 +73,7 @@ export function StudioBrickRenderer({
 }: StudioBrickRendererProps) {
   const inPopoverContext = React.useContext(StudioPopoverContext);
   const previewTheme = React.useContext(StudioPreviewThemeContext);
+  const overlayPortalContainer = React.useContext(StudioOverlayPortalContext);
   const source: StudioComponentNode | SectionComponentBinding = studioNode ?? binding;
   const labelPrev = resolvePreviewBinding(
     source,
@@ -172,6 +174,7 @@ export function StudioBrickRenderer({
     disableSidebarWidthTransition,
     previewTheme,
     inPopoverContext,
+    overlayPortalContainer,
     renderSlotOrFallback,
     renderInnerElement,
     renderSlotFrame,
