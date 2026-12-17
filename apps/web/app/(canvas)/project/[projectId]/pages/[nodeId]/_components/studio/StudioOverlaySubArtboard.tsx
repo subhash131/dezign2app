@@ -24,6 +24,7 @@ import { X } from "lucide-react";
 import {
   LIGHT_PREVIEW_CSS_VARS,
   LIGHT_PREVIEW_POPOVER_STYLE,
+  StudioOverlayKindContext,
 } from "./StudioBrickRenderer";
 import { StudioNodeRenderer } from "./StudioNodeRenderer";
 import { StudioDropTarget } from "./studioInteractions";
@@ -135,7 +136,7 @@ export function StudioOverlaySubArtboard({
   }, [overlayNode, overlaySlot, onUpdateNode]);
 
   useEffect(() => {
-    if (type !== "popover") return;
+    if (type !== "popover" && type !== "dropdown-menu") return;
     const triggerEl = findVisibleTriggerElement(
       anchorContainerRef?.current,
       overlayNode.id,
@@ -330,7 +331,7 @@ export function StudioOverlaySubArtboard({
             }}
             onClick={stopProp}
             className={cn("z-[10051]", themeSurface)}
-            style={!darkPreview ? LIGHT_PREVIEW_POPOVER_STYLE : undefined}
+            style={!darkPreview ? (LIGHT_PREVIEW_POPOVER_STYLE as React.CSSProperties) : undefined}
           >
             {!hasCustomPopoverContent &&
               !hasCustomPopoverHeader &&
@@ -355,35 +356,77 @@ export function StudioOverlaySubArtboard({
 
   if (type === "dropdown-menu") {
     return (
-      <div
-        className="absolute inset-0 z-[10050] bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-6"
-        onClick={onClose}
-      >
+      <div className="absolute inset-0 z-[10050]" onClick={onClose}>
+        <div className="absolute inset-0 bg-black/40 backdrop-blur-[1px]" />
         <div
-          onClick={stopProp}
-          className={cn(
-            "w-64 rounded-lg p-1.5 text-xs shadow-xl ring-1 ring-foreground/10 border border-border space-y-1",
-            themeSurface,
-          )}
-        >
-          {hasSlotChildren ? (
-            renderSlotNode()
+          ref={setPortalContainer}
+          className={cn(darkPreview ? "dark" : "")}
+          style={!darkPreview ? LIGHT_PREVIEW_CSS_VARS : undefined}
+        />
+        <Popover open={true} modal={false}>
+          {hasAnchoredTrigger ? (
+            <PopoverAnchor virtualRef={virtualTriggerRef} />
           ) : (
-            <>
-              <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                {overlayTitle}
-              </div>
-              <div className="h-px bg-border -mx-1.5 my-1" />
-              <div className="space-y-1">
-                <div className="px-2 py-1.5 rounded-sm text-xs hover:bg-accent">Profile</div>
-                <div className="px-2 py-1.5 rounded-sm text-xs hover:bg-accent">Settings</div>
-                <div className="h-px bg-border my-1" />
-                <div className="px-2 py-1.5 rounded-sm text-xs text-destructive">Log out</div>
-                {slotCanvas}
-              </div>
-            </>
+            <PopoverAnchor className="pointer-events-none absolute left-1/2 top-1/2 size-0" />
           )}
-        </div>
+          <PopoverContent
+            container={portalContainer ?? undefined}
+            side="bottom"
+            align={hasAnchoredTrigger ? "start" : "center"}
+            sideOffset={8}
+            collisionBoundary={anchorContainerRef?.current ?? undefined}
+            collisionPadding={12}
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            onInteractOutside={(e) => e.preventDefault()}
+            onFocusOutside={(e) => e.preventDefault()}
+            onEscapeKeyDown={(e) => {
+              e.preventDefault();
+              onClose();
+            }}
+            onClick={stopProp}
+            className={cn(
+              "z-[10051] w-44 min-w-36 rounded-lg p-1 text-xs shadow-md ring-1 ring-foreground/10 gap-0",
+              themeSurface,
+            )}
+            style={!darkPreview ? LIGHT_PREVIEW_POPOVER_STYLE : undefined}
+          >
+            <StudioOverlayKindContext.Provider value={{ kind: "dropdown-menu", inPortal: false }}>
+              {hasSlotChildren ? (
+                <div className={cn(darkPreview ? "dark text-foreground" : "text-zinc-900")}>
+                  {renderSlotNode()}
+                </div>
+              ) : (
+                <>
+                  <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+                    {overlayTitle || "My Account"}
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="min-h-7 flex items-center rounded-md px-2 py-1 text-xs hover:bg-accent">
+                      Profile
+                    </div>
+                    <div className="min-h-7 flex items-center rounded-md px-2 py-1 text-xs hover:bg-accent">
+                      Billing
+                    </div>
+                    <div className="min-h-7 flex items-center rounded-md px-2 py-1 text-xs hover:bg-accent">
+                      Settings
+                    </div>
+                    <div className="bg-border/50 -mx-1 my-1 h-px" />
+                    <div className="min-h-7 flex items-center rounded-md px-2 py-1 text-xs hover:bg-accent">
+                      GitHub
+                    </div>
+                    <div className="min-h-7 flex items-center rounded-md px-2 py-1 text-xs hover:bg-accent">
+                      Support
+                    </div>
+                    <div className="min-h-7 flex items-center rounded-md px-2 py-1 text-xs opacity-50 pointer-events-none">
+                      API
+                    </div>
+                    {slotCanvas}
+                  </div>
+                </>
+              )}
+            </StudioOverlayKindContext.Provider>
+          </PopoverContent>
+        </Popover>
       </div>
     );
   }

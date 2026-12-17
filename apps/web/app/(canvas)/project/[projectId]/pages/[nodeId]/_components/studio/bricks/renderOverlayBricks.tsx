@@ -57,6 +57,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -303,24 +304,114 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       }
 
       if (binding.componentType === "dropdown-menu") {
+        const dropdownThemeClass = previewTheme?.darkPreview
+          ? "dark bg-popover text-popover-foreground"
+          : previewTheme
+            ? "bg-white text-zinc-900"
+            : undefined;
+        const dropdownThemeStyle =
+          previewTheme && !previewTheme.darkPreview ? LIGHT_PREVIEW_POPOVER_STYLE : undefined;
+        const overlayChildren = slots?.overlay?.children || [];
+        const canMapAsMenuItems =
+          hasOverlayChildren &&
+          overlayChildren.every(
+            (c) =>
+              c.nodeType === "component" &&
+              (c.componentType === "text" ||
+                c.componentType === "separator" ||
+                c.componentType === "button"),
+          );
+
+        const renderMappedMenuNodes = () => {
+          const sections: React.ReactNode[] = [];
+          let currentGroup: React.ReactNode[] = [];
+          let groupIdx = 0;
+
+          const flushGroup = () => {
+            if (currentGroup.length > 0) {
+              sections.push(
+                <DropdownMenuGroup key={`grp-${groupIdx++}`}>{currentGroup}</DropdownMenuGroup>,
+              );
+              currentGroup = [];
+            }
+          };
+
+          for (const child of overlayChildren) {
+            if (child.nodeType !== "component") continue;
+            if (child.componentType === "separator") {
+              flushGroup();
+              sections.push(<DropdownMenuSeparator key={child.id} />);
+              continue;
+            }
+            const childLabel = resolvePreviewBinding(
+              child,
+              "label",
+              child.label || child.name || child.componentType,
+            ).text;
+            if (child.componentType === "text") {
+              currentGroup.push(<DropdownMenuLabel key={child.id}>{childLabel}</DropdownMenuLabel>);
+              continue;
+            }
+            if (child.componentType === "button") {
+              const isDestructive = child.variant === "destructive";
+              const isDisabled = Boolean(child.propMappings?.disabled);
+              currentGroup.push(
+                <DropdownMenuItem
+                  key={child.id}
+                  variant={isDestructive ? "destructive" : "default"}
+                  disabled={isDisabled}
+                >
+                  {childLabel}
+                </DropdownMenuItem>,
+              );
+            }
+          }
+          flushGroup();
+          return sections;
+        };
+
         return (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>{triggerBtn}</DropdownMenuTrigger>
-            <DropdownMenuContent>
+            <DropdownMenuContent
+              className={cn("w-44", dropdownThemeClass)}
+              style={dropdownThemeStyle}
+            >
               {hasOverlayChildren ? (
-                <div className="p-1">{renderSlotOrFallback("overlay", null)}</div>
+                canMapAsMenuItems ? (
+                  renderMappedMenuNodes()
+                ) : (
+                  <div className="p-1">{renderSlotOrFallback("overlay", null)}</div>
+                )
+              ) : ctx.collection?.options && ctx.collection.options.length > 0 ? (
+                <DropdownMenuGroup>
+                  {overlayTitle && <DropdownMenuLabel>{overlayTitle}</DropdownMenuLabel>}
+                  {ctx.collection.options.map((opt) => {
+                    const isDestructive =
+                      opt.value?.toLowerCase() === "delete" ||
+                      opt.label.toLowerCase() === "delete";
+                    return (
+                      <React.Fragment key={opt.id}>
+                        {isDestructive && <DropdownMenuSeparator />}
+                        <DropdownMenuItem variant={isDestructive ? "destructive" : "default"}>
+                          {opt.label}
+                        </DropdownMenuItem>
+                      </React.Fragment>
+                    );
+                  })}
+                </DropdownMenuGroup>
               ) : (
                 <>
-                  {overlayTitle && (
-                    <>
-                      <DropdownMenuLabel>{overlayTitle}</DropdownMenuLabel>
-                      <DropdownMenuSeparator />
-                    </>
-                  )}
-                  <DropdownMenuItem>Profile</DropdownMenuItem>
-                  <DropdownMenuItem>Settings</DropdownMenuItem>
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>{overlayTitle || "My Account"}</DropdownMenuLabel>
+                    <DropdownMenuItem>Profile</DropdownMenuItem>
+                    <DropdownMenuItem>Billing</DropdownMenuItem>
+                    <DropdownMenuItem>Settings</DropdownMenuItem>
+                  </DropdownMenuGroup>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive">Log out</DropdownMenuItem>
+                  <DropdownMenuItem>GitHub</DropdownMenuItem>
+                  <DropdownMenuItem>Support</DropdownMenuItem>
+                  <DropdownMenuItem disabled>API</DropdownMenuItem>
                 </>
               )}
             </DropdownMenuContent>

@@ -462,6 +462,9 @@ export function createDefaultOverlayChildren(
     case "dropdown-menu":
       return [
         makeOverlayTextNode(`${id}-label`, "Menu Label", title || "My Account", "label"),
+        makeOverlayButtonNode(`${id}-item-1`, "Profile", "ghost", "left"),
+        makeOverlayButtonNode(`${id}-item-2`, "Billing", "ghost", "left"),
+        makeOverlayButtonNode(`${id}-item-3`, "Settings", "ghost", "left"),
         {
           id: `${id}-sep-1`,
           nodeType: "component",
@@ -473,20 +476,12 @@ export function createDefaultOverlayChildren(
           interactionKind: "flow",
           stackTier: "flow",
         },
-        makeOverlayButtonNode(`${id}-item-1`, "Profile", "ghost", "left"),
-        makeOverlayButtonNode(`${id}-item-2`, "Settings", "ghost", "left"),
+        makeOverlayButtonNode(`${id}-item-4`, "GitHub", "ghost", "left"),
+        makeOverlayButtonNode(`${id}-item-5`, "Support", "ghost", "left"),
         {
-          id: `${id}-sep-2`,
-          nodeType: "component",
-          name: "Separator",
-          label: "Separator",
-          componentType: "separator",
-          variant: "default",
-          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
-          interactionKind: "flow",
-          stackTier: "flow",
+          ...makeOverlayButtonNode(`${id}-item-6`, "API", "ghost", "left"),
+          propMappings: { disabled: true },
         },
-        makeOverlayButtonNode(`${id}-item-3`, "Log out", "destructive", "left"),
       ];
     default:
       return [];
@@ -512,9 +507,10 @@ export function ensureOverlaySlots(node: StudioComponentNode): StudioComponentNo
   }
 
   const isPopover = node.componentType === "popover";
+  const isDropdownMenu = node.componentType === "dropdown-menu";
   const defaultTitle =
     node.overlayConfig?.title ||
-    (isPopover ? "Title" : node.label || node.name || node.componentType);
+    (isPopover ? "Title" : isDropdownMenu ? "My Account" : node.label || node.name || node.componentType);
   const defaultDescription =
     node.overlayConfig?.description ||
     (isPopover ? "Description text here." : undefined);
@@ -533,8 +529,8 @@ export function ensureOverlaySlots(node: StudioComponentNode): StudioComponentNo
       `${node.id}-slot-overlay`,
       `${node.name || node.componentType} Overlay Body`,
       {
-        gap: isPopover ? 8 : 10,
-        padding: isPopover ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
+        gap: isDropdownMenu ? 0 : isPopover ? 8 : 10,
+        padding: isPopover || isDropdownMenu ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
         children: seededChildren,
       },
     );

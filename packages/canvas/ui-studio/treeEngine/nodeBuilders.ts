@@ -325,7 +325,8 @@ export function buildDefaultStudioNode(params: {
 
   if (spec.defaultInteractionKind === "overlay") {
     const isPopover = componentType === "popover";
-    const defaultTitle = isPopover ? "Title" : name;
+    const isDropdownMenu = componentType === "dropdown-menu";
+    const defaultTitle = isPopover ? "Title" : isDropdownMenu ? "My Account" : name;
     const defaultDescription = isPopover
       ? "Description text here."
       : "Configure this overlay in the Studio sub-artboard.";
@@ -338,8 +339,8 @@ export function buildDefaultStudioNode(params: {
     };
     comp.slots = {
       overlay: createStudioSlotFrame(`${id}-slot-overlay`, `${name} Overlay Body`, {
-        gap: isPopover ? 8 : 10,
-        padding: isPopover ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
+        gap: isDropdownMenu ? 0 : isPopover ? 8 : 10,
+        padding: isPopover || isDropdownMenu ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
         children: createDefaultOverlayChildren(
           id,
           componentType,

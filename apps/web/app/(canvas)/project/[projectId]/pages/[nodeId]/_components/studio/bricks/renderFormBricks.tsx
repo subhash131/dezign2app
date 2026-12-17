@@ -240,6 +240,27 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
 
   switch (binding.componentType) {
     case "button": {
+      if (ctx.overlayKind === "dropdown-menu") {
+        const isDestructive = binding.variant === "destructive";
+        const isDisabled = Boolean(binding.propMappings?.disabled);
+        return (
+          <div
+            data-slot="dropdown-menu-item"
+            data-variant={isDestructive ? "destructive" : "default"}
+            data-disabled={isDisabled ? "" : undefined}
+            className={cn(
+              "min-h-7 gap-2 rounded-md px-2 py-1 text-xs/relaxed relative flex w-full items-center select-none",
+              isDestructive
+                ? "text-destructive hover:bg-destructive/10 dark:hover:bg-destructive/20"
+                : "text-foreground hover:bg-accent hover:text-accent-foreground",
+              isDisabled && "opacity-50 pointer-events-none",
+              !devicePreview && "pointer-events-none",
+            )}
+          >
+            <span className="truncate">{labelText}</span>
+          </div>
+        );
+      }
       const sizeVal = resolvePreviewBinding(source, "buttonSize", binding.propMappings?.buttonSize || "default").text;
       const isLoading = resolvePreviewBool(source, "loading", false);
       const linkTo = studioNode?.linkTo;

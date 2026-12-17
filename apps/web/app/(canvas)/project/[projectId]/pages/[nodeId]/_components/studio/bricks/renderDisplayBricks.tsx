@@ -234,6 +234,16 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         </div>
       );
     case "text":
+      if (ctx.overlayKind === "dropdown-menu") {
+        return (
+          <div
+            data-slot="dropdown-menu-label"
+            className="w-full text-muted-foreground px-2 py-1.5 text-xs font-medium select-none"
+          >
+            {resolvePreviewBinding(source, "text", labelText).text}
+          </div>
+        );
+      }
       return (
         <div className="w-full h-full flex items-center font-medium px-1">
           {resolvePreviewBinding(source, "text", labelText).text}
@@ -318,6 +328,14 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       );
     }
     case "separator": {
+      if (ctx.overlayKind === "dropdown-menu") {
+        return (
+          <div
+            data-slot="dropdown-menu-separator"
+            className="bg-border/50 -mx-1 my-1 h-px w-[calc(100%+0.5rem)]"
+          />
+        );
+      }
       const orient = resolvePreviewBinding(source, "orientation", "horizontal").text as "horizontal" | "vertical";
       return (
         <div className="w-full h-full flex items-center justify-center">
