@@ -37,11 +37,14 @@ import { Switch } from "@workspace/ui/components/switch";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import { Badge } from "@workspace/ui/components/badge";
 import {
+  AlignCenter,
   AlignCenterHorizontal,
   AlignCenterVertical,
   AlignEndHorizontal,
   AlignEndVertical,
   AlignHorizontalSpaceBetween,
+  AlignLeft,
+  AlignRight,
   AlignStartHorizontal,
   AlignStartVertical,
   AlignVerticalSpaceBetween,
@@ -482,43 +485,68 @@ export function StudioRightInspector({
               />
             </div>
 
+            {selectedNode.nodeType === "component" &&
+              selectedNode.interactionKind === "overlay" && (
+                <div className="space-y-1">
+                  <Label className="text-[11px]">Trigger Label</Label>
+                  <Input
+                    value={selectedNode.overlayConfig?.triggerLabel ?? ""}
+                    placeholder={selectedNode.label || selectedNode.name}
+                    onChange={(e) =>
+                      onUpdateNode(selectedNode.id, {
+                        overlayConfig: {
+                          ...selectedNode.overlayConfig,
+                          triggerLabel: e.target.value,
+                        },
+                      })
+                    }
+                    className="h-7 text-xs"
+                  />
+                </div>
+              )}
+
             {/* Framer Link Section (Next.js <Link>) */}
-            <div className="space-y-1.5 pt-2 border-t border-border/50">
-              <div className="flex items-center justify-between">
-                <Label className="text-[11px] font-semibold flex items-center gap-1">
-                  <Link2 className="w-3 h-3 text-muted-foreground" />
-                  Link
-                </Label>
-                {selectedNode.linkTo && (
-                  <button
-                    type="button"
-                    onClick={() => onUpdateNode(selectedNode.id, { linkTo: undefined })}
-                    className="text-muted-foreground hover:text-foreground cursor-pointer"
-                    title="Clear Link"
-                  >
-                    <Minus className="w-3 h-3" />
-                  </button>
-                )}
+            {!(
+              selectedNode.nodeType === "component" &&
+              selectedNode.interactionKind === "overlay"
+            ) && (
+              <div className="space-y-1.5 pt-2 border-t border-border/50">
+                <div className="flex items-center justify-between">
+                  <Label className="text-[11px] font-semibold flex items-center gap-1">
+                    <Link2 className="w-3 h-3 text-muted-foreground" />
+                    Link
+                  </Label>
+                  {selectedNode.linkTo && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateNode(selectedNode.id, { linkTo: undefined })}
+                      className="text-muted-foreground hover:text-foreground cursor-pointer"
+                      title="Clear Link"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+                <Input
+                  list={`studio-routes-${selectedNode.id}`}
+                  value={selectedNode.linkTo || ""}
+                  onChange={(e) =>
+                    onUpdateNode(selectedNode.id, { linkTo: e.target.value || undefined })
+                  }
+                  placeholder="Page or URL... (e.g. /dashboard)"
+                  className="h-7 text-xs font-mono"
+                />
+                <datalist id={`studio-routes-${selectedNode.id}`}>
+                  {appRouterEntries
+                    .filter((e) => e.kind === "page")
+                    .map((e) => (
+                      <option key={e.node.id} value={e.routeUrl}>
+                        {e.label}
+                      </option>
+                    ))}
+                </datalist>
               </div>
-              <Input
-                list={`studio-routes-${selectedNode.id}`}
-                value={selectedNode.linkTo || ""}
-                onChange={(e) =>
-                  onUpdateNode(selectedNode.id, { linkTo: e.target.value || undefined })
-                }
-                placeholder="Page or URL... (e.g. /dashboard)"
-                className="h-7 text-xs font-mono"
-              />
-              <datalist id={`studio-routes-${selectedNode.id}`}>
-                {appRouterEntries
-                  .filter((e) => e.kind === "page")
-                  .map((e) => (
-                    <option key={e.node.id} value={e.routeUrl}>
-                      {e.label}
-                    </option>
-                  ))}
-              </datalist>
-            </div>
+            )}
 
             {/* Position & Z-Index */}
             <div className="space-y-2 pt-2 border-t border-border/50">
@@ -1294,6 +1322,39 @@ export function StudioRightInspector({
                   onChange={(e) => patchStyle({ opacity: Number(e.target.value) })}
                   className="h-7 text-xs font-mono"
                 />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-[10px] text-muted-foreground">Text Align</Label>
+              <div className="grid grid-cols-3 gap-1 bg-muted/40 p-0.5 rounded-md border">
+                {(
+                  [
+                    { value: "left", label: "Align Left", Icon: AlignLeft },
+                    { value: "center", label: "Align Center", Icon: AlignCenter },
+                    { value: "right", label: "Align Right", Icon: AlignRight },
+                  ] as const
+                ).map(({ value, label, Icon }) => {
+                  const active = style.textAlign === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      title={label}
+                      aria-label={label}
+                      onClick={() =>
+                        patchStyle({ textAlign: active ? undefined : value })
+                      }
+                      className={`h-6 rounded flex items-center justify-center transition-colors cursor-pointer ${
+                        active
+                          ? "bg-background text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

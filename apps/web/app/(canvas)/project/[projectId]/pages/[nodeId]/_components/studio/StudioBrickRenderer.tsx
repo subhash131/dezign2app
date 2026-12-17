@@ -132,6 +132,7 @@ import {
   resolvePreviewBool,
   resolvePreviewNum,
 } from "./studioBindingPreview";
+import { cn } from "@workspace/ui/lib/utils";
 
 const RADIUS_PX: Record<string, string> = {
   none: "0px",
@@ -323,6 +324,14 @@ export function StudioBrickRenderer({
   const inlineStyle = styleConfigToReactStyle(binding.style);
   const hasMotion = Boolean(binding.motionPreset && binding.motionPreset.preset !== "none");
   const motionProps = hasMotion ? resolveMotionAnimation(binding.motionPreset) : {};
+  const buttonJustifyClass =
+    binding.style?.textAlign === "left"
+      ? "justify-start"
+      : binding.style?.textAlign === "right"
+        ? "justify-end"
+        : binding.style?.textAlign === "center"
+          ? "justify-center"
+          : "";
   const slots = studioNode?.slots;
   const collection = studioNode?.collectionConfig;
 
@@ -427,7 +436,7 @@ export function StudioBrickRenderer({
           <Button
             variant={(binding.variant as "default" | "secondary" | "outline" | "destructive" | "ghost" | "link") || "default"}
             size={(sizeVal as "default" | "sm" | "lg" | "icon") || "default"}
-            className="w-full h-full pointer-events-none gap-1.5"
+            className={cn("w-full h-full pointer-events-none gap-1.5", buttonJustifyClass)}
           >
             {isLoading && <Spinner className="size-3" />}
             {labelText}
@@ -890,10 +899,10 @@ export function StudioBrickRenderer({
         const cols = collection?.columns && collection.columns.length > 0
           ? collection.columns
           : [
-              { id: "c1", header: labelText, accessorPath: "name", cellKind: "text" as const },
-              { id: "c2", header: "Status", accessorPath: "status", cellKind: "badge" as const },
-              { id: "c3", header: "Updated", accessorPath: "updatedAt", cellKind: "text" as const },
-            ];
+            { id: "c1", header: labelText, accessorPath: "name", cellKind: "text" as const },
+            { id: "c2", header: "Status", accessorPath: "status", cellKind: "badge" as const },
+            { id: "c3", header: "Updated", accessorPath: "updatedAt", cellKind: "text" as const },
+          ];
         return (
           <div className="w-full h-full rounded-md border bg-card overflow-hidden flex flex-col">
             {rowsPrev.badgeToken && (
@@ -1084,11 +1093,19 @@ export function StudioBrickRenderer({
             <Button
               variant={(binding.variant as "default" | "outline" | "secondary" | "destructive" | "ghost") || "outline"}
               size="sm"
-              className="w-full h-full text-xs"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenOverlay?.(binding.id);
-              }}
+              className={cn(
+                "w-full h-full text-xs",
+                buttonJustifyClass,
+                !devicePreview && "pointer-events-none",
+              )}
+              onClick={
+                devicePreview
+                  ? (e) => {
+                    e.stopPropagation();
+                    onOpenOverlay?.(binding.id);
+                  }
+                  : undefined
+              }
             >
               <span className="truncate">{trig}</span>
             </Button>
