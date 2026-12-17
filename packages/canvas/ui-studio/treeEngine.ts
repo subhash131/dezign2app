@@ -733,12 +733,48 @@ export function createDefaultSidebarSlots(
 
 export function ensureSidebarSlots(node: StudioComponentNode): StudioComponentNode {
   if (node.componentType !== "sidebar") return node;
-  if (node.slots?.header && node.slots?.content && node.slots?.footer) {
+  const hasAllSlots = Boolean(
+    node.slots?.header && node.slots?.content && node.slots?.footer,
+  );
+  const resolvedSlots = hasAllSlots
+    ? node.slots!
+    : createDefaultSidebarSlots(node.id, node.slots);
+
+  const needsHeaderNodes =
+    node.propMappings?.sidebarShowBrandHeader === undefined &&
+    resolvedSlots.header!.children.length === 0;
+
+  if (hasAllSlots && !needsHeaderNodes) {
     return node;
   }
+
+  const nextHeaderSlot = needsHeaderNodes
+    ? {
+        ...resolvedSlots.header!,
+        children: [
+          buildDefaultSidebarHeaderRow(
+            node.id,
+            node.propMappings?.sidebarTitle || node.label || "Workspace",
+            node.propMappings?.sidebarSubtitle || "App Router",
+          ),
+        ],
+      }
+    : resolvedSlots.header!;
+
   return {
     ...node,
-    slots: createDefaultSidebarSlots(node.id, node.slots),
+    ...(needsHeaderNodes
+      ? {
+          propMappings: {
+            ...(node.propMappings || {}),
+            sidebarShowBrandHeader: false,
+          },
+        }
+      : {}),
+    slots: {
+      ...resolvedSlots,
+      header: nextHeaderSlot,
+    },
   };
 }
 
