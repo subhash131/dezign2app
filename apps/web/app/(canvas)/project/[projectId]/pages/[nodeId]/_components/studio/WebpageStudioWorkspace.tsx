@@ -696,6 +696,14 @@ export function WebpageStudioWorkspace({
       let targetFrameId = studioRoot.id;
       let targetIndex: number | undefined;
 
+      const activeOverlayNode = activeOverlayNodeId
+        ? findStudioNodeById(studioRoot, activeOverlayNodeId)
+        : undefined;
+      const activeOverlaySlot =
+        activeOverlayNode?.nodeType === "component"
+          ? activeOverlayNode.slots?.overlay
+          : undefined;
+
       if (selectedNodeId) {
         const selected = findStudioNodeById(studioRoot, selectedNodeId);
         if (selected?.nodeType === "frame") {
@@ -703,7 +711,8 @@ export function WebpageStudioWorkspace({
         } else if (
           selected?.nodeType === "component" &&
           selected.slots &&
-          (selected.componentType === "sidebar" ||
+          (selected.interactionKind === "overlay" ||
+            selected.componentType === "sidebar" ||
             selected.componentType === "sidebar-group" ||
             selected.componentType === "card" ||
             selected.componentType === "collapsible" ||
@@ -712,6 +721,7 @@ export function WebpageStudioWorkspace({
           componentType !== "topbar"
         ) {
           const preferredSlot =
+            selected.slots.overlay ||
             selected.slots.content ||
             selected.slots.header ||
             selected.slots.footer ||
@@ -726,6 +736,8 @@ export function WebpageStudioWorkspace({
             targetIndex = parentInfo.index + 1;
           }
         }
+      } else if (activeOverlaySlot) {
+        targetFrameId = activeOverlaySlot.id;
       }
 
       handleInsertIntoFrame(
@@ -735,7 +747,7 @@ export function WebpageStudioWorkspace({
         customComp?.id,
       );
     },
-    [studioRoot, selectedNodeId, handleInsertIntoFrame],
+    [studioRoot, selectedNodeId, activeOverlayNodeId, handleInsertIntoFrame],
   );
 
   const handleMoveNode = useCallback(

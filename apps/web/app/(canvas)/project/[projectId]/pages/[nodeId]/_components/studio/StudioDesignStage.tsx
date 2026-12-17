@@ -48,6 +48,7 @@ import {
   getDevicePresetById,
 } from "./DevicePreviewFrame";
 import { StudioNodeRenderer } from "./StudioNodeRenderer";
+import { StudioOverlaySubArtboard } from "./StudioOverlaySubArtboard";
 import { StudioEditorOverlay } from "./StudioEditorOverlay";
 import {
   HoveredOverlayTarget,
@@ -1571,129 +1572,30 @@ export function StudioDesignStage({
 
         {/* Overlay Sub-Artboard Modal */}
         {overlayNode && (
-          <div
-            className="absolute inset-0 z-[10050] bg-black/60 backdrop-blur-xs flex items-center justify-center p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-full max-w-2xl max-h-[85vh] rounded-xl border border-border bg-background text-foreground shadow-2xl overflow-hidden flex flex-col">
-              <div className="px-4 py-3 border-b flex items-center justify-between bg-muted/40 shrink-0">
-                <div>
-                  <div className="text-xs font-semibold flex items-center gap-1.5">
-                    Overlay Sub-Artboard
-                    <Badge variant="secondary" className="text-[9px] px-1.5 py-0">
-                      {overlayNode.componentType}
-                    </Badge>
-                  </div>
-                  <div className="text-[10px] text-muted-foreground">
-                    Trigger stays in Stack flow; slot content compiles inside Shadcn Portal
-                  </div>
-                </div>
-                <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onCloseOverlay}>
-                  <X className="w-4 h-4" />
-                </Button>
-              </div>
-              <div className="p-4 space-y-3 overflow-y-auto">
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <Label className="text-[11px]">Trigger Label</Label>
-                    <Input
-                      value={overlayNode.overlayConfig?.triggerLabel || ""}
-                      onChange={(e) =>
-                        onUpdateNode(overlayNode.id, {
-                          overlayConfig: {
-                            ...overlayNode.overlayConfig,
-                            triggerLabel: e.target.value,
-                          },
-                        })
-                      }
-                      className="h-7 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-[11px]">Overlay Title</Label>
-                    <Input
-                      value={overlayNode.overlayConfig?.title || ""}
-                      onChange={(e) =>
-                        onUpdateNode(overlayNode.id, {
-                          overlayConfig: {
-                            ...overlayNode.overlayConfig,
-                            title: e.target.value,
-                          },
-                        })
-                      }
-                      className="h-7 text-xs"
-                    />
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-[11px]">Overlay Description</Label>
-                  <Input
-                    value={overlayNode.overlayConfig?.description || ""}
-                    onChange={(e) =>
-                      onUpdateNode(overlayNode.id, {
-                        overlayConfig: {
-                          ...overlayNode.overlayConfig,
-                          description: e.target.value,
-                        },
-                      })
-                    }
-                    className="h-7 text-xs"
-                  />
-                </div>
-
-                {overlayNode.slots?.overlay && (
-                  <div className="pt-2 border-t border-border/60 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-[11px] font-semibold">
-                        Overlay Slot Tree
-                      </Label>
-                      <div className="flex items-center gap-1">
-                        {(["text", "input", "select", "button"] as const).map((quickType) => (
-                          <Button
-                            key={quickType}
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="h-6 px-2 text-[10px] capitalize"
-                            onClick={() =>
-                              onInsertIntoFrame(overlayNode.slots!.overlay!.id, quickType)
-                            }
-                          >
-                            + {quickType}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                    <div
-                      className={cn(
-                        "rounded-lg border border-dashed border-border p-3 min-h-[160px]",
-                        darkPreview ? "dark bg-card text-foreground" : "bg-white text-zinc-900",
-                      )}
-                    >
-                      <StudioNodeRenderer
-                        node={overlayNode.slots.overlay}
-                        viewport={viewport}
-                        artboardId="overlay-sub-artboard"
-                        showInlineSelection={true}
-                        selectedNodeId={selectedNodeId}
-                        hoveredNodeId={hoveredTarget?.nodeId ?? null}
-                        customComponents={customComponents}
-                        motionReplayKey={motionReplayKey}
-                        onSelectNode={onSelectNode}
-                        onHoverNode={(nodeId, abId) =>
-                          setHoveredTarget(nodeId ? { nodeId, artboardId: abId || "overlay-sub-artboard" } : null)
-                        }
-                        onUpdateNode={onUpdateNode}
-                        onOpenOverlay={onOpenOverlay}
-                        onDragOverNode={handleDragOverNode}
-                        onDropNode={handleDropNode}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+          <StudioOverlaySubArtboard
+            overlayNode={overlayNode}
+            viewport={viewport}
+            darkPreview={darkPreview}
+            selectedNodeId={selectedNodeId}
+            hoveredNodeId={hoveredTarget?.nodeId ?? null}
+            customComponents={customComponents}
+            motionReplayKey={motionReplayKey}
+            dropTarget={dropTarget}
+            onClose={onCloseOverlay}
+            onSelectNode={onSelectNode}
+            onHoverNode={(nodeId, abId) =>
+              setHoveredTarget(
+                nodeId ? { nodeId, artboardId: abId || "overlay-sub-artboard" } : null,
+              )
+            }
+            onUpdateNode={onUpdateNode}
+            onInsertIntoFrame={onInsertIntoFrame}
+            onOpenOverlay={onOpenOverlay}
+            onDragStartNode={(nodeId) => setActiveDrag({ kind: "existing-node", nodeId })}
+            onDragEndAny={clearDragAndDrop}
+            onDragOverNode={handleDragOverNode}
+            onDropNode={handleDropNode}
+          />
         )}
       </div>
     </div>

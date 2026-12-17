@@ -79,6 +79,54 @@ import {
 } from "@workspace/ui/components/collapsible";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@workspace/ui/components/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@workspace/ui/components/alert-dialog";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@workspace/ui/components/sheet";
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@workspace/ui/components/popover";
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@workspace/ui/components/hover-card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@workspace/ui/components/dropdown-menu";
+import {
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbLink,
@@ -1074,9 +1122,6 @@ export function StudioBrickRenderer({
             <Button variant={(binding.variant as "outline" | "default" | "ghost") || "outline"} size="sm" className="pointer-events-none">
               {trig}
             </Button>
-            <Badge variant="secondary" className="text-[9px]">
-              Tooltip: {tip}
-            </Badge>
           </div>
         );
       }
@@ -1088,28 +1133,170 @@ export function StudioBrickRenderer({
       case "hover-card":
       case "dropdown-menu": {
         const trig = resolvePreviewBinding(source, "triggerLabel", labelText).text;
-        return (
-          <div className="w-full h-full flex items-center gap-1.5">
-            <Button
-              variant={(binding.variant as "default" | "outline" | "secondary" | "destructive" | "ghost") || "outline"}
-              size="sm"
-              className={cn(
-                "w-full h-full text-xs",
-                buttonJustifyClass,
-                !devicePreview && "pointer-events-none",
-              )}
-              onClick={
-                devicePreview
-                  ? (e) => {
-                    e.stopPropagation();
-                    onOpenOverlay?.(binding.id);
-                  }
-                  : undefined
-              }
-            >
-              <span className="truncate">{trig}</span>
-            </Button>
+        const overlayTitle =
+          source.overlayConfig?.title || binding.label || binding.name || binding.componentType;
+        const overlayDescription = source.overlayConfig?.description;
+        const hasOverlayChildren = Boolean(slots?.overlay?.children.length);
+        const triggerBtn = (
+          <Button
+            variant={
+              (binding.variant as
+                | "default"
+                | "outline"
+                | "secondary"
+                | "destructive"
+                | "ghost") || "outline"
+            }
+            size="sm"
+            className={cn(
+              "w-full h-full text-xs",
+              buttonJustifyClass,
+              !devicePreview && "pointer-events-none",
+            )}
+            onClick={devicePreview ? (e) => e.stopPropagation() : undefined}
+          >
+            <span className="truncate">{trig}</span>
+          </Button>
+        );
+
+        if (!devicePreview) {
+          return <div className="w-full h-full flex items-center gap-1.5">{triggerBtn}</div>;
+        }
+
+        const overlayBody = hasOverlayChildren ? (
+          renderSlotOrFallback("overlay", null)
+        ) : (
+          <div className="text-xs text-muted-foreground">
+            {overlayDescription || "Configure this overlay in the Studio sub-artboard."}
           </div>
+        );
+
+        if (binding.componentType === "popover") {
+          return (
+            <Popover>
+              <PopoverTrigger asChild>{triggerBtn}</PopoverTrigger>
+              <PopoverContent>
+                {(overlayTitle || overlayDescription) && (
+                  <PopoverHeader>
+                    {overlayTitle && <PopoverTitle>{overlayTitle}</PopoverTitle>}
+                    {overlayDescription && (
+                      <PopoverDescription>{overlayDescription}</PopoverDescription>
+                    )}
+                  </PopoverHeader>
+                )}
+                {hasOverlayChildren && renderSlotOrFallback("overlay", null)}
+              </PopoverContent>
+            </Popover>
+          );
+        }
+
+        if (binding.componentType === "dropdown-menu") {
+          return (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>{triggerBtn}</DropdownMenuTrigger>
+              <DropdownMenuContent>
+                {overlayTitle && (
+                  <>
+                    <DropdownMenuLabel>{overlayTitle}</DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+                {hasOverlayChildren ? (
+                  renderSlotOrFallback("overlay", null)
+                ) : (
+                  <>
+                    <DropdownMenuItem>Profile</DropdownMenuItem>
+                    <DropdownMenuItem>Settings</DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive">Log out</DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          );
+        }
+
+        if (binding.componentType === "hover-card") {
+          return (
+            <HoverCard>
+              <HoverCardTrigger asChild>{triggerBtn}</HoverCardTrigger>
+              <HoverCardContent className="space-y-1.5">
+                {overlayTitle && <div className="text-sm font-medium">{overlayTitle}</div>}
+                {overlayBody}
+              </HoverCardContent>
+            </HoverCard>
+          );
+        }
+
+        if (binding.componentType === "alert-dialog") {
+          return (
+            <AlertDialog>
+              <AlertDialogTrigger asChild>{triggerBtn}</AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{overlayTitle}</AlertDialogTitle>
+                  {overlayDescription && (
+                    <AlertDialogDescription>{overlayDescription}</AlertDialogDescription>
+                  )}
+                </AlertDialogHeader>
+                {hasOverlayChildren && renderSlotOrFallback("overlay", null)}
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancel</AlertDialogCancel>
+                  <AlertDialogAction>Continue</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          );
+        }
+
+        if (binding.componentType === "sheet") {
+          return (
+            <Sheet>
+              <SheetTrigger asChild>{triggerBtn}</SheetTrigger>
+              <SheetContent>
+                <SheetHeader>
+                  <SheetTitle>{overlayTitle}</SheetTitle>
+                  {overlayDescription && (
+                    <SheetDescription>{overlayDescription}</SheetDescription>
+                  )}
+                </SheetHeader>
+                <div className="px-4 pb-4">{overlayBody}</div>
+              </SheetContent>
+            </Sheet>
+          );
+        }
+
+        if (binding.componentType === "drawer") {
+          return (
+            <Sheet>
+              <SheetTrigger asChild>{triggerBtn}</SheetTrigger>
+              <SheetContent side="bottom" className="rounded-t-xl">
+                <div className="mx-auto mt-2 h-1.5 w-12 rounded-full bg-muted" />
+                <SheetHeader>
+                  <SheetTitle>{overlayTitle}</SheetTitle>
+                  {overlayDescription && (
+                    <SheetDescription>{overlayDescription}</SheetDescription>
+                  )}
+                </SheetHeader>
+                <div className="px-4 pb-6">{overlayBody}</div>
+              </SheetContent>
+            </Sheet>
+          );
+        }
+
+        return (
+          <Dialog>
+            <DialogTrigger asChild>{triggerBtn}</DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>{overlayTitle}</DialogTitle>
+                {overlayDescription && (
+                  <DialogDescription>{overlayDescription}</DialogDescription>
+                )}
+              </DialogHeader>
+              {overlayBody}
+            </DialogContent>
+          </Dialog>
         );
       }
       case "topbar": {
