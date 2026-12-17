@@ -1,18 +1,50 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import { Input } from "@workspace/ui/components/input";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   ALL_LUCIDE_ICON_KEBAB_NAMES,
-  STUDIO_ICON_NAMES,
   StudioLucideIcon,
   normalizeLucideIconName,
   toKebabIconName,
 } from "./studioIcons";
 
 const MAX_SEARCH_RESULTS = 60;
+const MAX_RECENT_ICONS = 12;
+const RECENT_ICONS_STORAGE_KEY = "studio-recent-icons";
+const DEFAULT_QUICK_ICONS = ["Sparkles", "Plus", "Search", "Settings", "Check"];
+
+function readRecentIcons(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_ICONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      .slice(0, MAX_RECENT_ICONS);
+  } catch {
+    return [];
+  }
+}
+
+function recordRecentIcon(iconName: string): string[] {
+  const canonical = normalizeLucideIconName(iconName);
+  if (!canonical || typeof window === "undefined") return readRecentIcons();
+  const next = [canonical, ...readRecentIcons().filter((n) => n !== canonical)].slice(
+    0,
+    MAX_RECENT_ICONS,
+  );
+  try {
+    window.localStorage.setItem(RECENT_ICONS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+  return next;
+}
 
 interface StudioIconPickerProps {
   value: string;
@@ -21,7 +53,7 @@ interface StudioIconPickerProps {
 }
 
 /**
- * Searchable Lucide icon picker with live visual previews across all Lucide icons.
+ * Searchable Lucide icon picker with recently-used tracking and live previews across all Lucide icons.
  */
 export function StudioIconPicker({
   value,
@@ -29,15 +61,23 @@ export function StudioIconPicker({
   onChange,
 }: StudioIconPickerProps) {
   const [query, setQuery] = useState("");
+  const [recentIcons, setRecentIcons] = useState<string[]>([]);
+
+  useEffect(() => {
+    setRecentIcons(readRecentIcons());
+  }, []);
+
   const canonicalValue = normalizeLucideIconName(value) ?? value.trim();
   const kebabValue = toKebabIconName(canonicalValue);
 
-  const { visibleNames, totalMatches } = useMemo(() => {
+  const { visibleNames, totalMatches, isShowingRecents } = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
+      const quickList = recentIcons.length > 0 ? recentIcons : DEFAULT_QUICK_ICONS;
       return {
-        visibleNames: STUDIO_ICON_NAMES,
-        totalMatches: ALL_LUCIDE_ICON_KEBAB_NAMES.length,
+        visibleNames: quickList,
+        totalMatches: quickList.length,
+        isShowingRecents: recentIcons.length > 0,
       };
     }
     const qNoSep = q.replace(/[-_\s]+/g, "");
@@ -50,8 +90,16 @@ export function StudioIconPicker({
         .slice(0, MAX_SEARCH_RESULTS)
         .map((kebab) => normalizeLucideIconName(kebab) || kebab),
       totalMatches: matched.length,
+      isShowingRecents: false,
     };
-  }, [query]);
+  }, [query, recentIcons]);
+
+  const handleSelect = (name: string) => {
+    if (name) {
+      setRecentIcons(recordRecentIcon(name));
+    }
+    onChange(name);
+  };
 
   return (
     <div className="space-y-1.5">
@@ -99,6 +147,11 @@ export function StudioIconPicker({
       </div>
 
       <div className="max-h-40 overflow-y-auto rounded border border-border/50 bg-background/60 p-1">
+        {!query.trim() && (
+          <div className="px-1 pb-1 text-[9px] font-medium uppercase tracking-wider text-muted-foreground">
+            {isShowingRecents ? "Recent" : "Quick Picks"}
+          </div>
+        )}
         {visibleNames.length > 0 ? (
           <>
             <div className="grid grid-cols-6 gap-1">
@@ -111,7 +164,7 @@ export function StudioIconPicker({
                     key={name}
                     type="button"
                     title={name}
-                    onClick={() => onChange(name)}
+                    onClick={() => handleSelect(name)}
                     className={cn(
                       "h-7 rounded flex items-center justify-center transition-colors cursor-pointer",
                       isSelected
