@@ -8,23 +8,52 @@ import {
   DesignStyleConfig,
   MotionPreset,
   SectionComponentBinding,
+  StudioComponentNode,
+  StudioFrameNode,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
+import { ButtonGroup } from "@workspace/ui/components/button-group";
 import { Input } from "@workspace/ui/components/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from "@workspace/ui/components/input-group";
 import { Textarea } from "@workspace/ui/components/textarea";
 import { Badge } from "@workspace/ui/components/badge";
 import { Switch } from "@workspace/ui/components/switch";
 import { Checkbox } from "@workspace/ui/components/checkbox";
+import { RadioGroup, RadioGroupItem } from "@workspace/ui/components/radio-group";
 import { Slider } from "@workspace/ui/components/slider";
+import { Toggle } from "@workspace/ui/components/toggle";
+import { ToggleGroup, ToggleGroupItem } from "@workspace/ui/components/toggle-group";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@workspace/ui/components/field";
 import { Progress } from "@workspace/ui/components/progress";
 import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert";
-import { Avatar, AvatarFallback } from "@workspace/ui/components/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@workspace/ui/components/avatar";
 import { Skeleton } from "@workspace/ui/components/skeleton";
+import { Spinner } from "@workspace/ui/components/spinner";
+import { Kbd } from "@workspace/ui/components/kbd";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@workspace/ui/components/empty";
 import { Separator } from "@workspace/ui/components/separator";
+import { AspectRatio } from "@workspace/ui/components/aspect-ratio";
 import {
   Card,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from "@workspace/ui/components/card";
@@ -44,17 +73,52 @@ import {
   AccordionTrigger,
 } from "@workspace/ui/components/accordion";
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@workspace/ui/components/collapsible";
+import { ScrollArea } from "@workspace/ui/components/scroll-area";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@workspace/ui/components/breadcrumb";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationLink,
+  PaginationNext,
+  PaginationPrevious,
+} from "@workspace/ui/components/pagination";
+import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { Layers, MessageSquare, PanelLeft, PanelTop, Sparkles } from "lucide-react";
+import {
+  ChevronsUpDown,
+  ChevronDown,
+  Layers,
+  MessageSquare,
+  PanelLeft,
+  PanelTop,
+  Sparkles,
+} from "lucide-react";
 import {
   resolveSidebarDisplayGroups,
   resolveTopbarDisplayItems,
 } from "./studioLayoutUtils";
+import {
+  resolvePreviewBinding,
+  resolvePreviewBool,
+  resolvePreviewNum,
+} from "./studioBindingPreview";
 
 const RADIUS_PX: Record<string, string> = {
   none: "0px",
@@ -148,21 +212,33 @@ export function resolveMotionAnimation(motionPreset?: MotionPreset) {
 
 interface StudioBrickRendererProps {
   binding: SectionComponentBinding;
+  studioNode?: StudioComponentNode;
   customComponents?: CustomStudioComponent[];
   motionReplayKey?: number;
+  renderSlotFrame?: (slotFrame: StudioFrameNode, slotKey: string) => React.ReactNode;
   onOpenOverlay?: (bindingId: string) => void;
 }
 
 export function StudioBrickRenderer({
   binding,
+  studioNode,
   customComponents = [],
   motionReplayKey = 0,
+  renderSlotFrame,
   onOpenOverlay,
 }: StudioBrickRendererProps) {
-  const labelText = binding.label || binding.name || binding.componentType;
+  const source: StudioComponentNode | SectionComponentBinding = studioNode ?? binding;
+  const labelPrev = resolvePreviewBinding(
+    source,
+    "label",
+    binding.label || binding.name || binding.componentType,
+  );
+  const labelText = labelPrev.text;
   const inlineStyle = styleConfigToReactStyle(binding.style);
   const hasMotion = Boolean(binding.motionPreset && binding.motionPreset.preset !== "none");
   const motionProps = hasMotion ? resolveMotionAnimation(binding.motionPreset) : {};
+  const slots = studioNode?.slots;
+  const collection = studioNode?.collectionConfig;
 
   const renderInnerElement = (el: ComponentElementBinding) => {
     const elLabel = el.label || el.name || el.elementType;
@@ -209,6 +285,14 @@ export function StudioBrickRenderer({
     }
   };
 
+  const renderSlotOrFallback = (slotKey: string, fallbackNode: React.ReactNode) => {
+    const slotFrame = slots?.[slotKey];
+    if (slotFrame && renderSlotFrame) {
+      return renderSlotFrame(slotFrame, slotKey);
+    }
+    return fallbackNode;
+  };
+
   const renderBody = () => {
     // Custom component preview
     if (binding.componentType === "custom" || binding.customComponentId) {
@@ -244,74 +328,324 @@ export function StudioBrickRenderer({
       }
     }
 
+    const defaultOptions = collection?.options || [
+      { id: "opt-1", label: "Option 1", value: "option-1" },
+      { id: "opt-2", label: "Option 2", value: "option-2" },
+    ];
+
     switch (binding.componentType) {
-      case "button":
+      case "button": {
+        const sizeVal = resolvePreviewBinding(source, "buttonSize", binding.propMappings?.buttonSize || "default").text;
+        const isLoading = resolvePreviewBool(source, "loading", false);
         return (
           <Button
             variant={(binding.variant as "default" | "secondary" | "outline" | "destructive" | "ghost" | "link") || "default"}
-            size={(binding.propMappings?.buttonSize as "default" | "sm" | "lg" | "icon") || "default"}
-            className="w-full h-full pointer-events-none"
+            size={(sizeVal as "default" | "sm" | "lg" | "icon") || "default"}
+            className="w-full h-full pointer-events-none gap-1.5"
           >
+            {isLoading && <Spinner className="size-3" />}
             {labelText}
           </Button>
         );
-      case "input":
+      }
+      case "button-group": {
+        const orient = resolvePreviewBinding(source, "orientation", "horizontal").text as "horizontal" | "vertical";
+        return (
+          <ButtonGroup orientation={orient} className="pointer-events-none">
+            {defaultOptions.map((opt) => (
+              <Button key={opt.id} variant={(binding.variant as "default" | "outline") || "outline"} size="sm">
+                {opt.label}
+              </Button>
+            ))}
+          </ButtonGroup>
+        );
+      }
+      case "input": {
+        const hasLabel = resolvePreviewBool(source, "hasLabel", binding.propMappings?.hasLabel ?? true);
+        const placeholder = resolvePreviewBinding(source, "placeholder", `Enter ${labelText}...`).text;
+        const inputType = resolvePreviewBinding(source, "inputType", "text").text;
+        const valPrev = resolvePreviewBinding(source, "value", "");
         return (
           <div className="w-full h-full flex flex-col justify-center gap-1">
-            {binding.propMappings?.hasLabel !== false && (
-              <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+            {hasLabel && (
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+                {valPrev.badgeToken && (
+                  <span className="text-[9px] font-mono text-sky-400 truncate">{valPrev.badgeToken}</span>
+                )}
+              </div>
             )}
             <Input
               readOnly
-              type={binding.propMappings?.inputType || "text"}
-              placeholder={binding.propMappings?.placeholder || `Enter ${labelText}...`}
+              type={inputType}
+              placeholder={valPrev.isBound ? `${placeholder} (${valPrev.text})` : placeholder}
               className="h-8 text-xs pointer-events-none"
             />
           </div>
         );
-      case "textarea":
-        return (
-          <Textarea
-            readOnly
-            placeholder={binding.propMappings?.placeholder || labelText}
-            className="w-full h-full min-h-0 text-xs resize-none pointer-events-none"
-          />
-        );
-      case "select":
+      }
+      case "input-group": {
+        const prefix = resolvePreviewBinding(source, "prefixText", "https://").text;
+        const suffix = resolvePreviewBinding(source, "suffixText", "").text;
+        const placeholder = resolvePreviewBinding(source, "placeholder", "example.com").text;
+        const valPrev = resolvePreviewBinding(source, "value", "");
         return (
           <div className="w-full h-full flex flex-col justify-center gap-1">
-            <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+              {valPrev.badgeToken && (
+                <span className="text-[9px] font-mono text-sky-400 truncate">{valPrev.badgeToken}</span>
+              )}
+            </div>
+            <InputGroup className="h-8 pointer-events-none">
+              {prefix && (
+                <InputGroupAddon align="inline-start">
+                  <InputGroupText>{prefix}</InputGroupText>
+                </InputGroupAddon>
+              )}
+              <InputGroupInput readOnly placeholder={placeholder} className="text-xs" />
+              {suffix && (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupText>{suffix}</InputGroupText>
+                </InputGroupAddon>
+              )}
+            </InputGroup>
+          </div>
+        );
+      }
+      case "input-otp": {
+        const len = Math.max(3, Math.min(8, resolvePreviewNum(source, "maxLength", 6)));
+        const valPrev = resolvePreviewBinding(source, "value", "");
+        return (
+          <div className="w-full h-full flex flex-col justify-center gap-1.5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+              {valPrev.badgeToken && (
+                <span className="text-[9px] font-mono text-sky-400">{valPrev.badgeToken}</span>
+              )}
+            </div>
+            <div className="flex items-center pointer-events-none">
+              {Array.from({ length: len }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="size-7 border-y border-r first:border-l first:rounded-l-md last:rounded-r-md border-input bg-input/20 flex items-center justify-center text-xs font-mono text-muted-foreground"
+                >
+                  •
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
+      case "textarea": {
+        const placeholder = resolvePreviewBinding(source, "placeholder", labelText).text;
+        const valPrev = resolvePreviewBinding(source, "value", "");
+        return (
+          <div className="w-full h-full flex flex-col gap-1">
+            {valPrev.badgeToken && (
+              <span className="text-[9px] font-mono text-sky-400 self-end">{valPrev.badgeToken}</span>
+            )}
+            <Textarea
+              readOnly
+              placeholder={placeholder}
+              className="w-full flex-1 min-h-[60px] text-xs resize-none pointer-events-none"
+            />
+          </div>
+        );
+      }
+      case "select": {
+        const placeholder = resolvePreviewBinding(source, "placeholder", labelText).text;
+        const valPrev = resolvePreviewBinding(source, "value", "");
+        return (
+          <div className="w-full h-full flex flex-col justify-center gap-1">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+              {valPrev.badgeToken && (
+                <span className="text-[9px] font-mono text-sky-400 truncate">{valPrev.badgeToken}</span>
+              )}
+            </div>
             <Select>
               <SelectTrigger className="h-8 text-xs pointer-events-none">
-                <SelectValue placeholder={labelText} />
+                <SelectValue placeholder={placeholder} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="1">Option 1</SelectItem>
+                {defaultOptions.map((opt) => (
+                  <SelectItem key={opt.id} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
         );
-      case "switch":
+      }
+      case "combobox": {
+        const placeholder = resolvePreviewBinding(source, "placeholder", "Search...").text;
+        const valPrev = resolvePreviewBinding(source, "value", "");
         return (
-          <div className="w-full h-full flex items-center gap-2 px-2 text-xs">
-            <Switch checked={true} className="pointer-events-none" />
-            <span className="truncate font-medium">{labelText}</span>
+          <div className="w-full h-full flex flex-col justify-center gap-1">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+              {valPrev.badgeToken && (
+                <span className="text-[9px] font-mono text-sky-400 truncate">{valPrev.badgeToken}</span>
+              )}
+            </div>
+            <div className="h-8 px-2.5 rounded-md border border-input bg-input/20 flex items-center justify-between text-xs text-muted-foreground pointer-events-none">
+              <span className="truncate">{placeholder}</span>
+              <ChevronsUpDown className="w-3.5 h-3.5 opacity-60 shrink-0" />
+            </div>
           </div>
         );
-      case "checkbox":
+      }
+      case "radio-group": {
+        const valPrev = resolvePreviewBinding(source, "value", "");
         return (
-          <div className="w-full h-full flex items-center gap-2 px-2 text-xs">
-            <Checkbox checked={true} className="pointer-events-none" />
-            <span className="truncate font-medium">{labelText}</span>
+          <div className="w-full h-full flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+              {valPrev.badgeToken && (
+                <span className="text-[9px] font-mono text-sky-400">{valPrev.badgeToken}</span>
+              )}
+            </div>
+            <RadioGroup value={defaultOptions[0]?.value} className="gap-1.5 pointer-events-none">
+              {defaultOptions.map((opt) => (
+                <div key={opt.id} className="flex items-center gap-2 text-xs">
+                  <RadioGroupItem value={opt.value} id={`${binding.id}-${opt.id}`} />
+                  <span className="truncate">{opt.label}</span>
+                </div>
+              ))}
+            </RadioGroup>
           </div>
         );
-      case "slider":
+      }
+      case "switch": {
+        const checkedPrev = resolvePreviewBinding(source, "checked", "");
+        const isChecked = resolvePreviewBool(source, "checked", true);
+        return (
+          <div className="w-full h-full flex items-center justify-between gap-2 px-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Switch checked={isChecked} className="pointer-events-none" />
+              <span className="truncate font-medium">{labelText}</span>
+            </div>
+            {checkedPrev.badgeToken && (
+              <span className="text-[9px] font-mono text-sky-400 shrink-0">{checkedPrev.badgeToken}</span>
+            )}
+          </div>
+        );
+      }
+      case "checkbox": {
+        const checkedPrev = resolvePreviewBinding(source, "checked", "");
+        const isChecked = resolvePreviewBool(source, "checked", true);
+        return (
+          <div className="w-full h-full flex items-center justify-between gap-2 px-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Checkbox checked={isChecked} className="pointer-events-none" />
+              <span className="truncate font-medium">{labelText}</span>
+            </div>
+            {checkedPrev.badgeToken && (
+              <span className="text-[9px] font-mono text-sky-400 shrink-0">{checkedPrev.badgeToken}</span>
+            )}
+          </div>
+        );
+      }
+      case "slider": {
+        const min = resolvePreviewNum(source, "min", 0);
+        const max = resolvePreviewNum(source, "max", 100);
+        const valPrev = resolvePreviewBinding(source, "value", "");
+        const curVal = resolvePreviewNum(source, "value", 60);
         return (
           <div className="w-full h-full flex flex-col justify-center gap-2 px-2">
-            <span className="text-[11px] font-medium">{labelText}</span>
-            <Slider defaultValue={[60]} max={100} className="pointer-events-none" />
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-medium truncate">{labelText}</span>
+              <span className="text-[9px] font-mono text-sky-400">
+                {valPrev.badgeToken || `${curVal}`}
+              </span>
+            </div>
+            <Slider defaultValue={[curVal]} min={min} max={max} className="pointer-events-none" />
           </div>
         );
+      }
+      case "toggle": {
+        const isPressed = resolvePreviewBool(source, "pressed", false);
+        return (
+          <Toggle
+            pressed={isPressed}
+            variant={(binding.variant as "default" | "outline") || "outline"}
+            className="pointer-events-none"
+          >
+            {labelText}
+          </Toggle>
+        );
+      }
+      case "toggle-group": {
+        const mode = (resolvePreviewBinding(source, "selectionMode", "single").text === "multiple"
+          ? "multiple"
+          : "single") as "single" | "multiple";
+        return mode === "multiple" ? (
+          <ToggleGroup type="multiple" variant={(binding.variant as "default" | "outline") || "outline"} className="pointer-events-none">
+            {defaultOptions.map((opt) => (
+              <ToggleGroupItem key={opt.id} value={opt.value}>
+                {opt.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        ) : (
+          <ToggleGroup type="single" defaultValue={defaultOptions[0]?.value} variant={(binding.variant as "default" | "outline") || "outline"} className="pointer-events-none">
+            {defaultOptions.map((opt) => (
+              <ToggleGroupItem key={opt.id} value={opt.value}>
+                {opt.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        );
+      }
+      case "calendar": {
+        const valPrev = resolvePreviewBinding(source, "value", "");
+        const weekdays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+        return (
+          <div className="w-fit rounded-md border bg-card p-3 pointer-events-none space-y-2">
+            <div className="flex items-center justify-between text-xs font-medium">
+              <span>{labelText || "Calendar"}</span>
+              {valPrev.badgeToken && (
+                <span className="text-[9px] font-mono text-sky-400">{valPrev.badgeToken}</span>
+              )}
+            </div>
+            <div className="grid grid-cols-7 gap-1 text-center text-[10px] text-muted-foreground">
+              {weekdays.map((d) => (
+                <span key={d} className="w-6">{d}</span>
+              ))}
+              {Array.from({ length: 14 }).map((_, i) => (
+                <span
+                  key={i}
+                  className={
+                    i === 8
+                      ? "w-6 h-6 rounded-md bg-primary text-primary-foreground flex items-center justify-center font-medium"
+                      : "w-6 h-6 flex items-center justify-center text-foreground/80"
+                  }
+                >
+                  {i + 1}
+                </span>
+              ))}
+            </div>
+          </div>
+        );
+      }
+      case "field": {
+        const desc = resolvePreviewBinding(source, "description", "").text;
+        const err = resolvePreviewBinding(source, "error", "").text;
+        const orient = resolvePreviewBinding(source, "orientation", "vertical").text as "vertical" | "horizontal";
+        return (
+          <Field orientation={orient} className="w-full">
+            <FieldLabel>{labelText}</FieldLabel>
+            {renderSlotOrFallback(
+              "control",
+              <Input readOnly placeholder="Field control..." className="h-8 text-xs pointer-events-none" />,
+            )}
+            {desc && <FieldDescription>{desc}</FieldDescription>}
+            {err && <FieldError>{err}</FieldError>}
+          </Field>
+        );
+      }
       case "badge":
         return (
           <div className="w-full h-full flex items-center">
@@ -323,70 +657,138 @@ export function StudioBrickRenderer({
       case "text":
         return (
           <div className="w-full h-full flex items-center font-medium px-1">
-            {labelText}
+            {resolvePreviewBinding(source, "text", labelText).text}
           </div>
         );
-      case "alert":
+      case "alert": {
+        const title = resolvePreviewBinding(source, "title", labelText).text;
+        const desc = resolvePreviewBinding(source, "description", "Status notification banner").text;
         return (
           <Alert
             variant={binding.variant === "destructive" ? "destructive" : "default"}
             className="w-full h-full py-2 px-3 overflow-hidden"
           >
-            <AlertTitle className="text-xs font-semibold">{labelText}</AlertTitle>
-            <AlertDescription className="text-[11px] truncate">
-              {binding.description || "Status notification banner"}
-            </AlertDescription>
+            <AlertTitle className="text-xs font-semibold">{title}</AlertTitle>
+            <AlertDescription className="text-[11px] truncate">{desc}</AlertDescription>
           </Alert>
         );
-      case "avatar":
+      }
+      case "avatar": {
+        const src = resolvePreviewBinding(source, "src", "").text;
+        const fallback = resolvePreviewBinding(source, "fallback", labelText.slice(0, 2).toUpperCase()).text;
         return (
           <div className="w-full h-full flex items-center justify-center">
             <Avatar className="h-9 w-9">
-              <AvatarFallback>{labelText.slice(0, 2).toUpperCase()}</AvatarFallback>
+              {src && !src.startsWith("{") && <AvatarImage src={src} alt={labelText} />}
+              <AvatarFallback>{fallback}</AvatarFallback>
             </Avatar>
           </div>
         );
-      case "progress":
+      }
+      case "progress": {
+        const valPrev = resolvePreviewBinding(source, "value", "65");
+        const numVal = resolvePreviewNum(source, "value", 65);
+        const showPct = resolvePreviewBool(source, "showPercent", true);
         return (
           <div className="w-full h-full flex flex-col justify-center gap-1.5 px-1">
             <div className="flex justify-between text-[11px]">
               <span className="font-medium truncate">{labelText}</span>
-              <span className="text-muted-foreground font-mono">65%</span>
-            </div>
-            <Progress value={65} />
-          </div>
-        );
-      case "skeleton":
-        return <Skeleton className="w-full h-full rounded-md" />;
-      case "separator":
-        return (
-          <div className="w-full h-full flex items-center">
-            <Separator />
-          </div>
-        );
-      case "card":
-      case "form":
-        return (
-          <Card className="w-full h-full overflow-hidden flex flex-col">
-            <CardHeader className="py-2.5 px-3 pb-1.5 shrink-0">
-              <CardTitle className="text-sm font-semibold truncate">{labelText}</CardTitle>
-              {binding.description && (
-                <CardDescription className="text-[11px] truncate">
-                  {binding.description}
-                </CardDescription>
+              {showPct && (
+                <span className="text-muted-foreground font-mono">
+                  {valPrev.badgeToken || `${numVal}%`}
+                </span>
               )}
+            </div>
+            <Progress value={Math.max(0, Math.min(100, numVal))} />
+          </div>
+        );
+      }
+      case "skeleton": {
+        const shape = resolvePreviewBinding(source, "shape", "rect").text;
+        if (shape === "circle") return <Skeleton className="size-10 rounded-full" />;
+        if (shape === "line") return <Skeleton className="w-full h-4 rounded" />;
+        return <Skeleton className="w-full min-h-[36px] h-full rounded-md" />;
+      }
+      case "spinner":
+        return (
+          <div className="inline-flex items-center gap-2 text-xs text-muted-foreground px-1">
+            <Spinner />
+            {labelText && <span>{labelText}</span>}
+          </div>
+        );
+      case "kbd":
+        return <Kbd>{labelText || "⌘ K"}</Kbd>;
+      case "empty": {
+        const title = resolvePreviewBinding(source, "title", "No items yet").text;
+        const desc = resolvePreviewBinding(source, "description", "Create your first item to get started.").text;
+        return (
+          <Empty className="border bg-card/50 p-4">
+            <EmptyHeader>
+              <EmptyTitle>{title}</EmptyTitle>
+              <EmptyDescription>{desc}</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              {renderSlotOrFallback(
+                "actions",
+                <span className="text-[10px] text-muted-foreground">Drop action button into Actions slot</span>,
+              )}
+            </EmptyContent>
+          </Empty>
+        );
+      }
+      case "separator": {
+        const orient = resolvePreviewBinding(source, "orientation", "horizontal").text as "horizontal" | "vertical";
+        return (
+          <div className="w-full h-full flex items-center justify-center">
+            <Separator orientation={orient} />
+          </div>
+        );
+      }
+      case "aspect-ratio": {
+        const ratioStr = resolvePreviewBinding(source, "ratio", "16/9").text;
+        const [w, h] = ratioStr.split("/").map(Number);
+        const ratioNum = w && h ? w / h : 16 / 9;
+        return (
+          <AspectRatio ratio={ratioNum} className="rounded-md border border-dashed bg-muted/20 overflow-hidden p-2">
+            {renderSlotOrFallback(
+              "content",
+              <div className="w-full h-full flex items-center justify-center text-xs text-muted-foreground">
+                {ratioStr} Container
+              </div>,
+            )}
+          </AspectRatio>
+        );
+      }
+      case "card":
+      case "form": {
+        const title = resolvePreviewBinding(source, "title", labelText).text;
+        const desc = resolvePreviewBinding(source, "description", binding.description || "").text;
+        const hasFooterSlot = Boolean(slots?.footer && slots.footer.children.length > 0);
+        return (
+          <Card className="w-full h-full overflow-visible flex flex-col">
+            <CardHeader className="py-2.5 px-3 pb-1.5 shrink-0">
+              <CardTitle className="text-sm font-semibold truncate">{title}</CardTitle>
+              {desc && <CardDescription className="text-[11px] truncate">{desc}</CardDescription>}
             </CardHeader>
-            <CardContent className="p-3 pt-1 flex-1 flex flex-col gap-2 overflow-hidden">
-              {binding.elements && binding.elements.length > 0 ? (
+            <CardContent className="p-3 pt-1 flex-1 flex flex-col gap-2">
+              {slots?.content ? (
+                renderSlotOrFallback("content", null)
+              ) : binding.elements && binding.elements.length > 0 ? (
                 binding.elements.map((el) => renderInnerElement(el))
               ) : (
                 <div className="text-[11px] text-muted-foreground border border-dashed rounded p-2 text-center">
-                  {binding.valueStateName ? `{${binding.valueStateName}}` : "Card / Form Container"}
+                  {binding.valueStateName ? `{${binding.valueStateName}}` : "Card / Form Content Slot"}
                 </div>
               )}
             </CardContent>
+            {(hasFooterSlot || slots?.footer) && (
+              <CardFooter className="px-3 py-2 border-t border-border/50">
+                {renderSlotOrFallback("footer", null)}
+              </CardFooter>
+            )}
           </Card>
         );
+      }
       case "container":
         return (
           <div className="w-full h-full rounded-md border border-dashed border-border/80 bg-muted/20 p-2 flex flex-col gap-1.5 overflow-hidden">
@@ -396,32 +798,56 @@ export function StudioBrickRenderer({
             </div>
           </div>
         );
-      case "table":
+      case "table": {
+        const rowsPrev = resolvePreviewBinding(source, "rows", "");
+        const cols = collection?.columns && collection.columns.length > 0
+          ? collection.columns
+          : [
+              { id: "c1", header: labelText, accessorPath: "name", cellKind: "text" as const },
+              { id: "c2", header: "Status", accessorPath: "status", cellKind: "badge" as const },
+              { id: "c3", header: "Updated", accessorPath: "updatedAt", cellKind: "text" as const },
+            ];
         return (
           <div className="w-full h-full rounded-md border bg-card overflow-hidden flex flex-col">
+            {rowsPrev.badgeToken && (
+              <div className="px-2.5 py-1 border-b bg-muted/30 flex items-center justify-between text-[10px] font-mono text-sky-400">
+                <span>rows ← {rowsPrev.badgeToken}</span>
+                <span>{cols.length} cols</span>
+              </div>
+            )}
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="h-8 text-xs">{labelText}</TableHead>
-                  <TableHead className="h-8 text-xs">Status</TableHead>
-                  <TableHead className="h-8 text-xs">Updated</TableHead>
+                  {cols.map((col) => (
+                    <TableHead key={col.id} className="h-8 text-xs">
+                      {col.header}
+                    </TableHead>
+                  ))}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                <TableRow>
-                  <TableCell className="py-2 text-xs">Sample Row 1</TableCell>
-                  <TableCell className="py-2 text-xs">Active</TableCell>
-                  <TableCell className="py-2 text-xs text-muted-foreground">Just now</TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableCell className="py-2 text-xs">Sample Row 2</TableCell>
-                  <TableCell className="py-2 text-xs">Pending</TableCell>
-                  <TableCell className="py-2 text-xs text-muted-foreground">2m ago</TableCell>
-                </TableRow>
+                {[0, 1].map((rowIdx) => (
+                  <TableRow key={rowIdx}>
+                    {cols.map((col) => (
+                      <TableCell key={col.id} className="py-2 text-xs">
+                        {col.cellKind === "badge" ? (
+                          <Badge variant="secondary" className="text-[10px]">
+                            {`{${col.accessorPath}}`}
+                          </Badge>
+                        ) : (
+                          <span className="text-muted-foreground font-mono text-[11px]">
+                            {`{${col.accessorPath}}`}
+                          </span>
+                        )}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
           </div>
         );
+      }
       case "tabs": {
         const items = binding.expandableConfig?.items || [
           { id: "tab-1", label: "Overview", content: "Overview panel" },
@@ -441,15 +867,17 @@ export function StudioBrickRenderer({
               <TabsContent
                 key={t.id}
                 value={t.id}
-                className="flex-1 rounded border border-dashed p-2 text-xs text-muted-foreground overflow-auto"
+                className="flex-1 rounded border border-dashed p-2 text-xs text-muted-foreground overflow-visible"
               >
-                {t.elements && t.elements.length > 0 ? (
-                  <div className="flex flex-col gap-1.5">
-                    {t.elements.map((el) => renderInnerElement(el))}
-                  </div>
-                ) : (
-                  t.content || `${t.label} tab content`
-                )}
+                {slots?.[t.id]
+                  ? renderSlotOrFallback(t.id, t.content || `${t.label} tab content`)
+                  : t.elements && t.elements.length > 0
+                    ? (
+                      <div className="flex flex-col gap-1.5">
+                        {t.elements.map((el) => renderInnerElement(el))}
+                      </div>
+                    )
+                    : (t.content || `${t.label} tab content`)}
               </TabsContent>
             ))}
           </Tabs>
@@ -461,26 +889,114 @@ export function StudioBrickRenderer({
           { id: "acc-2", label: "Section 2", content: "Expandable content 2" },
         ];
         return (
-          <Accordion type="single" collapsible defaultValue={items[0]?.id} className="w-full h-full bg-card px-2 overflow-auto">
+          <Accordion type="single" collapsible defaultValue={items[0]?.id} className="w-full h-full bg-card px-2 overflow-visible">
             {items.map((item) => (
               <AccordionItem key={item.id} value={item.id}>
                 <AccordionTrigger className="text-xs py-2">{item.label}</AccordionTrigger>
                 <AccordionContent className="text-xs text-muted-foreground">
-                  {item.content || "Accordion body"}
+                  {slots?.[item.id]
+                    ? renderSlotOrFallback(item.id, item.content || "Accordion body")
+                    : (item.content || "Accordion body")}
                 </AccordionContent>
               </AccordionItem>
             ))}
           </Accordion>
         );
       }
+      case "collapsible":
+        return (
+          <Collapsible defaultOpen className="w-full rounded-md border bg-card p-2">
+            <CollapsibleTrigger className="w-full flex items-center justify-between text-xs font-medium py-1">
+              <span>{labelText}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-2">
+              {renderSlotOrFallback(
+                "content",
+                <div className="text-xs text-muted-foreground border border-dashed rounded p-2">
+                  Collapsible Content Slot
+                </div>,
+              )}
+            </CollapsibleContent>
+          </Collapsible>
+        );
+      case "scroll-area":
+        return (
+          <ScrollArea className="w-full h-44 rounded-md border bg-card p-2">
+            {renderSlotOrFallback(
+              "content",
+              <div className="text-xs text-muted-foreground p-2">Scrollable Content Slot</div>,
+            )}
+          </ScrollArea>
+        );
+      case "breadcrumb":
+        return (
+          <Breadcrumb>
+            <BreadcrumbList>
+              {defaultOptions.map((opt, idx) => (
+                <React.Fragment key={opt.id}>
+                  <BreadcrumbItem>
+                    {idx === defaultOptions.length - 1 ? (
+                      <BreadcrumbPage>{opt.label}</BreadcrumbPage>
+                    ) : (
+                      <BreadcrumbLink href={opt.href || "#"}>{opt.label}</BreadcrumbLink>
+                    )}
+                  </BreadcrumbItem>
+                  {idx < defaultOptions.length - 1 && <BreadcrumbSeparator />}
+                </React.Fragment>
+              ))}
+            </BreadcrumbList>
+          </Breadcrumb>
+        );
+      case "pagination": {
+        const curPage = resolvePreviewNum(source, "page", 1);
+        return (
+          <Pagination className="pointer-events-none">
+            <PaginationContent>
+              <PaginationItem>
+                <PaginationPrevious href="#" />
+              </PaginationItem>
+              {[1, 2, 3].map((p) => (
+                <PaginationItem key={p}>
+                  <PaginationLink href="#" isActive={p === curPage}>
+                    {p}
+                  </PaginationLink>
+                </PaginationItem>
+              ))}
+              <PaginationItem>
+                <PaginationNext href="#" />
+              </PaginationItem>
+            </PaginationContent>
+          </Pagination>
+        );
+      }
+      case "tooltip": {
+        const trig = resolvePreviewBinding(source, "triggerLabel", labelText).text;
+        const tip = resolvePreviewBinding(source, "description", "Tooltip text").text;
+        return (
+          <div className="inline-flex items-center gap-1.5">
+            <Button variant={(binding.variant as "outline" | "default" | "ghost") || "outline"} size="sm" className="pointer-events-none">
+              {trig}
+            </Button>
+            <Badge variant="secondary" className="text-[9px]">
+              Tooltip: {tip}
+            </Badge>
+          </div>
+        );
+      }
       case "dialog":
+      case "alert-dialog":
       case "sheet":
+      case "drawer":
       case "popover":
-      case "dropdown-menu":
+      case "hover-card":
+      case "dropdown-menu": {
+        const trig = resolvePreviewBinding(source, "triggerLabel", labelText).text;
+        const childCount = slots?.overlay?.children.length ?? 0;
         return (
           <div className="w-full h-full flex items-center gap-1.5">
             <Button
-              variant={(binding.variant as "default" | "outline" | "secondary") || "outline"}
+              variant={(binding.variant as "default" | "outline" | "secondary" | "destructive" | "ghost") || "outline"}
               size="sm"
               className="w-full h-full justify-between text-xs"
               onClick={(e) => {
@@ -488,19 +1004,21 @@ export function StudioBrickRenderer({
                 onOpenOverlay?.(binding.id);
               }}
             >
-              <span className="truncate">{binding.overlayConfig?.triggerLabel || labelText}</span>
+              <span className="truncate">{trig}</span>
               <Badge variant="secondary" className="text-[9px] px-1 py-0 ml-1 shrink-0">
                 <Layers className="w-2.5 h-2.5 mr-0.5" />
                 {binding.componentType}
+                {childCount > 0 ? ` (${childCount})` : ""}
               </Badge>
             </Button>
           </div>
         );
+      }
       case "topbar": {
         const pm = binding.propMappings || {};
-        const title = pm.topbarTitle || labelText || "App Header";
+        const title = resolvePreviewBinding(source, "topbarTitle", pm.topbarTitle || labelText || "App Header").text;
         const navItems = resolveTopbarDisplayItems(binding);
-        const showAuth = pm.showAuthButtons ?? true;
+        const showAuth = resolvePreviewBool(source, "showAuthButtons", pm.showAuthButtons ?? true);
         const signInText = pm.signInText || "Sign In";
         const registerText = pm.registerText || "Register";
         return (
@@ -539,7 +1057,7 @@ export function StudioBrickRenderer({
       }
       case "sidebar": {
         const pm = binding.propMappings || {};
-        const title = pm.sidebarTitle || labelText || "Navigation";
+        const title = resolvePreviewBinding(source, "sidebarTitle", pm.sidebarTitle || labelText || "Navigation").text;
         const groups = resolveSidebarDisplayGroups(binding);
         return (
           <div className="w-full h-full rounded-md border bg-card p-2.5 flex flex-col gap-2 overflow-auto">
@@ -604,14 +1122,16 @@ export function StudioBrickRenderer({
           <div className="w-full h-full rounded-lg border bg-card p-3 flex flex-col justify-between overflow-hidden">
             <div className="flex items-center gap-2 border-b pb-2">
               <MessageSquare className="w-4 h-4 text-primary" />
-              <span className="text-xs font-semibold">{binding.propMappings?.chatTitle || labelText}</span>
+              <span className="text-xs font-semibold">
+                {resolvePreviewBinding(source, "chatTitle", binding.propMappings?.chatTitle || labelText).text}
+              </span>
             </div>
             <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">
-              {binding.propMappings?.chatEmptyTitle || "AI Chat Thread"}
+              {resolvePreviewBinding(source, "chatEmptyTitle", binding.propMappings?.chatEmptyTitle || "AI Chat Thread").text}
             </div>
             <Input
               readOnly
-              placeholder={binding.propMappings?.chatPlaceholder || "Type a message..."}
+              placeholder={resolvePreviewBinding(source, "chatPlaceholder", binding.propMappings?.chatPlaceholder || "Type a message...").text}
               className="h-8 text-xs pointer-events-none"
             />
           </div>
@@ -629,7 +1149,7 @@ export function StudioBrickRenderer({
     return (
       <motion.div
         key={`${binding.id}-${motionReplayKey}`}
-        className="w-full h-full min-w-0 min-h-0 overflow-hidden"
+        className="w-full h-full min-w-0 min-h-0 overflow-visible"
         style={inlineStyle}
         {...motionProps}
       >
@@ -639,7 +1159,7 @@ export function StudioBrickRenderer({
   }
 
   return (
-    <div className="w-full h-full min-w-0 min-h-0 overflow-hidden" style={inlineStyle}>
+    <div className="w-full h-full min-w-0 min-h-0 overflow-visible" style={inlineStyle}>
       {renderBody()}
     </div>
   );

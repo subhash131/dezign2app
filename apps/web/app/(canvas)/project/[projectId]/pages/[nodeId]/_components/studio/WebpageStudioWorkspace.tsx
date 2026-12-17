@@ -1140,10 +1140,12 @@ export function WebpageStudioWorkspace({
 
         <StudioRightInspector
           selectedNode={selectedNode}
+          studioRoot={studioRoot}
           isRootNode={selectedNode?.id === studioRoot.id}
           viewport={viewport}
           sections={activeSections}
           appRouterEntries={appRouterEntries}
+          onSelectNode={(nId) => setSelectedNodeId(nId)}
           onUpdateNode={handleUpdateNode}
           onDeleteNode={handleDeleteNode}
           onDuplicateNode={handleDuplicateNode}

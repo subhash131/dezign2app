@@ -513,8 +513,38 @@ export function StudioNodeRenderer({
     return (
       <StudioBrickRenderer
         binding={toStudioComponentBinding(node)}
+        studioNode={node}
         customComponents={customComponents}
         motionReplayKey={motionReplayKey}
+        renderSlotFrame={(slotFrame) => (
+          <StudioNodeRenderer
+            key={slotFrame.id}
+            node={slotFrame}
+            viewport={viewport}
+            artboardId={artboardId}
+            parentDisplay={effective.box.position === "relative" ? "stack-v" : parentDisplay}
+            readOnly={readOnly}
+            devicePreview={devicePreview}
+            showInlineSelection={showInlineSelection}
+            selectedNodeId={selectedNodeId}
+            hoveredNodeId={hoveredNodeId}
+            customComponents={customComponents}
+            motionReplayKey={motionReplayKey}
+            activeLiveBox={activeLiveBox}
+            dropTarget={dropTarget}
+            renderChildrenSlot={renderChildrenSlot}
+            onSelectNode={onSelectNode}
+            onHoverNode={onHoverNode}
+            onDoubleClickReadOnlyNode={onDoubleClickReadOnlyNode}
+            onUpdateNode={onUpdateNode}
+            onOpenOverlay={onOpenOverlay}
+            onDragStartNode={onDragStartNode}
+            onDragEndAny={onDragEndAny}
+            onDragOverNode={onDragOverNode}
+            onDropNode={onDropNode}
+            onStartFreeDrag={onStartFreeDrag}
+          />
+        )}
         onOpenOverlay={onOpenOverlay}
       />
     );

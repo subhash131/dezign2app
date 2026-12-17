@@ -44,7 +44,8 @@ function ButtonGroupText({
 }: React.ComponentProps<"div"> & {
   asChild?: boolean;
 }) {
-  const Comp = asChild ? Slot.Root : "div";
+  // Cast required due to csstype version mismatch between radix-ui (@types/react 19.1.x) and apps/web (@types/react 19.2.x)
+  const Comp = (asChild ? Slot.Root : "div") as React.ElementType;
 
   return (
     <Comp

@@ -64,6 +64,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { AppRouterTreeEntry } from "./studioLayoutUtils";
+import { StudioBindingInspector } from "./StudioBindingInspector";
 import { cn } from "@workspace/ui/lib/utils";
 
 const NONE_SELECT_VALUE = "__none__";
@@ -109,10 +110,12 @@ function InspectorSelect({
 
 interface StudioRightInspectorProps {
   selectedNode: StudioNode | null;
+  studioRoot?: StudioFrameNode;
   isRootNode: boolean;
   viewport: StudioBreakpoint;
   sections: PageSection[];
   appRouterEntries?: AppRouterTreeEntry[];
+  onSelectNode?: (nodeId: string) => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
   onDeleteNode: (nodeId: string) => void;
   onDuplicateNode: (nodeId: string) => void;
@@ -124,10 +127,12 @@ interface StudioRightInspectorProps {
 
 export function StudioRightInspector({
   selectedNode,
+  studioRoot,
   isRootNode,
   viewport,
   sections,
   appRouterEntries = [],
+  onSelectNode,
   onUpdateNode,
   onDeleteNode,
   onDuplicateNode,
@@ -243,9 +248,7 @@ export function StudioRightInspector({
     onUpdateNode(selectedNode.id, { style: { ...style, ...patch } });
   };
 
-  const allStates = sections.flatMap((s) => s.states || []);
   const allStateObjects = sections.flatMap((s) => s.stateObjects || []);
-  const allActions = sections.flatMap((s) => s.actions || []);
 
   const spec =
     selectedNode.nodeType === "component"
@@ -1162,114 +1165,14 @@ export function StudioRightInspector({
             )}
 
             {selectedNode.nodeType === "component" && (
-              <>
-                {selectedNode.componentType === "link" && (
-                  <div className="space-y-1">
-                    <Label className="text-[11px]">Next.js Link Href</Label>
-                    <Input
-                      value={selectedNode.href || "/"}
-                      onChange={(e) =>
-                        onUpdateNode(selectedNode.id, { href: e.target.value })
-                      }
-                      placeholder="/dashboard"
-                      className="h-7 text-xs font-mono"
-                    />
-                  </div>
-                )}
-
-                {selectedNode.componentType === "image" && (
-                  <div className="space-y-2">
-                    <div className="space-y-1">
-                      <Label className="text-[11px]">Image URL</Label>
-                      <Input
-                        value={selectedNode.src || ""}
-                        onChange={(e) =>
-                          onUpdateNode(selectedNode.id, { src: e.target.value })
-                        }
-                        placeholder="/hero.png"
-                        className="h-7 text-xs font-mono"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-[11px]">Alt Text</Label>
-                      <Input
-                        value={selectedNode.alt || ""}
-                        onChange={(e) =>
-                          onUpdateNode(selectedNode.id, { alt: e.target.value })
-                        }
-                        className="h-7 text-xs"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div className="space-y-1">
-                  <Label className="text-[11px]">Bound State Variable</Label>
-                  <InspectorSelect
-                    value={selectedNode.valueStateName || NONE_SELECT_VALUE}
-                    onValueChange={(nextVal) => {
-                      const val = nextVal === NONE_SELECT_VALUE ? "" : nextVal;
-                      const matchedObj = allStateObjects.find((s) => s.name === val);
-                      onUpdateNode(selectedNode.id, {
-                        valueStateName: val || undefined,
-                        valueStateId: matchedObj?.id,
-                        valueStoreName: matchedObj?.storeName,
-                        valueSourceType: matchedObj?.storeName ? "store" : "local",
-                      });
-                    }}
-                    placeholder="None"
-                    options={[
-                      { value: NONE_SELECT_VALUE, label: "None" },
-                      ...Array.from(
-                        new Map(
-                          [
-                            ...allStates
-                              .filter((st) => st.name.trim() !== "")
-                              .map((st) => [
-                                st.name,
-                                { value: st.name, label: `${st.name} (local)` },
-                              ] as const),
-                            ...allStateObjects
-                              .filter((st) => st.name.trim() !== "")
-                              .map((st) => [
-                                st.name,
-                                {
-                                  value: st.name,
-                                  label: `${st.name} (${st.storeName || "store"})`,
-                                },
-                              ] as const),
-                          ],
-                        ).values(),
-                      ),
-                    ]}
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <Label className="text-[11px]">Trigger Action</Label>
-                  <InspectorSelect
-                    value={selectedNode.actionId || NONE_SELECT_VALUE}
-                    onValueChange={(nextVal) => {
-                      const nextId = nextVal === NONE_SELECT_VALUE ? "" : nextVal;
-                      const act = allActions.find((a) => a.id === nextId);
-                      onUpdateNode(selectedNode.id, {
-                        actionId: act?.id,
-                        actionName: act?.name,
-                      });
-                    }}
-                    placeholder="None"
-                    options={[
-                      { value: NONE_SELECT_VALUE, label: "None" },
-                      ...allActions
-                        .filter((a) => a.id.trim() !== "")
-                        .map((a) => ({
-                          value: a.id,
-                          label: a.name || a.event || a.id,
-                        })),
-                    ]}
-                  />
-                </div>
-              </>
+              <StudioBindingInspector
+                selectedNode={selectedNode}
+                studioRoot={studioRoot}
+                sections={sections}
+                appRouterEntries={appRouterEntries}
+                onUpdateNode={onUpdateNode}
+                onSelectNode={onSelectNode}
+              />
             )}
 
             {/* Conditional Visibility */}

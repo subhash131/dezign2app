@@ -102,6 +102,73 @@ export interface StudioRepeatConfig {
   emptyFallback?: string;
 }
 
+export type StudioBindingSource =
+  | {
+      kind: "static";
+      value: string | number | boolean | string[];
+    }
+  | {
+      kind: "state";
+      stateName: string;
+      storeName?: string;
+      sourceType?: "local" | "store";
+      fieldPath?: string;
+    }
+  | {
+      kind: "loopItem";
+      itemAlias: string;
+      fieldPath?: string;
+      useIndex?: boolean;
+    }
+  | {
+      kind: "route";
+      source: "param" | "query";
+      key: string;
+    }
+  | {
+      kind: "expression";
+      expr: string;
+    };
+
+export interface StudioCollectionOption {
+  id: string;
+  label: string;
+  value: string;
+  href?: string;
+  disabled?: boolean;
+}
+
+export interface StudioTableColumnConfig {
+  id: string;
+  header: string;
+  accessorPath: string;
+  cellKind: "text" | "badge" | "avatar" | "link" | "button";
+  actionId?: string;
+  actionName?: string;
+}
+
+export interface StudioCollectionConfig {
+  optionsMode?: "static" | "dynamic";
+  options?: StudioCollectionOption[];
+  itemsBinding?: StudioBindingSource;
+  labelField?: string;
+  valueField?: string;
+  hrefField?: string;
+  columns?: StudioTableColumnConfig[];
+  emptyText?: string;
+}
+
+export interface StudioEventBinding {
+  event: "click" | "change" | "submit" | "select" | "rowClick" | "openChange" | (string & {});
+  targetKind: "action" | "setter" | "navigate" | "overlay";
+  actionId?: string;
+  actionName?: string;
+  setterStateName?: string;
+  setterStoreName?: string;
+  navigateTo?: string;
+  overlayNodeId?: string;
+}
+
 export interface StudioNodeBase {
   id: string;
   name: string;
@@ -166,6 +233,14 @@ export interface StudioComponentNode extends StudioNodeBase {
   actionName?: string;
 
   propMappings?: ComponentPropMappings;
+  /** Unified schema-driven bindings for content, controlled inputs, and guards */
+  bindings?: Record<string, StudioBindingSource>;
+  /** Options / columns configuration for Select, RadioGroup, Combobox, Table, Breadcrumb, etc. */
+  collectionConfig?: StudioCollectionConfig;
+  /** Nested Framer child trees for composite Shadcn components (Card, Tabs, Accordion, Dialog, Sheet, etc.) */
+  slots?: Record<string, StudioFrameNode>;
+  /** Multi-event bindings (click, change, submit, select, rowClick, openChange) */
+  eventBindings?: Record<string, StudioEventBinding>;
   interactionKind?: InteractionKind;
   overlayConfig?: OverlayComponentConfig;
   expandableConfig?: ExpandableComponentConfig;

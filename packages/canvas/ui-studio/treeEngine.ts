@@ -107,6 +107,11 @@ export function findStudioNodeById(
       const found = findStudioNodeById(child, nodeId);
       if (found) return found;
     }
+  } else if (root.nodeType === "component" && root.slots) {
+    for (const slotFrame of Object.values(root.slots)) {
+      const found = findStudioNodeById(slotFrame, nodeId);
+      if (found) return found;
+    }
   }
   return null;
 }
@@ -123,6 +128,11 @@ export function findParentFrame(
     if (child.nodeType === "frame") {
       const nested = findParentFrame(child, nodeId);
       if (nested) return nested;
+    } else if (child.nodeType === "component" && child.slots) {
+      for (const slotFrame of Object.values(child.slots)) {
+        const nested = findParentFrame(slotFrame, nodeId);
+        if (nested) return nested;
+      }
     }
   }
   return null;
@@ -133,14 +143,24 @@ export function isDescendantOf(
   targetId: string,
 ): boolean {
   if (potentialAncestor.id === targetId) return true;
-  if (potentialAncestor.nodeType !== "frame") return false;
-  return potentialAncestor.children.some((c) => isDescendantOf(c, targetId));
+  if (potentialAncestor.nodeType === "frame") {
+    return potentialAncestor.children.some((c) => isDescendantOf(c, targetId));
+  }
+  if (potentialAncestor.nodeType === "component" && potentialAncestor.slots) {
+    return Object.values(potentialAncestor.slots).some((s) => isDescendantOf(s, targetId));
+  }
+  return false;
 }
 
 export function countChildrenSlots(root: StudioNode): number {
   if (root.nodeType === "children-slot") return 1;
-  if (root.nodeType !== "frame") return 0;
-  return root.children.reduce((acc, c) => acc + countChildrenSlots(c), 0);
+  if (root.nodeType === "frame") {
+    return root.children.reduce((acc, c) => acc + countChildrenSlots(c), 0);
+  }
+  if (root.nodeType === "component" && root.slots) {
+    return Object.values(root.slots).reduce((acc, s) => acc + countChildrenSlots(s), 0);
+  }
+  return 0;
 }
 
 export function updateStudioNodeById(
@@ -164,6 +184,18 @@ export function updateStudioNodeById(
       if (updatedChild !== child) {
         changed = true;
         return updatedChild;
+      }
+    } else if (child.nodeType === "component" && child.slots) {
+      let slotChanged = false;
+      const nextSlots: Record<string, StudioFrameNode> = {};
+      for (const [slotKey, slotFrame] of Object.entries(child.slots)) {
+        const updatedSlot = updateStudioNodeById(slotFrame, nodeId, updater);
+        if (updatedSlot !== slotFrame) slotChanged = true;
+        nextSlots[slotKey] = updatedSlot;
+      }
+      if (slotChanged) {
+        changed = true;
+        return { ...child, slots: nextSlots };
       }
     }
     return child;
@@ -220,6 +252,16 @@ export function deleteStudioNode(
         const nextChild = removeRecursive(child);
         if (nextChild !== child) changed = true;
         filtered.push(nextChild);
+      } else if (child.nodeType === "component" && child.slots) {
+        let slotChanged = false;
+        const nextSlots: Record<string, StudioFrameNode> = {};
+        for (const [slotKey, slotFrame] of Object.entries(child.slots)) {
+          const nextSlot = removeRecursive(slotFrame);
+          if (nextSlot !== slotFrame) slotChanged = true;
+          nextSlots[slotKey] = nextSlot;
+        }
+        if (slotChanged) changed = true;
+        filtered.push(slotChanged ? { ...child, slots: nextSlots } : child);
       } else {
         filtered.push(child);
       }
@@ -269,6 +311,22 @@ export function cloneStudioNodeWithFreshIds(node: StudioNode, suffix?: string): 
       name: nextLabel,
       label: nextLabel,
       children: node.children.map((c) => cloneStudioNodeWithFreshIds(c)),
+    };
+  }
+  if (node.nodeType === "component" && node.slots) {
+    const clonedSlots: Record<string, StudioFrameNode> = {};
+    for (const [k, slotFrame] of Object.entries(node.slots)) {
+      const clonedSlot = cloneStudioNodeWithFreshIds(slotFrame);
+      if (clonedSlot.nodeType === "frame") {
+        clonedSlots[k] = clonedSlot;
+      }
+    }
+    return {
+      ...node,
+      id: newId,
+      name: nextLabel,
+      label: nextLabel,
+      slots: clonedSlots,
     };
   }
   return {
@@ -385,6 +443,40 @@ export function ensureLayoutHasChildrenSlot(root: StudioFrameNode): StudioFrameN
   };
 }
 
+export function createStudioSlotFrame(
+  id: string,
+  name: string,
+  options?: {
+    display?: StudioFrameDisplay;
+    gap?: number;
+    padding?: { top: number; right: number; bottom: number; left: number };
+    children?: StudioNode[];
+  },
+): StudioFrameNode {
+  const display = options?.display || "stack-v";
+  return {
+    id,
+    nodeType: "frame",
+    name,
+    label: name,
+    layout: {
+      position: "relative",
+      widthMode: "fill",
+      heightMode: "hug",
+      overflow: "visible",
+    },
+    frameLayout: {
+      display,
+      gap: options?.gap ?? 10,
+      wrap: false,
+      padding: options?.padding ?? { top: 0, right: 0, bottom: 0, left: 0 },
+      alignItems: display === "stack-h" ? "center" : "stretch",
+      justifyContent: "start",
+    },
+    children: options?.children ?? [],
+  };
+}
+
 export function getDefaultBoxForComponentType(
   componentType: ComponentBindingType,
 ): StudioBoxLayout {
@@ -394,15 +486,26 @@ export function getDefaultBoxForComponentType(
     case "sidebar":
       return { position: "sticky", pins: { top: "0px" }, widthMode: "fixed", widthValue: "240px", heightMode: "fill", zIndex: 20 };
     case "button":
+    case "button-group":
     case "badge":
     case "avatar":
     case "switch":
     case "checkbox":
+    case "toggle":
+    case "toggle-group":
+    case "spinner":
+    case "kbd":
     case "link":
     case "dialog":
+    case "alert-dialog":
     case "sheet":
+    case "drawer":
     case "popover":
+    case "hover-card":
+    case "tooltip":
     case "dropdown-menu":
+    case "breadcrumb":
+    case "pagination":
       return { position: "relative", widthMode: "hug", heightMode: "hug" };
     case "card":
     case "form":
@@ -413,13 +516,23 @@ export function getDefaultBoxForComponentType(
     case "table":
     case "tabs":
     case "accordion":
+    case "collapsible":
+    case "scroll-area":
+    case "aspect-ratio":
+    case "empty":
     case "alert":
     case "separator":
     case "input":
+    case "input-group":
+    case "input-otp":
     case "textarea":
     case "select":
+    case "combobox":
+    case "radio-group":
+    case "field":
     case "slider":
     case "progress":
+    case "calendar":
     case "text":
       return { position: "relative", widthMode: "fill", heightMode: "hug" };
     case "chat":
@@ -513,27 +626,139 @@ export function buildDefaultStudioNode(params: {
       triggerLabel: `Open ${name}`,
       title: name,
       description: "Configure this overlay in the Studio sub-artboard.",
-      side: componentType === "sheet" ? "right" : undefined,
+      side: componentType === "sheet" ? "right" : componentType === "drawer" ? "bottom" : undefined,
       size: "md",
+    };
+    comp.slots = {
+      overlay: createStudioSlotFrame(`${id}-slot-overlay`, `${name} Overlay Body`, {
+        gap: 12,
+        padding: { top: 4, right: 4, bottom: 4, left: 4 },
+      }),
+    };
+  }
+
+  if (componentType === "card" || componentType === "form") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, `${name} Content`, { gap: 10 }),
+      footer: createStudioSlotFrame(`${id}-slot-footer`, `${name} Footer`, {
+        display: "stack-h",
+        gap: 8,
+      }),
+    };
+  }
+
+  if (componentType === "field") {
+    comp.slots = {
+      control: createStudioSlotFrame(`${id}-slot-control`, `${name} Control`, {
+        gap: 6,
+        children: [
+          {
+            id: `${id}-ctrl-input`,
+            nodeType: "component",
+            name: "Input",
+            label: "Input",
+            componentType: "input",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            bindings: {
+              hasLabel: { kind: "static", value: false },
+              placeholder: { kind: "static", value: "Enter value..." },
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (
+    componentType === "collapsible" ||
+    componentType === "scroll-area" ||
+    componentType === "aspect-ratio"
+  ) {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, `${name} Content`, { gap: 8 }),
+    };
+  }
+
+  if (componentType === "empty") {
+    comp.slots = {
+      actions: createStudioSlotFrame(`${id}-slot-actions`, `${name} Actions`, {
+        display: "stack-h",
+        gap: 8,
+      }),
+    };
+  }
+
+  if (componentType === "select" || componentType === "radio-group" || componentType === "combobox" || componentType === "toggle-group" || componentType === "button-group") {
+    comp.collectionConfig = {
+      optionsMode: "static",
+      options: [
+        { id: "opt-1", label: "Option 1", value: "option-1" },
+        { id: "opt-2", label: "Option 2", value: "option-2" },
+        { id: "opt-3", label: "Option 3", value: "option-3" },
+      ],
+    };
+  }
+
+  if (componentType === "dropdown-menu") {
+    comp.collectionConfig = {
+      optionsMode: "static",
+      options: [
+        { id: "menu-1", label: "Edit", value: "edit" },
+        { id: "menu-2", label: "Duplicate", value: "duplicate" },
+        { id: "menu-3", label: "Delete", value: "delete" },
+      ],
+    };
+  }
+
+  if (componentType === "breadcrumb") {
+    comp.collectionConfig = {
+      optionsMode: "static",
+      options: [
+        { id: "bc-1", label: "Home", value: "/", href: "/" },
+        { id: "bc-2", label: "Projects", value: "/projects", href: "/projects" },
+        { id: "bc-3", label: "Overview", value: "current" },
+      ],
+    };
+  }
+
+  if (componentType === "table") {
+    comp.collectionConfig = {
+      emptyText: "No records found",
+      columns: [
+        { id: "col-name", header: "Name", accessorPath: "name", cellKind: "text" },
+        { id: "col-status", header: "Status", accessorPath: "status", cellKind: "badge" },
+        { id: "col-updated", header: "Updated", accessorPath: "updatedAt", cellKind: "text" },
+      ],
     };
   }
 
   if (spec.defaultInteractionKind === "expandable") {
-    comp.expandableConfig = {
-      defaultExpanded: true,
-      items:
-        componentType === "tabs"
-          ? [
-              { id: "tab-1", label: "Overview", content: "Overview content", elements: [] },
-              { id: "tab-2", label: "Details", content: "Details content", elements: [] },
-            ]
-          : [
-              { id: "acc-1", label: "Section 1", content: "Expandable body 1", elements: [] },
-              { id: "acc-2", label: "Section 2", content: "Expandable body 2", elements: [] },
-            ],
-    };
     if (componentType === "tabs") {
-      comp.expandableConfig.defaultActiveTabId = "tab-1";
+      comp.expandableConfig = {
+        defaultExpanded: true,
+        defaultActiveTabId: "tab-1",
+        items: [
+          { id: "tab-1", label: "Overview", content: "Overview content", elements: [] },
+          { id: "tab-2", label: "Details", content: "Details content", elements: [] },
+        ],
+      };
+      comp.slots = {
+        "tab-1": createStudioSlotFrame(`${id}-slot-tab-1`, "Tab: Overview", { gap: 10 }),
+        "tab-2": createStudioSlotFrame(`${id}-slot-tab-2`, "Tab: Details", { gap: 10 }),
+      };
+    } else if (componentType === "accordion") {
+      comp.expandableConfig = {
+        defaultExpanded: true,
+        items: [
+          { id: "acc-1", label: "Section 1", content: "Expandable body 1", elements: [] },
+          { id: "acc-2", label: "Section 2", content: "Expandable body 2", elements: [] },
+        ],
+      };
+      comp.slots = {
+        "acc-1": createStudioSlotFrame(`${id}-slot-acc-1`, "Section 1 Body", { gap: 8 }),
+        "acc-2": createStudioSlotFrame(`${id}-slot-acc-2`, "Section 2 Body", { gap: 8 }),
+      };
     }
   }
 
@@ -990,10 +1215,16 @@ export function migrateSectionsGridToStudioTree(
 }
 
 /**
- * Flattens all StudioComponentNode descendants in a tree (for data/action controller extraction).
+ * Flattens all StudioComponentNode descendants in a tree (including nested slots)
+ * for data/action controller extraction.
  */
 export function collectStudioComponentNodes(root: StudioNode): StudioComponentNode[] {
-  if (root.nodeType === "component") return [root];
+  if (root.nodeType === "component") {
+    const slotDescendants = root.slots
+      ? Object.values(root.slots).flatMap(collectStudioComponentNodes)
+      : [];
+    return [root, ...slotDescendants];
+  }
   if (root.nodeType !== "frame") return [];
   return root.children.flatMap(collectStudioComponentNodes);
 }

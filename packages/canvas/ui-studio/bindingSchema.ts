@@ -1,0 +1,895 @@
+import type { ComponentBindingType } from "../types/simulation";
+import type {
+  StudioBindingSource,
+  StudioComponentNode,
+  StudioFrameNode,
+  StudioNode,
+  StudioRepeatConfig,
+} from "../types/studio";
+
+export type PrimitiveBindingPropKind =
+  | "text"
+  | "number"
+  | "boolean"
+  | "asset"
+  | "route"
+  | "array"
+  | "enum";
+
+export type PrimitiveBindingCategory = "content" | "input" | "guard";
+
+export interface PrimitivePropDescriptor {
+  key: string;
+  label: string;
+  kind: PrimitiveBindingPropKind;
+  category: PrimitiveBindingCategory;
+  placeholder?: string;
+  defaultValue?: string | number | boolean;
+  enumOptions?: Array<{ value: string; label: string }>;
+  /** Whether this binding drives a controlled two-way input value */
+  twoWay?: boolean;
+  /** Corresponding setter target hint if two-way */
+  valueFormat?: "string" | "number" | "boolean" | "string[]";
+  description?: string;
+}
+
+export interface PrimitiveEventDescriptor {
+  event: "click" | "change" | "submit" | "select" | "rowClick" | "openChange";
+  label: string;
+}
+
+export interface PrimitiveSlotDescriptor {
+  key: string;
+  label: string;
+  description?: string;
+}
+
+export interface PrimitiveBindingSchema {
+  componentType: ComponentBindingType;
+  props: PrimitivePropDescriptor[];
+  events: PrimitiveEventDescriptor[];
+  slots?: PrimitiveSlotDescriptor[];
+  supportsOptions?: boolean;
+  supportsTableColumns?: boolean;
+  supportsExpandableItems?: boolean;
+}
+
+const COMMON_GUARD_PROPS: PrimitivePropDescriptor[] = [
+  {
+    key: "disabled",
+    label: "Disabled",
+    kind: "boolean",
+    category: "guard",
+    defaultValue: false,
+  },
+];
+
+const INPUT_GUARD_PROPS: PrimitivePropDescriptor[] = [
+  ...COMMON_GUARD_PROPS,
+  {
+    key: "readOnly",
+    label: "Read Only",
+    kind: "boolean",
+    category: "guard",
+    defaultValue: false,
+  },
+  {
+    key: "error",
+    label: "Error Message",
+    kind: "text",
+    category: "guard",
+    placeholder: "e.g. Invalid email",
+  },
+];
+
+export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> = {
+  text: {
+    componentType: "text",
+    props: [
+      { key: "text", label: "Text Content", kind: "text", category: "content", placeholder: "Heading or paragraph..." },
+    ],
+    events: [{ event: "click", label: "On Click" }],
+  },
+  link: {
+    componentType: "link",
+    props: [
+      { key: "label", label: "Link Text", kind: "text", category: "content", placeholder: "Go to page" },
+      { key: "href", label: "Destination Href", kind: "route", category: "content", placeholder: "/dashboard" },
+    ],
+    events: [{ event: "click", label: "On Click" }],
+  },
+  image: {
+    componentType: "image",
+    props: [
+      { key: "src", label: "Image Source URL", kind: "asset", category: "content", placeholder: "/hero.png" },
+      { key: "alt", label: "Alt Text", kind: "text", category: "content", placeholder: "Descriptive alt text" },
+    ],
+    events: [{ event: "click", label: "On Click" }],
+  },
+  button: {
+    componentType: "button",
+    props: [
+      { key: "label", label: "Button Label", kind: "text", category: "content", placeholder: "Submit" },
+      {
+        key: "buttonSize",
+        label: "Size",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "sm", label: "SM" },
+          { value: "lg", label: "LG" },
+          { value: "icon", label: "Icon" },
+        ],
+      },
+      { key: "loading", label: "Loading", kind: "boolean", category: "guard", defaultValue: false },
+      { key: "value", label: "Bound State Variable", kind: "text", category: "input" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "click", label: "On Click" }],
+  },
+  "button-group": {
+    componentType: "button-group",
+    props: [
+      {
+        key: "orientation",
+        label: "Orientation",
+        kind: "enum",
+        category: "content",
+        defaultValue: "horizontal",
+        enumOptions: [
+          { value: "horizontal", label: "Horizontal" },
+          { value: "vertical", label: "Vertical" },
+        ],
+      },
+    ],
+    events: [{ event: "select", label: "On Option Click" }],
+    supportsOptions: true,
+  },
+  input: {
+    componentType: "input",
+    props: [
+      { key: "label", label: "Field Label", kind: "text", category: "content", placeholder: "Email" },
+      { key: "hasLabel", label: "Show Label", kind: "boolean", category: "content", defaultValue: true },
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "you@example.com" },
+      {
+        key: "inputType",
+        label: "Input Type",
+        kind: "enum",
+        category: "content",
+        defaultValue: "text",
+        enumOptions: [
+          { value: "text", label: "Text" },
+          { value: "email", label: "Email" },
+          { value: "password", label: "Password" },
+          { value: "number", label: "Number" },
+          { value: "search", label: "Search" },
+          { value: "url", label: "URL" },
+          { value: "tel", label: "Phone" },
+          { value: "date", label: "Date" },
+        ],
+      },
+      { key: "value", label: "Input Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...INPUT_GUARD_PROPS,
+    ],
+    events: [
+      { event: "change", label: "On Change" },
+      { event: "submit", label: "On Enter / Submit" },
+    ],
+  },
+  "input-group": {
+    componentType: "input-group",
+    props: [
+      { key: "label", label: "Label", kind: "text", category: "content", placeholder: "Website" },
+      { key: "prefixText", label: "Prefix Addon", kind: "text", category: "content", placeholder: "https://" },
+      { key: "suffixText", label: "Suffix Addon", kind: "text", category: "content", placeholder: ".com" },
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "example" },
+      { key: "value", label: "Input Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...INPUT_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Change" }],
+  },
+  "input-otp": {
+    componentType: "input-otp",
+    props: [
+      { key: "label", label: "Label", kind: "text", category: "content", placeholder: "Verification Code" },
+      { key: "maxLength", label: "Code Length", kind: "number", category: "content", defaultValue: 6 },
+      { key: "value", label: "OTP Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [
+      { event: "change", label: "On Change" },
+      { event: "submit", label: "On Complete" },
+    ],
+  },
+  textarea: {
+    componentType: "textarea",
+    props: [
+      { key: "label", label: "Field Label", kind: "text", category: "content", placeholder: "Notes" },
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Write something..." },
+      { key: "value", label: "Text Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...INPUT_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Change" }],
+  },
+  checkbox: {
+    componentType: "checkbox",
+    props: [
+      { key: "label", label: "Checkbox Label", kind: "text", category: "content", placeholder: "Accept terms" },
+      { key: "checked", label: "Checked State", kind: "boolean", category: "input", twoWay: true, valueFormat: "boolean" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Checked Change" }],
+  },
+  switch: {
+    componentType: "switch",
+    props: [
+      { key: "label", label: "Switch Label", kind: "text", category: "content", placeholder: "Enable notifications" },
+      { key: "checked", label: "Checked State", kind: "boolean", category: "input", twoWay: true, valueFormat: "boolean" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Checked Change" }],
+  },
+  "radio-group": {
+    componentType: "radio-group",
+    props: [
+      { key: "label", label: "Group Label", kind: "text", category: "content", placeholder: "Plan Tier" },
+      { key: "value", label: "Selected Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Value Change" }],
+    supportsOptions: true,
+  },
+  select: {
+    componentType: "select",
+    props: [
+      { key: "label", label: "Field Label", kind: "text", category: "content", placeholder: "Role" },
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Select an option" },
+      { key: "value", label: "Selected Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Value Change" }],
+    supportsOptions: true,
+  },
+  combobox: {
+    componentType: "combobox",
+    props: [
+      { key: "label", label: "Field Label", kind: "text", category: "content", placeholder: "Assign User" },
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Search..." },
+      { key: "value", label: "Selected Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Value Change" }],
+    supportsOptions: true,
+  },
+  slider: {
+    componentType: "slider",
+    props: [
+      { key: "label", label: "Slider Label", kind: "text", category: "content", placeholder: "Volume" },
+      { key: "value", label: "Numeric Value", kind: "number", category: "input", twoWay: true, valueFormat: "number", defaultValue: 50 },
+      { key: "min", label: "Min", kind: "number", category: "content", defaultValue: 0 },
+      { key: "max", label: "Max", kind: "number", category: "content", defaultValue: 100 },
+      { key: "step", label: "Step", kind: "number", category: "content", defaultValue: 1 },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Value Change" }],
+  },
+  toggle: {
+    componentType: "toggle",
+    props: [
+      { key: "label", label: "Toggle Label", kind: "text", category: "content", placeholder: "Bold" },
+      { key: "pressed", label: "Pressed State", kind: "boolean", category: "input", twoWay: true, valueFormat: "boolean" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Pressed Change" }],
+  },
+  "toggle-group": {
+    componentType: "toggle-group",
+    props: [
+      {
+        key: "selectionMode",
+        label: "Selection Mode",
+        kind: "enum",
+        category: "content",
+        defaultValue: "single",
+        enumOptions: [
+          { value: "single", label: "Single" },
+          { value: "multiple", label: "Multiple" },
+        ],
+      },
+      { key: "value", label: "Active Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Value Change" }],
+    supportsOptions: true,
+  },
+  calendar: {
+    componentType: "calendar",
+    props: [
+      { key: "label", label: "Label", kind: "text", category: "content", placeholder: "Pick a date" },
+      { key: "value", label: "Selected Date (ISO)", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "select", label: "On Date Select" }],
+  },
+  field: {
+    componentType: "field",
+    props: [
+      { key: "label", label: "Field Label", kind: "text", category: "content", placeholder: "Field Label" },
+      { key: "description", label: "Helper Text", kind: "text", category: "content", placeholder: "We never share your email." },
+      { key: "error", label: "Validation Error", kind: "text", category: "guard", placeholder: "Required field" },
+      {
+        key: "orientation",
+        label: "Orientation",
+        kind: "enum",
+        category: "content",
+        defaultValue: "vertical",
+        enumOptions: [
+          { value: "vertical", label: "Vertical" },
+          { value: "horizontal", label: "Horizontal" },
+        ],
+      },
+    ],
+    events: [],
+    slots: [{ key: "control", label: "Field Control", description: "Input, Select, Switch, or Slider inside this Field" }],
+  },
+  badge: {
+    componentType: "badge",
+    props: [
+      { key: "label", label: "Badge Text", kind: "text", category: "content", placeholder: "Active" },
+    ],
+    events: [{ event: "click", label: "On Click" }],
+  },
+  alert: {
+    componentType: "alert",
+    props: [
+      { key: "title", label: "Alert Title", kind: "text", category: "content", placeholder: "Heads up!" },
+      { key: "description", label: "Alert Description", kind: "text", category: "content", placeholder: "Status notification banner" },
+    ],
+    events: [],
+  },
+  avatar: {
+    componentType: "avatar",
+    props: [
+      { key: "src", label: "Avatar Image URL", kind: "asset", category: "content", placeholder: "https://..." },
+      { key: "fallback", label: "Fallback Initials", kind: "text", category: "content", placeholder: "JD" },
+    ],
+    events: [{ event: "click", label: "On Click" }],
+  },
+  progress: {
+    componentType: "progress",
+    props: [
+      { key: "label", label: "Label", kind: "text", category: "content", placeholder: "Completion" },
+      { key: "value", label: "Value (0-100)", kind: "number", category: "input", defaultValue: 65 },
+      { key: "showPercent", label: "Show Percent", kind: "boolean", category: "content", defaultValue: true },
+    ],
+    events: [],
+  },
+  skeleton: {
+    componentType: "skeleton",
+    props: [
+      {
+        key: "shape",
+        label: "Shape",
+        kind: "enum",
+        category: "content",
+        defaultValue: "rect",
+        enumOptions: [
+          { value: "rect", label: "Rectangle" },
+          { value: "line", label: "Text Line" },
+          { value: "circle", label: "Circle Avatar" },
+        ],
+      },
+    ],
+    events: [],
+  },
+  spinner: {
+    componentType: "spinner",
+    props: [
+      { key: "label", label: "Loading Text", kind: "text", category: "content", placeholder: "Loading..." },
+    ],
+    events: [],
+  },
+  kbd: {
+    componentType: "kbd",
+    props: [
+      { key: "label", label: "Shortcut Keys", kind: "text", category: "content", placeholder: "⌘ K" },
+    ],
+    events: [],
+  },
+  empty: {
+    componentType: "empty",
+    props: [
+      { key: "title", label: "Empty Title", kind: "text", category: "content", placeholder: "No items yet" },
+      { key: "description", label: "Empty Description", kind: "text", category: "content", placeholder: "Create your first record to get started." },
+    ],
+    events: [],
+    slots: [{ key: "actions", label: "Empty Actions", description: "Buttons or links inside empty state" }],
+  },
+  separator: {
+    componentType: "separator",
+    props: [
+      {
+        key: "orientation",
+        label: "Orientation",
+        kind: "enum",
+        category: "content",
+        defaultValue: "horizontal",
+        enumOptions: [
+          { value: "horizontal", label: "Horizontal" },
+          { value: "vertical", label: "Vertical" },
+        ],
+      },
+    ],
+    events: [],
+  },
+  "aspect-ratio": {
+    componentType: "aspect-ratio",
+    props: [
+      {
+        key: "ratio",
+        label: "Aspect Ratio",
+        kind: "enum",
+        category: "content",
+        defaultValue: "16/9",
+        enumOptions: [
+          { value: "16/9", label: "16:9" },
+          { value: "4/3", label: "4:3" },
+          { value: "1/1", label: "1:1" },
+          { value: "21/9", label: "21:9" },
+        ],
+      },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Media Content" }],
+  },
+  table: {
+    componentType: "table",
+    props: [
+      { key: "rows", label: "Rows Array", kind: "array", category: "input" },
+      { key: "emptyText", label: "Empty Row Message", kind: "text", category: "content", placeholder: "No records found" },
+    ],
+    events: [{ event: "rowClick", label: "On Row Click" }],
+    supportsTableColumns: true,
+  },
+  card: {
+    componentType: "card",
+    props: [
+      { key: "title", label: "Card Title", kind: "text", category: "content", placeholder: "Card Title" },
+      { key: "description", label: "Card Description", kind: "text", category: "content", placeholder: "Supporting text" },
+    ],
+    events: [],
+    slots: [
+      { key: "content", label: "Card Content" },
+      { key: "footer", label: "Card Footer" },
+    ],
+  },
+  form: {
+    componentType: "form",
+    props: [
+      { key: "title", label: "Form Title", kind: "text", category: "content", placeholder: "Form Title" },
+      { key: "description", label: "Form Description", kind: "text", category: "content", placeholder: "Fill in details" },
+    ],
+    events: [{ event: "submit", label: "On Form Submit" }],
+    slots: [
+      { key: "content", label: "Form Fields" },
+      { key: "footer", label: "Form Actions" },
+    ],
+  },
+  tabs: {
+    componentType: "tabs",
+    props: [
+      { key: "value", label: "Active Tab State", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+    ],
+    events: [{ event: "change", label: "On Tab Change" }],
+    supportsExpandableItems: true,
+  },
+  accordion: {
+    componentType: "accordion",
+    props: [
+      {
+        key: "selectionMode",
+        label: "Accordion Mode",
+        kind: "enum",
+        category: "content",
+        defaultValue: "single",
+        enumOptions: [
+          { value: "single", label: "Single" },
+          { value: "multiple", label: "Multiple" },
+        ],
+      },
+    ],
+    events: [],
+    supportsExpandableItems: true,
+  },
+  collapsible: {
+    componentType: "collapsible",
+    props: [
+      { key: "label", label: "Trigger Label", kind: "text", category: "content", placeholder: "Toggle details" },
+      { key: "open", label: "Open State", kind: "boolean", category: "input", twoWay: true, valueFormat: "boolean" },
+    ],
+    events: [{ event: "openChange", label: "On Open Change" }],
+    slots: [{ key: "content", label: "Collapsible Content" }],
+  },
+  "scroll-area": {
+    componentType: "scroll-area",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Scrollable Content" }],
+  },
+  dialog: {
+    componentType: "dialog",
+    props: [
+      { key: "triggerLabel", label: "Trigger Label", kind: "text", category: "content", placeholder: "Open Dialog" },
+      { key: "title", label: "Dialog Title", kind: "text", category: "content", placeholder: "Dialog Title" },
+      { key: "description", label: "Dialog Description", kind: "text", category: "content", placeholder: "Dialog description" },
+    ],
+    events: [{ event: "openChange", label: "On Open Change" }],
+    slots: [{ key: "overlay", label: "Dialog Body" }],
+  },
+  "alert-dialog": {
+    componentType: "alert-dialog",
+    props: [
+      { key: "triggerLabel", label: "Trigger Label", kind: "text", category: "content", placeholder: "Delete Item" },
+      { key: "title", label: "Confirm Title", kind: "text", category: "content", placeholder: "Are you sure?" },
+      { key: "description", label: "Confirm Description", kind: "text", category: "content", placeholder: "This action cannot be undone." },
+    ],
+    events: [
+      { event: "click", label: "On Confirm Action" },
+      { event: "openChange", label: "On Open Change" },
+    ],
+    slots: [{ key: "overlay", label: "Extra Content" }],
+  },
+  sheet: {
+    componentType: "sheet",
+    props: [
+      { key: "triggerLabel", label: "Trigger Label", kind: "text", category: "content", placeholder: "Open Sheet" },
+      { key: "title", label: "Sheet Title", kind: "text", category: "content", placeholder: "Sheet Title" },
+      { key: "description", label: "Sheet Description", kind: "text", category: "content", placeholder: "Slide-over panel" },
+    ],
+    events: [{ event: "openChange", label: "On Open Change" }],
+    slots: [{ key: "overlay", label: "Sheet Content" }],
+  },
+  drawer: {
+    componentType: "drawer",
+    props: [
+      { key: "triggerLabel", label: "Trigger Label", kind: "text", category: "content", placeholder: "Open Drawer" },
+      { key: "title", label: "Drawer Title", kind: "text", category: "content", placeholder: "Drawer Title" },
+      { key: "description", label: "Drawer Description", kind: "text", category: "content", placeholder: "Bottom drawer panel" },
+    ],
+    events: [{ event: "openChange", label: "On Open Change" }],
+    slots: [{ key: "overlay", label: "Drawer Content" }],
+  },
+  popover: {
+    componentType: "popover",
+    props: [
+      { key: "triggerLabel", label: "Trigger Label", kind: "text", category: "content", placeholder: "Open Popover" },
+      { key: "title", label: "Popover Title", kind: "text", category: "content", placeholder: "Popover" },
+    ],
+    events: [],
+    slots: [{ key: "overlay", label: "Popover Content" }],
+  },
+  "hover-card": {
+    componentType: "hover-card",
+    props: [
+      { key: "triggerLabel", label: "Trigger Label", kind: "text", category: "content", placeholder: "@username" },
+      { key: "title", label: "Card Title", kind: "text", category: "content", placeholder: "Profile Preview" },
+      { key: "description", label: "Card Summary", kind: "text", category: "content", placeholder: "Quick preview on hover" },
+    ],
+    events: [],
+    slots: [{ key: "overlay", label: "Hover Card Content" }],
+  },
+  tooltip: {
+    componentType: "tooltip",
+    props: [
+      { key: "triggerLabel", label: "Trigger Label", kind: "text", category: "content", placeholder: "Hover me" },
+      { key: "description", label: "Tooltip Text", kind: "text", category: "content", placeholder: "Helpful tooltip copy" },
+    ],
+    events: [],
+  },
+  "dropdown-menu": {
+    componentType: "dropdown-menu",
+    props: [
+      { key: "triggerLabel", label: "Menu Trigger", kind: "text", category: "content", placeholder: "Actions" },
+    ],
+    events: [{ event: "select", label: "On Menu Item Select" }],
+    supportsOptions: true,
+    slots: [{ key: "overlay", label: "Custom Menu Body" }],
+  },
+  breadcrumb: {
+    componentType: "breadcrumb",
+    props: [],
+    events: [],
+    supportsOptions: true,
+  },
+  pagination: {
+    componentType: "pagination",
+    props: [
+      { key: "page", label: "Current Page", kind: "number", category: "input", twoWay: true, valueFormat: "number", defaultValue: 1 },
+      { key: "totalPages", label: "Total Pages", kind: "number", category: "content", defaultValue: 5 },
+    ],
+    events: [{ event: "change", label: "On Page Change" }],
+  },
+  chat: {
+    componentType: "chat",
+    props: [
+      { key: "chatTitle", label: "Chat Title", kind: "text", category: "content", placeholder: "AI Assistant" },
+      { key: "chatPlaceholder", label: "Input Placeholder", kind: "text", category: "content", placeholder: "Ask anything..." },
+      { key: "chatEmptyTitle", label: "Empty Heading", kind: "text", category: "content", placeholder: "How can I help?" },
+      { key: "messages", label: "Messages Array", kind: "array", category: "input" },
+    ],
+    events: [{ event: "submit", label: "On Send Message" }],
+  },
+  topbar: {
+    componentType: "topbar",
+    props: [
+      { key: "topbarTitle", label: "Brand Title", kind: "text", category: "content", placeholder: "My App" },
+      { key: "showAuthButtons", label: "Show Auth Buttons", kind: "boolean", category: "content", defaultValue: true },
+    ],
+    events: [],
+    supportsOptions: true,
+  },
+  sidebar: {
+    componentType: "sidebar",
+    props: [
+      { key: "sidebarTitle", label: "Sidebar Title", kind: "text", category: "content", placeholder: "Navigation" },
+    ],
+    events: [],
+  },
+};
+
+export function getPrimitiveBindingSchema(
+  componentType: ComponentBindingType,
+): PrimitiveBindingSchema {
+  return (
+    PRIMITIVE_BINDING_SCHEMAS[componentType] || {
+      componentType,
+      props: [
+        { key: "label", label: "Label", kind: "text", category: "content" },
+        { key: "value", label: "Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+        ...COMMON_GUARD_PROPS,
+      ],
+      events: [{ event: "click", label: "On Click" }],
+    }
+  );
+}
+
+/**
+ * Resolves a component node's binding for a given prop key, seamlessly falling back
+ * to legacy flat fields on StudioComponentNode & ComponentPropMappings.
+ */
+export function resolveNodeBinding(
+  node: StudioComponentNode,
+  propKey: string,
+): StudioBindingSource | undefined {
+  const explicit = node.bindings?.[propKey];
+  if (explicit) return explicit;
+
+  const pm = node.propMappings || {};
+
+  switch (propKey) {
+    case "label":
+    case "text":
+      if (
+        (node.componentType === "text" || node.componentType === "badge") &&
+        node.valueStateName
+      ) {
+        return {
+          kind: "state",
+          stateName: node.valueStateName,
+          storeName: node.valueStoreName,
+          sourceType: node.valueSourceType,
+        };
+      }
+      if (pm.labelBinding) {
+        return {
+          kind: "state",
+          stateName: pm.labelBinding,
+          storeName: pm.labelStoreName,
+        };
+      }
+      if (node.label || node.name) {
+        return { kind: "static", value: node.label || node.name };
+      }
+      return undefined;
+
+    case "title":
+      if (pm.titleBinding) {
+        return { kind: "state", stateName: pm.titleBinding, storeName: pm.titleStoreName };
+      }
+      if (pm.alertTitle) {
+        return { kind: "static", value: pm.alertTitle };
+      }
+      if (node.overlayConfig?.title) {
+        return { kind: "static", value: node.overlayConfig.title };
+      }
+      if (node.label || node.name) {
+        return { kind: "static", value: node.label || node.name };
+      }
+      return undefined;
+
+    case "description":
+      if (pm.descriptionBinding) {
+        return { kind: "state", stateName: pm.descriptionBinding, storeName: pm.descriptionStoreName };
+      }
+      if (node.overlayConfig?.description) {
+        return { kind: "static", value: node.overlayConfig.description };
+      }
+      if (node.description) {
+        return { kind: "static", value: node.description };
+      }
+      return undefined;
+
+    case "triggerLabel":
+      if (node.overlayConfig?.triggerLabel) {
+        return { kind: "static", value: node.overlayConfig.triggerLabel };
+      }
+      if (node.label || node.name) {
+        return { kind: "static", value: node.label || node.name };
+      }
+      return undefined;
+
+    case "placeholder":
+      if (pm.placeholder || node.placeholder) {
+        return { kind: "static", value: pm.placeholder || node.placeholder || "" };
+      }
+      return undefined;
+
+    case "inputType":
+      return { kind: "static", value: pm.inputType || "text" };
+
+    case "hasLabel":
+      return { kind: "static", value: pm.hasLabel ?? true };
+
+    case "buttonSize":
+      return { kind: "static", value: pm.buttonSize || "default" };
+
+    case "href":
+      return node.href ? { kind: "static", value: node.href } : undefined;
+
+    case "src":
+      if (pm.avatarSrc) {
+        return { kind: "static", value: pm.avatarSrc };
+      }
+      return node.src ? { kind: "static", value: node.src } : undefined;
+
+    case "alt":
+      return node.alt ? { kind: "static", value: node.alt } : undefined;
+
+    case "fallback":
+      if (pm.avatarFallback) {
+        return { kind: "static", value: pm.avatarFallback };
+      }
+      if (node.label || node.name) {
+        return { kind: "static", value: (node.label || node.name).slice(0, 2).toUpperCase() };
+      }
+      return undefined;
+
+    case "value":
+    case "checked":
+    case "pressed":
+    case "open":
+    case "rows":
+    case "messages":
+    case "page": {
+      const stateName =
+        node.valueStateName ||
+        pm.valueBinding ||
+        pm.checkedBinding ||
+        pm.progressValueBinding ||
+        pm.chatMessagesBinding;
+      const storeName =
+        node.valueStoreName ||
+        pm.valueStoreName ||
+        pm.checkedStoreName ||
+        pm.progressValueStoreName ||
+        pm.chatMessagesStoreName;
+      if (stateName) {
+        return {
+          kind: "state",
+          stateName,
+          storeName,
+          sourceType: storeName ? "store" : node.valueSourceType || "local",
+        };
+      }
+      if (pm.defaultValue !== undefined) {
+        return { kind: "static", value: pm.defaultValue };
+      }
+      return undefined;
+    }
+
+    case "disabled":
+      if (node.disabledStateName || pm.disabledBinding) {
+        return {
+          kind: "state",
+          stateName: node.disabledStateName || pm.disabledBinding || "",
+          storeName: node.disabledStoreName || pm.disabledStoreName,
+        };
+      }
+      if (pm.disabled !== undefined) {
+        return { kind: "static", value: pm.disabled };
+      }
+      return undefined;
+
+    case "readOnly":
+      if (pm.readOnlyBinding) {
+        return {
+          kind: "state",
+          stateName: pm.readOnlyBinding,
+          storeName: pm.readOnlyStoreName,
+        };
+      }
+      if (pm.readOnly !== undefined) {
+        return { kind: "static", value: pm.readOnly };
+      }
+      return undefined;
+
+    case "loading":
+      if (node.loadingStateName) {
+        return {
+          kind: "state",
+          stateName: node.loadingStateName,
+          storeName: node.loadingStoreName,
+        };
+      }
+      return undefined;
+
+    case "chatTitle":
+      return { kind: "static", value: pm.chatTitle || node.label || node.name || "AI Chat" };
+    case "chatPlaceholder":
+      return { kind: "static", value: pm.chatPlaceholder || "Type a message..." };
+    case "chatEmptyTitle":
+      return { kind: "static", value: pm.chatEmptyTitle || "AI Chat Thread" };
+    case "topbarTitle":
+      return { kind: "static", value: pm.topbarTitle || node.label || node.name || "App" };
+    case "showAuthButtons":
+      return { kind: "static", value: pm.showAuthButtons ?? true };
+    case "sidebarTitle":
+      return { kind: "static", value: pm.sidebarTitle || node.label || node.name || "Navigation" };
+    case "showPercent":
+      return { kind: "static", value: pm.showPercent ?? true };
+
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Finds all enclosing ancestor repeat configurations for a given nodeId
+ * (including inside component slots) so child bindings can reference `itemAlias`.
+ */
+export function findEnclosingRepeatConfigs(
+  root: StudioNode,
+  targetNodeId: string,
+): StudioRepeatConfig[] {
+  const path: StudioNode[] = [];
+
+  const dfs = (cur: StudioNode): boolean => {
+    path.push(cur);
+    if (cur.id === targetNodeId) return true;
+    if (cur.nodeType === "frame") {
+      for (const c of cur.children) {
+        if (dfs(c)) return true;
+      }
+    } else if (cur.nodeType === "component" && cur.slots) {
+      for (const slotFrame of Object.values(cur.slots)) {
+        if (dfs(slotFrame)) return true;
+      }
+    }
+    path.pop();
+    return false;
+  };
+
+  if (!dfs(root)) return [];
+  // Exclude the node itself unless it's a repeating component referencing its own alias;
+  // usually child nodes inside a repeating frame inherit ancestors' repeat configs.
+  return path
+    .slice(0, -1)
+    .filter((n) => n.repeat?.enabled && n.repeat.arrayStateName)
+    .map((n) => n.repeat as StudioRepeatConfig);
+}
+
+export function getComponentSlotFrames(node: StudioComponentNode): StudioFrameNode[] {
+  return node.slots ? Object.values(node.slots) : [];
+}

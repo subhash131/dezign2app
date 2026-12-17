@@ -415,6 +415,19 @@ export function StudioLeftPanel({
             )}
           </div>
         )}
+
+        {node.nodeType === "component" &&
+          node.slots &&
+          Object.keys(node.slots).length > 0 &&
+          !isCollapsed && (
+            <div className="space-y-0.5 mt-0.5">
+              {Object.entries(node.slots).map(([slotKey, slotFrame]) => (
+                <div key={slotKey}>
+                  {renderLayerNode(slotFrame, depth + 1, false, undefined, undefined)}
+                </div>
+              ))}
+            </div>
+          )}
       </div>
     );
   };
