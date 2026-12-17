@@ -113,7 +113,6 @@ import {
 import {
   ChevronsUpDown,
   ChevronDown,
-  Layers,
   MessageSquare,
   PanelLeft,
   PanelLeftClose,
@@ -1080,24 +1079,18 @@ export function StudioBrickRenderer({
       case "hover-card":
       case "dropdown-menu": {
         const trig = resolvePreviewBinding(source, "triggerLabel", labelText).text;
-        const childCount = slots?.overlay?.children.length ?? 0;
         return (
           <div className="w-full h-full flex items-center gap-1.5">
             <Button
               variant={(binding.variant as "default" | "outline" | "secondary" | "destructive" | "ghost") || "outline"}
               size="sm"
-              className="w-full h-full justify-between text-xs"
+              className="w-full h-full text-xs"
               onClick={(e) => {
                 e.stopPropagation();
                 onOpenOverlay?.(binding.id);
               }}
             >
               <span className="truncate">{trig}</span>
-              <Badge variant="secondary" className="text-[9px] px-1 py-0 ml-1 shrink-0">
-                <Layers className="w-2.5 h-2.5 mr-0.5" />
-                {binding.componentType}
-                {childCount > 0 ? ` (${childCount})` : ""}
-              </Badge>
             </Button>
           </div>
         );
