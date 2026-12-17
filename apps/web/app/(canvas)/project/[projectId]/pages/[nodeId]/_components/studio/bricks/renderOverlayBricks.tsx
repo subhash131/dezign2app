@@ -73,8 +73,13 @@ import { resolvePreviewBinding } from "../studioBindingPreview";
 import {
   LIGHT_PREVIEW_POPOVER_STYLE,
   StudioBrickRenderContext,
+  StudioOverlayKindContext,
   StudioPopoverContext,
 } from "./brickRendererTypes";
+
+function useOverlayKind() {
+  return React.useContext(StudioOverlayKindContext);
+}
 
 /**
  * Renders disclosure and overlay Studio bricks (Tabs, Accordion, Collapsible,
@@ -301,16 +306,16 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           <DropdownMenu>
             <DropdownMenuTrigger asChild>{triggerBtn}</DropdownMenuTrigger>
             <DropdownMenuContent>
-              {overlayTitle && (
-                <>
-                  <DropdownMenuLabel>{overlayTitle}</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                </>
-              )}
               {hasOverlayChildren ? (
-                renderSlotOrFallback("overlay", null)
+                <div className="p-1">{renderSlotOrFallback("overlay", null)}</div>
               ) : (
                 <>
+                  {overlayTitle && (
+                    <>
+                      <DropdownMenuLabel>{overlayTitle}</DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
                   <DropdownMenuItem>Profile</DropdownMenuItem>
                   <DropdownMenuItem>Settings</DropdownMenuItem>
                   <DropdownMenuSeparator />
@@ -327,80 +332,153 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           <HoverCard>
             <HoverCardTrigger asChild>{triggerBtn}</HoverCardTrigger>
             <HoverCardContent className="space-y-1.5">
-              {overlayTitle && <div className="text-sm font-medium">{overlayTitle}</div>}
-              {overlayBody}
+              {hasOverlayChildren ? (
+                renderSlotOrFallback("overlay", null)
+              ) : (
+                <>
+                  {overlayTitle && <div className="text-sm font-medium">{overlayTitle}</div>}
+                  {overlayBody}
+                </>
+              )}
             </HoverCardContent>
           </HoverCard>
         );
       }
 
       if (binding.componentType === "alert-dialog") {
+        const overlayChildren = slots?.overlay?.children || [];
+        const hasOverlayHeaderOrTitle = overlayChildren.some(
+          (c) =>
+            c.nodeType === "component" &&
+            (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
+        );
         return (
           <AlertDialog>
             <AlertDialogTrigger asChild>{triggerBtn}</AlertDialogTrigger>
             <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>{overlayTitle}</AlertDialogTitle>
-                {overlayDescription && (
-                  <AlertDialogDescription>{overlayDescription}</AlertDialogDescription>
-                )}
-              </AlertDialogHeader>
-              {hasOverlayChildren && renderSlotOrFallback("overlay", null)}
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction>Continue</AlertDialogAction>
-              </AlertDialogFooter>
+              {hasOverlayChildren ? (
+                <StudioOverlayKindContext.Provider value={{ kind: "alert-dialog", inPortal: true }}>
+                  {!hasOverlayHeaderOrTitle && (
+                    <AlertDialogTitle className="sr-only">{overlayTitle}</AlertDialogTitle>
+                  )}
+                  {renderSlotOrFallback("overlay", null)}
+                </StudioOverlayKindContext.Provider>
+              ) : (
+                <>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{overlayTitle}</AlertDialogTitle>
+                    {overlayDescription && (
+                      <AlertDialogDescription>{overlayDescription}</AlertDialogDescription>
+                    )}
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction>Continue</AlertDialogAction>
+                  </AlertDialogFooter>
+                </>
+              )}
             </AlertDialogContent>
           </AlertDialog>
         );
       }
 
       if (binding.componentType === "sheet") {
+        const overlayChildren = slots?.overlay?.children || [];
+        const hasOverlayHeaderOrTitle = overlayChildren.some(
+          (c) =>
+            c.nodeType === "component" &&
+            (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
+        );
         return (
           <Sheet>
             <SheetTrigger asChild>{triggerBtn}</SheetTrigger>
             <SheetContent>
-              <SheetHeader>
-                <SheetTitle>{overlayTitle}</SheetTitle>
-                {overlayDescription && (
-                  <SheetDescription>{overlayDescription}</SheetDescription>
-                )}
-              </SheetHeader>
-              <div className="px-4 pb-4">{overlayBody}</div>
+              {hasOverlayChildren ? (
+                <StudioOverlayKindContext.Provider value={{ kind: "sheet", inPortal: true }}>
+                  {!hasOverlayHeaderOrTitle && (
+                    <SheetTitle className="sr-only">{overlayTitle}</SheetTitle>
+                  )}
+                  <div className="p-4">{renderSlotOrFallback("overlay", null)}</div>
+                </StudioOverlayKindContext.Provider>
+              ) : (
+                <>
+                  <SheetHeader>
+                    <SheetTitle>{overlayTitle}</SheetTitle>
+                    {overlayDescription && (
+                      <SheetDescription>{overlayDescription}</SheetDescription>
+                    )}
+                  </SheetHeader>
+                  <div className="px-4 pb-4">{overlayBody}</div>
+                </>
+              )}
             </SheetContent>
           </Sheet>
         );
       }
 
       if (binding.componentType === "drawer") {
+        const overlayChildren = slots?.overlay?.children || [];
+        const hasOverlayHeaderOrTitle = overlayChildren.some(
+          (c) =>
+            c.nodeType === "component" &&
+            (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
+        );
         return (
           <Sheet>
             <SheetTrigger asChild>{triggerBtn}</SheetTrigger>
             <SheetContent side="bottom" className="rounded-t-xl">
               <div className="mx-auto mt-2 h-1.5 w-12 rounded-full bg-muted" />
-              <SheetHeader>
-                <SheetTitle>{overlayTitle}</SheetTitle>
-                {overlayDescription && (
-                  <SheetDescription>{overlayDescription}</SheetDescription>
-                )}
-              </SheetHeader>
-              <div className="px-4 pb-6">{overlayBody}</div>
+              {hasOverlayChildren ? (
+                <StudioOverlayKindContext.Provider value={{ kind: "drawer", inPortal: true }}>
+                  {!hasOverlayHeaderOrTitle && (
+                    <SheetTitle className="sr-only">{overlayTitle}</SheetTitle>
+                  )}
+                  <div className="px-4 pb-6 pt-2">{renderSlotOrFallback("overlay", null)}</div>
+                </StudioOverlayKindContext.Provider>
+              ) : (
+                <>
+                  <SheetHeader>
+                    <SheetTitle>{overlayTitle}</SheetTitle>
+                    {overlayDescription && (
+                      <SheetDescription>{overlayDescription}</SheetDescription>
+                    )}
+                  </SheetHeader>
+                  <div className="px-4 pb-6">{overlayBody}</div>
+                </>
+              )}
             </SheetContent>
           </Sheet>
         );
       }
 
+      const dialogOverlayChildren = slots?.overlay?.children || [];
+      const hasDialogHeaderOrTitle = dialogOverlayChildren.some(
+        (c) =>
+          c.nodeType === "component" &&
+          (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
+      );
       return (
         <Dialog>
           <DialogTrigger asChild>{triggerBtn}</DialogTrigger>
           <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{overlayTitle}</DialogTitle>
-              {overlayDescription && (
-                <DialogDescription>{overlayDescription}</DialogDescription>
-              )}
-            </DialogHeader>
-            {overlayBody}
+            {hasOverlayChildren ? (
+              <StudioOverlayKindContext.Provider value={{ kind: "dialog", inPortal: true }}>
+                {!hasDialogHeaderOrTitle && (
+                  <DialogTitle className="sr-only">{overlayTitle}</DialogTitle>
+                )}
+                {renderSlotOrFallback("overlay", null)}
+              </StudioOverlayKindContext.Provider>
+            ) : (
+              <>
+                <DialogHeader>
+                  <DialogTitle>{overlayTitle}</DialogTitle>
+                  {overlayDescription && (
+                    <DialogDescription>{overlayDescription}</DialogDescription>
+                  )}
+                </DialogHeader>
+                {overlayBody}
+              </>
+            )}
           </DialogContent>
         </Dialog>
       );
@@ -460,7 +538,7 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       const hdrTitle = resolvePreviewBinding(source, "title", "").text;
       const hdrDesc = resolvePreviewBinding(source, "description", "").text;
       return (
-        <PopoverHeader>
+        <PopoverHeader className="p-1">
           {hasHeaderChildren ? (
             renderSlotOrFallback("content", null)
           ) : (
@@ -484,7 +562,83 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       ).text;
       return <PopoverDescription>{descText}</PopoverDescription>;
     }
+    case "overlay-header": {
+      const hasHeaderChildren = Boolean(slots?.content?.children.length);
+      const hdrTitle = resolvePreviewBinding(source, "title", "").text;
+      const hdrDesc = resolvePreviewBinding(source, "description", "").text;
+      const contentNode = hasHeaderChildren ? (
+        renderSlotOrFallback("content", null)
+      ) : (
+        <>
+          <div className="text-sm font-semibold leading-none">{hdrTitle || labelText || "Title"}</div>
+          {hdrDesc && <div className="text-xs text-muted-foreground">{hdrDesc}</div>}
+        </>
+      );
+      if (ctx.inPopoverContext) {
+        return <PopoverHeader>{contentNode}</PopoverHeader>;
+      }
+      return (
+        <div
+          data-slot="overlay-header"
+          className="flex flex-col gap-1.5 text-left p-1"
+        >
+          {contentNode}
+        </div>
+      );
+    }
+    case "overlay-title": {
+      const titleText = resolvePreviewBinding(source, "text", labelText || "Title").text;
+      return <OverlayTitleRenderer titleText={titleText} />;
+    }
+    case "overlay-description": {
+      const descText = resolvePreviewBinding(
+        source,
+        "text",
+        labelText || "Description text here.",
+      ).text;
+      return <OverlayDescriptionRenderer descText={descText} />;
+    }
     default:
       return undefined;
   }
+}
+
+function OverlayTitleRenderer({ titleText }: { titleText: string }) {
+  const overlayCtx = useOverlayKind();
+  if (overlayCtx?.inPortal) {
+    if (overlayCtx.kind === "alert-dialog") {
+      return <AlertDialogTitle>{titleText}</AlertDialogTitle>;
+    }
+    if (overlayCtx.kind === "sheet" || overlayCtx.kind === "drawer") {
+      return <SheetTitle>{titleText}</SheetTitle>;
+    }
+    if (overlayCtx.kind === "dialog") {
+      return <DialogTitle>{titleText}</DialogTitle>;
+    }
+  }
+  return (
+    <h2 data-slot="overlay-title" className="text-sm font-semibold leading-none tracking-tight">
+      {titleText}
+    </h2>
+  );
+}
+
+function OverlayDescriptionRenderer({ descText }: { descText: string }) {
+  const overlayCtx = useOverlayKind();
+  if (overlayCtx?.inPortal) {
+    if (overlayCtx.kind === "alert-dialog") {
+      return <AlertDialogDescription>{descText}</AlertDialogDescription>;
+    }
+    if (overlayCtx.kind === "sheet" || overlayCtx.kind === "drawer") {
+      return <SheetDescription>{descText}</SheetDescription>;
+    }
+    if (overlayCtx.kind === "dialog") {
+      return <DialogDescription>{descText}</DialogDescription>;
+    }
+  }
+  return (
+    <p data-slot="overlay-description" className="text-xs text-muted-foreground">
+      {descText}
+    </p>
+  );
 }

@@ -1010,6 +1010,8 @@ ${actionEntries.join("\n")}
     return ` ${attrName}={String(${resolved.expr} ?? ${JSON.stringify(fallback)})}`;
   };
 
+  let activeOverlayKind: "dialog" | "alert-dialog" | "sheet" | "drawer" | "popover" | null = null;
+
   const renderSlotChildrenJsx = (
     item: StudioComponentNode,
     slotKey: string,
@@ -1018,6 +1020,20 @@ ${actionEntries.join("\n")}
     const slotFrame = item.slots?.[slotKey];
     if (!slotFrame) return "";
     return renderNodeJsx(slotFrame, depth);
+  };
+
+  const renderOverlaySlotWithKind = (
+    item: StudioComponentNode,
+    kind: "dialog" | "alert-dialog" | "sheet" | "drawer" | "popover",
+    depth: number,
+  ): string => {
+    const prev = activeOverlayKind;
+    activeOverlayKind = kind;
+    try {
+      return renderSlotChildrenJsx(item, "overlay", depth);
+    } finally {
+      activeOverlayKind = prev;
+    }
   };
 
   const renderComponentInnerJsx = (item: StudioComponentNode, depth: number): string => {
@@ -1814,6 +1830,26 @@ ${actionEntries.join("\n")}
         return `<Tooltip><TooltipTrigger asChild><Button variant="${item.variant || "outline"}" size="sm">${trigBody}</Button></TooltipTrigger><TooltipContent>${tipBody}</TooltipContent></Tooltip>`;
       }
       case "dialog": {
+        addShadcnImport("@workspace/ui/components/button", ["Button"]);
+        const trigBody = renderTextSlotContent(item, "triggerLabel", item.overlayConfig?.triggerLabel || labelText);
+        const titleBody = renderTextSlotContent(item, "title", item.overlayConfig?.title || labelText);
+        const descBody = renderTextSlotContent(item, "description", item.overlayConfig?.description || "");
+        const overlaySlot = renderOverlaySlotWithKind(item, "dialog", depth + 1);
+        if (overlaySlot) {
+          const hasHeaderOrTitle = (item.slots?.overlay?.children || []).some(
+            (c) =>
+              c.nodeType === "component" &&
+              (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
+          );
+          addShadcnImport(
+            "@workspace/ui/components/dialog",
+            hasHeaderOrTitle
+              ? ["Dialog", "DialogContent", "DialogTrigger"]
+              : ["Dialog", "DialogContent", "DialogTitle", "DialogTrigger"],
+          );
+          const srTitle = hasHeaderOrTitle ? "" : `<DialogTitle className="sr-only">${titleBody}</DialogTitle>`;
+          return `<Dialog><DialogTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DialogTrigger><DialogContent>${srTitle}${overlaySlot}</DialogContent></Dialog>`;
+        }
         addShadcnImport("@workspace/ui/components/dialog", [
           "Dialog",
           "DialogContent",
@@ -1822,14 +1858,29 @@ ${actionEntries.join("\n")}
           "DialogTitle",
           "DialogTrigger",
         ]);
-        addShadcnImport("@workspace/ui/components/button", ["Button"]);
-        const trigBody = renderTextSlotContent(item, "triggerLabel", item.overlayConfig?.triggerLabel || labelText);
-        const titleBody = renderTextSlotContent(item, "title", item.overlayConfig?.title || labelText);
-        const descBody = renderTextSlotContent(item, "description", item.overlayConfig?.description || "");
-        const overlaySlot = renderSlotChildrenJsx(item, "overlay", depth + 1);
-        return `<Dialog><DialogTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>${titleBody}</DialogTitle>${descBody ? `<DialogDescription>${descBody}</DialogDescription>` : ""}</DialogHeader>${overlaySlot}</DialogContent></Dialog>`;
+        return `<Dialog><DialogTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>${titleBody}</DialogTitle>${descBody ? `<DialogDescription>${descBody}</DialogDescription>` : ""}</DialogHeader></DialogContent></Dialog>`;
       }
       case "alert-dialog": {
+        addShadcnImport("@workspace/ui/components/button", ["Button"]);
+        const trigBody = renderTextSlotContent(item, "triggerLabel", item.overlayConfig?.triggerLabel || labelText);
+        const titleBody = renderTextSlotContent(item, "title", item.overlayConfig?.title || "Are you sure?");
+        const descBody = renderTextSlotContent(item, "description", item.overlayConfig?.description || "This action cannot be undone.");
+        const overlaySlot = renderOverlaySlotWithKind(item, "alert-dialog", depth + 1);
+        if (overlaySlot) {
+          const hasHeaderOrTitle = (item.slots?.overlay?.children || []).some(
+            (c) =>
+              c.nodeType === "component" &&
+              (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
+          );
+          addShadcnImport(
+            "@workspace/ui/components/alert-dialog",
+            hasHeaderOrTitle
+              ? ["AlertDialog", "AlertDialogContent", "AlertDialogTrigger"]
+              : ["AlertDialog", "AlertDialogContent", "AlertDialogTitle", "AlertDialogTrigger"],
+          );
+          const srTitle = hasHeaderOrTitle ? "" : `<AlertDialogTitle className="sr-only">${titleBody}</AlertDialogTitle>`;
+          return `<AlertDialog><AlertDialogTrigger asChild><Button variant="${item.variant || "destructive"}">${trigBody}</Button></AlertDialogTrigger><AlertDialogContent>${srTitle}${overlaySlot}</AlertDialogContent></AlertDialog>`;
+        }
         addShadcnImport("@workspace/ui/components/alert-dialog", [
           "AlertDialog",
           "AlertDialogAction",
@@ -1841,14 +1892,30 @@ ${actionEntries.join("\n")}
           "AlertDialogTitle",
           "AlertDialogTrigger",
         ]);
-        addShadcnImport("@workspace/ui/components/button", ["Button"]);
-        const trigBody = renderTextSlotContent(item, "triggerLabel", item.overlayConfig?.triggerLabel || labelText);
-        const titleBody = renderTextSlotContent(item, "title", item.overlayConfig?.title || "Are you sure?");
-        const descBody = renderTextSlotContent(item, "description", item.overlayConfig?.description || "This action cannot be undone.");
-        const overlaySlot = renderSlotChildrenJsx(item, "overlay", depth + 1);
-        return `<AlertDialog><AlertDialogTrigger asChild><Button variant="${item.variant || "destructive"}">${trigBody}</Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>${titleBody}</AlertDialogTitle><AlertDialogDescription>${descBody}</AlertDialogDescription></AlertDialogHeader>${overlaySlot}<AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction${clickAttr}>Continue</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>`;
+        return `<AlertDialog><AlertDialogTrigger asChild><Button variant="${item.variant || "destructive"}">${trigBody}</Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>${titleBody}</AlertDialogTitle><AlertDialogDescription>${descBody}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction${clickAttr}>Continue</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>`;
       }
       case "sheet": {
+        addShadcnImport("@workspace/ui/components/button", ["Button"]);
+        const trigBody = renderTextSlotContent(item, "triggerLabel", item.overlayConfig?.triggerLabel || labelText);
+        const titleBody = renderTextSlotContent(item, "title", item.overlayConfig?.title || labelText);
+        const descBody = renderTextSlotContent(item, "description", item.overlayConfig?.description || "");
+        const side = item.overlayConfig?.side || "right";
+        const overlaySlot = renderOverlaySlotWithKind(item, "sheet", depth + 1);
+        if (overlaySlot) {
+          const hasHeaderOrTitle = (item.slots?.overlay?.children || []).some(
+            (c) =>
+              c.nodeType === "component" &&
+              (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
+          );
+          addShadcnImport(
+            "@workspace/ui/components/sheet",
+            hasHeaderOrTitle
+              ? ["Sheet", "SheetContent", "SheetTrigger"]
+              : ["Sheet", "SheetContent", "SheetTitle", "SheetTrigger"],
+          );
+          const srTitle = hasHeaderOrTitle ? "" : `<SheetTitle className="sr-only">${titleBody}</SheetTitle>`;
+          return `<Sheet><SheetTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></SheetTrigger><SheetContent side="${side}">${srTitle}<div className="p-4">${overlaySlot}</div></SheetContent></Sheet>`;
+        }
         addShadcnImport("@workspace/ui/components/sheet", [
           "Sheet",
           "SheetContent",
@@ -1857,15 +1924,29 @@ ${actionEntries.join("\n")}
           "SheetTitle",
           "SheetTrigger",
         ]);
+        return `<Sheet><SheetTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></SheetTrigger><SheetContent side="${side}"><SheetHeader><SheetTitle>${titleBody}</SheetTitle>${descBody ? `<SheetDescription>${descBody}</SheetDescription>` : ""}</SheetHeader></SheetContent></Sheet>`;
+      }
+      case "drawer": {
         addShadcnImport("@workspace/ui/components/button", ["Button"]);
         const trigBody = renderTextSlotContent(item, "triggerLabel", item.overlayConfig?.triggerLabel || labelText);
         const titleBody = renderTextSlotContent(item, "title", item.overlayConfig?.title || labelText);
         const descBody = renderTextSlotContent(item, "description", item.overlayConfig?.description || "");
-        const side = item.overlayConfig?.side || "right";
-        const overlaySlot = renderSlotChildrenJsx(item, "overlay", depth + 1);
-        return `<Sheet><SheetTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></SheetTrigger><SheetContent side="${side}"><SheetHeader><SheetTitle>${titleBody}</SheetTitle>${descBody ? `<SheetDescription>${descBody}</SheetDescription>` : ""}</SheetHeader>${overlaySlot}</SheetContent></Sheet>`;
-      }
-      case "drawer": {
+        const overlaySlot = renderOverlaySlotWithKind(item, "drawer", depth + 1);
+        if (overlaySlot) {
+          const hasHeaderOrTitle = (item.slots?.overlay?.children || []).some(
+            (c) =>
+              c.nodeType === "component" &&
+              (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
+          );
+          addShadcnImport(
+            "@workspace/ui/components/drawer",
+            hasHeaderOrTitle
+              ? ["Drawer", "DrawerContent", "DrawerTrigger"]
+              : ["Drawer", "DrawerContent", "DrawerTitle", "DrawerTrigger"],
+          );
+          const srTitle = hasHeaderOrTitle ? "" : `<DrawerTitle className="sr-only">${titleBody}</DrawerTitle>`;
+          return `<Drawer><DrawerTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DrawerTrigger><DrawerContent>${srTitle}<div className="p-4">${overlaySlot}</div></DrawerContent></Drawer>`;
+        }
         addShadcnImport("@workspace/ui/components/drawer", [
           "Drawer",
           "DrawerContent",
@@ -1874,12 +1955,7 @@ ${actionEntries.join("\n")}
           "DrawerTitle",
           "DrawerTrigger",
         ]);
-        addShadcnImport("@workspace/ui/components/button", ["Button"]);
-        const trigBody = renderTextSlotContent(item, "triggerLabel", item.overlayConfig?.triggerLabel || labelText);
-        const titleBody = renderTextSlotContent(item, "title", item.overlayConfig?.title || labelText);
-        const descBody = renderTextSlotContent(item, "description", item.overlayConfig?.description || "");
-        const overlaySlot = renderSlotChildrenJsx(item, "overlay", depth + 1);
-        return `<Drawer><DrawerTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DrawerTrigger><DrawerContent><DrawerHeader><DrawerTitle>${titleBody}</DrawerTitle>${descBody ? `<DrawerDescription>${descBody}</DrawerDescription>` : ""}</DrawerHeader>${overlaySlot}</DrawerContent></Drawer>`;
+        return `<Drawer><DrawerTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DrawerTrigger><DrawerContent><DrawerHeader><DrawerTitle>${titleBody}</DrawerTitle>${descBody ? `<DrawerDescription>${descBody}</DrawerDescription>` : ""}</DrawerHeader></DrawerContent></Drawer>`;
       }
       case "popover": {
         addShadcnImport("@workspace/ui/components/button", ["Button"]);
@@ -1950,6 +2026,62 @@ ${actionEntries.join("\n")}
         const descBody = renderTextSlotContent(item, "text", labelText);
         return `<PopoverDescription>${descBody}</PopoverDescription>`;
       }
+      case "overlay-header": {
+        const contentSlot = renderSlotChildrenJsx(item, "content", depth + 1);
+        const pkg = activeOverlayKind || "dialog";
+        const prefix =
+          pkg === "alert-dialog"
+            ? "AlertDialog"
+            : pkg === "sheet"
+              ? "Sheet"
+              : pkg === "drawer"
+                ? "Drawer"
+                : pkg === "popover"
+                  ? "Popover"
+                  : "Dialog";
+        if (contentSlot) {
+          addShadcnImport(`@workspace/ui/components/${pkg}`, [`${prefix}Header`]);
+          return `<${prefix}Header>${contentSlot}</${prefix}Header>`;
+        }
+        const titleBody = renderTextSlotContent(item, "title", labelText);
+        const descBody = renderTextSlotContent(item, "description", "");
+        const syms = [`${prefix}Header`, `${prefix}Title`];
+        if (descBody) syms.push(`${prefix}Description`);
+        addShadcnImport(`@workspace/ui/components/${pkg}`, syms);
+        return `<${prefix}Header><${prefix}Title>${titleBody}</${prefix}Title>${descBody ? `<${prefix}Description>${descBody}</${prefix}Description>` : ""}</${prefix}Header>`;
+      }
+      case "overlay-title": {
+        const pkg = activeOverlayKind || "dialog";
+        const prefix =
+          pkg === "alert-dialog"
+            ? "AlertDialog"
+            : pkg === "sheet"
+              ? "Sheet"
+              : pkg === "drawer"
+                ? "Drawer"
+                : pkg === "popover"
+                  ? "Popover"
+                  : "Dialog";
+        addShadcnImport(`@workspace/ui/components/${pkg}`, [`${prefix}Title`]);
+        const titleBody = renderTextSlotContent(item, "text", labelText);
+        return `<${prefix}Title>${titleBody}</${prefix}Title>`;
+      }
+      case "overlay-description": {
+        const pkg = activeOverlayKind || "dialog";
+        const prefix =
+          pkg === "alert-dialog"
+            ? "AlertDialog"
+            : pkg === "sheet"
+              ? "Sheet"
+              : pkg === "drawer"
+                ? "Drawer"
+                : pkg === "popover"
+                  ? "Popover"
+                  : "Dialog";
+        addShadcnImport(`@workspace/ui/components/${pkg}`, [`${prefix}Description`]);
+        const descBody = renderTextSlotContent(item, "text", labelText);
+        return `<${prefix}Description>${descBody}</${prefix}Description>`;
+      }
       case "hover-card": {
         addShadcnImport("@workspace/ui/components/hover-card", [
           "HoverCard",
@@ -1963,14 +2095,23 @@ ${actionEntries.join("\n")}
         return `<HoverCard><HoverCardTrigger asChild><Button variant="${item.variant || "link"}">${trigBody}</Button></HoverCardTrigger><HoverCardContent>${overlaySlot || descBody || labelText}</HoverCardContent></HoverCard>`;
       }
       case "dropdown-menu": {
+        addShadcnImport("@workspace/ui/components/button", ["Button"]);
+        const trigBody = renderTextSlotContent(item, "triggerLabel", item.overlayConfig?.triggerLabel || labelText);
+        const overlaySlot = renderSlotChildrenJsx(item, "overlay", depth + 1);
+        if (overlaySlot) {
+          addShadcnImport("@workspace/ui/components/dropdown-menu", [
+            "DropdownMenu",
+            "DropdownMenuContent",
+            "DropdownMenuTrigger",
+          ]);
+          return `<DropdownMenu><DropdownMenuTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DropdownMenuTrigger><DropdownMenuContent className="p-1">${overlaySlot}</DropdownMenuContent></DropdownMenu>`;
+        }
         addShadcnImport("@workspace/ui/components/dropdown-menu", [
           "DropdownMenu",
           "DropdownMenuContent",
           "DropdownMenuItem",
           "DropdownMenuTrigger",
         ]);
-        addShadcnImport("@workspace/ui/components/button", ["Button"]);
-        const trigBody = renderTextSlotContent(item, "triggerLabel", item.overlayConfig?.triggerLabel || labelText);
         const opts = item.collectionConfig?.options || [
           { id: "m1", label: "Edit", value: "edit" },
           { id: "m2", label: "Delete", value: "delete" },

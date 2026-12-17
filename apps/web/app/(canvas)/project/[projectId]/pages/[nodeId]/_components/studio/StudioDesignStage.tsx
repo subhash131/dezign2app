@@ -904,19 +904,22 @@ export function StudioDesignStage({
         (targetNode.componentType === "sidebar" ||
           targetNode.componentType === "sidebar-group" ||
           targetNode.componentType === "popover-content" ||
-          targetNode.componentType === "popover-header") &&
+          targetNode.componentType === "popover-header" ||
+          targetNode.componentType === "overlay-header") &&
         targetNode.slots?.content &&
         draggedType !== "sidebar" &&
         draggedType !== "topbar" &&
         !(targetNode.componentType === "sidebar-group" && draggedType === "sidebar-group") &&
         !(targetNode.componentType === "popover-content" && draggedType === "popover-content") &&
-        !(targetNode.componentType === "popover-header" && draggedType === "popover-header")
+        !(targetNode.componentType === "popover-header" && draggedType === "popover-header") &&
+        !(targetNode.componentType === "overlay-header" && draggedType === "overlay-header")
       ) {
         const rect = nodeEl?.getBoundingClientRect();
         const inEdgeBand =
           (targetNode.componentType === "sidebar-group" ||
             targetNode.componentType === "popover-content" ||
-            targetNode.componentType === "popover-header") &&
+            targetNode.componentType === "popover-header" ||
+            targetNode.componentType === "overlay-header") &&
           rect &&
           rect.height > 0 &&
           (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||

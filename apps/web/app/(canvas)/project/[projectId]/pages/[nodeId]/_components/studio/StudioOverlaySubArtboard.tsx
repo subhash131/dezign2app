@@ -180,23 +180,39 @@ export function StudioOverlaySubArtboard({
             themeSurface,
           )}
         >
-          <div className="flex items-start justify-between gap-2">
-            <div className="space-y-1">
-              <div className="text-sm font-semibold">{overlayTitle}</div>
-              {overlayDescription && (
-                <p className="text-xs text-muted-foreground">{overlayDescription}</p>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
-              title="Close"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="flex-1 overflow-y-auto">{slotCanvas}</div>
+          {hasSlotChildren ? (
+            <>
+              <button
+                type="button"
+                onClick={onClose}
+                className="absolute top-3 right-3 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer z-10"
+                title="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <div className="flex-1 overflow-y-auto pt-4">{renderSlotNode()}</div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold">{overlayTitle}</div>
+                  {overlayDescription && (
+                    <p className="text-xs text-muted-foreground">{overlayDescription}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                  title="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto">{slotCanvas}</div>
+            </>
+          )}
         </div>
       </div>
     );
@@ -219,18 +235,24 @@ export function StudioOverlaySubArtboard({
           <button
             type="button"
             onClick={onClose}
-            className="absolute top-3 right-3 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+            className="absolute top-3 right-3 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer z-10"
             title="Close"
           >
             <X className="w-4 h-4" />
           </button>
-          <div className="space-y-1 text-center">
-            <div className="text-sm font-semibold">{overlayTitle}</div>
-            {overlayDescription && (
-              <p className="text-xs text-muted-foreground">{overlayDescription}</p>
-            )}
-          </div>
-          {slotCanvas}
+          {hasSlotChildren ? (
+            <div className="pt-2">{renderSlotNode()}</div>
+          ) : (
+            <>
+              <div className="space-y-1 text-center">
+                <div className="text-sm font-semibold">{overlayTitle}</div>
+                {overlayDescription && (
+                  <p className="text-xs text-muted-foreground">{overlayDescription}</p>
+                )}
+              </div>
+              {slotCanvas}
+            </>
+          )}
         </div>
       </div>
     );
@@ -323,20 +345,22 @@ export function StudioOverlaySubArtboard({
             themeSurface,
           )}
         >
-          <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-            {overlayTitle}
-          </div>
-          <div className="h-px bg-border -mx-1.5 my-1" />
           {hasSlotChildren ? (
-            slotCanvas
+            renderSlotNode()
           ) : (
-            <div className="space-y-1">
-              <div className="px-2 py-1.5 rounded-sm text-xs hover:bg-accent">Profile</div>
-              <div className="px-2 py-1.5 rounded-sm text-xs hover:bg-accent">Settings</div>
-              <div className="h-px bg-border my-1" />
-              <div className="px-2 py-1.5 rounded-sm text-xs text-destructive">Log out</div>
-              {slotCanvas}
-            </div>
+            <>
+              <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                {overlayTitle}
+              </div>
+              <div className="h-px bg-border -mx-1.5 my-1" />
+              <div className="space-y-1">
+                <div className="px-2 py-1.5 rounded-sm text-xs hover:bg-accent">Profile</div>
+                <div className="px-2 py-1.5 rounded-sm text-xs hover:bg-accent">Settings</div>
+                <div className="h-px bg-border my-1" />
+                <div className="px-2 py-1.5 rounded-sm text-xs text-destructive">Log out</div>
+                {slotCanvas}
+              </div>
+            </>
           )}
         </div>
       </div>
@@ -356,13 +380,19 @@ export function StudioOverlaySubArtboard({
             themeSurface,
           )}
         >
-          <div className="space-y-1">
-            <div className="text-sm font-semibold">{overlayTitle}</div>
-            {overlayDescription && (
-              <p className="text-xs text-muted-foreground">{overlayDescription}</p>
-            )}
-          </div>
-          {slotCanvas}
+          {hasSlotChildren ? (
+            renderSlotNode()
+          ) : (
+            <>
+              <div className="space-y-1">
+                <div className="text-sm font-semibold">{overlayTitle}</div>
+                {overlayDescription && (
+                  <p className="text-xs text-muted-foreground">{overlayDescription}</p>
+                )}
+              </div>
+              {slotCanvas}
+            </>
+          )}
         </div>
       </div>
     );
@@ -381,22 +411,28 @@ export function StudioOverlaySubArtboard({
             themeSurface,
           )}
         >
-          <div className="space-y-1.5">
-            <div className="text-sm font-semibold">{overlayTitle}</div>
-            <p className="text-xs text-muted-foreground">
-              {overlayDescription ||
-                "Are you sure you want to continue? This action cannot be undone."}
-            </p>
-          </div>
-          {slotCanvas}
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <Button type="button" variant="outline" size="sm" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="button" variant="destructive" size="sm" onClick={onClose}>
-              Continue
-            </Button>
-          </div>
+          {hasSlotChildren ? (
+            renderSlotNode()
+          ) : (
+            <>
+              <div className="space-y-1.5">
+                <div className="text-sm font-semibold">{overlayTitle}</div>
+                <p className="text-xs text-muted-foreground">
+                  {overlayDescription ||
+                    "Are you sure you want to continue? This action cannot be undone."}
+                </p>
+              </div>
+              {slotCanvas}
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <Button type="button" variant="outline" size="sm" onClick={onClose}>
+                  Cancel
+                </Button>
+                <Button type="button" variant="destructive" size="sm" onClick={onClose}>
+                  Continue
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       </div>
     );
@@ -415,23 +451,39 @@ export function StudioOverlaySubArtboard({
           themeSurface,
         )}
       >
-        <div className="flex items-start justify-between gap-2">
-          <div className="space-y-1">
-            <div className="text-sm font-semibold">{overlayTitle}</div>
-            {overlayDescription && (
-              <p className="text-xs text-muted-foreground">{overlayDescription}</p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
-            title="Close"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-        {slotCanvas}
+        {hasSlotChildren ? (
+          <>
+            <button
+              type="button"
+              onClick={onClose}
+              className="absolute top-3 right-3 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer z-10"
+              title="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="pt-2">{renderSlotNode()}</div>
+          </>
+        ) : (
+          <>
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-1">
+                <div className="text-sm font-semibold">{overlayTitle}</div>
+                {overlayDescription && (
+                  <p className="text-xs text-muted-foreground">{overlayDescription}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                title="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {slotCanvas}
+          </>
+        )}
       </div>
     </div>
   );

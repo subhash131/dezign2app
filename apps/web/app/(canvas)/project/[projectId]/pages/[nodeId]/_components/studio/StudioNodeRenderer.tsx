@@ -493,7 +493,9 @@ export function StudioNodeRenderer({
       node.componentType === "sidebar-item" ||
       node.componentType === "popover-trigger" ||
       node.componentType === "popover-title" ||
-      node.componentType === "popover-description");
+      node.componentType === "popover-description" ||
+      node.componentType === "overlay-title" ||
+      node.componentType === "overlay-description");
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {

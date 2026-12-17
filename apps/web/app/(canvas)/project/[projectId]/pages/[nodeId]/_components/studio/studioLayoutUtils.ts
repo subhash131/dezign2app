@@ -1,5 +1,6 @@
 import {
   buildDefaultPageStudioRoot,
+  ensureOverlaySlots,
   ensureSidebarSlots,
   findParentFrame,
   findStudioNodeById,
@@ -600,6 +601,7 @@ function normalizeStudioNodeTree(node: StudioNode): StudioNode {
   }
   if (node.nodeType === "component") {
     let nextNode = ensureSidebarSlots(node);
+    nextNode = ensureOverlaySlots(nextNode);
     if (isSidebarStudioNode(nextNode)) {
       nextNode = sanitizeSidebarStudioNode(nextNode);
     }

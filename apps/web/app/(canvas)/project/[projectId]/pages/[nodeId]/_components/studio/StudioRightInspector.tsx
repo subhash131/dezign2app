@@ -339,7 +339,7 @@ export function StudioRightInspector({
                 : selectedNode.componentType}
           </div>
         </div>
-        {!isRootNode && (
+        {!isRootNode && !(selectedNode.nodeType === "frame" && Boolean(selectedNode.slotKey)) && (
           <div className="flex items-center gap-0.5 shrink-0">
             {selectedNode.nodeType !== "children-slot" && (
               <Button

@@ -52,6 +52,13 @@ export const StudioPreviewThemeContext = React.createContext<{
 
 export const StudioPopoverContext = React.createContext<boolean>(false);
 
+export type StudioOverlayKind = "dialog" | "alert-dialog" | "sheet" | "drawer" | "popover" | "hover-card" | "dropdown-menu";
+
+export const StudioOverlayKindContext = React.createContext<{
+  kind: StudioOverlayKind;
+  inPortal: boolean;
+} | null>(null);
+
 const FONT_SIZE_CSS: Record<string, string> = {
   xs: "12px",
   sm: "14px",

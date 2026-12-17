@@ -783,6 +783,375 @@ export function ensureSidebarSlots(node: StudioComponentNode): StudioComponentNo
   };
 }
 
+function makeOverlayHeaderNode(
+  id: string,
+  titleLabel: string,
+  descriptionLabel: string,
+): StudioComponentNode {
+  const hdrId = `${id}-hdr`;
+  return {
+    id: hdrId,
+    nodeType: "component",
+    name: "Overlay Header",
+    label: "Overlay Header",
+    componentType: "overlay-header",
+    variant: "default",
+    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+    interactionKind: "flow",
+    stackTier: "overlay",
+    slots: {
+      content: createStudioSlotFrame(`${hdrId}-slot-content`, "Header Elements", {
+        display: "stack-v",
+        gap: 4,
+        children: [
+          {
+            id: `${hdrId}-title`,
+            nodeType: "component",
+            name: "Title",
+            label: titleLabel,
+            componentType: "overlay-title",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "overlay",
+          },
+          {
+            id: `${hdrId}-desc`,
+            nodeType: "component",
+            name: "Description",
+            label: descriptionLabel,
+            componentType: "overlay-description",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "overlay",
+          },
+        ],
+      }),
+    },
+  };
+}
+
+function makeOverlayTextNode(
+  id: string,
+  name: string,
+  label: string,
+  variant: string = "default",
+): StudioComponentNode {
+  return {
+    id,
+    nodeType: "component",
+    name,
+    label,
+    componentType: "text",
+    variant,
+    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+    interactionKind: "flow",
+    stackTier: "flow",
+  };
+}
+
+function makeOverlayButtonNode(
+  id: string,
+  label: string,
+  variant: string = "default",
+  align?: "left" | "center" | "right",
+): StudioComponentNode {
+  return {
+    id,
+    nodeType: "component",
+    name: label,
+    label,
+    componentType: "button",
+    variant,
+    layout: {
+      position: "relative",
+      widthMode: align === "left" ? "fill" : "hug",
+      heightMode: "hug",
+    },
+    ...(align ? { style: { textAlign: align } } : {}),
+    interactionKind: "flow",
+    stackTier: "flow",
+  };
+}
+
+function makeOverlayRowFrame(
+  id: string,
+  name: string,
+  children: StudioNode[],
+  options?: {
+    display?: StudioFrameDisplay;
+    gap?: number;
+    alignItems?: StudioFrameLayout["alignItems"];
+    justifyContent?: StudioFrameLayout["justifyContent"];
+  },
+): StudioFrameNode {
+  return {
+    id,
+    nodeType: "frame",
+    name,
+    label: name,
+    layout: {
+      position: "relative",
+      widthMode: "fill",
+      heightMode: "hug",
+      overflow: "visible",
+    },
+    frameLayout: {
+      display: options?.display ?? "stack-h",
+      gap: options?.gap ?? 8,
+      wrap: false,
+      padding: { top: 0, right: 0, bottom: 0, left: 0 },
+      alignItems: options?.alignItems ?? "center",
+      justifyContent: options?.justifyContent ?? "end",
+    },
+    children,
+  };
+}
+
+export function createDefaultOverlayChildren(
+  id: string,
+  componentType: ComponentBindingType,
+  title?: string,
+  description?: string,
+): StudioNode[] {
+  switch (componentType) {
+    case "popover": {
+      const hdrId = `${id}-hdr`;
+      return [
+        {
+          id: hdrId,
+          nodeType: "component",
+          name: "Popover Header",
+          label: "Popover Header",
+          componentType: "popover-header",
+          variant: "default",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "overlay",
+          slots: {
+            content: createStudioSlotFrame(`${hdrId}-slot-content`, "Popover Header", {
+              display: "stack-v",
+              gap: 4,
+              children: [
+                {
+                  id: `${hdrId}-title`,
+                  nodeType: "component",
+                  name: "Title",
+                  label: title || "Title",
+                  componentType: "popover-title",
+                  variant: "default",
+                  layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                  interactionKind: "flow",
+                  stackTier: "overlay",
+                },
+                {
+                  id: `${hdrId}-desc`,
+                  nodeType: "component",
+                  name: "Description text here.",
+                  label: description || "Description text here.",
+                  componentType: "popover-description",
+                  variant: "default",
+                  layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                  interactionKind: "flow",
+                  stackTier: "overlay",
+                },
+              ],
+            }),
+          },
+        },
+      ];
+    }
+    case "dialog":
+      return [
+        makeOverlayHeaderNode(
+          id,
+          title || "Dialog Title",
+          description && description !== "Configure this overlay in the Studio sub-artboard."
+            ? description
+            : "Make changes here. Click save when you're done.",
+        ),
+        makeOverlayRowFrame(`${id}-footer`, "Dialog Footer", [
+          makeOverlayButtonNode(`${id}-cancel`, "Cancel", "outline"),
+          makeOverlayButtonNode(`${id}-save`, "Save changes", "default"),
+        ]),
+      ];
+    case "alert-dialog":
+      return [
+        makeOverlayHeaderNode(
+          id,
+          title || "Are you absolutely sure?",
+          description && description !== "Configure this overlay in the Studio sub-artboard."
+            ? description
+            : "This action cannot be undone. This will permanently delete your account and remove your data from our servers.",
+        ),
+        makeOverlayRowFrame(`${id}-footer`, "Alert Footer", [
+          makeOverlayButtonNode(`${id}-cancel`, "Cancel", "outline"),
+          makeOverlayButtonNode(`${id}-continue`, "Continue", "destructive"),
+        ]),
+      ];
+    case "sheet":
+      return [
+        makeOverlayHeaderNode(
+          id,
+          title || "Sheet Title",
+          description && description !== "Configure this overlay in the Studio sub-artboard."
+            ? description
+            : "Configure your sheet content and actions here.",
+        ),
+        {
+          id: `${id}-sep`,
+          nodeType: "component",
+          name: "Separator",
+          label: "Separator",
+          componentType: "separator",
+          variant: "default",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+        },
+        makeOverlayTextNode(
+          `${id}-body`,
+          "Sheet Body Text",
+          "Add form fields, lists, or navigation items inside this sheet.",
+          "muted",
+        ),
+      ];
+    case "drawer":
+      return [
+        makeOverlayHeaderNode(
+          id,
+          title || "Drawer Title",
+          description && description !== "Configure this overlay in the Studio sub-artboard."
+            ? description
+            : "Set your daily activity goal or add quick actions.",
+        ),
+        makeOverlayRowFrame(`${id}-footer`, "Drawer Footer", [
+          makeOverlayButtonNode(`${id}-cancel`, "Cancel", "outline"),
+          makeOverlayButtonNode(`${id}-submit`, "Submit", "default"),
+        ]),
+      ];
+    case "hover-card":
+      return [
+        makeOverlayRowFrame(
+          `${id}-row`,
+          "Hover Card Row",
+          [
+            {
+              id: `${id}-avatar`,
+              nodeType: "component",
+              name: "Avatar",
+              label: "NJ",
+              componentType: "avatar",
+              variant: "default",
+              layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+            makeOverlayRowFrame(
+              `${id}-meta`,
+              "Hover Card Details",
+              [
+                makeOverlayTextNode(`${id}-title`, "Handle", title || "@nextjs", "h4"),
+                makeOverlayTextNode(
+                  `${id}-desc`,
+                  "Bio",
+                  description && description !== "Configure this overlay in the Studio sub-artboard."
+                    ? description
+                    : "The React Framework – created and maintained by @vercel.",
+                  "muted",
+                ),
+              ],
+              { display: "stack-v", gap: 2, alignItems: "stretch", justifyContent: "start" },
+            ),
+          ],
+          { display: "stack-h", gap: 10, alignItems: "center", justifyContent: "start" },
+        ),
+      ];
+    case "dropdown-menu":
+      return [
+        makeOverlayTextNode(`${id}-label`, "Menu Label", title || "My Account", "label"),
+        {
+          id: `${id}-sep-1`,
+          nodeType: "component",
+          name: "Separator",
+          label: "Separator",
+          componentType: "separator",
+          variant: "default",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+        },
+        makeOverlayButtonNode(`${id}-item-1`, "Profile", "ghost", "left"),
+        makeOverlayButtonNode(`${id}-item-2`, "Settings", "ghost", "left"),
+        {
+          id: `${id}-sep-2`,
+          nodeType: "component",
+          name: "Separator",
+          label: "Separator",
+          componentType: "separator",
+          variant: "default",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+        },
+        makeOverlayButtonNode(`${id}-item-3`, "Log out", "destructive", "left"),
+      ];
+    default:
+      return [];
+  }
+}
+
+export function ensureOverlaySlots(node: StudioComponentNode): StudioComponentNode {
+  if (node.interactionKind !== "overlay") return node;
+  const existingOverlay = node.slots?.overlay;
+  const hasChildren = Boolean(existingOverlay && existingOverlay.children.length > 0);
+  const alreadySeeded = Boolean(node.propMappings?._overlayDefaultsSeeded);
+  if (hasChildren || (existingOverlay && alreadySeeded)) {
+    return node;
+  }
+
+  const isPopover = node.componentType === "popover";
+  const defaultTitle =
+    node.overlayConfig?.title ||
+    (isPopover ? "Title" : node.label || node.name || node.componentType);
+  const defaultDescription =
+    node.overlayConfig?.description ||
+    (isPopover ? "Description text here." : undefined);
+
+  const seededChildren = createDefaultOverlayChildren(
+    node.id,
+    node.componentType,
+    defaultTitle,
+    defaultDescription,
+  );
+  if (seededChildren.length === 0) return node;
+
+  const nextOverlaySlot = existingOverlay
+    ? { ...existingOverlay, children: seededChildren }
+    : createStudioSlotFrame(
+        `${node.id}-slot-overlay`,
+        `${node.name || node.componentType} Overlay Body`,
+        {
+          gap: isPopover ? 8 : 10,
+          padding: isPopover ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
+          children: seededChildren,
+        },
+      );
+
+  return {
+    ...node,
+    propMappings: {
+      ...(node.propMappings || {}),
+      _overlayDefaultsSeeded: true,
+    },
+    slots: {
+      ...(node.slots || {}),
+      overlay: nextOverlaySlot,
+    },
+  };
+}
+
 export function buildDefaultStudioNode(params: {
   id: string;
   name: string;
@@ -1044,6 +1413,47 @@ export function buildDefaultStudioNode(params: {
     comp.label = name === "Popover Description" ? "Description text here." : name;
   }
 
+  if (componentType === "overlay-header") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Header Elements", {
+        display: "stack-v",
+        gap: 4,
+        children: [
+          {
+            id: `${id}-title`,
+            nodeType: "component",
+            name: "Title",
+            label: "Title",
+            componentType: "overlay-title",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "overlay",
+          },
+          {
+            id: `${id}-desc`,
+            nodeType: "component",
+            name: "Description",
+            label: "Description text here.",
+            componentType: "overlay-description",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "overlay",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "overlay-title") {
+    comp.label = name === "Overlay Title" ? "Title" : name;
+  }
+
+  if (componentType === "overlay-description") {
+    comp.label = name === "Overlay Description" ? "Description text here." : name;
+  }
+
   if (componentType === "link") {
     comp.href = "/";
   }
@@ -1053,19 +1463,31 @@ export function buildDefaultStudioNode(params: {
 
   if (spec.defaultInteractionKind === "overlay") {
     const isPopover = componentType === "popover";
+    const defaultTitle = isPopover ? "Title" : name;
+    const defaultDescription = isPopover
+      ? "Description text here."
+      : "Configure this overlay in the Studio sub-artboard.";
     comp.overlayConfig = {
       triggerLabel: isPopover ? "Open Popover" : `Open ${name}`,
-      title: isPopover ? "Title" : name,
-      description: isPopover
-        ? "Description text here."
-        : "Configure this overlay in the Studio sub-artboard.",
+      title: defaultTitle,
+      description: defaultDescription,
       side: componentType === "sheet" ? "right" : componentType === "drawer" ? "bottom" : undefined,
       size: "md",
     };
+    comp.propMappings = {
+      ...(comp.propMappings || {}),
+      _overlayDefaultsSeeded: true,
+    };
     comp.slots = {
       overlay: createStudioSlotFrame(`${id}-slot-overlay`, `${name} Overlay Body`, {
-        gap: 12,
+        gap: isPopover ? 8 : 10,
         padding: isPopover ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
+        children: createDefaultOverlayChildren(
+          id,
+          componentType,
+          defaultTitle,
+          defaultDescription,
+        ),
       }),
     };
   }
@@ -1324,7 +1746,12 @@ function convertSectionBindingToStudioNode(
           ...(b.propMappings || {}),
           sidebarShowBrandHeader: false,
         }
-      : b.propMappings,
+      : b.interactionKind === "overlay"
+        ? {
+            ...(b.propMappings || {}),
+            _overlayDefaultsSeeded: true,
+          }
+        : b.propMappings,
     interactionKind: b.interactionKind,
     overlayConfig: b.overlayConfig,
     expandableConfig: b.expandableConfig,
@@ -1351,7 +1778,29 @@ function convertSectionBindingToStudioNode(
             }),
           }),
         }
-      : {}),
+      : b.interactionKind === "overlay"
+        ? {
+            slots: {
+              overlay: createStudioSlotFrame(
+                `${b.id}-slot-overlay`,
+                `${b.name || b.componentType} Overlay Body`,
+                {
+                  gap: b.componentType === "popover" ? 8 : 10,
+                  padding:
+                    b.componentType === "popover"
+                      ? undefined
+                      : { top: 4, right: 4, bottom: 4, left: 4 },
+                  children: createDefaultOverlayChildren(
+                    b.id,
+                    b.componentType,
+                    b.overlayConfig?.title || (b.componentType === "popover" ? "Title" : b.name),
+                    b.overlayConfig?.description,
+                  ),
+                },
+              ),
+            },
+          }
+        : {}),
     layout: {
       ...baseBox,
       ...(widthRatio ? { widthMode: "relative", widthValue: widthRatio } : {}),
@@ -1869,6 +2318,7 @@ export function hydrateStudioTreeFromRecords(
       ...(rec.renderMode !== undefined ? { renderMode: rec.renderMode } : {}),
       ...(rec.htmlTag !== undefined ? { htmlTag: rec.htmlTag } : {}),
       ...(rec.sectionId !== undefined ? { sectionId: rec.sectionId } : {}),
+      ...(rec.slotKey !== undefined ? { slotKey: rec.slotKey } : {}),
     };
   };
 

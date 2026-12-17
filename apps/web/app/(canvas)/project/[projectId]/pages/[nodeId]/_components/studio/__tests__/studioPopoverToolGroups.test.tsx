@@ -6,6 +6,8 @@ import {
   StudioComponentNode,
   buildDefaultPageStudioRoot,
   buildDefaultStudioNode,
+  deleteStudioNode,
+  ensureOverlaySlots,
   insertStudioNode,
 } from "@workspace/canvas";
 import { compileStudioTreeToFiles } from "@/lib/compiler/webClients/nextjs/v16/studioTreeCompiler";
@@ -157,7 +159,7 @@ describe("Studio Popover Sub-Components & Palette Tool Sub-Groups", () => {
     expect(within(popoverGroup).getByText("Popover Header")).toBeInTheDocument();
   });
 
-  it("renders Radix Popover with PopoverHeader, PopoverTitle, and PopoverDescription in devicePreview", () => {
+  it("renders Radix Popover with editable PopoverHeader, PopoverTitle, and PopoverDescription in devicePreview", () => {
     const popover = buildDefaultStudioNode({
       id: "pop-1",
       name: "Filter Popover",
@@ -165,8 +167,6 @@ describe("Studio Popover Sub-Components & Palette Tool Sub-Groups", () => {
     }) as StudioComponentNode;
     popover.overlayConfig = {
       triggerLabel: "Open Filter",
-      title: "Dimensions",
-      description: "Set the dimensions for the layer.",
     };
 
     render(
@@ -189,8 +189,10 @@ describe("Studio Popover Sub-Components & Palette Tool Sub-Groups", () => {
 
     expect(document.querySelector('[data-slot="popover-content"]')).not.toBeNull();
     expect(document.querySelector('[data-slot="popover-header"]')).not.toBeNull();
-    expect(screen.getByText("Dimensions")).toBeInTheDocument();
-    expect(screen.getByText("Set the dimensions for the layer.")).toBeInTheDocument();
+    expect(document.querySelector('[data-node-id="pop-1-hdr-title"]')).not.toBeNull();
+    expect(document.querySelector('[data-node-id="pop-1-hdr-desc"]')).not.toBeNull();
+    expect(screen.getByText("Title")).toBeInTheDocument();
+    expect(screen.getByText("Description text here.")).toBeInTheDocument();
   });
 
   it("renders standalone Popover sub-bricks safely without Radix Root errors", () => {
@@ -267,9 +269,8 @@ describe("Studio Popover Sub-Components & Palette Tool Sub-Groups", () => {
     expect(tsx).toContain("PopoverTitle");
     expect(tsx).toContain("PopoverDescription");
     expect(tsx).toContain("<PopoverTrigger asChild>");
-    expect(tsx).toContain(
-      "<PopoverHeader><PopoverTitle>Title</PopoverTitle><PopoverDescription>Description text here.</PopoverDescription></PopoverHeader>",
-    );
+    expect(tsx).toContain("<PopoverTitle>Title</PopoverTitle>");
+    expect(tsx).toContain("<PopoverDescription>Description text here.</PopoverDescription>");
     expect(LEGO_COMPONENT_REGISTRY.popover?.toolGroup?.id).toBe("popover");
   });
 
@@ -307,9 +308,165 @@ describe("Studio Popover Sub-Components & Palette Tool Sub-Groups", () => {
     expect(container.querySelector('[data-slot="popover-anchor"]')).not.toBeNull();
     expect(container.querySelector('[data-slot="popover-content"]')).not.toBeNull();
     expect(container.querySelector('[data-slot="popover-header"]')).not.toBeNull();
+    expect(container.querySelector('[data-node-id="pop-artboard-hdr"]')).not.toBeNull();
+    expect(container.querySelector('[data-node-id="pop-artboard-hdr-title"]')).not.toBeNull();
+    expect(container.querySelector('[data-node-id="pop-artboard-hdr-desc"]')).not.toBeNull();
     expect(screen.getByText("Title")).toBeInTheDocument();
     expect(screen.getByText("Description text here.")).toBeInTheDocument();
-    // Should not wrap the empty overlay slot in a second outer border-dashed box
-    expect(container.querySelectorAll(".border-dashed")).toHaveLength(1);
+    // Default editable children populate the overlay slot, so no empty-slot placeholder is rendered
+    expect(container.querySelectorAll(".border-dashed")).toHaveLength(0);
+  });
+
+  it("auto-seeds legacy empty overlays via ensureOverlaySlots and allows clicking header, title, and description to select", () => {
+    const legacyPopover: StudioComponentNode = {
+      id: "legacy-pop",
+      nodeType: "component",
+      name: "Popover",
+      label: "Popover",
+      componentType: "popover",
+      variant: "outline",
+      layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+      interactionKind: "overlay",
+      stackTier: "overlay",
+      overlayConfig: {
+        triggerLabel: "Open Popover",
+        title: "Popover",
+        description: "Description text here.",
+      },
+      slots: {
+        overlay: {
+          id: "legacy-pop-slot-overlay",
+          nodeType: "frame",
+          name: "Popover Overlay Body",
+          label: "Popover Overlay Body",
+          slotKey: "overlay",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: {
+            display: "stack-v",
+            gap: 8,
+            wrap: false,
+            padding: { top: 0, right: 0, bottom: 0, left: 0 },
+            alignItems: "stretch",
+            justifyContent: "start",
+          },
+          children: [],
+        },
+      },
+    };
+
+    const upgraded = ensureOverlaySlots(legacyPopover);
+    expect(upgraded.slots?.overlay?.children).toHaveLength(1);
+    const hdr = upgraded.slots!.overlay!.children[0] as StudioComponentNode;
+    expect(hdr.componentType).toBe("popover-header");
+
+    const onSelectNode = vi.fn();
+    const { container } = render(
+      <StudioOverlaySubArtboard
+        overlayNode={upgraded}
+        viewport="desktop"
+        darkPreview={true}
+        selectedNodeId={null}
+        hoveredNodeId={null}
+        customComponents={[]}
+        motionReplayKey={0}
+        dropTarget={null}
+        onClose={vi.fn()}
+        onSelectNode={onSelectNode}
+        onHoverNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+        onInsertIntoFrame={vi.fn()}
+        onOpenOverlay={vi.fn()}
+        onDragStartNode={vi.fn()}
+        onDragEndAny={vi.fn()}
+        onDragOverNode={vi.fn()}
+        onDropNode={vi.fn()}
+      />,
+    );
+
+    const hdrEl = container.querySelector('[data-node-id="legacy-pop-hdr"]') as HTMLElement;
+    const titleEl = container.querySelector('[data-node-id="legacy-pop-hdr-title"]') as HTMLElement;
+    const descEl = container.querySelector('[data-node-id="legacy-pop-hdr-desc"]') as HTMLElement;
+    expect(hdrEl).not.toBeNull();
+    expect(titleEl).not.toBeNull();
+    expect(descEl).not.toBeNull();
+
+    fireEvent.click(hdrEl);
+    expect(onSelectNode).toHaveBeenCalledWith("legacy-pop-hdr");
+
+    fireEvent.click(titleEl);
+    expect(onSelectNode).toHaveBeenCalledWith("legacy-pop-hdr-title");
+
+    fireEvent.click(descEl);
+    expect(onSelectNode).toHaveBeenCalledWith("legacy-pop-hdr-desc");
+  });
+
+  it("populates default editable components for all overlays & modals and protects overlay slot containers from deletion", () => {
+    const overlayTypes = [
+      "popover",
+      "dialog",
+      "alert-dialog",
+      "sheet",
+      "drawer",
+      "hover-card",
+      "dropdown-menu",
+    ] as const;
+
+    for (const type of overlayTypes) {
+      let root = buildDefaultPageStudioRoot("OverlayPage", false);
+      const node = buildDefaultStudioNode({
+        id: `${type}-1`,
+        name: type,
+        componentType: type,
+      }) as StudioComponentNode;
+      root = insertStudioNode(root, root.id, node);
+
+      const overlaySlot = node.slots?.overlay;
+      expect(overlaySlot).toBeDefined();
+      expect(overlaySlot!.children.length).toBeGreaterThan(0);
+
+      // Trying to delete the overlay slot container itself leaves the tree unchanged
+      const afterSlotDelete = deleteStudioNode(root, overlaySlot!.id);
+      expect(afterSlotDelete).toBe(root);
+
+      // Deleting an individual child inside the overlay works
+      const firstChildId = overlaySlot!.children[0]!.id;
+      const afterChildDelete = deleteStudioNode(root, firstChildId);
+      expect(afterChildDelete).not.toBe(root);
+    }
+
+    // Dialog, AlertDialog, Sheet, and Drawer have editable Header -> Title + Description
+    for (const modalType of ["dialog", "alert-dialog", "sheet", "drawer"] as const) {
+      const modalNode = buildDefaultStudioNode({
+        id: `${modalType}-hdr-test`,
+        name: modalType,
+        componentType: modalType,
+      }) as StudioComponentNode;
+      const headerNode = modalNode.slots!.overlay!.children[0] as StudioComponentNode;
+      expect(headerNode.componentType).toBe("overlay-header");
+      const headerChildren = headerNode.slots!.content!.children as StudioComponentNode[];
+      expect(headerChildren.map((c) => c.componentType)).toEqual([
+        "overlay-title",
+        "overlay-description",
+      ]);
+    }
+
+    // Dialog compiles with DialogHeader, DialogTitle, and DialogDescription
+    let dialogRoot = buildDefaultPageStudioRoot("DialogPage", false);
+    const dialogNode = buildDefaultStudioNode({
+      id: "dlg-compile",
+      name: "Edit Profile",
+      componentType: "dialog",
+    }) as StudioComponentNode;
+    dialogRoot = insertStudioNode(dialogRoot, dialogRoot.id, dialogNode);
+    const files = compileStudioTreeToFiles({
+      rootFrame: dialogRoot,
+      outputDir: "components/dialog-page",
+      compName: "DialogPageView",
+      sections: [],
+    });
+    const tsx = files.find((f) => f.filename.endsWith("DialogPageView.tsx"))!.content;
+    expect(tsx).toContain("<DialogHeader>");
+    expect(tsx).toContain("<DialogTitle>");
+    expect(tsx).toContain("<DialogDescription>");
   });
 });

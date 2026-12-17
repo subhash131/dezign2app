@@ -607,6 +607,29 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     ],
     events: [],
   },
+  "overlay-header": {
+    componentType: "overlay-header",
+    props: [
+      { key: "title", label: "Header Title", kind: "text", category: "content", placeholder: "Title" },
+      { key: "description", label: "Header Description", kind: "text", category: "content", placeholder: "Description text here." },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Header Elements" }],
+  },
+  "overlay-title": {
+    componentType: "overlay-title",
+    props: [
+      { key: "text", label: "Title Text", kind: "text", category: "content", placeholder: "Title" },
+    ],
+    events: [],
+  },
+  "overlay-description": {
+    componentType: "overlay-description",
+    props: [
+      { key: "text", label: "Description Text", kind: "text", category: "content", placeholder: "Description text here." },
+    ],
+    events: [],
+  },
   "hover-card": {
     componentType: "hover-card",
     props: [

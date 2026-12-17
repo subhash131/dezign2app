@@ -19,6 +19,7 @@ import {
   LIGHT_PREVIEW_CSS_VARS,
   LIGHT_PREVIEW_POPOVER_STYLE,
   StudioBrickRenderContext,
+  StudioOverlayKindContext,
   StudioPopoverContext,
   StudioPreviewThemeContext,
   resolveMotionAnimation,
@@ -32,6 +33,7 @@ import { renderDisplayBrick } from "./bricks/renderDisplayBricks";
 export {
   LIGHT_PREVIEW_CSS_VARS,
   LIGHT_PREVIEW_POPOVER_STYLE,
+  StudioOverlayKindContext,
   StudioPreviewThemeContext,
   resolveMotionAnimation,
   styleConfigToReactStyle,
