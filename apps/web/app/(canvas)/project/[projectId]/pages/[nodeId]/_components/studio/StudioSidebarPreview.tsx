@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { createContext, useState } from "react";
 import {
   SectionComponentBinding,
   StudioComponentNode,
@@ -44,11 +44,19 @@ import {
 } from "./studioBindingPreview";
 import { resolveSidebarLucideIcon } from "./studioSidebarIcons";
 
+export const StudioSidebarPreviewContext = createContext<{
+  collapsed: boolean;
+  toggle: () => void;
+  side: "left" | "right";
+} | null>(null);
+
 interface StudioSidebarPreviewProps {
   binding: SectionComponentBinding;
   studioNode?: StudioComponentNode;
   fillContainerWidth?: boolean;
   disableWidthTransition?: boolean;
+  readOnly?: boolean;
+  devicePreview?: boolean;
   renderSlotFrame?: (slotFrame: StudioFrameNode, slotKey: string) => React.ReactNode;
 }
 
@@ -57,6 +65,8 @@ export function StudioSidebarPreview({
   studioNode,
   fillContainerWidth,
   disableWidthTransition = false,
+  readOnly = false,
+  devicePreview = false,
   renderSlotFrame,
 }: StudioSidebarPreviewProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -115,12 +125,32 @@ export function StudioSidebarPreview({
     pm.sidebarShowRail ?? true,
   );
 
-  const groups = resolveSidebarDisplayGroups(binding);
   const slots = studioNode?.slots;
+  const hasSlotGroups = Boolean(
+    slots?.content?.children.some(
+      (c) => c.nodeType === "component" && c.componentType === "sidebar-group",
+    ),
+  );
+  const groups = resolveSidebarDisplayGroups(binding, hasSlotGroups);
+  const isInteractiveEdit = !readOnly && !devicePreview;
 
-  const hasHeaderSlot = Boolean(slots?.header && slots.header.children.length > 0 && renderSlotFrame);
-  const hasContentSlot = Boolean(slots?.content && slots.content.children.length > 0 && renderSlotFrame);
-  const hasFooterSlot = Boolean(slots?.footer && slots.footer.children.length > 0 && renderSlotFrame);
+  const hasHeaderSlot = Boolean(
+    slots?.header &&
+      renderSlotFrame &&
+      (slots.header.children.length > 0 || isInteractiveEdit),
+  );
+  const hasContentSlot = Boolean(
+    slots?.content &&
+      renderSlotFrame &&
+      (slots.content.children.length > 0 || isInteractiveEdit),
+  );
+  const hasFooterSlot = Boolean(
+    slots?.footer &&
+      renderSlotFrame &&
+      (slots.footer.children.length > 0 || isInteractiveEdit),
+  );
+  const showBrandHeader =
+    pm.sidebarShowBrandHeader ?? !(slots?.header && slots.header.children.length > 0);
 
   const isIconCollapsed = collapsible === "icon" && collapsed;
   const isOffcanvasCollapsed = collapsible === "offcanvas" && collapsed;
@@ -192,6 +222,13 @@ export function StudioSidebarPreview({
           side === "right" && "ml-auto",
         )}
       >
+        <StudioSidebarPreviewContext.Provider
+          value={{
+            collapsed,
+            toggle: () => setCollapsed((prev) => !prev),
+            side,
+          }}
+        >
         <Sidebar
           collapsible="none"
           variant={variant}
@@ -214,76 +251,98 @@ export function StudioSidebarPreview({
           )}
         >
           <SidebarHeader className="gap-2">
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <div className="flex items-center justify-between gap-1.5 px-1 py-0.5">
-                  <SidebarMenuButton
-                    size="lg"
-                    tooltip={title}
-                    className={cn(
-                      "flex-1 min-w-0",
-                      isIconCollapsed && "justify-center px-0",
-                    )}
-                  >
-                    <div className="flex aspect-square size-7 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground shrink-0">
-                      {side === "right" ? (
-                        <PanelRight className="size-3.5" />
-                      ) : (
-                        <PanelLeft className="size-3.5" />
+            {showBrandHeader && (
+              <SidebarMenu>
+                <SidebarMenuItem>
+                  <div className="flex items-center justify-between gap-1.5 px-1 py-0.5">
+                    <SidebarMenuButton
+                      size="lg"
+                      tooltip={title}
+                      className={cn(
+                        "flex-1 min-w-0",
+                        isIconCollapsed && "justify-center px-0",
                       )}
-                    </div>
-                    {!isIconCollapsed && (
-                      <div className="grid flex-1 text-left text-xs leading-tight min-w-0">
-                        <span className="truncate font-semibold">{title}</span>
-                        {subtitle && (
-                          <span className="truncate text-[10px] text-sidebar-foreground/70">
-                            {subtitle}
-                          </span>
+                    >
+                      <div className="flex aspect-square size-7 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground shrink-0">
+                        {side === "right" ? (
+                          <PanelRight className="size-3.5" />
+                        ) : (
+                          <PanelLeft className="size-3.5" />
                         )}
                       </div>
+                      {!isIconCollapsed && (
+                        <div className="grid flex-1 text-left text-xs leading-tight min-w-0">
+                          <span className="truncate font-semibold">{title}</span>
+                          {subtitle && (
+                            <span className="truncate text-[10px] text-sidebar-foreground/70">
+                              {subtitle}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </SidebarMenuButton>
+
+                    {showTrigger && collapsible !== "none" && !isIconCollapsed && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCollapsed(true);
+                        }}
+                        title="Collapse Sidebar"
+                        className="h-6 w-6 rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground text-sidebar-foreground/70 flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        {side === "right" ? (
+                          <PanelRightClose className="w-3.5 h-3.5" />
+                        ) : (
+                          <PanelLeftClose className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                     )}
-                  </SidebarMenuButton>
-
-                  {showTrigger && collapsible !== "none" && !isIconCollapsed && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setCollapsed(true);
-                      }}
-                      title="Collapse Sidebar"
-                      className="h-6 w-6 rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground text-sidebar-foreground/70 flex items-center justify-center shrink-0 cursor-pointer"
-                    >
-                      {side === "right" ? (
-                        <PanelRightClose className="w-3.5 h-3.5" />
-                      ) : (
-                        <PanelLeftClose className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  )}
-                </div>
-
-                {showTrigger && collapsible !== "none" && isIconCollapsed && (
-                  <div className="flex justify-center pt-1">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setCollapsed(false);
-                      }}
-                      title="Expand Sidebar"
-                      className="h-6 w-6 rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground text-sidebar-foreground/70 flex items-center justify-center cursor-pointer"
-                    >
-                      {side === "right" ? (
-                        <PanelRightOpen className="w-3.5 h-3.5" />
-                      ) : (
-                        <PanelLeftOpen className="w-3.5 h-3.5" />
-                      )}
-                    </button>
                   </div>
-                )}
-              </SidebarMenuItem>
-            </SidebarMenu>
+
+                  {showTrigger && collapsible !== "none" && isIconCollapsed && (
+                    <div className="flex justify-center pt-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCollapsed(false);
+                        }}
+                        title="Expand Sidebar"
+                        className="h-6 w-6 rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground text-sidebar-foreground/70 flex items-center justify-center cursor-pointer"
+                      >
+                        {side === "right" ? (
+                          <PanelRightOpen className="w-3.5 h-3.5" />
+                        ) : (
+                          <PanelLeftOpen className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </SidebarMenuItem>
+              </SidebarMenu>
+            )}
+
+            {!showBrandHeader && showTrigger && collapsible !== "none" && isIconCollapsed && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCollapsed(false);
+                  }}
+                  title="Expand Sidebar"
+                  className="h-6 w-6 rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground text-sidebar-foreground/70 flex items-center justify-center cursor-pointer"
+                >
+                  {side === "right" ? (
+                    <PanelRightOpen className="w-3.5 h-3.5" />
+                  ) : (
+                    <PanelLeftOpen className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            )}
 
             {showSearch && !isIconCollapsed && (
               <div className="relative px-1">
@@ -414,6 +473,7 @@ export function StudioSidebarPreview({
             </>
           )}
         </Sidebar>
+        </StudioSidebarPreviewContext.Provider>
 
         {showRail && collapsible !== "none" && (
           <button

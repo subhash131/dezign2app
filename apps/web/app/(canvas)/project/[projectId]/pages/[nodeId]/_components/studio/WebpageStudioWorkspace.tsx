@@ -14,6 +14,7 @@ import {
   StudioFrameDisplay,
   StudioFrameNode,
   StudioNode,
+  StudioNodeRecord,
   ThemeDesignTokens,
   buildDefaultStudioNode,
   countChildrenSlots,
@@ -22,6 +23,8 @@ import {
   ensureLayoutHasChildrenSlot,
   findParentFrame,
   findStudioNodeById,
+  flattenStudioTreeToRecords,
+  hydrateStudioTreeFromRecords,
   insertStudioNode,
   isSidebarStudioNode,
   moveStudioNode,
@@ -347,30 +350,80 @@ export function WebpageStudioWorkspace({
   outputDir,
   onFilesSynced,
 }: WebpageStudioWorkspaceProps) {
-  // Dedicated webpage_studio_documents table (never mutates canvas_backend_nodes)
+  // Dedicated webpage_studio_documents + webpage_studio_nodes tables (never mutates canvas_backend_nodes)
   const dbStudioDocs = useQuery(api.canvas.getStudioDocumentsByProject, {
     projectId: projectId as Id<"projects">,
   });
+  const dbStudioNodes = useQuery(api.canvas.getStudioNodesByProject, {
+    projectId: projectId as Id<"projects">,
+  });
   const upsertStudioDocument = useMutation(api.canvas.upsertStudioDocument);
+  const syncPageStudioNodes = useMutation(api.canvas.syncPageStudioNodes);
 
   const [localStudioDocs, setLocalStudioDocs] = useState<
     Record<string, StudioDocumentRecord>
   >({});
 
   const studioDocsMap = useMemo(() => {
+    const nodesByPage = new Map<string, StudioNodeRecord[]>();
+    if (Array.isArray(dbStudioNodes)) {
+      for (const row of dbStudioNodes) {
+        const record: StudioNodeRecord | null =
+          row.nodeType === "frame" && row.frameLayout
+            ? {
+                ...row,
+                nodeType: "frame",
+                frameLayout: row.frameLayout,
+              }
+            : row.nodeType === "children-slot"
+              ? {
+                  ...row,
+                  nodeType: "children-slot",
+                }
+              : row.nodeType === "component" && row.componentType
+                ? {
+                    ...row,
+                    nodeType: "component",
+                    componentType: row.componentType,
+                  }
+                : null;
+        if (!record) continue;
+        const list = nodesByPage.get(row.pageNodeId) ?? [];
+        list.push(record);
+        nodesByPage.set(row.pageNodeId, list);
+      }
+    }
+
     const merged: Record<string, StudioDocumentRecord> = {};
     if (Array.isArray(dbStudioDocs)) {
       for (const doc of dbStudioDocs) {
+        const pageRecords = nodesByPage.get(doc.nodeId) ?? [];
+        const hydratedRoot =
+          pageRecords.length > 0 ? hydrateStudioTreeFromRecords(pageRecords) ?? undefined : undefined;
         merged[doc.nodeId] = {
           nodeId: doc.nodeId,
           docType: doc.docType,
           studioSchemaVersion: doc.studioSchemaVersion,
-          studioRoot: doc.studioRoot as StudioFrameNode | undefined,
+          studioRoot: hydratedRoot,
           layoutScope: doc.layoutScope,
-          customComponents: doc.customComponents as CustomStudioComponent[] | undefined,
-          themeTokens: doc.themeTokens as ThemeDesignTokens | undefined,
+          customComponents: doc.customComponents,
+          themeTokens: doc.themeTokens,
           updatedAt: doc.updatedAt,
         };
+      }
+    }
+    for (const [pageId, pageRecords] of nodesByPage.entries()) {
+      if (!merged[pageId] && pageRecords.length > 0) {
+        const hydratedRoot = hydrateStudioTreeFromRecords(pageRecords);
+        if (hydratedRoot) {
+          merged[pageId] = {
+            nodeId: pageId,
+            docType: "page",
+            studioSchemaVersion: 2,
+            studioRoot: hydratedRoot,
+            updatedAt: 0,
+          };
+        }
       }
     }
     for (const [nodeId, localDoc] of Object.entries(localStudioDocs)) {
@@ -380,7 +433,7 @@ export function WebpageStudioWorkspace({
       }
     }
     return merged;
-  }, [dbStudioDocs, localStudioDocs]);
+  }, [dbStudioDocs, dbStudioNodes, localStudioDocs]);
 
   const studioDocsMapRef = useRef<Record<string, StudioDocumentRecord>>({});
   studioDocsMapRef.current = studioDocsMap;
@@ -546,13 +599,16 @@ export function WebpageStudioWorkspace({
         },
       }));
 
-      void upsertStudioDocument({
+      const flatRecords = flattenStudioTreeToRecords(activeTargetNode.id, normalizedRoot);
+
+      void syncPageStudioNodes({
         projectId: projectId as Id<"projects">,
-        nodeId: activeTargetNode.id,
+        pageNodeId: activeTargetNode.id,
+        rootNodeId: normalizedRoot.id,
         docType: "page",
         studioSchemaVersion: 2,
-        studioRoot: normalizedRoot,
         ...(layoutScope ? { layoutScope } : {}),
+        nodes: flatRecords,
       }).catch(() => {});
     },
     [
@@ -560,7 +616,7 @@ export function WebpageStudioWorkspace({
       activeTargetNode.id,
       activeTargetNode.data?.layoutScope,
       projectId,
-      upsertStudioDocument,
+      syncPageStudioNodes,
     ],
   );
 
@@ -644,6 +700,25 @@ export function WebpageStudioWorkspace({
         const selected = findStudioNodeById(studioRoot, selectedNodeId);
         if (selected?.nodeType === "frame") {
           targetFrameId = selected.id;
+        } else if (
+          selected?.nodeType === "component" &&
+          selected.slots &&
+          (selected.componentType === "sidebar" ||
+            selected.componentType === "sidebar-group" ||
+            selected.componentType === "card" ||
+            selected.componentType === "collapsible" ||
+            selected.componentType === "scroll-area") &&
+          componentType !== "sidebar" &&
+          componentType !== "topbar"
+        ) {
+          const preferredSlot =
+            selected.slots.content ||
+            selected.slots.header ||
+            selected.slots.footer ||
+            Object.values(selected.slots)[0];
+          if (preferredSlot) {
+            targetFrameId = preferredSlot.id;
+          }
         } else if (selected) {
           const parentInfo = findParentFrame(studioRoot, selected.id);
           if (parentInfo) {

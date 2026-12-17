@@ -40,6 +40,9 @@ import { STUDIO_SIDEBAR_ICON_NAMES } from "./studioSidebarIcons";
 import { buildSidebarFakeDataPatch } from "./studioFakeData";
 
 const SLOT_COMPONENT_QUICK_TYPES: Array<{ type: ComponentBindingType; label: string }> = [
+  { type: "sidebar-group", label: "Sidebar Group" },
+  { type: "sidebar-item", label: "Sidebar Item" },
+  { type: "sidebar-trigger", label: "Sidebar Trigger" },
   { type: "button", label: "Button" },
   { type: "input", label: "Input" },
   { type: "text", label: "Text" },
@@ -86,7 +89,7 @@ export function StudioSidebarInspector({
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [slotAddSelection, setSlotAddSelection] = useState<Record<string, ComponentBindingType>>({
     header: "button",
-    content: "text",
+    content: "sidebar-group",
     footer: "avatar",
   });
 
@@ -100,23 +103,172 @@ export function StudioSidebarInspector({
     });
   };
 
+  const resolvedSlots = createDefaultSidebarSlots(selectedNode.id, selectedNode.slots);
+
+  const hasSlotGroups = Boolean(
+    resolvedSlots.content?.children.some(
+      (c) => c.nodeType === "component" && c.componentType === "sidebar-group",
+    ),
+  );
+
   const groups: SidebarGroupConfig[] =
     pm.sidebarGroups && pm.sidebarGroups.length > 0
       ? pm.sidebarGroups
-      : [
-          {
-            id: "grp-main",
-            label: "Navigation",
-            mode: "static",
-            items:
-              pm.sidebarStaticItems && pm.sidebarStaticItems.length > 0
-                ? pm.sidebarStaticItems
-                : [
-                    { id: "nav-1", name: "Dashboard", link: "/dashboard", icon: "LayoutDashboard" },
-                    { id: "nav-2", name: "Settings", link: "/settings", icon: "Settings" },
-                  ],
+      : hasSlotGroups || (Array.isArray(pm.sidebarGroups) && pm.sidebarGroups.length === 0)
+        ? []
+        : [
+            {
+              id: "grp-main",
+              label: "Navigation",
+              mode: "static",
+              items:
+                pm.sidebarStaticItems && pm.sidebarStaticItems.length > 0
+                  ? pm.sidebarStaticItems
+                  : [
+                      { id: "nav-1", name: "Dashboard", link: "/dashboard", icon: "LayoutDashboard" },
+                      { id: "nav-2", name: "Settings", link: "/settings", icon: "Settings" },
+                    ],
+            },
+          ];
+
+  const handleConvertGroupsToNodes = () => {
+    if (groups.length === 0) return;
+    const contentSlot = resolvedSlots.content!;
+    const convertedGroups: StudioComponentNode[] = groups.map((grp, gIdx) => {
+      const grpNode = buildDefaultStudioNode({
+        id: `node-${Date.now()}-grp-${gIdx}-${Math.random().toString(36).slice(2, 5)}`,
+        name: grp.label || "Group",
+        componentType: "sidebar-group",
+      });
+      if (grpNode.nodeType !== "component") {
+        throw new Error("Expected sidebar-group component node");
+      }
+      const itemNodes: StudioComponentNode[] = (grp.items || []).map((it, iIdx) => {
+        const itemNode = buildDefaultStudioNode({
+          id: `node-${Date.now()}-item-${gIdx}-${iIdx}-${Math.random().toString(36).slice(2, 5)}`,
+          name: it.name || "Menu Item",
+          componentType: "sidebar-item",
+        });
+        if (itemNode.nodeType !== "component") {
+          throw new Error("Expected sidebar-item component node");
+        }
+        return {
+          ...itemNode,
+          label: it.name || "Menu Item",
+          propMappings: {
+            sidebarItemIcon: it.icon || "FileText",
+            sidebarItemLink: it.link || "#",
+            sidebarItemBadge: it.badge || "",
+            sidebarItemActive: Boolean(it.isActive),
           },
-        ];
+        };
+      });
+      return {
+        ...grpNode,
+        label: grp.label || "Group",
+        propMappings: {
+          ...(grpNode.propMappings || {}),
+          sidebarGroupLabel: grp.label || "Group",
+        },
+        slots: grpNode.slots?.content
+          ? {
+              ...grpNode.slots,
+              content: {
+                ...grpNode.slots.content,
+                children: itemNodes,
+              },
+            }
+          : grpNode.slots,
+      };
+    });
+
+    onUpdateNode(selectedNode.id, {
+      propMappings: {
+        ...pm,
+        sidebarGroups: [],
+      },
+      slots: {
+        ...resolvedSlots,
+        content: {
+          ...contentSlot,
+          children: [...convertedGroups, ...contentSlot.children],
+        },
+      },
+    });
+    toast.success("Converted sidebar groups into selectable canvas nodes");
+  };
+
+  const showBrandHeader =
+    pm.sidebarShowBrandHeader ?? !(resolvedSlots.header && resolvedSlots.header.children.length > 0);
+
+  const handleConvertHeaderToNodes = () => {
+    const headerSlot = resolvedSlots.header!;
+    const titleVal = pm.sidebarTitle || selectedNode.label || "Workspace";
+    const subtitleVal = pm.sidebarSubtitle || "App Router";
+    const titleNode = buildDefaultStudioNode({
+      id: `node-${Date.now()}-hdr-title-${Math.random().toString(36).slice(2, 5)}`,
+      name: "Brand Title",
+      componentType: "text",
+    });
+    if (titleNode.nodeType === "component") {
+      titleNode.label = titleVal;
+      titleNode.style = { fontSize: "sm", fontWeight: "semibold" };
+      titleNode.bindings = { text: { kind: "static", value: titleVal } };
+    }
+    const subNode = buildDefaultStudioNode({
+      id: `node-${Date.now()}-hdr-sub-${Math.random().toString(36).slice(2, 5)}`,
+      name: "Brand Subtitle",
+      componentType: "text",
+    });
+    if (subNode.nodeType === "component") {
+      subNode.label = subtitleVal;
+      subNode.variant = "muted";
+      subNode.style = { fontSize: "xs" };
+      subNode.bindings = { text: { kind: "static", value: subtitleVal } };
+    }
+    const triggerNode = buildDefaultStudioNode({
+      id: `node-${Date.now()}-hdr-trig-${Math.random().toString(36).slice(2, 5)}`,
+      name: "Sidebar Trigger",
+      componentType: "sidebar-trigger",
+    });
+    const textStack = buildDefaultStudioNode({
+      id: `node-${Date.now()}-hdr-txt-${Math.random().toString(36).slice(2, 5)}`,
+      name: "Brand Text",
+      componentType: "stack-v",
+    });
+    if (textStack.nodeType === "frame") {
+      textStack.frameLayout.gap = 0;
+      textStack.frameLayout.padding = { top: 0, right: 0, bottom: 0, left: 0 };
+      textStack.children = subtitleVal ? [titleNode, subNode] : [titleNode];
+    }
+    const headerRow = buildDefaultStudioNode({
+      id: `node-${Date.now()}-hdr-row-${Math.random().toString(36).slice(2, 5)}`,
+      name: "Header Row",
+      componentType: "stack-h",
+    });
+    if (headerRow.nodeType === "frame") {
+      headerRow.frameLayout.gap = 6;
+      headerRow.frameLayout.padding = { top: 2, right: 4, bottom: 2, left: 4 };
+      headerRow.frameLayout.alignItems = "center";
+      headerRow.frameLayout.justifyContent = "between";
+      headerRow.children = [textStack, triggerNode];
+    }
+
+    onUpdateNode(selectedNode.id, {
+      propMappings: {
+        ...pm,
+        sidebarShowBrandHeader: false,
+      },
+      slots: {
+        ...resolvedSlots,
+        header: {
+          ...headerSlot,
+          children: [headerRow, ...headerSlot.children],
+        },
+      },
+    });
+    toast.success("Converted sidebar header into selectable text & trigger nodes");
+  };
 
   const setGroups = (nextGroups: SidebarGroupConfig[]) => {
     patchPm({ sidebarGroups: nextGroups });
@@ -127,8 +279,6 @@ export function StudioSidebarInspector({
     onUpdateNode(selectedNode.id, patch);
     toast.success("Populated Sidebar with sample shadcn data & slot components");
   };
-
-  const resolvedSlots = createDefaultSidebarSlots(selectedNode.id, selectedNode.slots);
 
   const handleAddComponentToSlot = (
     slotKey: "header" | "content" | "footer",
@@ -225,8 +375,21 @@ export function StudioSidebarInspector({
 
       {/* Appearance & Layout Options */}
       <div className="space-y-2.5">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-          Sidebar Props
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            Sidebar Props
+          </div>
+          {showBrandHeader && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleConvertHeaderToNodes}
+              className="h-6 px-2 text-[10px]"
+            >
+              Convert Header to Nodes
+            </Button>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-1.5">
@@ -431,6 +594,17 @@ export function StudioSidebarInspector({
         </div>
 
         <div className="space-y-2">
+          {groups.length > 0 && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleConvertGroupsToNodes}
+              className="w-full h-7 text-[11px] justify-center"
+            >
+              Convert Groups to Selectable Nodes
+            </Button>
+          )}
           {groups.map((grp, grpIdx) => {
             const isOpen = expandedGroups[grp.id] ?? true;
             const grpItems = grp.items || [];

@@ -48,6 +48,7 @@ import type * as schema_validators_frontend from "../schema/validators/frontend.
 import type * as schema_validators_langgraph from "../schema/validators/langgraph.js";
 import type * as schema_validators_pipelineAndServices from "../schema/validators/pipelineAndServices.js";
 import type * as schema_validators_shared from "../schema/validators/shared.js";
+import type * as schema_validators_studio from "../schema/validators/studio.js";
 import type * as schema_workflows from "../schema/workflows.js";
 import type * as users from "../users.js";
 import type * as workflows__utils from "../workflows/_utils.js";
@@ -104,6 +105,7 @@ declare const fullApi: ApiFromModules<{
   "schema/validators/langgraph": typeof schema_validators_langgraph;
   "schema/validators/pipelineAndServices": typeof schema_validators_pipelineAndServices;
   "schema/validators/shared": typeof schema_validators_shared;
+  "schema/validators/studio": typeof schema_validators_studio;
   "schema/workflows": typeof schema_workflows;
   users: typeof users;
   "workflows/_utils": typeof workflows__utils;

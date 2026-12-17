@@ -102,17 +102,32 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import {
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarMenu,
+  SidebarMenuBadge,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from "@workspace/ui/components/sidebar";
+import {
   ChevronsUpDown,
   ChevronDown,
   Layers,
   MessageSquare,
+  PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   PanelTop,
   Sparkles,
 } from "lucide-react";
 import {
   resolveTopbarDisplayItems,
 } from "./studioLayoutUtils";
-import { StudioSidebarPreview } from "./StudioSidebarPreview";
+import { StudioSidebarPreview, StudioSidebarPreviewContext } from "./StudioSidebarPreview";
+import { resolveSidebarLucideIcon } from "./studioSidebarIcons";
 import {
   resolvePreviewBinding,
   resolvePreviewBool,
@@ -127,6 +142,71 @@ const RADIUS_PX: Record<string, string> = {
   xl: "16px",
   full: "9999px",
 };
+
+class SafeSidebarMenuButton extends React.Component<
+  {
+    isActive?: boolean;
+    tooltip?: string;
+    children: React.ReactNode;
+  },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          data-slot="sidebar-menu-button"
+          data-active={this.props.isActive ? "true" : undefined}
+          className="flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+        >
+          {this.props.children}
+        </div>
+      );
+    }
+    return (
+      <SidebarMenuButton isActive={this.props.isActive} tooltip={this.props.tooltip}>
+        {this.props.children}
+      </SidebarMenuButton>
+    );
+  }
+}
+
+function StudioSidebarTriggerBrick({ label }: { label?: string }) {
+  const ctx = React.useContext(StudioSidebarPreviewContext);
+  const side = ctx?.side ?? "left";
+  const collapsed = ctx?.collapsed ?? false;
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        if (ctx) {
+          e.stopPropagation();
+          ctx.toggle();
+        }
+      }}
+      title={label || (collapsed ? "Expand Sidebar" : "Collapse Sidebar")}
+      aria-label={label || "Toggle Sidebar"}
+      className="h-7 w-7 rounded-md border border-sidebar-border/60 bg-background/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground text-sidebar-foreground/80 flex items-center justify-center shrink-0 cursor-pointer"
+    >
+      {ctx ? (
+        side === "right" ? (
+          collapsed ? <PanelRightOpen className="w-3.5 h-3.5" /> : <PanelRightClose className="w-3.5 h-3.5" />
+        ) : collapsed ? (
+          <PanelLeftOpen className="w-3.5 h-3.5" />
+        ) : (
+          <PanelLeftClose className="w-3.5 h-3.5" />
+        )
+      ) : (
+        <PanelLeft className="w-3.5 h-3.5" />
+      )}
+    </button>
+  );
+}
 
 const FONT_SIZE_CSS: Record<string, string> = {
   xs: "12px",
@@ -216,6 +296,8 @@ interface StudioBrickRendererProps {
   motionReplayKey?: number;
   fillSidebarWidth?: boolean;
   disableSidebarWidthTransition?: boolean;
+  readOnly?: boolean;
+  devicePreview?: boolean;
   renderSlotFrame?: (slotFrame: StudioFrameNode, slotKey: string) => React.ReactNode;
   onOpenOverlay?: (bindingId: string) => void;
 }
@@ -227,6 +309,8 @@ export function StudioBrickRenderer({
   motionReplayKey = 0,
   fillSidebarWidth,
   disableSidebarWidthTransition = false,
+  readOnly = false,
+  devicePreview = false,
   renderSlotFrame,
   onOpenOverlay,
 }: StudioBrickRendererProps) {
@@ -1066,9 +1150,70 @@ export function StudioBrickRenderer({
             studioNode={studioNode}
             fillContainerWidth={fillSidebarWidth}
             disableWidthTransition={disableSidebarWidthTransition}
+            readOnly={readOnly}
+            devicePreview={devicePreview}
             renderSlotFrame={renderSlotFrame}
           />
         );
+      }
+      case "sidebar-group": {
+        const pm = source.propMappings || {};
+        const groupLabel = resolvePreviewBinding(
+          source,
+          "sidebarGroupLabel",
+          pm.sidebarGroupLabel || labelText || "Group",
+        ).text;
+        return (
+          <SidebarGroup className="p-1">
+            {groupLabel && (
+              <SidebarGroupLabel className="justify-between gap-1 px-1.5 h-6 text-[11px]">
+                <span className="truncate">{groupLabel}</span>
+              </SidebarGroupLabel>
+            )}
+            <SidebarGroupContent>
+              {slots?.content ? (
+                renderSlotOrFallback("content", null)
+              ) : (
+                <div className="px-2 py-1.5 rounded border border-dashed border-sidebar-border text-[10px] text-sidebar-foreground/60 text-center">
+                  Drop items, text, or inputs here
+                </div>
+              )}
+            </SidebarGroupContent>
+          </SidebarGroup>
+        );
+      }
+      case "sidebar-item": {
+        const pm = source.propMappings || {};
+        const itemLabel = resolvePreviewBinding(
+          source,
+          "label",
+          labelText || "Menu Item",
+        ).text;
+        const itemBadge = resolvePreviewBinding(
+          source,
+          "sidebarItemBadge",
+          pm.sidebarItemBadge || "",
+        ).text;
+        const itemActive = resolvePreviewBool(
+          source,
+          "sidebarItemActive",
+          pm.sidebarItemActive ?? false,
+        );
+        const ItemIcon = resolveSidebarLucideIcon(pm.sidebarItemIcon, 0);
+        return (
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SafeSidebarMenuButton isActive={itemActive} tooltip={itemLabel}>
+                <ItemIcon className="size-4 shrink-0" />
+                <span className="truncate">{itemLabel}</span>
+              </SafeSidebarMenuButton>
+              {itemBadge && <SidebarMenuBadge>{itemBadge}</SidebarMenuBadge>}
+            </SidebarMenuItem>
+          </SidebarMenu>
+        );
+      }
+      case "sidebar-trigger": {
+        return <StudioSidebarTriggerBrick label={labelText} />;
       }
       case "chat":
         return (

@@ -9,6 +9,8 @@ import {
   duplicateStudioNode,
   ensureLayoutHasChildrenSlot,
   findStudioNodeById,
+  flattenStudioTreeToRecords,
+  hydrateStudioTreeFromRecords,
   insertStudioNode,
   isSidebarStudioNode,
   migrateSectionsGridToStudioTree,
@@ -263,5 +265,44 @@ describe("Studio treeEngine", () => {
       tablet: { widthMode: "fixed", widthValue: "280px", hidden: true },
       mobile: { widthMode: "fill" },
     });
+  });
+
+  it("flattens and hydrates grouped containers, component slots, and leaf nodes without childrenIds", () => {
+    let root = buildDefaultPageStudioRoot("AppLayout", true);
+    const sidebar = buildDefaultStudioNode({
+      id: "sb-flat",
+      name: "Sidebar",
+      componentType: "sidebar",
+    });
+    const textInput = buildDefaultStudioNode({
+      id: "in-flat",
+      name: "Filter",
+      componentType: "input",
+    });
+
+    root = insertStudioNode(root, root.id, sidebar, 0);
+    if (sidebar.nodeType === "component" && sidebar.slots?.header) {
+      root = insertStudioNode(root, sidebar.slots.header.id, textInput);
+    }
+
+    const records = flattenStudioTreeToRecords("layout-1", root);
+    const sbRecord = records.find((r) => r.nodeId === "sb-flat");
+    const inputRecord = records.find((r) => r.nodeId === "in-flat");
+
+    expect(sbRecord).toBeDefined();
+    expect(sbRecord?.childrenIds).toHaveLength(3);
+    expect(sbRecord?.childrenIds).toEqual(
+      expect.arrayContaining([
+        "sb-flat-slot-header",
+        "sb-flat-slot-content",
+        "sb-flat-slot-footer",
+      ]),
+    );
+    expect(inputRecord).toBeDefined();
+    expect(inputRecord?.parentId).toBe("sb-flat-slot-header");
+    expect(inputRecord?.childrenIds).toBeUndefined();
+
+    const hydrated = hydrateStudioTreeFromRecords(records);
+    expect(hydrated).toEqual(root);
   });
 });

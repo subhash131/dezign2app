@@ -92,13 +92,13 @@ describe("WebpageStudioWorkspace Delete key handling", () => {
 
     fireEvent.keyDown(window, { key: "Delete" });
 
-    // Studio UI edits persist strictly to webpage_studio_documents, never canvas_backend_nodes
+    // Studio UI edits persist strictly to webpage_studio_documents / webpage_studio_nodes, never canvas_backend_nodes
     expect(mockUpdateNode).not.toHaveBeenCalled();
     expect(mockUpsertStudioDocument).toHaveBeenCalledTimes(1);
     const payload = mockUpsertStudioDocument.mock.calls[0]![0];
-    expect(payload.nodeId).toBe("page-1");
+    expect(payload.pageNodeId).toBe("page-1");
     expect(payload.studioSchemaVersion).toBe(2);
-    expect(JSON.stringify(payload.studioRoot)).not.toContain("brick-1");
+    expect(JSON.stringify(payload.nodes)).not.toContain("brick-1");
   });
 
   it("does not delete when pressing Delete inside an input field", () => {

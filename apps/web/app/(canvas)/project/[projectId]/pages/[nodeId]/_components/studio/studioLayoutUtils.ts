@@ -155,6 +155,7 @@ export interface ResolvedSidebarDisplayGroup {
 
 export function resolveSidebarDisplayGroups(
   binding: SectionComponentBinding,
+  hasSlotGroups = false,
 ): ResolvedSidebarDisplayGroup[] {
   const pm = binding.propMappings || {};
   const configuredGroups: SidebarGroupConfig[] | undefined = pm.sidebarGroups;
@@ -167,6 +168,10 @@ export function resolveSidebarDisplayGroups(
       bindingName: grp.navBinding || undefined,
       items: grp.items || [],
     }));
+  }
+
+  if (hasSlotGroups || (Array.isArray(configuredGroups) && configuredGroups.length === 0)) {
+    return [];
   }
 
   const staticItems: SidebarStaticItem[] =

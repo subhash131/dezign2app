@@ -12,6 +12,11 @@ import {
   canvasContextReferenceValidator,
 } from "./canvasValidators";
 import { changeSummaryValidator } from "./canvasVersionsValidator";
+import {
+  customStudioComponentValidator,
+  studioNodeInputFields,
+  themeDesignTokensValidator,
+} from "./validators/studio";
 
 export const featureTables = {
   conversations: defineTable({
@@ -280,14 +285,25 @@ export const featureTables = {
     nodeId: v.string(),
     docType: v.optional(v.union(v.literal("page"), v.literal("webapp"))),
     studioSchemaVersion: v.number(),
-    studioRoot: v.optional(v.any()),
+    rootNodeId: v.optional(v.string()),
     layoutScope: v.optional(
       v.union(v.literal("root"), v.literal("route-group"), v.literal("segment")),
     ),
-    customComponents: v.optional(v.array(v.any())),
-    themeTokens: v.optional(v.any()),
+    customComponents: v.optional(v.array(customStudioComponentValidator)),
+    themeTokens: v.optional(themeDesignTokensValidator),
     updatedAt: v.number(),
   })
     .index("by_project", ["projectId"])
     .index("by_project_node", ["projectId", "nodeId"]),
+
+  // Normalized individual Webpage Studio nodes (frames, containers with slots/childrenIds, and leaf components)
+  webpage_studio_nodes: defineTable({
+    projectId: v.id("projects"),
+    ...studioNodeInputFields,
+    updatedAt: v.number(),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_page", ["projectId", "pageNodeId"])
+    .index("by_project_node", ["projectId", "nodeId"])
+    .index("by_parent", ["projectId", "pageNodeId", "parentId"]),
 };

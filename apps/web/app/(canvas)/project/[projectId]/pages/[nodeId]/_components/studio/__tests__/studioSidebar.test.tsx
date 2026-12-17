@@ -111,14 +111,23 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
       expect.objectContaining({
         propMappings: expect.objectContaining({
           sidebarTitle: "Acme Inc",
-          sidebarShowSearch: true,
-          sidebarGroups: expect.arrayContaining([
-            expect.objectContaining({ label: "Platform" }),
-            expect.objectContaining({ label: "Projects" }),
-          ]),
+          sidebarShowBrandHeader: false,
+          sidebarGroups: [],
         }),
         slots: expect.objectContaining({
           header: expect.objectContaining({ children: expect.any(Array) }),
+          content: expect.objectContaining({
+            children: expect.arrayContaining([
+              expect.objectContaining({
+                componentType: "sidebar-group",
+                label: "Platform",
+              }),
+              expect.objectContaining({
+                componentType: "sidebar-group",
+                label: "Projects",
+              }),
+            ]),
+          }),
           footer: expect.objectContaining({ children: expect.any(Array) }),
         }),
       }),
@@ -133,8 +142,7 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
       expect.objectContaining({
         propMappings: expect.objectContaining({
           sidebarGroups: expect.arrayContaining([
-            expect.objectContaining({ label: "Navigation" }),
-            expect.objectContaining({ label: "Group 2" }),
+            expect.objectContaining({ label: "Group 1" }),
           ]),
         }),
       }),
@@ -406,16 +414,11 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
     ).not.toBeNull();
 
     expect(mockUpsertStudioDocument).toHaveBeenCalled();
-    const lastSavedRoot =
+    const lastSavedNodes =
       mockUpsertStudioDocument.mock.calls[mockUpsertStudioDocument.mock.calls.length - 1]![0]
-        .studioRoot;
-    const savedRow = lastSavedRoot.children.find(
-      (c: { id: string }) => c.id === "layout-body-row",
-    );
-    expect(savedRow.children.map((c: { id: string }) => c.id)).toEqual([
-      "layout-main-content",
-      "sb-layout",
-    ]);
+        .nodes as Array<{ nodeId: string; childrenIds?: string[] }>;
+    const savedRow = lastSavedNodes.find((n) => n.nodeId === "layout-body-row");
+    expect(savedRow?.childrenIds).toEqual(["layout-main-content", "sb-layout"]);
 
     // Click "left" to move it back
     fireEvent.click(screen.getByRole("button", { name: /^left$/i }));
@@ -811,5 +814,82 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("supports composable sidebar-group and sidebar-item subcomponents with nested text and input children", () => {
+    const sidebar = buildDefaultStudioNode({
+      id: "sb-comp",
+      name: "Sidebar",
+      componentType: "sidebar",
+    }) as StudioComponentNode;
+
+    const group = buildDefaultStudioNode({
+      id: "sb-grp-1",
+      name: "Filters",
+      componentType: "sidebar-group",
+    }) as StudioComponentNode;
+    expect(group.slots?.content).toBeDefined();
+
+    const textNode = buildDefaultStudioNode({
+      id: "sb-grp-txt",
+      name: "Quick Filter",
+      componentType: "text",
+    });
+    const inputNode = buildDefaultStudioNode({
+      id: "sb-grp-in",
+      name: "Search Input",
+      componentType: "input",
+    });
+    const itemNode = buildDefaultStudioNode({
+      id: "sb-grp-item",
+      name: "Analytics",
+      componentType: "sidebar-item",
+    });
+
+    let root = buildDefaultPageStudioRoot("DashboardLayout", true);
+    root = insertStudioNode(root, root.id, sidebar, 0);
+    root = insertStudioNode(root, sidebar.slots!.content!.id, group);
+    root = insertStudioNode(root, group.slots!.content!.id, textNode);
+    root = insertStudioNode(root, group.slots!.content!.id, inputNode);
+    root = insertStudioNode(root, group.slots!.content!.id, itemNode);
+
+    const updatedSidebar = root.children[0] as StudioComponentNode;
+
+    const { container } = render(
+      <StudioNodeRenderer
+        node={updatedSidebar}
+        viewport="desktop"
+        selectedNodeId={null}
+        hoveredNodeId={null}
+        customComponents={[]}
+        motionReplayKey={0}
+        onSelectNode={vi.fn()}
+        onHoverNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Filters")).toBeInTheDocument();
+    expect(screen.getByText("Quick Filter")).toBeInTheDocument();
+    expect(screen.getByText("Analytics")).toBeInTheDocument();
+    expect(container.querySelector("input")).not.toBeNull();
+    // Empty footer slot is rendered as an interactive drop zone in edit mode
+    expect(screen.getByText("Drop into Sidebar Footer")).toBeInTheDocument();
+
+    // Verify compiler emits SidebarGroup, SidebarGroupLabel, SidebarGroupContent, and SidebarMenuItem
+    const files = compileStudioTreeToFiles({
+      rootFrame: root,
+      outputDir: "components/layout",
+      compName: "DashboardLayout",
+      isLayout: true,
+    });
+    const uiFile = files.find((f) => f.filename.endsWith("DashboardLayout.tsx"));
+    expect(uiFile).toBeDefined();
+    expect(uiFile!.content).toContain("<SidebarGroup>");
+    expect(uiFile!.content).toContain("<SidebarGroupLabel>Filters</SidebarGroupLabel>");
+    expect(uiFile!.content).toContain("<SidebarGroupContent>");
+    expect(uiFile!.content).toContain("<SidebarMenuItem>");
+    expect(uiFile!.content).toContain("Analytics");
+    expect(uiFile!.content).toContain("<SidebarTrigger />");
   });
 });

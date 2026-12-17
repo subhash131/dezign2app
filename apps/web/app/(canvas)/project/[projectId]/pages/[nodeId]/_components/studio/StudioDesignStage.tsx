@@ -871,9 +871,47 @@ export function StudioDesignStage({
         );
       }
 
-      // Leaf component or children-slot: drop before/after in parent frame
+      // Leaf component or children-slot: drop before/after in parent frame,
+      // except slot-bearing Sidebar / SidebarGroup containers which accept drops into their content slot.
       if (draggedNode && draggedNode.id === targetNode.id) {
         return null;
+      }
+
+      const draggedType =
+        currentDrag?.kind === "new-brick"
+          ? currentDrag.componentType
+          : draggedNode?.nodeType === "component"
+            ? draggedNode.componentType
+            : undefined;
+
+      if (
+        targetNode.nodeType === "component" &&
+        (targetNode.componentType === "sidebar" || targetNode.componentType === "sidebar-group") &&
+        targetNode.slots?.content &&
+        draggedType !== "sidebar" &&
+        draggedType !== "topbar" &&
+        !(targetNode.componentType === "sidebar-group" && draggedType === "sidebar-group")
+      ) {
+        const rect = nodeEl?.getBoundingClientRect();
+        const inEdgeBand =
+          targetNode.componentType === "sidebar-group" &&
+          rect &&
+          rect.height > 0 &&
+          (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||
+            rect.bottom - e.clientY < Math.min(8, rect.height * 0.2));
+        if (!inEdgeBand) {
+          const contentSlot = targetNode.slots.content;
+          const slotEl = queryArtboardNodeElement(artboardId, contentSlot.id);
+          const slotTarget = buildDropTargetInFrame(
+            contentSlot,
+            slotEl,
+            artboardId,
+            bp,
+            e.clientX,
+            e.clientY,
+          );
+          if (slotTarget) return slotTarget;
+        }
       }
 
       const parentInfo = findParentFrame(studioRoot, targetNode.id);

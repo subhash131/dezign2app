@@ -1504,19 +1504,26 @@ ${actionEntries.join("\n")}
 
         lucideImports.add("PanelLeft");
 
+        const hasSlotGroups = Boolean(
+          item.slots?.content?.children.some(
+            (c) => c.nodeType === "component" && c.componentType === "sidebar-group",
+          ),
+        );
         const groups =
           pm.sidebarGroups && pm.sidebarGroups.length > 0
             ? pm.sidebarGroups
-            : [
-                {
-                  id: "grp-1",
-                  label: "Navigation",
-                  items: pm.sidebarStaticItems || [
-                    { id: "s1", name: "Dashboard", link: "/dashboard", icon: "LayoutDashboard" },
-                    { id: "s2", name: "Settings", link: "/settings", icon: "Settings" },
-                  ],
-                },
-              ];
+            : hasSlotGroups || (Array.isArray(pm.sidebarGroups) && pm.sidebarGroups.length === 0)
+              ? []
+              : [
+                  {
+                    id: "grp-1",
+                    label: "Navigation",
+                    items: pm.sidebarStaticItems || [
+                      { id: "s1", name: "Dashboard", link: "/dashboard", icon: "LayoutDashboard" },
+                      { id: "s2", name: "Settings", link: "/settings", icon: "Settings" },
+                    ],
+                  },
+                ];
 
         const headerSlotJsx =
           item.slots?.header && item.slots.header.children.length > 0
@@ -1587,10 +1594,10 @@ ${actionEntries.join("\n")}
           ? ` style={{ "--sidebar-width": ${JSON.stringify(customWidthVal)} } as React.CSSProperties}`
           : "";
 
-        return `<SidebarProvider className="min-h-0 h-full ${providerWidthClass}"${providerStyleAttr}>
-          <Sidebar side="${side}" variant="${variant}" collapsible="${collapsible}">
-            <SidebarHeader>
-              <div className="flex items-center justify-between gap-2 px-2 py-1">
+        const showBrandHeader =
+          pm.sidebarShowBrandHeader ?? !(item.slots?.header && item.slots.header.children.length > 0);
+        const brandHeaderJsx = showBrandHeader
+          ? `<div className="flex items-center justify-between gap-2 px-2 py-1">
                 <div className="flex items-center gap-2 min-w-0">
                   <PanelLeft className="size-4 shrink-0" />
                   <div className="grid text-left text-xs leading-tight min-w-0 group-data-[collapsible=icon]:hidden">
@@ -1599,7 +1606,13 @@ ${actionEntries.join("\n")}
                   </div>
                 </div>
                 ${showTrigger && collapsible !== "none" ? `<SidebarTrigger />` : ""}
-              </div>
+              </div>`
+          : "";
+
+        return `<SidebarProvider className="min-h-0 h-full ${providerWidthClass}"${providerStyleAttr}>
+          <Sidebar side="${side}" variant="${variant}" collapsible="${collapsible}">
+            <SidebarHeader>
+              ${brandHeaderJsx}
               ${showSearch ? `<SidebarInput placeholder="Search..." />` : ""}
               ${headerSlotJsx}
             </SidebarHeader>
@@ -1612,6 +1625,56 @@ ${actionEntries.join("\n")}
             ${showRail && collapsible !== "none" ? `<SidebarRail />` : ""}
           </Sidebar>
         </SidebarProvider>`;
+      }
+      case "sidebar-group": {
+        const pm = item.propMappings || {};
+        const groupLabel = renderTextSlotContent(
+          item,
+          "sidebarGroupLabel",
+          pm.sidebarGroupLabel || labelText || "Group",
+        );
+        const contentSlotJsx =
+          item.slots?.content && item.slots.content.children.length > 0
+            ? renderSlotChildrenJsx(item, "content", depth + 2)
+            : "";
+        addShadcnImport("@workspace/ui/components/sidebar", [
+          "SidebarGroup",
+          "SidebarGroupLabel",
+          "SidebarGroupContent",
+        ]);
+        return `<SidebarGroup>
+          ${groupLabel ? `<SidebarGroupLabel>${groupLabel}</SidebarGroupLabel>` : ""}
+          <SidebarGroupContent>
+            ${contentSlotJsx}
+          </SidebarGroupContent>
+        </SidebarGroup>`;
+      }
+      case "sidebar-item": {
+        const pm = item.propMappings || {};
+        const itemLabel = renderTextSlotContent(item, "label", labelText || "Menu Item");
+        const itemLink = pm.sidebarItemLink || item.href || "#";
+        const iconSym =
+          pm.sidebarItemIcon && /^[A-Za-z][A-Za-z0-9]*$/.test(pm.sidebarItemIcon)
+            ? pm.sidebarItemIcon
+            : "FileText";
+        lucideImports.add(iconSym);
+        const itemBadge = pm.sidebarItemBadge || "";
+        const isActive = Boolean(pm.sidebarItemActive);
+        const symbols = ["SidebarMenu", "SidebarMenuItem", "SidebarMenuButton"];
+        if (itemBadge) symbols.push("SidebarMenuBadge");
+        addShadcnImport("@workspace/ui/components/sidebar", symbols);
+        const hasHref = Boolean(itemLink && itemLink !== "#");
+        if (hasHref) nextImports.add('import Link from "next/link";');
+        const activeAttr = isActive ? " isActive" : "";
+        const badgeJsx = itemBadge ? `<SidebarMenuBadge>${itemBadge}</SidebarMenuBadge>` : "";
+        const buttonInner = hasHref
+          ? `<SidebarMenuButton asChild${activeAttr} tooltip=${JSON.stringify(labelText)}><Link href=${JSON.stringify(itemLink)}><${iconSym} /><span>${itemLabel}</span></Link></SidebarMenuButton>`
+          : `<SidebarMenuButton${activeAttr} tooltip=${JSON.stringify(labelText)}><${iconSym} /><span>${itemLabel}</span></SidebarMenuButton>`;
+        return `<SidebarMenu><SidebarMenuItem>${buttonInner}${badgeJsx}</SidebarMenuItem></SidebarMenu>`;
+      }
+      case "sidebar-trigger": {
+        addShadcnImport("@workspace/ui/components/sidebar", ["SidebarTrigger"]);
+        return `<SidebarTrigger />`;
       }
       case "breadcrumb": {
         addShadcnImport("@workspace/ui/components/breadcrumb", [

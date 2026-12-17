@@ -254,3 +254,74 @@ export interface StudioComponentNode extends StudioNodeBase {
 }
 
 export type StudioNode = StudioFrameNode | StudioComponentNode | StudioChildrenSlotNode;
+
+export interface StudioNodeRecordBase {
+  pageNodeId: string;
+  nodeId: string;
+  parentId?: string;
+  slotKey?: string;
+  order: number;
+  childrenIds?: string[];
+  name: string;
+  label?: string;
+  locked?: boolean;
+  hidden?: boolean;
+  linkTo?: string;
+  repeat?: StudioRepeatConfig;
+  layout: StudioBoxLayout;
+  responsive?: StudioResponsiveOverrides;
+  style?: DesignStyleConfig;
+  motionPreset?: MotionPreset;
+  visibilityRule?: VisibilityRule;
+  stackTier?: StackTier;
+  zOrder?: number;
+}
+
+export interface StudioFrameRecord extends StudioNodeRecordBase {
+  nodeType: "frame";
+  frameLayout: StudioFrameLayout;
+  renderMode?: "server" | "client";
+  htmlTag?: "div" | "section" | "header" | "main" | "aside" | "footer" | "nav";
+  sectionId?: string;
+}
+
+export interface StudioChildrenSlotRecord extends StudioNodeRecordBase {
+  nodeType: "children-slot";
+  suspenseFallback?: string;
+  animateRouteTransitions?: boolean;
+}
+
+export interface StudioComponentRecord extends StudioNodeRecordBase {
+  nodeType: "component";
+  componentType: ComponentBindingType;
+  variant?: string;
+  placeholder?: string;
+  description?: string;
+  valueStateName?: string;
+  valueStateId?: string;
+  valueSourceType?: "store" | "local";
+  valueStoreName?: string;
+  disabledStateName?: string;
+  disabledStoreName?: string;
+  loadingStateName?: string;
+  loadingStoreName?: string;
+  triggerEvent?: "click" | "change" | "submit" | "select" | (string & {});
+  actionId?: string;
+  actionName?: string;
+  propMappings?: ComponentPropMappings;
+  bindings?: Record<string, StudioBindingSource>;
+  collectionConfig?: StudioCollectionConfig;
+  eventBindings?: Record<string, StudioEventBinding>;
+  interactionKind?: InteractionKind;
+  overlayConfig?: OverlayComponentConfig;
+  expandableConfig?: ExpandableComponentConfig;
+  customComponentId?: string;
+  href?: string;
+  src?: string;
+  alt?: string;
+}
+
+export type StudioNodeRecord =
+  | StudioFrameRecord
+  | StudioComponentRecord
+  | StudioChildrenSlotRecord;

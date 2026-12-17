@@ -676,6 +676,39 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     ],
     events: [],
   },
+  "sidebar-group": {
+    componentType: "sidebar-group",
+    props: [
+      { key: "sidebarGroupLabel", label: "Group Label", kind: "text", category: "content", defaultValue: "Group", placeholder: "Navigation" },
+      { key: "sidebarGroupCollapsible", label: "Collapsible", kind: "boolean", category: "content", defaultValue: false },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Group Content", description: "Sidebar items, text, inputs, buttons, or any Studio component" }],
+  },
+  "sidebar-item": {
+    componentType: "sidebar-item",
+    props: [
+      { key: "label", label: "Label", kind: "text", category: "content", defaultValue: "Menu Item" },
+      { key: "sidebarItemLink", label: "Link / Route", kind: "text", category: "content", defaultValue: "#", placeholder: "/dashboard" },
+      { key: "sidebarItemIcon", label: "Icon Name", kind: "text", category: "content", defaultValue: "FileText", placeholder: "LayoutDashboard" },
+      { key: "sidebarItemBadge", label: "Badge", kind: "text", category: "content", placeholder: "New" },
+      { key: "sidebarItemActive", label: "Active", kind: "boolean", category: "content", defaultValue: false },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [
+      { event: "click", label: "On Click" },
+    ],
+  },
+  "sidebar-trigger": {
+    componentType: "sidebar-trigger",
+    props: [
+      { key: "label", label: "Tooltip / Label", kind: "text", category: "content", defaultValue: "Toggle Sidebar" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [
+      { event: "click", label: "On Click" },
+    ],
+  },
 };
 
 export function getPrimitiveBindingSchema(
@@ -903,6 +936,18 @@ export function resolveNodeBinding(
       return { kind: "static", value: pm.sidebarShowTrigger ?? true };
     case "sidebarShowRail":
       return { kind: "static", value: pm.sidebarShowRail ?? true };
+    case "sidebarGroupLabel":
+      return { kind: "static", value: pm.sidebarGroupLabel ?? node.label ?? node.name ?? "Group" };
+    case "sidebarGroupCollapsible":
+      return { kind: "static", value: pm.sidebarGroupCollapsible ?? false };
+    case "sidebarItemLink":
+      return { kind: "static", value: pm.sidebarItemLink ?? node.href ?? "#" };
+    case "sidebarItemIcon":
+      return { kind: "static", value: pm.sidebarItemIcon ?? "FileText" };
+    case "sidebarItemBadge":
+      return { kind: "static", value: pm.sidebarItemBadge ?? "" };
+    case "sidebarItemActive":
+      return { kind: "static", value: pm.sidebarItemActive ?? false };
     case "showPercent":
       return { kind: "static", value: pm.showPercent ?? true };
 

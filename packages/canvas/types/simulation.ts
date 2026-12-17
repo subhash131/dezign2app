@@ -79,6 +79,9 @@ export type StateRenderComponent =
   | "code"
   | "text"
   | "sidebar"
+  | "sidebar-group"
+  | "sidebar-item"
+  | "sidebar-trigger"
   | "topbar"
   | "chat";
 
@@ -279,6 +282,13 @@ export interface ComponentPropMappings {
   sidebarShowTrigger?: boolean;
   sidebarShowRail?: boolean;
   sidebarShowSearch?: boolean;
+  sidebarShowBrandHeader?: boolean;
+  sidebarGroupLabel?: string;
+  sidebarGroupCollapsible?: boolean;
+  sidebarItemLink?: string;
+  sidebarItemIcon?: string;
+  sidebarItemBadge?: string;
+  sidebarItemActive?: boolean;
 
   // Topbar
   topbarTitle?: string;
@@ -414,6 +424,9 @@ export type ComponentBindingType =
   | "breadcrumb"
   | "pagination"
   | "sidebar"
+  | "sidebar-group"
+  | "sidebar-item"
+  | "sidebar-trigger"
   | "topbar"
   | "chat"
   | "text"

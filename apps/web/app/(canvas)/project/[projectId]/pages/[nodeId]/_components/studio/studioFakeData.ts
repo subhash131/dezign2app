@@ -14,6 +14,58 @@ export function buildSidebarFakeDataPatch(
 ): Partial<StudioComponentNode> {
   const baseSlots = createDefaultSidebarSlots(node.id, node.slots);
 
+  const headerRow = {
+    id: uid("sb-hdr-row"),
+    nodeType: "frame" as const,
+    name: "Header Row",
+    label: "Header Row",
+    layout: {
+      position: "relative" as const,
+      widthMode: "fill" as const,
+      heightMode: "hug" as const,
+      overflow: "visible" as const,
+    },
+    frameLayout: {
+      display: "stack-h" as const,
+      gap: 6,
+      wrap: false,
+      padding: { top: 2, right: 4, bottom: 2, left: 4 },
+      alignItems: "center" as const,
+      justifyContent: "between" as const,
+    },
+    children: [
+      (() => {
+        const brandTitle = buildDefaultStudioNode({
+          id: uid("sb-hdr-title"),
+          name: "Brand Title",
+          componentType: "text",
+        }) as StudioComponentNode;
+        brandTitle.label = "Acme Inc";
+        brandTitle.bindings = {
+          text: { kind: "static", value: "Acme Inc" },
+        };
+        return brandTitle;
+      })(),
+      buildDefaultStudioNode({
+        id: uid("sb-hdr-trigger"),
+        name: "Sidebar Trigger",
+        componentType: "sidebar-trigger",
+      }) as StudioComponentNode,
+    ],
+  };
+
+  const searchInput = buildDefaultStudioNode({
+    id: uid("sb-hdr-search"),
+    name: "Search Input",
+    componentType: "input",
+  }) as StudioComponentNode;
+  searchInput.label = "";
+  searchInput.placeholder = "Search...";
+  searchInput.propMappings = {
+    ...(searchInput.propMappings || {}),
+    placeholder: "Search...",
+  };
+
   const planBadge = buildDefaultStudioNode({
     id: uid("sb-hdr-badge"),
     name: "Workspace Plan",
@@ -83,6 +135,66 @@ export function buildSidebarFakeDataPatch(
     ],
   };
 
+  const makeSidebarItem = (
+    itemName: string,
+    icon: string,
+    link: string,
+    opts?: { badge?: string; isActive?: boolean },
+  ): StudioComponentNode => {
+    const item = buildDefaultStudioNode({
+      id: uid("sb-item"),
+      name: itemName,
+      componentType: "sidebar-item",
+    }) as StudioComponentNode;
+    item.label = itemName;
+    item.propMappings = {
+      sidebarItemIcon: icon,
+      sidebarItemLink: link,
+      sidebarItemBadge: opts?.badge || "",
+      sidebarItemActive: Boolean(opts?.isActive),
+    };
+    return item;
+  };
+
+  const makeSidebarGroup = (
+    groupLabel: string,
+    items: StudioComponentNode[],
+  ): StudioComponentNode => {
+    const grp = buildDefaultStudioNode({
+      id: uid("sb-grp"),
+      name: groupLabel,
+      componentType: "sidebar-group",
+    }) as StudioComponentNode;
+    grp.label = groupLabel;
+    grp.propMappings = {
+      ...(grp.propMappings || {}),
+      sidebarGroupLabel: groupLabel,
+    };
+    if (grp.slots?.content) {
+      grp.slots = {
+        ...grp.slots,
+        content: {
+          ...grp.slots.content,
+          children: items,
+        },
+      };
+    }
+    return grp;
+  };
+
+  const platformGroup = makeSidebarGroup("Platform", [
+    makeSidebarItem("Playground", "Terminal", "/playground", { isActive: true }),
+    makeSidebarItem("Models", "Bot", "/models", { badge: "3" }),
+    makeSidebarItem("Documentation", "BookOpen", "/docs"),
+    makeSidebarItem("Settings", "Settings", "/settings"),
+  ]);
+
+  const projectsGroup = makeSidebarGroup("Projects", [
+    makeSidebarItem("Design Engineering", "Frame", "/projects/design"),
+    makeSidebarItem("Sales & Marketing", "PieChart", "/projects/sales", { badge: "New" }),
+    makeSidebarItem("Travel", "Map", "/projects/travel"),
+  ]);
+
   return {
     label: node.label === "AppSidebar" ? "Sidebar" : node.label || "Sidebar",
     variant: node.propMappings?.sidebarVariant || "sidebar",
@@ -95,86 +207,22 @@ export function buildSidebarFakeDataPatch(
       sidebarCollapsible: node.propMappings?.sidebarCollapsible || "icon",
       sidebarShowTrigger: true,
       sidebarShowRail: true,
-      sidebarShowSearch: true,
+      sidebarShowSearch: false,
+      sidebarShowBrandHeader: false,
       sidebarNavMode: "static",
-      sidebarGroups: [
-        {
-          id: "grp-platform",
-          label: "Platform",
-          mode: "static",
-          items: [
-            {
-              id: "item-playground",
-              name: "Playground",
-              link: "/playground",
-              icon: "Terminal",
-              isActive: true,
-              subItems: [
-                { id: "sub-history", name: "History", link: "/playground/history" },
-                { id: "sub-starred", name: "Starred", link: "/playground/starred" },
-                { id: "sub-settings", name: "Settings", link: "/playground/settings" },
-              ],
-            },
-            {
-              id: "item-models",
-              name: "Models",
-              link: "/models",
-              icon: "Bot",
-              badge: "3",
-            },
-            {
-              id: "item-docs",
-              name: "Documentation",
-              link: "/docs",
-              icon: "BookOpen",
-            },
-            {
-              id: "item-settings",
-              name: "Settings",
-              link: "/settings",
-              icon: "Settings",
-            },
-          ],
-        },
-        {
-          id: "grp-projects",
-          label: "Projects",
-          mode: "static",
-          items: [
-            {
-              id: "item-design",
-              name: "Design Engineering",
-              link: "/projects/design",
-              icon: "Frame",
-            },
-            {
-              id: "item-sales",
-              name: "Sales & Marketing",
-              link: "/projects/sales",
-              icon: "PieChart",
-              badge: "New",
-            },
-            {
-              id: "item-travel",
-              name: "Travel",
-              link: "/projects/travel",
-              icon: "Map",
-            },
-          ],
-        },
-      ],
+      sidebarGroups: [],
     },
     slots: {
       ...baseSlots,
       header: createStudioSlotFrame(
         baseSlots.header!.id,
         baseSlots.header!.name,
-        { gap: 6, children: [planBadge] },
+        { gap: 6, children: [headerRow, searchInput, planBadge] },
       ),
       content: createStudioSlotFrame(
         baseSlots.content!.id,
         baseSlots.content!.name,
-        { gap: 8, children: [statusText] },
+        { gap: 8, children: [platformGroup, projectsGroup, statusText] },
       ),
       footer: createStudioSlotFrame(
         baseSlots.footer!.id,

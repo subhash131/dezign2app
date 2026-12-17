@@ -476,7 +476,8 @@ export function StudioNodeRenderer({
     (node.componentType === "text" ||
       node.componentType === "button" ||
       node.componentType === "badge" ||
-      node.componentType === "link");
+      node.componentType === "link" ||
+      node.componentType === "sidebar-item");
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {
@@ -509,15 +510,23 @@ export function StudioNodeRenderer({
         if (isRoot || Boolean(node.sectionId) || readOnly || devicePreview) {
           return null;
         }
+        const isSlotFrame = node.id.includes("-slot-");
         return (
           <div
             className={cn(
-              "w-full min-h-[72px] h-full rounded-lg border border-dashed flex items-center justify-center text-[11px] text-muted-foreground gap-1.5 transition-colors pointer-events-none",
+              "w-full h-full rounded-lg border border-dashed flex items-center justify-center text-muted-foreground gap-1.5 transition-colors pointer-events-none",
+              isSlotFrame ? "min-h-[28px] px-2 py-1 text-[10px]" : "min-h-[72px] text-[11px]",
               isDropHighlightFrame
                 ? "border-emerald-500 bg-emerald-500/10 text-emerald-400"
                 : "border-border/50 bg-muted/10",
             )}
-          />
+          >
+            {isSlotFrame && (
+              <span className="truncate opacity-70">
+                Drop into {node.label || node.name}
+              </span>
+            )}
+          </div>
         );
       }
 
@@ -615,6 +624,8 @@ export function StudioNodeRenderer({
         disableSidebarWidthTransition={Boolean(
           isLiveTarget && activeLiveBox?.width !== undefined,
         )}
+        readOnly={readOnly}
+        devicePreview={devicePreview}
         renderSlotFrame={(slotFrame) => (
           <StudioNodeRenderer
             key={slotFrame.id}
