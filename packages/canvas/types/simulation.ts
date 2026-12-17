@@ -329,6 +329,9 @@ export interface ComponentPropMappings {
   chatStreamProtocol?: "SSE" | "WEBSOCKET";
   chatStreamEventName?: string;
 
+  // Overlay default slot seeding flag (prevents re-seeding after user deletes default children)
+  _overlayDefaultsSeeded?: boolean;
+
   // Custom props
   customProps?: Record<string, string>;
 }

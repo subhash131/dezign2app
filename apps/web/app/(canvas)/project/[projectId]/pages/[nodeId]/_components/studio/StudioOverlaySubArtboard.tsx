@@ -8,6 +8,7 @@ import {
   StudioBreakpoint,
   StudioComponentNode,
   StudioNode,
+  ensureOverlaySlots,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
 import {
@@ -116,6 +117,22 @@ export function StudioOverlaySubArtboard({
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   const virtualTriggerRef = useRef<HTMLElement | null>(null);
   const [hasAnchoredTrigger, setHasAnchoredTrigger] = useState(false);
+
+  // Auto-upgrade unseeded empty overlays on open so legacy/cached nodes immediately get editable Header & Body children.
+  useEffect(() => {
+    if (
+      (!overlaySlot || overlaySlot.children.length === 0) &&
+      !overlayNode.propMappings?._overlayDefaultsSeeded
+    ) {
+      const upgraded = ensureOverlaySlots(overlayNode);
+      if (upgraded !== overlayNode) {
+        onUpdateNode(overlayNode.id, {
+          slots: upgraded.slots,
+          propMappings: upgraded.propMappings,
+        });
+      }
+    }
+  }, [overlayNode, overlaySlot, onUpdateNode]);
 
   useEffect(() => {
     if (type !== "popover") return;

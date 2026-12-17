@@ -313,8 +313,8 @@ describe("Studio Popover Sub-Components & Palette Tool Sub-Groups", () => {
     expect(container.querySelector('[data-node-id="pop-artboard-hdr-desc"]')).not.toBeNull();
     expect(screen.getByText("Title")).toBeInTheDocument();
     expect(screen.getByText("Description text here.")).toBeInTheDocument();
-    // Default editable children populate the overlay slot, so no empty-slot placeholder is rendered
-    expect(container.querySelectorAll(".border-dashed")).toHaveLength(0);
+    // Popover Body section renders 1 empty-frame dropzone below the editable Header
+    expect(container.querySelectorAll(".border-dashed")).toHaveLength(1);
   });
 
   it("auto-seeds legacy empty overlays via ensureOverlaySlots and allows clicking header, title, and description to select", () => {
@@ -355,9 +355,10 @@ describe("Studio Popover Sub-Components & Palette Tool Sub-Groups", () => {
     };
 
     const upgraded = ensureOverlaySlots(legacyPopover);
-    expect(upgraded.slots?.overlay?.children).toHaveLength(1);
+    expect(upgraded.slots?.overlay?.children).toHaveLength(2);
     const hdr = upgraded.slots!.overlay!.children[0] as StudioComponentNode;
     expect(hdr.componentType).toBe("popover-header");
+    expect(upgraded.slots!.overlay!.children[1]!.id).toBe("legacy-pop-body");
 
     const onSelectNode = vi.fn();
     const { container } = render(

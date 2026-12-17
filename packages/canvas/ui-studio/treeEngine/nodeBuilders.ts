@@ -1,0 +1,528 @@
+import type { ComponentBindingType } from "../../types/simulation";
+import type {
+  StudioComponentNode,
+  StudioFrameDisplay,
+  StudioFrameNode,
+  StudioNode,
+} from "../../types/studio";
+import { getLegoComponentSpec } from "../registry";
+import { getDefaultBoxForComponentType } from "./layout";
+import {
+  buildDefaultSidebarHeaderRow,
+  createDefaultOverlayChildren,
+  createDefaultSidebarSlots,
+} from "./slots";
+import { createStudioSlotFrame } from "./treeOps";
+
+export function buildDefaultStudioNode(params: {
+  id: string;
+  name: string;
+  componentType: ComponentBindingType;
+  customComponentId?: string;
+}): StudioNode {
+  const { id, name, componentType, customComponentId } = params;
+
+  if (componentType === "children-slot") {
+    return {
+      id,
+      nodeType: "children-slot",
+      name: "{children}",
+      label: "Page Content ({children})",
+      layout: {
+        position: "relative",
+        widthMode: "fill",
+        heightMode: "fill",
+        minHeight: "320px",
+        overflow: "visible",
+      },
+    };
+  }
+
+  if (
+    componentType === "frame" ||
+    componentType === "stack-v" ||
+    componentType === "stack-h" ||
+    componentType === "container" ||
+    componentType === "div"
+  ) {
+    const display: StudioFrameDisplay =
+      componentType === "stack-h" ? "stack-h" : "stack-v";
+    const isDiv = componentType === "div";
+    return {
+      id,
+      nodeType: "frame",
+      name,
+      label: name,
+      ...(isDiv ? { htmlTag: "div" as const } : {}),
+      layout: {
+        position: "relative",
+        widthMode: "fill",
+        heightMode: "hug",
+        minHeight: "80px",
+        overflow: "visible",
+      },
+      frameLayout: {
+        display,
+        gap: isDiv ? 8 : 12,
+        wrap: false,
+        padding: isDiv
+          ? { top: 0, right: 0, bottom: 0, left: 0 }
+          : { top: 16, right: 16, bottom: 16, left: 16 },
+        alignItems: display === "stack-h" ? "center" : "stretch",
+        justifyContent: "start",
+      },
+      children: [],
+    };
+  }
+
+  const spec = getLegoComponentSpec(componentType);
+  const comp: StudioComponentNode = {
+    id,
+    nodeType: "component",
+    name,
+    label: name,
+    componentType,
+    variant: spec.supportedVariants[0] || "default",
+    layout: getDefaultBoxForComponentType(componentType),
+    interactionKind: spec.defaultInteractionKind,
+    stackTier: spec.defaultStackTier,
+    customComponentId,
+  };
+
+  if (componentType === "sidebar") {
+    comp.variant = "sidebar";
+    comp.propMappings = {
+      sidebarTitle: name === "Sidebar" ? "Workspace" : name,
+      sidebarSubtitle: "App Router",
+      sidebarVariant: "sidebar",
+      sidebarSide: "left",
+      sidebarCollapsible: "icon",
+      sidebarShowTrigger: true,
+      sidebarShowRail: true,
+      sidebarShowSearch: false,
+      sidebarShowBrandHeader: false,
+      sidebarNavMode: "static",
+      sidebarGroups: [],
+    };
+    const defaultHeaderRow = buildDefaultSidebarHeaderRow(
+      id,
+      name === "Sidebar" ? "Workspace" : name,
+      "App Router",
+    );
+    const defaultNavItems: StudioComponentNode[] = [
+      {
+        id: `${id}-nav-1`,
+        nodeType: "component",
+        name: "Dashboard",
+        label: "Dashboard",
+        componentType: "sidebar-item",
+        variant: "default",
+        layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+        propMappings: {
+          sidebarItemIcon: "LayoutDashboard",
+          sidebarItemLink: "/dashboard",
+          sidebarItemBadge: "",
+          sidebarItemActive: true,
+        },
+      },
+      {
+        id: `${id}-nav-2`,
+        nodeType: "component",
+        name: "Projects",
+        label: "Projects",
+        componentType: "sidebar-item",
+        variant: "default",
+        layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+        propMappings: {
+          sidebarItemIcon: "Folder",
+          sidebarItemLink: "/projects",
+          sidebarItemBadge: "",
+          sidebarItemActive: false,
+        },
+      },
+      {
+        id: `${id}-nav-3`,
+        nodeType: "component",
+        name: "Settings",
+        label: "Settings",
+        componentType: "sidebar-item",
+        variant: "default",
+        layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+        propMappings: {
+          sidebarItemIcon: "Settings",
+          sidebarItemLink: "/settings",
+          sidebarItemBadge: "",
+          sidebarItemActive: false,
+        },
+      },
+    ];
+    const defaultGroup: StudioComponentNode = {
+      id: `${id}-grp-main`,
+      nodeType: "component",
+      name: "Navigation",
+      label: "Navigation",
+      componentType: "sidebar-group",
+      variant: "default",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+      propMappings: {
+        sidebarGroupLabel: "Navigation",
+        sidebarGroupCollapsible: false,
+      },
+      slots: {
+        content: createStudioSlotFrame(`${id}-grp-main-slot-content`, "Group Content", {
+          display: "stack-v",
+          gap: 4,
+          padding: { top: 2, right: 2, bottom: 2, left: 2 },
+          children: defaultNavItems,
+        }),
+      },
+    };
+    comp.slots = createDefaultSidebarSlots(id, {
+      header: createStudioSlotFrame(`${id}-slot-header`, "Sidebar Header", {
+        gap: 6,
+        children: [defaultHeaderRow],
+      }),
+      content: createStudioSlotFrame(`${id}-slot-content`, "Sidebar Content", {
+        gap: 8,
+        children: [defaultGroup],
+      }),
+    });
+  }
+
+  if (componentType === "sidebar-group") {
+    comp.propMappings = {
+      sidebarGroupLabel: name === "Sidebar Group" ? "Group" : name,
+      sidebarGroupCollapsible: false,
+    };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Group Content", {
+        display: "stack-v",
+        gap: 4,
+        padding: { top: 2, right: 2, bottom: 2, left: 2 },
+      }),
+    };
+  }
+
+  if (componentType === "sidebar-item") {
+    comp.label = name === "Sidebar Item" ? "Menu Item" : name;
+    comp.propMappings = {
+      sidebarItemIcon: "FileText",
+      sidebarItemLink: "#",
+      sidebarItemBadge: "",
+      sidebarItemActive: false,
+    };
+  }
+
+  if (componentType === "popover-trigger") {
+    comp.label = name === "Popover Trigger" ? "Open Popover" : name;
+  }
+
+  if (componentType === "popover-content") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Popover Content", {
+        display: "stack-v",
+        gap: 8,
+        padding: { top: 2, right: 2, bottom: 2, left: 2 },
+      }),
+    };
+  }
+
+  if (componentType === "popover-header") {
+    const defaultTitle: StudioComponentNode = {
+      id: `${id}-title`,
+      nodeType: "component",
+      name: "Title",
+      label: "Title",
+      componentType: "popover-title",
+      variant: "default",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    };
+    const defaultDescription: StudioComponentNode = {
+      id: `${id}-desc`,
+      nodeType: "component",
+      name: "Description text here.",
+      label: "Description text here.",
+      componentType: "popover-description",
+      variant: "default",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Popover Header", {
+        display: "stack-v",
+        gap: 4,
+        children: [defaultTitle, defaultDescription],
+      }),
+    };
+  }
+
+  if (componentType === "popover-title") {
+    comp.label = name === "Popover Title" ? "Title" : name;
+  }
+
+  if (componentType === "popover-description") {
+    comp.label = name === "Popover Description" ? "Description text here." : name;
+  }
+
+  if (componentType === "overlay-header") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Header Elements", {
+        display: "stack-v",
+        gap: 4,
+        children: [
+          {
+            id: `${id}-title`,
+            nodeType: "component",
+            name: "Title",
+            label: "Title",
+            componentType: "overlay-title",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "overlay",
+          },
+          {
+            id: `${id}-desc`,
+            nodeType: "component",
+            name: "Description",
+            label: "Description text here.",
+            componentType: "overlay-description",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "overlay",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "overlay-title") {
+    comp.label = name === "Overlay Title" ? "Title" : name;
+  }
+
+  if (componentType === "overlay-description") {
+    comp.label = name === "Overlay Description" ? "Description text here." : name;
+  }
+
+  if (componentType === "link") {
+    comp.href = "/";
+  }
+  if (componentType === "image") {
+    comp.alt = name;
+  }
+
+  if (spec.defaultInteractionKind === "overlay") {
+    const isPopover = componentType === "popover";
+    const defaultTitle = isPopover ? "Title" : name;
+    const defaultDescription = isPopover
+      ? "Description text here."
+      : "Configure this overlay in the Studio sub-artboard.";
+    comp.overlayConfig = {
+      triggerLabel: isPopover ? "Open Popover" : `Open ${name}`,
+      title: defaultTitle,
+      description: defaultDescription,
+      side: componentType === "sheet" ? "right" : componentType === "drawer" ? "bottom" : undefined,
+      size: "md",
+    };
+    comp.slots = {
+      overlay: createStudioSlotFrame(`${id}-slot-overlay`, `${name} Overlay Body`, {
+        gap: isPopover ? 8 : 10,
+        padding: isPopover ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
+        children: createDefaultOverlayChildren(
+          id,
+          componentType,
+          defaultTitle,
+          defaultDescription,
+        ),
+      }),
+    };
+  }
+
+  if (componentType === "card" || componentType === "form") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, `${name} Content`, { gap: 10 }),
+      footer: createStudioSlotFrame(`${id}-slot-footer`, `${name} Footer`, {
+        display: "stack-h",
+        gap: 8,
+      }),
+    };
+  }
+
+  if (componentType === "field") {
+    comp.slots = {
+      control: createStudioSlotFrame(`${id}-slot-control`, `${name} Control`, {
+        gap: 6,
+        children: [
+          {
+            id: `${id}-ctrl-input`,
+            nodeType: "component",
+            name: "Input",
+            label: "Input",
+            componentType: "input",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            bindings: {
+              hasLabel: { kind: "static", value: false },
+              placeholder: { kind: "static", value: "Enter value..." },
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (
+    componentType === "collapsible" ||
+    componentType === "scroll-area" ||
+    componentType === "aspect-ratio"
+  ) {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, `${name} Content`, { gap: 8 }),
+    };
+  }
+
+  if (componentType === "empty") {
+    comp.slots = {
+      actions: createStudioSlotFrame(`${id}-slot-actions`, `${name} Actions`, {
+        display: "stack-h",
+        gap: 8,
+      }),
+    };
+  }
+
+  if (componentType === "select" || componentType === "radio-group" || componentType === "combobox" || componentType === "toggle-group" || componentType === "button-group") {
+    comp.collectionConfig = {
+      optionsMode: "static",
+      options: [
+        { id: "opt-1", label: "Option 1", value: "option-1" },
+        { id: "opt-2", label: "Option 2", value: "option-2" },
+        { id: "opt-3", label: "Option 3", value: "option-3" },
+      ],
+    };
+  }
+
+  if (componentType === "dropdown-menu") {
+    comp.collectionConfig = {
+      optionsMode: "static",
+      options: [
+        { id: "menu-1", label: "Edit", value: "edit" },
+        { id: "menu-2", label: "Duplicate", value: "duplicate" },
+        { id: "menu-3", label: "Delete", value: "delete" },
+      ],
+    };
+  }
+
+  if (componentType === "breadcrumb") {
+    comp.collectionConfig = {
+      optionsMode: "static",
+      options: [
+        { id: "bc-1", label: "Home", value: "/", href: "/" },
+        { id: "bc-2", label: "Projects", value: "/projects", href: "/projects" },
+        { id: "bc-3", label: "Overview", value: "current" },
+      ],
+    };
+  }
+
+  if (componentType === "table") {
+    comp.collectionConfig = {
+      emptyText: "No records found",
+      columns: [
+        { id: "col-name", header: "Name", accessorPath: "name", cellKind: "text" },
+        { id: "col-status", header: "Status", accessorPath: "status", cellKind: "badge" },
+        { id: "col-updated", header: "Updated", accessorPath: "updatedAt", cellKind: "text" },
+      ],
+    };
+  }
+
+  if (spec.defaultInteractionKind === "expandable") {
+    if (componentType === "tabs") {
+      comp.expandableConfig = {
+        defaultExpanded: true,
+        defaultActiveTabId: "tab-1",
+        items: [
+          { id: "tab-1", label: "Overview", content: "Overview content", elements: [] },
+          { id: "tab-2", label: "Details", content: "Details content", elements: [] },
+        ],
+      };
+      comp.slots = {
+        "tab-1": createStudioSlotFrame(`${id}-slot-tab-1`, "Tab: Overview", { gap: 10 }),
+        "tab-2": createStudioSlotFrame(`${id}-slot-tab-2`, "Tab: Details", { gap: 10 }),
+      };
+    } else if (componentType === "accordion") {
+      comp.expandableConfig = {
+        defaultExpanded: true,
+        items: [
+          { id: "acc-1", label: "Section 1", content: "Expandable body 1", elements: [] },
+          { id: "acc-2", label: "Section 2", content: "Expandable body 2", elements: [] },
+        ],
+      };
+      comp.slots = {
+        "acc-1": createStudioSlotFrame(`${id}-slot-acc-1`, "Section 1 Body", { gap: 8 }),
+        "acc-2": createStudioSlotFrame(`${id}-slot-acc-2`, "Section 2 Body", { gap: 8 }),
+      };
+    }
+  }
+
+  return comp;
+}
+
+export function buildDefaultPageStudioRoot(
+  pageName: string,
+  isLayout: boolean = false,
+): StudioFrameNode {
+  const rootId = `root-${isLayout ? "layout" : "page"}-${pageName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "main"}`;
+  const children: StudioNode[] = isLayout
+    ? [
+      {
+        id: `children-slot-${rootId}`,
+        nodeType: "children-slot",
+        name: "{children}",
+        label: "Page Content ({children})",
+        layout: {
+          position: "relative",
+          widthMode: "fill",
+          heightMode: "fill",
+          minHeight: "360px",
+        },
+      },
+    ]
+    : [];
+
+  return {
+    id: rootId,
+    nodeType: "frame",
+    name: isLayout ? "Layout Shell" : "Page Root",
+    label: isLayout ? "Layout Shell" : "Page Root",
+    renderMode: isLayout ? "server" : "client",
+    htmlTag: isLayout ? "div" : "main",
+    layout: {
+      position: "relative",
+      widthMode: "fill",
+      heightMode: "fill",
+      overflow: "visible",
+    },
+    frameLayout: {
+      display: "stack-v",
+      gap: 0,
+      wrap: false,
+      padding: isLayout
+        ? { top: 0, right: 0, bottom: 0, left: 0 }
+        : { top: 24, right: 24, bottom: 24, left: 24 },
+      alignItems: "stretch",
+      justifyContent: "start",
+    },
+    children,
+  };
+}

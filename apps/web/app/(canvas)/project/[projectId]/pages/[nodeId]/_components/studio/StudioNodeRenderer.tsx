@@ -531,7 +531,7 @@ export function StudioNodeRenderer({
         if (isRoot || Boolean(node.sectionId) || readOnly || devicePreview) {
           return null;
         }
-        const isSlotFrame = node.id.includes("-slot-");
+        const isSlotFrame = node.id.includes("-slot-") || node.id.endsWith("-body");
         return (
           <div
             className={cn(
