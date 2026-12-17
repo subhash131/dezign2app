@@ -127,8 +127,9 @@ export function StudioLeftPanel({
     e: React.DragEvent<HTMLDivElement>,
     isFrame: boolean,
     isRoot: boolean,
+    hasParentFrame: boolean,
   ): "before" | "inside" | "after" => {
-    if (isRoot) return "inside";
+    if (isRoot || !hasParentFrame) return "inside";
     const rect = e.currentTarget.getBoundingClientRect();
     const relY =
       rect.height > 0 && Number.isFinite(e.clientY)
@@ -150,6 +151,9 @@ export function StudioLeftPanel({
     indexInParent?: number,
   ) => {
     const isFrame = node.nodeType === "frame";
+    const hasSlots =
+      node.nodeType === "component" &&
+      Boolean(node.slots && Object.keys(node.slots).length > 0);
     const isChildrenSlot = node.nodeType === "children-slot";
     const isSelected = selectedNodeId === node.id;
     const isCollapsed = collapsedFrames.has(node.id);
@@ -210,7 +214,7 @@ export function StudioLeftPanel({
                 }
               }
 
-              const pos = resolveLayerDropPosition(e, isFrame, isRoot);
+              const pos = resolveLayerDropPosition(e, isFrame, isRoot, Boolean(parentFrameId));
               if (pos !== "inside" && !parentFrameId) return;
 
               e.preventDefault();
@@ -229,7 +233,7 @@ export function StudioLeftPanel({
               const pos =
                 layerDropTarget?.nodeId === node.id
                   ? layerDropTarget.position
-                  : resolveLayerDropPosition(e, isFrame, isRoot);
+                  : resolveLayerDropPosition(e, isFrame, isRoot, Boolean(parentFrameId));
               setLayerDropTarget(null);
               onActiveDragChange?.(null);
 
@@ -292,7 +296,7 @@ export function StudioLeftPanel({
             )}
           >
             <div className="min-w-0 flex items-center gap-1.5">
-              {isFrame ? (
+              {isFrame || hasSlots ? (
                 <button
                   type="button"
                   onClick={(e) => {

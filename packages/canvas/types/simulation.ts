@@ -103,16 +103,25 @@ export interface SidebarStaticItemQueryParam {
   sourceParamName?: string;
 }
 
+export interface SidebarSubItem {
+  id: string;
+  name: string;
+  link?: string;
+  icon?: string;
+}
+
 export interface SidebarStaticItem {
   id: string;
   name: string;
   link?: string;
   icon?: string;
   badge?: string;
+  isActive?: boolean;
   itemType?: "link" | "action";
   actionId?: string;
   actionName?: string;
   triggerEvent?: string;
+  subItems?: SidebarSubItem[];
   pathParams?: SidebarStaticItemParam[];
   queryParams?: SidebarStaticItemQueryParam[];
 }
@@ -257,6 +266,7 @@ export interface ComponentPropMappings {
 
   // Sidebar
   sidebarTitle?: string;
+  sidebarSubtitle?: string;
   sidebarNavMode?: "static" | "dynamic";
   sidebarNavBinding?: string;
   sidebarNavStoreId?: string;
@@ -266,6 +276,9 @@ export interface ComponentPropMappings {
   sidebarCollapsible?: "offcanvas" | "icon" | "none";
   sidebarVariant?: "sidebar" | "floating" | "inset";
   sidebarSide?: "left" | "right";
+  sidebarShowTrigger?: boolean;
+  sidebarShowRail?: boolean;
+  sidebarShowSearch?: boolean;
 
   // Topbar
   topbarTitle?: string;

@@ -1,6 +1,7 @@
 import {
-  migrateSectionsGridToStudioTree,
   buildDefaultPageStudioRoot,
+  ensureSidebarSlots,
+  migrateSectionsGridToStudioTree,
   pageRouteToFolderPath,
   pageRouteToUrl,
 } from "@workspace/canvas";
@@ -11,6 +12,7 @@ import type {
   SidebarGroupConfig,
   SidebarStaticItem,
   StudioFrameNode,
+  StudioNode,
   ThemeDesignTokens,
   WebAppZone,
 } from "@workspace/canvas";
@@ -573,6 +575,35 @@ export function listWebAppRouterEntries(
     });
 }
 
+function normalizeStudioNodeTree(node: StudioNode): StudioNode {
+  if (node.nodeType === "frame") {
+    let changed = false;
+    const nextChildren = node.children.map((child) => {
+      const normalized = normalizeStudioNodeTree(child);
+      if (normalized !== child) changed = true;
+      return normalized;
+    });
+    return changed ? { ...node, children: nextChildren } : node;
+  }
+  if (node.nodeType === "component") {
+    let nextNode = ensureSidebarSlots(node);
+    if (nextNode.slots) {
+      let slotsChanged = false;
+      const nextSlots: Record<string, StudioFrameNode> = {};
+      for (const [key, slotFrame] of Object.entries(nextNode.slots)) {
+        const normalizedSlot = normalizeStudioNodeTree(slotFrame) as StudioFrameNode;
+        if (normalizedSlot !== slotFrame) slotsChanged = true;
+        nextSlots[key] = normalizedSlot;
+      }
+      if (slotsChanged) {
+        nextNode = { ...nextNode, slots: nextSlots };
+      }
+    }
+    return nextNode;
+  }
+  return node;
+}
+
 /**
  * Resolves the recursive StudioFrameNode tree for any WebPage/Layout node,
  * auto-migrating legacy Lego Grid sections when studioRoot is not yet present.
@@ -581,7 +612,7 @@ export function resolveNodeStudioRoot(node: BackendNode): StudioFrameNode {
   const isLayout = isLayoutPageNode(node);
   const rawLabel = typeof node.data?.label === "string" ? node.data.label : "Page";
   if (node.data?.studioSchemaVersion === 2 && node.data?.studioRoot) {
-    return node.data.studioRoot;
+    return normalizeStudioNodeTree(node.data.studioRoot) as StudioFrameNode;
   }
   const sections: PageSection[] = Array.isArray(node.data?.sections)
     ? node.data.sections

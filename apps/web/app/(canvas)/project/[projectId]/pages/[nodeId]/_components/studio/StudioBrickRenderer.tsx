@@ -106,14 +106,13 @@ import {
   ChevronDown,
   Layers,
   MessageSquare,
-  PanelLeft,
   PanelTop,
   Sparkles,
 } from "lucide-react";
 import {
-  resolveSidebarDisplayGroups,
   resolveTopbarDisplayItems,
 } from "./studioLayoutUtils";
+import { StudioSidebarPreview } from "./StudioSidebarPreview";
 import {
   resolvePreviewBinding,
   resolvePreviewBool,
@@ -1057,65 +1056,12 @@ export function StudioBrickRenderer({
         );
       }
       case "sidebar": {
-        const pm = binding.propMappings || {};
-        const title = resolvePreviewBinding(source, "sidebarTitle", pm.sidebarTitle || labelText || "Navigation").text;
-        const groups = resolveSidebarDisplayGroups(binding);
         return (
-          <div className="w-full h-full rounded-md border bg-card p-2.5 flex flex-col gap-2 overflow-auto">
-            <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-border/50 shrink-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold min-w-0">
-                <PanelLeft className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                <span className="truncate">{title}</span>
-              </div>
-              <Badge variant="outline" className="text-[9px] px-1 py-0 shrink-0">
-                {pm.sidebarSide || "left"}
-              </Badge>
-            </div>
-            <div className="space-y-2.5 flex-1 min-h-0">
-              {groups.map((grp) => (
-                <div key={grp.id} className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-muted-foreground px-1">
-                    <span className="truncate">{grp.label}</span>
-                    {grp.mode === "dynamic" && (
-                      <span className="text-[9px] font-mono text-sky-400">
-                        {grp.bindingName ? `{${grp.bindingName}}` : "dynamic"}
-                      </span>
-                    )}
-                  </div>
-                  <div className="space-y-1">
-                    {grp.items.length > 0 ? (
-                      grp.items.map((item, idx) => {
-                        const isAction =
-                          item.itemType === "action" ||
-                          Boolean(item.actionId || item.actionName);
-                        return (
-                          <div
-                            key={item.id || idx}
-                            className="px-2 py-1 rounded text-[11px] text-foreground/85 bg-muted/40 flex items-center justify-between gap-1.5 truncate"
-                          >
-                            <span className="truncate">{item.name}</span>
-                            {isAction && (
-                              <span className="text-[9px] font-mono text-amber-400 shrink-0">
-                                action
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })
-                    ) : grp.mode === "dynamic" ? (
-                      <div className="px-2 py-1 rounded border border-dashed text-[10px] text-muted-foreground">
-                        Dynamic items ({grp.bindingName || "store"})
-                      </div>
-                    ) : (
-                      <div className="px-2 py-1 rounded text-[10px] text-muted-foreground">
-                        No items
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          <StudioSidebarPreview
+            binding={binding}
+            studioNode={studioNode}
+            renderSlotFrame={renderSlotFrame}
+          />
         );
       }
       case "chat":

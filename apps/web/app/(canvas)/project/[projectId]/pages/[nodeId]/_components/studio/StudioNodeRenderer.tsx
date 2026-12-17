@@ -152,7 +152,9 @@ function buildBoxReactStyle(
 
   if (box.widthMode === "fill") {
     if (parentDisplay === "stack-h") {
-      s.flex = "1 1 0%";
+      s.flexGrow = 1;
+      s.flexShrink = 1;
+      s.flexBasis = "0%";
       s.minWidth = 0;
     } else {
       s.width = "100%";
@@ -160,15 +162,25 @@ function buildBoxReactStyle(
     }
   } else if (box.widthMode === "hug") {
     s.width = "fit-content";
-    if (parentDisplay === "stack-h") s.flexShrink = 0;
+    if (parentDisplay === "stack-h") {
+      s.flexGrow = 0;
+      s.flexShrink = 0;
+      s.flexBasis = "auto";
+    }
   } else {
     s.width = box.widthValue || "auto";
-    if (parentDisplay === "stack-h") s.flexShrink = 0;
+    if (parentDisplay === "stack-h") {
+      s.flexGrow = 0;
+      s.flexShrink = 0;
+      s.flexBasis = "auto";
+    }
   }
 
   if (box.heightMode === "fill") {
     if (parentDisplay === "stack-v") {
-      s.flex = "1 1 0%";
+      s.flexGrow = 1;
+      s.flexShrink = 1;
+      s.flexBasis = "0%";
       s.minHeight = 0;
     } else {
       s.height = "100%";
@@ -319,7 +331,9 @@ export function StudioNodeRenderer({
       liveOverrideStyle.minWidth = 0;
       liveOverrideStyle.maxWidth = "none";
       if (parentDisplay === "stack-h") {
-        liveOverrideStyle.flex = "0 0 auto";
+        liveOverrideStyle.flexGrow = 0;
+        liveOverrideStyle.flexShrink = 0;
+        liveOverrideStyle.flexBasis = "auto";
       }
     }
     if (activeLiveBox.height !== undefined) {
@@ -327,7 +341,9 @@ export function StudioNodeRenderer({
       liveOverrideStyle.minHeight = 0;
       liveOverrideStyle.maxHeight = "none";
       if (parentDisplay === "stack-v") {
-        liveOverrideStyle.flex = "0 0 auto";
+        liveOverrideStyle.flexGrow = 0;
+        liveOverrideStyle.flexShrink = 0;
+        liveOverrideStyle.flexBasis = "auto";
       }
     }
     if (activeLiveBox.left !== undefined) {

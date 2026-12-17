@@ -852,6 +852,7 @@ ${actionEntries.join("\n")}
   const nextNavImports = new Set<string>();
   const reactImports = new Set<string>();
   const customImports = new Set<string>();
+  const lucideImports = new Set<string>();
   let needsFramerMotion = false;
   let needsAnimatePresence = false;
   let needsReadFieldHelper = false;
@@ -1407,6 +1408,41 @@ ${actionEntries.join("\n")}
         nextImports.add('import Link from "next/link";');
         const pm = item.propMappings || {};
         const title = renderTextSlotContent(item, "sidebarTitle", pm.sidebarTitle || labelText);
+        const subtitle = renderTextSlotContent(item, "sidebarSubtitle", pm.sidebarSubtitle || "");
+        const side = pm.sidebarSide === "right" ? "right" : "left";
+        const variant =
+          pm.sidebarVariant === "floating" || pm.sidebarVariant === "inset"
+            ? pm.sidebarVariant
+            : item.variant === "floating" || item.variant === "inset"
+              ? item.variant
+              : "sidebar";
+        const collapsible =
+          pm.sidebarCollapsible === "offcanvas" || pm.sidebarCollapsible === "none"
+            ? pm.sidebarCollapsible
+            : "icon";
+        const showSearch = Boolean(pm.sidebarShowSearch);
+        const showTrigger = pm.sidebarShowTrigger ?? true;
+        const showRail = pm.sidebarShowRail ?? true;
+
+        const sidebarSymbols = [
+          "SidebarProvider",
+          "Sidebar",
+          "SidebarHeader",
+          "SidebarContent",
+          "SidebarGroup",
+          "SidebarGroupLabel",
+          "SidebarGroupContent",
+          "SidebarMenu",
+          "SidebarMenuItem",
+          "SidebarMenuButton",
+          "SidebarSeparator",
+        ];
+        if (showSearch) sidebarSymbols.push("SidebarInput");
+        if (showTrigger && collapsible !== "none") sidebarSymbols.push("SidebarTrigger");
+        if (showRail && collapsible !== "none") sidebarSymbols.push("SidebarRail");
+
+        lucideImports.add("PanelLeft");
+
         const groups =
           pm.sidebarGroups && pm.sidebarGroups.length > 0
             ? pm.sidebarGroups
@@ -1415,29 +1451,92 @@ ${actionEntries.join("\n")}
                   id: "grp-1",
                   label: "Navigation",
                   items: pm.sidebarStaticItems || [
-                    { id: "s1", name: "Dashboard", link: "/dashboard" },
-                    { id: "s2", name: "Settings", link: "/settings" },
+                    { id: "s1", name: "Dashboard", link: "/dashboard", icon: "LayoutDashboard" },
+                    { id: "s2", name: "Settings", link: "/settings", icon: "Settings" },
                   ],
                 },
               ];
+
+        const headerSlotJsx =
+          item.slots?.header && item.slots.header.children.length > 0
+            ? renderSlotChildrenJsx(item, "header", depth + 3)
+            : "";
+        const contentSlotJsx =
+          item.slots?.content && item.slots.content.children.length > 0
+            ? renderSlotChildrenJsx(item, "content", depth + 3)
+            : "";
+        const footerSlotJsx =
+          item.slots?.footer && item.slots.footer.children.length > 0
+            ? renderSlotChildrenJsx(item, "footer", depth + 3)
+            : "";
+
+        if (footerSlotJsx) {
+          sidebarSymbols.push("SidebarFooter");
+        }
+
         const groupsJsx = groups
           .map((g) => {
             const itemsJsx = (g.items || [])
-              .map(
-                (it) =>
-                  `<Link key="${it.id}" href="${it.link || "#"}" className="block px-2.5 py-1.5 rounded-md text-xs text-muted-foreground hover:bg-accent hover:text-foreground">${it.name}</Link>`,
-              )
-              .join("\n            ");
-            return `<div key="${g.id}" className="space-y-1">
-            <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">${g.label || "Group"}</div>
-            ${itemsJsx}
-          </div>`;
+              .map((it) => {
+                const iconSym = it.icon && /^[A-Za-z][A-Za-z0-9]*$/.test(it.icon) ? it.icon : "Folder";
+                lucideImports.add(iconSym);
+                if (it.badge) sidebarSymbols.push("SidebarMenuBadge");
+                const badgeJsx = it.badge
+                  ? `<SidebarMenuBadge>${it.badge}</SidebarMenuBadge>`
+                  : "";
+                let subJsx = "";
+                if (Array.isArray(it.subItems) && it.subItems.length > 0) {
+                  sidebarSymbols.push("SidebarMenuSub", "SidebarMenuSubItem", "SidebarMenuSubButton");
+                  const subItemsStr = it.subItems
+                    .map(
+                      (sub) =>
+                        `<SidebarMenuSubItem key=${JSON.stringify(sub.id)}><SidebarMenuSubButton asChild><Link href=${JSON.stringify(sub.link || "#")}><span>${sub.name}</span></Link></SidebarMenuSubButton></SidebarMenuSubItem>`,
+                    )
+                    .join("");
+                  subJsx = `<SidebarMenuSub>${subItemsStr}</SidebarMenuSub>`;
+                }
+                const activeAttr = it.isActive ? " isActive" : "";
+                return `<SidebarMenuItem key=${JSON.stringify(it.id)}><SidebarMenuButton asChild${activeAttr} tooltip=${JSON.stringify(it.name)}><Link href=${JSON.stringify(it.link || "#")}><${iconSym} /><span>${it.name}</span></Link></SidebarMenuButton>${badgeJsx}${subJsx}</SidebarMenuItem>`;
+              })
+              .join("\n                ");
+            return `<SidebarGroup key=${JSON.stringify(g.id)}>
+              <SidebarGroupLabel>${g.label || "Navigation"}</SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  ${itemsJsx}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>`;
           })
-          .join("\n          ");
-        return `<aside className="w-full h-full border-r border-border bg-sidebar/70 p-3 flex flex-col gap-4">
-          <div className="font-semibold text-sm px-2">${title}</div>
-          ${groupsJsx}
-        </aside>`;
+          .join("\n            ");
+
+        addShadcnImport("@workspace/ui/components/sidebar", sidebarSymbols);
+
+        return `<SidebarProvider className="min-h-0 h-full w-auto">
+          <Sidebar side="${side}" variant="${variant}" collapsible="${collapsible}">
+            <SidebarHeader>
+              <div className="flex items-center justify-between gap-2 px-2 py-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  <PanelLeft className="size-4 shrink-0" />
+                  <div className="grid text-left text-xs leading-tight min-w-0 group-data-[collapsible=icon]:hidden">
+                    <span className="truncate font-semibold">${title}</span>
+                    ${subtitle ? `<span className="truncate text-[10px] text-muted-foreground">${subtitle}</span>` : ""}
+                  </div>
+                </div>
+                ${showTrigger && collapsible !== "none" ? `<SidebarTrigger />` : ""}
+              </div>
+              ${showSearch ? `<SidebarInput placeholder="Search..." />` : ""}
+              ${headerSlotJsx}
+            </SidebarHeader>
+            <SidebarSeparator />
+            <SidebarContent>
+              ${groupsJsx}
+              ${contentSlotJsx ? `<SidebarGroup><SidebarGroupContent>${contentSlotJsx}</SidebarGroupContent></SidebarGroup>` : ""}
+            </SidebarContent>
+            ${footerSlotJsx ? `<SidebarFooter>\n              ${footerSlotJsx}\n            </SidebarFooter>` : ""}
+            ${showRail && collapsible !== "none" ? `<SidebarRail />` : ""}
+          </Sidebar>
+        </SidebarProvider>`;
       }
       case "breadcrumb": {
         addShadcnImport("@workspace/ui/components/breadcrumb", [
@@ -1786,12 +1885,17 @@ ${actionEntries.join("\n")}
         "dropdown-menu",
         "pagination",
         "chat",
+        "sidebar",
       ].includes(c.componentType),
     );
 
   const shadcnImportLines = Array.from(shadcnImportMap.entries()).map(
     ([mod, syms]) => `import { ${Array.from(syms).sort().join(", ")} } from "${mod}";`,
   );
+  const lucideImportLine =
+    lucideImports.size > 0
+      ? `import { ${Array.from(lucideImports).sort().join(", ")} } from "lucide-react";\n`
+      : "";
 
   const nextNavImportLine =
     nextNavImports.size > 0
@@ -1832,7 +1936,7 @@ ${actionEntries.join("\n")}
 
   const uiTsxCode = `${isClientComponent ? '"use client";\n\n' : ""}${reactImportLine}
 import styles from "./${compName}.module.css";
-${controllerImportLine}${nextNavImportLine}${Array.from(nextImports).join("\n")}${nextImports.size > 0 ? "\n" : ""}${shadcnImportLines.join("\n")}${shadcnImportLines.length > 0 ? "\n" : ""}${Array.from(customImports).join("\n")}${customImports.size > 0 ? "\n" : ""}${framerImport}${readFieldHelperCode}
+${controllerImportLine}${nextNavImportLine}${Array.from(nextImports).join("\n")}${nextImports.size > 0 ? "\n" : ""}${shadcnImportLines.join("\n")}${shadcnImportLines.length > 0 ? "\n" : ""}${lucideImportLine}${Array.from(customImports).join("\n")}${customImports.size > 0 ? "\n" : ""}${framerImport}${readFieldHelperCode}
 ${propsInterface}
 
 export function ${compName}(${propsDestructure}) {

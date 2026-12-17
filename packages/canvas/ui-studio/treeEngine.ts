@@ -484,7 +484,7 @@ export function getDefaultBoxForComponentType(
     case "topbar":
       return { position: "sticky", pins: { top: "0px" }, widthMode: "fill", heightMode: "hug", zIndex: 30 };
     case "sidebar":
-      return { position: "sticky", pins: { top: "0px" }, widthMode: "fixed", widthValue: "240px", heightMode: "fill", zIndex: 20 };
+      return { position: "sticky", pins: { top: "0px" }, widthMode: "hug", heightMode: "fill", minHeight: "420px", zIndex: 20 };
     case "button":
     case "button-group":
     case "badge":
@@ -543,6 +543,41 @@ export function getDefaultBoxForComponentType(
     default:
       return { position: "relative", widthMode: "fill", heightMode: "hug" };
   }
+}
+
+export function createDefaultSidebarSlots(
+  nodeId: string,
+  existingSlots?: Record<string, StudioFrameNode>,
+): Record<string, StudioFrameNode> {
+  return {
+    ...(existingSlots || {}),
+    header:
+      existingSlots?.header ||
+      createStudioSlotFrame(`${nodeId}-slot-header`, "Sidebar Header", {
+        gap: 6,
+      }),
+    content:
+      existingSlots?.content ||
+      createStudioSlotFrame(`${nodeId}-slot-content`, "Sidebar Content", {
+        gap: 8,
+      }),
+    footer:
+      existingSlots?.footer ||
+      createStudioSlotFrame(`${nodeId}-slot-footer`, "Sidebar Footer", {
+        gap: 6,
+      }),
+  };
+}
+
+export function ensureSidebarSlots(node: StudioComponentNode): StudioComponentNode {
+  if (node.componentType !== "sidebar") return node;
+  if (node.slots?.header && node.slots?.content && node.slots?.footer) {
+    return node;
+  }
+  return {
+    ...node,
+    slots: createDefaultSidebarSlots(node.id, node.slots),
+  };
 }
 
 export function buildDefaultStudioNode(params: {
@@ -619,6 +654,34 @@ export function buildDefaultStudioNode(params: {
     stackTier: spec.defaultStackTier,
     customComponentId,
   };
+
+  if (componentType === "sidebar") {
+    comp.variant = "sidebar";
+    comp.propMappings = {
+      sidebarTitle: name === "Sidebar" ? "Workspace" : name,
+      sidebarSubtitle: "App Router",
+      sidebarVariant: "sidebar",
+      sidebarSide: "left",
+      sidebarCollapsible: "icon",
+      sidebarShowTrigger: true,
+      sidebarShowRail: true,
+      sidebarShowSearch: false,
+      sidebarNavMode: "static",
+      sidebarGroups: [
+        {
+          id: "grp-main",
+          label: "Navigation",
+          mode: "static",
+          items: [
+            { id: "nav-1", name: "Dashboard", link: "/dashboard", icon: "LayoutDashboard", isActive: true },
+            { id: "nav-2", name: "Projects", link: "/projects", icon: "Folder" },
+            { id: "nav-3", name: "Settings", link: "/settings", icon: "Settings" },
+          ],
+        },
+      ],
+    };
+    comp.slots = createDefaultSidebarSlots(id);
+  }
 
   if (componentType === "link") {
     comp.href = "/";
@@ -867,13 +930,19 @@ function convertSectionBindingToStudioNode(
       ? `${Math.round((b.grid.colSpan / 12) * 100)}%`
       : undefined;
 
+  const isSidebar = b.componentType === "sidebar";
+  const resolvedVariant = isSidebar
+    ? b.propMappings?.sidebarVariant ||
+      (b.variant === "floating" || b.variant === "inset" ? b.variant : "sidebar")
+    : b.variant;
+
   return {
     id: b.id,
     nodeType: "component",
     name: b.name,
     label: b.label || b.name,
     componentType: b.componentType,
-    variant: b.variant,
+    variant: resolvedVariant,
     description: b.description,
     valueStateName: b.valueStateName,
     valueStateId: b.valueStateId,
@@ -898,6 +967,7 @@ function convertSectionBindingToStudioNode(
     stackTier: b.stackTier,
     zOrder: b.zOrder,
     customComponentId: b.customComponentId,
+    ...(isSidebar ? { slots: createDefaultSidebarSlots(b.id) } : {}),
     layout: {
       ...baseBox,
       ...(widthRatio ? { widthMode: "relative", widthValue: widthRatio } : {}),

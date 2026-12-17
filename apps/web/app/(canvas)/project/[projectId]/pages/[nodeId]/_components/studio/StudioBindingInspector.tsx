@@ -29,8 +29,11 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { Badge } from "@workspace/ui/components/badge";
-import { Box, Plus, Trash2 } from "lucide-react";
+import { Box, Plus, Trash2, Wand2 } from "lucide-react";
+import { toast } from "sonner";
 import type { AppRouterTreeEntry } from "./studioLayoutUtils";
+import { StudioSidebarInspector } from "./StudioSidebarInspector";
+import { buildFakeDataPatchForNode } from "./studioFakeData";
 
 const NONE_VALUE = "__none__";
 
@@ -491,8 +494,40 @@ export function StudioBindingInspector({
     onUpdateNode(selectedNode.id, patch);
   };
 
+  if (selectedNode.componentType === "sidebar") {
+    return (
+      <div className="space-y-4">
+        <StudioSidebarInspector
+          selectedNode={selectedNode}
+          appRouterEntries={appRouterEntries}
+          onUpdateNode={onUpdateNode}
+          onSelectNode={onSelectNode}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background/50 px-2 py-1.5">
+        <span className="text-[10px] font-medium text-muted-foreground">
+          Sample Preview Data
+        </span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            onUpdateNode(selectedNode.id, buildFakeDataPatchForNode(selectedNode));
+            toast.success(`Populated sample data for ${selectedNode.label || selectedNode.name}`);
+          }}
+          className="h-6 px-2 text-[10px] gap-1"
+        >
+          <Wand2 className="w-3 h-3 text-primary" />
+          Populate Fake Data
+        </Button>
+      </div>
+
       {/* 1. Content & Props */}
       {contentProps.length > 0 && (
         <div className="space-y-2">

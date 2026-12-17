@@ -633,7 +633,46 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   sidebar: {
     componentType: "sidebar",
     props: [
-      { key: "sidebarTitle", label: "Sidebar Title", kind: "text", category: "content", placeholder: "Navigation" },
+      { key: "sidebarTitle", label: "Sidebar Title", kind: "text", category: "content", placeholder: "Workspace" },
+      { key: "sidebarSubtitle", label: "Subtitle", kind: "text", category: "content", placeholder: "Enterprise" },
+      {
+        key: "sidebarVariant",
+        label: "Variant",
+        kind: "enum",
+        category: "content",
+        defaultValue: "sidebar",
+        enumOptions: [
+          { value: "sidebar", label: "Sidebar" },
+          { value: "floating", label: "Floating" },
+          { value: "inset", label: "Inset" },
+        ],
+      },
+      {
+        key: "sidebarSide",
+        label: "Side",
+        kind: "enum",
+        category: "content",
+        defaultValue: "left",
+        enumOptions: [
+          { value: "left", label: "Left" },
+          { value: "right", label: "Right" },
+        ],
+      },
+      {
+        key: "sidebarCollapsible",
+        label: "Collapsible",
+        kind: "enum",
+        category: "content",
+        defaultValue: "icon",
+        enumOptions: [
+          { value: "icon", label: "Icon" },
+          { value: "offcanvas", label: "Offcanvas" },
+          { value: "none", label: "None" },
+        ],
+      },
+      { key: "sidebarShowSearch", label: "Show Search Input", kind: "boolean", category: "content", defaultValue: false },
+      { key: "sidebarShowTrigger", label: "Show Trigger", kind: "boolean", category: "content", defaultValue: true },
+      { key: "sidebarShowRail", label: "Show Rail", kind: "boolean", category: "content", defaultValue: true },
     ],
     events: [],
   },
@@ -847,6 +886,23 @@ export function resolveNodeBinding(
       return { kind: "static", value: pm.showAuthButtons ?? true };
     case "sidebarTitle":
       return { kind: "static", value: pm.sidebarTitle || node.label || node.name || "Navigation" };
+    case "sidebarSubtitle":
+      return { kind: "static", value: pm.sidebarSubtitle || "" };
+    case "sidebarVariant":
+      return {
+        kind: "static",
+        value: pm.sidebarVariant || (node.variant === "floating" || node.variant === "inset" ? node.variant : "sidebar"),
+      };
+    case "sidebarSide":
+      return { kind: "static", value: pm.sidebarSide || "left" };
+    case "sidebarCollapsible":
+      return { kind: "static", value: pm.sidebarCollapsible || "icon" };
+    case "sidebarShowSearch":
+      return { kind: "static", value: pm.sidebarShowSearch ?? false };
+    case "sidebarShowTrigger":
+      return { kind: "static", value: pm.sidebarShowTrigger ?? true };
+    case "sidebarShowRail":
+      return { kind: "static", value: pm.sidebarShowRail ?? true };
     case "showPercent":
       return { kind: "static", value: pm.showPercent ?? true };
 
