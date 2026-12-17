@@ -72,6 +72,7 @@ export interface StudioNodeRendererProps {
     artboardId: string,
     nodeEl: HTMLElement,
   ) => void;
+  onNavigateRoute?: (href: string) => void;
 }
 
 function mapJustifyCss(j?: string): React.CSSProperties["justifyContent"] {
@@ -273,6 +274,7 @@ export function StudioNodeRenderer({
   onDragOverNode,
   onDropNode,
   onStartFreeDrag,
+  onNavigateRoute,
 }: StudioNodeRendererProps) {
   const [editingText, setEditingText] = useState(false);
   const [draftText, setDraftText] = useState(node.label || node.name || "");
@@ -487,6 +489,9 @@ export function StudioNodeRenderer({
       if (renderChildrenSlot) {
         return renderChildrenSlot(node);
       }
+      if (devicePreview) {
+        return null;
+      }
       return (
         <div
           data-testid="children-slot-placeholder"
@@ -561,6 +566,7 @@ export function StudioNodeRenderer({
           onDragOverNode={onDragOverNode}
           onDropNode={onDropNode}
           onStartFreeDrag={onStartFreeDrag}
+          onNavigateRoute={onNavigateRoute}
         />
       ));
     }
@@ -592,6 +598,22 @@ export function StudioNodeRenderer({
     }
 
     if (node.componentType === "link") {
+      if (devicePreview) {
+        return (
+          <a
+            href={node.linkTo || "#"}
+            onClick={(e) => {
+              e.preventDefault();
+              if (node.linkTo && onNavigateRoute) {
+                onNavigateRoute(node.linkTo);
+              }
+            }}
+            className="inline-flex items-center text-sm font-medium text-primary underline underline-offset-4 cursor-pointer hover:opacity-80 transition-opacity"
+          >
+            {node.label || node.name || "Link"}
+          </a>
+        );
+      }
       return (
         <span className="inline-flex items-center text-sm font-medium text-primary underline underline-offset-4">
           {node.label || node.name || "Link"}
@@ -629,6 +651,7 @@ export function StudioNodeRenderer({
         )}
         readOnly={readOnly}
         devicePreview={devicePreview}
+        onNavigateRoute={onNavigateRoute}
         renderSlotFrame={(slotFrame) => (
           <StudioNodeRenderer
             key={slotFrame.id}
@@ -657,6 +680,7 @@ export function StudioNodeRenderer({
             onDragOverNode={onDragOverNode}
             onDropNode={onDropNode}
             onStartFreeDrag={onStartFreeDrag}
+            onNavigateRoute={onNavigateRoute}
           />
         )}
         onOpenOverlay={onOpenOverlay}
@@ -706,16 +730,28 @@ export function StudioNodeRenderer({
         onStartFreeDrag?.(e, node, artboardId, elRef.current);
       }}
       onMouseOver={(e) => {
-        if (readOnly) return;
+        if (readOnly || devicePreview) return;
         e.stopPropagation();
         onHoverNode(node.id, artboardId);
       }}
       onMouseOut={(e) => {
-        if (readOnly) return;
+        if (readOnly || devicePreview) return;
         e.stopPropagation();
         if (hoveredNodeId === node.id) onHoverNode(null, artboardId);
       }}
       onClick={(e) => {
+        if (devicePreview) {
+          if (
+            node.linkTo &&
+            !(node.nodeType === "component" && node.interactionKind === "overlay") &&
+            !(node.nodeType === "component" && node.componentType === "button") &&
+            !(node.nodeType === "component" && node.componentType === "link")
+          ) {
+            e.stopPropagation();
+            onNavigateRoute?.(node.linkTo);
+          }
+          return;
+        }
         if (readOnly) {
           return;
         }
@@ -723,6 +759,7 @@ export function StudioNodeRenderer({
         onSelectNode(node.id);
       }}
       onDoubleClick={(e) => {
+        if (devicePreview) return;
         e.stopPropagation();
         if (readOnly) {
           onDoubleClickReadOnlyNode?.();
@@ -741,7 +778,11 @@ export function StudioNodeRenderer({
       style={combinedStyle}
       className={cn(
         "group relative transition-shadow",
-        readOnly && node.nodeType === "component" && "opacity-90",
+        !devicePreview && readOnly && node.nodeType === "component" && "opacity-90",
+        devicePreview &&
+          node.linkTo &&
+          !(node.nodeType === "component" && node.interactionKind === "overlay") &&
+          "cursor-pointer",
         isDropHighlightFrame && "ring-2 ring-emerald-500/80 bg-emerald-500/5",
         showInlineSelection &&
         isParentOfSelected &&

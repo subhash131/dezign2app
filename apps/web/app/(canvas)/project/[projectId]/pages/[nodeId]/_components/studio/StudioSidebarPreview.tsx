@@ -58,6 +58,7 @@ interface StudioSidebarPreviewProps {
   readOnly?: boolean;
   devicePreview?: boolean;
   renderSlotFrame?: (slotFrame: StudioFrameNode, slotKey: string) => React.ReactNode;
+  onNavigateRoute?: (href: string) => void;
 }
 
 export function StudioSidebarPreview({
@@ -68,8 +69,10 @@ export function StudioSidebarPreview({
   readOnly = false,
   devicePreview = false,
   renderSlotFrame,
+  onNavigateRoute,
 }: StudioSidebarPreviewProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const source: StudioComponentNode | SectionComponentBinding = studioNode ?? binding;
   const pm = source.propMappings || {};
@@ -348,9 +351,11 @@ export function StudioSidebarPreview({
               <div className="relative px-1">
                 <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-2 pointer-events-none" />
                 <SidebarInput
-                  readOnly
+                  readOnly={!devicePreview}
+                  value={devicePreview ? searchQuery : ""}
+                  onChange={devicePreview ? (e) => setSearchQuery(e.target.value) : undefined}
                   placeholder="Search..."
-                  className="h-7 pl-7 text-xs pointer-events-none"
+                  className={cn("h-7 pl-7 text-xs", !devicePreview && "pointer-events-none")}
                 />
               </div>
             )}
@@ -365,12 +370,19 @@ export function StudioSidebarPreview({
           <SidebarSeparator />
 
           <SidebarContent>
-            {groups.map((grp, grpIdx) => (
+            {groups.map((grp, grpIdx) => {
+              const normalizedQuery = devicePreview ? searchQuery.trim().toLowerCase() : "";
+              const visibleItems = normalizedQuery
+                ? grp.items.filter((item) =>
+                    item.name.toLowerCase().includes(normalizedQuery),
+                  )
+                : grp.items;
+              return (
               <SidebarGroup key={grp.id}>
                 {!isIconCollapsed && (
                   <SidebarGroupLabel className="justify-between gap-1">
                     <span className="truncate">{grp.label}</span>
-                    {grp.mode === "dynamic" && (
+                    {!devicePreview && grp.mode === "dynamic" && (
                       <span className="text-[9px] font-mono text-sky-400">
                         {grp.bindingName ? `{${grp.bindingName}}` : "dynamic"}
                       </span>
@@ -380,8 +392,8 @@ export function StudioSidebarPreview({
 
                 <SidebarGroupContent>
                   <SidebarMenu className={isIconCollapsed ? "items-center" : undefined}>
-                    {grp.items.length > 0 ? (
-                      grp.items.map((item, idx) => {
+                    {visibleItems.length > 0 ? (
+                      visibleItems.map((item, idx) => {
                         const ItemIcon = resolveSidebarLucideIcon(
                           item.icon,
                           grpIdx * 3 + idx,
@@ -399,6 +411,11 @@ export function StudioSidebarPreview({
                             <SidebarMenuButton
                               isActive={Boolean(item.isActive)}
                               tooltip={item.name}
+                              onClick={
+                                devicePreview && item.link && onNavigateRoute
+                                  ? () => onNavigateRoute(item.link!)
+                                  : undefined
+                              }
                               className={cn(
                                 isIconCollapsed && "justify-center px-2",
                               )}
@@ -412,7 +429,7 @@ export function StudioSidebarPreview({
                             {!isIconCollapsed && item.badge && (
                               <SidebarMenuBadge>{item.badge}</SidebarMenuBadge>
                             )}
-                            {!isIconCollapsed && !item.badge && isAction && (
+                            {!isIconCollapsed && !devicePreview && !item.badge && isAction && (
                               <SidebarMenuBadge className="text-[9px] font-mono text-amber-400">
                                 action
                               </SidebarMenuBadge>
@@ -422,7 +439,14 @@ export function StudioSidebarPreview({
                               <SidebarMenuSub>
                                 {item.subItems!.map((sub, subIdx) => (
                                   <SidebarMenuSubItem key={sub.id || subIdx}>
-                                    <SidebarMenuSubButton asChild>
+                                    <SidebarMenuSubButton
+                                      asChild
+                                      onClick={
+                                        devicePreview && sub.link && onNavigateRoute
+                                          ? () => onNavigateRoute(sub.link!)
+                                          : undefined
+                                      }
+                                    >
                                       <span className="cursor-pointer truncate">
                                         {sub.name}
                                       </span>
@@ -438,9 +462,11 @@ export function StudioSidebarPreview({
                       !isIconCollapsed && (
                         <div className="px-2 py-1.5 mx-1 rounded border border-dashed border-sidebar-border text-[10px] text-sidebar-foreground/70 flex items-center justify-between">
                           <span>Dynamic items</span>
-                          <Badge variant="outline" className="text-[9px] px-1 py-0 font-mono">
-                            {grp.bindingName || "store"}
-                          </Badge>
+                          {!devicePreview && (
+                            <Badge variant="outline" className="text-[9px] px-1 py-0 font-mono">
+                              {grp.bindingName || "store"}
+                            </Badge>
+                          )}
                         </div>
                       )
                     ) : (
@@ -453,7 +479,8 @@ export function StudioSidebarPreview({
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>
-            ))}
+              );
+            })}
 
             {hasContentSlot && !isIconCollapsed && (
               <SidebarGroup>

@@ -113,6 +113,7 @@ export interface StudioDesignStageProps {
   onMoveNode: (nodeId: string, targetFrameId: string, targetIndex?: number) => void;
   onOpenOverlay: (nodeId: string) => void;
   onCloseOverlay: () => void;
+  onNavigateRoute?: (href: string) => void;
 }
 
 const CHILDREN_SLOT_NONE_VALUE = "__children_slot__";
@@ -177,6 +178,7 @@ export function StudioDesignStage({
   onMoveNode,
   onOpenOverlay,
   onCloseOverlay,
+  onNavigateRoute,
 }: StudioDesignStageProps) {
   const [hoveredTarget, setHoveredTarget] = useState<HoveredOverlayTarget | null>(null);
   const [hoveredAncestorLayoutId, setHoveredAncestorLayoutId] = useState<string | null>(null);
@@ -234,8 +236,19 @@ export function StudioDesignStage({
   const suppressNextClickRef = useRef(false);
   const interactionCleanupRef = useRef<(() => void) | null>(null);
 
-  const showInlineSelection = showInlineSelectionProp ?? inlineSelectionToggle;
+  const showInlineSelection = devicePreview
+    ? false
+    : (showInlineSelectionProp ?? inlineSelectionToggle);
   const hoveredNodeId = hoveredTarget?.nodeId ?? null;
+
+  useEffect(() => {
+    if (devicePreview) {
+      setHoveredTarget(null);
+      setHoveredAncestorLayoutId(null);
+      updateDropTarget(null);
+      setActiveLiveBox(null);
+    }
+  }, [devicePreview, updateDropTarget]);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
@@ -303,7 +316,7 @@ export function StudioDesignStage({
       artboardIds: activeArtboardIds,
       selectedNodeId,
       hoveredTarget,
-      enabled: true,
+      enabled: !devicePreview,
       layoutDeps: [
         studioRoot,
         viewport,
@@ -1192,11 +1205,12 @@ export function StudioDesignStage({
                         onSelectNode={() => {}}
                         onHoverNode={() => {}}
                         onDoubleClickReadOnlyNode={() => {
-                          if (previewChildPageNode) {
+                          if (!devicePreview && previewChildPageNode) {
                             onSelectTargetNode(previewChildPageNode.id);
                           }
                         }}
                         onUpdateNode={() => {}}
+                        onNavigateRoute={onNavigateRoute}
                       />
                     </div>
                   )
@@ -1204,6 +1218,7 @@ export function StudioDesignStage({
             }
             onSelectNode={onSelectNode}
             onHoverNode={(nodeId, abId) => {
+              if (devicePreview) return;
               setHoveredTarget(nodeId ? { nodeId, artboardId: abId } : null);
               if (nodeId) {
                 setHoveredAncestorLayoutId(null);
@@ -1218,6 +1233,7 @@ export function StudioDesignStage({
             onDragOverNode={handleDragOverNode}
             onDropNode={handleDropNode}
             onStartFreeDrag={handleStartFreeDrag}
+            onNavigateRoute={onNavigateRoute}
           />
         );
       }
@@ -1229,12 +1245,13 @@ export function StudioDesignStage({
 
       const ancestorNode = seg.node;
       const ancestorRoot = resolveNodeStudioRoot(ancestorNode);
-      const isAncestorHovered = hoveredAncestorLayoutId === ancestorNode.id;
+      const isAncestorHovered = !devicePreview && hoveredAncestorLayoutId === ancestorNode.id;
       return (
         <div
           key={`${artboardId}-ancestor-${ancestorNode.id}`}
           data-testid={`ancestor-layout-${ancestorNode.id}`}
           onMouseOver={(e) => {
+            if (devicePreview) return;
             e.stopPropagation();
             setHoveredAncestorLayoutId(ancestorNode.id);
           }}
@@ -1301,8 +1318,11 @@ export function StudioDesignStage({
             )}
             onSelectNode={() => {}}
             onHoverNode={() => {}}
-            onDoubleClickReadOnlyNode={() => onSelectTargetNode(ancestorNode.id)}
+            onDoubleClickReadOnlyNode={() => {
+              if (!devicePreview) onSelectTargetNode(ancestorNode.id);
+            }}
             onUpdateNode={() => {}}
+            onNavigateRoute={onNavigateRoute}
           />
         </div>
       );
@@ -1393,7 +1413,7 @@ export function StudioDesignStage({
             </div>
           )}
 
-          {showInlineSelectionProp === undefined && (
+          {!devicePreview && showInlineSelectionProp === undefined && (
             <Button
               type="button"
               variant={inlineSelectionToggle ? "secondary" : "ghost"}
@@ -1474,7 +1494,11 @@ export function StudioDesignStage({
               e.stopPropagation();
             }
           }}
-          onClick={() => onSelectNode(studioRoot.id)}
+          onClick={() => {
+            if (!devicePreview) {
+              onSelectNode(studioRoot.id);
+            }
+          }}
           onDragLeave={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget as Node)) {
               updateDropTarget(null);
@@ -1574,7 +1598,7 @@ export function StudioDesignStage({
           activeLiveBox={activeLiveBox}
           dropTarget={dropTarget}
           hoveredLabel={hoveredStudioNode ? hoveredStudioNode.label || hoveredStudioNode.name : null}
-          visible={!overlayNode}
+          visible={!overlayNode && !devicePreview}
           onStartResize={handleStartResize}
           onResetSizeAxis={handleResetSizeAxis}
         />

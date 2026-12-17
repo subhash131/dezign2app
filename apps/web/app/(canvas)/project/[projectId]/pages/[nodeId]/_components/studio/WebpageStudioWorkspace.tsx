@@ -1095,10 +1095,37 @@ export function WebpageStudioWorkspace({
     [studioRoot, selectedNodeId],
   );
 
+  const handleNavigateRoute = useCallback(
+    (href: string) => {
+      const normalized = href.trim();
+      if (!normalized || normalized === "#") return;
+      const trimmed =
+        normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
+      const match = appRouterEntries.find(
+        (entry) =>
+          entry.kind === "page" &&
+          (entry.routeUrl === normalized ||
+            entry.routeUrl === trimmed ||
+            entry.label === normalized),
+      );
+      if (match) {
+        setActiveTargetNodeId(match.node.id);
+      }
+    },
+    [appRouterEntries],
+  );
+
   // Keyboard shortcuts: Delete, Wrap (Ctrl/Cmd+G), Ungroup (Ctrl/Cmd+Shift+G), Duplicate (Ctrl/Cmd+D)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || customModalOpen || activeOverlayNodeId) return;
+      if (
+        e.defaultPrevented ||
+        devicePreview ||
+        customModalOpen ||
+        activeOverlayNodeId
+      ) {
+        return;
+      }
 
       const target = e.target;
       if (target instanceof HTMLElement) {
@@ -1156,6 +1183,7 @@ export function WebpageStudioWorkspace({
   }, [
     selectedNode,
     studioRoot.id,
+    devicePreview,
     customModalOpen,
     activeOverlayNodeId,
     handleDeleteNode,
@@ -1261,7 +1289,16 @@ export function WebpageStudioWorkspace({
             variant={devicePreview ? "default" : "outline"}
             size="sm"
             className="h-7 px-2.5 text-[11px] gap-1.5"
-            onClick={() => setDevicePreview((prev) => !prev)}
+            onClick={() =>
+              setDevicePreview((prev) => {
+                const next = !prev;
+                if (next) {
+                  setActiveOverlayNodeId(null);
+                  setActiveDrag(null);
+                }
+                return next;
+              })
+            }
             title="Preview inside device & browser frame with viewport clipping"
           >
             <MonitorSmartphone className="w-3.5 h-3.5" />
@@ -1563,6 +1600,7 @@ export function WebpageStudioWorkspace({
           onMoveNode={handleMoveNode}
           onOpenOverlay={(nId) => setActiveOverlayNodeId(nId)}
           onCloseOverlay={() => setActiveOverlayNodeId(null)}
+          onNavigateRoute={handleNavigateRoute}
         />
 
         <ResizableStudioSidebar

@@ -20,7 +20,10 @@ import {
 } from "@workspace/ui/components/popover";
 import { cn } from "@workspace/ui/lib/utils";
 import { X } from "lucide-react";
-import { LIGHT_PREVIEW_CSS_VARS } from "./StudioBrickRenderer";
+import {
+  LIGHT_PREVIEW_CSS_VARS,
+  LIGHT_PREVIEW_POPOVER_STYLE,
+} from "./StudioBrickRenderer";
 import { StudioNodeRenderer } from "./StudioNodeRenderer";
 import { StudioDropTarget } from "./studioInteractions";
 
@@ -284,7 +287,7 @@ export function StudioOverlaySubArtboard({
             }}
             onClick={stopProp}
             className={cn("z-[10051]", themeSurface)}
-            style={!darkPreview ? LIGHT_PREVIEW_CSS_VARS : undefined}
+            style={!darkPreview ? LIGHT_PREVIEW_POPOVER_STYLE : undefined}
           >
             {!hasCustomPopoverContent &&
               !hasCustomPopoverHeader &&

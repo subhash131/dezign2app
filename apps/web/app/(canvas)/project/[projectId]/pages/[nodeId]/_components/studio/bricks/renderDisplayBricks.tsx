@@ -1,0 +1,501 @@
+"use client";
+
+import React, { useState } from "react";
+import { Badge } from "@workspace/ui/components/badge";
+import { Input } from "@workspace/ui/components/input";
+import { Progress } from "@workspace/ui/components/progress";
+import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert";
+import { Avatar, AvatarFallback, AvatarImage } from "@workspace/ui/components/avatar";
+import { Skeleton } from "@workspace/ui/components/skeleton";
+import { Spinner } from "@workspace/ui/components/spinner";
+import { Kbd } from "@workspace/ui/components/kbd";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@workspace/ui/components/empty";
+import { Separator } from "@workspace/ui/components/separator";
+import { AspectRatio } from "@workspace/ui/components/aspect-ratio";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@workspace/ui/components/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@workspace/ui/components/table";
+import { ScrollArea } from "@workspace/ui/components/scroll-area";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@workspace/ui/components/breadcrumb";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationLink,
+  PaginationNext,
+  PaginationPrevious,
+} from "@workspace/ui/components/pagination";
+import { MessageSquare, Sparkles } from "lucide-react";
+import { cn } from "@workspace/ui/lib/utils";
+import {
+  resolvePreviewBinding,
+  resolvePreviewBool,
+  resolvePreviewNum,
+} from "../studioBindingPreview";
+import {
+  StudioBrickRenderContext,
+  styleConfigToReactStyle,
+} from "./brickRendererTypes";
+
+function InteractivePagination({
+  initialPage,
+  devicePreview,
+}: {
+  initialPage: number;
+  devicePreview: boolean;
+}) {
+  const [page, setPage] = useState(Math.max(1, Math.min(3, initialPage)));
+  const activePage = devicePreview ? page : initialPage;
+
+  return (
+    <Pagination className={cn(!devicePreview && "pointer-events-none")}>
+      <PaginationContent>
+        <PaginationItem>
+          <PaginationPrevious
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              if (devicePreview) setPage((p) => Math.max(1, p - 1));
+            }}
+          />
+        </PaginationItem>
+        {[1, 2, 3].map((p) => (
+          <PaginationItem key={p}>
+            <PaginationLink
+              href="#"
+              isActive={p === activePage}
+              onClick={(e) => {
+                e.preventDefault();
+                if (devicePreview) setPage(p);
+              }}
+            >
+              {p}
+            </PaginationLink>
+          </PaginationItem>
+        ))}
+        <PaginationItem>
+          <PaginationNext
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              if (devicePreview) setPage((p) => Math.min(3, p + 1));
+            }}
+          />
+        </PaginationItem>
+      </PaginationContent>
+    </Pagination>
+  );
+}
+
+function InteractiveChatBrick({
+  title,
+  emptyTitle,
+  placeholder,
+  devicePreview,
+}: {
+  title: string;
+  emptyTitle: string;
+  placeholder: string;
+  devicePreview: boolean;
+}) {
+  const [draft, setDraft] = useState("");
+  const [messages, setMessages] = useState<string[]>([]);
+
+  return (
+    <div className="w-full h-full rounded-lg border bg-card p-3 flex flex-col justify-between overflow-hidden gap-2">
+      <div className="flex items-center gap-2 border-b pb-2 shrink-0">
+        <MessageSquare className="w-4 h-4 text-primary" />
+        <span className="text-xs font-semibold">{title}</span>
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5 justify-center">
+        {messages.length === 0 ? (
+          <div className="flex items-center justify-center text-xs text-muted-foreground">
+            {emptyTitle}
+          </div>
+        ) : (
+          messages.map((msg, idx) => (
+            <div
+              key={idx}
+              className="self-end max-w-[85%] rounded-lg bg-primary text-primary-foreground px-2.5 py-1 text-xs"
+            >
+              {msg}
+            </div>
+          ))
+        )}
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const trimmed = draft.trim();
+          if (!devicePreview || !trimmed) return;
+          setMessages((prev) => [...prev, trimmed]);
+          setDraft("");
+        }}
+      >
+        <Input
+          readOnly={!devicePreview}
+          value={devicePreview ? draft : ""}
+          onChange={devicePreview ? (e) => setDraft(e.target.value) : undefined}
+          placeholder={placeholder}
+          className={cn("h-8 text-xs", !devicePreview && "pointer-events-none")}
+        />
+      </form>
+    </div>
+  );
+}
+
+/**
+ * Renders display, data, container, and custom Studio bricks.
+ */
+export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNode {
+  const {
+    binding,
+    source,
+    labelText,
+    devicePreview,
+    slots,
+    collection,
+    defaultOptions,
+    customComponents,
+    renderSlotOrFallback,
+    renderInnerElement,
+    onNavigateRoute,
+  } = ctx;
+
+  // Custom component preview
+  if (binding.componentType === "custom" || binding.customComponentId) {
+    const custom = customComponents.find(
+      (c) => c.id === binding.customComponentId || c.name === binding.name,
+    );
+    if (custom) {
+      return (
+        <div
+          className="w-full h-full p-3 rounded-lg border border-primary/30 bg-card flex flex-col justify-between overflow-hidden"
+          style={styleConfigToReactStyle(custom.style)}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-primary" />
+              {custom.name}
+            </span>
+            {!devicePreview && (
+              <Badge variant="outline" className="text-[9px] px-1.5 py-0">
+                {custom.mode === "code" ? "TSX Custom" : "Prefab"}
+              </Badge>
+            )}
+          </div>
+          {custom.elements && custom.elements.length > 0 ? (
+            <div className="flex flex-col gap-1.5 mt-2">
+              {custom.elements.map((el) => renderInnerElement(el))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-muted-foreground truncate mt-1">
+              {custom.description || "Custom reusable Lego brick"}
+            </p>
+          )}
+        </div>
+      );
+    }
+  }
+
+  switch (binding.componentType) {
+    case "badge":
+      return (
+        <div className="w-full h-full flex items-center">
+          <Badge variant={(binding.variant as "default" | "secondary" | "outline" | "destructive") || "secondary"}>
+            {labelText}
+          </Badge>
+        </div>
+      );
+    case "text":
+      return (
+        <div className="w-full h-full flex items-center font-medium px-1">
+          {resolvePreviewBinding(source, "text", labelText).text}
+        </div>
+      );
+    case "alert": {
+      const title = resolvePreviewBinding(source, "title", labelText).text;
+      const desc = resolvePreviewBinding(source, "description", "Status notification banner").text;
+      return (
+        <Alert
+          variant={binding.variant === "destructive" ? "destructive" : "default"}
+          className="w-full h-full py-2 px-3 overflow-hidden"
+        >
+          <AlertTitle className="text-xs font-semibold">{title}</AlertTitle>
+          <AlertDescription className="text-[11px] truncate">{desc}</AlertDescription>
+        </Alert>
+      );
+    }
+    case "avatar": {
+      const src = resolvePreviewBinding(source, "src", "").text;
+      const fallback = resolvePreviewBinding(source, "fallback", labelText.slice(0, 2).toUpperCase()).text;
+      return (
+        <div className="w-full h-full flex items-center justify-center">
+          <Avatar className="h-9 w-9">
+            {src && !src.startsWith("{") && <AvatarImage src={src} alt={labelText} />}
+            <AvatarFallback>{fallback}</AvatarFallback>
+          </Avatar>
+        </div>
+      );
+    }
+    case "progress": {
+      const valPrev = resolvePreviewBinding(source, "value", "65");
+      const numVal = resolvePreviewNum(source, "value", 65);
+      const showPct = resolvePreviewBool(source, "showPercent", true);
+      return (
+        <div className="w-full h-full flex flex-col justify-center gap-1.5 px-1">
+          <div className="flex justify-between text-[11px]">
+            <span className="font-medium truncate">{labelText}</span>
+            {showPct && (
+              <span className="text-muted-foreground font-mono">
+                {(!devicePreview && valPrev.badgeToken) || `${numVal}%`}
+              </span>
+            )}
+          </div>
+          <Progress value={Math.max(0, Math.min(100, numVal))} />
+        </div>
+      );
+    }
+    case "skeleton": {
+      const shape = resolvePreviewBinding(source, "shape", "rect").text;
+      if (shape === "circle") return <Skeleton className="size-10 rounded-full" />;
+      if (shape === "line") return <Skeleton className="w-full h-4 rounded" />;
+      return <Skeleton className="w-full min-h-[36px] h-full rounded-md" />;
+    }
+    case "spinner":
+      return (
+        <div className="inline-flex items-center gap-2 text-xs text-muted-foreground px-1">
+          <Spinner />
+          {labelText && <span>{labelText}</span>}
+        </div>
+      );
+    case "kbd":
+      return <Kbd>{labelText || "⌘ K"}</Kbd>;
+    case "empty": {
+      const title = resolvePreviewBinding(source, "title", "No items yet").text;
+      const desc = resolvePreviewBinding(source, "description", "Create your first item to get started.").text;
+      return (
+        <Empty className="border bg-card/50 p-4">
+          <EmptyHeader>
+            <EmptyTitle>{title}</EmptyTitle>
+            <EmptyDescription>{desc}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            {renderSlotOrFallback(
+              "actions",
+              devicePreview ? null : (
+                <span className="text-[10px] text-muted-foreground">Drop action button into Actions slot</span>
+              ),
+            )}
+          </EmptyContent>
+        </Empty>
+      );
+    }
+    case "separator": {
+      const orient = resolvePreviewBinding(source, "orientation", "horizontal").text as "horizontal" | "vertical";
+      return (
+        <div className="w-full h-full flex items-center justify-center">
+          <Separator orientation={orient} />
+        </div>
+      );
+    }
+    case "aspect-ratio": {
+      const ratioStr = resolvePreviewBinding(source, "ratio", "16/9").text;
+      const [w, h] = ratioStr.split("/").map(Number);
+      const ratioNum = w && h ? w / h : 16 / 9;
+      return (
+        <AspectRatio ratio={ratioNum} className="rounded-md border border-dashed bg-muted/20 overflow-hidden p-2">
+          {renderSlotOrFallback(
+            "content",
+            <div className="w-full h-full flex items-center justify-center text-xs text-muted-foreground">
+              {ratioStr} Container
+            </div>,
+          )}
+        </AspectRatio>
+      );
+    }
+    case "card":
+    case "form": {
+      const title = resolvePreviewBinding(source, "title", labelText).text;
+      const desc = resolvePreviewBinding(source, "description", binding.description || "").text;
+      const hasFooterSlot = Boolean(slots?.footer && slots.footer.children.length > 0);
+      return (
+        <Card className="w-full h-full overflow-visible flex flex-col">
+          <CardHeader className="py-2.5 px-3 pb-1.5 shrink-0">
+            <CardTitle className="text-sm font-semibold truncate">{title}</CardTitle>
+            {desc && <CardDescription className="text-[11px] truncate">{desc}</CardDescription>}
+          </CardHeader>
+          <CardContent className="p-3 pt-1 flex-1 flex flex-col gap-2">
+            {slots?.content ? (
+              renderSlotOrFallback("content", null)
+            ) : binding.elements && binding.elements.length > 0 ? (
+              binding.elements.map((el) => renderInnerElement(el))
+            ) : devicePreview ? null : (
+              <div className="text-[11px] text-muted-foreground border border-dashed rounded p-2 text-center">
+                {binding.valueStateName ? `{${binding.valueStateName}}` : "Card / Form Content Slot"}
+              </div>
+            )}
+          </CardContent>
+          {(hasFooterSlot || (!devicePreview && slots?.footer)) && (
+            <CardFooter className="px-3 py-2 border-t border-border/50">
+              {renderSlotOrFallback("footer", null)}
+            </CardFooter>
+          )}
+        </Card>
+      );
+    }
+    case "div":
+    case "container":
+      return (
+        <div
+          className={cn(
+            "w-full h-full rounded-md p-2 flex flex-col gap-1.5 overflow-hidden",
+            !devicePreview && "border border-dashed border-border/80 bg-muted/20",
+          )}
+        >
+          {!devicePreview && (
+            <span className="text-[10px] font-mono text-muted-foreground uppercase">{labelText}</span>
+          )}
+          <div className="flex-1 flex flex-col gap-1.5">
+            {(binding.elements || []).map((el) => renderInnerElement(el))}
+          </div>
+        </div>
+      );
+    case "table": {
+      const rowsPrev = resolvePreviewBinding(source, "rows", "");
+      const cols =
+        collection?.columns && collection.columns.length > 0
+          ? collection.columns
+          : [
+              { id: "c1", header: labelText, accessorPath: "name", cellKind: "text" as const },
+              { id: "c2", header: "Status", accessorPath: "status", cellKind: "badge" as const },
+              { id: "c3", header: "Updated", accessorPath: "updatedAt", cellKind: "text" as const },
+            ];
+      return (
+        <div className="w-full h-full rounded-md border bg-card overflow-hidden flex flex-col">
+          {!devicePreview && rowsPrev.badgeToken && (
+            <div className="px-2.5 py-1 border-b bg-muted/30 flex items-center justify-between text-[10px] font-mono text-sky-400">
+              <span>rows ← {rowsPrev.badgeToken}</span>
+              <span>{cols.length} cols</span>
+            </div>
+          )}
+          <Table>
+            <TableHeader>
+              <TableRow>
+                {cols.map((col) => (
+                  <TableHead key={col.id} className="h-8 text-xs">
+                    {col.header}
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {[0, 1].map((rowIdx) => (
+                <TableRow key={rowIdx}>
+                  {cols.map((col) => (
+                    <TableCell key={col.id} className="py-2 text-xs">
+                      {col.cellKind === "badge" ? (
+                        <Badge variant="secondary" className="text-[10px]">
+                          {`{${col.accessorPath}}`}
+                        </Badge>
+                      ) : (
+                        <span className="text-muted-foreground font-mono text-[11px]">
+                          {`{${col.accessorPath}}`}
+                        </span>
+                      )}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      );
+    }
+    case "scroll-area":
+      return (
+        <ScrollArea className="w-full h-44 rounded-md border bg-card p-2">
+          {renderSlotOrFallback(
+            "content",
+            devicePreview ? null : (
+              <div className="text-xs text-muted-foreground p-2">Scrollable Content Slot</div>
+            ),
+          )}
+        </ScrollArea>
+      );
+    case "breadcrumb":
+      return (
+        <Breadcrumb>
+          <BreadcrumbList>
+            {defaultOptions.map((opt, idx) => (
+              <React.Fragment key={opt.id}>
+                <BreadcrumbItem>
+                  {idx === defaultOptions.length - 1 ? (
+                    <BreadcrumbPage>{opt.label}</BreadcrumbPage>
+                  ) : (
+                    <BreadcrumbLink
+                      href={opt.href || "#"}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        if (devicePreview && opt.href && onNavigateRoute) {
+                          onNavigateRoute(opt.href);
+                        }
+                      }}
+                    >
+                      {opt.label}
+                    </BreadcrumbLink>
+                  )}
+                </BreadcrumbItem>
+                {idx < defaultOptions.length - 1 && <BreadcrumbSeparator />}
+              </React.Fragment>
+            ))}
+          </BreadcrumbList>
+        </Breadcrumb>
+      );
+    case "pagination": {
+      const curPage = resolvePreviewNum(source, "page", 1);
+      return <InteractivePagination initialPage={curPage} devicePreview={devicePreview} />;
+    }
+    case "chat":
+      return (
+        <InteractiveChatBrick
+          title={resolvePreviewBinding(source, "chatTitle", binding.propMappings?.chatTitle || labelText).text}
+          emptyTitle={resolvePreviewBinding(source, "chatEmptyTitle", binding.propMappings?.chatEmptyTitle || "AI Chat Thread").text}
+          placeholder={resolvePreviewBinding(source, "chatPlaceholder", binding.propMappings?.chatPlaceholder || "Type a message...").text}
+          devicePreview={devicePreview}
+        />
+      );
+    default:
+      return (
+        <div className="w-full h-full rounded border bg-card px-3 py-2 flex items-center text-xs font-medium">
+          {labelText}
+        </div>
+      );
+  }
+}

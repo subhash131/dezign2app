@@ -219,7 +219,8 @@ describe("StudioEditorOverlay & coordinate mapping", () => {
     );
   });
 
-  it("clips overlay outline to Device Preview screen viewport and toggles inline rings flag", async () => {
+  it("hides selection/hover overlays and inline rings in Device Preview and disables node selection", async () => {
+    const onSelectNode = vi.fn();
     const { container } = render(
       <StudioDesignStage
         activeTargetNode={pageNode}
@@ -234,7 +235,7 @@ describe("StudioEditorOverlay & coordinate mapping", () => {
         motionReplayKey={0}
         customComponents={[]}
         onSelectTargetNode={vi.fn()}
-        onSelectNode={vi.fn()}
+        onSelectNode={onSelectNode}
         onUpdateNode={vi.fn()}
         onInsertIntoFrame={vi.fn()}
         onMoveNode={vi.fn()}
@@ -254,7 +255,6 @@ describe("StudioEditorOverlay & coordinate mapping", () => {
     const btnEl = container.querySelector(
       '[data-artboard-id="device"][data-node-id="hero-btn"]',
     )!;
-    // Partially scrolled past the bottom of the device screen
     mockRect(btnEl, { left: 340, top: 600, width: 140, height: 40 });
 
     await act(async () => {
@@ -262,14 +262,17 @@ describe("StudioEditorOverlay & coordinate mapping", () => {
       await new Promise((r) => setTimeout(r, 10));
     });
 
-    const overlayBox = screen.getByTestId("overlay-selection-device-hero-btn");
-    expect(overlayBox.style.transform).toBe("translate3d(340px, 600px, 0)");
-    expect(overlayBox.style.height).toBe("20px");
-
-    // Inline rings are hidden by default and appear when comparison toggle is enabled
+    // StudioEditorOverlay & inline rings & Inline Rings toggle are hidden in devicePreview
+    expect(screen.queryByTestId("studio-editor-overlay")).toBeNull();
+    expect(screen.queryByTestId("overlay-selection-device-hero-btn")).toBeNull();
     expect(btnEl.querySelector(".ring-2.ring-violet-500")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Inline Rings/i }));
-    // In devicePreview, inline ring stays suppressed; switch out of devicePreview by rendering non-device stage
-    expect(screen.getByRole("button", { name: /Inline Rings/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Inline Rings/i })).toBeNull();
+
+    // Hovering and clicking inside devicePreview never triggers editor selection
+    fireEvent.mouseOver(btnEl);
+    fireEvent.click(btnEl);
+    fireEvent.click(stageEl);
+    expect(onSelectNode).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("overlay-hover-device-hero-btn")).toBeNull();
   });
 });
