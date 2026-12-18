@@ -75,6 +75,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Play,
+  Redo2,
   RotateCw,
   Rows,
   Save,
@@ -84,6 +85,7 @@ import {
   Tablet,
   Trash2,
   Type,
+  Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@workspace/ui/lib/utils";
@@ -119,6 +121,17 @@ const RIGHT_SIDEBAR_DEFAULT_WIDTH = 288;
 const RIGHT_SIDEBAR_MIN_WIDTH = 240;
 const RIGHT_SIDEBAR_MAX_WIDTH = 520;
 const MIN_CENTER_STAGE_WIDTH = 260;
+const MAX_STUDIO_HISTORY = 100;
+
+interface StudioHistoryEntry {
+  root: StudioFrameNode;
+  selectedNodeIds: string[];
+}
+
+interface StudioTargetHistory {
+  past: StudioHistoryEntry[];
+  future: StudioHistoryEntry[];
+}
 
 interface ResizableStudioSidebarProps {
   side: "left" | "right";
@@ -509,6 +522,18 @@ export function WebpageStudioWorkspace({
   );
 
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([studioRoot.id]);
+  const selectedNodeIdsRef = useRef<string[]>(selectedNodeIds);
+  selectedNodeIdsRef.current = selectedNodeIds;
+  const studioRootRef = useRef<StudioFrameNode>(studioRoot);
+  const prevStudioRootFromMemoRef = useRef<StudioFrameNode>(studioRoot);
+  if (prevStudioRootFromMemoRef.current !== studioRoot) {
+    prevStudioRootFromMemoRef.current = studioRoot;
+    studioRootRef.current = studioRoot;
+  }
+  const [historyByTarget, setHistoryByTarget] = useState<
+    Record<string, StudioTargetHistory>
+  >({});
+  const historyByTargetRef = useRef<Record<string, StudioTargetHistory>>({});
   const selectedNodeId = selectedNodeIds[selectedNodeIds.length - 1] ?? studioRoot.id;
   const setSelectedNodeId = useCallback((nodeId: string | null) => {
     setSelectedNodeIds(nodeId ? [nodeId] : [studioRoot.id]);
@@ -682,10 +707,34 @@ export function WebpageStudioWorkspace({
   );
 
   const persistStudioRoot = useCallback(
-    (nextRoot: StudioFrameNode) => {
+    (nextRoot: StudioFrameNode, options?: { recordHistory?: boolean }) => {
       const normalizedRoot = isLayoutTarget
         ? ensureLayoutHasChildrenSlot(nextRoot)
         : nextRoot;
+      const prevRoot = studioRootRef.current;
+
+      if (options?.recordHistory !== false && normalizedRoot !== prevRoot) {
+        const targetId = activeTargetNode.id;
+        const existing = historyByTargetRef.current[targetId] ?? {
+          past: [],
+          future: [],
+        };
+        const nextPast = [
+          ...existing.past,
+          { root: prevRoot, selectedNodeIds: selectedNodeIdsRef.current },
+        ].slice(-MAX_STUDIO_HISTORY);
+        const nextHistoryMap: Record<string, StudioTargetHistory> = {
+          ...historyByTargetRef.current,
+          [targetId]: {
+            past: nextPast,
+            future: [],
+          },
+        };
+        historyByTargetRef.current = nextHistoryMap;
+        setHistoryByTarget(nextHistoryMap);
+      }
+
+      studioRootRef.current = normalizedRoot;
       const prevUpdatedAt = studioDocsMapRef.current[activeTargetNode.id]?.updatedAt ?? 0;
       const now = Math.max(Date.now(), prevUpdatedAt + 1);
       const layoutScope = activeTargetNode.data?.layoutScope;
@@ -723,6 +772,76 @@ export function WebpageStudioWorkspace({
       syncPageStudioNodes,
     ],
   );
+
+  const restoreSelectionForRoot = useCallback(
+    (root: StudioFrameNode, candidateIds: string[]) => {
+      const validIds = candidateIds.filter(
+        (id) => id === root.id || Boolean(findStudioNodeById(root, id)),
+      );
+      setSelectedNodeIds(validIds.length > 0 ? validIds : [root.id]);
+      if (
+        activeOverlayNodeId &&
+        !findStudioNodeById(root, activeOverlayNodeId)
+      ) {
+        setActiveOverlayNodeId(null);
+      }
+    },
+    [activeOverlayNodeId],
+  );
+
+  const currentTargetHistory = historyByTarget[activeTargetNode.id];
+  const canUndo = (currentTargetHistory?.past.length ?? 0) > 0;
+  const canRedo = (currentTargetHistory?.future.length ?? 0) > 0;
+
+  const handleUndo = useCallback(() => {
+    const targetId = activeTargetNode.id;
+    const current = historyByTargetRef.current[targetId];
+    if (!current || current.past.length === 0) return;
+
+    const previousEntry = current.past[current.past.length - 1]!;
+    const nextPast = current.past.slice(0, -1);
+    const redoEntry: StudioHistoryEntry = {
+      root: studioRootRef.current,
+      selectedNodeIds: selectedNodeIdsRef.current,
+    };
+    const nextHistoryMap: Record<string, StudioTargetHistory> = {
+      ...historyByTargetRef.current,
+      [targetId]: {
+        past: nextPast,
+        future: [redoEntry, ...current.future].slice(0, MAX_STUDIO_HISTORY),
+      },
+    };
+    historyByTargetRef.current = nextHistoryMap;
+    setHistoryByTarget(nextHistoryMap);
+
+    persistStudioRoot(previousEntry.root, { recordHistory: false });
+    restoreSelectionForRoot(previousEntry.root, previousEntry.selectedNodeIds);
+  }, [activeTargetNode.id, persistStudioRoot, restoreSelectionForRoot]);
+
+  const handleRedo = useCallback(() => {
+    const targetId = activeTargetNode.id;
+    const current = historyByTargetRef.current[targetId];
+    if (!current || current.future.length === 0) return;
+
+    const nextEntry = current.future[0]!;
+    const nextFuture = current.future.slice(1);
+    const undoEntry: StudioHistoryEntry = {
+      root: studioRootRef.current,
+      selectedNodeIds: selectedNodeIdsRef.current,
+    };
+    const nextHistoryMap: Record<string, StudioTargetHistory> = {
+      ...historyByTargetRef.current,
+      [targetId]: {
+        past: [...current.past, undoEntry].slice(-MAX_STUDIO_HISTORY),
+        future: nextFuture,
+      },
+    };
+    historyByTargetRef.current = nextHistoryMap;
+    setHistoryByTarget(nextHistoryMap);
+
+    persistStudioRoot(nextEntry.root, { recordHistory: false });
+    restoreSelectionForRoot(nextEntry.root, nextEntry.selectedNodeIds);
+  }, [activeTargetNode.id, persistStudioRoot, restoreSelectionForRoot]);
 
   const handleUpdateNode = useCallback(
     (nodeId: string, patch: Partial<StudioNode>) => {
@@ -1275,7 +1394,7 @@ export function WebpageStudioWorkspace({
     [appRouterEntries],
   );
 
-  // Keyboard shortcuts: Delete, Wrap (Ctrl/Cmd+G), Ungroup (Ctrl/Cmd+Shift+G), Duplicate (Ctrl/Cmd+D)
+  // Keyboard shortcuts: Undo/Redo, Delete, Wrap (Ctrl/Cmd+G), Ungroup (Ctrl/Cmd+Shift+G), Duplicate (Ctrl/Cmd+D)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -1305,6 +1424,22 @@ export function WebpageStudioWorkspace({
       }
 
       const mod = e.metaKey || e.ctrlKey;
+
+      if (mod && !e.altKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
 
       if (mod && e.key.toLowerCase() === "g") {
         e.preventDefault();
@@ -1364,6 +1499,8 @@ export function WebpageStudioWorkspace({
     handleGroupSelection,
     handleWrapInFrame,
     handleUnwrapFrame,
+    handleUndo,
+    handleRedo,
   ]);
 
   return (
@@ -1403,6 +1540,34 @@ export function WebpageStudioWorkspace({
               <PanelLeftClose className="w-3.5 h-3.5" />
             )}
           </Button>
+
+          {/* Undo / Redo */}
+          <div className="flex items-center bg-background/70 border border-border rounded-md p-0.5 gap-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 w-6 p-0 shrink-0"
+              disabled={!canUndo}
+              onClick={handleUndo}
+              aria-label="Undo"
+              title="Undo (Ctrl/Cmd+Z)"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 w-6 p-0 shrink-0"
+              disabled={!canRedo}
+              onClick={handleRedo}
+              aria-label="Redo"
+              title="Redo (Ctrl/Cmd+Shift+Z)"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </Button>
+          </div>
 
           {/* Viewport Switcher */}
           <div className="flex items-center bg-background/70 border border-border rounded-md p-0.5">
