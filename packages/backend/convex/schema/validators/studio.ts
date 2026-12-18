@@ -557,6 +557,9 @@ export const componentPropMappingsValidator = v.object({
   orientation: v.optional(v.union(v.literal("horizontal"), v.literal("vertical"))),
   decorative: v.optional(v.boolean()),
 
+  value: v.optional(v.string()),
+  variant: v.optional(v.string()),
+
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),
   sidebarNavMode: v.optional(v.union(v.literal("static"), v.literal("dynamic"))),
