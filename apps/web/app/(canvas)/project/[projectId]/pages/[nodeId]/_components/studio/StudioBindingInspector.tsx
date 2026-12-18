@@ -908,31 +908,75 @@ export function StudioBindingInspector({
       )}
 
       {/* 6. Nested Child Slots Navigation */}
-      {selectedNode.slots && Object.keys(selectedNode.slots).length > 0 && onSelectNode && (
-        <div className="space-y-1.5 pt-2 border-t border-border/50">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-            Component Slots
+      {((selectedNode.slots && Object.keys(selectedNode.slots).length > 0) ||
+        (schema?.slots && schema.slots.length > 0)) &&
+        onSelectNode && (
+          <div className="space-y-1.5 pt-2 border-t border-border/50">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              Component Slots
+            </div>
+            <div className="grid grid-cols-1 gap-1">
+              {Object.entries(selectedNode.slots || {}).map(([slotKey, slotFrame]) => (
+                <div key={slotKey} className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onSelectNode(slotFrame.id)}
+                    className="flex-1 min-w-0 px-2 py-1 rounded border border-border/60 bg-background/60 hover:bg-accent/60 text-left text-[11px] flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      <Box className="w-3 h-3 text-violet-400 shrink-0" />
+                      <span className="truncate">{slotFrame.label || slotKey}</span>
+                    </span>
+                    <Badge variant="outline" className="text-[9px] px-1 py-0 font-mono">
+                      {slotFrame.children.length}
+                    </Badge>
+                  </button>
+                  <button
+                    type="button"
+                    title={`Remove ${slotFrame.label || slotKey} section`}
+                    onClick={() => {
+                      const nextSlots = { ...(selectedNode.slots || {}) };
+                      delete nextSlots[slotKey];
+                      onUpdateNode(selectedNode.id, { slots: nextSlots });
+                    }}
+                    className="p-1 rounded border border-border/60 bg-background/60 hover:bg-destructive/15 hover:text-destructive text-muted-foreground cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+              {(schema?.slots || [])
+                .filter((slotSpec) => !selectedNode.slots?.[slotSpec.key])
+                .map((slotSpec) => (
+                  <button
+                    key={slotSpec.key}
+                    type="button"
+                    onClick={() => {
+                      const newSlot = createStudioSlotFrame(
+                        `${selectedNode.id}-slot-${slotSpec.key}-${Date.now().toString(36)}`,
+                        slotSpec.label,
+                        {
+                          display: slotSpec.key === "footer" || slotSpec.key === "actions" ? "stack-h" : "stack-v",
+                          gap: slotSpec.key === "footer" || slotSpec.key === "actions" ? 8 : 4,
+                        },
+                      );
+                      onUpdateNode(selectedNode.id, {
+                        slots: {
+                          ...(selectedNode.slots || {}),
+                          [slotSpec.key]: newSlot,
+                        },
+                      });
+                      onSelectNode(newSlot.id);
+                    }}
+                    className="w-full px-2 py-1 rounded border border-dashed border-border/70 bg-background/40 hover:bg-accent/50 text-left text-[11px] flex items-center gap-1.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3 shrink-0" />
+                    <span className="truncate">Add {slotSpec.label}</span>
+                  </button>
+                ))}
+            </div>
           </div>
-          <div className="grid grid-cols-1 gap-1">
-            {Object.entries(selectedNode.slots).map(([slotKey, slotFrame]) => (
-              <button
-                key={slotKey}
-                type="button"
-                onClick={() => onSelectNode(slotFrame.id)}
-                className="w-full px-2 py-1 rounded border border-border/60 bg-background/60 hover:bg-accent/60 text-left text-[11px] flex items-center justify-between cursor-pointer"
-              >
-                <span className="flex items-center gap-1.5 truncate">
-                  <Box className="w-3 h-3 text-violet-400 shrink-0" />
-                  <span className="truncate">{slotFrame.label || slotKey}</span>
-                </span>
-                <Badge variant="outline" className="text-[9px] px-1 py-0 font-mono">
-                  {slotFrame.children.length}
-                </Badge>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+        )}
 
       {/* 7. Guard Bindings */}
       {guardProps.length > 0 && (

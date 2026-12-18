@@ -14,6 +14,34 @@ import {
 } from "./slots";
 import { createStudioSlotFrame } from "./treeOps";
 
+function createSlotTextNode(params: {
+  id: string;
+  name: string;
+  text: string;
+  variant?: "default" | "muted";
+  fontSize?: "xs" | "sm" | "base";
+  fontWeight?: "normal" | "medium" | "semibold";
+}): StudioComponentNode {
+  return {
+    id: params.id,
+    nodeType: "component",
+    name: params.name,
+    label: params.text,
+    componentType: "text",
+    variant: params.variant ?? "default",
+    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+    style: {
+      fontSize: params.fontSize ?? "sm",
+      ...(params.fontWeight ? { fontWeight: params.fontWeight } : {}),
+    },
+    interactionKind: "flow",
+    stackTier: "flow",
+    bindings: {
+      text: { kind: "static", value: params.text },
+    },
+  };
+}
+
 export function buildDefaultStudioNode(params: {
   id: string;
   name: string;
@@ -361,7 +389,28 @@ export function buildDefaultStudioNode(params: {
   }
 
   if (componentType === "card" || componentType === "form") {
+    const isForm = componentType === "form";
     comp.slots = {
+      header: createStudioSlotFrame(`${id}-slot-header`, `${name} Header`, {
+        gap: 2,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        children: [
+          createSlotTextNode({
+            id: `${id}-hdr-title`,
+            name: isForm ? "Form Title" : "Card Title",
+            text: name,
+            fontSize: "sm",
+            fontWeight: "semibold",
+          }),
+          createSlotTextNode({
+            id: `${id}-hdr-desc`,
+            name: isForm ? "Form Description" : "Card Description",
+            text: isForm ? "Fill in details" : "Supporting text",
+            variant: "muted",
+            fontSize: "xs",
+          }),
+        ],
+      }),
       content: createStudioSlotFrame(`${id}-slot-content`, `${name} Content`, { gap: 4 }),
       footer: createStudioSlotFrame(`${id}-slot-footer`, `${name} Footer`, {
         display: "stack-h",
@@ -405,9 +454,54 @@ export function buildDefaultStudioNode(params: {
 
   if (componentType === "empty") {
     comp.slots = {
+      header: createStudioSlotFrame(`${id}-slot-header`, `${name} Header`, {
+        gap: 2,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        children: [
+          createSlotTextNode({
+            id: `${id}-hdr-title`,
+            name: "Empty Title",
+            text: "No items yet",
+            fontSize: "sm",
+            fontWeight: "semibold",
+          }),
+          createSlotTextNode({
+            id: `${id}-hdr-desc`,
+            name: "Empty Description",
+            text: "Create your first item to get started.",
+            variant: "muted",
+            fontSize: "xs",
+          }),
+        ],
+      }),
       actions: createStudioSlotFrame(`${id}-slot-actions`, `${name} Actions`, {
         display: "stack-h",
         gap: 8,
+      }),
+    };
+  }
+
+  if (componentType === "alert") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, `${name} Content`, {
+        gap: 2,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        children: [
+          createSlotTextNode({
+            id: `${id}-hdr-title`,
+            name: "Alert Title",
+            text: name,
+            fontSize: "xs",
+            fontWeight: "semibold",
+          }),
+          createSlotTextNode({
+            id: `${id}-hdr-desc`,
+            name: "Alert Description",
+            text: "Status notification banner",
+            variant: "muted",
+            fontSize: "xs",
+          }),
+        ],
       }),
     };
   }

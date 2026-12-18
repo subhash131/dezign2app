@@ -481,19 +481,17 @@ export function StudioLeftPanel({
                     <Unlock className="w-3 h-3 opacity-0 group-hover:opacity-100" />
                   )}
                 </button>
-                {!node.slotKey && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteNode(node.id);
-                    }}
-                    className="p-0.5 rounded hover:bg-destructive/15 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 cursor-pointer"
-                    title="Delete"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteNode(node.id);
+                  }}
+                  className="p-0.5 rounded hover:bg-destructive/15 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 cursor-pointer"
+                  title="Delete"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
               </>
             )}
           </div>

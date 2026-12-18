@@ -63,6 +63,7 @@ import {
   StudioBrickRenderContext,
   styleConfigToReactStyle,
 } from "./brickRendererTypes";
+import { InlineBrickText } from "./InlineBrickText";
 
 function InteractivePagination({
   initialPage,
@@ -284,8 +285,20 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           className="w-full h-full py-2 px-3 overflow-hidden"
         >
           {iconName && <StudioLucideIcon name={iconName} className="size-4" />}
-          <AlertTitle className="text-xs font-semibold">{title}</AlertTitle>
-          <AlertDescription className="text-[11px] truncate">{desc}</AlertDescription>
+          {slots?.content ? (
+            <div className="col-start-2 flex flex-col gap-0.5 min-w-0">
+              {renderSlotOrFallback("content", null)}
+            </div>
+          ) : !slots ? (
+            <>
+              <AlertTitle className="text-xs font-semibold">
+                <InlineBrickText ctx={ctx} propKey="title" value={title} />
+              </AlertTitle>
+              <AlertDescription className="text-[11px] truncate">
+                <InlineBrickText ctx={ctx} propKey="description" target="description" value={desc} />
+              </AlertDescription>
+            </>
+          ) : null}
         </Alert>
       );
     }
@@ -308,7 +321,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       return (
         <div className="w-full h-full flex flex-col justify-center gap-1.5 px-1">
           <div className="flex justify-between text-[11px]">
-            <span className="font-medium truncate">{labelText}</span>
+            <InlineBrickText ctx={ctx} propKey="label" target="label" value={labelText} className="font-medium truncate" />
             {showPct && (
               <span className="text-muted-foreground font-mono">
                 {(!devicePreview && valPrev.badgeToken) || `${numVal}%`}
@@ -329,34 +342,52 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       return (
         <div className="inline-flex items-center gap-2 text-xs text-muted-foreground px-1">
           <Spinner />
-          {labelText && <span>{labelText}</span>}
+          {labelText && <InlineBrickText ctx={ctx} propKey="label" target="label" value={labelText} />}
         </div>
       );
     case "kbd":
-      return <Kbd>{labelText || "⌘ K"}</Kbd>;
+      return (
+        <Kbd>
+          <InlineBrickText ctx={ctx} propKey="label" target="label" value={labelText || "⌘ K"} />
+        </Kbd>
+      );
     case "empty": {
       const title = resolvePreviewBinding(source, "title", "No items yet").text;
       const desc = resolvePreviewBinding(source, "description", "Create your first item to get started.").text;
       const iconName = resolvePreviewBinding(source, "icon", "").text.trim();
       return (
         <Empty className="border bg-card/50 p-4">
-          <EmptyHeader>
-            {iconName && (
-              <div className="mb-1 flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                <StudioLucideIcon name={iconName} className="size-4" />
-              </div>
-            )}
-            <EmptyTitle>{title}</EmptyTitle>
-            <EmptyDescription>{desc}</EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            {renderSlotOrFallback(
-              "actions",
-              devicePreview ? null : (
-                <span className="text-[10px] text-muted-foreground">Drop action button into Actions slot</span>
-              ),
-            )}
-          </EmptyContent>
+          {(slots?.header || !slots || iconName) && (
+            <EmptyHeader>
+              {iconName && (
+                <div className="mb-1 flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                  <StudioLucideIcon name={iconName} className="size-4" />
+                </div>
+              )}
+              {slots?.header ? (
+                renderSlotOrFallback("header", null)
+              ) : !slots ? (
+                <>
+                  <EmptyTitle>
+                    <InlineBrickText ctx={ctx} propKey="title" value={title} />
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    <InlineBrickText ctx={ctx} propKey="description" target="description" value={desc} />
+                  </EmptyDescription>
+                </>
+              ) : null}
+            </EmptyHeader>
+          )}
+          {(slots?.actions || (!slots && !devicePreview)) && (
+            <EmptyContent>
+              {renderSlotOrFallback(
+                "actions",
+                devicePreview ? null : (
+                  <span className="text-[10px] text-muted-foreground">Drop action button into Actions slot</span>
+                ),
+              )}
+            </EmptyContent>
+          )}
         </Empty>
       );
     }
@@ -398,21 +429,43 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       const hasFooterSlot = Boolean(slots?.footer && slots.footer.children.length > 0);
       return (
         <Card className="w-full h-full overflow-visible flex flex-col">
-          <CardHeader className="py-2.5 px-3 pb-1.5 shrink-0">
-            <CardTitle className="text-sm font-semibold truncate">{title}</CardTitle>
-            {desc && <CardDescription className="text-[11px] truncate">{desc}</CardDescription>}
-          </CardHeader>
-          <CardContent className="p-3 pt-1 flex-1 flex flex-col gap-2">
-            {slots?.content ? (
-              renderSlotOrFallback("content", null)
-            ) : binding.elements && binding.elements.length > 0 ? (
-              binding.elements.map((el) => renderInnerElement(el))
-            ) : devicePreview ? null : (
-              <div className="text-[11px] text-muted-foreground border border-dashed rounded p-2 text-center">
-                {binding.valueStateName ? `{${binding.valueStateName}}` : "Card / Form Content Slot"}
-              </div>
-            )}
-          </CardContent>
+          {(slots?.header || !slots) && (
+            <CardHeader className="py-2.5 px-3 pb-1.5 shrink-0">
+              {slots?.header ? (
+                renderSlotOrFallback("header", null)
+              ) : (
+                <>
+                  <CardTitle className="text-sm font-semibold truncate">
+                    <InlineBrickText ctx={ctx} propKey="title" value={title} />
+                  </CardTitle>
+                  {(desc || (!devicePreview && !ctx.readOnly)) && (
+                    <CardDescription className="text-[11px] truncate">
+                      <InlineBrickText
+                        ctx={ctx}
+                        propKey="description"
+                        target="description"
+                        value={desc || "Supporting text"}
+                        className={!desc ? "opacity-50 italic" : undefined}
+                      />
+                    </CardDescription>
+                  )}
+                </>
+              )}
+            </CardHeader>
+          )}
+          {(slots?.content || (!slots && (binding.elements?.length || !devicePreview))) && (
+            <CardContent className="p-3 pt-1 flex-1 flex flex-col gap-2">
+              {slots?.content ? (
+                renderSlotOrFallback("content", null)
+              ) : binding.elements && binding.elements.length > 0 ? (
+                binding.elements.map((el) => renderInnerElement(el))
+              ) : devicePreview ? null : (
+                <div className="text-[11px] text-muted-foreground border border-dashed rounded p-2 text-center">
+                  {binding.valueStateName ? `{${binding.valueStateName}}` : "Card / Form Content Slot"}
+                </div>
+              )}
+            </CardContent>
+          )}
           {(hasFooterSlot || (!devicePreview && slots?.footer)) && (
             <CardFooter className="px-3 py-2 border-t border-border/50">
               {renderSlotOrFallback("footer", null)}

@@ -504,20 +504,26 @@ export function StudioNodeRenderer({
         ? "{children}"
         : node.componentType;
 
+  const isSlotFrame =
+    node.nodeType === "frame" &&
+    (Boolean(node.slotKey) || node.id.includes("-slot-") || node.id.endsWith("-body"));
+
   const isInlineEditable =
     !readOnly &&
     !devicePreview &&
-    node.nodeType === "component" &&
-    (node.componentType === "text" ||
-      node.componentType === "button" ||
-      node.componentType === "badge" ||
-      node.componentType === "link" ||
-      node.componentType === "sidebar-item" ||
-      node.componentType === "popover-trigger" ||
-      node.componentType === "popover-title" ||
-      node.componentType === "popover-description" ||
-      node.componentType === "overlay-title" ||
-      node.componentType === "overlay-description");
+    ((isSlotFrame && node.nodeType === "frame" && node.children.length === 0) ||
+      (node.nodeType === "component" &&
+        (node.componentType === "text" ||
+          node.componentType === "button" ||
+          node.componentType === "badge" ||
+          node.componentType === "link" ||
+          node.componentType === "toggle" ||
+          node.componentType === "sidebar-item" ||
+          node.componentType === "popover-trigger" ||
+          node.componentType === "popover-title" ||
+          node.componentType === "popover-description" ||
+          node.componentType === "overlay-title" ||
+          node.componentType === "overlay-description")));
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {
@@ -545,6 +551,66 @@ export function StudioNodeRenderer({
             </span>
           )}
         </div>
+      );
+    }
+
+    // Inline text editing overlay for slot frames / text / button / badge / link / toggle
+    if (editingText) {
+      return (
+        <input
+          autoFocus
+          value={draftText}
+          onChange={(e) => setDraftText(e.target.value)}
+          onBlur={() => {
+            setEditingText(false);
+            const bindingsPatch =
+              node.nodeType === "component"
+                ? {
+                    ...(node.componentType === "text" || node.bindings?.text?.kind === "static"
+                      ? { text: { kind: "static" as const, value: draftText } }
+                      : {}),
+                    ...(node.bindings?.label?.kind === "static"
+                      ? { label: { kind: "static" as const, value: draftText } }
+                      : {}),
+                  }
+                : undefined;
+            onUpdateNode(node.id, {
+              label: draftText,
+              name: draftText || node.name,
+              ...(bindingsPatch && Object.keys(bindingsPatch).length > 0
+                ? { bindings: { ...(node.nodeType === "component" ? node.bindings : undefined), ...bindingsPatch } }
+                : {}),
+            });
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              setEditingText(false);
+              const bindingsPatch =
+                node.nodeType === "component"
+                  ? {
+                      ...(node.componentType === "text" || node.bindings?.text?.kind === "static"
+                        ? { text: { kind: "static" as const, value: draftText } }
+                        : {}),
+                      ...(node.bindings?.label?.kind === "static"
+                        ? { label: { kind: "static" as const, value: draftText } }
+                        : {}),
+                    }
+                  : undefined;
+              onUpdateNode(node.id, {
+                label: draftText,
+                name: draftText || node.name,
+                ...(bindingsPatch && Object.keys(bindingsPatch).length > 0
+                  ? { bindings: { ...(node.nodeType === "component" ? node.bindings : undefined), ...bindingsPatch } }
+                  : {}),
+              });
+            } else if (e.key === "Escape") {
+              setEditingText(false);
+              setDraftText(node.label || node.name || "");
+            }
+          }}
+          onClick={(e) => e.stopPropagation()}
+          className="w-full px-2 py-1 rounded border border-primary bg-background text-foreground text-xs outline-none"
+        />
       );
     }
 
@@ -608,32 +674,6 @@ export function StudioNodeRenderer({
       ));
     }
 
-    // Inline text editing overlay for text / button / badge / link
-    if (editingText) {
-      return (
-        <input
-          autoFocus
-          value={draftText}
-          onChange={(e) => setDraftText(e.target.value)}
-          onBlur={() => {
-            setEditingText(false);
-            onUpdateNode(node.id, { label: draftText, name: draftText || node.name });
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              setEditingText(false);
-              onUpdateNode(node.id, { label: draftText, name: draftText || node.name });
-            } else if (e.key === "Escape") {
-              setEditingText(false);
-              setDraftText(node.label || node.name || "");
-            }
-          }}
-          onClick={(e) => e.stopPropagation()}
-          className="w-full px-2 py-1 rounded border border-primary bg-background text-foreground text-xs outline-none"
-        />
-      );
-    }
-
     if (node.componentType === "link") {
       if (devicePreview) {
         return (
@@ -689,6 +729,7 @@ export function StudioNodeRenderer({
         readOnly={readOnly}
         devicePreview={devicePreview}
         onNavigateRoute={onNavigateRoute}
+        onUpdateNode={onUpdateNode}
         renderSlotFrame={(slotFrame) => (
           <StudioNodeRenderer
             key={slotFrame.id}
@@ -814,7 +855,13 @@ export function StudioNodeRenderer({
           return;
         }
         if (isInlineEditable) {
-          setDraftText(node.label || node.name || "");
+          const initialText =
+            node.nodeType === "component"
+              ? node.componentType === "text"
+                ? resolvePreviewBinding(node, "text", node.label || node.name || "").text
+                : resolvePreviewBinding(node, "label", node.label || node.name || "").text
+              : node.label || node.name || "";
+          setDraftText(initialText);
           setEditingText(true);
         } else if (
           node.nodeType === "component" &&

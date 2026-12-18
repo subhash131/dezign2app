@@ -131,7 +131,12 @@ describe("Studio Shadcn Primitive Binding Schema & Slot Traversal", () => {
 
     // Collect component nodes across slots
     const allComps = collectStudioComponentNodes(root);
-    expect(allComps.map((c) => c.id)).toEqual(["user-card", "role-badge"]);
+    expect(allComps.map((c) => c.id)).toEqual([
+      "user-card",
+      "user-card-hdr-title",
+      "user-card-hdr-desc",
+      "role-badge",
+    ]);
 
     // Enclosing repeat discovery crosses Card -> slot -> badge
     const repeats = findEnclosingRepeatConfigs(root, "role-badge");

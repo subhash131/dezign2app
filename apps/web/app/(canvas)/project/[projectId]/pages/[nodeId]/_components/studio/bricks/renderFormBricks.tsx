@@ -49,6 +49,7 @@ import {
   resolvePreviewNum,
 } from "../studioBindingPreview";
 import type { BrickCollectionOption, StudioBrickRenderContext } from "./brickRendererTypes";
+import { InlineBrickText } from "./InlineBrickText";
 
 function PreviewOtpInput({
   length,
@@ -367,7 +368,13 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
         <div className="w-full h-full flex flex-col justify-center gap-1">
           {hasLabel && (
             <div className="flex items-center justify-between gap-1">
-              <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+              <InlineBrickText
+                ctx={ctx}
+                propKey="label"
+                target="label"
+                value={labelText}
+                className="text-[11px] font-medium text-foreground/80 truncate"
+              />
               {!devicePreview && valPrev.badgeToken && (
                 <span className="text-[9px] font-mono text-sky-400 truncate">{valPrev.badgeToken}</span>
               )}
@@ -393,7 +400,13 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       return (
         <div className="w-full h-full flex flex-col justify-center gap-1">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+            <InlineBrickText
+              ctx={ctx}
+              propKey="label"
+              target="label"
+              value={labelText}
+              className="text-[11px] font-medium text-foreground/80 truncate"
+            />
             {!devicePreview && valPrev.badgeToken && (
               <span className="text-[9px] font-mono text-sky-400 truncate">{valPrev.badgeToken}</span>
             )}
@@ -454,7 +467,13 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       return (
         <div className="w-full h-full flex flex-col justify-center gap-1">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+            <InlineBrickText
+              ctx={ctx}
+              propKey="label"
+              target="label"
+              value={labelText}
+              className="text-[11px] font-medium text-foreground/80 truncate"
+            />
             {!devicePreview && valPrev.badgeToken && (
               <span className="text-[9px] font-mono text-sky-400 truncate">{valPrev.badgeToken}</span>
             )}
@@ -492,7 +511,13 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       return (
         <div className="w-full h-full flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-medium text-foreground/80 truncate">{labelText}</span>
+            <InlineBrickText
+              ctx={ctx}
+              propKey="label"
+              target="label"
+              value={labelText}
+              className="text-[11px] font-medium text-foreground/80 truncate"
+            />
             {!devicePreview && valPrev.badgeToken && (
               <span className="text-[9px] font-mono text-sky-400">{valPrev.badgeToken}</span>
             )}
@@ -523,7 +548,13 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
               defaultChecked={devicePreview ? isChecked : undefined}
               className={cn(!devicePreview && "pointer-events-none")}
             />
-            <span className="truncate font-medium">{labelText}</span>
+            <InlineBrickText
+              ctx={ctx}
+              propKey="label"
+              target="label"
+              value={labelText}
+              className="truncate font-medium"
+            />
           </div>
           {!devicePreview && checkedPrev.badgeToken && (
             <span className="text-[9px] font-mono text-sky-400 shrink-0">{checkedPrev.badgeToken}</span>
@@ -542,7 +573,13 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
               defaultChecked={devicePreview ? isChecked : undefined}
               className={cn(!devicePreview && "pointer-events-none")}
             />
-            <span className="truncate font-medium">{labelText}</span>
+            <InlineBrickText
+              ctx={ctx}
+              propKey="label"
+              target="label"
+              value={labelText}
+              className="truncate font-medium"
+            />
           </div>
           {!devicePreview && checkedPrev.badgeToken && (
             <span className="text-[9px] font-mono text-sky-400 shrink-0">{checkedPrev.badgeToken}</span>
@@ -558,7 +595,13 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       return (
         <div className="w-full h-full flex flex-col justify-center gap-2 px-2">
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-medium truncate">{labelText}</span>
+            <InlineBrickText
+              ctx={ctx}
+              propKey="label"
+              target="label"
+              value={labelText}
+              className="text-[11px] font-medium truncate"
+            />
             <span className="text-[9px] font-mono text-sky-400">
               {(!devicePreview && valPrev.badgeToken) || `${curVal}`}
             </span>
@@ -632,7 +675,9 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       const orient = resolvePreviewBinding(source, "orientation", "vertical").text as "vertical" | "horizontal";
       return (
         <Field orientation={orient} className="w-full">
-          <FieldLabel>{labelText}</FieldLabel>
+          <FieldLabel>
+            <InlineBrickText ctx={ctx} propKey="label" target="label" value={labelText} />
+          </FieldLabel>
           {renderSlotOrFallback(
             "control",
             <Input
@@ -641,7 +686,17 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
               className={cn("h-8 text-xs", !devicePreview && "pointer-events-none")}
             />,
           )}
-          {desc && <FieldDescription>{desc}</FieldDescription>}
+          {(desc || (!devicePreview && !ctx.readOnly)) && (
+            <FieldDescription>
+              <InlineBrickText
+                ctx={ctx}
+                propKey="description"
+                target="description"
+                value={desc || "Helper description"}
+                className={!desc ? "opacity-50 italic" : undefined}
+              />
+            </FieldDescription>
+          )}
           {err && <FieldError>{err}</FieldError>}
         </Field>
       );

@@ -27,6 +27,7 @@ import {
   resolvePreviewBool,
 } from "../studioBindingPreview";
 import type { StudioBrickRenderContext } from "./brickRendererTypes";
+import { InlineBrickText } from "./InlineBrickText";
 
 class SafeSidebarMenuButton extends React.Component<
   {
@@ -131,7 +132,13 @@ export function renderNavBrick(ctx: StudioBrickRenderContext): React.ReactNode |
         <div className="w-full h-full rounded-md border bg-card px-3 py-2 flex items-center justify-between gap-3 overflow-hidden">
           <div className="flex items-center gap-2 text-xs font-semibold shrink-0">
             <PanelTop className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-            <span className="truncate">{title}</span>
+            <InlineBrickText
+              ctx={ctx}
+              propKey="topbarTitle"
+              target="propMapping"
+              value={title}
+              className="truncate"
+            />
             {!devicePreview && pm.topbarNavMode === "dynamic" && (
               <Badge variant="outline" className="text-[9px] px-1 py-0">
                 Dynamic

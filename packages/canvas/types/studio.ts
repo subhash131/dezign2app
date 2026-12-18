@@ -200,6 +200,8 @@ export interface StudioFrameNode extends StudioNodeBase {
   sectionId?: string;
   /** True when created by grouping/wrapping elements so canvas clicks select the group first */
   isGroup?: boolean;
+  /** Optional slot key when this frame is a named component slot (e.g. "header", "content", "footer") */
+  slotKey?: string;
 }
 
 export interface StudioChildrenSlotNode extends StudioNodeBase {

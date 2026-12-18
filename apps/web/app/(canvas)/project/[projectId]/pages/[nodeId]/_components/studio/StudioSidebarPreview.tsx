@@ -367,7 +367,7 @@ export function StudioSidebarPreview({
             )}
           </SidebarHeader>
 
-          <SidebarSeparator />
+          {(showBrandHeader || showSearch || hasHeaderSlot) && <SidebarSeparator />}
 
           <SidebarContent>
             {groups.map((grp, grpIdx) => {

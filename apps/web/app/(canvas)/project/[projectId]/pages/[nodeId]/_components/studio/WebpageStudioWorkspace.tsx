@@ -913,10 +913,6 @@ export function WebpageStudioWorkspace({
         toast.info("Component is locked. Unlock it to delete.");
         return;
       }
-      if (target.nodeType === "frame" && target.slotKey) {
-        toast.info("Container slots cannot be deleted.");
-        return;
-      }
       if (isLayoutTarget) {
         const totalSlots = countChildrenSlots(studioRoot);
         const targetSlots = countChildrenSlots(target);
@@ -1346,11 +1342,6 @@ export function WebpageStudioWorkspace({
       if (selectedNode.locked) {
         e.preventDefault();
         toast.info("Component is locked. Unlock it to delete.");
-        return;
-      }
-      if (selectedNode.nodeType === "frame" && selectedNode.slotKey) {
-        e.preventDefault();
-        toast.info("Container slots cannot be deleted.");
         return;
       }
 

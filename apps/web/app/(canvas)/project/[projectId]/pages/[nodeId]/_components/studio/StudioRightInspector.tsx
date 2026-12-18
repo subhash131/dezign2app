@@ -452,20 +452,21 @@ export function StudioRightInspector({
                 : selectedNode.componentType}
           </div>
         </div>
-        {!isRootNode && !(selectedNode.nodeType === "frame" && Boolean(selectedNode.slotKey)) && (
+        {!isRootNode && (
           <div className="flex items-center gap-0.5 shrink-0">
-            {selectedNode.nodeType !== "children-slot" && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 text-muted-foreground"
-                onClick={() => onDuplicateNode(selectedNode.id)}
-                title="Duplicate (Ctrl+D)"
-              >
-                <Copy className="w-3.5 h-3.5" />
-              </Button>
-            )}
+            {selectedNode.nodeType !== "children-slot" &&
+              !(selectedNode.nodeType === "frame" && Boolean(selectedNode.slotKey)) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 text-muted-foreground"
+                  onClick={() => onDuplicateNode(selectedNode.id)}
+                  title="Duplicate (Ctrl+D)"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </Button>
+              )}
             <Button
               type="button"
               variant="ghost"

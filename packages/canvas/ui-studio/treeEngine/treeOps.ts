@@ -165,6 +165,10 @@ export function deleteStudioNode(
         let slotChanged = false;
         const nextSlots: Record<string, StudioFrameNode> = {};
         for (const [slotKey, slotFrame] of Object.entries(child.slots)) {
+          if (slotFrame.id === nodeId) {
+            slotChanged = true;
+            continue;
+          }
           const nextSlot = removeRecursive(slotFrame);
           if (nextSlot !== slotFrame) slotChanged = true;
           nextSlots[slotKey] = nextSlot;

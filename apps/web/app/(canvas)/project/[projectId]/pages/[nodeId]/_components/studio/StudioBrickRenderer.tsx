@@ -8,6 +8,7 @@ import {
   SectionComponentBinding,
   StudioComponentNode,
   StudioFrameNode,
+  StudioNode,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
@@ -53,6 +54,7 @@ export interface StudioBrickRendererProps {
   renderSlotFrame?: (slotFrame: StudioFrameNode, slotKey: string) => React.ReactNode;
   onOpenOverlay?: (bindingId: string) => void;
   onNavigateRoute?: (href: string) => void;
+  onUpdateNode?: (nodeId: string, patch: Partial<StudioNode>) => void;
 }
 
 /**
@@ -71,6 +73,7 @@ export function StudioBrickRenderer({
   devicePreview = false,
   renderSlotFrame,
   onNavigateRoute,
+  onUpdateNode,
 }: StudioBrickRendererProps) {
   const inPopoverContext = React.useContext(StudioPopoverContext);
   const overlayCtx = React.useContext(StudioOverlayKindContext);
@@ -191,6 +194,7 @@ export function StudioBrickRenderer({
     renderInnerElement,
     renderSlotFrame,
     onNavigateRoute,
+    onUpdateNode,
   };
 
   const body =

@@ -374,6 +374,7 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
       { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "AlertCircle" },
     ],
     events: [],
+    slots: [{ key: "content", label: "Alert Content" }],
   },
   avatar: {
     componentType: "avatar",
@@ -432,7 +433,10 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
       { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "Inbox" },
     ],
     events: [],
-    slots: [{ key: "actions", label: "Empty Actions", description: "Buttons or links inside empty state" }],
+    slots: [
+      { key: "header", label: "Empty Header" },
+      { key: "actions", label: "Empty Actions", description: "Buttons or links inside empty state" },
+    ],
   },
   icon: {
     componentType: "icon",
@@ -497,6 +501,7 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     ],
     events: [],
     slots: [
+      { key: "header", label: "Card Header" },
       { key: "content", label: "Card Content" },
       { key: "footer", label: "Card Footer" },
     ],
@@ -509,6 +514,7 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     ],
     events: [{ event: "submit", label: "On Form Submit" }],
     slots: [
+      { key: "header", label: "Form Header" },
       { key: "content", label: "Form Fields" },
       { key: "footer", label: "Form Actions" },
     ],

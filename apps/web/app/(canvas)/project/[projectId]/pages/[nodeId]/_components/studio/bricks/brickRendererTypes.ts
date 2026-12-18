@@ -9,6 +9,7 @@ import {
   SectionComponentBinding,
   StudioComponentNode,
   StudioFrameNode,
+  StudioNode,
   resolveBorderRadiusCss,
 } from "@workspace/canvas";
 import type { PopoverContent } from "@workspace/ui/components/popover";
@@ -176,4 +177,5 @@ export interface StudioBrickRenderContext {
   renderInnerElement: (el: ComponentElementBinding) => React.ReactNode;
   renderSlotFrame?: (slotFrame: StudioFrameNode, slotKey: string) => React.ReactNode;
   onNavigateRoute?: (href: string) => void;
+  onUpdateNode?: (nodeId: string, patch: Partial<StudioNode>) => void;
 }
