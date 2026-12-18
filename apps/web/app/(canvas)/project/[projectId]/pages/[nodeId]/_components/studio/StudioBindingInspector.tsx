@@ -638,6 +638,21 @@ export function StudioBindingInspector({
         ...(selectedNode.propMappings || {}),
         shortcuts: Boolean(next.value),
       };
+    } else if (desc.key === "tableCaption" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        tableCaption: String(next.value ?? ""),
+      };
+    } else if (desc.key === "tableFooterLabel" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        tableFooterLabel: String(next.value ?? ""),
+      };
+    } else if (desc.key === "tableFooterValue" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        tableFooterValue: String(next.value ?? ""),
+      };
     } else if (desc.key === "value" && !desc.twoWay && next?.kind === "static") {
       patch.propMappings = {
         ...(selectedNode.propMappings || {}),

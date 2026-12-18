@@ -648,6 +648,10 @@ export const componentPropMappingsValidator = v.object({
     v.union(v.literal("top"), v.literal("right"), v.literal("bottom"), v.literal("left")),
   ),
   showCloseButton: v.optional(v.boolean()),
+  tableCaption: v.optional(v.string()),
+  tableFooterLabel: v.optional(v.string()),
+  tableFooterValue: v.optional(v.string()),
+  tablePreviewRows: v.optional(v.float64()),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

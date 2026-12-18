@@ -926,6 +926,9 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     props: [
       { key: "rows", label: "Rows Array", kind: "array", category: "input" },
       { key: "emptyText", label: "Empty Row Message", kind: "text", category: "content", placeholder: "No records found" },
+      { key: "tableCaption", label: "Table Caption", kind: "text", category: "content", placeholder: "A list of your recent invoices." },
+      { key: "tableFooterLabel", label: "Footer Label", kind: "text", category: "content", placeholder: "Total" },
+      { key: "tableFooterValue", label: "Footer Value", kind: "text", category: "content", placeholder: "$2,500.00" },
     ],
     events: [{ event: "rowClick", label: "On Row Click" }],
     supportsTableColumns: true,

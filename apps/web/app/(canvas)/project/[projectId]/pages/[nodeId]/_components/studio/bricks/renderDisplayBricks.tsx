@@ -36,7 +36,9 @@ import {
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
@@ -950,6 +952,26 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       );
     case "table": {
       const rowsPrev = resolvePreviewBinding(source, "rows", "");
+      const caption = resolvePreviewBinding(
+        source,
+        "tableCaption",
+        studioNode?.propMappings?.tableCaption ?? "",
+      ).text;
+      const footerLabel = resolvePreviewBinding(
+        source,
+        "tableFooterLabel",
+        studioNode?.propMappings?.tableFooterLabel ?? "",
+      ).text;
+      const footerValue = resolvePreviewBinding(
+        source,
+        "tableFooterValue",
+        studioNode?.propMappings?.tableFooterValue ?? "",
+      ).text;
+      const hasFooter = Boolean(footerLabel || footerValue);
+      const previewRowCount = Math.max(
+        1,
+        Math.min(20, studioNode?.propMappings?.tablePreviewRows ?? 2),
+      );
       const cols =
         collection?.columns && collection.columns.length > 0
           ? collection.columns
@@ -967,6 +989,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             </div>
           )}
           <Table>
+            {caption && <TableCaption className="pb-2">{caption}</TableCaption>}
             <TableHeader>
               <TableRow>
                 {cols.map((col) => (
@@ -977,7 +1000,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
               </TableRow>
             </TableHeader>
             <TableBody>
-              {[0, 1].map((rowIdx) => (
+              {Array.from({ length: previewRowCount }).map((_, rowIdx) => (
                 <TableRow key={rowIdx}>
                   {cols.map((col) => (
                     <TableCell key={col.id} className="py-2 text-xs">
@@ -995,6 +1018,20 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
                 </TableRow>
               ))}
             </TableBody>
+            {hasFooter && (
+              <TableFooter>
+                <TableRow>
+                  <TableCell colSpan={Math.max(1, cols.length - 1)} className="py-2 text-xs font-medium">
+                    {footerLabel}
+                  </TableCell>
+                  {cols.length > 1 && (
+                    <TableCell className="py-2 text-xs text-right font-medium">
+                      {footerValue}
+                    </TableCell>
+                  )}
+                </TableRow>
+              </TableFooter>
+            )}
           </Table>
         </div>
       );

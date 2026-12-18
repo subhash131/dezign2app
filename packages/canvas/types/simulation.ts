@@ -354,6 +354,12 @@ export interface ComponentPropMappings {
   sheetSide?: "top" | "right" | "bottom" | "left";
   showCloseButton?: boolean;
 
+  // Table
+  tableCaption?: string;
+  tableFooterLabel?: string;
+  tableFooterValue?: string;
+  tablePreviewRows?: number;
+
   // Collapsible
   defaultOpen?: boolean;
 

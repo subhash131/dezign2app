@@ -193,14 +193,33 @@ export function renderDisplayComponentJsx(
       return `<div className="${cls}">${textBody}</div>`;
     }
     case "table": {
-      ctx.addShadcnImport("@workspace/ui/components/table", [
+      const caption = ctx.renderTextSlotContent(
+        item,
+        "tableCaption",
+        item.propMappings?.tableCaption || "",
+      );
+      const footerLabel = ctx.renderTextSlotContent(
+        item,
+        "tableFooterLabel",
+        item.propMappings?.tableFooterLabel || "",
+      );
+      const footerValue = ctx.renderTextSlotContent(
+        item,
+        "tableFooterValue",
+        item.propMappings?.tableFooterValue || "",
+      );
+      const hasFooter = Boolean(footerLabel || footerValue);
+      const tableImports = [
         "Table",
         "TableBody",
         "TableCell",
         "TableHead",
         "TableHeader",
         "TableRow",
-      ]);
+      ];
+      if (caption) tableImports.push("TableCaption");
+      if (hasFooter) tableImports.push("TableFooter");
+      ctx.addShadcnImport("@workspace/ui/components/table", tableImports);
       const rowsRes = ctx.resolveBindingExpr(item, "rows");
       const rowsTarget = rowsRes.expr || valExpr;
       const rowsExpr = rowsTarget ? `(Array.isArray(${rowsTarget}) ? ${rowsTarget} : [])` : "[]";
@@ -227,7 +246,11 @@ export function renderDisplayComponentJsx(
           return `<TableCell key=${JSON.stringify(c.id)} className="text-xs">{String(${valRead} ?? "")}</TableCell>`;
         })
         .join("");
-      return `<div className="rounded-md border overflow-auto w-full"><Table><TableHeader><TableRow>${headCells}</TableRow></TableHeader><TableBody>{${rowsExpr}.length === 0 ? (<TableRow><TableCell colSpan={${cols.length}} className="text-center text-xs text-muted-foreground py-6">${emptyText}</TableCell></TableRow>) : ${rowsExpr}.map((row: unknown, idx: number) => (<TableRow key={idx}>${bodyCells}</TableRow>))}</TableBody></Table></div>`;
+      const captionJsx = caption ? `<TableCaption>${caption}</TableCaption>` : "";
+      const footerJsx = hasFooter
+        ? `<TableFooter><TableRow><TableCell colSpan={${Math.max(1, cols.length - 1)}}>${footerLabel}</TableCell>${cols.length > 1 ? `<TableCell className="text-right">${footerValue}</TableCell>` : ""}</TableRow></TableFooter>`
+        : "";
+      return `<div className="rounded-md border overflow-auto w-full"><Table>${captionJsx}<TableHeader><TableRow>${headCells}</TableRow></TableHeader><TableBody>{${rowsExpr}.length === 0 ? (<TableRow><TableCell colSpan={${cols.length}} className="text-center text-xs text-muted-foreground py-6">${emptyText}</TableCell></TableRow>) : ${rowsExpr}.map((row: unknown, idx: number) => (<TableRow key={idx}>${bodyCells}</TableRow>))}</TableBody>${footerJsx}</Table></div>`;
     }
     case "chat": {
       ctx.addShadcnImport("@workspace/ui/components/chat", ["Chat"]);
