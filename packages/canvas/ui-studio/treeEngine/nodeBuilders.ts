@@ -42,6 +42,35 @@ function createSlotTextNode(params: {
   };
 }
 
+function createSidebarGroupSlots(
+  groupId: string,
+  groupLabel: string,
+  contentChildren: StudioNode[] = [],
+) {
+  const headerTextNode = createSlotTextNode({
+    id: `${groupId}-hdr-label`,
+    name: "Group Header",
+    text: groupLabel,
+    variant: "muted",
+    fontSize: "xs",
+    fontWeight: "medium",
+  });
+  return {
+    header: createStudioSlotFrame(`${groupId}-slot-header`, "Group Header", {
+      display: "stack-h",
+      gap: 4,
+      padding: { top: 0, right: 0, bottom: 0, left: 0 },
+      children: [headerTextNode],
+    }),
+    content: createStudioSlotFrame(`${groupId}-slot-content`, "Group Content", {
+      display: "stack-v",
+      gap: 4,
+      padding: { top: 2, right: 2, bottom: 2, left: 2 },
+      children: contentChildren,
+    }),
+  };
+}
+
 export function buildDefaultStudioNode(params: {
   id: string;
   name: string;
@@ -204,14 +233,7 @@ export function buildDefaultStudioNode(params: {
         sidebarGroupLabel: "Navigation",
         sidebarGroupCollapsible: false,
       },
-      slots: {
-        content: createStudioSlotFrame(`${id}-grp-main-slot-content`, "Group Content", {
-          display: "stack-v",
-          gap: 4,
-          padding: { top: 2, right: 2, bottom: 2, left: 2 },
-          children: defaultNavItems,
-        }),
-      },
+      slots: createSidebarGroupSlots(`${id}-grp-main`, "Navigation", defaultNavItems),
     };
     comp.slots = createDefaultSidebarSlots(id, {
       header: createStudioSlotFrame(`${id}-slot-header`, "Sidebar Header", {
@@ -226,17 +248,12 @@ export function buildDefaultStudioNode(params: {
   }
 
   if (componentType === "sidebar-group") {
+    const groupLabel = name === "Sidebar Group" ? "Group" : name;
     comp.propMappings = {
-      sidebarGroupLabel: name === "Sidebar Group" ? "Group" : name,
+      sidebarGroupLabel: groupLabel,
       sidebarGroupCollapsible: false,
     };
-    comp.slots = {
-      content: createStudioSlotFrame(`${id}-slot-content`, "Group Content", {
-        display: "stack-v",
-        gap: 4,
-        padding: { top: 2, right: 2, bottom: 2, left: 2 },
-      }),
-    };
+    comp.slots = createSidebarGroupSlots(id, groupLabel);
   }
 
   if (componentType === "sidebar-item") {

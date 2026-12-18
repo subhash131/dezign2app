@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { cn } from "@workspace/ui/lib/utils";
 import { Badge } from "@workspace/ui/components/badge";
 import {
   SidebarGroup,
@@ -211,6 +212,7 @@ export function renderNavBrick(ctx: StudioBrickRenderContext): React.ReactNode |
           devicePreview={devicePreview}
           renderSlotFrame={renderSlotFrame}
           onNavigateRoute={onNavigateRoute}
+          onUpdateNode={ctx.onUpdateNode}
         />
       );
     }
@@ -221,12 +223,38 @@ export function renderNavBrick(ctx: StudioBrickRenderContext): React.ReactNode |
         "sidebarGroupLabel",
         pm.sidebarGroupLabel || labelText || "Group",
       ).text;
+      const hasHeaderSlot = Boolean(slots?.header);
+      const showHeaderSlot = Boolean(slots?.header && slots.header.children.length > 0);
       return (
         <SidebarGroup className="p-1">
-          {groupLabel && (
-            <SidebarGroupLabel className="justify-between gap-1 px-1.5 h-6 text-[11px]">
-              <span className="truncate">{groupLabel}</span>
-            </SidebarGroupLabel>
+          {hasHeaderSlot ? (
+            showHeaderSlot ? (
+              <SidebarGroupLabel
+                className={cn(
+                  "justify-between gap-1 px-1.5 h-6 text-[11px]",
+                  !devicePreview && "pointer-events-auto",
+                )}
+              >
+                {renderSlotOrFallback("header", null)}
+              </SidebarGroupLabel>
+            ) : null
+          ) : (
+            groupLabel && (
+              <SidebarGroupLabel
+                className={cn(
+                  "justify-between gap-1 px-1.5 h-6 text-[11px]",
+                  !devicePreview && "pointer-events-auto",
+                )}
+              >
+                <InlineBrickText
+                  ctx={ctx}
+                  propKey="sidebarGroupLabel"
+                  target="propMapping"
+                  value={groupLabel}
+                  className="truncate"
+                />
+              </SidebarGroupLabel>
+            )
           )}
           <SidebarGroupContent>
             {slots?.content ? (

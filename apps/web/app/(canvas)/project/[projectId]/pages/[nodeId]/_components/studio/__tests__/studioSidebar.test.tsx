@@ -5,6 +5,7 @@ import {
   StudioComponentNode,
   buildDefaultPageStudioRoot,
   buildDefaultStudioNode,
+  deleteStudioNode,
   insertStudioNode,
 } from "@workspace/canvas";
 import type { BackendNode } from "@/types/canvas";
@@ -891,5 +892,70 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
     expect(uiFile!.content).toContain("<SidebarMenuItem>");
     expect(uiFile!.content).toContain("Analytics");
     expect(uiFile!.content).toContain("<SidebarTrigger />");
+  });
+
+  it("allows selecting and deleting a sidebar-group header node", () => {
+    const sidebar = buildDefaultStudioNode({
+      id: "sb-hdr-sel",
+      name: "Sidebar",
+      componentType: "sidebar",
+    }) as StudioComponentNode;
+
+    const groupNode = sidebar.slots!.content!.children[0] as StudioComponentNode;
+    expect(groupNode.componentType).toBe("sidebar-group");
+    const headerNode = groupNode.slots?.header?.children[0] as StudioComponentNode;
+    expect(headerNode).toBeDefined();
+    expect(headerNode.componentType).toBe("text");
+
+    let root = buildDefaultPageStudioRoot("DashboardLayout", true);
+    root = insertStudioNode(root, root.id, sidebar, 0);
+
+    const onSelectNode = vi.fn();
+    const { rerender } = render(
+      <StudioNodeRenderer
+        node={root.children[0]!}
+        viewport="desktop"
+        selectedNodeId={null}
+        hoveredNodeId={null}
+        customComponents={[]}
+        motionReplayKey={0}
+        onSelectNode={onSelectNode}
+        onHoverNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+      />,
+    );
+
+    const headerEl = screen.getByText("Navigation");
+    fireEvent.click(headerEl);
+    expect(onSelectNode).toHaveBeenCalledWith(headerNode.id);
+
+    // Deleting the header node removes the group header from canvas and compiled code
+    root = deleteStudioNode(root, headerNode.id);
+    rerender(
+      <StudioNodeRenderer
+        node={root.children[0]!}
+        viewport="desktop"
+        selectedNodeId={null}
+        hoveredNodeId={null}
+        customComponents={[]}
+        motionReplayKey={0}
+        onSelectNode={onSelectNode}
+        onHoverNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText("Navigation")).toBeNull();
+
+    const files = compileStudioTreeToFiles({
+      rootFrame: root,
+      outputDir: "components/layout",
+      compName: "DashboardLayout",
+      isLayout: true,
+    });
+    const uiFile = files.find((f) => f.filename.endsWith("DashboardLayout.tsx"));
+    expect(uiFile).toBeDefined();
+    expect(uiFile!.content).toContain("<SidebarGroup>");
+    expect(uiFile!.content).not.toContain("<SidebarGroupLabel>");
   });
 });

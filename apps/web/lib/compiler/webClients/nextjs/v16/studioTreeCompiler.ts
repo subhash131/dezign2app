@@ -1705,22 +1705,37 @@ ${actionEntries.join("\n")}
       }
       case "sidebar-group": {
         const pm = item.propMappings || {};
-        const groupLabel = renderTextSlotContent(
-          item,
-          "sidebarGroupLabel",
-          pm.sidebarGroupLabel || labelText || "Group",
-        );
+        let headerJsx = "";
+        if (item.slots?.header) {
+          const hdrChildren = item.slots.header.children;
+          if (hdrChildren.length === 1 && hdrChildren[0]?.nodeType === "component" && hdrChildren[0].componentType === "text") {
+            const hdrText = hdrChildren[0];
+            const hdrContent = renderTextSlotContent(
+              hdrText,
+              "text",
+              hdrText.label || hdrText.name || "Group",
+            );
+            headerJsx = hdrContent ? `<SidebarGroupLabel>${hdrContent}</SidebarGroupLabel>` : "";
+          } else if (hdrChildren.length > 0) {
+            headerJsx = `<SidebarGroupLabel>${renderSlotChildrenJsx(item, "header", depth + 2)}</SidebarGroupLabel>`;
+          }
+        } else {
+          const groupLabel = renderTextSlotContent(
+            item,
+            "sidebarGroupLabel",
+            pm.sidebarGroupLabel || labelText || "Group",
+          );
+          headerJsx = groupLabel ? `<SidebarGroupLabel>${groupLabel}</SidebarGroupLabel>` : "";
+        }
         const contentSlotJsx =
           item.slots?.content && item.slots.content.children.length > 0
             ? renderSlotChildrenJsx(item, "content", depth + 2)
             : "";
-        addShadcnImport("@workspace/ui/components/sidebar", [
-          "SidebarGroup",
-          "SidebarGroupLabel",
-          "SidebarGroupContent",
-        ]);
+        const symbols = ["SidebarGroup", "SidebarGroupContent"];
+        if (headerJsx) symbols.push("SidebarGroupLabel");
+        addShadcnImport("@workspace/ui/components/sidebar", symbols);
         return `<SidebarGroup>
-          ${groupLabel ? `<SidebarGroupLabel>${groupLabel}</SidebarGroupLabel>` : ""}
+          ${headerJsx}
           <SidebarGroupContent>
             ${contentSlotJsx}
           </SidebarGroupContent>

@@ -5,6 +5,7 @@ import {
   SectionComponentBinding,
   StudioComponentNode,
   StudioFrameNode,
+  StudioNode,
 } from "@workspace/canvas";
 import {
   Sidebar,
@@ -59,6 +60,7 @@ interface StudioSidebarPreviewProps {
   devicePreview?: boolean;
   renderSlotFrame?: (slotFrame: StudioFrameNode, slotKey: string) => React.ReactNode;
   onNavigateRoute?: (href: string) => void;
+  onUpdateNode?: (nodeId: string, patch: Partial<StudioNode>) => void;
 }
 
 export function StudioSidebarPreview({
@@ -70,9 +72,13 @@ export function StudioSidebarPreview({
   devicePreview = false,
   renderSlotFrame,
   onNavigateRoute,
+  onUpdateNode,
 }: StudioSidebarPreviewProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [draftGroupLabel, setDraftGroupLabel] = useState("");
+  const canEditGroupLabel = Boolean(!readOnly && !devicePreview && onUpdateNode && studioNode);
 
   const source: StudioComponentNode | SectionComponentBinding = studioNode ?? binding;
   const pm = source.propMappings || {};
@@ -380,8 +386,62 @@ export function StudioSidebarPreview({
               return (
               <SidebarGroup key={grp.id}>
                 {!isIconCollapsed && (
-                  <SidebarGroupLabel className="justify-between gap-1">
-                    <span className="truncate">{grp.label}</span>
+                  <SidebarGroupLabel
+                    className={cn(
+                      "justify-between gap-1",
+                      !devicePreview && "pointer-events-auto",
+                    )}
+                  >
+                    {editingGroupId === grp.id && canEditGroupLabel && studioNode && onUpdateNode ? (() => {
+                      const commitGroupLabel = () => {
+                        setEditingGroupId(null);
+                        onUpdateNode(studioNode.id, {
+                          propMappings: {
+                            ...pm,
+                            sidebarGroups: groups.map((g) =>
+                              g.id === grp.id ? { ...g, label: draftGroupLabel } : g,
+                            ),
+                          },
+                        });
+                      };
+                      return (
+                        <input
+                          autoFocus
+                          value={draftGroupLabel}
+                          onChange={(e) => setDraftGroupLabel(e.target.value)}
+                          onBlur={commitGroupLabel}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === "Enter") {
+                              commitGroupLabel();
+                            } else if (e.key === "Escape") {
+                              setEditingGroupId(null);
+                              setDraftGroupLabel(grp.label);
+                            }
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                          className="w-full min-w-[40px] px-1 py-0.5 rounded border border-primary bg-background text-foreground text-xs outline-none"
+                        />
+                      );
+                    })() : (
+                      <span
+                        className={cn("truncate", canEditGroupLabel && "cursor-text")}
+                        onDoubleClick={
+                          canEditGroupLabel
+                            ? (e) => {
+                                e.stopPropagation();
+                                setDraftGroupLabel(grp.label);
+                                setEditingGroupId(grp.id);
+                              }
+                            : undefined
+                        }
+                        title={canEditGroupLabel ? "Double-click to edit" : undefined}
+                      >
+                        {grp.label}
+                      </span>
+                    )}
                     {!devicePreview && grp.mode === "dynamic" && (
                       <span className="text-[9px] font-mono text-sky-400">
                         {grp.bindingName ? `{${grp.bindingName}}` : "dynamic"}

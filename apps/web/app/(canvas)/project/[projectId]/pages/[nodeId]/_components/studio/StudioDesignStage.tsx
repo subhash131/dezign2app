@@ -783,11 +783,11 @@ export function StudioDesignStage({
       const frameRectBox =
         frameDomRect && stageRect && frameDomRect.width > 0 && frameDomRect.height > 0
           ? {
-              x: frameDomRect.left - stageRect.left,
-              y: frameDomRect.top - stageRect.top,
-              width: frameDomRect.width,
-              height: frameDomRect.height,
-            }
+            x: frameDomRect.left - stageRect.left,
+            y: frameDomRect.top - stageRect.top,
+            width: frameDomRect.width,
+            height: frameDomRect.height,
+          }
           : null;
 
       if (display === "free") {
@@ -826,12 +826,12 @@ export function StudioDesignStage({
         explicitIndex !== undefined
           ? explicitIndex
           : computeInsertionIndexInFrame({
-              clientX,
-              clientY,
-              display,
-              wrap,
-              childRects,
-            });
+            clientX,
+            clientY,
+            display,
+            wrap,
+            childRects,
+          });
 
       if (draggedNode) {
         const parentInfo = findParentFrame(studioRoot, draggedNode.id);
@@ -847,12 +847,12 @@ export function StudioDesignStage({
       const indicatorLine =
         frameDomRect && stageRect && frameDomRect.width > 0 && childRects.length > 0
           ? computeDropIndicatorLine({
-              frameRect: toRectBox(frameDomRect),
-              viewportRect: stageRect,
-              childRects,
-              index,
-              display,
-            })
+            frameRect: toRectBox(frameDomRect),
+            viewportRect: stageRect,
+            childRects,
+            index,
+            display,
+          })
           : null;
 
       return {
@@ -1112,12 +1112,12 @@ export function StudioDesignStage({
           const initialLayout: Partial<StudioBoxLayout> | undefined =
             resolved?.freePosition
               ? {
-                  position: "absolute",
-                  pins: {
-                    left: `${resolved.freePosition.left}px`,
-                    top: `${resolved.freePosition.top}px`,
-                  },
-                }
+                position: "absolute",
+                pins: {
+                  left: `${resolved.freePosition.left}px`,
+                  top: `${resolved.freePosition.top}px`,
+                },
+              }
               : undefined;
           onInsertIntoFrame(
             targetFrameId,
@@ -1226,52 +1226,52 @@ export function StudioDesignStage({
             renderChildrenSlot={
               previewChildRoot
                 ? () => (
-                    <div className="relative w-full flex-1 flex flex-col min-h-0">
-                      {!devicePreview && (
-                        <div className="px-2.5 py-1 bg-indigo-500/15 border-b border-indigo-500/30 text-[10px] font-mono text-indigo-300 flex items-center justify-between shrink-0">
-                          <span>
-                            {"{children}"} → {previewChildPageNode?.data?.label || "Page"}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (previewChildPageNode) {
-                                onSelectTargetNode(previewChildPageNode.id);
-                              }
-                            }}
-                            className="text-indigo-200 hover:underline cursor-pointer"
-                          >
-                            Edit Page
-                          </button>
-                        </div>
-                      )}
-                      <StudioNodeRenderer
-                        node={previewChildRoot}
-                        viewport={bp}
-                        virtualViewport={virtualViewport}
-                        artboardId={`${artboardId}-child`}
-                        parentDisplay="stack-v"
-                        isRoot
-                        readOnly
-                        devicePreview={devicePreview}
-                        showInlineSelection={false}
-                        selectedNodeId={null}
-                        hoveredNodeId={null}
-                        customComponents={customComponents}
-                        motionReplayKey={motionReplayKey}
-                        onSelectNode={() => {}}
-                        onHoverNode={() => {}}
-                        onDoubleClickReadOnlyNode={() => {
-                          if (!devicePreview && previewChildPageNode) {
-                            onSelectTargetNode(previewChildPageNode.id);
-                          }
-                        }}
-                        onUpdateNode={() => {}}
-                        onNavigateRoute={onNavigateRoute}
-                      />
-                    </div>
-                  )
+                  <div className="relative w-full flex-1 flex flex-col min-h-0">
+                    {!devicePreview && (
+                      <div className="absolute top-0 inset-x-0 z-20 pointer-events-none px-2.5 py-1 bg-indigo-500/15 border-b border-indigo-500/30 backdrop-blur-[2px] text-[10px] font-mono text-indigo-300 flex items-center justify-between">
+                        <span>
+                          {"{children}"} → {previewChildPageNode?.data?.label || "Page"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (previewChildPageNode) {
+                              onSelectTargetNode(previewChildPageNode.id);
+                            }
+                          }}
+                          className="pointer-events-auto text-indigo-200 hover:underline cursor-pointer"
+                        >
+                          Edit Page
+                        </button>
+                      </div>
+                    )}
+                    <StudioNodeRenderer
+                      node={previewChildRoot}
+                      viewport={bp}
+                      virtualViewport={virtualViewport}
+                      artboardId={`${artboardId}-child`}
+                      parentDisplay="stack-v"
+                      isRoot
+                      readOnly
+                      devicePreview={devicePreview}
+                      showInlineSelection={false}
+                      selectedNodeId={null}
+                      hoveredNodeId={null}
+                      customComponents={customComponents}
+                      motionReplayKey={motionReplayKey}
+                      onSelectNode={() => { }}
+                      onHoverNode={() => { }}
+                      onDoubleClickReadOnlyNode={() => {
+                        if (!devicePreview && previewChildPageNode) {
+                          onSelectTargetNode(previewChildPageNode.id);
+                        }
+                      }}
+                      onUpdateNode={() => { }}
+                      onNavigateRoute={onNavigateRoute}
+                    />
+                  </div>
+                )
                 : undefined
             }
             onSelectNode={onSelectNode}
@@ -1374,12 +1374,12 @@ export function StudioDesignStage({
                 {renderChainAt(idx + 1, false)}
               </div>
             )}
-            onSelectNode={() => {}}
-            onHoverNode={() => {}}
+            onSelectNode={() => { }}
+            onHoverNode={() => { }}
             onDoubleClickReadOnlyNode={() => {
               if (!devicePreview) onSelectTargetNode(ancestorNode.id);
             }}
-            onUpdateNode={() => {}}
+            onUpdateNode={() => { }}
             onNavigateRoute={onNavigateRoute}
           />
         </div>
@@ -1405,352 +1405,352 @@ export function StudioDesignStage({
 
   return (
     <StudioPreviewThemeContext.Provider value={{ darkPreview }}>
-    <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#111113]">
-      {/* Next.js App Router Segment Breadcrumb + Stage Controls */}
-      <div className="px-3 py-1.5 border-b border-white/10 bg-[#18181b] flex flex-wrap items-center justify-between gap-2 shrink-0 select-none">
-        <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 mr-1">
-            app/
-          </span>
-          {segmentChain.map((seg, idx) => {
-            const isActive = seg.node?.id === activeTargetNode.id;
-            const clickable = Boolean(seg.node);
-            return (
-              <React.Fragment key={seg.id}>
-                {idx > 0 && (
-                  <ChevronRight className="w-3 h-3 text-zinc-500 shrink-0" />
-                )}
-                <button
-                  type="button"
-                  disabled={!clickable}
-                  onClick={() => seg.node && onSelectTargetNode(seg.node.id)}
-                  className={cn(
-                    "px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap transition-colors",
-                    isActive
-                      ? "bg-violet-600/25 text-violet-300 border border-violet-500/50 font-semibold"
-                      : clickable
-                        ? "text-zinc-400 hover:text-zinc-100 hover:bg-white/5 cursor-pointer"
-                        : "text-zinc-600 cursor-default",
+      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#111113]">
+        {/* Next.js App Router Segment Breadcrumb + Stage Controls */}
+        <div className="px-3 py-1.5 border-b border-white/10 bg-[#18181b] flex flex-wrap items-center justify-between gap-2 shrink-0 select-none">
+          <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 mr-1">
+              app/
+            </span>
+            {segmentChain.map((seg, idx) => {
+              const isActive = seg.node?.id === activeTargetNode.id;
+              const clickable = Boolean(seg.node);
+              return (
+                <React.Fragment key={seg.id}>
+                  {idx > 0 && (
+                    <ChevronRight className="w-3 h-3 text-zinc-500 shrink-0" />
                   )}
-                  title={seg.appFilePath}
-                >
-                  {seg.label}
-                </button>
-              </React.Fragment>
-            );
-          })}
-        </div>
+                  <button
+                    type="button"
+                    disabled={!clickable}
+                    onClick={() => seg.node && onSelectTargetNode(seg.node.id)}
+                    className={cn(
+                      "px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap transition-colors",
+                      isActive
+                        ? "bg-violet-600/25 text-violet-300 border border-violet-500/50 font-semibold"
+                        : clickable
+                          ? "text-zinc-400 hover:text-zinc-100 hover:bg-white/5 cursor-pointer"
+                          : "text-zinc-600 cursor-default",
+                    )}
+                    title={seg.appFilePath}
+                  >
+                    {seg.label}
+                  </button>
+                </React.Fragment>
+              );
+            })}
+          </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {childPagesForLayout.length > 0 && (
-            <div className="flex items-center gap-1">
-              <Eye className="w-3 h-3 text-indigo-400" />
-              <Select
-                value={previewChildPageId || CHILDREN_SLOT_NONE_VALUE}
-                onValueChange={(val) =>
-                  setPreviewChildPageId(val === CHILDREN_SLOT_NONE_VALUE ? "" : val)
-                }
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="max-w-[140px] bg-background px-1.5 text-[10px]"
-                  title="Preview a child page inside this layout's {children} slot"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={CHILDREN_SLOT_NONE_VALUE} className="text-xs">
-                    {"{children}"} slot
-                  </SelectItem>
-                  {childPagesForLayout.map((cp) => (
-                    <SelectItem key={cp.id} value={cp.id} className="text-xs">
-                      {String(cp.data?.label || cp.id)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          {!devicePreview && showInlineSelectionProp === undefined && (
-            <Button
-              type="button"
-              variant={inlineSelectionToggle ? "secondary" : "ghost"}
-              size="sm"
-              className="h-6 px-2 text-[10px]"
-              onClick={() => setInlineSelectionToggle((v) => !v)}
-              title="Toggle legacy inline selection outlines for overlay comparison"
-            >
-              Inline Rings
-            </Button>
-          )}
-
-          <Button
-            type="button"
-            variant={isolateActive ? "secondary" : "ghost"}
-            size="sm"
-            className="h-6 px-2 text-[10px] gap-1"
-            onClick={() => setIsolateActive((v) => !v)}
-            title="Toggle between composed App Router layouts and isolated segment"
-          >
-            <Layers className="w-3 h-3" />
-            <span>{isolateActive ? "Isolated" : "Composed"}</span>
-          </Button>
-
-          {!devicePreview && (
-            <>
-              <Button
-                type="button"
-                variant={multiBreakpoint ? "secondary" : "ghost"}
-                size="sm"
-                className="h-6 px-2 text-[10px] gap-1"
-                onClick={() => setMultiBreakpoint((v) => !v)}
-                title="View Desktop, Tablet, and Mobile artboards side-by-side"
-              >
-                <Columns3 className="w-3 h-3" />
-                <span>All Breakpoints</span>
-              </Button>
-
-              <div className="flex items-center gap-0.5 bg-background/70 border border-border rounded px-1">
-                <button
-                  type="button"
-                  onClick={() => setStageZoom((z) => Math.max(0.4, +(z - 0.1).toFixed(2)))}
-                  className="p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
-                  title="Zoom Out"
-                >
-                  <ZoomOut className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStageZoom(1)}
-                  className="px-1 text-[10px] font-mono text-muted-foreground hover:text-foreground cursor-pointer"
-                  title="Reset Zoom"
-                >
-                  {Math.round(stageZoom * 100)}%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStageZoom((z) => Math.min(1.5, +(z + 0.1).toFixed(2)))}
-                  className="p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
-                  title="Zoom In"
-                >
-                  <ZoomIn className="w-3 h-3" />
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Stage Viewport + Viewport-Aligned Editor Overlay */}
-      <StudioOverlayPortalContext.Provider value={stageOverlayPortalEl}>
-      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div
-          ref={stageRef}
-          data-testid="studio-stage-viewport"
-          onClickCapture={(e) => {
-            if (suppressNextClickRef.current) {
-              suppressNextClickRef.current = false;
-              e.stopPropagation();
-            }
-          }}
-          onClick={() => {
-            if (!devicePreview) {
-              onSelectNode(studioRoot.id);
-            }
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-              updateDropTarget(null);
-            }
-          }}
-          className="flex-1 min-h-0 overflow-auto relative p-6 flex flex-col items-center"
-        >
-          {devicePreview ? (
-            <div data-studio-artboard="device" className="shrink-0">
-              <DevicePreviewFrame
-                viewport={viewport}
-                preset={resolvedPreset}
-                landscape={deviceLandscape}
-                scrollMode={scrollMode}
-                showScrollbar={showScrollbar}
-                zoom={deviceZoom}
-                stageSize={stageSize}
-                darkPreview={darkPreview}
-                pageTitle={pageTitle}
-                pageUrl={pageUrl}
-                onReplayMotion={onReplayMotion}
-              >
-                <div
-                  className="w-full grow flex flex-col relative"
-                  style={
-                    resolveOuterArtboardMinHeight(viewport)
-                      ? { minHeight: resolveOuterArtboardMinHeight(viewport) }
-                      : undefined
+          <div className="flex items-center gap-1.5 shrink-0">
+            {childPagesForLayout.length > 0 && (
+              <div className="flex items-center gap-1">
+                <Eye className="w-3 h-3 text-indigo-400" />
+                <Select
+                  value={previewChildPageId || CHILDREN_SLOT_NONE_VALUE}
+                  onValueChange={(val) =>
+                    setPreviewChildPageId(val === CHILDREN_SLOT_NONE_VALUE ? "" : val)
                   }
                 >
-                  {renderComposedBreakpoint(viewport, "device")}
-                </div>
-              </DevicePreviewFrame>
-            </div>
-          ) : multiBreakpoint ? (
-            <div
-              className="flex items-start gap-8 origin-top-left transition-transform"
-              style={{ transform: `scale(${stageZoom})` }}
-            >
-              {(["desktop", "tablet", "mobile"] as const).map((bp) => {
-                const abId = `multi-${bp}`;
-                const abMinHeight = resolveOuterArtboardMinHeight(bp);
-                return (
-                  <div key={bp} data-studio-artboard={abId} className="flex flex-col gap-1.5 shrink-0">
-                    <div className="flex items-center justify-between px-0.5 text-[11px] font-mono">
-                      <span className="text-violet-400 font-semibold capitalize">
-                        {bp}
-                      </span>
-                      <span className="text-zinc-500">{BREAKPOINT_WIDTH_PX[bp]}px</span>
-                    </div>
-                    <div
-                      className={cn(
-                        "border border-white/10 shadow-2xl overflow-visible flex flex-col",
-                        darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
-                      )}
-                      style={{
-                        width: `${BREAKPOINT_WIDTH_PX[bp]}px`,
-                        ...(abMinHeight ? { minHeight: abMinHeight } : {}),
-                      }}
-                    >
-                      {renderComposedBreakpoint(bp, abId)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div
-              data-studio-artboard={`single-${viewport}`}
-              className="origin-top transition-transform flex flex-col gap-1.5"
-              style={{
-                transform: `scale(${stageZoom})`,
-                width: viewport === "desktop" ? "100%" : `${BREAKPOINT_WIDTH_PX[viewport]}px`,
-                maxWidth:
-                  viewport === "desktop" ? "1280px" : `${BREAKPOINT_WIDTH_PX[viewport]}px`,
-              }}
-            >
-              <div
-                className={cn(
-                  "w-full border border-white/10 shadow-2xl overflow-visible flex flex-col relative",
-                  darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
-                )}
-                style={
-                  resolveOuterArtboardMinHeight(viewport)
-                    ? { minHeight: resolveOuterArtboardMinHeight(viewport) }
-                    : undefined
-                }
-              >
-                {renderComposedBreakpoint(viewport, `single-${viewport}`)}
-
-                {/* Artboard-scoped portal for interactive overlays (Drawer / Sheet) */}
-                <div
-                  ref={setStageOverlayPortalEl}
-                  data-testid="studio-stage-overlay-portal"
-                  className={cn(
-                    "pointer-events-none absolute inset-0 z-50 overflow-hidden",
-                    darkPreview ? "dark" : undefined,
-                  )}
-                />
-
-                {/* Overlay Sub-Artboard Modal scoped to the single-breakpoint artboard */}
-                {overlayNode && (
-                  <StudioOverlaySubArtboard
-                    overlayNode={overlayNode}
-                    viewport={viewport}
-                    darkPreview={darkPreview}
-                    anchorContainerRef={stageRef}
-                    selectedNodeId={selectedNodeId}
-                    hoveredNodeId={hoveredTarget?.nodeId ?? null}
-                    customComponents={customComponents}
-                    motionReplayKey={motionReplayKey}
-                    dropTarget={dropTarget}
-                    onClose={onCloseOverlay}
-                    onSelectNode={onSelectNode}
-                    onHoverNode={(nodeId, abId) =>
-                      setHoveredTarget(
-                        nodeId ? { nodeId, artboardId: abId || "overlay-sub-artboard" } : null,
-                      )
-                    }
-                    onUpdateNode={onUpdateNode}
-                    onInsertIntoFrame={onInsertIntoFrame}
-                    onOpenOverlay={onOpenOverlay}
-                    onDragStartNode={(nodeId) => setActiveDrag({ kind: "existing-node", nodeId })}
-                    onDragEndAny={clearDragAndDrop}
-                    onDragOverNode={handleDragOverNode}
-                    onDropNode={handleDropNode}
-                  />
-                )}
+                  <SelectTrigger
+                    size="sm"
+                    className="max-w-[140px] bg-background px-1.5 text-[10px]"
+                    title="Preview a child page inside this layout's {children} slot"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={CHILDREN_SLOT_NONE_VALUE} className="text-xs">
+                      {"{children}"} slot
+                    </SelectItem>
+                    {childPagesForLayout.map((cp) => (
+                      <SelectItem key={cp.id} value={cp.id} className="text-xs">
+                        {String(cp.data?.label || cp.id)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-            </div>
-          )}
+            )}
+
+            {!devicePreview && showInlineSelectionProp === undefined && (
+              <Button
+                type="button"
+                variant={inlineSelectionToggle ? "secondary" : "ghost"}
+                size="sm"
+                className="h-6 px-2 text-[10px]"
+                onClick={() => setInlineSelectionToggle((v) => !v)}
+                title="Toggle legacy inline selection outlines for overlay comparison"
+              >
+                Inline Rings
+              </Button>
+            )}
+
+            <Button
+              type="button"
+              variant={isolateActive ? "secondary" : "ghost"}
+              size="sm"
+              className="h-6 px-2 text-[10px] gap-1"
+              onClick={() => setIsolateActive((v) => !v)}
+              title="Toggle between composed App Router layouts and isolated segment"
+            >
+              <Layers className="w-3 h-3" />
+              <span>{isolateActive ? "Isolated" : "Composed"}</span>
+            </Button>
+
+            {!devicePreview && (
+              <>
+                <Button
+                  type="button"
+                  variant={multiBreakpoint ? "secondary" : "ghost"}
+                  size="sm"
+                  className="h-6 px-2 text-[10px] gap-1"
+                  onClick={() => setMultiBreakpoint((v) => !v)}
+                  title="View Desktop, Tablet, and Mobile artboards side-by-side"
+                >
+                  <Columns3 className="w-3 h-3" />
+                  <span>All Breakpoints</span>
+                </Button>
+
+                <div className="flex items-center gap-0.5 bg-background/70 border border-border rounded px-1">
+                  <button
+                    type="button"
+                    onClick={() => setStageZoom((z) => Math.max(0.4, +(z - 0.1).toFixed(2)))}
+                    className="p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                    title="Zoom Out"
+                  >
+                    <ZoomOut className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStageZoom(1)}
+                    className="px-1 text-[10px] font-mono text-muted-foreground hover:text-foreground cursor-pointer"
+                    title="Reset Zoom"
+                  >
+                    {Math.round(stageZoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStageZoom((z) => Math.min(1.5, +(z + 0.1).toFixed(2)))}
+                    className="p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                    title="Zoom In"
+                  >
+                    <ZoomIn className="w-3 h-3" />
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
-        {/* Viewport-Aligned Editor Overlay with Resize Handles & Drop Indicators */}
-        <StudioEditorOverlay
-          selectedRects={selectedRects}
-          hoveredRects={hoveredRects}
-          viewportBounds={viewportBounds}
-          selectedLabel={selectedOverlayInfo?.label}
-          selectedMeta={selectedOverlayInfo?.meta}
-          selectedLocked={selectedOverlayInfo?.locked}
-          canResize={canResizeSelected}
-          activeLiveBox={activeLiveBox}
-          dropTarget={dropTarget}
-          hoveredLabel={hoveredStudioNode ? hoveredStudioNode.label || hoveredStudioNode.name : null}
-          visible={!overlayNode && !devicePreview}
-          onStartResize={handleStartResize}
-          onResetSizeAxis={handleResetSizeAxis}
-        />
+        {/* Stage Viewport + Viewport-Aligned Editor Overlay */}
+        <StudioOverlayPortalContext.Provider value={stageOverlayPortalEl}>
+          <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div
+              ref={stageRef}
+              data-testid="studio-stage-viewport"
+              onClickCapture={(e) => {
+                if (suppressNextClickRef.current) {
+                  suppressNextClickRef.current = false;
+                  e.stopPropagation();
+                }
+              }}
+              onClick={() => {
+                if (!devicePreview) {
+                  onSelectNode(studioRoot.id);
+                }
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                  updateDropTarget(null);
+                }
+              }}
+              className="flex-1 min-h-0 overflow-auto hide-scrollbar relative p-6 flex flex-col items-center bg-[#8c8a89]"
+            >
+              {devicePreview ? (
+                <div data-studio-artboard="device" className="shrink-0">
+                  <DevicePreviewFrame
+                    viewport={viewport}
+                    preset={resolvedPreset}
+                    landscape={deviceLandscape}
+                    scrollMode={scrollMode}
+                    showScrollbar={showScrollbar}
+                    zoom={deviceZoom}
+                    stageSize={stageSize}
+                    darkPreview={darkPreview}
+                    pageTitle={pageTitle}
+                    pageUrl={pageUrl}
+                    onReplayMotion={onReplayMotion}
+                  >
+                    <div
+                      className="w-full grow flex flex-col relative"
+                      style={
+                        resolveOuterArtboardMinHeight(viewport)
+                          ? { minHeight: resolveOuterArtboardMinHeight(viewport) }
+                          : undefined
+                      }
+                    >
+                      {renderComposedBreakpoint(viewport, "device")}
+                    </div>
+                  </DevicePreviewFrame>
+                </div>
+              ) : multiBreakpoint ? (
+                <div
+                  className="flex items-start gap-8 origin-top-left transition-transform"
+                  style={{ transform: `scale(${stageZoom})` }}
+                >
+                  {(["desktop", "tablet", "mobile"] as const).map((bp) => {
+                    const abId = `multi-${bp}`;
+                    const abMinHeight = resolveOuterArtboardMinHeight(bp);
+                    return (
+                      <div key={bp} data-studio-artboard={abId} className="flex flex-col gap-1.5 shrink-0">
+                        <div className="flex items-center justify-between px-0.5 text-[11px] font-mono">
+                          <span className="text-violet-700 font-semibold capitalize">
+                            {bp}
+                          </span>
+                          <span className="text-zinc-700">{BREAKPOINT_WIDTH_PX[bp]}px</span>
+                        </div>
+                        <div
+                          className={cn(
+                            "border border-black/15 shadow-2xl overflow-visible flex flex-col",
+                            darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
+                          )}
+                          style={{
+                            width: `${BREAKPOINT_WIDTH_PX[bp]}px`,
+                            ...(abMinHeight ? { minHeight: abMinHeight } : {}),
+                          }}
+                        >
+                          {renderComposedBreakpoint(bp, abId)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div
+                  data-studio-artboard={`single-${viewport}`}
+                  className="origin-top transition-transform flex flex-col gap-1.5"
+                  style={{
+                    transform: `scale(${stageZoom})`,
+                    width: viewport === "desktop" ? "100%" : `${BREAKPOINT_WIDTH_PX[viewport]}px`,
+                    maxWidth:
+                      viewport === "desktop" ? "1280px" : `${BREAKPOINT_WIDTH_PX[viewport]}px`,
+                  }}
+                >
+                  <div
+                    className={cn(
+                      "w-full border border-black/15 shadow-2xl overflow-visible flex flex-col relative",
+                      darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
+                    )}
+                    style={
+                      resolveOuterArtboardMinHeight(viewport)
+                        ? { minHeight: resolveOuterArtboardMinHeight(viewport) }
+                        : undefined
+                    }
+                  >
+                    {renderComposedBreakpoint(viewport, `single-${viewport}`)}
 
-        {/* Overlay Sub-Artboard Modal (multi-breakpoint / fallback) */}
-        {overlayNode && (devicePreview || multiBreakpoint) && (
-          <StudioOverlaySubArtboard
-            overlayNode={overlayNode}
-            viewport={viewport}
-            darkPreview={darkPreview}
-            anchorContainerRef={stageRef}
-            selectedNodeId={selectedNodeId}
-            hoveredNodeId={hoveredTarget?.nodeId ?? null}
-            customComponents={customComponents}
-            motionReplayKey={motionReplayKey}
-            dropTarget={dropTarget}
-            onClose={onCloseOverlay}
-            onSelectNode={onSelectNode}
-            onHoverNode={(nodeId, abId) =>
-              setHoveredTarget(
-                nodeId ? { nodeId, artboardId: abId || "overlay-sub-artboard" } : null,
-              )
-            }
-            onUpdateNode={onUpdateNode}
-            onInsertIntoFrame={onInsertIntoFrame}
-            onOpenOverlay={onOpenOverlay}
-            onDragStartNode={(nodeId) => setActiveDrag({ kind: "existing-node", nodeId })}
-            onDragEndAny={clearDragAndDrop}
-            onDragOverNode={handleDragOverNode}
-            onDropNode={handleDropNode}
-          />
-        )}
+                    {/* Artboard-scoped portal for interactive overlays (Drawer / Sheet) */}
+                    <div
+                      ref={setStageOverlayPortalEl}
+                      data-testid="studio-stage-overlay-portal"
+                      className={cn(
+                        "pointer-events-none absolute inset-0 z-50 overflow-hidden",
+                        darkPreview ? "dark" : undefined,
+                      )}
+                    />
 
-        {!devicePreview && multiBreakpoint && (
-          <div
-            ref={setStageOverlayPortalEl}
-            data-testid="studio-stage-overlay-portal"
-            className={cn(
-              "pointer-events-none absolute inset-0 z-50 overflow-hidden",
-              darkPreview ? "dark" : undefined,
+                    {/* Overlay Sub-Artboard Modal scoped to the single-breakpoint artboard */}
+                    {overlayNode && (
+                      <StudioOverlaySubArtboard
+                        overlayNode={overlayNode}
+                        viewport={viewport}
+                        darkPreview={darkPreview}
+                        anchorContainerRef={stageRef}
+                        selectedNodeId={selectedNodeId}
+                        hoveredNodeId={hoveredTarget?.nodeId ?? null}
+                        customComponents={customComponents}
+                        motionReplayKey={motionReplayKey}
+                        dropTarget={dropTarget}
+                        onClose={onCloseOverlay}
+                        onSelectNode={onSelectNode}
+                        onHoverNode={(nodeId, abId) =>
+                          setHoveredTarget(
+                            nodeId ? { nodeId, artboardId: abId || "overlay-sub-artboard" } : null,
+                          )
+                        }
+                        onUpdateNode={onUpdateNode}
+                        onInsertIntoFrame={onInsertIntoFrame}
+                        onOpenOverlay={onOpenOverlay}
+                        onDragStartNode={(nodeId) => setActiveDrag({ kind: "existing-node", nodeId })}
+                        onDragEndAny={clearDragAndDrop}
+                        onDragOverNode={handleDragOverNode}
+                        onDropNode={handleDropNode}
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Viewport-Aligned Editor Overlay with Resize Handles & Drop Indicators */}
+            <StudioEditorOverlay
+              selectedRects={selectedRects}
+              hoveredRects={hoveredRects}
+              viewportBounds={viewportBounds}
+              selectedLabel={selectedOverlayInfo?.label}
+              selectedMeta={selectedOverlayInfo?.meta}
+              selectedLocked={selectedOverlayInfo?.locked}
+              canResize={canResizeSelected}
+              activeLiveBox={activeLiveBox}
+              dropTarget={dropTarget}
+              hoveredLabel={hoveredStudioNode ? hoveredStudioNode.label || hoveredStudioNode.name : null}
+              visible={!overlayNode && !devicePreview}
+              onStartResize={handleStartResize}
+              onResetSizeAxis={handleResetSizeAxis}
+            />
+
+            {/* Overlay Sub-Artboard Modal (multi-breakpoint / fallback) */}
+            {overlayNode && (devicePreview || multiBreakpoint) && (
+              <StudioOverlaySubArtboard
+                overlayNode={overlayNode}
+                viewport={viewport}
+                darkPreview={darkPreview}
+                anchorContainerRef={stageRef}
+                selectedNodeId={selectedNodeId}
+                hoveredNodeId={hoveredTarget?.nodeId ?? null}
+                customComponents={customComponents}
+                motionReplayKey={motionReplayKey}
+                dropTarget={dropTarget}
+                onClose={onCloseOverlay}
+                onSelectNode={onSelectNode}
+                onHoverNode={(nodeId, abId) =>
+                  setHoveredTarget(
+                    nodeId ? { nodeId, artboardId: abId || "overlay-sub-artboard" } : null,
+                  )
+                }
+                onUpdateNode={onUpdateNode}
+                onInsertIntoFrame={onInsertIntoFrame}
+                onOpenOverlay={onOpenOverlay}
+                onDragStartNode={(nodeId) => setActiveDrag({ kind: "existing-node", nodeId })}
+                onDragEndAny={clearDragAndDrop}
+                onDragOverNode={handleDragOverNode}
+                onDropNode={handleDropNode}
+              />
             )}
-          />
-        )}
+
+            {!devicePreview && multiBreakpoint && (
+              <div
+                ref={setStageOverlayPortalEl}
+                data-testid="studio-stage-overlay-portal"
+                className={cn(
+                  "pointer-events-none absolute inset-0 z-50 overflow-hidden",
+                  darkPreview ? "dark" : undefined,
+                )}
+              />
+            )}
+          </div>
+        </StudioOverlayPortalContext.Provider>
       </div>
-      </StudioOverlayPortalContext.Provider>
-    </div>
     </StudioPreviewThemeContext.Provider>
   );
 }
