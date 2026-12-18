@@ -206,6 +206,7 @@ function InteractiveChatBrick({
 export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNode {
   const {
     binding,
+    studioNode,
     source,
     labelText,
     devicePreview,
@@ -552,7 +553,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         "icon",
         binding.propMappings?.icon || "FileText",
       ).text.trim();
-      const src = resolvePreviewBinding(source, "src", binding.src || "").text.trim();
+      const src = resolvePreviewBinding(source, "src", studioNode?.src || "").text.trim();
       const hasChildren = Boolean(slots?.content?.children.length);
       return (
         <AttachmentMedia variant={variant}>

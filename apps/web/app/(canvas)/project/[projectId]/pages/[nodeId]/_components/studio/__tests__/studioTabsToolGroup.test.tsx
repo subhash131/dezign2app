@@ -121,7 +121,11 @@ describe("Studio Tabs Tool Group & Composable Tabs", () => {
     expect(triggers[1]).toHaveTextContent("Details");
 
     // Clicking the second TabsTrigger selects its StudioComponentNode and switches panel
-    fireEvent.click(triggers[1]);
+    const secondTrigger = triggers[1];
+    if (!secondTrigger) {
+      throw new Error("Expected second tabs trigger");
+    }
+    fireEvent.click(secondTrigger);
     expect(onSelectNode).toHaveBeenCalledWith("tabs-1-trigger-2");
     expect(container.textContent).toContain("Details content");
   });

@@ -331,7 +331,7 @@ export function StudioOverlaySubArtboard({
             }}
             onClick={stopProp}
             className={cn("z-[10051]", themeSurface)}
-            style={!darkPreview ? (LIGHT_PREVIEW_POPOVER_STYLE as React.CSSProperties) : undefined}
+            style={!darkPreview ? LIGHT_PREVIEW_POPOVER_STYLE : undefined}
           >
             {!hasCustomPopoverContent &&
               !hasCustomPopoverHeader &&
