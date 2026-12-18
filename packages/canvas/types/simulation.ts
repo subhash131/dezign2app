@@ -513,6 +513,8 @@ export interface DesignStyleConfig {
   padding?: string;
   fontSize?: "xs" | "sm" | "base" | "lg" | "xl" | "2xl" | "3xl";
   fontWeight?: "normal" | "medium" | "semibold" | "bold";
+  fontStyle?: "normal" | "italic";
+  textDecoration?: "none" | "underline" | "line-through";
   textAlign?: "left" | "center" | "right";
   opacity?: number;
   customClassName?: string;

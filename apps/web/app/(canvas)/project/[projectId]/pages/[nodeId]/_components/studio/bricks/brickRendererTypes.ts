@@ -105,6 +105,12 @@ export function styleConfigToReactStyle(style?: DesignStyleConfig): React.CSSPro
   if (style.fontWeight) {
     css.fontWeight = style.fontWeight;
   }
+  if (style.fontStyle) {
+    css.fontStyle = style.fontStyle;
+  }
+  if (style.textDecoration) {
+    css.textDecoration = style.textDecoration;
+  }
   if (style.textAlign) {
     css.textAlign = style.textAlign;
   }

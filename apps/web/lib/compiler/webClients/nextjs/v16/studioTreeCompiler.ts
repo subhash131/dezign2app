@@ -168,6 +168,12 @@ function buildStyleTokenCssDeclarations(style?: DesignStyleConfig): string[] {
   if (style.fontWeight && FONT_WEIGHT_MAP[style.fontWeight]) {
     rules.push(`  font-weight: ${FONT_WEIGHT_MAP[style.fontWeight]};`);
   }
+  if (style.fontStyle) {
+    rules.push(`  font-style: ${style.fontStyle};`);
+  }
+  if (style.textDecoration) {
+    rules.push(`  text-decoration: ${style.textDecoration};`);
+  }
   if (style.textAlign) {
     rules.push(`  text-align: ${style.textAlign};`);
   }

@@ -249,6 +249,10 @@ export const designStyleConfigValidator = v.object({
       v.literal("bold"),
     ),
   ),
+  fontStyle: v.optional(v.union(v.literal("normal"), v.literal("italic"))),
+  textDecoration: v.optional(
+    v.union(v.literal("none"), v.literal("underline"), v.literal("line-through")),
+  ),
   textAlign: v.optional(studioTextAlignValidator),
   opacity: v.optional(v.number()),
   customClassName: v.optional(v.string()),

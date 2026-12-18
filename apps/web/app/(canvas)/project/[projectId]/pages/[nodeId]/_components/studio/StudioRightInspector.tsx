@@ -53,10 +53,12 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowUpDown,
+  Bold,
   Box,
   Copy,
   Database,
   Group,
+  Italic,
   Layers,
   LayoutTemplate,
   Link2,
@@ -67,7 +69,9 @@ import {
   Repeat,
   RotateCcw,
   Sparkles,
+  Strikethrough,
   Trash2,
+  Underline,
   Ungroup,
   Wand2,
   Zap,
@@ -1462,6 +1466,99 @@ export function StudioRightInspector({
                       { value: "3xl", label: "3XL" },
                     ]}
                   />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Font Weight</Label>
+                  <InspectorSelect
+                    value={style.fontWeight || NONE_SELECT_VALUE}
+                    onValueChange={(val) =>
+                      patchStyle({
+                        fontWeight:
+                          val === NONE_SELECT_VALUE
+                            ? undefined
+                            : (val as DesignStyleConfig["fontWeight"]),
+                      })
+                    }
+                    options={[
+                      { value: NONE_SELECT_VALUE, label: "Default" },
+                      { value: "normal", label: "Normal" },
+                      { value: "medium", label: "Medium" },
+                      { value: "semibold", label: "Semibold" },
+                      { value: "bold", label: "Bold" },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Decoration</Label>
+                  <div className="grid grid-cols-4 gap-1 bg-muted/40 p-0.5 rounded-md border">
+                    {(
+                      [
+                        {
+                          key: "bold",
+                          label: "Bold",
+                          Icon: Bold,
+                          active: style.fontWeight === "bold",
+                          onToggle: () =>
+                            patchStyle({
+                              fontWeight: style.fontWeight === "bold" ? undefined : "bold",
+                            }),
+                        },
+                        {
+                          key: "italic",
+                          label: "Italic",
+                          Icon: Italic,
+                          active: style.fontStyle === "italic",
+                          onToggle: () =>
+                            patchStyle({
+                              fontStyle: style.fontStyle === "italic" ? undefined : "italic",
+                            }),
+                        },
+                        {
+                          key: "underline",
+                          label: "Underline",
+                          Icon: Underline,
+                          active: style.textDecoration === "underline",
+                          onToggle: () =>
+                            patchStyle({
+                              textDecoration:
+                                style.textDecoration === "underline" ? undefined : "underline",
+                            }),
+                        },
+                        {
+                          key: "line-through",
+                          label: "Strikethrough",
+                          Icon: Strikethrough,
+                          active: style.textDecoration === "line-through",
+                          onToggle: () =>
+                            patchStyle({
+                              textDecoration:
+                                style.textDecoration === "line-through"
+                                  ? undefined
+                                  : "line-through",
+                            }),
+                        },
+                      ] as const
+                    ).map(({ key, label, Icon, active, onToggle }) => (
+                      <button
+                        key={key}
+                        type="button"
+                        title={label}
+                        aria-label={label}
+                        aria-pressed={active}
+                        onClick={onToggle}
+                        className={`h-6 rounded flex items-center justify-center transition-colors cursor-pointer ${
+                          active
+                            ? "bg-background text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[10px] text-muted-foreground">Opacity</Label>
