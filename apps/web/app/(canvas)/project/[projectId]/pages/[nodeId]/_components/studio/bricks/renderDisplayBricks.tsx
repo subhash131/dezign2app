@@ -5,6 +5,21 @@ import type { SeparatorOrientation } from "@workspace/canvas";
 import { Badge } from "@workspace/ui/components/badge";
 import { Input } from "@workspace/ui/components/input";
 import { Progress } from "@workspace/ui/components/progress";
+import {
+  Bubble,
+  BubbleContent,
+  Chat,
+  Message,
+  MessageAvatar,
+  MessageContent,
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from "@workspace/ui/components/chat";
+import { Bot, Send } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@workspace/ui/components/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@workspace/ui/components/avatar";
 import { Skeleton } from "@workspace/ui/components/skeleton";
@@ -36,7 +51,9 @@ import {
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
@@ -84,7 +101,22 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from "@workspace/ui/components/pagination";
-import { MessageSquare, Sparkles } from "lucide-react";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupTextarea,
+} from "@workspace/ui/components/input-group";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@workspace/ui/components/dropdown-menu";
+import { ArrowUp, ChevronDown, Sparkles } from "lucide-react";
 import { StudioLucideIcon } from "../studioIcons";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -97,6 +129,120 @@ import {
   styleConfigToReactStyle,
 } from "./brickRendererTypes";
 import { InlineBrickText } from "./InlineBrickText";
+
+interface StudioTableContextValue {
+  previewRows: number;
+  captionOverride?: string;
+  footerLabelOverride?: string;
+  footerValueOverride?: string;
+}
+
+const StudioTableContext = React.createContext<StudioTableContextValue | null>(null);
+
+function InteractiveModelSelector({
+  placeholder,
+  defaultModel,
+  defaultEffort,
+  disabled,
+  devicePreview,
+}: {
+  placeholder: string;
+  defaultModel: string;
+  defaultEffort: "low" | "medium" | "high";
+  disabled: boolean;
+  devicePreview: boolean;
+}) {
+  const [model, setModel] = useState(defaultModel);
+  const [effort, setEffort] = useState<"low" | "medium" | "high">(defaultEffort);
+  const [prompt, setPrompt] = useState("");
+
+  const modelLabels: Record<string, string> = {
+    "gpt-5": "GPT-5",
+    "gpt-5-mini": "GPT-5 mini",
+    "claude-sonnet-4-5": "Claude Sonnet 4.5",
+    "claude-haiku-4-5": "Claude Haiku 4.5",
+  };
+  const effortLabels: Record<string, string> = {
+    low: "Low",
+    medium: "Medium",
+    high: "High",
+  };
+
+  return (
+    <InputGroup
+      data-slot="model-selector"
+      className={cn("w-full", !devicePreview && "pointer-events-none")}
+    >
+      <InputGroupTextarea
+        placeholder={placeholder}
+        readOnly={!devicePreview}
+        disabled={disabled}
+        value={prompt}
+        onChange={(e) => setPrompt(e.target.value)}
+        className="text-xs min-h-14"
+      />
+      <InputGroupAddon align="block-end">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <InputGroupButton size="sm" disabled={!devicePreview || disabled}>
+              {modelLabels[model] ?? model}
+              <ChevronDown className="size-3.5" />
+            </InputGroupButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuRadioGroup value={model} onValueChange={setModel}>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>OpenAI</DropdownMenuLabel>
+                <DropdownMenuRadioItem value="gpt-5">GPT-5</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="gpt-5-mini">GPT-5 mini</DropdownMenuRadioItem>
+              </DropdownMenuGroup>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Anthropic</DropdownMenuLabel>
+                <DropdownMenuRadioItem value="claude-sonnet-4-5">
+                  Claude Sonnet 4.5
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="claude-haiku-4-5">
+                  Claude Haiku 4.5
+                </DropdownMenuRadioItem>
+              </DropdownMenuGroup>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <InputGroupButton size="sm" disabled={!devicePreview || disabled}>
+              {effortLabels[effort] ?? effort}
+              <ChevronDown className="size-3.5" />
+            </InputGroupButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuRadioGroup
+              value={effort}
+              onValueChange={(val) => {
+                if (val === "low" || val === "medium" || val === "high") {
+                  setEffort(val);
+                }
+              }}
+            >
+              <DropdownMenuRadioItem value="low">Low</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="medium">Medium</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="high">High</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <InputGroupButton
+          type="button"
+          variant="default"
+          disabled={!devicePreview || disabled}
+          className="ml-auto"
+          aria-label="Send prompt"
+        >
+          <ArrowUp className="size-3.5" />
+        </InputGroupButton>
+      </InputGroupAddon>
+    </InputGroup>
+  );
+}
 
 function InteractivePagination({
   initialPage,
@@ -145,63 +291,6 @@ function InteractivePagination({
         </PaginationItem>
       </PaginationContent>
     </Pagination>
-  );
-}
-
-function InteractiveChatBrick({
-  title,
-  emptyTitle,
-  placeholder,
-  devicePreview,
-}: {
-  title: string;
-  emptyTitle: string;
-  placeholder: string;
-  devicePreview: boolean;
-}) {
-  const [draft, setDraft] = useState("");
-  const [messages, setMessages] = useState<string[]>([]);
-
-  return (
-    <div className="w-full h-full rounded-lg border bg-card p-3 flex flex-col justify-between overflow-hidden gap-2">
-      <div className="flex items-center gap-2 border-b pb-2 shrink-0">
-        <MessageSquare className="w-4 h-4 text-primary" />
-        <span className="text-xs font-semibold">{title}</span>
-      </div>
-      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5 justify-center">
-        {messages.length === 0 ? (
-          <div className="flex items-center justify-center text-xs text-muted-foreground">
-            {emptyTitle}
-          </div>
-        ) : (
-          messages.map((msg, idx) => (
-            <div
-              key={idx}
-              className="self-end max-w-[85%] rounded-lg bg-primary text-primary-foreground px-2.5 py-1 text-xs"
-            >
-              {msg}
-            </div>
-          ))
-        )}
-      </div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const trimmed = draft.trim();
-          if (!devicePreview || !trimmed) return;
-          setMessages((prev) => [...prev, trimmed]);
-          setDraft("");
-        }}
-      >
-        <Input
-          readOnly={!devicePreview}
-          value={devicePreview ? draft : ""}
-          onChange={devicePreview ? (e) => setDraft(e.target.value) : undefined}
-          placeholder={placeholder}
-          className={cn("h-8 text-xs", !devicePreview && "pointer-events-none")}
-        />
-      </form>
-    </div>
   );
 }
 
@@ -950,6 +1039,25 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       );
     case "table": {
       const rowsPrev = resolvePreviewBinding(source, "rows", "");
+      const caption = resolvePreviewBinding(
+        source,
+        "tableCaption",
+        studioNode?.propMappings?.tableCaption ?? "",
+      ).text;
+      const footerLabel = resolvePreviewBinding(
+        source,
+        "tableFooterLabel",
+        studioNode?.propMappings?.tableFooterLabel ?? "",
+      ).text;
+      const footerValue = resolvePreviewBinding(
+        source,
+        "tableFooterValue",
+        studioNode?.propMappings?.tableFooterValue ?? "",
+      ).text;
+      const previewRowCount = Math.max(
+        1,
+        Math.min(20, studioNode?.propMappings?.tablePreviewRows ?? 2),
+      );
       const cols =
         collection?.columns && collection.columns.length > 0
           ? collection.columns
@@ -958,6 +1066,33 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
               { id: "c2", header: "Status", accessorPath: "status", cellKind: "badge" as const },
               { id: "c3", header: "Updated", accessorPath: "updatedAt", cellKind: "text" as const },
             ];
+      if (slots?.content?.children.length) {
+        return (
+          <StudioTableContext.Provider
+            value={{
+              previewRows: previewRowCount,
+              captionOverride: caption || undefined,
+              footerLabelOverride: footerLabel || undefined,
+              footerValueOverride: footerValue || undefined,
+            }}
+          >
+            <div
+              role="table"
+              data-slot="table"
+              className="w-full h-full rounded-md border bg-card overflow-hidden flex flex-col text-sm"
+            >
+              {!devicePreview && rowsPrev.badgeToken && (
+                <div className="px-2.5 py-1 border-b bg-muted/30 flex items-center justify-between text-[10px] font-mono text-sky-400">
+                  <span>rows ← {rowsPrev.badgeToken}</span>
+                  <span>{cols.length} cols</span>
+                </div>
+              )}
+              {renderSlotOrFallback("content", null)}
+            </div>
+          </StudioTableContext.Provider>
+        );
+      }
+      const hasFooter = Boolean(footerLabel || footerValue);
       return (
         <div className="w-full h-full rounded-md border bg-card overflow-hidden flex flex-col">
           {!devicePreview && rowsPrev.badgeToken && (
@@ -967,6 +1102,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             </div>
           )}
           <Table>
+            {caption && <TableCaption className="pb-2">{caption}</TableCaption>}
             <TableHeader>
               <TableRow>
                 {cols.map((col) => (
@@ -977,7 +1113,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
               </TableRow>
             </TableHeader>
             <TableBody>
-              {[0, 1].map((rowIdx) => (
+              {Array.from({ length: previewRowCount }).map((_, rowIdx) => (
                 <TableRow key={rowIdx}>
                   {cols.map((col) => (
                     <TableCell key={col.id} className="py-2 text-xs">
@@ -995,7 +1131,114 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
                 </TableRow>
               ))}
             </TableBody>
+            {hasFooter && (
+              <TableFooter>
+                <TableRow>
+                  <TableCell colSpan={Math.max(1, cols.length - 1)} className="py-2 text-xs font-medium">
+                    {footerLabel}
+                  </TableCell>
+                  {cols.length > 1 && (
+                    <TableCell className="py-2 text-xs text-right font-medium">
+                      {footerValue}
+                    </TableCell>
+                  )}
+                </TableRow>
+              </TableFooter>
+            )}
           </Table>
+        </div>
+      );
+    }
+    case "table-header":
+      return (
+        <div role="rowgroup" data-slot="table-header" className="w-full border-b bg-muted/30">
+          {renderSlotOrFallback(
+            "content",
+            <div className="px-3 py-2 text-xs text-muted-foreground">Table Header</div>,
+          )}
+        </div>
+      );
+    case "table-body": {
+      const tableCtx = React.useContext(StudioTableContext);
+      const count = tableCtx?.previewRows ?? 1;
+      const bodySlot = renderSlotOrFallback(
+        "content",
+        <div className="px-3 py-2 text-xs text-muted-foreground">Table Body</div>,
+      );
+      return (
+        <div role="rowgroup" data-slot="table-body" className="w-full divide-y">
+          {Array.from({ length: count }).map((_, idx) => (
+            <React.Fragment key={idx}>{bodySlot}</React.Fragment>
+          ))}
+        </div>
+      );
+    }
+    case "table-footer": {
+      const tableCtx = React.useContext(StudioTableContext);
+      if (tableCtx?.footerLabelOverride || tableCtx?.footerValueOverride) {
+        return (
+          <div
+            role="rowgroup"
+            data-slot="table-footer"
+            className="w-full border-t bg-muted/50 font-medium px-3 py-2 flex items-center justify-between text-xs"
+          >
+            <span>{tableCtx.footerLabelOverride}</span>
+            <span>{tableCtx.footerValueOverride}</span>
+          </div>
+        );
+      }
+      return (
+        <div role="rowgroup" data-slot="table-footer" className="w-full border-t bg-muted/50 font-medium">
+          {renderSlotOrFallback(
+            "content",
+            <div className="px-3 py-2 text-xs text-muted-foreground">Table Footer</div>,
+          )}
+        </div>
+      );
+    }
+    case "table-row":
+      return (
+        <div
+          role="row"
+          data-slot="table-row"
+          className="w-full border-b last:border-b-0 hover:bg-muted/40 transition-colors"
+        >
+          {renderSlotOrFallback(
+            "content",
+            <div className="px-3 py-2 text-xs text-muted-foreground">Table Row</div>,
+          )}
+        </div>
+      );
+    case "table-head":
+      return (
+        <div
+          role="columnheader"
+          data-slot="table-head"
+          className="h-9 px-3 flex items-center text-xs font-medium text-muted-foreground"
+        >
+          {renderSlotOrFallback("content", <span>{labelText}</span>)}
+        </div>
+      );
+    case "table-cell":
+      return (
+        <div
+          role="cell"
+          data-slot="table-cell"
+          className="px-3 py-2 flex items-center text-xs"
+        >
+          {renderSlotOrFallback("content", <span>{labelText}</span>)}
+        </div>
+      );
+    case "table-caption": {
+      const tableCtx = React.useContext(StudioTableContext);
+      return (
+        <div
+          data-slot="table-caption"
+          className="py-2 px-3 text-xs text-muted-foreground text-center border-t"
+        >
+          {tableCtx?.captionOverride
+            ? tableCtx.captionOverride
+            : renderSlotOrFallback("content", <span>{labelText}</span>)}
         </div>
       );
     }
@@ -1010,6 +1253,223 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           )}
         </ScrollArea>
       );
+    case "chat": {
+      if (slots?.content?.children.length) {
+        return (
+          <div
+            data-slot="chat-brick"
+            className="w-full h-full min-h-[260px] flex flex-col rounded-xl border bg-background overflow-visible"
+          >
+            {renderSlotOrFallback("content", null)}
+          </div>
+        );
+      }
+      const title = resolvePreviewBinding(
+        source,
+        "chatTitle",
+        studioNode?.propMappings?.chatTitle ?? (labelText || "AI Assistant"),
+      ).text;
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        studioNode?.propMappings?.placeholder ?? "Ask anything...",
+      ).text;
+      const emptyTitle = resolvePreviewBinding(
+        source,
+        "chatEmptyTitle",
+        studioNode?.propMappings?.chatEmptyTitle ?? "Start a conversation",
+      ).text;
+      const emptyDescription = resolvePreviewBinding(
+        source,
+        "chatEmptyDescription",
+        studioNode?.propMappings?.chatEmptyDescription ?? "Send a message to begin.",
+      ).text;
+      const showAvatars = resolvePreviewBool(
+        source,
+        "chatShowAvatars",
+        studioNode?.propMappings?.chatShowAvatars ?? true,
+      );
+      const autoScroll = resolvePreviewBool(
+        source,
+        "chatAutoScroll",
+        studioNode?.propMappings?.chatAutoScroll ?? true,
+      );
+      const sampleMessages = [
+        {
+          id: "m1",
+          role: "user" as const,
+          content: "Add a dark mode toggle to the settings page.",
+        },
+        {
+          id: "m2",
+          role: "assistant" as const,
+          content: "next-themes is already set up, so I added a ModeToggle.",
+        },
+      ];
+      return (
+        <div
+          data-slot="chat-brick"
+          className={cn("w-full h-full min-h-[260px]", !devicePreview && "pointer-events-none")}
+        >
+          <Chat
+            title={title}
+            placeholder={placeholder}
+            emptyTitle={emptyTitle}
+            emptyDescription={emptyDescription}
+            showAvatars={showAvatars}
+            autoScroll={autoScroll}
+            messages={sampleMessages}
+          />
+        </div>
+      );
+    }
+    case "chat-header": {
+      if (slots?.content?.children.length) {
+        return (
+          <div
+            data-slot="chat-header"
+            className="flex items-center justify-between px-4 py-2.5 border-b border-border/40 bg-background/80"
+          >
+            {renderSlotOrFallback("content", null)}
+          </div>
+        );
+      }
+      const title = resolvePreviewBinding(source, "label", labelText || "Chat").text;
+      return (
+        <div
+          data-slot="chat-header"
+          className="flex items-center justify-between px-4 py-2.5 border-b border-border/40 bg-background/80"
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold">
+            <span className="size-6 rounded-md bg-muted flex items-center justify-center">
+              <Bot className="size-3.5 text-muted-foreground" />
+            </span>
+            <span>{title}</span>
+          </div>
+        </div>
+      );
+    }
+    case "message-scroller": {
+      const autoScroll = resolvePreviewBool(
+        source,
+        "chatAutoScroll",
+        studioNode?.propMappings?.chatAutoScroll ?? true,
+      );
+      const body = renderSlotOrFallback(
+        "content",
+        <div className="p-4 text-xs text-muted-foreground">Messages</div>,
+      );
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="message-scroller"
+            className="flex-1 min-h-[160px] w-full overflow-visible"
+          >
+            {body}
+          </div>
+        );
+      }
+      return (
+        <MessageScrollerProvider autoScroll={autoScroll}>
+          <MessageScroller className="flex-1 min-h-[160px] relative">
+            <MessageScrollerViewport className="flex-1 w-full overflow-y-auto">
+              <MessageScrollerContent className="w-full">{body}</MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton />
+          </MessageScroller>
+        </MessageScrollerProvider>
+      );
+    }
+    case "chat-message": {
+      const isUser = binding.variant === "user";
+      const text = resolvePreviewBinding(source, "label", labelText || "Message").text;
+      const showAvatar = resolvePreviewBool(
+        source,
+        "chatShowAvatars",
+        studioNode?.propMappings?.chatShowAvatars ?? true,
+      );
+      const messageBody = slots?.content?.children.length ? (
+        <Message align={isUser ? "end" : "start"}>
+          <MessageContent align={isUser ? "end" : "start"}>
+            <div
+              className={cn(
+                "flex items-center gap-2 rounded-2xl px-3 py-2 text-xs",
+                isUser
+                  ? "bg-muted text-foreground flex-row-reverse"
+                  : "bg-card border text-foreground",
+              )}
+            >
+              {renderSlotOrFallback("content", null)}
+            </div>
+          </MessageContent>
+        </Message>
+      ) : (
+        <Message align={isUser ? "end" : "start"}>
+          <MessageContent align={isUser ? "end" : "start"}>
+            {showAvatar && (
+              <MessageAvatar
+                fallback={isUser ? "U" : "AI"}
+                className={isUser ? "order-last ml-1" : "mr-1"}
+              />
+            )}
+            <Bubble align={isUser ? "end" : "start"} variant={isUser ? "muted" : "default"}>
+              <BubbleContent>{text}</BubbleContent>
+            </Bubble>
+          </MessageContent>
+        </Message>
+      );
+      if (!devicePreview) {
+        return <div data-slot="chat-message">{messageBody}</div>;
+      }
+      return (
+        <MessageScrollerItem messageId={binding.id} scrollAnchor={isUser}>
+          {messageBody}
+        </MessageScrollerItem>
+      );
+    }
+    case "chat-input": {
+      if (slots?.content?.children.length) {
+        return (
+          <div
+            data-slot="chat-input"
+            className={cn(
+              "w-full p-3 border-t border-border/30 bg-background/80",
+              !devicePreview && "pointer-events-none",
+            )}
+          >
+            <div className="flex items-center rounded-2xl border border-border/80 bg-muted/40 px-3 py-1.5 gap-2">
+              {renderSlotOrFallback("content", null)}
+            </div>
+          </div>
+        );
+      }
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        studioNode?.propMappings?.placeholder ?? "Ask anything...",
+      ).text;
+      return (
+        <div
+          data-slot="chat-input"
+          className={cn(
+            "w-full p-3 border-t border-border/30 bg-background/80",
+            !devicePreview && "pointer-events-none",
+          )}
+        >
+          <div className="flex items-center rounded-2xl border border-border/80 bg-muted/40 px-3 py-1.5 gap-2">
+            <Input
+              readOnly={!devicePreview}
+              placeholder={placeholder}
+              className="flex-1 bg-transparent border-0 shadow-none focus-visible:ring-0 text-xs h-7 p-0"
+            />
+            <span className="inline-flex items-center gap-1 rounded-xl bg-primary/20 text-muted-foreground px-2.5 h-7 text-xs font-medium">
+              <Send className="size-3" />
+              Send
+            </span>
+          </div>
+        </div>
+      );
+    }
     case "resizable-panel-group": {
       const rawOrient = resolvePreviewBinding(
         source,
@@ -1124,15 +1584,49 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       const curPage = resolvePreviewNum(source, "page", 1);
       return <InteractivePagination initialPage={curPage} devicePreview={devicePreview} />;
     }
-    case "chat":
+    case "model-selector": {
+      if (slots?.content?.children.length) {
+        return (
+          <InputGroup
+            data-slot="model-selector"
+            className={cn("w-full h-auto", !devicePreview && "pointer-events-none")}
+          >
+            {renderSlotOrFallback("content", null)}
+          </InputGroup>
+        );
+      }
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        studioNode?.propMappings?.placeholder ?? "Ask the agent to change your code...",
+      ).text;
+      const defaultModel = resolvePreviewBinding(
+        source,
+        "selectedModel",
+        studioNode?.propMappings?.selectedModel ?? "gpt-5",
+      ).text;
+      const rawEffort = resolvePreviewBinding(
+        source,
+        "reasoningEffort",
+        studioNode?.propMappings?.reasoningEffort ?? "medium",
+      ).text;
+      const defaultEffort =
+        rawEffort === "low" || rawEffort === "high" ? rawEffort : "medium";
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        studioNode?.propMappings?.disabled ?? false,
+      );
       return (
-        <InteractiveChatBrick
-          title={resolvePreviewBinding(source, "chatTitle", binding.propMappings?.chatTitle || labelText).text}
-          emptyTitle={resolvePreviewBinding(source, "chatEmptyTitle", binding.propMappings?.chatEmptyTitle || "AI Chat Thread").text}
-          placeholder={resolvePreviewBinding(source, "chatPlaceholder", binding.propMappings?.chatPlaceholder || "Type a message...").text}
+        <InteractiveModelSelector
+          placeholder={placeholder}
+          defaultModel={defaultModel}
+          defaultEffort={defaultEffort}
+          disabled={isDisabled}
           devicePreview={devicePreview}
         />
       );
+    }
     default:
       return (
         <div className="w-full h-full rounded border bg-card px-3 py-2 flex items-center text-xs font-medium">

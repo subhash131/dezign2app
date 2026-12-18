@@ -7,7 +7,7 @@ export function renderDisplayComponentJsx(
   attrs: ComponentSharedAttrs,
   ctx: StudioJsxContext,
 ): string | null {
-  const { safeId, labelText, labelJsx, valExpr, hasAction, clickAttr } = attrs;
+  const { safeId, labelText, labelJsx, valExpr, setterVar, hasAction, clickAttr } = attrs;
 
   switch (item.componentType) {
     case "image": {
@@ -193,14 +193,38 @@ export function renderDisplayComponentJsx(
       return `<div className="${cls}">${textBody}</div>`;
     }
     case "table": {
-      ctx.addShadcnImport("@workspace/ui/components/table", [
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      if (contentSlot) {
+        ctx.addShadcnImport("@workspace/ui/components/table", ["Table"]);
+        return `<div className="rounded-md border overflow-auto w-full"><Table>${contentSlot}</Table></div>`;
+      }
+      const caption = ctx.renderTextSlotContent(
+        item,
+        "tableCaption",
+        item.propMappings?.tableCaption || "",
+      );
+      const footerLabel = ctx.renderTextSlotContent(
+        item,
+        "tableFooterLabel",
+        item.propMappings?.tableFooterLabel || "",
+      );
+      const footerValue = ctx.renderTextSlotContent(
+        item,
+        "tableFooterValue",
+        item.propMappings?.tableFooterValue || "",
+      );
+      const hasFooter = Boolean(footerLabel || footerValue);
+      const tableImports = [
         "Table",
         "TableBody",
         "TableCell",
         "TableHead",
         "TableHeader",
         "TableRow",
-      ]);
+      ];
+      if (caption) tableImports.push("TableCaption");
+      if (hasFooter) tableImports.push("TableFooter");
+      ctx.addShadcnImport("@workspace/ui/components/table", tableImports);
       const rowsRes = ctx.resolveBindingExpr(item, "rows");
       const rowsTarget = rowsRes.expr || valExpr;
       const rowsExpr = rowsTarget ? `(Array.isArray(${rowsTarget}) ? ${rowsTarget} : [])` : "[]";
@@ -227,20 +251,52 @@ export function renderDisplayComponentJsx(
           return `<TableCell key=${JSON.stringify(c.id)} className="text-xs">{String(${valRead} ?? "")}</TableCell>`;
         })
         .join("");
-      return `<div className="rounded-md border overflow-auto w-full"><Table><TableHeader><TableRow>${headCells}</TableRow></TableHeader><TableBody>{${rowsExpr}.length === 0 ? (<TableRow><TableCell colSpan={${cols.length}} className="text-center text-xs text-muted-foreground py-6">${emptyText}</TableCell></TableRow>) : ${rowsExpr}.map((row: unknown, idx: number) => (<TableRow key={idx}>${bodyCells}</TableRow>))}</TableBody></Table></div>`;
-    }
-    case "chat": {
-      ctx.addShadcnImport("@workspace/ui/components/chat", ["Chat"]);
-      const msgRes = ctx.resolveBindingExpr(item, "messages");
-      const msgTarget = msgRes.expr || valExpr;
-      const messagesAttr = msgTarget
-        ? ` messages={Array.isArray(${msgTarget}) ? (${msgTarget} as any) : undefined}`
+      const captionJsx = caption ? `<TableCaption>${caption}</TableCaption>` : "";
+      const footerJsx = hasFooter
+        ? `<TableFooter><TableRow><TableCell colSpan={${Math.max(1, cols.length - 1)}}>${footerLabel}</TableCell>${cols.length > 1 ? `<TableCell className="text-right">${footerValue}</TableCell>` : ""}</TableRow></TableFooter>`
         : "";
-      const sendAttr =
-        hasAction && ctx.needsController
-          ? ` onSendMessage={async (text) => { await ctrl.actions.on_${safeId}({ message: text }); }}`
-          : "";
-      return `<Chat title="${item.propMappings?.chatTitle || labelText}" placeholder="${item.propMappings?.chatPlaceholder || "Type a message..."}"${messagesAttr}${sendAttr} />`;
+      return `<div className="rounded-md border overflow-auto w-full"><Table>${captionJsx}<TableHeader><TableRow>${headCells}</TableRow></TableHeader><TableBody>{${rowsExpr}.length === 0 ? (<TableRow><TableCell colSpan={${cols.length}} className="text-center text-xs text-muted-foreground py-6">${emptyText}</TableCell></TableRow>) : ${rowsExpr}.map((row: unknown, idx: number) => (<TableRow key={idx}>${bodyCells}</TableRow>))}</TableBody>${footerJsx}</Table></div>`;
+    }
+    case "table-header": {
+      ctx.addShadcnImport("@workspace/ui/components/table", ["TableHeader"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<TableHeader>${contentSlot}</TableHeader>`;
+    }
+    case "table-body": {
+      ctx.addShadcnImport("@workspace/ui/components/table", ["TableBody"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      const rowsRes = ctx.resolveBindingExpr(item, "rows");
+      const rowsTarget = rowsRes.expr || valExpr;
+      if (rowsTarget) {
+        const rowsExpr = `(Array.isArray(${rowsTarget}) ? ${rowsTarget} : [])`;
+        return `<TableBody>{${rowsExpr}.map((row: unknown, idx: number) => (<React.Fragment key={idx}>${contentSlot}</React.Fragment>))}</TableBody>`;
+      }
+      return `<TableBody>${contentSlot}</TableBody>`;
+    }
+    case "table-footer": {
+      ctx.addShadcnImport("@workspace/ui/components/table", ["TableFooter"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<TableFooter>${contentSlot}</TableFooter>`;
+    }
+    case "table-row": {
+      ctx.addShadcnImport("@workspace/ui/components/table", ["TableRow"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<TableRow${clickAttr}>${contentSlot}</TableRow>`;
+    }
+    case "table-head": {
+      ctx.addShadcnImport("@workspace/ui/components/table", ["TableHead"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<TableHead>${contentSlot || labelJsx}</TableHead>`;
+    }
+    case "table-cell": {
+      ctx.addShadcnImport("@workspace/ui/components/table", ["TableCell"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<TableCell>${contentSlot || labelJsx}</TableCell>`;
+    }
+    case "table-caption": {
+      ctx.addShadcnImport("@workspace/ui/components/table", ["TableCaption"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<TableCaption>${contentSlot || labelJsx}</TableCaption>`;
     }
     case "item": {
       ctx.addShadcnImport("@workspace/ui/components/item", ["Item"]);
@@ -370,6 +426,150 @@ export function renderDisplayComponentJsx(
         return `<AttachmentTrigger asChild><a href=${JSON.stringify(item.href)} target="_blank" rel="noreferrer"${ariaProp} /></AttachmentTrigger>`;
       }
       return `<AttachmentTrigger${ariaProp} />`;
+    }
+    case "model-selector": {
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      if (contentSlot) {
+        ctx.addShadcnImport("@workspace/ui/components/input-group", ["InputGroup"]);
+        return `<InputGroup>${contentSlot}</InputGroup>`;
+      }
+      ctx.addShadcnImport("@workspace/ui/components/input-group", [
+        "InputGroup",
+        "InputGroupAddon",
+        "InputGroupButton",
+        "InputGroupTextarea",
+      ]);
+      ctx.addShadcnImport("@workspace/ui/components/dropdown-menu", [
+        "DropdownMenu",
+        "DropdownMenuContent",
+        "DropdownMenuGroup",
+        "DropdownMenuLabel",
+        "DropdownMenuRadioGroup",
+        "DropdownMenuRadioItem",
+        "DropdownMenuTrigger",
+      ]);
+      ctx.lucideImports.add("ArrowUp");
+      ctx.lucideImports.add("ChevronDown");
+      const phRes = ctx.resolveBindingExpr(item, "placeholder");
+      const placeholder =
+        phRes.isStatic && phRes.staticValue
+          ? String(phRes.staticValue)
+          : item.propMappings?.placeholder || "Ask the agent to change your code...";
+      const modelRes = ctx.resolveBindingExpr(item, "selectedModel");
+      const defaultModel =
+        modelRes.isStatic && modelRes.staticValue
+          ? String(modelRes.staticValue)
+          : item.propMappings?.selectedModel || "gpt-5";
+      const effortRes = ctx.resolveBindingExpr(item, "reasoningEffort");
+      const defaultEffort =
+        effortRes.isStatic && effortRes.staticValue
+          ? String(effortRes.staticValue)
+          : item.propMappings?.reasoningEffort || "medium";
+      const modelLabel =
+        defaultModel === "gpt-5-mini"
+          ? "GPT-5 mini"
+          : defaultModel === "claude-sonnet-4-5"
+            ? "Claude Sonnet 4.5"
+            : defaultModel === "claude-haiku-4-5"
+              ? "Claude Haiku 4.5"
+              : "GPT-5";
+      const effortLabel =
+        defaultEffort === "low" ? "Low" : defaultEffort === "high" ? "High" : "Medium";
+      const valBind = valExpr && setterVar ? ` value={String(${valExpr} ?? "")} onChange={(e) => ${setterVar}(e.target.value)}` : "";
+      const submitBind = clickAttr || "";
+      return `<InputGroup><InputGroupTextarea placeholder=${JSON.stringify(placeholder)}${valBind} /><InputGroupAddon align="block-end"><DropdownMenu><DropdownMenuTrigger asChild><InputGroupButton size="sm">${modelLabel}<ChevronDown /></InputGroupButton></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuRadioGroup defaultValue=${JSON.stringify(defaultModel)}><DropdownMenuGroup><DropdownMenuLabel>OpenAI</DropdownMenuLabel><DropdownMenuRadioItem value="gpt-5">GPT-5</DropdownMenuRadioItem><DropdownMenuRadioItem value="gpt-5-mini">GPT-5 mini</DropdownMenuRadioItem></DropdownMenuGroup><DropdownMenuGroup><DropdownMenuLabel>Anthropic</DropdownMenuLabel><DropdownMenuRadioItem value="claude-sonnet-4-5">Claude Sonnet 4.5</DropdownMenuRadioItem><DropdownMenuRadioItem value="claude-haiku-4-5">Claude Haiku 4.5</DropdownMenuRadioItem></DropdownMenuGroup></DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu><DropdownMenu><DropdownMenuTrigger asChild><InputGroupButton size="sm">${effortLabel}<ChevronDown /></InputGroupButton></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuRadioGroup defaultValue=${JSON.stringify(defaultEffort)}><DropdownMenuRadioItem value="low">Low</DropdownMenuRadioItem><DropdownMenuRadioItem value="medium">Medium</DropdownMenuRadioItem><DropdownMenuRadioItem value="high">High</DropdownMenuRadioItem></DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu><InputGroupButton type="submit" variant="default" className="ml-auto"${submitBind}><ArrowUp /></InputGroupButton></InputGroupAddon></InputGroup>`;
+    }
+    case "chat": {
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      if (contentSlot) {
+        return `<div className="flex flex-col w-full h-full rounded-xl border bg-background overflow-hidden">${contentSlot}</div>`;
+      }
+      ctx.addShadcnImport("@workspace/ui/components/chat", ["Chat"]);
+      const title = ctx.renderTextSlotContent(
+        item,
+        "chatTitle",
+        item.propMappings?.chatTitle || labelText || "AI Assistant",
+      );
+      const placeholder = ctx.renderTextSlotContent(
+        item,
+        "placeholder",
+        item.propMappings?.placeholder || "Ask anything...",
+      );
+      const emptyTitle = ctx.renderTextSlotContent(
+        item,
+        "chatEmptyTitle",
+        item.propMappings?.chatEmptyTitle || "Start a conversation",
+      );
+      const emptyDesc = ctx.renderTextSlotContent(
+        item,
+        "chatEmptyDescription",
+        item.propMappings?.chatEmptyDescription || "Send a message to begin.",
+      );
+      const showAvatars = item.propMappings?.chatShowAvatars ?? true;
+      const autoScroll = item.propMappings?.chatAutoScroll ?? true;
+      const msgRes = ctx.resolveBindingExpr(item, "messages");
+      const msgTarget = msgRes.expr || valExpr;
+      const messagesAttr = msgTarget
+        ? ` messages={Array.isArray(${msgTarget}) ? ${msgTarget} : []}`
+        : "";
+      const sendAttr = clickAttr ? ` onSendMessage={async () => {}}` : "";
+      return `<Chat title=${JSON.stringify(title)} placeholder=${JSON.stringify(placeholder)} emptyTitle=${JSON.stringify(emptyTitle)} emptyDescription=${JSON.stringify(emptyDesc)} showAvatars={${showAvatars}} autoScroll={${autoScroll}}${messagesAttr}${sendAttr} />`;
+    }
+    case "chat-header": {
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      if (contentSlot) {
+        return `<div className="flex items-center justify-between px-4 py-2.5 border-b border-border/40 bg-background/80">${contentSlot}</div>`;
+      }
+      ctx.lucideImports.add("Bot");
+      return `<div className="flex items-center justify-between px-4 py-2.5 border-b border-border/40 bg-background/80"><div className="flex items-center gap-2 text-xs font-semibold"><Bot className="size-4 text-muted-foreground" /><span>${labelJsx}</span></div></div>`;
+    }
+    case "message-scroller": {
+      ctx.addShadcnImport("@workspace/ui/components/message-scroller", [
+        "MessageScrollerProvider",
+        "MessageScroller",
+        "MessageScrollerViewport",
+        "MessageScrollerContent",
+        "MessageScrollerButton",
+      ]);
+      const autoScroll = item.propMappings?.chatAutoScroll ?? true;
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<MessageScrollerProvider autoScroll={${autoScroll}}><MessageScroller className="flex-1 min-h-0 relative"><MessageScrollerViewport className="flex-1 w-full overflow-y-auto"><MessageScrollerContent className="py-4 px-4 flex flex-col gap-3 w-full">${contentSlot}</MessageScrollerContent></MessageScrollerViewport><MessageScrollerButton /></MessageScroller></MessageScrollerProvider>`;
+    }
+    case "chat-message": {
+      ctx.addShadcnImport("@workspace/ui/components/message-scroller", ["MessageScrollerItem"]);
+      ctx.addShadcnImport("@workspace/ui/components/message", [
+        "Message",
+        "MessageContent",
+        "MessageAvatar",
+      ]);
+      ctx.addShadcnImport("@workspace/ui/components/bubble", ["Bubble", "BubbleContent"]);
+      const isUser = item.variant === "user";
+      const align = isUser ? "end" : "start";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      if (contentSlot) {
+        return `<MessageScrollerItem messageId=${JSON.stringify(item.id)}${isUser ? " scrollAnchor" : ""}><Message align="${align}"><MessageContent align="${align}"><Bubble align="${align}" variant="${isUser ? "muted" : "default"}"><BubbleContent>${contentSlot}</BubbleContent></Bubble></MessageContent></Message></MessageScrollerItem>`;
+      }
+      const bubbleVariant = isUser ? "muted" : "default";
+      const showAvatars = item.propMappings?.chatShowAvatars ?? true;
+      const avatarJsx = showAvatars
+        ? `<MessageAvatar fallback=${JSON.stringify(isUser ? "U" : "AI")} className=${JSON.stringify(isUser ? "order-last ml-1" : "mr-1")} />`
+        : "";
+      return `<MessageScrollerItem messageId=${JSON.stringify(item.id)}${isUser ? " scrollAnchor" : ""}><Message align="${align}"><MessageContent align="${align}">${avatarJsx}<Bubble align="${align}" variant="${bubbleVariant}"><BubbleContent>${labelJsx}</BubbleContent></Bubble></MessageContent></Message></MessageScrollerItem>`;
+    }
+    case "chat-input": {
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      if (contentSlot) {
+        return `<div className="w-full p-3 border-t border-border/30"><div className="flex items-center rounded-2xl border border-border/80 bg-muted/40 px-3 py-1.5 gap-2">${contentSlot}</div></div>`;
+      }
+      ctx.addShadcnImport("@workspace/ui/components/input", ["Input"]);
+      ctx.addShadcnImport("@workspace/ui/components/button", ["Button"]);
+      ctx.lucideImports.add("Send");
+      const phRes = ctx.resolveBindingExpr(item, "placeholder");
+      const ph =
+        phRes.isStatic && phRes.staticValue
+          ? String(phRes.staticValue)
+          : item.propMappings?.placeholder || "Ask anything...";
+      return `<div className="w-full p-3 border-t border-border/30"><div className="flex items-center rounded-2xl border border-border/80 bg-muted/40 px-3 py-1.5 gap-2"><Input placeholder=${JSON.stringify(ph)} className="flex-1 bg-transparent border-0 shadow-none focus-visible:ring-0 text-xs h-8 p-0" /><Button type="submit" size="sm"><Send className="size-3 mr-1" />Send</Button></div></div>`;
     }
     default:
       return null;

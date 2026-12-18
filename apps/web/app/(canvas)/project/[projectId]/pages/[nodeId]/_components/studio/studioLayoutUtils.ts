@@ -1,8 +1,11 @@
 import {
   buildDefaultPageStudioRoot,
+  ensureChatSlots,
+  ensureModelSelectorSlots,
   ensureOverlaySlots,
   ensureSidebarGroupSlots,
   ensureSidebarSlots,
+  ensureTableSlots,
   findParentFrame,
   findStudioNodeById,
   isSidebarStudioNode,
@@ -27,6 +30,12 @@ import type {
   WebAppZone,
 } from "@workspace/canvas";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
+export {
+  buildStudioDocsMap,
+  mergeStudioDocumentsIntoNodes,
+  type StudioDocumentRecord,
+  type StudioNodeRowLike,
+} from "@/lib/compiler/mergeStudioIntoNodes";
 
 export function isLayoutPageNode(node: BackendNode | null | undefined): boolean {
   if (!node || node.type !== "webPage") return false;
@@ -604,6 +613,9 @@ export function normalizeStudioNodeTree(node: StudioNode): StudioNode {
     let nextNode = ensureSidebarSlots(node);
     nextNode = ensureSidebarGroupSlots(nextNode);
     nextNode = ensureOverlaySlots(nextNode);
+    nextNode = ensureChatSlots(nextNode);
+    nextNode = ensureModelSelectorSlots(nextNode);
+    nextNode = ensureTableSlots(nextNode);
     if (isSidebarStudioNode(nextNode)) {
       nextNode = sanitizeSidebarStudioNode(nextNode);
     }
@@ -692,47 +704,5 @@ export function resolveNodeStudioRoot(node: BackendNode): StudioFrameNode {
     isLayout,
     pageName: rawLabel,
     rootId: `root-${node.id}`,
-  });
-}
-
-export interface StudioDocumentRecord {
-  nodeId: string;
-  docType?: "page" | "webapp";
-  studioSchemaVersion: number;
-  studioRoot?: StudioFrameNode;
-  layoutScope?: "root" | "route-group" | "segment";
-  customComponents?: CustomStudioComponent[];
-  themeTokens?: ThemeDesignTokens;
-  updatedAt?: number;
-}
-
-/**
- * Overlays dedicated webpage_studio_documents onto in-memory BackendNode projections
- * without mutating canvas_backend_nodes.
- */
-export function mergeStudioDocumentsIntoNodes(
-  nodes: BackendNode[],
-  studioDocsByNodeId: Record<string, StudioDocumentRecord>,
-): BackendNode[] {
-  return nodes.map((n) => {
-    const doc = studioDocsByNodeId[n.id];
-    if (!doc) return n;
-    return {
-      ...n,
-      data: {
-        ...n.data,
-        ...(doc.studioSchemaVersion !== undefined
-          ? { studioSchemaVersion: doc.studioSchemaVersion === 2 ? 2 : 1 }
-          : {}),
-        ...(doc.studioRoot !== undefined
-          ? { studioRoot: doc.studioRoot, studioEnabled: true, separateUiAndCode: true }
-          : {}),
-        ...(doc.layoutScope !== undefined ? { layoutScope: doc.layoutScope } : {}),
-        ...(doc.customComponents !== undefined
-          ? { customComponents: doc.customComponents }
-          : {}),
-        ...(doc.themeTokens !== undefined ? { themeTokens: doc.themeTokens } : {}),
-      },
-    };
   });
 }

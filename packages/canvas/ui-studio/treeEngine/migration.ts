@@ -13,8 +13,11 @@ import type {
 import { getDefaultBoxForComponentType } from "./layout";
 import {
   buildDefaultSidebarHeaderRow,
+  createDefaultChatSlots,
+  createDefaultModelSelectorSlots,
   createDefaultOverlayChildren,
   createDefaultSidebarSlots,
+  createDefaultTableSlots,
 } from "./slots";
 import { createStudioSlotFrame } from "./treeOps";
 
@@ -193,7 +196,32 @@ function convertSectionBindingToStudioNode(
             ),
           },
         }
-        : {}),
+        : b.componentType === "chat"
+          ? {
+            slots: createDefaultChatSlots(b.id, {
+              chatTitle: b.propMappings?.chatTitle || b.label || b.name || "Chat",
+              placeholder: b.propMappings?.placeholder || "Ask anything...",
+              chatShowAvatars: b.propMappings?.chatShowAvatars ?? true,
+              chatAutoScroll: b.propMappings?.chatAutoScroll ?? true,
+            }),
+          }
+          : b.componentType === "model-selector"
+            ? {
+              slots: createDefaultModelSelectorSlots(b.id, {
+                placeholder: b.propMappings?.placeholder,
+                selectedModel: b.propMappings?.selectedModel,
+                reasoningEffort: b.propMappings?.reasoningEffort,
+              }),
+            }
+            : b.componentType === "table"
+              ? {
+                slots: createDefaultTableSlots(b.id, {
+                  tableCaption: b.propMappings?.tableCaption,
+                  tableFooterLabel: b.propMappings?.tableFooterLabel,
+                  tableFooterValue: b.propMappings?.tableFooterValue,
+                }),
+              }
+              : {}),
     layout: {
       ...baseBox,
       ...(widthRatio ? { widthMode: "relative", widthValue: widthRatio } : {}),

@@ -9,8 +9,11 @@ import { getLegoComponentSpec } from "../registry";
 import { getDefaultBoxForComponentType } from "./layout";
 import {
   buildDefaultSidebarHeaderRow,
+  createDefaultChatSlots,
+  createDefaultModelSelectorSlots,
   createDefaultOverlayChildren,
   createDefaultSidebarSlots,
+  createDefaultTableSlots,
 } from "./slots";
 import { createStudioSlotFrame } from "./treeOps";
 
@@ -1112,6 +1115,141 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "chat") {
+    comp.propMappings = {
+      chatTitle: "Chat",
+      placeholder: "Ask anything...",
+      chatShowAvatars: true,
+      chatAutoScroll: true,
+    };
+    comp.slots = createDefaultChatSlots(id);
+  }
+
+  if (componentType === "chat-header") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Header Content", {
+        display: "stack-h",
+        gap: 8,
+        children: [
+          {
+            id: `${id}-icon`,
+            nodeType: "component",
+            name: "Bot Icon",
+            label: "Bot",
+            componentType: "icon",
+            variant: "default",
+            propMappings: { icon: "Bot" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-title`,
+            nodeType: "component",
+            name: "Chat Title",
+            label: "Chat",
+            componentType: "text",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "chat-message") {
+    comp.variant = "assistant";
+    comp.propMappings = { chatShowAvatars: true };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Message Content", {
+        display: "stack-h",
+        gap: 8,
+        children: [
+          {
+            id: `${id}-avatar`,
+            nodeType: "component",
+            name: "Assistant Avatar",
+            label: "AI",
+            componentType: "avatar",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-text`,
+            nodeType: "component",
+            name: "Message Text",
+            label: "Hello! How can I help?",
+            componentType: "text",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "chat-input") {
+    comp.propMappings = { placeholder: "Ask anything..." };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Input Content", {
+        display: "stack-h",
+        gap: 8,
+        children: [
+          {
+            id: `${id}-field`,
+            nodeType: "component",
+            name: "Prompt Input",
+            label: "Ask anything...",
+            componentType: "input",
+            variant: "default",
+            propMappings: { placeholder: "Ask anything..." },
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-send`,
+            nodeType: "component",
+            name: "Send Button",
+            label: "Send",
+            componentType: "button",
+            variant: "default",
+            propMappings: { icon: "Send" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "model-selector") {
+    comp.propMappings = {
+      placeholder: "Ask the agent to change your code...",
+      selectedModel: "gpt-5",
+      reasoningEffort: "medium",
+    };
+    comp.slots = createDefaultModelSelectorSlots(id);
+  }
+
+  if (componentType === "message-scroller") {
+    comp.propMappings = { chatAutoScroll: true };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Messages", {
+        display: "stack-v",
+        gap: 12,
+        padding: { top: 16, right: 16, bottom: 16, left: 16 },
+      }),
+    };
+  }
+
   if (componentType === "menubar") {
     const buildMenu = (
       suffix: string,
@@ -1407,6 +1545,30 @@ export function buildDefaultStudioNode(params: {
         { id: "col-status", header: "Status", accessorPath: "status", cellKind: "badge" },
         { id: "col-updated", header: "Updated", accessorPath: "updatedAt", cellKind: "text" },
       ],
+    };
+    comp.slots = createDefaultTableSlots(id);
+  }
+
+  if (
+    componentType === "table-header" ||
+    componentType === "table-body" ||
+    componentType === "table-footer" ||
+    componentType === "table-row" ||
+    componentType === "table-head" ||
+    componentType === "table-cell" ||
+    componentType === "table-caption"
+  ) {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Content", {
+        display:
+          componentType === "table-row" ||
+          componentType === "table-head" ||
+          componentType === "table-cell" ||
+          componentType === "table-caption"
+            ? "stack-h"
+            : "stack-v",
+        gap: componentType === "table-head" || componentType === "table-cell" ? 4 : 0,
+      }),
     };
   }
 

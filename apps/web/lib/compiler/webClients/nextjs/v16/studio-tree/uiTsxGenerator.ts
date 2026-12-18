@@ -43,7 +43,6 @@ const INTERACTIVE_COMPONENT_TYPES = new Set([
   "tooltip",
   "dropdown-menu",
   "pagination",
-  "chat",
   "sidebar",
 ]);
 

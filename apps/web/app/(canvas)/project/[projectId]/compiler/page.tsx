@@ -21,6 +21,7 @@ import { useSidebarStore } from "@/lib/stores/sidebarStore";
 import { buildFileTree, getParentPaths } from "../_components/compiler";
 import { useTestUsersStore } from "../_components/test-users/useTestUsersStore";
 import { useBackendSync } from "../_components/hooks/useBackendSync";
+import { useStudioMergedNodes } from "../_components/hooks/useStudioMergedNodes";
 import { useTerminalWorkspace } from "../_components/terminal/hooks/useTerminalWorkspace";
 import { useStoreHydration } from "./_lib/useStoreHydration";
 import { useMonacoEditor } from "./_lib/useMonacoEditor";
@@ -67,9 +68,11 @@ export default function CompilerPage({
     return raw.toLowerCase().endsWith("monorepo") ? raw : `${raw} Monorepo`;
   }, [projectName]);
 
+  const mergedNodes = useStudioMergedNodes(projectId, nodes);
+
   const monorepoResult: CompiledMonorepoResult = useMemo(
-    () => compileMonorepo(nodes, endpoints, events, edges, testCases, formattedProjectName, personas),
-    [nodes, endpoints, events, edges, testCases, formattedProjectName, personas],
+    () => compileMonorepo(mergedNodes, endpoints, events, edges, testCases, formattedProjectName, personas),
+    [mergedNodes, endpoints, events, edges, testCases, formattedProjectName, personas],
   );
 
   const files = monorepoResult.files;

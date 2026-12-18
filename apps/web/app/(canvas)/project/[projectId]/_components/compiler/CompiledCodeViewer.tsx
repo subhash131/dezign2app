@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { useTestUsersStore } from "../test-users/useTestUsersStore";
+import { useStudioMergedNodes } from "../hooks/useStudioMergedNodes";
 import { toast } from "sonner";
 import sdk from "@stackblitz/sdk";
 import {
@@ -95,10 +96,12 @@ export function CompiledCodeViewer({
     return `${raw} Monorepo`;
   }, [projectName]);
 
+  const mergedNodes = useStudioMergedNodes(projectId, nodes);
+
   const monorepoResult: CompiledMonorepoResult = useMemo(
     () =>
       compileMonorepo(
-        nodes,
+        mergedNodes,
         endpoints,
         events,
         edges,
@@ -106,7 +109,7 @@ export function CompiledCodeViewer({
         formattedProjectName,
         personas,
       ),
-    [nodes, endpoints, events, edges, testCases, formattedProjectName, personas],
+    [mergedNodes, endpoints, events, edges, testCases, formattedProjectName, personas],
   );
 
   const files = overrideFiles || monorepoResult.files;
