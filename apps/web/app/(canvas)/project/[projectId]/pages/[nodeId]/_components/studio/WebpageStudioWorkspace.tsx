@@ -1149,6 +1149,37 @@ export function WebpageStudioWorkspace({
           targetFrameId = selected.slots.content.id;
         } else if (
           selected?.nodeType === "component" &&
+          selected.componentType === "attachment-group" &&
+          selected.slots?.content &&
+          componentType === "attachment"
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
+          selected.componentType === "attachment" &&
+          selected.slots?.content &&
+          (componentType === "attachment-media" ||
+            componentType === "attachment-content" ||
+            componentType === "attachment-actions" ||
+            componentType === "attachment-trigger")
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
+          selected.componentType === "attachment-content" &&
+          selected.slots?.content &&
+          (componentType === "attachment-title" || componentType === "attachment-description")
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
+          selected.componentType === "attachment-actions" &&
+          selected.slots?.content &&
+          componentType === "attachment-action"
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
           selected.slots &&
           (selected.interactionKind === "overlay" ||
             selected.componentType === "sidebar" ||
@@ -1177,7 +1208,12 @@ export function WebpageStudioWorkspace({
             selected.componentType === "item-header" ||
             selected.componentType === "item-footer" ||
             selected.componentType === "alert" ||
-            selected.componentType === "alert-action") &&
+            selected.componentType === "alert-action" ||
+            selected.componentType === "attachment-group" ||
+            selected.componentType === "attachment" ||
+            selected.componentType === "attachment-media" ||
+            selected.componentType === "attachment-content" ||
+            selected.componentType === "attachment-actions") &&
           componentType !== "sidebar" &&
           componentType !== "topbar"
         ) {

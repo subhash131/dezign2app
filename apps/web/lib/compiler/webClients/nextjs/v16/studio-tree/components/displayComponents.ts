@@ -289,6 +289,73 @@ export function renderDisplayComponentJsx(
       const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
       return `<ItemFooter>${contentSlot}</ItemFooter>`;
     }
+    case "attachment": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["Attachment"]);
+      const state = item.propMappings?.attachmentState;
+      const stateProp = state && state !== "done" ? ` state=${JSON.stringify(state)}` : "";
+      const size = item.propMappings?.attachmentSize;
+      const sizeProp = size && size !== "default" ? ` size=${JSON.stringify(size)}` : "";
+      const orientation = item.propMappings?.orientation;
+      const orientationProp =
+        orientation === "vertical" ? ' orientation="vertical"' : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<Attachment${stateProp}${sizeProp}${orientationProp}>${contentSlot}</Attachment>`;
+    }
+    case "attachment-group": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentGroup"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<AttachmentGroup>${contentSlot}</AttachmentGroup>`;
+    }
+    case "attachment-media": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentMedia"]);
+      const variantProp = item.variant === "image" ? ' variant="image"' : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      const iconSym = !contentSlot ? ctx.resolveOptionalLucideIconSym(item) : undefined;
+      const imgJsx =
+        !contentSlot && item.variant === "image" && item.src
+          ? `<img src=${JSON.stringify(item.src)} alt=${JSON.stringify(labelText || "Attachment")} />`
+          : "";
+      const iconJsx = !contentSlot && !imgJsx && iconSym ? `<${iconSym} />` : "";
+      return `<AttachmentMedia${variantProp}>${contentSlot || imgJsx || iconJsx}</AttachmentMedia>`;
+    }
+    case "attachment-content": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentContent"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<AttachmentContent>${contentSlot}</AttachmentContent>`;
+    }
+    case "attachment-title": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentTitle"]);
+      return `<AttachmentTitle>${labelJsx}</AttachmentTitle>`;
+    }
+    case "attachment-description": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentDescription"]);
+      return `<AttachmentDescription>${labelJsx}</AttachmentDescription>`;
+    }
+    case "attachment-actions": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentActions"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<AttachmentActions>${contentSlot}</AttachmentActions>`;
+    }
+    case "attachment-action": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentAction"]);
+      const size = item.propMappings?.buttonSize;
+      const sizeProp = size && size !== "icon" ? ` size=${JSON.stringify(size)}` : "";
+      const variant = item.variant;
+      const variantProp =
+        variant && variant !== "ghost" ? ` variant=${JSON.stringify(variant)}` : "";
+      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const iconJsx = iconSym ? `<${iconSym} />` : "";
+      const ariaProp = ` aria-label=${JSON.stringify(labelText || "Remove attachment")}`;
+      return `<AttachmentAction${sizeProp}${variantProp}${ariaProp}>${iconJsx}</AttachmentAction>`;
+    }
+    case "attachment-trigger": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentTrigger"]);
+      const ariaProp = ` aria-label=${JSON.stringify(labelText || "Open attachment")}`;
+      if (item.href) {
+        return `<AttachmentTrigger asChild><a href=${JSON.stringify(item.href)} target="_blank" rel="noreferrer"${ariaProp} /></AttachmentTrigger>`;
+      }
+      return `<AttachmentTrigger${ariaProp} />`;
+    }
     default:
       return null;
   }

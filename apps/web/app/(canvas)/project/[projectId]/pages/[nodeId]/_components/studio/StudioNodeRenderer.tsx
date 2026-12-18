@@ -558,7 +558,9 @@ export function StudioNodeRenderer({
           node.componentType === "item-title" ||
           node.componentType === "item-description" ||
           node.componentType === "alert-title" ||
-          node.componentType === "alert-description")));
+          node.componentType === "alert-description" ||
+          node.componentType === "attachment-title" ||
+          node.componentType === "attachment-description")));
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {

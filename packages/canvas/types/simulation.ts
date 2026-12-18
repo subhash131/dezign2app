@@ -321,6 +321,10 @@ export interface ComponentPropMappings {
   // Item
   itemSize?: "default" | "sm" | "xs";
 
+  // Attachment
+  attachmentState?: "idle" | "uploading" | "processing" | "error" | "done";
+  attachmentSize?: "default" | "sm" | "xs";
+
   // Collapsible
   defaultOpen?: boolean;
 
@@ -524,6 +528,15 @@ export type ComponentBindingType =
   | "item-actions"
   | "item-header"
   | "item-footer"
+  | "attachment"
+  | "attachment-group"
+  | "attachment-media"
+  | "attachment-content"
+  | "attachment-title"
+  | "attachment-description"
+  | "attachment-actions"
+  | "attachment-action"
+  | "attachment-trigger"
   | "dialog"
   | "alert-dialog"
   | "sheet"

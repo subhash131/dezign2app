@@ -1144,6 +1144,131 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     events: [],
     slots: [{ key: "content", label: "Footer" }],
   },
+  attachment: {
+    componentType: "attachment",
+    props: [
+      {
+        key: "attachmentState",
+        label: "Upload State",
+        kind: "enum",
+        category: "content",
+        defaultValue: "done",
+        enumOptions: [
+          { value: "done", label: "Done" },
+          { value: "idle", label: "Idle" },
+          { value: "uploading", label: "Uploading" },
+          { value: "processing", label: "Processing" },
+          { value: "error", label: "Error" },
+        ],
+      },
+      {
+        key: "attachmentSize",
+        label: "Size",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "sm", label: "Small" },
+          { value: "xs", label: "XS" },
+        ],
+      },
+      {
+        key: "orientation",
+        label: "Orientation",
+        kind: "enum",
+        category: "content",
+        defaultValue: "horizontal",
+        enumOptions: [
+          { value: "horizontal", label: "Horizontal" },
+          { value: "vertical", label: "Vertical" },
+        ],
+      },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Attachment Parts" }],
+  },
+  "attachment-group": {
+    componentType: "attachment-group",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Attachments" }],
+  },
+  "attachment-media": {
+    componentType: "attachment-media",
+    props: [
+      {
+        key: "variant",
+        label: "Variant",
+        kind: "enum",
+        category: "content",
+        defaultValue: "icon",
+        enumOptions: [
+          { value: "icon", label: "Icon" },
+          { value: "image", label: "Image" },
+        ],
+      },
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "FileText" },
+      { key: "src", label: "Image URL", kind: "asset", category: "content", placeholder: "https://..." },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Media Content" }],
+  },
+  "attachment-content": {
+    componentType: "attachment-content",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Content" }],
+  },
+  "attachment-title": {
+    componentType: "attachment-title",
+    props: [
+      { key: "label", label: "Title", kind: "text", category: "content", placeholder: "sales-dashboard.pdf" },
+    ],
+    events: [],
+  },
+  "attachment-description": {
+    componentType: "attachment-description",
+    props: [
+      { key: "label", label: "Description", kind: "text", category: "content", placeholder: "PDF · 2.4 MB" },
+    ],
+    events: [],
+  },
+  "attachment-actions": {
+    componentType: "attachment-actions",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Actions" }],
+  },
+  "attachment-action": {
+    componentType: "attachment-action",
+    props: [
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "X" },
+      { key: "label", label: "Aria Label", kind: "text", category: "content", placeholder: "Remove file" },
+      {
+        key: "buttonSize",
+        label: "Size",
+        kind: "enum",
+        category: "content",
+        defaultValue: "icon",
+        enumOptions: [
+          { value: "icon", label: "Icon XS" },
+          { value: "sm", label: "Small" },
+          { value: "default", label: "Default" },
+        ],
+      },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "click", label: "On Click" }],
+  },
+  "attachment-trigger": {
+    componentType: "attachment-trigger",
+    props: [
+      { key: "label", label: "Aria Label", kind: "text", category: "content", placeholder: "Open attachment" },
+      { key: "href", label: "Link URL", kind: "text", category: "content", placeholder: "https://..." },
+    ],
+    events: [{ event: "click", label: "On Activate" }],
+  },
   dialog: {
     componentType: "dialog",
     props: [

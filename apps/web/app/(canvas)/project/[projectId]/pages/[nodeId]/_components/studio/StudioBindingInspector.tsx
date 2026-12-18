@@ -563,6 +563,24 @@ export function StudioBindingInspector({
         ...(selectedNode.propMappings || {}),
         itemSize: val === "sm" || val === "xs" ? val : "default",
       };
+    } else if (desc.key === "attachmentState" && next?.kind === "static") {
+      const val = String(next.value ?? "done");
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        attachmentState:
+          val === "idle" ||
+          val === "uploading" ||
+          val === "processing" ||
+          val === "error"
+            ? val
+            : "done",
+      };
+    } else if (desc.key === "attachmentSize" && next?.kind === "static") {
+      const val = String(next.value ?? "default");
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        attachmentSize: val === "sm" || val === "xs" ? val : "default",
+      };
     } else if (desc.key === "value" && !desc.twoWay && next?.kind === "static") {
       patch.propMappings = {
         ...(selectedNode.propMappings || {}),

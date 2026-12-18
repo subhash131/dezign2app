@@ -971,7 +971,12 @@ export function StudioDesignStage({
           targetNode.componentType === "item-header" ||
           targetNode.componentType === "item-footer" ||
           targetNode.componentType === "alert" ||
-          targetNode.componentType === "alert-action") &&
+          targetNode.componentType === "alert-action" ||
+          targetNode.componentType === "attachment-group" ||
+          targetNode.componentType === "attachment" ||
+          targetNode.componentType === "attachment-media" ||
+          targetNode.componentType === "attachment-content" ||
+          targetNode.componentType === "attachment-actions") &&
         targetNode.slots?.content &&
         draggedType !== "sidebar" &&
         draggedType !== "topbar" &&
@@ -1005,7 +1010,12 @@ export function StudioDesignStage({
         !(targetNode.componentType === "item-header" && draggedType === "item-header") &&
         !(targetNode.componentType === "item-footer" && draggedType === "item-footer") &&
         !(targetNode.componentType === "alert" && draggedType === "alert") &&
-        !(targetNode.componentType === "alert-action" && draggedType === "alert-action")
+        !(targetNode.componentType === "alert-action" && draggedType === "alert-action") &&
+        !(targetNode.componentType === "attachment-group" && draggedType === "attachment-group") &&
+        !(targetNode.componentType === "attachment" && draggedType === "attachment") &&
+        !(targetNode.componentType === "attachment-media" && draggedType === "attachment-media") &&
+        !(targetNode.componentType === "attachment-content" && draggedType === "attachment-content") &&
+        !(targetNode.componentType === "attachment-actions" && draggedType === "attachment-actions")
       ) {
         const rect = nodeEl?.getBoundingClientRect();
         const inEdgeBand =
@@ -1039,7 +1049,12 @@ export function StudioDesignStage({
             targetNode.componentType === "item-header" ||
             targetNode.componentType === "item-footer" ||
             targetNode.componentType === "alert" ||
-            targetNode.componentType === "alert-action") &&
+            targetNode.componentType === "alert-action" ||
+            targetNode.componentType === "attachment-group" ||
+            targetNode.componentType === "attachment" ||
+            targetNode.componentType === "attachment-media" ||
+            targetNode.componentType === "attachment-content" ||
+            targetNode.componentType === "attachment-actions") &&
           rect &&
           rect.height > 0 &&
           (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||

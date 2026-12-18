@@ -48,6 +48,20 @@ import {
   ItemSeparator,
   ItemTitle,
 } from "@workspace/ui/components/item";
+import {
+  Attachment,
+  AttachmentAction,
+  AttachmentActions,
+  AttachmentContent,
+  AttachmentDescription,
+  AttachmentGroup,
+  AttachmentMedia,
+  AttachmentTitle,
+  AttachmentTrigger,
+  type AttachmentOrientation,
+  type AttachmentSize,
+  type AttachmentState,
+} from "@workspace/ui/components/attachment";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import {
   Breadcrumb,
@@ -455,6 +469,159 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             <span className="text-[10px] text-muted-foreground">Drop Footer</span>
           )}
         </ItemFooter>
+      );
+    }
+    case "attachment": {
+      const stateRaw = resolvePreviewBinding(
+        source,
+        "attachmentState",
+        binding.propMappings?.attachmentState || "done",
+      ).text;
+      const state: AttachmentState =
+        stateRaw === "idle" ||
+        stateRaw === "uploading" ||
+        stateRaw === "processing" ||
+        stateRaw === "error"
+          ? stateRaw
+          : "done";
+      const sizeRaw = resolvePreviewBinding(
+        source,
+        "attachmentSize",
+        binding.propMappings?.attachmentSize || "default",
+      ).text;
+      const size: AttachmentSize =
+        sizeRaw === "sm" || sizeRaw === "xs" ? sizeRaw : "default";
+      const orientationRaw = resolvePreviewBinding(
+        source,
+        "orientation",
+        binding.propMappings?.orientation || "horizontal",
+      ).text;
+      const orientation: AttachmentOrientation =
+        orientationRaw === "vertical" ? "vertical" : "horizontal";
+      return (
+        <Attachment state={state} size={size} orientation={orientation} className="w-full">
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-xs text-muted-foreground">Drop Attachment Parts</span>
+          )}
+        </Attachment>
+      );
+    }
+    case "attachment-group": {
+      return (
+        <AttachmentGroup>
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-xs text-muted-foreground">Drop Attachment cards</span>
+          )}
+        </AttachmentGroup>
+      );
+    }
+    case "attachment-media": {
+      const variant = binding.variant === "image" ? "image" : "icon";
+      const iconName = resolvePreviewBinding(
+        source,
+        "icon",
+        binding.propMappings?.icon || "FileText",
+      ).text.trim();
+      const src = resolvePreviewBinding(source, "src", binding.src || "").text.trim();
+      const hasChildren = Boolean(slots?.content?.children.length);
+      return (
+        <AttachmentMedia variant={variant}>
+          {hasChildren ? (
+            renderSlotOrFallback("content", null)
+          ) : variant === "image" && src ? (
+            <img src={src} alt={labelText || "Attachment"} />
+          ) : (
+            <StudioLucideIcon name={iconName || "FileText"} className="size-4 shrink-0" />
+          )}
+        </AttachmentMedia>
+      );
+    }
+    case "attachment-content": {
+      return (
+        <AttachmentContent>
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-xs text-muted-foreground">Drop Title / Description</span>
+          )}
+        </AttachmentContent>
+      );
+    }
+    case "attachment-title": {
+      const titleText = resolvePreviewBinding(
+        source,
+        "label",
+        labelText || "sales-dashboard.pdf",
+      ).text;
+      return <AttachmentTitle>{titleText}</AttachmentTitle>;
+    }
+    case "attachment-description": {
+      const descText = resolvePreviewBinding(
+        source,
+        "label",
+        labelText || "PDF · 2.4 MB",
+      ).text;
+      return <AttachmentDescription>{descText}</AttachmentDescription>;
+    }
+    case "attachment-actions": {
+      return (
+        <AttachmentActions>
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-[10px] text-muted-foreground">Drop Actions</span>
+          )}
+        </AttachmentActions>
+      );
+    }
+    case "attachment-action": {
+      const iconName = resolvePreviewBinding(
+        source,
+        "icon",
+        binding.propMappings?.icon || "X",
+      ).text.trim();
+      const btnSizeRaw = binding.propMappings?.buttonSize;
+      const btnSize: "icon-xs" | "sm" | "default" =
+        btnSizeRaw === "sm" || btnSizeRaw === "default" ? btnSizeRaw : "icon-xs";
+      const variantRaw = binding.variant;
+      const variant: "ghost" | "outline" | "default" | "destructive" =
+        variantRaw === "outline" ||
+        variantRaw === "default" ||
+        variantRaw === "destructive"
+          ? variantRaw
+          : "ghost";
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      return (
+        <AttachmentAction
+          size={btnSize}
+          variant={variant}
+          disabled={isDisabled}
+          aria-label={labelText || "Remove attachment"}
+          className={cn(!devicePreview && "pointer-events-none")}
+        >
+          <StudioLucideIcon name={iconName || "X"} className="size-3.5 shrink-0" />
+        </AttachmentAction>
+      );
+    }
+    case "attachment-trigger": {
+      const ariaLabel = resolvePreviewBinding(
+        source,
+        "label",
+        labelText || "Open attachment",
+      ).text;
+      return (
+        <AttachmentTrigger
+          aria-label={ariaLabel}
+          className={cn(!devicePreview && "pointer-events-none")}
+        />
       );
     }
     case "avatar": {

@@ -222,6 +222,10 @@ export function getDefaultBoxForComponentType(
     case "item-media":
     case "item-actions":
     case "alert-action":
+    case "attachment-media":
+    case "attachment-actions":
+    case "attachment-action":
+    case "attachment-trigger":
       return { position: "relative", widthMode: "hug", heightMode: "hug" };
     case "card":
     case "card-header":
@@ -259,6 +263,11 @@ export function getDefaultBoxForComponentType(
     case "alert":
     case "alert-title":
     case "alert-description":
+    case "attachment":
+    case "attachment-group":
+    case "attachment-content":
+    case "attachment-title":
+    case "attachment-description":
     case "separator":
     case "input":
     case "input-group":

@@ -592,6 +592,18 @@ export const componentPropMappingsValidator = v.object({
   itemSize: v.optional(
     v.union(v.literal("default"), v.literal("sm"), v.literal("xs")),
   ),
+  attachmentState: v.optional(
+    v.union(
+      v.literal("idle"),
+      v.literal("uploading"),
+      v.literal("processing"),
+      v.literal("error"),
+      v.literal("done"),
+    ),
+  ),
+  attachmentSize: v.optional(
+    v.union(v.literal("default"), v.literal("sm"), v.literal("xs")),
+  ),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

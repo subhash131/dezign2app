@@ -860,6 +860,203 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "attachment") {
+    comp.propMappings = {
+      attachmentState: "done",
+      attachmentSize: "default",
+      orientation: "horizontal",
+    };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Attachment Parts", {
+        display: "stack-h",
+        gap: 10,
+        children: [
+          {
+            id: `${id}-media`,
+            nodeType: "component",
+            name: "Attachment Media",
+            label: "Media",
+            componentType: "attachment-media",
+            variant: "icon",
+            propMappings: { icon: "FileText" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-media-slot`, "Media Content", {
+                display: "stack-h",
+                gap: 4,
+              }),
+            },
+          },
+          {
+            id: `${id}-content`,
+            nodeType: "component",
+            name: "Attachment Content",
+            label: "Content",
+            componentType: "attachment-content",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-content-slot`, "Content", {
+                display: "stack-v",
+                gap: 2,
+                children: [
+                  {
+                    id: `${id}-title`,
+                    nodeType: "component",
+                    name: "Attachment Title",
+                    label: "sales-dashboard.pdf",
+                    componentType: "attachment-title",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                  {
+                    id: `${id}-desc`,
+                    nodeType: "component",
+                    name: "Attachment Description",
+                    label: "PDF · 2.4 MB",
+                    componentType: "attachment-description",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              }),
+            },
+          },
+          {
+            id: `${id}-actions`,
+            nodeType: "component",
+            name: "Attachment Actions",
+            label: "Actions",
+            componentType: "attachment-actions",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-actions-slot`, "Actions", {
+                display: "stack-h",
+                gap: 4,
+                children: [
+                  {
+                    id: `${id}-action-remove`,
+                    nodeType: "component",
+                    name: "Remove",
+                    label: "Remove file",
+                    componentType: "attachment-action",
+                    variant: "ghost",
+                    propMappings: { icon: "X" },
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "attachment-group") {
+    const a1 = buildDefaultStudioNode({
+      id: `${id}-att-1`,
+      name: "Attachment 1",
+      componentType: "attachment",
+    });
+    const a2 = buildDefaultStudioNode({
+      id: `${id}-att-2`,
+      name: "Attachment 2",
+      componentType: "attachment",
+    });
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Attachments", {
+        display: "stack-h",
+        gap: 8,
+        children: [a1, a2],
+      }),
+    };
+  }
+
+  if (componentType === "attachment-media") {
+    comp.variant = "icon";
+    comp.propMappings = { icon: "FileText" };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Media Content", {
+        display: "stack-h",
+        gap: 4,
+      }),
+    };
+  }
+
+  if (componentType === "attachment-content") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Content", {
+        display: "stack-v",
+        gap: 2,
+        children: [
+          {
+            id: `${id}-title`,
+            nodeType: "component",
+            name: "Attachment Title",
+            label: "sales-dashboard.pdf",
+            componentType: "attachment-title",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-desc`,
+            nodeType: "component",
+            name: "Attachment Description",
+            label: "PDF · 2.4 MB",
+            componentType: "attachment-description",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "attachment-title") {
+    comp.label = name === "Attachment Title" ? "sales-dashboard.pdf" : name;
+  }
+
+  if (componentType === "attachment-description") {
+    comp.label = name === "Attachment Description" ? "PDF · 2.4 MB" : name;
+  }
+
+  if (componentType === "attachment-actions") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Actions", {
+        display: "stack-h",
+        gap: 4,
+      }),
+    };
+  }
+
+  if (componentType === "attachment-action") {
+    comp.label = name === "Attachment Action" ? "Remove file" : name;
+    comp.variant = "ghost";
+    comp.propMappings = { icon: "X" };
+  }
+
+  if (componentType === "attachment-trigger") {
+    comp.label = name === "Attachment Trigger" ? "Open attachment" : name;
+  }
+
   if (componentType === "item") {
     comp.variant = "outline";
     comp.propMappings = { itemSize: "default" };
