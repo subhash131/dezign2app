@@ -332,13 +332,27 @@ export function renderFormComponentJsx(
         stepRes.isStatic && stepRes.staticValue !== undefined
           ? Number(stepRes.staticValue)
           : 1;
+      const rawDefault = item.propMappings?.defaultValue;
+      const defaultArr =
+        typeof rawDefault === "string" && rawDefault.trim()
+          ? rawDefault
+              .split(",")
+              .map((p) => Number(p.trim()))
+              .filter((n) => Number.isFinite(n))
+          : typeof rawDefault === "number" && Number.isFinite(rawDefault)
+            ? [rawDefault]
+            : [];
+      const defaultProp =
+        defaultArr.length > 0 ? ` defaultValue={${JSON.stringify(defaultArr)}}` : " defaultValue={[50]}";
       const valProps =
         valExpr && setterVar
           ? ` value={[Number(${valExpr}) || 0]} onValueChange={(vals) => ${setterVar}(vals[0] ?? 0)}`
           : valExpr
             ? ` value={[Number(${valExpr}) || 0]}`
-            : ` defaultValue={[50]}`;
-      return `<div className="flex flex-col gap-1.5 w-full"><span className="text-xs font-medium">${labelJsx}</span><Slider${valProps} min={${minVal}} max={${maxVal}} step={${stepVal}}${disabledAttr} /></div>`;
+            : defaultProp;
+      const orientationProp =
+        item.propMappings?.orientation === "vertical" ? ' orientation="vertical"' : "";
+      return `<Slider${valProps} min={${minVal}} max={${maxVal}} step={${stepVal}}${orientationProp}${disabledAttr} />`;
     }
     case "toggle": {
       ctx.addShadcnImport("@workspace/ui/components/toggle", ["Toggle"]);

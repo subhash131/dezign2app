@@ -454,6 +454,57 @@ export function StudioBindingInspector({
         ...(selectedNode.propMappings || {}),
         hasLabel: Boolean(next.value),
       };
+    } else if (desc.key === "defaultValue" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        defaultValue:
+          typeof next.value === "number" ? next.value : String(next.value ?? ""),
+      };
+    } else if (desc.key === "orientation" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        orientation: next.value === "vertical" ? "vertical" : "horizontal",
+      };
+    } else if (desc.key === "switchSize" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        switchSize: next.value === "sm" ? "sm" : "default",
+      };
+    } else if (desc.key === "selectSize" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        selectSize: next.value === "sm" ? "sm" : "default",
+      };
+    } else if (desc.key === "invalid" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        invalid: Boolean(next.value),
+      };
+    } else if (desc.key === "defaultChecked" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        defaultChecked: Boolean(next.value),
+      };
+    } else if (desc.key === "selectionMode" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        selectionMode: next.value === "multiple" ? "multiple" : "single",
+      };
+    } else if (desc.key === "collapsible" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        collapsible: Boolean(next.value),
+      };
+    } else if (desc.key === "alignItemWithTrigger" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        alignItemWithTrigger: Boolean(next.value),
+      };
+    } else if (desc.key === "value" && !desc.twoWay && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        value: String(next.value ?? ""),
+      };
     } else if (desc.twoWay || desc.key === "rows" || desc.key === "messages") {
       if (next?.kind === "state") {
         patch.valueStateName = next.stateName || undefined;
@@ -466,6 +517,17 @@ export function StudioBindingInspector({
     } else if (desc.key === "disabled") {
       patch.disabledStateName = next?.kind === "state" ? next.stateName : undefined;
       patch.disabledStoreName = next?.kind === "state" ? next.storeName : undefined;
+      if (next?.kind === "static") {
+        patch.propMappings = {
+          ...(selectedNode.propMappings || {}),
+          disabled: Boolean(next.value),
+        };
+      } else {
+        patch.propMappings = {
+          ...(selectedNode.propMappings || {}),
+          disabled: undefined,
+        };
+      }
     } else if (desc.key === "loading") {
       patch.loadingStateName = next?.kind === "state" ? next.stateName : undefined;
       patch.loadingStoreName = next?.kind === "state" ? next.storeName : undefined;

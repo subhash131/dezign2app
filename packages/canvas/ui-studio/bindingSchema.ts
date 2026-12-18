@@ -358,11 +358,22 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   slider: {
     componentType: "slider",
     props: [
-      { key: "label", label: "Slider Label", kind: "text", category: "content", placeholder: "Volume" },
       { key: "value", label: "Numeric Value", kind: "number", category: "input", twoWay: true, valueFormat: "number", defaultValue: 50 },
+      { key: "defaultValue", label: "Default Values (comma-separated)", kind: "text", category: "content", placeholder: "33 or 25, 75" },
       { key: "min", label: "Min", kind: "number", category: "content", defaultValue: 0 },
       { key: "max", label: "Max", kind: "number", category: "content", defaultValue: 100 },
       { key: "step", label: "Step", kind: "number", category: "content", defaultValue: 1 },
+      {
+        key: "orientation",
+        label: "Orientation",
+        kind: "enum",
+        category: "content",
+        defaultValue: "horizontal",
+        enumOptions: [
+          { value: "horizontal", label: "Horizontal" },
+          { value: "vertical", label: "Vertical" },
+        ],
+      },
       ...COMMON_GUARD_PROPS,
     ],
     events: [{ event: "change", label: "On Value Change" }],

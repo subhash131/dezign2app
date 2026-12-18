@@ -997,29 +997,45 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
     case "slider": {
       const min = resolvePreviewNum(source, "min", 0);
       const max = resolvePreviewNum(source, "max", 100);
-      const valPrev = resolvePreviewBinding(source, "value", "");
-      const curVal = resolvePreviewNum(source, "value", 60);
+      const step = resolvePreviewNum(source, "step", 1);
+      const curVal = resolvePreviewNum(source, "value", 50);
+      const rawDefault = resolvePreviewBinding(
+        source,
+        "defaultValue",
+        binding.propMappings?.defaultValue !== undefined
+          ? String(binding.propMappings.defaultValue)
+          : "",
+      ).text.trim();
+      const parsedDefaults = rawDefault
+        ? rawDefault
+            .split(",")
+            .map((part) => Number(part.trim()))
+            .filter((n) => Number.isFinite(n))
+        : [];
+      const sliderValues = parsedDefaults.length > 0 ? parsedDefaults : [curVal];
+      const orientationRaw = resolvePreviewBinding(
+        source,
+        "orientation",
+        binding.propMappings?.orientation || "horizontal",
+      ).text;
+      const orientation: "horizontal" | "vertical" =
+        orientationRaw === "vertical" ? "vertical" : "horizontal";
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
       return (
-        <div className="w-full h-full flex flex-col justify-center gap-2 px-2">
-          <div className="flex items-center justify-between gap-1">
-            <InlineBrickText
-              ctx={ctx}
-              propKey="label"
-              target="label"
-              value={labelText}
-              className="text-[11px] font-medium truncate"
-            />
-            <span className="text-[9px] font-mono text-sky-400">
-              {(!devicePreview && valPrev.badgeToken) || `${curVal}`}
-            </span>
-          </div>
-          <Slider
-            defaultValue={[curVal]}
-            min={min}
-            max={max}
-            className={cn(!devicePreview && "pointer-events-none")}
-          />
-        </div>
+        <Slider
+          key={`${sliderValues.join(",")}-${min}-${max}-${step}-${orientation}`}
+          defaultValue={sliderValues}
+          min={min}
+          max={max}
+          step={step}
+          orientation={orientation}
+          disabled={isDisabled}
+          className={cn(!devicePreview && "pointer-events-none")}
+        />
       );
     }
     case "toggle": {
