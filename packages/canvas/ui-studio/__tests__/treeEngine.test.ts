@@ -10,12 +10,14 @@ import {
   ensureLayoutHasChildrenSlot,
   findStudioNodeById,
   flattenStudioTreeToRecords,
+  getDefaultUnitForSizingMode,
   groupStudioNodesInFrame,
   hydrateStudioTreeFromRecords,
   insertStudioNode,
   isSidebarStudioNode,
   migrateSectionsGridToStudioTree,
   moveStudioNode,
+  normalizeCssLength,
   normalizeStudioSelectionIds,
   resolveNodeEffectiveLayout,
   sanitizeSidebarStudioNode,
@@ -402,5 +404,22 @@ describe("Studio treeEngine", () => {
     const rootRes = groupStudioNodesInFrame(root, [root.id, "unlocked-1"]);
     expect(rootRes.ok).toBe(false);
     expect(rootRes.reason).toBe("root-selected");
+  });
+
+  it("normalizes bare numeric CSS lengths with the mode default unit", () => {
+    expect(normalizeCssLength("200")).toBe("200px");
+    expect(normalizeCssLength(" -12.5 ")).toBe("-12.5px");
+    expect(normalizeCssLength(".5")).toBe(".5px");
+    expect(normalizeCssLength("50", "%")).toBe("50%");
+    expect(normalizeCssLength("100", "vw")).toBe("100vw");
+    expect(normalizeCssLength("100px")).toBe("100px");
+    expect(normalizeCssLength("calc(100vh - 64px)")).toBe("calc(100vh - 64px)");
+    expect(normalizeCssLength("   ")).toBeUndefined();
+    expect(normalizeCssLength(undefined)).toBeUndefined();
+
+    expect(getDefaultUnitForSizingMode("fixed", "width")).toBe("px");
+    expect(getDefaultUnitForSizingMode("relative", "width")).toBe("%");
+    expect(getDefaultUnitForSizingMode("viewport", "width")).toBe("vw");
+    expect(getDefaultUnitForSizingMode("viewport", "height")).toBe("vh");
   });
 });

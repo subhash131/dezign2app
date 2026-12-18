@@ -10,6 +10,7 @@ import {
   StudioComponentNode,
   StudioFrameDisplay,
   StudioNode,
+  getDefaultUnitForSizingMode,
   isDescendantOf,
   isSidebarStudioNode,
   resolveNodeEffectiveLayout,
@@ -186,14 +187,22 @@ function buildBoxReactStyle(
       s.flexBasis = "auto";
     }
   } else if (box.widthMode === "viewport") {
-    s.width = resolveStudioViewportCssLength(box.widthValue || "100vw", virtualViewport);
+    s.width = resolveStudioViewportCssLength(
+      box.widthValue || "100vw",
+      virtualViewport,
+      getDefaultUnitForSizingMode(box.widthMode, "width"),
+    );
     if (parentDisplay === "stack-h") {
       s.flexGrow = 0;
       s.flexShrink = 0;
       s.flexBasis = "auto";
     }
   } else {
-    s.width = resolveStudioViewportCssLength(box.widthValue || "auto", virtualViewport);
+    s.width = resolveStudioViewportCssLength(
+      box.widthValue || "auto",
+      virtualViewport,
+      getDefaultUnitForSizingMode(box.widthMode, "width"),
+    );
     if (parentDisplay === "stack-h") {
       s.flexGrow = 0;
       s.flexShrink = 0;
@@ -219,14 +228,22 @@ function buildBoxReactStyle(
   } else if (box.heightMode === "hug") {
     s.height = "auto";
   } else if (box.heightMode === "viewport") {
-    s.height = resolveStudioViewportCssLength(box.heightValue || "100vh", virtualViewport);
+    s.height = resolveStudioViewportCssLength(
+      box.heightValue || "100vh",
+      virtualViewport,
+      getDefaultUnitForSizingMode(box.heightMode, "height"),
+    );
     if (parentDisplay === "stack-v") {
       s.flexGrow = 0;
       s.flexShrink = 0;
       s.flexBasis = "auto";
     }
   } else {
-    s.height = resolveStudioViewportCssLength(box.heightValue || "auto", virtualViewport);
+    s.height = resolveStudioViewportCssLength(
+      box.heightValue || "auto",
+      virtualViewport,
+      getDefaultUnitForSizingMode(box.heightMode, "height"),
+    );
     if (parentDisplay === "stack-v") {
       s.flexGrow = 0;
       s.flexShrink = 0;

@@ -7,7 +7,9 @@ import {
   StudioNode,
   StudioNodeLayoutPatch,
   applyFrozenSidebarPosition,
+  getDefaultUnitForSizingMode,
   isSidebarStudioNode,
+  normalizeCssLength,
   resolveBorderRadiusCss,
   resolveNodeBinding,
   resolveStackTierZIndex,
@@ -123,10 +125,10 @@ function buildBoxCssDeclarations(
     decls.push(`  position: ${box.position};`);
   }
   if (box.pins && (box.position === "absolute" || box.position === "sticky" || box.position === "fixed")) {
-    if (box.pins.top !== undefined) decls.push(`  top: ${box.pins.top};`);
-    if (box.pins.right !== undefined) decls.push(`  right: ${box.pins.right};`);
-    if (box.pins.bottom !== undefined) decls.push(`  bottom: ${box.pins.bottom};`);
-    if (box.pins.left !== undefined) decls.push(`  left: ${box.pins.left};`);
+    if (box.pins.top !== undefined) decls.push(`  top: ${normalizeCssLength(box.pins.top) ?? box.pins.top};`);
+    if (box.pins.right !== undefined) decls.push(`  right: ${normalizeCssLength(box.pins.right) ?? box.pins.right};`);
+    if (box.pins.bottom !== undefined) decls.push(`  bottom: ${normalizeCssLength(box.pins.bottom) ?? box.pins.bottom};`);
+    if (box.pins.left !== undefined) decls.push(`  left: ${normalizeCssLength(box.pins.left) ?? box.pins.left};`);
   }
 
   if (box.widthMode === "fill") {
@@ -144,7 +146,12 @@ function buildBoxCssDeclarations(
     box.widthMode === "viewport"
   ) {
     const fallbackWidth = box.widthMode === "viewport" ? "100vw" : "auto";
-    decls.push(`  width: ${box.widthValue || fallbackWidth};`);
+    const resolvedWidth =
+      normalizeCssLength(
+        box.widthValue,
+        getDefaultUnitForSizingMode(box.widthMode, "width"),
+      ) || fallbackWidth;
+    decls.push(`  width: ${resolvedWidth};`);
     if (parentDisplay === "stack-h") decls.push(`  flex-shrink: 0;`);
   }
 
@@ -162,14 +169,19 @@ function buildBoxCssDeclarations(
     box.heightMode === "viewport"
   ) {
     const fallbackHeight = box.heightMode === "viewport" ? "100vh" : "auto";
-    decls.push(`  height: ${box.heightValue || fallbackHeight};`);
+    const resolvedHeight =
+      normalizeCssLength(
+        box.heightValue,
+        getDefaultUnitForSizingMode(box.heightMode, "height"),
+      ) || fallbackHeight;
+    decls.push(`  height: ${resolvedHeight};`);
     if (parentDisplay === "stack-v") decls.push(`  flex-shrink: 0;`);
   }
 
-  if (box.minWidth) decls.push(`  min-width: ${box.minWidth};`);
-  if (box.maxWidth) decls.push(`  max-width: ${box.maxWidth};`, `  margin-inline: auto;`);
-  if (box.minHeight) decls.push(`  min-height: ${box.minHeight};`);
-  if (box.maxHeight) decls.push(`  max-height: ${box.maxHeight};`);
+  if (box.minWidth) decls.push(`  min-width: ${normalizeCssLength(box.minWidth) ?? box.minWidth};`);
+  if (box.maxWidth) decls.push(`  max-width: ${normalizeCssLength(box.maxWidth) ?? box.maxWidth};`, `  margin-inline: auto;`);
+  if (box.minHeight) decls.push(`  min-height: ${normalizeCssLength(box.minHeight) ?? box.minHeight};`);
+  if (box.maxHeight) decls.push(`  max-height: ${normalizeCssLength(box.maxHeight) ?? box.maxHeight};`);
   if (box.aspectRatio) decls.push(`  aspect-ratio: ${box.aspectRatio};`);
   if (box.overflow) decls.push(`  overflow: ${box.overflow};`);
 

@@ -1,10 +1,11 @@
-import type {
-  ComponentBindingType,
-  StudioBoxLayout,
-  StudioBreakpoint,
-  StudioFrameDisplay,
-  StudioNode,
-  StudioNodeLayoutPatch,
+import {
+  normalizeCssLength,
+  type ComponentBindingType,
+  type StudioBoxLayout,
+  type StudioBreakpoint,
+  type StudioFrameDisplay,
+  type StudioNode,
+  type StudioNodeLayoutPatch,
 } from "@workspace/canvas";
 
 export type StudioResizeDirection = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -124,7 +125,7 @@ export function buildViewportLayoutPatch(
 
 export function parsePixelNumber(value: string | undefined): number | null {
   if (!value) return null;
-  const match = value.trim().match(/^(-?\d+(?:\.\d+)?)px$/i);
+  const match = value.trim().match(/^(-?\d+(?:\.\d+)?)(?:px)?$/i);
   if (!match) return null;
   const num = Number(match[1]);
   return Number.isFinite(num) ? num : null;
@@ -379,12 +380,14 @@ const VIEWPORT_UNIT_RE = /(-?\d*\.?\d+)\s*(dvh|svh|lvh|vh|dvw|svw|lvw|vw|vmin|vm
 export function resolveStudioViewportCssLength(
   value: string | undefined,
   viewportSize?: StudioVirtualViewport,
+  defaultUnit: string = "px",
 ): string | undefined {
-  if (!value || !viewportSize) return value;
-  if (!VIEWPORT_UNIT_RE.test(value)) return value;
+  const normalized = normalizeCssLength(value, defaultUnit);
+  if (!normalized || !viewportSize) return normalized;
+  if (!VIEWPORT_UNIT_RE.test(normalized)) return normalized;
   VIEWPORT_UNIT_RE.lastIndex = 0;
 
-  return value.replace(VIEWPORT_UNIT_RE, (_match, rawNum: string, rawUnit: string) => {
+  return normalized.replace(VIEWPORT_UNIT_RE, (_match, rawNum: string, rawUnit: string) => {
     const num = Number(rawNum);
     if (!Number.isFinite(num)) return _match;
     const unit = rawUnit.toLowerCase();

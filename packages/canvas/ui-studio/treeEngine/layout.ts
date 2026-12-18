@@ -6,6 +6,7 @@ import type {
   StudioFrameLayout,
   StudioNode,
   StudioNodeLayoutPatch,
+  StudioSizingMode,
 } from "../../types/studio";
 
 export const DEFAULT_BOX_LAYOUT: StudioBoxLayout = {
@@ -253,4 +254,34 @@ export function getDefaultBoxForComponentType(
     default:
       return { position: "relative", widthMode: "fill", heightMode: "hug" };
   }
+}
+
+/**
+ * Returns the default CSS unit for a Studio sizing mode along an axis.
+ */
+export function getDefaultUnitForSizingMode(
+  mode: StudioSizingMode,
+  axis: "width" | "height",
+): string {
+  if (mode === "relative") return "%";
+  if (mode === "viewport") return axis === "width" ? "vw" : "vh";
+  return "px";
+}
+
+/**
+ * Normalizes a CSS length input string: if it is a bare number (e.g. "200", "-12.5"),
+ * appends `defaultUnit` (default `"px"`). Trims surrounding whitespace; returns `undefined`
+ * for empty/undefined input.
+ */
+export function normalizeCssLength(
+  value: string | undefined,
+  defaultUnit: string = "px",
+): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) {
+    return `${trimmed}${defaultUnit}`;
+  }
+  return trimmed;
 }

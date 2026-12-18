@@ -1,11 +1,13 @@
 "use client";
 
 import React from "react";
-import type {
-  StudioBoxLayout,
-  StudioNodeLayoutPatch,
-  StudioPositionMode,
-  StudioSizingMode,
+import {
+  getDefaultUnitForSizingMode,
+  normalizeCssLength,
+  type StudioBoxLayout,
+  type StudioNodeLayoutPatch,
+  type StudioPositionMode,
+  type StudioSizingMode,
 } from "@workspace/canvas";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
@@ -47,20 +49,68 @@ const OVERFLOW_OPTIONS: readonly InspectorSelectOption[] = [
   { value: "auto", label: "Scroll" },
 ];
 
+interface CssLengthInputProps
+  extends Omit<React.ComponentProps<typeof Input>, "onChange" | "value"> {
+  value: string;
+  defaultUnit?: string;
+  onChangeRaw: (next: string) => void;
+  onCommitNormalized: (normalized: string | undefined) => void;
+}
+
+function CssLengthInput({
+  value,
+  defaultUnit = "px",
+  onChangeRaw,
+  onCommitNormalized,
+  onBlur,
+  onKeyDown,
+  ...props
+}: CssLengthInputProps) {
+  const commit = (raw: string) => {
+    const normalized = normalizeCssLength(raw, defaultUnit);
+    if (normalized !== (raw || undefined)) {
+      onCommitNormalized(normalized);
+    }
+  };
+
+  return (
+    <Input
+      {...props}
+      value={value}
+      onChange={(e) => onChangeRaw(e.target.value)}
+      onBlur={(e) => {
+        if (!props.disabled) {
+          commit(e.currentTarget.value);
+        }
+        onBlur?.(e);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !props.disabled) {
+          commit(e.currentTarget.value);
+          e.currentTarget.blur();
+        }
+        onKeyDown?.(e);
+      }}
+    />
+  );
+}
+
 interface AxisSizingRowProps {
   label: string;
+  axis: "width" | "height";
   mode: StudioSizingMode;
   value: string | undefined;
   defaultFixed: string;
   defaultViewport: string;
   viewportUnitRegex: RegExp;
   options: readonly InspectorSelectOption[];
-  onChangeValue: (nextValue: string) => void;
+  onChangeValue: (nextValue: string | undefined) => void;
   onChangeMode: (nextMode: StudioSizingMode, nextValue: string | undefined) => void;
 }
 
 function AxisSizingRow({
   label,
+  axis,
   mode,
   value,
   defaultFixed,
@@ -74,15 +124,18 @@ function AxisSizingRow({
   const displayValue = isEditable ? value || "" : mode === "fill" ? "1fr" : "Fit";
   const placeholder =
     mode === "viewport" ? defaultViewport : mode === "relative" ? "50%" : defaultFixed;
+  const defaultUnit = getDefaultUnitForSizingMode(mode, axis);
 
   return (
     <div className="grid grid-cols-[54px_1fr_78px] items-center gap-1.5">
       <span className="text-[11px] text-muted-foreground">{label}</span>
-      <Input
+      <CssLengthInput
         disabled={!isEditable}
         value={displayValue}
+        defaultUnit={defaultUnit}
         placeholder={placeholder}
-        onChange={(e) => onChangeValue(e.target.value)}
+        onChangeRaw={(next) => onChangeValue(next)}
+        onCommitNormalized={(normalized) => onChangeValue(normalized)}
         className="h-7 text-xs font-mono"
       />
       <InspectorSelect
@@ -164,15 +217,24 @@ export function InspectorPositionSizeSection({
                 <Label className="text-[9px] text-muted-foreground uppercase">
                   {pinKey[0]}
                 </Label>
-                <Input
+                <CssLengthInput
                   disabled={isSidebarNode}
                   value={box.pins?.[pinKey] || ""}
-                  onChange={(e) => {
+                  onChangeRaw={(next) => {
                     if (isSidebarNode) return;
                     onPatchLayout({
                       pins: {
                         ...(box.pins || {}),
-                        [pinKey]: e.target.value || undefined,
+                        [pinKey]: next || undefined,
+                      },
+                    });
+                  }}
+                  onCommitNormalized={(normalized) => {
+                    if (isSidebarNode) return;
+                    onPatchLayout({
+                      pins: {
+                        ...(box.pins || {}),
+                        [pinKey]: normalized,
                       },
                     });
                   }}
@@ -191,6 +253,7 @@ export function InspectorPositionSizeSection({
         <div className="space-y-1.5">
           <AxisSizingRow
             label="Width"
+            axis="width"
             mode={box.widthMode}
             value={box.widthValue}
             defaultFixed="320px"
@@ -205,6 +268,7 @@ export function InspectorPositionSizeSection({
 
           <AxisSizingRow
             label="Height"
+            axis="height"
             mode={box.heightMode}
             value={box.heightValue}
             defaultFixed="200px"
@@ -241,10 +305,13 @@ export function InspectorPositionSizeSection({
             ).map(({ key, label }) => (
               <div key={key} className="space-y-0.5">
                 <Label className="text-[9px] text-muted-foreground">{label}</Label>
-                <Input
+                <CssLengthInput
                   value={box[key] || ""}
-                  onChange={(e) =>
-                    onPatchLayout({ [key]: e.target.value || undefined })
+                  onChangeRaw={(next) =>
+                    onPatchLayout({ [key]: next || undefined })
+                  }
+                  onCommitNormalized={(normalized) =>
+                    onPatchLayout({ [key]: normalized })
                   }
                   placeholder="None"
                   className="h-6 text-[11px] font-mono px-1.5"

@@ -1,4 +1,8 @@
-import { StudioComponentNode } from "@workspace/canvas";
+import {
+  StudioComponentNode,
+  getDefaultUnitForSizingMode,
+  normalizeCssLength,
+} from "@workspace/canvas";
 import { ComponentSharedAttrs, StudioJsxContext } from "../uiContext";
 
 export function renderNavigationComponentJsx(
@@ -168,7 +172,10 @@ export function renderNavigationComponentJsx(
           item.layout.widthMode === "viewport" ||
           item.layout.widthMode === "relative") &&
         item.layout.widthValue
-          ? item.layout.widthValue
+          ? normalizeCssLength(
+              item.layout.widthValue,
+              getDefaultUnitForSizingMode(item.layout.widthMode, "width"),
+            ) ?? item.layout.widthValue
           : item.layout.widthMode === "fill"
             ? "100%"
             : null;
