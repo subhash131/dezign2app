@@ -163,7 +163,7 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     componentType: "input",
     props: [
       { key: "label", label: "Field Label", kind: "text", category: "content", placeholder: "Email" },
-      { key: "hasLabel", label: "Show Label", kind: "boolean", category: "content", defaultValue: true },
+      { key: "hasLabel", label: "Show Label", kind: "boolean", category: "content", defaultValue: false },
       { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "you@example.com" },
       {
         key: "inputType",
@@ -1086,7 +1086,7 @@ export function resolveNodeBinding(
       return { kind: "static", value: pm.inputType || "text" };
 
     case "hasLabel":
-      return { kind: "static", value: pm.hasLabel ?? true };
+      return { kind: "static", value: pm.hasLabel ?? false };
 
     case "buttonSize":
       return { kind: "static", value: pm.buttonSize || "default" };

@@ -55,6 +55,18 @@ interface InspectorStyleTabProps {
   onSaveAsCustomComponent: (binding: SectionComponentBinding) => void;
 }
 
+const LINKABLE_COMPONENT_TYPES = new Set<string>([
+  "button",
+  "link",
+  "badge",
+  "card",
+  "avatar",
+  "image",
+  "icon",
+  "text",
+  "sidebar-item",
+]);
+
 export function InspectorStyleTab({
   selectedNode,
   isRootNode,
@@ -138,6 +150,39 @@ export function InspectorStyleTab({
           />
         </div>
       )}
+
+      {selectedNode.nodeType === "component" &&
+        selectedNode.componentType === "input" && (() => {
+          const phBinding = selectedNode.bindings?.placeholder;
+          const currentPlaceholder =
+            phBinding?.kind === "static"
+              ? String(phBinding.value ?? "")
+              : selectedNode.propMappings?.placeholder ?? selectedNode.placeholder ?? "";
+          return (
+            <div className="space-y-1">
+              <Label className="text-[11px]">Placeholder</Label>
+              <Input
+                value={currentPlaceholder}
+                placeholder={`Enter ${selectedNode.label || selectedNode.name}...`}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onUpdateNode(selectedNode.id, {
+                    placeholder: val,
+                    propMappings: {
+                      ...(selectedNode.propMappings || {}),
+                      placeholder: val,
+                    },
+                    bindings: {
+                      ...(selectedNode.bindings || {}),
+                      placeholder: { kind: "static", value: val },
+                    },
+                  });
+                }}
+                className="h-7 text-xs"
+              />
+            </div>
+          );
+        })()}
 
       {/* Icon Picker & Sizing (for Icon bricks directly in Style tab) */}
       {selectedNode.nodeType === "component" &&
@@ -333,7 +378,9 @@ export function InspectorStyleTab({
 
       {/* Framer Link Section (Next.js <Link>) */}
       {!isOverlayComponent &&
-        !(selectedNode.nodeType === "component" && selectedNode.componentType === "separator") && (
+        ((selectedNode.nodeType === "frame" && !isRootNode) ||
+          (selectedNode.nodeType === "component" &&
+            LINKABLE_COMPONENT_TYPES.has(selectedNode.componentType))) && (
         <div className="space-y-1.5 pt-2 border-t border-border/50">
           <div className="flex items-center justify-between">
             <Label className="text-[11px] font-semibold flex items-center gap-1">

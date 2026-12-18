@@ -360,7 +360,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       );
     }
     case "input": {
-      const hasLabel = resolvePreviewBool(source, "hasLabel", binding.propMappings?.hasLabel ?? true);
+      const hasLabel = resolvePreviewBool(source, "hasLabel", binding.propMappings?.hasLabel ?? false);
       const placeholder = resolvePreviewBinding(source, "placeholder", `Enter ${labelText}...`).text;
       const inputType = resolvePreviewBinding(source, "inputType", "text").text;
       const valPrev = resolvePreviewBinding(source, "value", "");
