@@ -52,12 +52,77 @@ import {
   resolvePreviewNum,
 } from "../studioBindingPreview";
 import {
+  StudioComboboxContext,
   StudioRadioGroupContext,
   StudioSelectContext,
   type BrickCollectionOption,
   type StudioBrickRenderContext,
 } from "./brickRendererTypes";
 import { InlineBrickText } from "./InlineBrickText";
+
+function InteractiveComposableCombobox({
+  defaultValue,
+  multiple,
+  children,
+}: {
+  defaultValue: string;
+  multiple: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(defaultValue);
+  const [selectedValues, setSelectedValues] = useState<string[]>(
+    defaultValue ? [defaultValue] : [],
+  );
+  const [query, setQuery] = useState("");
+
+  const onToggleOpen = React.useCallback(() => {
+    setOpen((prev) => !prev);
+  }, []);
+
+  const onSelectValue = React.useCallback(
+    (nextVal: string, nextLabel?: string) => {
+      if (multiple) {
+        setSelectedValues((prev) =>
+          prev.includes(nextVal) ? prev.filter((v) => v !== nextVal) : [...prev, nextVal],
+        );
+      } else {
+        setValue(nextVal);
+        setQuery(nextLabel ?? nextVal);
+        setOpen(false);
+      }
+    },
+    [multiple],
+  );
+
+  const onClearValue = React.useCallback(() => {
+    setValue("");
+    setSelectedValues([]);
+    setQuery("");
+  }, []);
+
+  return (
+    <StudioComboboxContext.Provider
+      value={{
+        inCombobox: true,
+        open,
+        value,
+        query,
+        multiple,
+        selectedValues,
+        onToggleOpen,
+        onSetOpen: setOpen,
+        onSetQuery: setQuery,
+        onSelectValue,
+        onClearValue,
+      }}
+    >
+      <div data-slot="combobox" className="relative w-full flex flex-col gap-1">
+        {children}
+      </div>
+    </StudioComboboxContext.Provider>
+  );
+}
 
 function InteractiveComposableRadioGroup({
   defaultValue,
@@ -936,6 +1001,26 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       return <div data-slot="select-separator" className="bg-border/50 -mx-1 my-1 h-px" />;
     }
     case "combobox": {
+      const hasComposableCombobox =
+        Boolean(slots?.input?.children.length) ||
+        Boolean(slots?.content?.children.length);
+      if (hasComposableCombobox) {
+        const defaultVal = resolvePreviewBinding(source, "value", "").text;
+        const isMultiple = resolvePreviewBool(
+          source,
+          "multiple",
+          Boolean(binding.propMappings?.multiple),
+        );
+        return (
+          <InteractiveComposableCombobox
+            defaultValue={defaultVal}
+            multiple={isMultiple}
+          >
+            {slots?.input ? renderSlotOrFallback("input", null) : null}
+            {slots?.content ? renderSlotOrFallback("content", null) : null}
+          </InteractiveComposableCombobox>
+        );
+      }
       const placeholder = resolvePreviewBinding(source, "placeholder", "Search...").text;
       const valPrev = resolvePreviewBinding(source, "value", "");
       return (
@@ -947,6 +1032,271 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           devicePreview={devicePreview}
         />
       );
+    }
+    case "combobox-input": {
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        labelText || "Select a framework",
+      ).text;
+      const showClear = resolvePreviewBool(
+        source,
+        "showClear",
+        Boolean(binding.propMappings?.showClear),
+      );
+      const isInvalid = resolvePreviewBool(
+        source,
+        "invalid",
+        Boolean(binding.propMappings?.invalid),
+      );
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      const cbCtx = ctx.comboboxContext;
+      const displayVal = cbCtx?.multiple
+        ? cbCtx.selectedValues.join(", ")
+        : cbCtx?.query ?? "";
+      return (
+        <div
+          data-slot="combobox-input"
+          aria-invalid={isInvalid || undefined}
+          onClick={
+            !isDisabled && cbCtx?.inCombobox
+              ? () => cbCtx.onToggleOpen()
+              : undefined
+          }
+          className={cn(
+            "border-input bg-input/20 dark:bg-input/30 flex h-8 w-full items-center justify-between gap-1.5 rounded-md border px-2 text-xs transition-colors",
+            isInvalid && "border-destructive ring-2 ring-destructive/20",
+            isDisabled && "opacity-50 pointer-events-none",
+          )}
+        >
+          <input
+            type="text"
+            value={displayVal}
+            placeholder={placeholder}
+            disabled={isDisabled}
+            readOnly={!devicePreview}
+            onChange={
+              devicePreview && cbCtx
+                ? (e) => {
+                    cbCtx.onSetQuery(e.target.value);
+                    cbCtx.onSetOpen(true);
+                  }
+                : undefined
+            }
+            onClick={
+              devicePreview
+                ? (e) => {
+                    e.stopPropagation();
+                    cbCtx?.onSetOpen(true);
+                  }
+                : undefined
+            }
+            className={cn(
+              "w-full min-w-0 bg-transparent outline-none placeholder:text-muted-foreground text-xs",
+              !devicePreview && "pointer-events-none",
+            )}
+          />
+          {showClear && displayVal && devicePreview && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                cbCtx?.onClearValue();
+              }}
+              className="text-muted-foreground hover:text-foreground text-[10px] px-1"
+              aria-label="Clear"
+            >
+              ×
+            </button>
+          )}
+          <ChevronsUpDown className="size-3.5 text-muted-foreground shrink-0 pointer-events-none" />
+        </div>
+      );
+    }
+    case "combobox-content": {
+      if (ctx.comboboxContext?.inCombobox && !ctx.comboboxContext.open) {
+        return <></>;
+      }
+      const contentCtx = ctx.comboboxContext
+        ? { ...ctx.comboboxContext, inComboboxContent: true }
+        : {
+            inCombobox: true,
+            inComboboxContent: true,
+            open: true,
+            value: "",
+            query: "",
+            multiple: false,
+            selectedValues: [],
+            onToggleOpen: () => {},
+            onSetOpen: () => {},
+            onSetQuery: () => {},
+            onSelectValue: () => {},
+            onClearValue: () => {},
+          };
+      const inner = slots?.content ? (
+        renderSlotOrFallback("content", null)
+      ) : (
+        <div className="px-2 py-1.5 text-[10px] text-muted-foreground">
+          Drop Combobox Empty or Combobox List
+        </div>
+      );
+      return (
+        <div
+          data-slot="combobox-content"
+          className="bg-popover text-popover-foreground ring-foreground/10 w-full min-w-36 rounded-lg p-1 shadow-md ring-1"
+        >
+          <StudioComboboxContext.Provider value={contentCtx}>
+            {inner}
+          </StudioComboboxContext.Provider>
+        </div>
+      );
+    }
+    case "combobox-empty": {
+      const emptyText = resolvePreviewBinding(
+        source,
+        "label",
+        labelText || "No items found.",
+      ).text;
+      if (devicePreview && ctx.comboboxContext?.inComboboxContent) {
+        return null;
+      }
+      return (
+        <div
+          data-slot="combobox-empty"
+          className="py-2 px-2 text-center text-xs text-muted-foreground"
+        >
+          {emptyText}
+        </div>
+      );
+    }
+    case "combobox-list": {
+      const listCtx = ctx.comboboxContext
+        ? { ...ctx.comboboxContext, inComboboxList: true }
+        : {
+            inCombobox: true,
+            inComboboxContent: true,
+            inComboboxList: true,
+            open: true,
+            value: "",
+            query: "",
+            multiple: false,
+            selectedValues: [],
+            onToggleOpen: () => {},
+            onSetOpen: () => {},
+            onSetQuery: () => {},
+            onSelectValue: () => {},
+            onClearValue: () => {},
+          };
+      const inner = slots?.content ? (
+        renderSlotOrFallback("content", null)
+      ) : (
+        <div className="px-2 py-1 text-[10px] text-muted-foreground">
+          Drop Combobox Group or Combobox Item
+        </div>
+      );
+      return (
+        <div data-slot="combobox-list" className="max-h-60 overflow-y-auto flex flex-col gap-0.5">
+          <StudioComboboxContext.Provider value={listCtx}>
+            {inner}
+          </StudioComboboxContext.Provider>
+        </div>
+      );
+    }
+    case "combobox-group": {
+      const groupCtx = ctx.comboboxContext
+        ? { ...ctx.comboboxContext, inComboboxGroup: true }
+        : {
+            inCombobox: true,
+            inComboboxContent: true,
+            inComboboxList: true,
+            inComboboxGroup: true,
+            open: true,
+            value: "",
+            query: "",
+            multiple: false,
+            selectedValues: [],
+            onToggleOpen: () => {},
+            onSetOpen: () => {},
+            onSetQuery: () => {},
+            onSelectValue: () => {},
+            onClearValue: () => {},
+          };
+      const inner = slots?.content ? (
+        renderSlotOrFallback("content", null)
+      ) : (
+        <div className="px-2 py-1 text-[10px] text-muted-foreground">
+          Drop Combobox Label or Combobox Item
+        </div>
+      );
+      return (
+        <div data-slot="combobox-group" className="p-1 flex flex-col gap-0.5">
+          <StudioComboboxContext.Provider value={groupCtx}>
+            {inner}
+          </StudioComboboxContext.Provider>
+        </div>
+      );
+    }
+    case "combobox-label": {
+      const text = resolvePreviewBinding(source, "label", labelText || "Frameworks").text;
+      return (
+        <div
+          data-slot="combobox-label"
+          className="text-muted-foreground px-2 py-1.5 text-xs"
+        >
+          {text}
+        </div>
+      );
+    }
+    case "combobox-item": {
+      const itemVal =
+        resolvePreviewBinding(source, "value", binding.propMappings?.value || binding.id).text ||
+        binding.id;
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      const itemLabel = resolvePreviewBinding(
+        source,
+        "label",
+        labelText || itemVal,
+      ).text;
+      const cbCtx = ctx.comboboxContext;
+      if (
+        devicePreview &&
+        cbCtx?.query.trim() &&
+        !itemLabel.toLowerCase().includes(cbCtx.query.trim().toLowerCase())
+      ) {
+        return null;
+      }
+      const isSelectedItem = cbCtx?.multiple
+        ? cbCtx.selectedValues.includes(itemVal)
+        : cbCtx?.value === itemVal;
+      return (
+        <div
+          data-slot="combobox-item"
+          data-disabled={isDisabled ? "true" : undefined}
+          onClick={
+            !isDisabled && cbCtx?.inCombobox
+              ? () => cbCtx.onSelectValue(itemVal, itemLabel)
+              : undefined
+          }
+          className={cn(
+            "relative flex w-full items-center justify-between rounded-md py-1.5 pr-6 pl-2 text-xs select-none hover:bg-accent hover:text-accent-foreground",
+            isDisabled && "pointer-events-none opacity-50",
+          )}
+        >
+          <span className="truncate">{itemLabel}</span>
+          {isSelectedItem && <Check className="size-3.5 absolute right-2" />}
+        </div>
+      );
+    }
+    case "combobox-separator": {
+      return <div data-slot="combobox-separator" className="bg-border/50 -mx-1 my-1 h-px" />;
     }
     case "radio-group": {
       if (slots?.content?.children.length) {

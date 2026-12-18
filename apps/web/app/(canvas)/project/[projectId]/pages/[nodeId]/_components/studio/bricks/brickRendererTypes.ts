@@ -97,6 +97,25 @@ export interface StudioRadioGroupContextValue {
 
 export const StudioRadioGroupContext = React.createContext<StudioRadioGroupContextValue | null>(null);
 
+export interface StudioComboboxContextValue {
+  inCombobox: boolean;
+  inComboboxContent?: boolean;
+  inComboboxList?: boolean;
+  inComboboxGroup?: boolean;
+  open: boolean;
+  value: string;
+  query: string;
+  multiple: boolean;
+  selectedValues: string[];
+  onToggleOpen: () => void;
+  onSetOpen: (open: boolean) => void;
+  onSetQuery: (query: string) => void;
+  onSelectValue: (value: string, label?: string) => void;
+  onClearValue: () => void;
+}
+
+export const StudioComboboxContext = React.createContext<StudioComboboxContextValue | null>(null);
+
 export interface StudioCollapsibleContextValue {
   inCollapsible: boolean;
   open: boolean;
@@ -229,6 +248,7 @@ export interface StudioBrickRenderContext {
   accordionContext: StudioAccordionContextValue | null;
   selectContext: StudioSelectContextValue | null;
   radioGroupContext: StudioRadioGroupContextValue | null;
+  comboboxContext: StudioComboboxContextValue | null;
   collapsibleContext: StudioCollapsibleContextValue | null;
   overlayKind?: StudioOverlayKind;
   overlayInPortal?: boolean;

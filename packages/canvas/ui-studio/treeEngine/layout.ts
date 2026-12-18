@@ -252,6 +252,14 @@ export function getDefaultBoxForComponentType(
     case "select-item":
     case "select-separator":
     case "combobox":
+    case "combobox-input":
+    case "combobox-content":
+    case "combobox-empty":
+    case "combobox-list":
+    case "combobox-group":
+    case "combobox-label":
+    case "combobox-item":
+    case "combobox-separator":
     case "radio-group":
     case "field":
     case "slider":

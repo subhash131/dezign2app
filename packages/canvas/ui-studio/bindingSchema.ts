@@ -369,13 +369,73 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   combobox: {
     componentType: "combobox",
     props: [
-      { key: "label", label: "Field Label", kind: "text", category: "content", placeholder: "Assign User" },
-      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Search..." },
       { key: "value", label: "Selected Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      { key: "multiple", label: "Multiple", kind: "boolean", category: "content", defaultValue: false },
+      { key: "autoHighlight", label: "Auto Highlight", kind: "boolean", category: "content", defaultValue: false },
       ...COMMON_GUARD_PROPS,
     ],
     events: [{ event: "change", label: "On Value Change" }],
+    slots: [
+      { key: "input", label: "Combobox Input" },
+      { key: "content", label: "Combobox Content" },
+    ],
     supportsOptions: true,
+  },
+  "combobox-input": {
+    componentType: "combobox-input",
+    props: [
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Select a framework" },
+      { key: "showClear", label: "Show Clear Button", kind: "boolean", category: "content", defaultValue: false },
+      { key: "invalid", label: "Invalid (aria-invalid)", kind: "boolean", category: "content", defaultValue: false },
+      { key: "disabled", label: "Disabled", kind: "boolean", category: "content", defaultValue: false },
+    ],
+    events: [],
+  },
+  "combobox-content": {
+    componentType: "combobox-content",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Popup Content" }],
+  },
+  "combobox-empty": {
+    componentType: "combobox-empty",
+    props: [
+      { key: "label", label: "Empty Message", kind: "text", category: "content", placeholder: "No items found." },
+    ],
+    events: [],
+  },
+  "combobox-list": {
+    componentType: "combobox-list",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "List Items" }],
+  },
+  "combobox-group": {
+    componentType: "combobox-group",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Group Items" }],
+  },
+  "combobox-label": {
+    componentType: "combobox-label",
+    props: [
+      { key: "label", label: "Group Label", kind: "text", category: "content", placeholder: "Frameworks" },
+    ],
+    events: [],
+  },
+  "combobox-item": {
+    componentType: "combobox-item",
+    props: [
+      { key: "label", label: "Item Label", kind: "text", category: "content", placeholder: "Next.js" },
+      { key: "value", label: "Item Value", kind: "text", category: "content", placeholder: "next" },
+      { key: "disabled", label: "Disabled", kind: "boolean", category: "content", defaultValue: false },
+    ],
+    events: [],
+  },
+  "combobox-separator": {
+    componentType: "combobox-separator",
+    props: [],
+    events: [],
   },
   slider: {
     componentType: "slider",

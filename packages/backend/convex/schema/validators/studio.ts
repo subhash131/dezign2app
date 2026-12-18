@@ -567,6 +567,9 @@ export const componentPropMappingsValidator = v.object({
   invalid: v.optional(v.boolean()),
   defaultChecked: v.optional(v.boolean()),
   switchSize: v.optional(v.union(v.literal("sm"), v.literal("default"))),
+  multiple: v.optional(v.boolean()),
+  autoHighlight: v.optional(v.boolean()),
+  showClear: v.optional(v.boolean()),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

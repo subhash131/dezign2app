@@ -302,6 +302,11 @@ export interface ComponentPropMappings {
   defaultChecked?: boolean;
   switchSize?: "sm" | "default";
 
+  // Combobox
+  multiple?: boolean;
+  autoHighlight?: boolean;
+  showClear?: boolean;
+
   // Collapsible
   defaultOpen?: boolean;
 
@@ -448,6 +453,14 @@ export type ComponentBindingType =
   | "select-item"
   | "select-separator"
   | "combobox"
+  | "combobox-input"
+  | "combobox-content"
+  | "combobox-empty"
+  | "combobox-list"
+  | "combobox-group"
+  | "combobox-label"
+  | "combobox-item"
+  | "combobox-separator"
   | "slider"
   | "toggle"
   | "toggle-group"

@@ -834,6 +834,165 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "combobox") {
+    comp.slots = {
+      input: createStudioSlotFrame(`${id}-slot-input`, "Combobox Input", {
+        display: "stack-v",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-input`,
+            nodeType: "component",
+            name: "Combobox Input",
+            label: "Select a framework",
+            componentType: "combobox-input",
+            variant: "default",
+            propMappings: { placeholder: "Select a framework" },
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+      content: createStudioSlotFrame(`${id}-slot-content`, "Combobox Content", {
+        display: "stack-v",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-content`,
+            nodeType: "component",
+            name: "Combobox Content",
+            label: "Combobox Content",
+            componentType: "combobox-content",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-content-slot`, "Popup Content", {
+                display: "stack-v",
+                gap: 2,
+                children: [
+                  {
+                    id: `${id}-empty`,
+                    nodeType: "component",
+                    name: "Combobox Empty",
+                    label: "No items found.",
+                    componentType: "combobox-empty",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                  {
+                    id: `${id}-list`,
+                    nodeType: "component",
+                    name: "Combobox List",
+                    label: "Combobox List",
+                    componentType: "combobox-list",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                    slots: {
+                      content: createStudioSlotFrame(`${id}-list-slot`, "List Items", {
+                        display: "stack-v",
+                        gap: 2,
+                        children: [
+                          {
+                            id: `${id}-item-1`,
+                            nodeType: "component",
+                            name: "Next.js",
+                            label: "Next.js",
+                            componentType: "combobox-item",
+                            variant: "default",
+                            propMappings: { value: "next" },
+                            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          },
+                          {
+                            id: `${id}-item-2`,
+                            nodeType: "component",
+                            name: "SvelteKit",
+                            label: "SvelteKit",
+                            componentType: "combobox-item",
+                            variant: "default",
+                            propMappings: { value: "sveltekit" },
+                            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          },
+                          {
+                            id: `${id}-item-3`,
+                            nodeType: "component",
+                            name: "Nuxt.js",
+                            label: "Nuxt.js",
+                            componentType: "combobox-item",
+                            variant: "default",
+                            propMappings: { value: "nuxt" },
+                            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "combobox-input") {
+    comp.label = name === "Combobox Input" ? "Select a framework" : name;
+    comp.propMappings = { placeholder: comp.label };
+  }
+
+  if (componentType === "combobox-content") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Popup Content", {
+        display: "stack-v",
+        gap: 2,
+      }),
+    };
+  }
+
+  if (componentType === "combobox-empty") {
+    comp.label = name === "Combobox Empty" ? "No items found." : name;
+  }
+
+  if (componentType === "combobox-list") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "List Items", {
+        display: "stack-v",
+        gap: 2,
+      }),
+    };
+  }
+
+  if (componentType === "combobox-group") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Group Items", {
+        display: "stack-v",
+        gap: 2,
+      }),
+    };
+  }
+
+  if (componentType === "combobox-label") {
+    comp.label = name === "Combobox Label" ? "Frameworks" : name;
+  }
+
+  if (componentType === "combobox-item") {
+    comp.label = name === "Combobox Item" ? "Item" : name;
+    comp.propMappings = { value: id };
+  }
+
   if (componentType === "radio-group") {
     comp.propMappings = { defaultValue: "option-one" };
     comp.slots = {

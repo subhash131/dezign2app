@@ -1025,6 +1025,52 @@ export function WebpageStudioWorkspace({
           targetFrameId = selected.slots.content.id;
         } else if (
           selected?.nodeType === "component" &&
+          selected.componentType === "combobox" &&
+          selected.slots
+        ) {
+          if (componentType === "combobox-input" && selected.slots.input) {
+            targetFrameId = selected.slots.input.id;
+          } else if (componentType === "combobox-content" && selected.slots.content) {
+            targetFrameId = selected.slots.content.id;
+          } else if (componentType === "combobox-empty") {
+            const contentNode = selected.slots.content?.children.find(
+              (c) => c.nodeType === "component" && c.componentType === "combobox-content",
+            );
+            const contentTarget =
+              contentNode && contentNode.nodeType === "component"
+                ? contentNode.slots?.content
+                : selected.slots.content;
+            if (contentTarget) targetFrameId = contentTarget.id;
+          } else if (
+            componentType === "combobox-list" ||
+            componentType === "combobox-group" ||
+            componentType === "combobox-label" ||
+            componentType === "combobox-item" ||
+            componentType === "combobox-separator"
+          ) {
+            const contentNode = selected.slots.content?.children.find(
+              (c) => c.nodeType === "component" && c.componentType === "combobox-content",
+            );
+            const listNode =
+              contentNode && contentNode.nodeType === "component"
+                ? contentNode.slots?.content?.children.find(
+                    (c) => c.nodeType === "component" && c.componentType === "combobox-list",
+                  )
+                : undefined;
+            const listTarget =
+              componentType === "combobox-list"
+                ? contentNode && contentNode.nodeType === "component"
+                  ? contentNode.slots?.content
+                  : selected.slots.content
+                : listNode && listNode.nodeType === "component"
+                  ? listNode.slots?.content
+                  : contentNode && contentNode.nodeType === "component"
+                    ? contentNode.slots?.content
+                    : selected.slots.content;
+            if (listTarget) targetFrameId = listTarget.id;
+          }
+        } else if (
+          selected?.nodeType === "component" &&
           selected.slots &&
           (selected.interactionKind === "overlay" ||
             selected.componentType === "sidebar" ||
@@ -1037,7 +1083,10 @@ export function WebpageStudioWorkspace({
             selected.componentType === "select-trigger" ||
             selected.componentType === "select-content" ||
             selected.componentType === "select-group" ||
-            selected.componentType === "radio-group") &&
+            selected.componentType === "radio-group" ||
+            selected.componentType === "combobox-content" ||
+            selected.componentType === "combobox-list" ||
+            selected.componentType === "combobox-group") &&
           componentType !== "sidebar" &&
           componentType !== "topbar"
         ) {

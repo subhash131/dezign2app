@@ -236,6 +236,21 @@ export function renderFormComponentJsx(
       return `<SelectSeparator />`;
     }
     case "combobox": {
+      const hasComposableCombobox =
+        Boolean(item.slots?.input?.children.length) ||
+        Boolean(item.slots?.content?.children.length);
+      const valProps =
+        valExpr && setterVar
+          ? ` value={String(${valExpr} ?? "")} onValueChange={(v) => ${setterVar}(v)}`
+          : "";
+      if (hasComposableCombobox) {
+        ctx.addShadcnImport("@workspace/ui/components/combobox", ["Combobox"]);
+        const multipleProp = item.propMappings?.multiple ? " multiple" : "";
+        const autoHighlightProp = item.propMappings?.autoHighlight ? " autoHighlight" : "";
+        const inputSlot = ctx.renderSlotChildrenJsx(item, "input", depth + 1);
+        const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<Combobox${multipleProp}${autoHighlightProp}${valProps}${disabledAttr}>${inputSlot}${contentSlot}</Combobox>`;
+      }
       ctx.addShadcnImport("@workspace/ui/components/select", [
         "Select",
         "SelectContent",
@@ -244,10 +259,6 @@ export function renderFormComponentJsx(
         "SelectValue",
       ]);
       const phAttr = ctx.renderStringPropAttr(item, "placeholder", "placeholder", "Search...");
-      const valProps =
-        valExpr && setterVar
-          ? ` value={String(${valExpr} ?? "")} onValueChange={(v) => ${setterVar}(v)}`
-          : "";
       const opts = item.collectionConfig?.options || [
         { id: "opt-1", label: "Option 1", value: "option-1" },
         { id: "opt-2", label: "Option 2", value: "option-2" },
@@ -259,6 +270,45 @@ export function renderFormComponentJsx(
         )
         .join("");
       return `<Select${valProps}${disabledAttr}><SelectTrigger className="w-full"><SelectValue${phAttr} /></SelectTrigger><SelectContent>${itemsJsx}</SelectContent></Select>`;
+    }
+    case "combobox-input": {
+      ctx.addShadcnImport("@workspace/ui/components/combobox", ["ComboboxInput"]);
+      const phAttr = ctx.renderStringPropAttr(item, "placeholder", "placeholder", "Select a framework");
+      const showClearProp = item.propMappings?.showClear ? " showClear" : "";
+      const invalidProp = item.propMappings?.invalid ? " aria-invalid" : "";
+      return `<ComboboxInput${phAttr}${showClearProp}${invalidProp}${disabledAttr} />`;
+    }
+    case "combobox-content": {
+      ctx.addShadcnImport("@workspace/ui/components/combobox", ["ComboboxContent"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ComboboxContent>${contentSlot}</ComboboxContent>`;
+    }
+    case "combobox-empty": {
+      ctx.addShadcnImport("@workspace/ui/components/combobox", ["ComboboxEmpty"]);
+      return `<ComboboxEmpty>${labelJsx}</ComboboxEmpty>`;
+    }
+    case "combobox-list": {
+      ctx.addShadcnImport("@workspace/ui/components/combobox", ["ComboboxList"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ComboboxList>${contentSlot}</ComboboxList>`;
+    }
+    case "combobox-group": {
+      ctx.addShadcnImport("@workspace/ui/components/combobox", ["ComboboxGroup"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ComboboxGroup>${contentSlot}</ComboboxGroup>`;
+    }
+    case "combobox-label": {
+      ctx.addShadcnImport("@workspace/ui/components/combobox", ["ComboboxLabel"]);
+      return `<ComboboxLabel>${labelJsx}</ComboboxLabel>`;
+    }
+    case "combobox-item": {
+      ctx.addShadcnImport("@workspace/ui/components/combobox", ["ComboboxItem"]);
+      const val = item.propMappings?.value || item.id;
+      return `<ComboboxItem value=${JSON.stringify(val)}${disabledAttr}>${labelJsx}</ComboboxItem>`;
+    }
+    case "combobox-separator": {
+      ctx.addShadcnImport("@workspace/ui/components/combobox", ["ComboboxSeparator"]);
+      return `<ComboboxSeparator />`;
     }
     case "radio-group": {
       ctx.addShadcnImport("@workspace/ui/components/radio-group", ["RadioGroup"]);

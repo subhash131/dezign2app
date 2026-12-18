@@ -955,7 +955,10 @@ export function StudioDesignStage({
           targetNode.componentType === "select-trigger" ||
           targetNode.componentType === "select-content" ||
           targetNode.componentType === "select-group" ||
-          targetNode.componentType === "radio-group") &&
+          targetNode.componentType === "radio-group" ||
+          targetNode.componentType === "combobox-content" ||
+          targetNode.componentType === "combobox-list" ||
+          targetNode.componentType === "combobox-group") &&
         targetNode.slots?.content &&
         draggedType !== "sidebar" &&
         draggedType !== "topbar" &&
@@ -973,7 +976,10 @@ export function StudioDesignStage({
         !(targetNode.componentType === "select-trigger" && draggedType === "select-trigger") &&
         !(targetNode.componentType === "select-content" && draggedType === "select-content") &&
         !(targetNode.componentType === "select-group" && draggedType === "select-group") &&
-        !(targetNode.componentType === "radio-group" && draggedType === "radio-group")
+        !(targetNode.componentType === "radio-group" && draggedType === "radio-group") &&
+        !(targetNode.componentType === "combobox-content" && draggedType === "combobox-content") &&
+        !(targetNode.componentType === "combobox-list" && draggedType === "combobox-list") &&
+        !(targetNode.componentType === "combobox-group" && draggedType === "combobox-group")
       ) {
         const rect = nodeEl?.getBoundingClientRect();
         const inEdgeBand =
@@ -991,7 +997,10 @@ export function StudioDesignStage({
             targetNode.componentType === "select-trigger" ||
             targetNode.componentType === "select-content" ||
             targetNode.componentType === "select-group" ||
-            targetNode.componentType === "radio-group") &&
+            targetNode.componentType === "radio-group" ||
+            targetNode.componentType === "combobox-content" ||
+            targetNode.componentType === "combobox-list" ||
+            targetNode.componentType === "combobox-group") &&
           rect &&
           rect.height > 0 &&
           (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||

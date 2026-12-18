@@ -500,6 +500,21 @@ export function StudioBindingInspector({
         ...(selectedNode.propMappings || {}),
         alignItemWithTrigger: Boolean(next.value),
       };
+    } else if (desc.key === "multiple" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        multiple: Boolean(next.value),
+      };
+    } else if (desc.key === "autoHighlight" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        autoHighlight: Boolean(next.value),
+      };
+    } else if (desc.key === "showClear" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        showClear: Boolean(next.value),
+      };
     } else if (desc.key === "value" && !desc.twoWay && next?.kind === "static") {
       patch.propMappings = {
         ...(selectedNode.propMappings || {}),
@@ -693,7 +708,8 @@ export function StudioBindingInspector({
 
       {/* 3. Collection Options Builder (Select, RadioGroup, Combobox, ToggleGroup, ButtonGroup, Breadcrumb, DropdownMenu) */}
       {schema.supportsOptions &&
-        !(selectedNode.componentType === "radio-group" && selectedNode.slots?.content) && (
+        !(selectedNode.componentType === "radio-group" && selectedNode.slots?.content) &&
+        !(selectedNode.componentType === "combobox" && selectedNode.slots?.content) && (
         <div className="space-y-2 pt-2 border-t border-border/50">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
