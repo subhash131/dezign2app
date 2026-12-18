@@ -165,6 +165,17 @@ export const removeBackendNode = mutation({
     for (const tc of transformerTestCases) {
       await ctx.db.delete(tc._id);
     }
+
+    // Also remove any Webpage Studio UI document belonging to this node
+    const studioDoc = await ctx.db
+      .query("webpage_studio_documents")
+      .withIndex("by_project_node", (q) =>
+        q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+      )
+      .unique();
+    if (studioDoc) {
+      await ctx.db.delete(studioDoc._id);
+    }
   },
 });
 

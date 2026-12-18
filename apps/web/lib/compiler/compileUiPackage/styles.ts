@@ -1,9 +1,9 @@
-import { CompiledFile } from "@workspace/canvas/types";
+import { CompiledFile, ThemeDesignTokens } from "@workspace/canvas/types";
 
 /**
  * Emits utility helpers and Tailwind v4 theme CSS for `@workspace/ui`.
  */
-export function compileUiStyles(): CompiledFile[] {
+export function compileUiStyles(themeTokens?: ThemeDesignTokens): CompiledFile[] {
   const files: CompiledFile[] = [];
 
   // 1. src/lib/utils.ts (cn utility)
@@ -36,8 +36,8 @@ export function cn(...inputs: ClassValue[]) {
   --card-foreground: oklch(0.141 0.005 285.823);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.141 0.005 285.823);
-  --primary: oklch(0.21 0.006 285.885);
-  --primary-foreground: oklch(0.985 0 0);
+  --primary: ${themeTokens?.primaryColor || "oklch(0.21 0.006 285.885)"};
+  --primary-foreground: ${themeTokens?.primaryForeground || "oklch(0.985 0 0)"};
   --secondary: oklch(0.967 0.001 286.375);
   --secondary-foreground: oklch(0.21 0.006 285.885);
   --muted: oklch(0.967 0.001 286.375);
@@ -48,7 +48,7 @@ export function cn(...inputs: ClassValue[]) {
   --border: oklch(0.92 0.004 286.32);
   --input: oklch(0.92 0.004 286.32);
   --ring: oklch(0.705 0.015 286.067);
-  --radius: 0.625rem;
+  --radius: ${themeTokens?.radiusRem !== undefined ? `${themeTokens.radiusRem}rem` : "0.625rem"};
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.141 0.005 285.823);
   --sidebar-primary: oklch(0.21 0.006 285.885);

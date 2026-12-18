@@ -1,6 +1,7 @@
 import type { JSONValue } from "./canvas-core";
 import type { BackendNodeType, BackendNode } from "./nodes";
 import type { BackendEdgeType, BackendEdge } from "./edges";
+import type { StudioFrameNode } from "./studio";
 import type {
   BindingSlot,
   FrontendActionStepDraft,
@@ -72,12 +73,18 @@ export type StateRenderComponent =
   | "progress"
   | "input"
   | "alert"
+  | "alert-title"
+  | "alert-description"
+  | "alert-action"
   | "avatar"
   | "skeleton"
   | "table"
   | "code"
   | "text"
   | "sidebar"
+  | "sidebar-group"
+  | "sidebar-item"
+  | "sidebar-trigger"
   | "topbar"
   | "chat";
 
@@ -102,16 +109,25 @@ export interface SidebarStaticItemQueryParam {
   sourceParamName?: string;
 }
 
+export interface SidebarSubItem {
+  id: string;
+  name: string;
+  link?: string;
+  icon?: string;
+}
+
 export interface SidebarStaticItem {
   id: string;
   name: string;
   link?: string;
   icon?: string;
   badge?: string;
+  isActive?: boolean;
   itemType?: "link" | "action";
   actionId?: string;
   actionName?: string;
   triggerEvent?: string;
+  subItems?: SidebarSubItem[];
   pathParams?: SidebarStaticItemParam[];
   queryParams?: SidebarStaticItemQueryParam[];
 }
@@ -144,6 +160,13 @@ export interface SidebarGroupConfig {
 
 export type TopbarStaticItem = SidebarStaticItem;
 
+
+export type SeparatorOrientation = "horizontal" | "vertical";
+
+export interface SeparatorComponentProps {
+  orientation?: SeparatorOrientation;
+  decorative?: boolean;
+}
 
 export interface ComponentPropMappings {
   // Input
@@ -218,6 +241,7 @@ export interface ComponentPropMappings {
   maxLength?: number;
 
   // Card
+  cardSize?: "default" | "sm";
   titleBinding?: string;
   titleMode?: "store_var" | "inline" | "expression";
   titleStoreId?: string;
@@ -229,6 +253,12 @@ export interface ComponentPropMappings {
 
   // Button
   buttonSize?: "default" | "sm" | "lg" | "icon";
+
+  // Icon (standalone & inline brick icons)
+  icon?: string;
+  iconPosition?: "left" | "right";
+  iconSize?: number;
+  iconStrokeWidth?: number;
 
   // Progress
   max?: number;
@@ -254,8 +284,82 @@ export interface ComponentPropMappings {
   skeletonWidth?: string;
   skeletonHeight?: string;
 
+  // Separator
+  orientation?: SeparatorOrientation;
+  decorative?: boolean;
+
+  // Tabs
+  value?: string;
+  variant?: string;
+
+  // Accordion
+  selectionMode?: "single" | "multiple";
+  collapsible?: boolean;
+
+  // Select
+  selectSize?: "sm" | "default";
+  alignItemWithTrigger?: boolean;
+  invalid?: boolean;
+
+  // Checkbox & Switch
+  defaultChecked?: boolean;
+  switchSize?: "sm" | "default";
+
+  // Combobox
+  multiple?: boolean;
+  autoHighlight?: boolean;
+  showClear?: boolean;
+
+  // InputGroup
+  addonAlign?: "inline-start" | "inline-end" | "block-start" | "block-end";
+  inputGroupButtonSize?: "xs" | "icon-xs" | "sm" | "icon-sm";
+
+  // InputOTP
+  otpPattern?: "default" | "digits" | "digits_and_chars";
+  slotIndex?: number;
+
+  // Item
+  itemSize?: "default" | "sm" | "xs";
+
+  // Attachment
+  attachmentState?: "idle" | "uploading" | "processing" | "error" | "done";
+  attachmentSize?: "default" | "sm" | "xs";
+
+  // Calendar
+  calendarMode?: "single" | "range" | "multiple";
+  captionLayout?: "label" | "dropdown" | "dropdown-months" | "dropdown-years";
+  showWeekNumber?: boolean;
+  showOutsideDays?: boolean;
+  buttonVariant?: "ghost" | "outline" | "default" | "secondary";
+
+  // Date Picker
+  datePickerVariant?: "button" | "input";
+  dateFormat?: "PPP" | "PP" | "P" | "yyyy-MM-dd";
+
+  // Menubar
+  inset?: boolean;
+  shortcut?: string;
+
+  // Questionnaire
+  required?: boolean;
+  shortcuts?: boolean;
+
+  // Resizable
+  withHandle?: boolean;
+  defaultSize?: number;
+  minSize?: number;
+  maxSize?: number;
+
+  // Sheet
+  sheetSide?: "top" | "right" | "bottom" | "left";
+  showCloseButton?: boolean;
+
+  // Collapsible
+  defaultOpen?: boolean;
+
   // Sidebar
   sidebarTitle?: string;
+  sidebarSubtitle?: string;
   sidebarNavMode?: "static" | "dynamic";
   sidebarNavBinding?: string;
   sidebarNavStoreId?: string;
@@ -265,6 +369,16 @@ export interface ComponentPropMappings {
   sidebarCollapsible?: "offcanvas" | "icon" | "none";
   sidebarVariant?: "sidebar" | "floating" | "inset";
   sidebarSide?: "left" | "right";
+  sidebarShowTrigger?: boolean;
+  sidebarShowRail?: boolean;
+  sidebarShowSearch?: boolean;
+  sidebarShowBrandHeader?: boolean;
+  sidebarGroupLabel?: string;
+  sidebarGroupCollapsible?: boolean;
+  sidebarItemLink?: string;
+  sidebarItemIcon?: string;
+  sidebarItemBadge?: string;
+  sidebarItemActive?: boolean;
 
   // Topbar
   topbarTitle?: string;
@@ -304,6 +418,9 @@ export interface ComponentPropMappings {
   chatStreamConnectionId?: string;
   chatStreamProtocol?: "SSE" | "WEBSOCKET";
   chatStreamEventName?: string;
+
+  // Overlay default slot seeding flag (prevents re-seeding after user deletes default children)
+  _overlayDefaultsSeeded?: boolean;
 
   // Custom props
   customProps?: Record<string, string>;
@@ -357,19 +474,283 @@ export interface PageStateObject {
 
 export type ComponentBindingType =
   | "button"
+  | "button-group"
   | "input"
+  | "input-group"
+  | "input-group-input"
+  | "input-group-textarea"
+  | "input-group-addon"
+  | "input-group-button"
+  | "input-group-text"
+  | "input-otp"
+  | "input-otp-group"
+  | "input-otp-slot"
+  | "input-otp-separator"
+  | "textarea"
   | "card"
+  | "card-header"
+  | "card-title"
+  | "card-description"
+  | "card-action"
+  | "card-content"
+  | "card-footer"
   | "badge"
   | "switch"
+  | "checkbox"
+  | "radio-group"
+  | "radio-group-item"
+  | "select"
+  | "select-trigger"
+  | "select-value"
+  | "select-content"
+  | "select-group"
+  | "select-label"
+  | "select-item"
+  | "select-separator"
+  | "combobox"
+  | "combobox-input"
+  | "combobox-content"
+  | "combobox-empty"
+  | "combobox-list"
+  | "combobox-group"
+  | "combobox-label"
+  | "combobox-item"
+  | "combobox-separator"
+  | "slider"
+  | "toggle"
+  | "toggle-group"
+  | "calendar"
+  | "date-picker"
+  | "field"
   | "progress"
   | "alert"
+  | "alert-title"
+  | "alert-description"
+  | "alert-action"
+  | "avatar"
+  | "skeleton"
+  | "spinner"
+  | "kbd"
+  | "empty"
+  | "separator"
+  | "aspect-ratio"
   | "table"
   | "form"
-  | "select"
+  | "tabs"
+  | "tabs-list"
+  | "tabs-trigger"
+  | "tabs-content"
+  | "accordion"
+  | "accordion-item"
+  | "accordion-trigger"
+  | "accordion-content"
+  | "collapsible"
+  | "collapsible-trigger"
+  | "collapsible-content"
+  | "scroll-area"
+  | "item"
+  | "item-group"
+  | "item-separator"
+  | "item-media"
+  | "item-content"
+  | "item-title"
+  | "item-description"
+  | "item-actions"
+  | "item-header"
+  | "item-footer"
+  | "attachment"
+  | "attachment-group"
+  | "attachment-media"
+  | "attachment-content"
+  | "attachment-title"
+  | "attachment-description"
+  | "attachment-actions"
+  | "attachment-action"
+  | "attachment-trigger"
+  | "dialog"
+  | "alert-dialog"
+  | "sheet"
+  | "drawer"
+  | "popover"
+  | "popover-trigger"
+  | "popover-content"
+  | "popover-header"
+  | "popover-title"
+  | "popover-description"
+  | "overlay-header"
+  | "overlay-title"
+  | "overlay-description"
+  | "hover-card"
+  | "menubar"
+  | "menubar-menu"
+  | "menubar-trigger"
+  | "menubar-content"
+  | "menubar-group"
+  | "menubar-label"
+  | "menubar-item"
+  | "menubar-checkbox-item"
+  | "menubar-radio-group"
+  | "menubar-radio-item"
+  | "menubar-separator"
+  | "menubar-shortcut"
+  | "menubar-sub"
+  | "menubar-sub-trigger"
+  | "menubar-sub-content"
+  | "questionnaire"
+  | "questionnaire-progress"
+  | "questionnaire-item"
+  | "questionnaire-title"
+  | "questionnaire-description"
+  | "questionnaire-choices"
+  | "questionnaire-choice"
+  | "questionnaire-input"
+  | "questionnaire-error"
+  | "questionnaire-actions"
+  | "questionnaire-previous"
+  | "questionnaire-skip"
+  | "questionnaire-next"
+  | "questionnaire-submit"
+  | "resizable-panel-group"
+  | "resizable-panel"
+  | "resizable-handle"
+  | "tooltip"
+  | "dropdown-menu"
+  | "breadcrumb"
+  | "pagination"
   | "sidebar"
+  | "sidebar-group"
+  | "sidebar-item"
+  | "sidebar-trigger"
   | "topbar"
   | "chat"
+  | "text"
+  | "div"
+  | "container"
+  | "frame"
+  | "stack-v"
+  | "stack-h"
+  | "children-slot"
+  | "link"
+  | "image"
+  | "icon"
+  | "custom"
   | (string & {});
+
+export type StackTier = "flow" | "elevated" | "sticky" | "overlay" | "toast";
+
+export type InteractionKind = "flow" | "expandable" | "overlay" | "conditional";
+
+export interface GridPlacement {
+  colStart: number;
+  colSpan: number;
+  rowStart: number;
+  rowSpan: number;
+  mobile?: {
+    mode: "auto-stack" | "custom";
+    colStart?: number;
+    colSpan?: number;
+    rowStart?: number;
+    rowSpan?: number;
+  };
+  tablet?: {
+    mode: "inherit" | "custom";
+    colStart?: number;
+    colSpan?: number;
+    rowStart?: number;
+    rowSpan?: number;
+  };
+  alignSelf?: "start" | "center" | "end" | "stretch";
+  justifySelf?: "start" | "center" | "end" | "stretch";
+}
+
+export interface ContainerLayoutConfig {
+  mode: "stack" | "row" | "grid";
+  gap?: number;
+  columns?: number;
+  align?: "start" | "center" | "end" | "stretch";
+  justify?: "start" | "center" | "end" | "between";
+}
+
+export type BorderRadiusPreset = "none" | "sm" | "md" | "lg" | "xl" | "full";
+
+export interface DesignStyleConfig {
+  background?: string;
+  textColor?: string;
+  borderColor?: string;
+  borderWidth?: "0" | "1" | "2" | "4";
+  borderRadius?: BorderRadiusPreset | (string & {});
+  shadow?: "none" | "sm" | "md" | "lg";
+  padding?: string;
+  fontSize?: "xs" | "sm" | "base" | "lg" | "xl" | "2xl" | "3xl";
+  fontWeight?: "normal" | "medium" | "semibold" | "bold";
+  fontStyle?: "normal" | "italic";
+  textDecoration?: "none" | "underline" | "line-through";
+  textAlign?: "left" | "center" | "right";
+  opacity?: number;
+  customClassName?: string;
+  containerLayout?: ContainerLayoutConfig;
+}
+
+export interface VisibilityRule {
+  mode: "always" | "state_truthy" | "state_falsy" | "equals" | "not_equals" | "expression";
+  stateName?: string;
+  storeName?: string;
+  compareValue?: string;
+  expression?: string;
+  /** Studio-only preview visibility toggle; does not affect compiled runtime code */
+  studioHidden?: boolean;
+}
+
+export interface MotionPreset {
+  preset:
+    | "none"
+    | "fade"
+    | "slide-up"
+    | "slide-down"
+    | "slide-left"
+    | "slide-right"
+    | "scale"
+    | "hover-lift"
+    | "spring";
+  durationMs?: number;
+  delayMs?: number;
+  hoverScale?: number;
+  tapScale?: number;
+  animatePresence?: boolean;
+}
+
+export interface OverlayComponentConfig {
+  triggerLabel?: string;
+  title?: string;
+  description?: string;
+  side?: "top" | "right" | "bottom" | "left";
+  size?: "sm" | "md" | "lg" | "xl";
+}
+
+export interface ExpandableItemConfig {
+  id: string;
+  label: string;
+  content?: string;
+  elements?: ComponentElementBinding[];
+}
+
+export interface ExpandableComponentConfig {
+  defaultExpanded?: boolean;
+  defaultActiveTabId?: string;
+  items?: ExpandableItemConfig[];
+}
+
+export interface SectionGridConfig {
+  columns?: 12 | 24;
+  rowUnitPx?: number;
+  gapPx?: number;
+  minRows?: number;
+  maxWidth?: "full" | "7xl" | "5xl" | "3xl" | "md";
+  paddingX?: number;
+  paddingY?: number;
+  background?: string;
+  allowOverlap?: boolean;
+}
 
 export interface ComponentElementBinding {
   id: string;
@@ -398,6 +779,17 @@ export interface ComponentElementBinding {
 
   description?: string;
   propMappings?: ComponentPropMappings;
+
+  // Webpage Studio design metadata
+  grid?: GridPlacement;
+  style?: DesignStyleConfig;
+  stackTier?: StackTier;
+  zOrder?: number;
+  interactionKind?: InteractionKind;
+  visibilityRule?: VisibilityRule;
+  motionPreset?: MotionPreset;
+  locked?: boolean;
+  customComponentId?: string;
 }
 
 export interface SectionComponentBinding {
@@ -429,6 +821,19 @@ export interface SectionComponentBinding {
 
   description?: string;
   propMappings?: ComponentPropMappings;
+
+  // Webpage Studio Lego grid, style, layer & interaction metadata
+  grid?: GridPlacement;
+  style?: DesignStyleConfig;
+  stackTier?: StackTier;
+  zOrder?: number;
+  interactionKind?: InteractionKind;
+  visibilityRule?: VisibilityRule;
+  motionPreset?: MotionPreset;
+  overlayConfig?: OverlayComponentConfig;
+  expandableConfig?: ExpandableComponentConfig;
+  locked?: boolean;
+  customComponentId?: string;
 }
 
 export type PageSection = {
@@ -445,6 +850,14 @@ export type PageSection = {
   libraries?: string[];
   images?: string[];
   primaryImageUrl?: string;
+  /** Lego grid configuration for this section in the Webpage Editing Studio */
+  gridConfig?: SectionGridConfig;
+  /** Recursive Framer-style Frame/Auto-Layout tree for this section */
+  rootFrame?: StudioFrameNode;
+  /** Studio schema version (2 = recursive Frame/Auto-Layout tree) */
+  studioSchemaVersion?: 1 | 2;
+  /** When true, compiler generates separate Controller (.ts), UI (.tsx), and CSS (.module.css) files */
+  separateUiAndCode?: boolean;
 };
 
 export type StoreActionType =

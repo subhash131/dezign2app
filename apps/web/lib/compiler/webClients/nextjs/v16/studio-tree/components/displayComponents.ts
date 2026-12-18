@@ -1,0 +1,377 @@
+import { StudioComponentNode } from "@workspace/canvas";
+import { ComponentSharedAttrs, StudioJsxContext } from "../uiContext";
+
+export function renderDisplayComponentJsx(
+  item: StudioComponentNode,
+  depth: number,
+  attrs: ComponentSharedAttrs,
+  ctx: StudioJsxContext,
+): string | null {
+  const { safeId, labelText, labelJsx, valExpr, hasAction, clickAttr } = attrs;
+
+  switch (item.componentType) {
+    case "image": {
+      const srcAttr = ctx.renderStringPropAttr(item, "src", "src", item.src || "/placeholder.svg");
+      const altAttr = ctx.renderStringPropAttr(item, "alt", "alt", item.alt || labelText);
+      return `<img${srcAttr}${altAttr} className="w-full h-full object-cover rounded-md" />`;
+    }
+    case "badge": {
+      ctx.addShadcnImport("@workspace/ui/components/badge", ["Badge"]);
+      const badgeBody = ctx.renderTextSlotContent(item, "label", labelText);
+      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const posRes = ctx.resolveBindingExpr(item, "iconPosition");
+      const iconPos =
+        posRes.isStatic && posRes.staticValue
+          ? String(posRes.staticValue)
+          : item.propMappings?.iconPosition || "left";
+      const dataIcon = iconPos === "right" ? "inline-end" : "inline-start";
+      const loadingRes = ctx.resolveBindingExpr(item, "loading");
+      const hasSpinner = Boolean(loadingRes.isStatic && loadingRes.staticValue);
+      let adornmentJsx = "";
+      if (hasSpinner) {
+        ctx.addShadcnImport("@workspace/ui/components/spinner", ["Spinner"]);
+        adornmentJsx = `<Spinner data-icon=${JSON.stringify(dataIcon)} />`;
+      } else if (iconSym) {
+        adornmentJsx = `<${iconSym} data-icon=${JSON.stringify(dataIcon)} />`;
+      }
+      const innerJsx =
+        iconPos === "right" ? `${badgeBody}${adornmentJsx}` : `${adornmentJsx}${badgeBody}`;
+      const variant = item.variant || "default";
+      const variantProp = variant !== "default" ? ` variant=${JSON.stringify(variant)}` : "";
+      const hrefVal = item.href?.trim();
+      if (hrefVal) {
+        return `<Badge${variantProp} asChild><a href=${JSON.stringify(hrefVal)}>${innerJsx}</a></Badge>`;
+      }
+      return `<Badge${variantProp}${clickAttr}>${innerJsx}</Badge>`;
+    }
+    case "icon": {
+      const iconSym = ctx.resolveOptionalLucideIconSym(item, "Sparkles")!;
+      const sizeRes = ctx.resolveBindingExpr(item, "iconSize");
+      const iconSize =
+        sizeRes.isStatic && sizeRes.staticValue !== undefined
+          ? Number(sizeRes.staticValue) || 20
+          : item.propMappings?.iconSize ?? 20;
+      const swRes = ctx.resolveBindingExpr(item, "iconStrokeWidth");
+      const strokeWidth =
+        swRes.isStatic && swRes.staticValue !== undefined
+          ? Number(swRes.staticValue) || 2
+          : item.propMappings?.iconStrokeWidth ?? 2;
+      return `<${iconSym} size={${iconSize}} strokeWidth={${strokeWidth}} className="shrink-0"${clickAttr} />`;
+    }
+    case "alert": {
+      ctx.addShadcnImport("@workspace/ui/components/alert", ["Alert"]);
+      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const iconJsx = iconSym ? `<${iconSym} />` : "";
+      const variantProp =
+        item.variant === "destructive" ? ' variant="destructive"' : "";
+      const hasComposableAlert = Boolean(
+        item.slots?.content?.children.some(
+          (c) =>
+            c.nodeType === "component" &&
+            (c.componentType === "alert-title" ||
+              c.componentType === "alert-description" ||
+              c.componentType === "alert-action"),
+        ),
+      );
+      if (hasComposableAlert) {
+        const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<Alert${variantProp}>${iconJsx}${contentSlot}</Alert>`;
+      }
+      ctx.addShadcnImport("@workspace/ui/components/alert", [
+        "AlertDescription",
+        "AlertTitle",
+      ]);
+      const titleBody = ctx.renderTextSlotContent(item, "title", labelText);
+      const descBody = ctx.renderTextSlotContent(
+        item,
+        "description",
+        item.description || "Alert message",
+      );
+      return `<Alert${variantProp}>${iconJsx}<AlertTitle>${titleBody}</AlertTitle><AlertDescription>${descBody}</AlertDescription></Alert>`;
+    }
+    case "alert-title": {
+      ctx.addShadcnImport("@workspace/ui/components/alert", ["AlertTitle"]);
+      return `<AlertTitle>${labelJsx}</AlertTitle>`;
+    }
+    case "alert-description": {
+      ctx.addShadcnImport("@workspace/ui/components/alert", ["AlertDescription"]);
+      return `<AlertDescription>${labelJsx}</AlertDescription>`;
+    }
+    case "alert-action": {
+      ctx.addShadcnImport("@workspace/ui/components/alert", ["AlertAction"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<AlertAction>${contentSlot}</AlertAction>`;
+    }
+    case "avatar": {
+      ctx.addShadcnImport("@workspace/ui/components/avatar", [
+        "Avatar",
+        "AvatarFallback",
+        "AvatarImage",
+      ]);
+      const srcRes = ctx.resolveBindingExpr(item, "src");
+      const fallbackBody = ctx.renderTextSlotContent(
+        item,
+        "fallback",
+        labelText.slice(0, 2).toUpperCase(),
+      );
+      const imgJsx =
+        srcRes.isStatic && srcRes.staticValue
+          ? `<AvatarImage src={${JSON.stringify(String(srcRes.staticValue))}} alt={${JSON.stringify(labelText)}} />`
+          : !srcRes.isStatic && srcRes.expr
+            ? `{${srcRes.expr} && <AvatarImage src={String(${srcRes.expr})} alt={${JSON.stringify(labelText)}} />}`
+            : "";
+      return `<Avatar>${imgJsx}<AvatarFallback>${fallbackBody}</AvatarFallback></Avatar>`;
+    }
+    case "progress": {
+      ctx.addShadcnImport("@workspace/ui/components/progress", ["Progress"]);
+      const valExprStr = valExpr ? `Number(${valExpr}) || 0` : "60";
+      return `<div className="flex flex-col gap-1 w-full"><span className="text-xs font-medium">${labelJsx}</span><Progress value={${valExprStr}} /></div>`;
+    }
+    case "skeleton": {
+      ctx.addShadcnImport("@workspace/ui/components/skeleton", ["Skeleton"]);
+      return `<Skeleton className="w-full h-6" />`;
+    }
+    case "spinner": {
+      ctx.addShadcnImport("@workspace/ui/components/spinner", ["Spinner"]);
+      return `<div className="inline-flex items-center gap-2 text-xs"><Spinner /><span>${labelJsx}</span></div>`;
+    }
+    case "kbd": {
+      ctx.addShadcnImport("@workspace/ui/components/kbd", ["Kbd"]);
+      return `<Kbd>${labelJsx}</Kbd>`;
+    }
+    case "empty": {
+      ctx.addShadcnImport("@workspace/ui/components/empty", [
+        "Empty",
+        "EmptyContent",
+        "EmptyDescription",
+        "EmptyHeader",
+        "EmptyTitle",
+      ]);
+      const titleBody = ctx.renderTextSlotContent(item, "title", "No items yet");
+      const descBody = ctx.renderTextSlotContent(
+        item,
+        "description",
+        "Create your first record to get started.",
+      );
+      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const iconJsx = iconSym
+        ? `<div className="mb-1 flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground"><${iconSym} className="size-4" /></div>`
+        : "";
+      const actionsJsx = ctx.renderSlotChildrenJsx(item, "actions", depth + 1);
+      return `<Empty><EmptyHeader>${iconJsx}<EmptyTitle>${titleBody}</EmptyTitle><EmptyDescription>${descBody}</EmptyDescription></EmptyHeader>${actionsJsx ? `<EmptyContent>${actionsJsx}</EmptyContent>` : ""}</Empty>`;
+    }
+    case "separator": {
+      ctx.addShadcnImport("@workspace/ui/components/separator", ["Separator"]);
+      const orientRes = ctx.resolveBindingExpr(item, "orientation");
+      const isStaticVertical =
+        orientRes.isStatic &&
+        (orientRes.staticValue === "vertical" || item.propMappings?.orientation === "vertical");
+      const orientAttr =
+        !orientRes.isStatic && orientRes.expr
+          ? ` orientation={${orientRes.expr} === "vertical" ? "vertical" : "horizontal"}`
+          : isStaticVertical
+            ? ` orientation="vertical"`
+            : "";
+      const decRes = ctx.resolveBindingExpr(item, "decorative");
+      const decAttr =
+        !decRes.isStatic && decRes.expr
+          ? ` decorative={Boolean(${decRes.expr})}`
+          : decRes.staticValue === false
+            ? ` decorative={false}`
+            : "";
+      const cls = isStaticVertical ? "mx-2" : "my-2";
+      return `<Separator${orientAttr}${decAttr} className="${cls}" />`;
+    }
+    case "text": {
+      const textBody = ctx.renderTextSlotContent(item, "text", labelText);
+      const cls =
+        item.variant === "heading"
+          ? "text-xl font-bold tracking-tight"
+          : item.variant === "muted"
+            ? "text-sm text-muted-foreground"
+            : "text-sm";
+      return `<div className="${cls}">${textBody}</div>`;
+    }
+    case "table": {
+      ctx.addShadcnImport("@workspace/ui/components/table", [
+        "Table",
+        "TableBody",
+        "TableCell",
+        "TableHead",
+        "TableHeader",
+        "TableRow",
+      ]);
+      const rowsRes = ctx.resolveBindingExpr(item, "rows");
+      const rowsTarget = rowsRes.expr || valExpr;
+      const rowsExpr = rowsTarget ? `(Array.isArray(${rowsTarget}) ? ${rowsTarget} : [])` : "[]";
+      const cols =
+        item.collectionConfig?.columns && item.collectionConfig.columns.length > 0
+          ? item.collectionConfig.columns
+          : [{ id: "col-1", header: labelText, accessorPath: "name", cellKind: "text" as const }];
+      const emptyText = ctx.renderTextSlotContent(
+        item,
+        "emptyText",
+        item.collectionConfig?.emptyText || "No records",
+      );
+      ctx.needsReadFieldHelper = true;
+      const headCells = cols
+        .map((c) => `<TableHead key=${JSON.stringify(c.id)}>${c.header}</TableHead>`)
+        .join("");
+      const bodyCells = cols
+        .map((c) => {
+          const valRead = `readStudioField(row, ${JSON.stringify(c.accessorPath)})`;
+          if (c.cellKind === "badge") {
+            ctx.addShadcnImport("@workspace/ui/components/badge", ["Badge"]);
+            return `<TableCell key=${JSON.stringify(c.id)}><Badge variant="secondary">{String(${valRead} ?? "")}</Badge></TableCell>`;
+          }
+          return `<TableCell key=${JSON.stringify(c.id)} className="text-xs">{String(${valRead} ?? "")}</TableCell>`;
+        })
+        .join("");
+      return `<div className="rounded-md border overflow-auto w-full"><Table><TableHeader><TableRow>${headCells}</TableRow></TableHeader><TableBody>{${rowsExpr}.length === 0 ? (<TableRow><TableCell colSpan={${cols.length}} className="text-center text-xs text-muted-foreground py-6">${emptyText}</TableCell></TableRow>) : ${rowsExpr}.map((row: unknown, idx: number) => (<TableRow key={idx}>${bodyCells}</TableRow>))}</TableBody></Table></div>`;
+    }
+    case "chat": {
+      ctx.addShadcnImport("@workspace/ui/components/chat", ["Chat"]);
+      const msgRes = ctx.resolveBindingExpr(item, "messages");
+      const msgTarget = msgRes.expr || valExpr;
+      const messagesAttr = msgTarget
+        ? ` messages={Array.isArray(${msgTarget}) ? (${msgTarget} as any) : undefined}`
+        : "";
+      const sendAttr =
+        hasAction && ctx.needsController
+          ? ` onSendMessage={async (text) => { await ctrl.actions.on_${safeId}({ message: text }); }}`
+          : "";
+      return `<Chat title="${item.propMappings?.chatTitle || labelText}" placeholder="${item.propMappings?.chatPlaceholder || "Type a message..."}"${messagesAttr}${sendAttr} />`;
+    }
+    case "item": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["Item"]);
+      const variant = item.variant;
+      const variantProp =
+        variant === "outline" || variant === "muted"
+          ? ` variant=${JSON.stringify(variant)}`
+          : "";
+      const size = item.propMappings?.itemSize;
+      const sizeProp =
+        size === "sm" || size === "xs" ? ` size=${JSON.stringify(size)}` : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<Item${variantProp}${sizeProp}>${contentSlot}</Item>`;
+    }
+    case "item-group": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemGroup"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ItemGroup>${contentSlot}</ItemGroup>`;
+    }
+    case "item-separator": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemSeparator"]);
+      return `<ItemSeparator />`;
+    }
+    case "item-media": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemMedia"]);
+      const variant = item.variant;
+      const variantProp =
+        variant === "icon" || variant === "image"
+          ? ` variant=${JSON.stringify(variant)}`
+          : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      const iconSym = !contentSlot ? ctx.resolveOptionalLucideIconSym(item) : undefined;
+      const iconJsx = iconSym ? `<${iconSym} />` : "";
+      return `<ItemMedia${variantProp}>${contentSlot || iconJsx}</ItemMedia>`;
+    }
+    case "item-content": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemContent"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ItemContent>${contentSlot}</ItemContent>`;
+    }
+    case "item-title": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemTitle"]);
+      return `<ItemTitle>${labelJsx}</ItemTitle>`;
+    }
+    case "item-description": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemDescription"]);
+      return `<ItemDescription>${labelJsx}</ItemDescription>`;
+    }
+    case "item-actions": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemActions"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ItemActions>${contentSlot}</ItemActions>`;
+    }
+    case "item-header": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemHeader"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ItemHeader>${contentSlot}</ItemHeader>`;
+    }
+    case "item-footer": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemFooter"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ItemFooter>${contentSlot}</ItemFooter>`;
+    }
+    case "attachment": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["Attachment"]);
+      const state = item.propMappings?.attachmentState;
+      const stateProp = state && state !== "done" ? ` state=${JSON.stringify(state)}` : "";
+      const size = item.propMappings?.attachmentSize;
+      const sizeProp = size && size !== "default" ? ` size=${JSON.stringify(size)}` : "";
+      const orientation = item.propMappings?.orientation;
+      const orientationProp =
+        orientation === "vertical" ? ' orientation="vertical"' : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<Attachment${stateProp}${sizeProp}${orientationProp}>${contentSlot}</Attachment>`;
+    }
+    case "attachment-group": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentGroup"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<AttachmentGroup>${contentSlot}</AttachmentGroup>`;
+    }
+    case "attachment-media": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentMedia"]);
+      const variantProp = item.variant === "image" ? ' variant="image"' : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      const iconSym = !contentSlot ? ctx.resolveOptionalLucideIconSym(item) : undefined;
+      const imgJsx =
+        !contentSlot && item.variant === "image" && item.src
+          ? `<img src=${JSON.stringify(item.src)} alt=${JSON.stringify(labelText || "Attachment")} />`
+          : "";
+      const iconJsx = !contentSlot && !imgJsx && iconSym ? `<${iconSym} />` : "";
+      return `<AttachmentMedia${variantProp}>${contentSlot || imgJsx || iconJsx}</AttachmentMedia>`;
+    }
+    case "attachment-content": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentContent"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<AttachmentContent>${contentSlot}</AttachmentContent>`;
+    }
+    case "attachment-title": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentTitle"]);
+      return `<AttachmentTitle>${labelJsx}</AttachmentTitle>`;
+    }
+    case "attachment-description": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentDescription"]);
+      return `<AttachmentDescription>${labelJsx}</AttachmentDescription>`;
+    }
+    case "attachment-actions": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentActions"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<AttachmentActions>${contentSlot}</AttachmentActions>`;
+    }
+    case "attachment-action": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentAction"]);
+      const size = item.propMappings?.buttonSize;
+      const sizeProp = size && size !== "icon" ? ` size=${JSON.stringify(size)}` : "";
+      const variant = item.variant;
+      const variantProp =
+        variant && variant !== "ghost" ? ` variant=${JSON.stringify(variant)}` : "";
+      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const iconJsx = iconSym ? `<${iconSym} />` : "";
+      const ariaProp = ` aria-label=${JSON.stringify(labelText || "Remove attachment")}`;
+      return `<AttachmentAction${sizeProp}${variantProp}${ariaProp}>${iconJsx}</AttachmentAction>`;
+    }
+    case "attachment-trigger": {
+      ctx.addShadcnImport("@workspace/ui/components/attachment", ["AttachmentTrigger"]);
+      const ariaProp = ` aria-label=${JSON.stringify(labelText || "Open attachment")}`;
+      if (item.href) {
+        return `<AttachmentTrigger asChild><a href=${JSON.stringify(item.href)} target="_blank" rel="noreferrer"${ariaProp} /></AttachmentTrigger>`;
+      }
+      return `<AttachmentTrigger${ariaProp} />`;
+    }
+    default:
+      return null;
+  }
+}
