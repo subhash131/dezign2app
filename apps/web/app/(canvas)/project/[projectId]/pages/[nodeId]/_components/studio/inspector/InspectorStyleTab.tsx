@@ -5,6 +5,7 @@ import {
   DesignStyleConfig,
   PageStateObject,
   SectionComponentBinding,
+  SeparatorOrientation,
   StudioBoxLayout,
   StudioFrameDisplay,
   StudioFrameLayout,
@@ -15,6 +16,7 @@ import {
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
+import { Switch } from "@workspace/ui/components/switch";
 import {
   Group,
   Layers,
@@ -22,6 +24,8 @@ import {
   Minus,
   Plus,
   Repeat,
+  SeparatorHorizontal,
+  SeparatorVertical,
   Sparkles,
   Ungroup,
   Wand2,
@@ -220,8 +224,116 @@ export function InspectorStyleTab({
           );
         })()}
 
+      {/* Separator Configuration (for Separator bricks directly in Style tab) */}
+      {selectedNode.nodeType === "component" &&
+        selectedNode.componentType === "separator" && (() => {
+          const orientBinding = selectedNode.bindings?.orientation;
+          const currentOrientation: SeparatorOrientation =
+            orientBinding?.kind === "static"
+              ? orientBinding.value === "vertical"
+                ? "vertical"
+                : "horizontal"
+              : selectedNode.propMappings?.orientation === "vertical"
+                ? "vertical"
+                : "horizontal";
+
+          const decBinding = selectedNode.bindings?.decorative;
+          const currentDecorative: boolean =
+            decBinding?.kind === "static" && typeof decBinding.value === "boolean"
+              ? decBinding.value
+              : selectedNode.propMappings?.decorative ?? true;
+
+          const setOrientation = (next: SeparatorOrientation) => {
+            onUpdateNode(selectedNode.id, {
+              bindings: {
+                ...selectedNode.bindings,
+                orientation: { kind: "static", value: next },
+              },
+              propMappings: {
+                ...selectedNode.propMappings,
+                orientation: next,
+              },
+              layout: {
+                ...selectedNode.layout,
+                widthMode: next === "vertical" ? "hug" : "fill",
+                heightMode: next === "vertical" ? "fill" : "hug",
+              },
+            });
+          };
+
+          const setDecorative = (next: boolean) => {
+            onUpdateNode(selectedNode.id, {
+              bindings: {
+                ...selectedNode.bindings,
+                decorative: { kind: "static", value: next },
+              },
+              propMappings: {
+                ...selectedNode.propMappings,
+                decorative: next,
+              },
+            });
+          };
+
+          return (
+            <div className="space-y-2.5 pt-2 border-t border-border/50">
+              <Label className="text-[11px] font-semibold flex items-center gap-1">
+                {currentOrientation === "vertical" ? (
+                  <SeparatorVertical className="w-3 h-3 text-muted-foreground" />
+                ) : (
+                  <SeparatorHorizontal className="w-3 h-3 text-muted-foreground" />
+                )}
+                Separator
+              </Label>
+
+              <div className="space-y-1">
+                <Label className="text-[10px] text-muted-foreground">Orientation</Label>
+                <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/50 p-0.5 border border-border/50">
+                  <button
+                    type="button"
+                    onClick={() => setOrientation("horizontal")}
+                    className={`h-6 rounded text-[11px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                      currentOrientation === "horizontal"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <SeparatorHorizontal className="w-3 h-3" />
+                    Horizontal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrientation("vertical")}
+                    className={`h-6 rounded text-[11px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                      currentOrientation === "vertical"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <SeparatorVertical className="w-3 h-3" />
+                    Vertical
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <div className="min-w-0">
+                  <Label className="text-[11px] font-medium">Decorative</Label>
+                  <p className="text-[10px] text-muted-foreground leading-tight">
+                    Purely visual (hidden from screen readers)
+                  </p>
+                </div>
+                <Switch
+                  checked={currentDecorative}
+                  onCheckedChange={setDecorative}
+                />
+              </div>
+            </div>
+          );
+        })()}
+
       {/* Framer Link Section (Next.js <Link>) */}
-      {!isOverlayComponent && (
+      {!isOverlayComponent &&
+        !(selectedNode.nodeType === "component" && selectedNode.componentType === "separator") && (
         <div className="space-y-1.5 pt-2 border-t border-border/50">
           <div className="flex items-center justify-between">
             <Label className="text-[11px] font-semibold flex items-center gap-1">

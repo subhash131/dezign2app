@@ -158,6 +158,13 @@ export interface SidebarGroupConfig {
 export type TopbarStaticItem = SidebarStaticItem;
 
 
+export type SeparatorOrientation = "horizontal" | "vertical";
+
+export interface SeparatorComponentProps {
+  orientation?: SeparatorOrientation;
+  decorative?: boolean;
+}
+
 export interface ComponentPropMappings {
   // Input
   inputType?: "text" | "number" | "password" | "email" | "tel" | "url" | "date" | "search";
@@ -273,6 +280,10 @@ export interface ComponentPropMappings {
   // Skeleton
   skeletonWidth?: string;
   skeletonHeight?: string;
+
+  // Separator
+  orientation?: SeparatorOrientation;
+  decorative?: boolean;
 
   // Sidebar
   sidebarTitle?: string;

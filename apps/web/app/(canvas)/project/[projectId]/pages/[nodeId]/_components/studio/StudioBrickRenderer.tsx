@@ -88,7 +88,8 @@ export function StudioBrickRenderer({
     binding.label || binding.name || binding.componentType,
   );
   const labelText = labelPrev.text;
-  const inlineStyle = styleConfigToReactStyle(binding.style);
+  const inlineStyle =
+    binding.componentType === "separator" ? undefined : styleConfigToReactStyle(binding.style);
   const hasMotion = Boolean(binding.motionPreset && binding.motionPreset.preset !== "none");
   const motionProps = hasMotion ? resolveMotionAnimation(binding.motionPreset) : {};
   const buttonJustifyClass =

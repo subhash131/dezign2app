@@ -34,6 +34,9 @@ export function InspectorAppearanceSection({
 }: InspectorAppearanceSectionProps) {
   const rawRadius = style.borderRadius;
   const isCustomRadius = Boolean(rawRadius && !RADIUS_PRESETS.has(rawRadius));
+  const isSeparator =
+    selectedNode.nodeType === "component" &&
+    selectedNode.componentType === "separator";
 
   const decorationButtons = [
     {
@@ -104,7 +107,7 @@ export function InspectorAppearanceSection({
           </div>
         )}
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className={isSeparator ? "grid grid-cols-1 gap-2" : "grid grid-cols-2 gap-2"}>
         <div className="space-y-1">
           <Label className="text-[10px] text-muted-foreground">Background</Label>
           <Input
@@ -114,15 +117,17 @@ export function InspectorAppearanceSection({
             className="h-7 text-xs font-mono"
           />
         </div>
-        <div className="space-y-1">
-          <Label className="text-[10px] text-muted-foreground">Text Color</Label>
-          <Input
-            value={style.textColor || ""}
-            onChange={(e) => onPatchStyle({ textColor: e.target.value || undefined })}
-            placeholder="e.g. #f8fafc"
-            className="h-7 text-xs font-mono"
-          />
-        </div>
+        {!isSeparator && (
+          <div className="space-y-1">
+            <Label className="text-[10px] text-muted-foreground">Text Color</Label>
+            <Input
+              value={style.textColor || ""}
+              onChange={(e) => onPatchStyle({ textColor: e.target.value || undefined })}
+              placeholder="e.g. #f8fafc"
+              className="h-7 text-xs font-mono"
+            />
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2">
@@ -208,71 +213,75 @@ export function InspectorAppearanceSection({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
-        <div className="space-y-1">
-          <Label className="text-[10px] text-muted-foreground">Font Size</Label>
-          <InspectorSelect
-            value={style.fontSize || "sm"}
-            onValueChange={(val) =>
-              onPatchStyle({ fontSize: val as DesignStyleConfig["fontSize"] })
-            }
-            options={[
-              { value: "xs", label: "XS" },
-              { value: "sm", label: "SM" },
-              { value: "base", label: "Base" },
-              { value: "lg", label: "LG" },
-              { value: "xl", label: "XL" },
-              { value: "2xl", label: "2XL" },
-              { value: "3xl", label: "3XL" },
-            ]}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label className="text-[10px] text-muted-foreground">Font Weight</Label>
-          <InspectorSelect
-            value={style.fontWeight || NONE_SELECT_VALUE}
-            onValueChange={(val) =>
-              onPatchStyle({
-                fontWeight:
-                  val === NONE_SELECT_VALUE
-                    ? undefined
-                    : (val as DesignStyleConfig["fontWeight"]),
-              })
-            }
-            options={[
-              { value: NONE_SELECT_VALUE, label: "Default" },
-              { value: "normal", label: "Normal" },
-              { value: "medium", label: "Medium" },
-              { value: "semibold", label: "Semibold" },
-              { value: "bold", label: "Bold" },
-            ]}
-          />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <div className="space-y-1">
-          <Label className="text-[10px] text-muted-foreground">Decoration</Label>
-          <div className="grid grid-cols-4 gap-1 bg-muted/40 p-0.5 rounded-md border">
-            {decorationButtons.map(({ key, label, Icon, active, onToggle }) => (
-              <button
-                key={key}
-                type="button"
-                title={label}
-                aria-label={label}
-                aria-pressed={active}
-                onClick={onToggle}
-                className={`h-6 rounded flex items-center justify-center transition-colors cursor-pointer ${
-                  active
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-              </button>
-            ))}
+      {!isSeparator && (
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <Label className="text-[10px] text-muted-foreground">Font Size</Label>
+            <InspectorSelect
+              value={style.fontSize || "sm"}
+              onValueChange={(val) =>
+                onPatchStyle({ fontSize: val as DesignStyleConfig["fontSize"] })
+              }
+              options={[
+                { value: "xs", label: "XS" },
+                { value: "sm", label: "SM" },
+                { value: "base", label: "Base" },
+                { value: "lg", label: "LG" },
+                { value: "xl", label: "XL" },
+                { value: "2xl", label: "2XL" },
+                { value: "3xl", label: "3XL" },
+              ]}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[10px] text-muted-foreground">Font Weight</Label>
+            <InspectorSelect
+              value={style.fontWeight || NONE_SELECT_VALUE}
+              onValueChange={(val) =>
+                onPatchStyle({
+                  fontWeight:
+                    val === NONE_SELECT_VALUE
+                      ? undefined
+                      : (val as DesignStyleConfig["fontWeight"]),
+                })
+              }
+              options={[
+                { value: NONE_SELECT_VALUE, label: "Default" },
+                { value: "normal", label: "Normal" },
+                { value: "medium", label: "Medium" },
+                { value: "semibold", label: "Semibold" },
+                { value: "bold", label: "Bold" },
+              ]}
+            />
           </div>
         </div>
+      )}
+
+      <div className={isSeparator ? "grid grid-cols-1 gap-2" : "grid grid-cols-2 gap-2"}>
+        {!isSeparator && (
+          <div className="space-y-1">
+            <Label className="text-[10px] text-muted-foreground">Decoration</Label>
+            <div className="grid grid-cols-4 gap-1 bg-muted/40 p-0.5 rounded-md border">
+              {decorationButtons.map(({ key, label, Icon, active, onToggle }) => (
+                <button
+                  key={key}
+                  type="button"
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={active}
+                  onClick={onToggle}
+                  className={`h-6 rounded flex items-center justify-center transition-colors cursor-pointer ${
+                    active
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="space-y-1">
           <Label className="text-[10px] text-muted-foreground">Opacity</Label>
           <Input
@@ -287,32 +296,34 @@ export function InspectorAppearanceSection({
         </div>
       </div>
 
-      <div className="space-y-1">
-        <Label className="text-[10px] text-muted-foreground">Text Align</Label>
-        <div className="grid grid-cols-3 gap-1 bg-muted/40 p-0.5 rounded-md border">
-          {textAlignButtons.map(({ value, label, Icon }) => {
-            const active = style.textAlign === value;
-            return (
-              <button
-                key={value}
-                type="button"
-                title={label}
-                aria-label={label}
-                onClick={() =>
-                  onPatchStyle({ textAlign: active ? undefined : value })
-                }
-                className={`h-6 rounded flex items-center justify-center transition-colors cursor-pointer ${
-                  active
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-              </button>
-            );
-          })}
+      {!isSeparator && (
+        <div className="space-y-1">
+          <Label className="text-[10px] text-muted-foreground">Text Align</Label>
+          <div className="grid grid-cols-3 gap-1 bg-muted/40 p-0.5 rounded-md border">
+            {textAlignButtons.map(({ value, label, Icon }) => {
+              const active = style.textAlign === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  title={label}
+                  aria-label={label}
+                  onClick={() =>
+                    onPatchStyle({ textAlign: active ? undefined : value })
+                  }
+                  className={`h-6 rounded flex items-center justify-center transition-colors cursor-pointer ${
+                    active
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

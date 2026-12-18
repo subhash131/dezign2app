@@ -119,7 +119,25 @@ export function renderDisplayComponentJsx(
     }
     case "separator": {
       ctx.addShadcnImport("@workspace/ui/components/separator", ["Separator"]);
-      return `<Separator className="my-2" />`;
+      const orientRes = ctx.resolveBindingExpr(item, "orientation");
+      const isStaticVertical =
+        orientRes.isStatic &&
+        (orientRes.staticValue === "vertical" || item.propMappings?.orientation === "vertical");
+      const orientAttr =
+        !orientRes.isStatic && orientRes.expr
+          ? ` orientation={${orientRes.expr} === "vertical" ? "vertical" : "horizontal"}`
+          : isStaticVertical
+            ? ` orientation="vertical"`
+            : "";
+      const decRes = ctx.resolveBindingExpr(item, "decorative");
+      const decAttr =
+        !decRes.isStatic && decRes.expr
+          ? ` decorative={Boolean(${decRes.expr})}`
+          : decRes.staticValue === false
+            ? ` decorative={false}`
+            : "";
+      const cls = isStaticVertical ? "mx-2" : "my-2";
+      return `<Separator${orientAttr}${decAttr} className="${cls}" />`;
     }
     case "text": {
       const textBody = ctx.renderTextSlotContent(item, "text", labelText);

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import type { SeparatorOrientation } from "@workspace/canvas";
 import { Badge } from "@workspace/ui/components/badge";
 import { Input } from "@workspace/ui/components/input";
 import { Progress } from "@workspace/ui/components/progress";
@@ -406,11 +407,29 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           />
         );
       }
-      const orient = resolvePreviewBinding(source, "orientation", "horizontal").text as "horizontal" | "vertical";
+      const orientRaw = resolvePreviewBinding(source, "orientation", "horizontal").text;
+      const orient: SeparatorOrientation = orientRaw === "vertical" ? "vertical" : "horizontal";
+      const decorative = resolvePreviewBool(source, "decorative", true);
+      const baseStyle = styleConfigToReactStyle(binding.style) || {};
+      const isFixedHeight = ctx.studioNode?.layout?.heightMode === "fixed";
+      const isFixedWidth = ctx.studioNode?.layout?.widthMode === "fixed";
+      const sepStyle = {
+        ...baseStyle,
+        ...(orient === "vertical"
+          ? { width: isFixedWidth ? "100%" : "1px" }
+          : { height: isFixedHeight ? "100%" : "1px" }),
+      } as React.ComponentProps<typeof Separator>["style"];
       return (
-        <div className="w-full h-full flex items-center justify-center">
-          <Separator orientation={orient} />
-        </div>
+        <Separator
+          orientation={orient}
+          decorative={decorative}
+          style={sepStyle}
+          className={cn(
+            orient === "vertical"
+              ? "h-full min-h-4 data-[orientation=vertical]:w-auto"
+              : "w-full data-[orientation=horizontal]:h-auto",
+          )}
+        />
       );
     }
     case "aspect-ratio": {

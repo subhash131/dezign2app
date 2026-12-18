@@ -795,7 +795,10 @@ ${actionEntries.join("\n")}
       }
       case "separator": {
         shadcnImports.add('import { Separator } from "@workspace/ui/components/separator";');
-        return `<Separator className="my-2" />`;
+        const isVertical = item.propMappings?.orientation === "vertical";
+        const orientAttr = isVertical ? ` orientation="vertical"` : "";
+        const decAttr = item.propMappings?.decorative === false ? ` decorative={false}` : "";
+        return `<Separator${orientAttr}${decAttr} className="${isVertical ? "mx-2" : "my-2"}" />`;
       }
       case "text": {
         const textBody = valVar ? `{String(${valVar} ?? ${JSON.stringify(labelText)})}` : labelText;
