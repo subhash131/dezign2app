@@ -340,6 +340,10 @@ export interface ComponentPropMappings {
   inset?: boolean;
   shortcut?: string;
 
+  // Questionnaire
+  required?: boolean;
+  shortcuts?: boolean;
+
   // Collapsible
   defaultOpen?: boolean;
 
@@ -582,6 +586,20 @@ export type ComponentBindingType =
   | "menubar-sub"
   | "menubar-sub-trigger"
   | "menubar-sub-content"
+  | "questionnaire"
+  | "questionnaire-progress"
+  | "questionnaire-item"
+  | "questionnaire-title"
+  | "questionnaire-description"
+  | "questionnaire-choices"
+  | "questionnaire-choice"
+  | "questionnaire-input"
+  | "questionnaire-error"
+  | "questionnaire-actions"
+  | "questionnaire-previous"
+  | "questionnaire-skip"
+  | "questionnaire-next"
+  | "questionnaire-submit"
   | "tooltip"
   | "dropdown-menu"
   | "breadcrumb"

@@ -689,6 +689,95 @@ export function renderFormComponentJsx(
 
       return `<Popover>${triggerJsx}<PopoverContent className="w-auto p-0"><Calendar mode="${mode}"${captionAttr}${weekAttr}${outsideAttr}${btnVarAttr}${valProps}${disabledAttr} /></PopoverContent></Popover>`;
     }
+    case "questionnaire": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["Questionnaire"]);
+      const content = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      const shortcutsRes = ctx.resolveBindingExpr(item, "shortcuts");
+      const shortcuts =
+        item.propMappings?.shortcuts || (shortcutsRes.isStatic && Boolean(shortcutsRes.staticValue));
+      return `<Questionnaire${shortcuts ? " shortcuts" : ""}${disabledAttr}>${content}</Questionnaire>`;
+    }
+    case "questionnaire-progress": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireProgress"]);
+      return `<QuestionnaireProgress />`;
+    }
+    case "questionnaire-item": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireItem"]);
+      const nameRes = ctx.resolveBindingExpr(item, "value");
+      const itemName =
+        nameRes.isStatic && nameRes.staticValue
+          ? String(nameRes.staticValue)
+          : item.propMappings?.value || labelText || "step";
+      const reqRes = ctx.resolveBindingExpr(item, "required");
+      const isRequired =
+        item.propMappings?.required || (reqRes.isStatic && Boolean(reqRes.staticValue));
+      const multRes = ctx.resolveBindingExpr(item, "multiple");
+      const isMultiple =
+        item.propMappings?.multiple || (multRes.isStatic && Boolean(multRes.staticValue));
+      const content = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<QuestionnaireItem name=${JSON.stringify(itemName)}${isRequired ? " required" : ""}${isMultiple ? " multiple" : ""}${disabledAttr}>${content}</QuestionnaireItem>`;
+    }
+    case "questionnaire-title": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireTitle"]);
+      return `<QuestionnaireTitle>${labelJsx}</QuestionnaireTitle>`;
+    }
+    case "questionnaire-description": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireDescription"]);
+      return `<QuestionnaireDescription>${labelJsx}</QuestionnaireDescription>`;
+    }
+    case "questionnaire-choices": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireChoices"]);
+      const content = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<QuestionnaireChoices>${content}</QuestionnaireChoices>`;
+    }
+    case "questionnaire-choice": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireChoice"]);
+      const valRes = ctx.resolveBindingExpr(item, "value");
+      const choiceVal =
+        valRes.isStatic && valRes.staticValue
+          ? String(valRes.staticValue)
+          : item.propMappings?.value || labelText || "option";
+      const descText = ctx.renderTextSlotContent(
+        item,
+        "description",
+        item.propMappings?.descriptionBinding || "",
+      );
+      return `<QuestionnaireChoice value=${JSON.stringify(choiceVal)}${disabledAttr}><span className="font-medium">${labelJsx}</span>${descText ? `<span className="text-muted-foreground">${descText}</span>` : ""}</QuestionnaireChoice>`;
+    }
+    case "questionnaire-input": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireInput"]);
+      const phRes = ctx.resolveBindingExpr(item, "placeholder");
+      const ph =
+        phRes.isStatic && phRes.staticValue
+          ? String(phRes.staticValue)
+          : item.propMappings?.placeholder || "Type another answer...";
+      return `<QuestionnaireInput aria-label=${JSON.stringify(labelText || "Another answer")} placeholder=${JSON.stringify(ph)}${disabledAttr} />`;
+    }
+    case "questionnaire-error": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireError"]);
+      return `<QuestionnaireError />`;
+    }
+    case "questionnaire-actions": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireActions"]);
+      const content = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<QuestionnaireActions>${content}</QuestionnaireActions>`;
+    }
+    case "questionnaire-previous": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnairePrevious"]);
+      return `<QuestionnairePrevious${disabledAttr} />`;
+    }
+    case "questionnaire-skip": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireSkip"]);
+      return `<QuestionnaireSkip${disabledAttr} />`;
+    }
+    case "questionnaire-next": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireNext"]);
+      return `<QuestionnaireNext${disabledAttr} />`;
+    }
+    case "questionnaire-submit": {
+      ctx.addShadcnImport("@workspace/ui/components/questionnaire", ["QuestionnaireSubmit"]);
+      return `<QuestionnaireSubmit${disabledAttr} />`;
+    }
     case "field": {
       ctx.addShadcnImport("@workspace/ui/components/field", [
         "Field",

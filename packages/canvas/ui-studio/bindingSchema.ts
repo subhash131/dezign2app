@@ -617,6 +617,98 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     ],
     events: [{ event: "select", label: "On Date Select" }],
   },
+  questionnaire: {
+    componentType: "questionnaire",
+    props: [
+      { key: "shortcuts", label: "Keyboard Shortcuts", kind: "boolean", category: "content", defaultValue: false },
+      { key: "value", label: "Answers State", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "submit", label: "On Submit" }],
+    slots: [{ key: "content", label: "Questionnaire Parts" }],
+  },
+  "questionnaire-progress": {
+    componentType: "questionnaire-progress",
+    props: [],
+    events: [],
+  },
+  "questionnaire-item": {
+    componentType: "questionnaire-item",
+    props: [
+      { key: "value", label: "Field Name", kind: "text", category: "content", placeholder: "direction" },
+      { key: "required", label: "Required", kind: "boolean", category: "content", defaultValue: false },
+      { key: "multiple", label: "Multiple Selection", kind: "boolean", category: "content", defaultValue: false },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Question Parts" }],
+  },
+  "questionnaire-title": {
+    componentType: "questionnaire-title",
+    props: [{ key: "label", label: "Prompt Title", kind: "text", category: "content", placeholder: "What should we prototype next?" }],
+    events: [],
+  },
+  "questionnaire-description": {
+    componentType: "questionnaire-description",
+    props: [{ key: "label", label: "Description", kind: "text", category: "content", placeholder: "Choose a direction or write your own." }],
+    events: [],
+  },
+  "questionnaire-choices": {
+    componentType: "questionnaire-choices",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Choices & Input" }],
+  },
+  "questionnaire-choice": {
+    componentType: "questionnaire-choice",
+    props: [
+      { key: "label", label: "Choice Label", kind: "text", category: "content", placeholder: "Delegation" },
+      { key: "description", label: "Choice Description", kind: "text", category: "content", placeholder: "Optional description" },
+      { key: "value", label: "Choice Value", kind: "text", category: "content", placeholder: "delegation" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+  },
+  "questionnaire-input": {
+    componentType: "questionnaire-input",
+    props: [
+      { key: "label", label: "Accessible Label", kind: "text", category: "content", placeholder: "Another answer" },
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Type another answer..." },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+  },
+  "questionnaire-error": {
+    componentType: "questionnaire-error",
+    props: [{ key: "label", label: "Error Message", kind: "text", category: "guard", placeholder: "Please select an option." }],
+    events: [],
+  },
+  "questionnaire-actions": {
+    componentType: "questionnaire-actions",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Action Buttons" }],
+  },
+  "questionnaire-previous": {
+    componentType: "questionnaire-previous",
+    props: [{ key: "label", label: "Button Label", kind: "text", category: "content", placeholder: "Previous" }],
+    events: [],
+  },
+  "questionnaire-skip": {
+    componentType: "questionnaire-skip",
+    props: [{ key: "label", label: "Button Label", kind: "text", category: "content", placeholder: "Skip" }],
+    events: [],
+  },
+  "questionnaire-next": {
+    componentType: "questionnaire-next",
+    props: [{ key: "label", label: "Button Label", kind: "text", category: "content", placeholder: "Next" }],
+    events: [],
+  },
+  "questionnaire-submit": {
+    componentType: "questionnaire-submit",
+    props: [{ key: "label", label: "Button Label", kind: "text", category: "content", placeholder: "Submit" }],
+    events: [],
+  },
   field: {
     componentType: "field",
     props: [

@@ -628,6 +628,16 @@ export function StudioBindingInspector({
         ...(selectedNode.propMappings || {}),
         shortcut: String(next.value ?? ""),
       };
+    } else if (desc.key === "required" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        required: Boolean(next.value),
+      };
+    } else if (desc.key === "shortcuts" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        shortcuts: Boolean(next.value),
+      };
     } else if (desc.key === "value" && !desc.twoWay && next?.kind === "static") {
       patch.propMappings = {
         ...(selectedNode.propMappings || {}),

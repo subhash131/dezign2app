@@ -817,6 +817,153 @@ function PreviewDatePicker({
   );
 }
 
+interface StudioQuestionnaireContextValue {
+  activeStep: number;
+  totalSteps: number;
+  stepNames: string[];
+  answers: Record<string, string[]>;
+  freeform: Record<string, string>;
+  error: string | null;
+  submitted: boolean;
+  devicePreview: boolean;
+  selectChoice: (itemName: string, value: string, multiple: boolean) => void;
+  setFreeformValue: (itemName: string, text: string) => void;
+  goPrev: () => void;
+  goSkip: () => void;
+  goNext: () => void;
+  submit: () => void;
+}
+
+const StudioQuestionnaireContext = React.createContext<StudioQuestionnaireContextValue | null>(
+  null,
+);
+
+interface StudioQuestionnaireItemContextValue {
+  name: string;
+  required: boolean;
+  multiple: boolean;
+  stepIndex: number;
+}
+
+const StudioQuestionnaireItemContext =
+  React.createContext<StudioQuestionnaireItemContextValue | null>(null);
+
+function PreviewQuestionnaire({
+  stepItems,
+  shortcuts,
+  disabled,
+  children,
+  devicePreview,
+}: {
+  stepItems: Array<{ name: string; required: boolean }>;
+  shortcuts: boolean;
+  disabled: boolean;
+  children: React.ReactNode;
+  devicePreview: boolean;
+}) {
+  const [activeStep, setActiveStep] = useState(0);
+  const [answers, setAnswers] = useState<Record<string, string[]>>({});
+  const [freeform, setFreeform] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState(false);
+
+  const totalSteps = Math.max(1, stepItems.length);
+  const currentItem = stepItems[activeStep];
+
+  const hasAnswer = (name: string) => {
+    const selected = answers[name] || [];
+    const text = (freeform[name] || "").trim();
+    return selected.length > 0 || text.length > 0;
+  };
+
+  const selectChoice = (itemName: string, value: string, multiple: boolean) => {
+    if (!devicePreview || disabled) return;
+    setError(null);
+    setAnswers((prev) => {
+      const current = prev[itemName] || [];
+      if (multiple) {
+        const exists = current.includes(value);
+        return {
+          ...prev,
+          [itemName]: exists ? current.filter((v) => v !== value) : [...current, value],
+        };
+      }
+      return { ...prev, [itemName]: [value] };
+    });
+  };
+
+  const setFreeformValue = (itemName: string, text: string) => {
+    if (!devicePreview || disabled) return;
+    setError(null);
+    setFreeform((prev) => ({ ...prev, [itemName]: text }));
+  };
+
+  const goPrev = () => {
+    if (!devicePreview || disabled) return;
+    setError(null);
+    setActiveStep((s) => Math.max(0, s - 1));
+  };
+
+  const goSkip = () => {
+    if (!devicePreview || disabled) return;
+    setError(null);
+    setActiveStep((s) => Math.min(totalSteps - 1, s + 1));
+  };
+
+  const goNext = () => {
+    if (!devicePreview || disabled) return;
+    if (currentItem?.required && !hasAnswer(currentItem.name)) {
+      setError("Please select an option.");
+      return;
+    }
+    setError(null);
+    setActiveStep((s) => Math.min(totalSteps - 1, s + 1));
+  };
+
+  const submit = () => {
+    if (!devicePreview || disabled) return;
+    if (currentItem?.required && !hasAnswer(currentItem.name)) {
+      setError("Please select an option.");
+      return;
+    }
+    setError(null);
+    setSubmitted(true);
+  };
+
+  return (
+    <StudioQuestionnaireContext.Provider
+      value={{
+        activeStep,
+        totalSteps,
+        stepNames: stepItems.map((s) => s.name),
+        answers,
+        freeform,
+        error,
+        submitted,
+        devicePreview,
+        selectChoice,
+        setFreeformValue,
+        goPrev,
+        goSkip,
+        goNext,
+        submit,
+      }}
+    >
+      <div
+        data-slot="questionnaire"
+        data-shortcuts={shortcuts ? "true" : undefined}
+        aria-disabled={disabled || undefined}
+        className={cn(
+          "w-full rounded-lg border bg-card p-4 space-y-4",
+          disabled && "opacity-50",
+        )}
+      >
+        {children}
+      </div>
+    </StudioQuestionnaireContext.Provider>
+  );
+}
+
 /**
  * Renders form and input Studio bricks. In device preview mode, disables
  * editor-only `pointer-events-none` / `readOnly` restrictions so every control
@@ -2289,6 +2436,286 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           )}
           {err && <FieldError>{err}</FieldError>}
         </Field>
+      );
+    }
+    case "questionnaire": {
+      const contentChildren = slots?.content?.children || [];
+      const stepItems = contentChildren
+        .filter((c): c is typeof c & { nodeType: "component" } =>
+          c.nodeType === "component" && c.componentType === "questionnaire-item",
+        )
+        .map((c, idx) => ({
+          name: c.propMappings?.value || c.label || `step-${idx + 1}`,
+          required: Boolean(c.propMappings?.required),
+        }));
+      const shortcuts = resolvePreviewBool(
+        source,
+        "shortcuts",
+        studioNode?.propMappings?.shortcuts ?? false,
+      );
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        studioNode?.propMappings?.disabled ?? false,
+      );
+      return (
+        <PreviewQuestionnaire
+          stepItems={stepItems}
+          shortcuts={shortcuts}
+          disabled={isDisabled}
+          devicePreview={devicePreview}
+        >
+          {renderSlotOrFallback(
+            "content",
+            <div className="text-xs text-muted-foreground">Empty Questionnaire</div>,
+          )}
+        </PreviewQuestionnaire>
+      );
+    }
+    case "questionnaire-progress": {
+      const qCtx = React.useContext(StudioQuestionnaireContext);
+      const step = (qCtx?.activeStep ?? 0) + 1;
+      const total = qCtx?.totalSteps ?? 1;
+      const pct = Math.round((step / total) * 100);
+      return (
+        <div data-slot="questionnaire-progress" className="w-full space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+            <span>Step {step} of {total}</span>
+            <span>{pct}%</span>
+          </div>
+          <div
+            role="progressbar"
+            aria-valuenow={pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="h-1.5 w-full rounded-full bg-muted overflow-hidden"
+          >
+            <div
+              className="h-full bg-primary transition-all"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        </div>
+      );
+    }
+    case "questionnaire-item": {
+      const qCtx = React.useContext(StudioQuestionnaireContext);
+      const name = resolvePreviewBinding(
+        source,
+        "value",
+        studioNode?.propMappings?.value ?? (labelText || "step-1"),
+      ).text;
+      const required = resolvePreviewBool(
+        source,
+        "required",
+        studioNode?.propMappings?.required ?? false,
+      );
+      const multiple = resolvePreviewBool(
+        source,
+        "multiple",
+        studioNode?.propMappings?.multiple ?? false,
+      );
+      const stepIndex = qCtx ? Math.max(0, qCtx.stepNames.indexOf(name)) : 0;
+      const isActive = !qCtx || qCtx.activeStep === stepIndex;
+      if (qCtx && devicePreview && !isActive) {
+        return null;
+      }
+      if (qCtx && !devicePreview && stepIndex > 0) {
+        return (
+          <div
+            data-slot="questionnaire-item"
+            className="rounded-md border border-dashed border-border/60 p-2 opacity-60 text-[11px] text-muted-foreground"
+          >
+            Step {stepIndex + 1}: {name}
+          </div>
+        );
+      }
+      return (
+        <StudioQuestionnaireItemContext.Provider value={{ name, required, multiple, stepIndex }}>
+          <fieldset data-slot="questionnaire-item" className="space-y-2 border-0 p-0 m-0">
+            {renderSlotOrFallback("content", null)}
+          </fieldset>
+        </StudioQuestionnaireItemContext.Provider>
+      );
+    }
+    case "questionnaire-title": {
+      const title = resolvePreviewBinding(source, "label", labelText || "Question").text;
+      return (
+        <legend data-slot="questionnaire-title" className="text-sm font-semibold leading-snug">
+          {title}
+        </legend>
+      );
+    }
+    case "questionnaire-description": {
+      const desc = resolvePreviewBinding(source, "label", labelText || "").text;
+      if (!desc) return null;
+      return (
+        <p data-slot="questionnaire-description" className="text-xs text-muted-foreground">
+          {desc}
+        </p>
+      );
+    }
+    case "questionnaire-choices": {
+      return (
+        <div data-slot="questionnaire-choices" className="flex flex-col gap-2 pt-1">
+          {renderSlotOrFallback("content", null)}
+        </div>
+      );
+    }
+    case "questionnaire-choice": {
+      const qCtx = React.useContext(StudioQuestionnaireContext);
+      const itemCtx = React.useContext(StudioQuestionnaireItemContext);
+      const label = resolvePreviewBinding(source, "label", labelText || "Choice").text;
+      const desc = resolvePreviewBinding(
+        source,
+        "description",
+        studioNode?.propMappings?.descriptionBinding ?? "",
+      ).text;
+      const val = resolvePreviewBinding(
+        source,
+        "value",
+        studioNode?.propMappings?.value ?? label.toLowerCase(),
+      ).text;
+      const itemName = itemCtx?.name ?? "step-1";
+      const isMultiple = itemCtx?.multiple ?? false;
+      const isSelected = Boolean(qCtx?.answers[itemName]?.includes(val));
+      return (
+        <button
+          type="button"
+          data-slot="questionnaire-choice"
+          data-state={isSelected ? "checked" : "unchecked"}
+          disabled={!devicePreview}
+          onClick={() => qCtx?.selectChoice(itemName, val, isMultiple)}
+          className={cn(
+            "w-full text-left rounded-md border px-3 py-2 text-xs transition-colors flex flex-col gap-0.5",
+            isSelected
+              ? "border-primary bg-primary/5 text-foreground"
+              : "border-border bg-background hover:bg-muted/50",
+            devicePreview && "cursor-pointer",
+            !devicePreview && "pointer-events-none",
+          )}
+        >
+          <span className="font-medium">{label}</span>
+          {desc && <span className="text-muted-foreground">{desc}</span>}
+        </button>
+      );
+    }
+    case "questionnaire-input": {
+      const qCtx = React.useContext(StudioQuestionnaireContext);
+      const itemCtx = React.useContext(StudioQuestionnaireItemContext);
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        studioNode?.propMappings?.placeholder ?? "Type another answer...",
+      ).text;
+      const ariaLabel = resolvePreviewBinding(source, "label", labelText || "Another answer").text;
+      const itemName = itemCtx?.name ?? "step-1";
+      const val = qCtx?.freeform[itemName] ?? "";
+      return (
+        <Input
+          data-slot="questionnaire-input"
+          aria-label={ariaLabel}
+          placeholder={placeholder}
+          readOnly={!devicePreview}
+          value={val}
+          onChange={(e) => qCtx?.setFreeformValue(itemName, e.target.value)}
+          className={cn("h-8 text-xs", !devicePreview && "pointer-events-none")}
+        />
+      );
+    }
+    case "questionnaire-error": {
+      const qCtx = React.useContext(StudioQuestionnaireContext);
+      const staticErr = resolvePreviewBinding(source, "label", "").text;
+      const activeErr = devicePreview ? qCtx?.error : staticErr;
+      if (!activeErr) return null;
+      return (
+        <p data-slot="questionnaire-error" className="text-xs font-medium text-destructive">
+          {activeErr}
+        </p>
+      );
+    }
+    case "questionnaire-actions": {
+      return (
+        <div
+          data-slot="questionnaire-actions"
+          className="flex items-center justify-end gap-2 pt-2 border-t border-border/50"
+        >
+          {renderSlotOrFallback("content", null)}
+        </div>
+      );
+    }
+    case "questionnaire-previous": {
+      const qCtx = React.useContext(StudioQuestionnaireContext);
+      const label = resolvePreviewBinding(source, "label", labelText || "Previous").text;
+      const isFirst = (qCtx?.activeStep ?? 0) === 0;
+      return (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-slot="questionnaire-previous"
+          disabled={!devicePreview || isFirst}
+          onClick={() => qCtx?.goPrev()}
+          className={cn("h-7 text-xs mr-auto", !devicePreview && "pointer-events-none")}
+        >
+          {label}
+        </Button>
+      );
+    }
+    case "questionnaire-skip": {
+      const qCtx = React.useContext(StudioQuestionnaireContext);
+      const label = resolvePreviewBinding(source, "label", labelText || "Skip").text;
+      const isLast = (qCtx?.activeStep ?? 0) >= (qCtx?.totalSteps ?? 1) - 1;
+      return (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-slot="questionnaire-skip"
+          disabled={!devicePreview || isLast}
+          onClick={() => qCtx?.goSkip()}
+          className={cn("h-7 text-xs", !devicePreview && "pointer-events-none")}
+        >
+          {label}
+        </Button>
+      );
+    }
+    case "questionnaire-next": {
+      const qCtx = React.useContext(StudioQuestionnaireContext);
+      const label = resolvePreviewBinding(source, "label", labelText || "Next").text;
+      const isLast = (qCtx?.activeStep ?? 0) >= (qCtx?.totalSteps ?? 1) - 1;
+      if (devicePreview && isLast) return null;
+      return (
+        <Button
+          type="button"
+          variant="default"
+          size="sm"
+          data-slot="questionnaire-next"
+          disabled={!devicePreview}
+          onClick={() => qCtx?.goNext()}
+          className={cn("h-7 text-xs", !devicePreview && "pointer-events-none")}
+        >
+          {label}
+        </Button>
+      );
+    }
+    case "questionnaire-submit": {
+      const qCtx = React.useContext(StudioQuestionnaireContext);
+      const label = resolvePreviewBinding(source, "label", labelText || "Submit").text;
+      const isLast = (qCtx?.activeStep ?? 0) >= (qCtx?.totalSteps ?? 1) - 1;
+      if (devicePreview && !isLast) return null;
+      return (
+        <Button
+          type="button"
+          variant="default"
+          size="sm"
+          data-slot="questionnaire-submit"
+          disabled={!devicePreview}
+          onClick={() => qCtx?.submit()}
+          className={cn("h-7 text-xs", !devicePreview && "pointer-events-none")}
+        >
+          {qCtx?.submitted ? "Submitted" : label}
+        </Button>
       );
     }
     default:

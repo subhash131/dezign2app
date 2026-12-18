@@ -788,6 +788,252 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "questionnaire") {
+    const buildQuestionItem = (
+      suffix: string,
+      name: string,
+      required: boolean,
+      prompt: string,
+      description: string,
+      choices: Array<{ id: string; label: string; value: string; description?: string }>,
+      freeformPlaceholder?: string,
+    ): StudioComponentNode => {
+      const choiceNodes: StudioComponentNode[] = choices.map((c) => ({
+        id: `${id}-${suffix}-${c.id}`,
+        nodeType: "component",
+        name: c.label,
+        label: c.label,
+        componentType: "questionnaire-choice",
+        variant: "default",
+        propMappings: {
+          value: c.value,
+          ...(c.description ? { descriptionBinding: c.description } : {}),
+        },
+        bindings: c.description
+          ? { description: { kind: "static", value: c.description } }
+          : undefined,
+        layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+      }));
+      if (freeformPlaceholder) {
+        choiceNodes.push({
+          id: `${id}-${suffix}-input`,
+          nodeType: "component",
+          name: "Another answer",
+          label: "Another answer",
+          componentType: "questionnaire-input",
+          variant: "default",
+          propMappings: { placeholder: freeformPlaceholder },
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+        });
+      }
+      return {
+        id: `${id}-item-${suffix}`,
+        nodeType: "component",
+        name: `Step: ${name}`,
+        label: name,
+        componentType: "questionnaire-item",
+        variant: "default",
+        propMappings: { value: name, required },
+        layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+        slots: {
+          content: createStudioSlotFrame(`${id}-${suffix}-slot`, "Question Parts", {
+            display: "stack-v",
+            gap: 8,
+            children: [
+              {
+                id: `${id}-${suffix}-title`,
+                nodeType: "component",
+                name: "Title",
+                label: prompt,
+                componentType: "questionnaire-title",
+                variant: "default",
+                layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                interactionKind: "flow",
+                stackTier: "flow",
+              },
+              {
+                id: `${id}-${suffix}-desc`,
+                nodeType: "component",
+                name: "Description",
+                label: description,
+                componentType: "questionnaire-description",
+                variant: "default",
+                layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                interactionKind: "flow",
+                stackTier: "flow",
+              },
+              {
+                id: `${id}-${suffix}-choices`,
+                nodeType: "component",
+                name: "Choices",
+                label: "Choices",
+                componentType: "questionnaire-choices",
+                variant: "default",
+                layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                interactionKind: "flow",
+                stackTier: "flow",
+                slots: {
+                  content: createStudioSlotFrame(`${id}-${suffix}-choices-slot`, "Choices", {
+                    display: "stack-v",
+                    gap: 6,
+                    children: choiceNodes,
+                  }),
+                },
+              },
+              {
+                id: `${id}-${suffix}-error`,
+                nodeType: "component",
+                name: "Error",
+                label: "Please select an option.",
+                componentType: "questionnaire-error",
+                variant: "default",
+                layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                interactionKind: "flow",
+                stackTier: "flow",
+              },
+            ],
+          }),
+        },
+      };
+    };
+
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Questionnaire Parts", {
+        display: "stack-v",
+        gap: 12,
+        children: [
+          {
+            id: `${id}-progress`,
+            nodeType: "component",
+            name: "Progress",
+            label: "Progress",
+            componentType: "questionnaire-progress",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          buildQuestionItem(
+            "direction",
+            "direction",
+            true,
+            "What should we prototype next?",
+            "Choose a direction or write your own.",
+            [
+              {
+                id: "delegation",
+                label: "Delegation",
+                value: "delegation",
+                description: "Show how work moves to a specialist.",
+              },
+              {
+                id: "questions",
+                label: "Question prompts",
+                value: "questions",
+                description: "Show choices while the interface waits.",
+              },
+              { id: "both", label: "Both together", value: "both" },
+            ],
+            "Type another answer...",
+          ),
+          buildQuestionItem(
+            "detail",
+            "detail",
+            false,
+            "How much detail should it include?",
+            "Skip this if you are not sure yet.",
+            [
+              { id: "focused", label: "Focused", value: "focused" },
+              { id: "complete", label: "Complete flow", value: "complete" },
+            ],
+          ),
+          {
+            id: `${id}-actions`,
+            nodeType: "component",
+            name: "Actions",
+            label: "Actions",
+            componentType: "questionnaire-actions",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-actions-slot`, "Action Buttons", {
+                display: "stack-h",
+                gap: 8,
+                children: [
+                  {
+                    id: `${id}-prev`,
+                    nodeType: "component",
+                    name: "Previous",
+                    label: "Previous",
+                    componentType: "questionnaire-previous",
+                    variant: "outline",
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                  {
+                    id: `${id}-skip`,
+                    nodeType: "component",
+                    name: "Skip",
+                    label: "Skip",
+                    componentType: "questionnaire-skip",
+                    variant: "ghost",
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                  {
+                    id: `${id}-next`,
+                    nodeType: "component",
+                    name: "Next",
+                    label: "Next",
+                    componentType: "questionnaire-next",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                  {
+                    id: `${id}-submit`,
+                    nodeType: "component",
+                    name: "Submit",
+                    label: "Submit",
+                    componentType: "questionnaire-submit",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (
+    componentType === "questionnaire-item" ||
+    componentType === "questionnaire-choices" ||
+    componentType === "questionnaire-actions"
+  ) {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Items", {
+        display: componentType === "questionnaire-actions" ? "stack-h" : "stack-v",
+        gap: 6,
+      }),
+    };
+  }
+
   if (componentType === "menubar") {
     const buildMenu = (
       suffix: string,

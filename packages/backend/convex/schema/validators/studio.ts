@@ -638,6 +638,8 @@ export const componentPropMappingsValidator = v.object({
   ),
   inset: v.optional(v.boolean()),
   shortcut: v.optional(v.string()),
+  required: v.optional(v.boolean()),
+  shortcuts: v.optional(v.boolean()),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),
