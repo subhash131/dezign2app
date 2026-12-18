@@ -289,9 +289,9 @@ function createWrapperFrame(
     },
     frameLayout: {
       display,
-      gap: 12,
+      gap: 4,
       wrap: false,
-      padding: { top: 12, right: 12, bottom: 12, left: 12 },
+      padding: { top: 4, right: 4, bottom: 4, left: 4 },
       alignItems: display === "stack-h" ? "center" : "stretch",
       justifyContent: "start",
     },
@@ -514,7 +514,7 @@ export function createStudioSlotFrame(
     },
     frameLayout: {
       display,
-      gap: options?.gap ?? 10,
+      gap: options?.gap ?? 4,
       wrap: false,
       padding: options?.padding ?? { top: 0, right: 0, bottom: 0, left: 0 },
       alignItems: display === "stack-h" ? "center" : "stretch",

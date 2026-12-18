@@ -63,11 +63,11 @@ export function buildDefaultStudioNode(params: {
       },
       frameLayout: {
         display,
-        gap: isDiv ? 8 : 12,
+        gap: 4,
         wrap: false,
         padding: isDiv
           ? { top: 0, right: 0, bottom: 0, left: 0 }
-          : { top: 16, right: 16, bottom: 16, left: 16 },
+          : { top: 4, right: 4, bottom: 4, left: 4 },
         alignItems: display === "stack-h" ? "center" : "stretch",
         justifyContent: "start",
       },
@@ -348,7 +348,7 @@ export function buildDefaultStudioNode(params: {
     };
     comp.slots = {
       overlay: createStudioSlotFrame(`${id}-slot-overlay`, `${name} Overlay Body`, {
-        gap: isDropdownMenu ? 0 : isAlertDialog ? 12 : isPopover ? 8 : 10,
+        gap: isDropdownMenu ? 0 : isAlertDialog ? 12 : isPopover ? 8 : 4,
         padding: isPopover || isDropdownMenu || isAlertDialog ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
         children: createDefaultOverlayChildren(
           id,
@@ -362,7 +362,7 @@ export function buildDefaultStudioNode(params: {
 
   if (componentType === "card" || componentType === "form") {
     comp.slots = {
-      content: createStudioSlotFrame(`${id}-slot-content`, `${name} Content`, { gap: 10 }),
+      content: createStudioSlotFrame(`${id}-slot-content`, `${name} Content`, { gap: 4 }),
       footer: createStudioSlotFrame(`${id}-slot-footer`, `${name} Footer`, {
         display: "stack-h",
         gap: 8,
@@ -467,8 +467,8 @@ export function buildDefaultStudioNode(params: {
         ],
       };
       comp.slots = {
-        "tab-1": createStudioSlotFrame(`${id}-slot-tab-1`, "Tab: Overview", { gap: 10 }),
-        "tab-2": createStudioSlotFrame(`${id}-slot-tab-2`, "Tab: Details", { gap: 10 }),
+        "tab-1": createStudioSlotFrame(`${id}-slot-tab-1`, "Tab: Overview", { gap: 4 }),
+        "tab-2": createStudioSlotFrame(`${id}-slot-tab-2`, "Tab: Details", { gap: 4 }),
       };
     } else if (componentType === "accordion") {
       comp.expandableConfig = {

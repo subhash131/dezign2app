@@ -1161,7 +1161,7 @@ export function StudioRightInspector({
                           type="number"
                           min={0}
                           max={120}
-                          value={effective.frameLayout.gap ?? 12}
+                          value={effective.frameLayout.gap ?? 4}
                           onChange={(e) =>
                             patchLayoutForViewport({ gap: Number(e.target.value) || 0 })
                           }

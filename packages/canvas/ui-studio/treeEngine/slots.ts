@@ -456,7 +456,7 @@ export function createDefaultOverlayChildren(
               { display: "stack-v", gap: 2, alignItems: "stretch", justifyContent: "start" },
             ),
           ],
-          { display: "stack-h", gap: 10, alignItems: "center", justifyContent: "start" },
+          { display: "stack-h", gap: 4, alignItems: "center", justifyContent: "start" },
         ),
       ];
     case "dropdown-menu":
@@ -540,7 +540,7 @@ export function ensureOverlaySlots(node: StudioComponentNode): StudioComponentNo
       `${node.id}-slot-overlay`,
       `${node.name || node.componentType} Overlay Body`,
       {
-        gap: isDropdownMenu ? 0 : isAlertDialog ? 12 : isPopover ? 8 : 10,
+        gap: isDropdownMenu ? 0 : isAlertDialog ? 12 : isPopover ? 8 : 4,
         padding: isPopover || isDropdownMenu || isAlertDialog ? undefined : { top: 4, right: 4, bottom: 4, left: 4 },
         children: seededChildren,
       },

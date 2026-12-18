@@ -17,9 +17,9 @@ export const DEFAULT_BOX_LAYOUT: StudioBoxLayout = {
 
 export const DEFAULT_FRAME_LAYOUT: StudioFrameLayout = {
   display: "stack-v",
-  gap: 12,
+  gap: 4,
   wrap: false,
-  padding: { top: 16, right: 16, bottom: 16, left: 16 },
+  padding: { top: 4, right: 4, bottom: 4, left: 4 },
   alignItems: "stretch",
   justifyContent: "start",
 };
