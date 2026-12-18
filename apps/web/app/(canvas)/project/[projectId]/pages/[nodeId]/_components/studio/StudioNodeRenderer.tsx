@@ -329,12 +329,12 @@ export function StudioNodeRenderer({
   const childGroupRedirectId =
     insideUnselectedGroupId ??
     (!readOnly &&
-    !devicePreview &&
-    !isRoot &&
-    node.nodeType === "frame" &&
-    node.isGroup &&
-    !isSelected &&
-    !containsSelectedDescendant
+      !devicePreview &&
+      !isRoot &&
+      node.nodeType === "frame" &&
+      node.isGroup &&
+      !isSelected &&
+      !containsSelectedDescendant
       ? node.id
       : null);
   const isParentOfSelected =
@@ -542,7 +542,8 @@ export function StudioNodeRenderer({
           node.componentType === "overlay-title" ||
           node.componentType === "overlay-description" ||
           node.componentType === "card-title" ||
-          node.componentType === "card-description")));
+          node.componentType === "card-description" ||
+          node.componentType === "tabs-trigger")));
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {
@@ -585,13 +586,13 @@ export function StudioNodeRenderer({
             const bindingsPatch =
               node.nodeType === "component"
                 ? {
-                    ...(node.componentType === "text" || node.bindings?.text?.kind === "static"
-                      ? { text: { kind: "static" as const, value: draftText } }
-                      : {}),
-                    ...(node.bindings?.label?.kind === "static"
-                      ? { label: { kind: "static" as const, value: draftText } }
-                      : {}),
-                  }
+                  ...(node.componentType === "text" || node.bindings?.text?.kind === "static"
+                    ? { text: { kind: "static" as const, value: draftText } }
+                    : {}),
+                  ...(node.bindings?.label?.kind === "static"
+                    ? { label: { kind: "static" as const, value: draftText } }
+                    : {}),
+                }
                 : undefined;
             onUpdateNode(node.id, {
               label: draftText,
@@ -607,13 +608,13 @@ export function StudioNodeRenderer({
               const bindingsPatch =
                 node.nodeType === "component"
                   ? {
-                      ...(node.componentType === "text" || node.bindings?.text?.kind === "static"
-                        ? { text: { kind: "static" as const, value: draftText } }
-                        : {}),
-                      ...(node.bindings?.label?.kind === "static"
-                        ? { label: { kind: "static" as const, value: draftText } }
-                        : {}),
-                    }
+                    ...(node.componentType === "text" || node.bindings?.text?.kind === "static"
+                      ? { text: { kind: "static" as const, value: draftText } }
+                      : {}),
+                    ...(node.bindings?.label?.kind === "static"
+                      ? { label: { kind: "static" as const, value: draftText } }
+                      : {}),
+                  }
                   : undefined;
               onUpdateNode(node.id, {
                 label: draftText,
@@ -628,7 +629,13 @@ export function StudioNodeRenderer({
             }
           }}
           onClick={(e) => e.stopPropagation()}
-          className="w-full px-2 py-1 rounded border border-primary bg-background text-foreground text-xs outline-none"
+          size={Math.max(draftText.length, 3)}
+          className={cn(
+            "w-auto max-w-full rounded border border-primary bg-transparent text-foreground text-xs outline-none",
+            node.nodeType === "component" && node.componentType === "tabs-trigger"
+              ? "px-1.5 py-0.5"
+              : "px-2 py-1",
+          )}
         />
       );
     }
@@ -894,9 +901,9 @@ export function StudioNodeRenderer({
         "group relative transition-shadow",
         !devicePreview && readOnly && node.nodeType === "component" && "opacity-90",
         devicePreview &&
-          node.linkTo &&
-          !(node.nodeType === "component" && node.interactionKind === "overlay") &&
-          "cursor-pointer",
+        node.linkTo &&
+        !(node.nodeType === "component" && node.interactionKind === "overlay") &&
+        "cursor-pointer",
         isDropHighlightFrame && "ring-2 ring-emerald-500/80 bg-emerald-500/5",
         showInlineSelection &&
         isParentOfSelected &&

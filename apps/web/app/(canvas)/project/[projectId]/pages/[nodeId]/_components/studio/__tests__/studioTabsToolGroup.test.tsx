@@ -248,4 +248,55 @@ describe("Studio Tabs Tool Group & Composable Tabs", () => {
     const triggers = container.querySelectorAll('[data-slot="tabs-trigger"]');
     expect(triggers).toHaveLength(3);
   });
+
+  it("allows editing a TabsTrigger label via double-click inline editing", () => {
+    const builtTabs = buildDefaultStudioNode({
+      id: "tabs-edit",
+      name: "Tabs",
+      componentType: "tabs",
+    });
+    if (builtTabs.nodeType !== "component") {
+      throw new Error("Expected component node");
+    }
+    const onUpdateNode = vi.fn();
+
+    const { container } = render(
+      <StudioNodeRenderer
+        node={builtTabs}
+        viewport="desktop"
+        selectedNodeId="tabs-edit-trigger-1"
+        hoveredNodeId={null}
+        readOnly={false}
+        devicePreview={false}
+        customComponents={[]}
+        motionReplayKey={0}
+        onSelectNode={vi.fn()}
+        onHoverNode={vi.fn()}
+        onUpdateNode={onUpdateNode}
+      />,
+    );
+
+    const firstTrigger = container.querySelector('[data-slot="tabs-trigger"]');
+    if (!firstTrigger) {
+      throw new Error("Expected first tabs-trigger");
+    }
+    fireEvent.doubleClick(firstTrigger);
+
+    const input = container.querySelector("input");
+    if (!input) {
+      throw new Error("Expected inline edit input after double-click");
+    }
+    expect(input).toHaveValue("Overview");
+
+    fireEvent.change(input, { target: { value: "Summary" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(onUpdateNode).toHaveBeenCalledWith(
+      "tabs-edit-trigger-1",
+      expect.objectContaining({
+        label: "Summary",
+        name: "Summary",
+      }),
+    );
+  });
 });
