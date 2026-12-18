@@ -79,6 +79,13 @@ export type StateRenderComponent =
   | "avatar"
   | "skeleton"
   | "table"
+  | "table-header"
+  | "table-body"
+  | "table-footer"
+  | "table-row"
+  | "table-head"
+  | "table-cell"
+  | "table-caption"
   | "code"
   | "text"
   | "sidebar"
@@ -354,6 +361,16 @@ export interface ComponentPropMappings {
   sheetSide?: "top" | "right" | "bottom" | "left";
   showCloseButton?: boolean;
 
+  // Table
+  tableCaption?: string;
+  tableFooterLabel?: string;
+  tableFooterValue?: string;
+  tablePreviewRows?: number;
+
+  // AI Model Selector
+  selectedModel?: string;
+  reasoningEffort?: "low" | "medium" | "high";
+
   // Collapsible
   defaultOpen?: boolean;
 
@@ -535,6 +552,13 @@ export type ComponentBindingType =
   | "separator"
   | "aspect-ratio"
   | "table"
+  | "table-header"
+  | "table-body"
+  | "table-footer"
+  | "table-row"
+  | "table-head"
+  | "table-cell"
+  | "table-caption"
   | "form"
   | "tabs"
   | "tabs-list"
@@ -613,6 +637,11 @@ export type ComponentBindingType =
   | "resizable-panel-group"
   | "resizable-panel"
   | "resizable-handle"
+  | "chat-header"
+  | "message-scroller"
+  | "chat-message"
+  | "chat-input"
+  | "model-selector"
   | "tooltip"
   | "dropdown-menu"
   | "breadcrumb"

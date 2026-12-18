@@ -638,6 +638,62 @@ export function StudioBindingInspector({
         ...(selectedNode.propMappings || {}),
         shortcuts: Boolean(next.value),
       };
+    } else if (desc.key === "tableCaption" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        tableCaption: String(next.value ?? ""),
+      };
+    } else if (desc.key === "tableFooterLabel" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        tableFooterLabel: String(next.value ?? ""),
+      };
+    } else if (desc.key === "tableFooterValue" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        tableFooterValue: String(next.value ?? ""),
+      };
+    } else if (desc.key === "selectedModel" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        selectedModel: String(next.value ?? "gpt-5"),
+      };
+    } else if (desc.key === "reasoningEffort" && next?.kind === "static") {
+      const val = String(next.value ?? "medium");
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        reasoningEffort: val === "low" || val === "high" ? val : "medium",
+      };
+    } else if (desc.key === "chatTitle" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatTitle: String(next.value ?? ""),
+      };
+    } else if (desc.key === "chatEmptyTitle" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatEmptyTitle: String(next.value ?? ""),
+      };
+    } else if (desc.key === "chatEmptyDescription" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatEmptyDescription: String(next.value ?? ""),
+      };
+    } else if (desc.key === "chatShowAvatars" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatShowAvatars: Boolean(next.value),
+      };
+    } else if (desc.key === "chatAutoScroll" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatAutoScroll: Boolean(next.value),
+      };
+    } else if (desc.key === "chatShowScrollButton" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatShowScrollButton: Boolean(next.value),
+      };
     } else if (desc.key === "value" && !desc.twoWay && next?.kind === "static") {
       patch.propMappings = {
         ...(selectedNode.propMappings || {}),

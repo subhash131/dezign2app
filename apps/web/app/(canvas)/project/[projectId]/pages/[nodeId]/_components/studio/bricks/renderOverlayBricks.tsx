@@ -1193,6 +1193,9 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           onClick={devicePreview ? (e) => e.stopPropagation() : undefined}
         >
           <span className="truncate">{trig}</span>
+          {binding.componentType === "dropdown-menu" && (
+            <ChevronDown className="size-3.5 shrink-0 opacity-60" />
+          )}
         </Button>
       );
 

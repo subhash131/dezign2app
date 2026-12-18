@@ -926,9 +926,68 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     props: [
       { key: "rows", label: "Rows Array", kind: "array", category: "input" },
       { key: "emptyText", label: "Empty Row Message", kind: "text", category: "content", placeholder: "No records found" },
+      { key: "tableCaption", label: "Table Caption", kind: "text", category: "content", placeholder: "A list of your recent invoices." },
+      { key: "tableFooterLabel", label: "Footer Label", kind: "text", category: "content", placeholder: "Total" },
+      { key: "tableFooterValue", label: "Footer Value", kind: "text", category: "content", placeholder: "$2,500.00" },
     ],
     events: [{ event: "rowClick", label: "On Row Click" }],
+    slots: [{ key: "content", label: "Table Parts" }],
     supportsTableColumns: true,
+  },
+  "table-header": {
+    componentType: "table-header",
+    props: [...COMMON_GUARD_PROPS],
+    events: [],
+    slots: [{ key: "content", label: "Header Rows" }],
+  },
+  "table-body": {
+    componentType: "table-body",
+    props: [
+      { key: "rows", label: "Rows Array", kind: "array", category: "input" },
+      { key: "emptyText", label: "Empty Row Message", kind: "text", category: "content", placeholder: "No records found" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Body Rows" }],
+  },
+  "table-footer": {
+    componentType: "table-footer",
+    props: [...COMMON_GUARD_PROPS],
+    events: [],
+    slots: [{ key: "content", label: "Footer Rows" }],
+  },
+  "table-row": {
+    componentType: "table-row",
+    props: [...COMMON_GUARD_PROPS],
+    events: [{ event: "click", label: "On Row Click" }],
+    slots: [{ key: "content", label: "Cells" }],
+  },
+  "table-head": {
+    componentType: "table-head",
+    props: [
+      { key: "label", label: "Header Text", kind: "text", category: "content", placeholder: "Column" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Header Content" }],
+  },
+  "table-cell": {
+    componentType: "table-cell",
+    props: [
+      { key: "label", label: "Cell Text", kind: "text", category: "content", placeholder: "Value" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Cell Content" }],
+  },
+  "table-caption": {
+    componentType: "table-caption",
+    props: [
+      { key: "label", label: "Caption", kind: "text", category: "content", placeholder: "A list of your recent invoices." },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Caption Content" }],
   },
   card: {
     componentType: "card",
@@ -1681,15 +1740,40 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     ],
     events: [{ event: "change", label: "On Page Change" }],
   },
-  chat: {
-    componentType: "chat",
+  "model-selector": {
+    componentType: "model-selector",
     props: [
-      { key: "chatTitle", label: "Chat Title", kind: "text", category: "content", placeholder: "AI Assistant" },
-      { key: "chatPlaceholder", label: "Input Placeholder", kind: "text", category: "content", placeholder: "Ask anything..." },
-      { key: "chatEmptyTitle", label: "Empty Heading", kind: "text", category: "content", placeholder: "How can I help?" },
-      { key: "messages", label: "Messages Array", kind: "array", category: "input" },
+      { key: "placeholder", label: "Prompt Placeholder", kind: "text", category: "content", placeholder: "Ask the agent to change your code..." },
+      {
+        key: "selectedModel",
+        label: "Default Model",
+        kind: "enum",
+        category: "content",
+        defaultValue: "gpt-5",
+        enumOptions: [
+          { value: "gpt-5", label: "GPT-5" },
+          { value: "gpt-5-mini", label: "GPT-5 mini" },
+          { value: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
+          { value: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
+        ],
+      },
+      {
+        key: "reasoningEffort",
+        label: "Reasoning Effort",
+        kind: "enum",
+        category: "content",
+        defaultValue: "medium",
+        enumOptions: [
+          { value: "low", label: "Low" },
+          { value: "medium", label: "Medium" },
+          { value: "high", label: "High" },
+        ],
+      },
+      { key: "value", label: "Prompt Text", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
     ],
-    events: [{ event: "submit", label: "On Send Message" }],
+    events: [{ event: "submit", label: "On Send Prompt" }],
+    slots: [{ key: "content", label: "Model Selector Parts" }],
   },
   topbar: {
     componentType: "topbar",
@@ -1778,6 +1862,72 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     events: [
       { event: "click", label: "On Click" },
     ],
+  },
+  chat: {
+    componentType: "chat",
+    props: [
+      { key: "chatTitle", label: "Chat Title", kind: "text", category: "content", placeholder: "AI Assistant" },
+      { key: "placeholder", label: "Input Placeholder", kind: "text", category: "content", placeholder: "Ask anything..." },
+      { key: "chatEmptyTitle", label: "Empty Title", kind: "text", category: "content", placeholder: "Start a conversation" },
+      { key: "chatEmptyDescription", label: "Empty Description", kind: "text", category: "content", placeholder: "Send a message to begin." },
+      { key: "chatShowAvatars", label: "Show Avatars", kind: "boolean", category: "content", defaultValue: true },
+      { key: "chatAutoScroll", label: "Auto Scroll", kind: "boolean", category: "content", defaultValue: true },
+      { key: "messages", label: "Messages Array", kind: "array", category: "input" },
+      { key: "value", label: "Input Draft", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "submit", label: "On Send Message" }],
+    slots: [{ key: "content", label: "Chat Parts" }],
+  },
+  "chat-header": {
+    componentType: "chat-header",
+    props: [
+      { key: "label", label: "Title", kind: "text", category: "content", placeholder: "Chat" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Header Content" }],
+  },
+  "message-scroller": {
+    componentType: "message-scroller",
+    props: [
+      { key: "chatAutoScroll", label: "Auto Scroll", kind: "boolean", category: "content", defaultValue: true },
+      { key: "messages", label: "Messages Array", kind: "array", category: "input" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Messages" }],
+  },
+  "chat-message": {
+    componentType: "chat-message",
+    props: [
+      { key: "label", label: "Message Text", kind: "text", category: "content", placeholder: "Hello! How can I help?" },
+      {
+        key: "variant",
+        label: "Role",
+        kind: "enum",
+        category: "content",
+        defaultValue: "assistant",
+        enumOptions: [
+          { value: "assistant", label: "Assistant" },
+          { value: "user", label: "User" },
+        ],
+      },
+      { key: "chatShowAvatars", label: "Show Avatar", kind: "boolean", category: "content", defaultValue: true },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Message Content" }],
+  },
+  "chat-input": {
+    componentType: "chat-input",
+    props: [
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Ask anything..." },
+      { key: "value", label: "Input Draft", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "submit", label: "On Send Message" }],
+    slots: [{ key: "content", label: "Input Content" }],
   },
 };
 
@@ -1916,20 +2066,17 @@ export function resolveNodeBinding(
     case "pressed":
     case "open":
     case "rows":
-    case "messages":
     case "page": {
       const stateName =
         node.valueStateName ||
         pm.valueBinding ||
         pm.checkedBinding ||
-        pm.progressValueBinding ||
-        pm.chatMessagesBinding;
+        pm.progressValueBinding;
       const storeName =
         node.valueStoreName ||
         pm.valueStoreName ||
         pm.checkedStoreName ||
-        pm.progressValueStoreName ||
-        pm.chatMessagesStoreName;
+        pm.progressValueStoreName;
       if (stateName) {
         return {
           kind: "state",
@@ -1980,12 +2127,6 @@ export function resolveNodeBinding(
       }
       return undefined;
 
-    case "chatTitle":
-      return { kind: "static", value: pm.chatTitle || node.label || node.name || "AI Chat" };
-    case "chatPlaceholder":
-      return { kind: "static", value: pm.chatPlaceholder || "Type a message..." };
-    case "chatEmptyTitle":
-      return { kind: "static", value: pm.chatEmptyTitle || "AI Chat Thread" };
     case "topbarTitle":
       return { kind: "static", value: pm.topbarTitle || node.label || node.name || "App" };
     case "showAuthButtons":

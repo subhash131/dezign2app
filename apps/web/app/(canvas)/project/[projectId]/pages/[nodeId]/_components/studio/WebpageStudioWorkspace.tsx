@@ -14,7 +14,6 @@ import {
   StudioFrameDisplay,
   StudioFrameNode,
   StudioNode,
-  StudioNodeRecord,
   ThemeDesignTokens,
   buildDefaultStudioNode,
   countChildrenSlots,
@@ -25,7 +24,6 @@ import {
   findStudioNodeById,
   flattenStudioTreeToRecords,
   groupStudioNodesInFrame,
-  hydrateStudioTreeFromRecords,
   insertStudioNode,
   isSidebarStudioNode,
   moveStudioNode,
@@ -40,6 +38,7 @@ import {
 import { BackendEdge, BackendNode } from "@/types/canvas";
 import { compileWebPageNode, compileWebPageNodes } from "@/lib/compiler/compileWebPageNode";
 import { compileUiPackage } from "@/lib/compiler/compileUiPackage";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { isElectron, getElectronAPI } from "@/lib/electron";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
@@ -102,6 +101,7 @@ import { StudioRightInspector } from "./StudioRightInspector";
 import { CustomComponentDialog } from "./CustomComponentDialog";
 import {
   StudioDocumentRecord,
+  buildStudioDocsMap,
   isLayoutPageNode,
   listWebAppRouterEntries,
   mergeStudioDocumentsIntoNodes,
@@ -373,73 +373,15 @@ export function WebpageStudioWorkspace({
   });
   const upsertStudioDocument = useMutation(api.canvas.upsertStudioDocument);
   const syncPageStudioNodes = useMutation(api.canvas.syncPageStudioNodes);
+  const endpoints = useBackendCanvasStore((s) => s.endpoints);
+  const events = useBackendCanvasStore((s) => s.events);
 
   const [localStudioDocs, setLocalStudioDocs] = useState<
     Record<string, StudioDocumentRecord>
   >({});
 
   const studioDocsMap = useMemo(() => {
-    const nodesByPage = new Map<string, StudioNodeRecord[]>();
-    if (Array.isArray(dbStudioNodes)) {
-      for (const row of dbStudioNodes) {
-        const record: StudioNodeRecord | null =
-          row.nodeType === "frame" && row.frameLayout
-            ? {
-                ...row,
-                nodeType: "frame",
-                frameLayout: row.frameLayout,
-              }
-            : row.nodeType === "children-slot"
-              ? {
-                  ...row,
-                  nodeType: "children-slot",
-                }
-              : row.nodeType === "component" && row.componentType
-                ? {
-                    ...row,
-                    nodeType: "component",
-                    componentType: row.componentType,
-                  }
-                : null;
-        if (!record) continue;
-        const list = nodesByPage.get(row.pageNodeId) ?? [];
-        list.push(record);
-        nodesByPage.set(row.pageNodeId, list);
-      }
-    }
-
-    const merged: Record<string, StudioDocumentRecord> = {};
-    if (Array.isArray(dbStudioDocs)) {
-      for (const doc of dbStudioDocs) {
-        const pageRecords = nodesByPage.get(doc.nodeId) ?? [];
-        const hydratedRoot =
-          pageRecords.length > 0 ? hydrateStudioTreeFromRecords(pageRecords) ?? undefined : undefined;
-        merged[doc.nodeId] = {
-          nodeId: doc.nodeId,
-          docType: doc.docType,
-          studioSchemaVersion: doc.studioSchemaVersion,
-          studioRoot: hydratedRoot,
-          layoutScope: doc.layoutScope,
-          customComponents: doc.customComponents,
-          themeTokens: doc.themeTokens,
-          updatedAt: doc.updatedAt,
-        };
-      }
-    }
-    for (const [pageId, pageRecords] of nodesByPage.entries()) {
-      if (!merged[pageId] && pageRecords.length > 0) {
-        const hydratedRoot = hydrateStudioTreeFromRecords(pageRecords);
-        if (hydratedRoot) {
-          merged[pageId] = {
-            nodeId: pageId,
-            docType: "page",
-            studioSchemaVersion: 2,
-            studioRoot: hydratedRoot,
-            updatedAt: 0,
-          };
-        }
-      }
-    }
+    const merged = buildStudioDocsMap(dbStudioDocs, dbStudioNodes);
     for (const [nodeId, localDoc] of Object.entries(localStudioDocs)) {
       const dbDoc = merged[nodeId];
       if (!dbDoc || (localDoc.updatedAt ?? 0) >= (dbDoc.updatedAt ?? 0)) {
@@ -1498,7 +1440,7 @@ export function WebpageStudioWorkspace({
     [effectiveWebAppNode, themeTokens, studioDocsMap, upsertStudioDocument, projectId],
   );
 
-  // Compile Next.js App Router layouts + page into isolated .studio-generated/
+  // Compile Next.js App Router layouts + page into apps/<appSlug>/ and packages/ui/
   const handleCompileAndSyncToDisk = useCallback(async () => {
     setIsSyncing(true);
     try {
@@ -1530,8 +1472,8 @@ export function WebpageStudioWorkspace({
         routerWebPages.length > 0
           ? compileWebPageNodes(
               routerWebPages,
-              [],
-              [],
+              endpoints,
+              events,
               updatedAllNodes,
               allEdges,
               projectName,
@@ -1541,8 +1483,8 @@ export function WebpageStudioWorkspace({
             )
           : compileWebPageNode(
               updatedActiveNode,
-              [],
-              [],
+              endpoints,
+              events,
               updatedAllNodes,
               allEdges,
               projectName,
@@ -1556,15 +1498,13 @@ export function WebpageStudioWorkspace({
         relPath.replace(/\\/g, "/").replace(/^\/+/, "");
       const filesToWrite = [
         ...compiled.files.map((f) => ({
-          filename: `${STUDIO_GENERATED_DIR}/apps/${appSlug}/${normalizeRelPath(f.filename)}`,
+          filename: `apps/${appSlug}/${normalizeRelPath(f.filename)}`,
           content: f.content,
         })),
-        ...uiPkg.files
-          .filter((f) => f.filename.endsWith("globals.css"))
-          .map((f) => ({
-            filename: `${STUDIO_GENERATED_DIR}/packages/ui/${normalizeRelPath(f.filename)}`,
-            content: f.content,
-          })),
+        ...uiPkg.files.map((f) => ({
+          filename: `packages/ui/${normalizeRelPath(f.filename)}`,
+          content: f.content,
+        })),
       ];
 
       if (isElectron() && outputDir) {
@@ -1573,14 +1513,14 @@ export function WebpageStudioWorkspace({
           await electronApi.fs.writeProject(outputDir, filesToWrite, { cleanStale: false });
           onFilesSynced?.();
           toast.success(
-            `Generated ${filesToWrite.length} Next.js App Router files in ${STUDIO_GENERATED_DIR}/`,
+            `Generated ${filesToWrite.length} Next.js App Router & UI files into apps/${appSlug}/`,
           );
           return;
         }
       }
 
       toast.success(
-        `Compiled ${filesToWrite.length} files (target: ${STUDIO_GENERATED_DIR}/)`,
+        `Compiled ${filesToWrite.length} files (target: apps/${appSlug}/)`,
       );
     } catch (err) {
       console.error("[WebpageStudio] Compile sync failed:", err);
@@ -1593,6 +1533,8 @@ export function WebpageStudioWorkspace({
     studioRoot,
     effectiveWebAppNode,
     effectiveAllNodes,
+    endpoints,
+    events,
     allEdges,
     appRouterEntries,
     projectName,
@@ -1790,8 +1732,7 @@ export function WebpageStudioWorkspace({
           Work in Progress
         </span>
         <span className="truncate">
-          Webpage Studio (Next.js App Router + Auto-Layout) — generated files are isolated in{" "}
-          <code className="font-mono font-semibold">{STUDIO_GENERATED_DIR}/</code> and will not affect your app build.
+          Webpage Studio (Next.js App Router + Auto-Layout) — edits sync to your app pages when compiled.
         </span>
       </div>
 
@@ -1999,7 +1940,7 @@ export function WebpageStudioWorkspace({
             size="sm"
             disabled={isSyncing || isRemoving}
             onClick={handleCompileAndSyncToDisk}
-            title={`Generate Studio code & UI files into ${STUDIO_GENERATED_DIR}/ (isolated from app build)`}
+            title="Generate Studio code & UI files into apps/ and packages/ui/"
             className="h-7 px-3 text-[11px] gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />

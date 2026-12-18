@@ -868,6 +868,136 @@ export function InspectorStyleTab({
           );
         })()}
 
+      {/* Table Configuration (directly in Style tab) */}
+      {selectedNode.nodeType === "component" &&
+        selectedNode.componentType === "table" && (() => {
+          const existingCols = selectedNode.collectionConfig?.columns || [
+            { id: "col-name", header: "Name", accessorPath: "name", cellKind: "text" as const },
+            { id: "col-status", header: "Status", accessorPath: "status", cellKind: "badge" as const },
+            { id: "col-updated", header: "Updated", accessorPath: "updatedAt", cellKind: "text" as const },
+          ];
+          const colCount = existingCols.length;
+          const previewRows = selectedNode.propMappings?.tablePreviewRows ?? 2;
+
+          const setColumnCount = (nextCountRaw: number) => {
+            const nextCount = Math.max(1, Math.min(12, Math.floor(nextCountRaw)));
+            const nextCols = [...existingCols];
+            while (nextCols.length < nextCount) {
+              const idx = nextCols.length + 1;
+              nextCols.push({
+                id: `col-${idx}`,
+                header: `Column ${idx}`,
+                accessorPath: `col${idx}`,
+                cellKind: "text",
+              });
+            }
+            if (nextCols.length > nextCount) {
+              nextCols.length = nextCount;
+            }
+            onUpdateNode(selectedNode.id, {
+              collectionConfig: {
+                ...(selectedNode.collectionConfig || {}),
+                columns: nextCols,
+              },
+            });
+          };
+
+          const setPreviewRows = (nextRowsRaw: number) => {
+            const nextRows = Math.max(1, Math.min(20, Math.floor(nextRowsRaw)));
+            onUpdateNode(selectedNode.id, {
+              propMappings: {
+                ...(selectedNode.propMappings || {}),
+                tablePreviewRows: nextRows,
+              },
+            });
+          };
+
+          return (
+            <div className="space-y-2.5 pt-2 border-t border-border/50">
+              <Label className="text-[11px] font-semibold">Table</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Columns</Label>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={() => setColumnCount(colCount - 1)}
+                      disabled={colCount <= 1}
+                      aria-label="Decrease columns"
+                      className="h-7 w-7 shrink-0"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </Button>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={colCount}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        if (Number.isFinite(n) && n >= 1) setColumnCount(n);
+                      }}
+                      className="h-7 text-xs text-center"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={() => setColumnCount(colCount + 1)}
+                      disabled={colCount >= 12}
+                      aria-label="Increase columns"
+                      className="h-7 w-7 shrink-0"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Preview Rows</Label>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={() => setPreviewRows(previewRows - 1)}
+                      disabled={previewRows <= 1}
+                      aria-label="Decrease preview rows"
+                      className="h-7 w-7 shrink-0"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </Button>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={previewRows}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        if (Number.isFinite(n) && n >= 1) setPreviewRows(n);
+                      }}
+                      className="h-7 text-xs text-center"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={() => setPreviewRows(previewRows + 1)}
+                      disabled={previewRows >= 20}
+                      aria-label="Increase preview rows"
+                      className="h-7 w-7 shrink-0"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
       {/* Framer Link Section (Next.js <Link>) */}
       {!isOverlayComponent &&
         ((selectedNode.nodeType === "frame" && !isRootNode) ||

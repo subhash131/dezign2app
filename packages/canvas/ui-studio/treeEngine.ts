@@ -35,11 +35,17 @@ export {
 } from "./treeEngine/treeOps";
 
 export {
+  createDefaultChatSlots,
+  createDefaultModelSelectorSlots,
   createDefaultOverlayChildren,
   createDefaultSidebarSlots,
+  createDefaultTableSlots,
+  ensureChatSlots,
+  ensureModelSelectorSlots,
   ensureOverlaySlots,
   ensureSidebarGroupSlots,
   ensureSidebarSlots,
+  ensureTableSlots,
 } from "./treeEngine/slots";
 
 export {
