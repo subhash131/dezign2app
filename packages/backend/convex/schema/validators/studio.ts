@@ -625,6 +625,17 @@ export const componentPropMappingsValidator = v.object({
       v.literal("secondary"),
     ),
   ),
+  datePickerVariant: v.optional(
+    v.union(v.literal("button"), v.literal("input")),
+  ),
+  dateFormat: v.optional(
+    v.union(
+      v.literal("PPP"),
+      v.literal("PP"),
+      v.literal("P"),
+      v.literal("yyyy-MM-dd"),
+    ),
+  ),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

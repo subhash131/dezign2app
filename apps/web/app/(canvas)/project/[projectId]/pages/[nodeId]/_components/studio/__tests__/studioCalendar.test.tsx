@@ -180,4 +180,86 @@ describe("Calendar Studio primitive & compiler", () => {
       }),
     );
   });
+
+  it("renders Date Picker (button & input variants), Style tab controls, and compiles Popover+Calendar", () => {
+    const built = buildDefaultStudioNode({
+      id: "dp-1",
+      name: "Date Picker",
+      componentType: "date-picker",
+    });
+    if (built.nodeType !== "component") {
+      throw new Error("Expected component node");
+    }
+    built.propMappings = {
+      placeholder: "Select birth date",
+      datePickerVariant: "input",
+      dateFormat: "yyyy-MM-dd",
+      calendarMode: "single",
+      captionLayout: "dropdown",
+      showWeekNumber: true,
+    };
+
+    const { container } = render(
+      <StudioNodeRenderer
+        node={built}
+        viewport="desktop"
+        selectedNodeId={built.id}
+        hoveredNodeId={null}
+        readOnly={false}
+        devicePreview={false}
+        showInlineSelection={true}
+        customComponents={[]}
+        motionReplayKey={0}
+        onSelectNode={vi.fn()}
+        onHoverNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+      />,
+    );
+
+    const dpEl = container.querySelector('[data-slot="date-picker"]');
+    expect(dpEl).toBeTruthy();
+    const inputEl = container.querySelector("input");
+    expect(inputEl?.getAttribute("placeholder")).toBe("Select birth date");
+
+    const { container: styleContainer } = render(
+      <InspectorStyleTab
+        selectedNode={built}
+        isRootNode={false}
+        isSidebarNode={false}
+        effectiveBox={{ position: "relative", widthMode: "fill", heightMode: "hug" }}
+        style={{}}
+        allStateObjects={[]}
+        appRouterEntries={[]}
+        onSwitchToDataTab={vi.fn()}
+        onUpdateNode={vi.fn()}
+        onPatchLayout={vi.fn()}
+        onPatchStyle={vi.fn()}
+        onWrapInFrame={vi.fn()}
+        onUnwrapFrame={vi.fn()}
+        onOpenOverlayArtboard={vi.fn()}
+        onSaveAsCustomComponent={vi.fn()}
+      />,
+    );
+    expect(styleContainer.textContent).toContain("Trigger Style");
+    expect(styleContainer.textContent).toContain("Date Format");
+    expect(styleContainer.textContent).toContain("Selection Mode");
+
+    const root = buildDefaultPageStudioRoot("DatePickerTest");
+    const updatedRoot = insertStudioNode(root, root.id, built);
+    if (updatedRoot.nodeType !== "frame") {
+      throw new Error("Expected frame root");
+    }
+    const files = compileStudioTreeToFiles({
+      rootFrame: updatedRoot,
+      outputDir: "app/date-picker-test",
+      compName: "DatePickerTestPage",
+    });
+    const uiCode = files.map((f) => f.content).join("\n");
+    expect(uiCode).toContain("@workspace/ui/components/popover");
+    expect(uiCode).toContain("@workspace/ui/components/calendar");
+    expect(uiCode).toContain("date-fns");
+    expect(uiCode).toContain("<Popover>");
+    expect(uiCode).toContain('captionLayout="dropdown"');
+    expect(uiCode).toContain("showWeekNumber");
+  });
 });

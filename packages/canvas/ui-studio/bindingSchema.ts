@@ -608,6 +608,15 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     ],
     events: [{ event: "select", label: "On Date Select" }],
   },
+  "date-picker": {
+    componentType: "date-picker",
+    props: [
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Pick a date" },
+      { key: "value", label: "Selected Date(s)", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "select", label: "On Date Select" }],
+  },
   field: {
     componentType: "field",
     props: [

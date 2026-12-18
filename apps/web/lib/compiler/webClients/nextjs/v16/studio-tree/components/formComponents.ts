@@ -598,6 +598,97 @@ export function renderFormComponentJsx(
           : "";
       return `<Calendar mode="${mode}"${captionAttr}${weekAttr}${outsideAttr}${btnVarAttr}${valProps}${disabledAttr} />`;
     }
+    case "date-picker": {
+      ctx.addShadcnImport("@workspace/ui/components/popover", [
+        "Popover",
+        "PopoverContent",
+        "PopoverTrigger",
+      ]);
+      ctx.addShadcnImport("@workspace/ui/components/calendar", ["Calendar"]);
+      ctx.addShadcnImport("@workspace/ui/components/button", ["Button"]);
+      ctx.addShadcnImport("date-fns", ["format"]);
+      ctx.lucideImports.add("Calendar as CalendarIcon");
+
+      const dpVariantRes = ctx.resolveBindingExpr(item, "datePickerVariant");
+      const rawDpVariant =
+        dpVariantRes.isStatic && dpVariantRes.staticValue
+          ? String(dpVariantRes.staticValue)
+          : item.propMappings?.datePickerVariant || "button";
+      const isInputVariant = rawDpVariant === "input";
+      if (isInputVariant) {
+        ctx.addShadcnImport("@workspace/ui/components/input", ["Input"]);
+      }
+
+      const dpFormatRes = ctx.resolveBindingExpr(item, "dateFormat");
+      const rawDpFormat =
+        dpFormatRes.isStatic && dpFormatRes.staticValue
+          ? String(dpFormatRes.staticValue)
+          : item.propMappings?.dateFormat || "PPP";
+      const dateFormat =
+        rawDpFormat === "PP" || rawDpFormat === "P" || rawDpFormat === "yyyy-MM-dd"
+          ? rawDpFormat
+          : "PPP";
+
+      const phRes = ctx.resolveBindingExpr(item, "placeholder");
+      const placeholder =
+        phRes.isStatic && phRes.staticValue
+          ? String(phRes.staticValue)
+          : item.propMappings?.placeholder || "Pick a date";
+
+      const modeRes = ctx.resolveBindingExpr(item, "calendarMode");
+      const rawMode =
+        modeRes.isStatic && modeRes.staticValue
+          ? String(modeRes.staticValue)
+          : item.propMappings?.calendarMode || "single";
+      const mode = rawMode === "range" || rawMode === "multiple" ? rawMode : "single";
+
+      const captionRes = ctx.resolveBindingExpr(item, "captionLayout");
+      const rawCaption =
+        captionRes.isStatic && captionRes.staticValue
+          ? String(captionRes.staticValue)
+          : item.propMappings?.captionLayout || "label";
+      const captionAttr =
+        rawCaption === "dropdown" ||
+        rawCaption === "dropdown-months" ||
+        rawCaption === "dropdown-years"
+          ? ` captionLayout="${rawCaption}"`
+          : "";
+      const weekRes = ctx.resolveBindingExpr(item, "showWeekNumber");
+      const showWeekNumber =
+        item.propMappings?.showWeekNumber !== undefined
+          ? Boolean(item.propMappings.showWeekNumber)
+          : weekRes.isStatic
+            ? Boolean(weekRes.staticValue)
+            : false;
+      const weekAttr = showWeekNumber ? " showWeekNumber" : "";
+      const outsideRes = ctx.resolveBindingExpr(item, "showOutsideDays");
+      const showOutsideDays =
+        item.propMappings?.showOutsideDays !== undefined
+          ? item.propMappings.showOutsideDays !== false
+          : outsideRes.isStatic
+            ? outsideRes.staticValue !== false
+            : true;
+      const outsideAttr = showOutsideDays ? "" : " showOutsideDays={false}";
+      const btnVarRes = ctx.resolveBindingExpr(item, "buttonVariant");
+      const rawBtnVar =
+        btnVarRes.isStatic && btnVarRes.staticValue
+          ? String(btnVarRes.staticValue)
+          : item.propMappings?.buttonVariant || "ghost";
+      const btnVarAttr =
+        rawBtnVar === "outline" || rawBtnVar === "default" || rawBtnVar === "secondary"
+          ? ` buttonVariant="${rawBtnVar}"`
+          : "";
+      const valProps =
+        valExpr && setterVar
+          ? ` selected={${valExpr} ? new Date(String(${valExpr})) : undefined} onSelect={(d) => ${setterVar}(d ? d.toISOString() : "")}`
+          : "";
+
+      const triggerJsx = isInputVariant
+        ? `<div className="relative flex items-center w-full"><Input placeholder=${JSON.stringify(placeholder)} value={${valExpr ? `${valExpr} ? format(new Date(String(${valExpr})), ${JSON.stringify(dateFormat)}) : ""` : `""`}} readOnly${disabledAttr} className="pr-8" /><PopoverTrigger asChild><Button type="button" variant="ghost" size="icon"${disabledAttr} className="absolute right-1 size-7"><CalendarIcon className="size-4" /></Button></PopoverTrigger></div>`
+        : `<PopoverTrigger asChild><Button variant="outline"${disabledAttr} className="w-full justify-start text-left font-normal"><CalendarIcon className="mr-2 size-4" />{${valExpr ? `${valExpr} ? format(new Date(String(${valExpr})), ${JSON.stringify(dateFormat)}) : <span>${placeholder}</span>` : `<span>${placeholder}</span>`}}</Button></PopoverTrigger>`;
+
+      return `<Popover>${triggerJsx}<PopoverContent className="w-auto p-0"><Calendar mode="${mode}"${captionAttr}${weekAttr}${outsideAttr}${btnVarAttr}${valProps}${disabledAttr} /></PopoverContent></Popover>`;
+    }
     case "field": {
       ctx.addShadcnImport("@workspace/ui/components/field", [
         "Field",

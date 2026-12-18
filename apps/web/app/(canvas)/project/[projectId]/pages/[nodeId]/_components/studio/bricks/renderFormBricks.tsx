@@ -45,7 +45,7 @@ import {
   AlertDialogCancel,
 } from "@workspace/ui/components/alert-dialog";
 import { DialogClose } from "@workspace/ui/components/dialog";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, Minus } from "lucide-react";
+import { Calendar as CalendarIcon, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, Minus } from "lucide-react";
 import { StudioLucideIcon } from "../studioIcons";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -702,6 +702,118 @@ function PreviewCalendar({
         ))}
       </div>
     </div>
+  );
+}
+
+function PreviewDatePicker({
+  variant,
+  dateFormat,
+  placeholder,
+  mode,
+  captionLayout,
+  showWeekNumber,
+  showOutsideDays,
+  buttonVariant,
+  disabled,
+  badgeToken,
+  devicePreview,
+}: {
+  variant: "button" | "input";
+  dateFormat: "PPP" | "PP" | "P" | "yyyy-MM-dd";
+  placeholder: string;
+  mode: "single" | "range" | "multiple";
+  captionLayout: "label" | "dropdown" | "dropdown-months" | "dropdown-years";
+  showWeekNumber: boolean;
+  showOutsideDays: boolean;
+  buttonVariant: "ghost" | "outline" | "default" | "secondary";
+  disabled: boolean;
+  badgeToken?: string;
+  devicePreview: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [hasPicked, setHasPicked] = useState(false);
+
+  const formattedSample =
+    dateFormat === "yyyy-MM-dd"
+      ? "2026-12-09"
+      : dateFormat === "P"
+        ? "12/09/2026"
+        : "December 9, 2026";
+
+  const displayLabel = hasPicked
+    ? mode === "range"
+      ? `${formattedSample} – Dec 12, 2026`
+      : formattedSample
+    : placeholder || "Pick a date";
+
+  return (
+    <Popover open={devicePreview ? open : false} onOpenChange={devicePreview ? setOpen : undefined}>
+      <PopoverTrigger asChild>
+        {variant === "input" ? (
+          <div
+            data-slot="date-picker"
+            className={cn(
+              "relative flex items-center w-full",
+              !devicePreview && "pointer-events-none",
+            )}
+          >
+            <Input
+              readOnly={!devicePreview}
+              disabled={disabled}
+              value={hasPicked ? displayLabel : ""}
+              placeholder={placeholder || "Pick a date"}
+              onChange={() => {}}
+              className="h-8 text-xs pr-8"
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={!devicePreview || disabled}
+              onClick={() => devicePreview && setOpen((prev) => !prev)}
+              className="absolute right-1 size-6 p-0"
+              aria-label="Open calendar"
+            >
+              <CalendarIcon className="size-3.5 text-muted-foreground" />
+            </Button>
+          </div>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            data-slot="date-picker"
+            data-empty={!hasPicked || undefined}
+            disabled={disabled}
+            onClick={() => devicePreview && setOpen((prev) => !prev)}
+            className={cn(
+              "w-full h-8 justify-start text-left font-normal text-xs",
+              !hasPicked && "text-muted-foreground",
+              !devicePreview && "pointer-events-none",
+            )}
+          >
+            <CalendarIcon className="mr-2 size-3.5 shrink-0" />
+            <span className="truncate">{displayLabel}</span>
+            {!devicePreview && badgeToken && (
+              <span className="ml-auto text-[9px] font-mono text-sky-400">{badgeToken}</span>
+            )}
+          </Button>
+        )}
+      </PopoverTrigger>
+      <PopoverContent className="w-auto p-0" align="start">
+        <div onClick={() => devicePreview && setHasPicked(true)}>
+          <PreviewCalendar
+            mode={mode}
+            captionLayout={captionLayout}
+            showWeekNumber={showWeekNumber}
+            showOutsideDays={showOutsideDays}
+            buttonVariant={buttonVariant}
+            disabled={disabled}
+            badgeToken={badgeToken}
+            devicePreview={devicePreview}
+          />
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -2057,6 +2169,85 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       );
       return (
         <PreviewCalendar
+          mode={mode}
+          captionLayout={captionLayout}
+          showWeekNumber={showWeekNumber}
+          showOutsideDays={showOutsideDays}
+          buttonVariant={buttonVariant}
+          disabled={isDisabled}
+          badgeToken={valPrev.badgeToken}
+          devicePreview={devicePreview}
+        />
+      );
+    }
+    case "date-picker": {
+      const valPrev = resolvePreviewBinding(source, "value", "");
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        studioNode?.propMappings?.placeholder ?? "Pick a date",
+      ).text;
+      const rawVariant = resolvePreviewBinding(
+        source,
+        "datePickerVariant",
+        studioNode?.propMappings?.datePickerVariant ?? "button",
+      ).text;
+      const variant = rawVariant === "input" ? "input" : "button";
+      const rawFormat = resolvePreviewBinding(
+        source,
+        "dateFormat",
+        studioNode?.propMappings?.dateFormat ?? "PPP",
+      ).text;
+      const dateFormat =
+        rawFormat === "PP" || rawFormat === "P" || rawFormat === "yyyy-MM-dd"
+          ? rawFormat
+          : "PPP";
+      const rawMode = resolvePreviewBinding(
+        source,
+        "calendarMode",
+        studioNode?.propMappings?.calendarMode ?? "single",
+      ).text;
+      const mode = rawMode === "range" || rawMode === "multiple" ? rawMode : "single";
+      const rawCaption = resolvePreviewBinding(
+        source,
+        "captionLayout",
+        studioNode?.propMappings?.captionLayout ?? "label",
+      ).text;
+      const captionLayout =
+        rawCaption === "dropdown" ||
+        rawCaption === "dropdown-months" ||
+        rawCaption === "dropdown-years"
+          ? rawCaption
+          : "label";
+      const showWeekNumber = resolvePreviewBool(
+        source,
+        "showWeekNumber",
+        studioNode?.propMappings?.showWeekNumber ?? false,
+      );
+      const showOutsideDays = resolvePreviewBool(
+        source,
+        "showOutsideDays",
+        studioNode?.propMappings?.showOutsideDays ?? true,
+      );
+      const rawBtnVar = resolvePreviewBinding(
+        source,
+        "buttonVariant",
+        studioNode?.propMappings?.buttonVariant ?? "ghost",
+      ).text;
+      const buttonVariant =
+        rawBtnVar === "outline" || rawBtnVar === "default" || rawBtnVar === "secondary"
+          ? rawBtnVar
+          : "ghost";
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        studioNode?.propMappings?.disabled ?? false,
+      );
+      return (
+        <PreviewDatePicker
+          variant={variant}
+          dateFormat={dateFormat}
+          placeholder={placeholder}
           mode={mode}
           captionLayout={captionLayout}
           showWeekNumber={showWeekNumber}

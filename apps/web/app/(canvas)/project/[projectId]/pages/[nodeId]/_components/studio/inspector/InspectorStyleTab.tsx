@@ -378,9 +378,29 @@ export function InspectorStyleTab({
           );
         })()}
 
-      {/* Calendar Configuration (for Calendar bricks directly in Style tab) */}
+      {/* Calendar & Date Picker Configuration (directly in Style tab) */}
       {selectedNode.nodeType === "component" &&
-        selectedNode.componentType === "calendar" && (() => {
+        (selectedNode.componentType === "calendar" ||
+          selectedNode.componentType === "date-picker") && (() => {
+          const isDatePicker = selectedNode.componentType === "date-picker";
+          const dpVariantBinding = selectedNode.bindings?.datePickerVariant;
+          const rawDpVariant =
+            dpVariantBinding?.kind === "static"
+              ? String(dpVariantBinding.value ?? "button")
+              : selectedNode.propMappings?.datePickerVariant ?? "button";
+          const currentDpVariant: "button" | "input" =
+            rawDpVariant === "input" ? "input" : "button";
+
+          const dpFormatBinding = selectedNode.bindings?.dateFormat;
+          const rawDpFormat =
+            dpFormatBinding?.kind === "static"
+              ? String(dpFormatBinding.value ?? "PPP")
+              : selectedNode.propMappings?.dateFormat ?? "PPP";
+          const currentDpFormat: "PPP" | "PP" | "P" | "yyyy-MM-dd" =
+            rawDpFormat === "PP" || rawDpFormat === "P" || rawDpFormat === "yyyy-MM-dd"
+              ? rawDpFormat
+              : "PPP";
+
           const modeBinding = selectedNode.bindings?.calendarMode;
           const rawMode =
             modeBinding?.kind === "static"
@@ -424,11 +444,25 @@ export function InspectorStyleTab({
               : selectedNode.propMappings?.showOutsideDays ?? true;
 
           const updateCalendarProp = (
-            key: "calendarMode" | "captionLayout" | "buttonVariant" | "showWeekNumber" | "showOutsideDays",
+            key:
+              | "datePickerVariant"
+              | "dateFormat"
+              | "calendarMode"
+              | "captionLayout"
+              | "buttonVariant"
+              | "showWeekNumber"
+              | "showOutsideDays",
             value: string | boolean,
           ) => {
             const nextPropMappings = { ...(selectedNode.propMappings || {}) };
-            if (key === "calendarMode" && (value === "single" || value === "range" || value === "multiple")) {
+            if (key === "datePickerVariant" && (value === "button" || value === "input")) {
+              nextPropMappings.datePickerVariant = value;
+            } else if (
+              key === "dateFormat" &&
+              (value === "PPP" || value === "PP" || value === "P" || value === "yyyy-MM-dd")
+            ) {
+              nextPropMappings.dateFormat = value;
+            } else if (key === "calendarMode" && (value === "single" || value === "range" || value === "multiple")) {
               nextPropMappings.calendarMode = value;
             } else if (
               key === "captionLayout" &&
@@ -464,8 +498,54 @@ export function InspectorStyleTab({
             <div className="space-y-2.5 pt-2 border-t border-border/50">
               <Label className="text-[11px] font-semibold flex items-center gap-1">
                 <CalendarIcon className="w-3 h-3 text-muted-foreground" />
-                Calendar
+                {isDatePicker ? "Date Picker" : "Calendar"}
               </Label>
+
+              {isDatePicker && (
+                <>
+                  <div className="space-y-1">
+                    <Label className="text-[10px] text-muted-foreground">Trigger Style</Label>
+                    <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/50 p-0.5 border border-border/50">
+                      <button
+                        type="button"
+                        onClick={() => updateCalendarProp("datePickerVariant", "button")}
+                        className={`h-6 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                          currentDpVariant === "button"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Button
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateCalendarProp("datePickerVariant", "input")}
+                        className={`h-6 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                          currentDpVariant === "input"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Input
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-[10px] text-muted-foreground">Date Format</Label>
+                    <select
+                      value={currentDpFormat}
+                      onChange={(e) => updateCalendarProp("dateFormat", e.target.value)}
+                      className="w-full h-7 rounded-md border border-border/60 bg-background px-2 text-[11px] text-foreground outline-none focus:border-primary"
+                    >
+                      <option value="PPP">PPP (Dec 18, 2026)</option>
+                      <option value="PP">PP (Dec 18, 2026)</option>
+                      <option value="P">P (12/18/2026)</option>
+                      <option value="yyyy-MM-dd">ISO (2026-12-18)</option>
+                    </select>
+                  </div>
+                </>
+              )}
 
               <div className="space-y-1">
                 <Label className="text-[10px] text-muted-foreground">Selection Mode</Label>

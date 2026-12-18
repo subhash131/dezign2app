@@ -332,6 +332,10 @@ export interface ComponentPropMappings {
   showOutsideDays?: boolean;
   buttonVariant?: "ghost" | "outline" | "default" | "secondary";
 
+  // Date Picker
+  datePickerVariant?: "button" | "input";
+  dateFormat?: "PPP" | "PP" | "P" | "yyyy-MM-dd";
+
   // Collapsible
   defaultOpen?: boolean;
 
@@ -498,6 +502,7 @@ export type ComponentBindingType =
   | "toggle"
   | "toggle-group"
   | "calendar"
+  | "date-picker"
   | "field"
   | "progress"
   | "alert"
