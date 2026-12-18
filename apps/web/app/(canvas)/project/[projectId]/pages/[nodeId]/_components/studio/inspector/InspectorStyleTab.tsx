@@ -1,0 +1,420 @@
+"use client";
+
+import React from "react";
+import {
+  DesignStyleConfig,
+  PageStateObject,
+  SectionComponentBinding,
+  StudioBoxLayout,
+  StudioFrameDisplay,
+  StudioFrameLayout,
+  StudioNode,
+  StudioNodeLayoutPatch,
+  getLegoComponentSpec,
+} from "@workspace/canvas";
+import { Button } from "@workspace/ui/components/button";
+import { Input } from "@workspace/ui/components/input";
+import { Label } from "@workspace/ui/components/label";
+import {
+  Group,
+  Layers,
+  Link2,
+  Minus,
+  Plus,
+  Repeat,
+  Sparkles,
+  Ungroup,
+  Wand2,
+} from "lucide-react";
+import type { AppRouterTreeEntry } from "../studioLayoutUtils";
+import { StudioIconPicker } from "../StudioIconPicker";
+import { InspectorPositionSizeSection } from "./InspectorPositionSizeSection";
+import { InspectorFrameLayoutSection } from "./InspectorFrameLayoutSection";
+import { InspectorAppearanceSection } from "./InspectorAppearanceSection";
+
+interface InspectorStyleTabProps {
+  selectedNode: StudioNode;
+  isRootNode: boolean;
+  isSidebarNode: boolean;
+  effectiveBox: StudioBoxLayout;
+  effectiveFrameLayout?: StudioFrameLayout;
+  style: DesignStyleConfig;
+  allStateObjects: PageStateObject[];
+  appRouterEntries: AppRouterTreeEntry[];
+  onSwitchToDataTab: () => void;
+  onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
+  onPatchLayout: (patch: StudioNodeLayoutPatch) => void;
+  onPatchStyle: (patch: Partial<DesignStyleConfig>) => void;
+  onWrapInFrame: (nodeId: string, display?: StudioFrameDisplay) => void;
+  onUnwrapFrame: (frameId: string) => void;
+  onOpenOverlayArtboard: (nodeId: string) => void;
+  onSaveAsCustomComponent: (binding: SectionComponentBinding) => void;
+}
+
+export function InspectorStyleTab({
+  selectedNode,
+  isRootNode,
+  isSidebarNode,
+  effectiveBox,
+  effectiveFrameLayout,
+  style,
+  allStateObjects,
+  appRouterEntries,
+  onSwitchToDataTab,
+  onUpdateNode,
+  onPatchLayout,
+  onPatchStyle,
+  onWrapInFrame,
+  onUnwrapFrame,
+  onOpenOverlayArtboard,
+  onSaveAsCustomComponent,
+}: InspectorStyleTabProps) {
+  const spec =
+    selectedNode.nodeType === "component"
+      ? getLegoComponentSpec(selectedNode.componentType)
+      : null;
+
+  const isOverlayComponent =
+    selectedNode.nodeType === "component" &&
+    selectedNode.interactionKind === "overlay";
+
+  return (
+    <div className="space-y-4">
+      {selectedNode.nodeType === "component" &&
+        selectedNode.componentType === "sidebar" && (
+          <button
+            type="button"
+            onClick={onSwitchToDataTab}
+            className="w-full px-2.5 py-2 rounded-md border border-primary/35 bg-primary/10 hover:bg-primary/15 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+          >
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-foreground flex items-center gap-1.5">
+                <Wand2 className="w-3 h-3 text-primary shrink-0" />
+                <span>Edit Sidebar &amp; Fake Data</span>
+              </div>
+              <div className="text-[10px] text-muted-foreground truncate">
+                Configure groups, items, slots &amp; add components
+              </div>
+            </div>
+            <span className="text-[10px] font-medium text-primary shrink-0">
+              Open →
+            </span>
+          </button>
+        )}
+
+      <div className="space-y-1">
+        <Label className="text-[11px]">Name / Label</Label>
+        <Input
+          value={selectedNode.label || selectedNode.name}
+          onChange={(e) =>
+            onUpdateNode(selectedNode.id, {
+              label: e.target.value,
+              name: e.target.value || selectedNode.name,
+            })
+          }
+          className="h-7 text-xs"
+        />
+      </div>
+
+      {isOverlayComponent && (
+        <div className="space-y-1">
+          <Label className="text-[11px]">Trigger Label</Label>
+          <Input
+            value={selectedNode.overlayConfig?.triggerLabel ?? ""}
+            placeholder={selectedNode.label || selectedNode.name}
+            onChange={(e) =>
+              onUpdateNode(selectedNode.id, {
+                overlayConfig: {
+                  ...selectedNode.overlayConfig,
+                  triggerLabel: e.target.value,
+                },
+              })
+            }
+            className="h-7 text-xs"
+          />
+        </div>
+      )}
+
+      {/* Icon Picker & Sizing (for Icon bricks directly in Style tab) */}
+      {selectedNode.nodeType === "component" &&
+        selectedNode.componentType === "icon" && (() => {
+          const iconBinding = selectedNode.bindings?.icon;
+          const currentIcon =
+            iconBinding?.kind === "static"
+              ? String(iconBinding.value ?? "Sparkles")
+              : selectedNode.propMappings?.icon || "Sparkles";
+          const sizeBinding = selectedNode.bindings?.iconSize;
+          const currentSize =
+            sizeBinding?.kind === "static"
+              ? Number(sizeBinding.value ?? 20)
+              : selectedNode.propMappings?.iconSize ?? 20;
+          const swBinding = selectedNode.bindings?.iconStrokeWidth;
+          const currentStrokeWidth =
+            swBinding?.kind === "static"
+              ? Number(swBinding.value ?? 2)
+              : selectedNode.propMappings?.iconStrokeWidth ?? 2;
+
+          return (
+            <div className="space-y-2 pt-2 border-t border-border/50">
+              <Label className="text-[11px] font-semibold flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-muted-foreground" />
+                Icon
+              </Label>
+              <StudioIconPicker
+                value={currentIcon}
+                onChange={(nextIcon) =>
+                  onUpdateNode(selectedNode.id, {
+                    bindings: {
+                      ...selectedNode.bindings,
+                      icon: { kind: "static", value: nextIcon || "Sparkles" },
+                    },
+                  })
+                }
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Size (px)</Label>
+                  <Input
+                    type="number"
+                    min={8}
+                    max={128}
+                    value={currentSize}
+                    onChange={(e) =>
+                      onUpdateNode(selectedNode.id, {
+                        bindings: {
+                          ...selectedNode.bindings,
+                          iconSize: {
+                            kind: "static",
+                            value: Number(e.target.value) || 20,
+                          },
+                        },
+                      })
+                    }
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Stroke</Label>
+                  <Input
+                    type="number"
+                    min={0.5}
+                    max={4}
+                    step={0.25}
+                    value={currentStrokeWidth}
+                    onChange={(e) =>
+                      onUpdateNode(selectedNode.id, {
+                        bindings: {
+                          ...selectedNode.bindings,
+                          iconStrokeWidth: {
+                            kind: "static",
+                            value: Number(e.target.value) || 2,
+                          },
+                        },
+                      })
+                    }
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+      {/* Framer Link Section (Next.js <Link>) */}
+      {!isOverlayComponent && (
+        <div className="space-y-1.5 pt-2 border-t border-border/50">
+          <div className="flex items-center justify-between">
+            <Label className="text-[11px] font-semibold flex items-center gap-1">
+              <Link2 className="w-3 h-3 text-muted-foreground" />
+              Link
+            </Label>
+            {selectedNode.linkTo && (
+              <button
+                type="button"
+                onClick={() => onUpdateNode(selectedNode.id, { linkTo: undefined })}
+                className="text-muted-foreground hover:text-foreground cursor-pointer"
+                title="Clear Link"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+          <Input
+            list={`studio-routes-${selectedNode.id}`}
+            value={selectedNode.linkTo || ""}
+            onChange={(e) =>
+              onUpdateNode(selectedNode.id, { linkTo: e.target.value || undefined })
+            }
+            placeholder="Page or URL... (e.g. /dashboard)"
+            className="h-7 text-xs font-mono"
+          />
+          <datalist id={`studio-routes-${selectedNode.id}`}>
+            {appRouterEntries
+              .filter((e) => e.kind === "page")
+              .map((e) => (
+                <option key={e.node.id} value={e.routeUrl}>
+                  {e.label}
+                </option>
+              ))}
+          </datalist>
+        </div>
+      )}
+
+      <InspectorPositionSizeSection
+        box={effectiveBox}
+        isSidebarNode={isSidebarNode}
+        onPatchLayout={onPatchLayout}
+      />
+
+      {/* Framer Repeat (.map array binding) */}
+      {!isRootNode && selectedNode.nodeType !== "children-slot" && (
+        <div className="space-y-1.5 pt-2 border-t border-border/50">
+          <div className="flex items-center justify-between">
+            <Label className="text-[11px] font-semibold flex items-center gap-1">
+              <Repeat className="w-3 h-3 text-muted-foreground" />
+              Repeat (.map)
+            </Label>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateNode(selectedNode.id, {
+                  repeat: selectedNode.repeat?.enabled
+                    ? undefined
+                    : {
+                        enabled: true,
+                        arrayStateName: allStateObjects[0]?.name || "items",
+                        itemAlias: "item",
+                      },
+                })
+              }
+              className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+              title={selectedNode.repeat?.enabled ? "Remove Repeat" : "Add Array Repeat"}
+            >
+              {selectedNode.repeat?.enabled ? (
+                <Minus className="w-3 h-3" />
+              ) : (
+                <Plus className="w-3 h-3" />
+              )}
+            </button>
+          </div>
+          {selectedNode.repeat?.enabled && (
+            <div className="grid grid-cols-2 gap-1.5">
+              <Input
+                value={selectedNode.repeat.arrayStateName || ""}
+                onChange={(e) =>
+                  onUpdateNode(selectedNode.id, {
+                    repeat: {
+                      ...selectedNode.repeat!,
+                      arrayStateName: e.target.value,
+                    },
+                  })
+                }
+                placeholder="items"
+                className="h-7 text-xs font-mono"
+              />
+              <Input
+                value={selectedNode.repeat.itemAlias || "item"}
+                onChange={(e) =>
+                  onUpdateNode(selectedNode.id, {
+                    repeat: {
+                      ...selectedNode.repeat!,
+                      itemAlias: e.target.value,
+                    },
+                  })
+                }
+                placeholder="item"
+                className="h-7 text-xs font-mono"
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Frame Auto-Layout (Stack / Grid) */}
+      {selectedNode.nodeType === "frame" && effectiveFrameLayout && (
+        <InspectorFrameLayoutSection
+          selectedNode={selectedNode}
+          frameLayout={effectiveFrameLayout}
+          onPatchLayout={onPatchLayout}
+          onUpdateNode={onUpdateNode}
+        />
+      )}
+
+      {/* Appearance / Design Tokens */}
+      <InspectorAppearanceSection
+        selectedNode={selectedNode}
+        style={style}
+        supportedVariants={spec?.supportedVariants}
+        onUpdateNode={onUpdateNode}
+        onPatchStyle={onPatchStyle}
+      />
+
+      {/* Quick Frame / Overlay / Custom Actions */}
+      {!isRootNode && (
+        <div className="space-y-1.5 pt-2 border-t border-border/50">
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 text-[11px] gap-1"
+              onClick={() => onWrapInFrame(selectedNode.id, "stack-v")}
+              title="Wrap selection in Stack (Ctrl+G)"
+            >
+              <Group className="w-3 h-3" />
+              Wrap Stack
+            </Button>
+            {selectedNode.nodeType === "frame" && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 text-[11px] gap-1"
+                onClick={() => onUnwrapFrame(selectedNode.id)}
+                title="Ungroup Frame (Ctrl+Shift+G)"
+              >
+                <Ungroup className="w-3 h-3" />
+                Ungroup
+              </Button>
+            )}
+          </div>
+
+          {isOverlayComponent && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="w-full h-7 text-xs gap-1.5"
+              onClick={() => onOpenOverlayArtboard(selectedNode.id)}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Edit Overlay Sub-Artboard
+            </Button>
+          )}
+
+          {selectedNode.nodeType === "component" && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full h-7 text-xs gap-1.5"
+              onClick={() =>
+                onSaveAsCustomComponent({
+                  id: selectedNode.id,
+                  name: selectedNode.name,
+                  label: selectedNode.label,
+                  componentType: selectedNode.componentType,
+                  variant: selectedNode.variant,
+                  style: selectedNode.style,
+                })
+              }
+            >
+              <Sparkles className="w-3.5 h-3.5 text-primary" />
+              Save as Custom Component
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
