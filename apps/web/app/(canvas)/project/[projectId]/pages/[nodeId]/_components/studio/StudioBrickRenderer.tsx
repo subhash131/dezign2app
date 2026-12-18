@@ -28,6 +28,7 @@ import {
   StudioAccordionContext,
   StudioCollapsibleContext,
   StudioComboboxContext,
+  StudioOtpContext,
   StudioRadioGroupContext,
   StudioSelectContext,
   StudioTabsContext,
@@ -88,6 +89,7 @@ export function StudioBrickRenderer({
   const selectContext = React.useContext(StudioSelectContext);
   const radioGroupContext = React.useContext(StudioRadioGroupContext);
   const comboboxContext = React.useContext(StudioComboboxContext);
+  const otpContext = React.useContext(StudioOtpContext);
   const overlayCtx = React.useContext(StudioOverlayKindContext);
   const overlayKind = overlayCtx?.kind;
   const overlayInPortal = overlayCtx?.inPortal;
@@ -206,6 +208,7 @@ export function StudioBrickRenderer({
     selectContext,
     radioGroupContext,
     comboboxContext,
+    otpContext,
     overlayKind,
     overlayInPortal,
     overlayPortalContainer,

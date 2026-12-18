@@ -7,8 +7,10 @@ import { Input } from "@workspace/ui/components/input";
 import {
   InputGroup,
   InputGroupAddon,
+  InputGroupButton,
   InputGroupInput,
   InputGroupText,
+  InputGroupTextarea,
 } from "@workspace/ui/components/input-group";
 import { Textarea } from "@workspace/ui/components/textarea";
 import { Switch } from "@workspace/ui/components/switch";
@@ -43,7 +45,7 @@ import {
   AlertDialogCancel,
 } from "@workspace/ui/components/alert-dialog";
 import { DialogClose } from "@workspace/ui/components/dialog";
-import { Check, ChevronsUpDown } from "lucide-react";
+import { Check, ChevronsUpDown, Minus } from "lucide-react";
 import { StudioLucideIcon } from "../studioIcons";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -53,12 +55,74 @@ import {
 } from "../studioBindingPreview";
 import {
   StudioComboboxContext,
+  StudioOtpContext,
   StudioRadioGroupContext,
   StudioSelectContext,
   type BrickCollectionOption,
   type StudioBrickRenderContext,
 } from "./brickRendererTypes";
 import { InlineBrickText } from "./InlineBrickText";
+
+function InteractiveComposableOtp({
+  maxLength,
+  otpPattern,
+  disabled,
+  devicePreview,
+  children,
+}: {
+  maxLength: number;
+  otpPattern: "default" | "digits" | "digits_and_chars";
+  disabled: boolean;
+  devicePreview: boolean;
+  children: React.ReactNode;
+}) {
+  const [value, setValue] = useState("");
+  const [focused, setFocused] = useState(false);
+
+  const handleChange = (raw: string) => {
+    let filtered = raw;
+    if (otpPattern === "digits") {
+      filtered = raw.replace(/\D/g, "");
+    } else if (otpPattern === "digits_and_chars") {
+      filtered = raw.replace(/[^a-zA-Z0-9]/g, "");
+    }
+    setValue(filtered.slice(0, maxLength));
+  };
+
+  return (
+    <StudioOtpContext.Provider
+      value={{
+        inOtp: true,
+        value,
+        activeIndex: focused ? Math.min(value.length, maxLength - 1) : -1,
+      }}
+    >
+      <div
+        data-slot="input-otp"
+        data-disabled={disabled ? "true" : undefined}
+        className={cn(
+          "cn-input-otp relative flex items-center gap-2",
+          disabled && "opacity-50 pointer-events-none",
+        )}
+      >
+        {children}
+        {devicePreview && !disabled && (
+          <input
+            type="text"
+            inputMode={otpPattern === "digits" ? "numeric" : "text"}
+            maxLength={maxLength}
+            value={value}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onChange={(e) => handleChange(e.target.value)}
+            aria-label="OTP Input"
+            className="absolute inset-0 opacity-0 cursor-text"
+          />
+        )}
+      </div>
+    </StudioOtpContext.Provider>
+  );
+}
 
 function InteractiveComposableCombobox({
   defaultValue,
@@ -648,6 +712,21 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       );
     }
     case "input-group": {
+      if (slots?.content?.children.length) {
+        const isDisabled = resolvePreviewBool(
+          source,
+          "disabled",
+          Boolean(binding.propMappings?.disabled),
+        );
+        return (
+          <InputGroup
+            data-disabled={isDisabled ? "true" : undefined}
+            className="h-auto min-h-7"
+          >
+            {renderSlotOrFallback("content", null)}
+          </InputGroup>
+        );
+      }
       const prefix = resolvePreviewBinding(source, "prefixText", "https://").text;
       const suffix = resolvePreviewBinding(source, "suffixText", "").text;
       const placeholder = resolvePreviewBinding(source, "placeholder", "example.com").text;
@@ -686,8 +765,179 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
         </div>
       );
     }
+    case "input-group-input": {
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        labelText || "Search...",
+      ).text;
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      const isReadOnly = resolvePreviewBool(
+        source,
+        "readOnly",
+        Boolean(binding.propMappings?.readOnly),
+      );
+      const isInvalid = resolvePreviewBool(
+        source,
+        "invalid",
+        Boolean(binding.propMappings?.invalid),
+      );
+      return (
+        <InputGroupInput
+          placeholder={placeholder}
+          disabled={isDisabled}
+          readOnly={!devicePreview || isReadOnly}
+          aria-invalid={isInvalid || undefined}
+          className={cn("text-xs", !devicePreview && "pointer-events-none")}
+        />
+      );
+    }
+    case "input-group-textarea": {
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        labelText || "Enter message...",
+      ).text;
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      const isReadOnly = resolvePreviewBool(
+        source,
+        "readOnly",
+        Boolean(binding.propMappings?.readOnly),
+      );
+      const isInvalid = resolvePreviewBool(
+        source,
+        "invalid",
+        Boolean(binding.propMappings?.invalid),
+      );
+      return (
+        <InputGroupTextarea
+          placeholder={placeholder}
+          disabled={isDisabled}
+          readOnly={!devicePreview || isReadOnly}
+          aria-invalid={isInvalid || undefined}
+          className={cn("text-xs", !devicePreview && "pointer-events-none")}
+        />
+      );
+    }
+    case "input-group-addon": {
+      const alignRaw = resolvePreviewBinding(
+        source,
+        "addonAlign",
+        binding.propMappings?.addonAlign || "inline-start",
+      ).text;
+      const align: "inline-start" | "inline-end" | "block-start" | "block-end" =
+        alignRaw === "inline-end" || alignRaw === "block-start" || alignRaw === "block-end"
+          ? alignRaw
+          : "inline-start";
+      return (
+        <InputGroupAddon align={align}>
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-[10px] text-muted-foreground">Drop Addon</span>
+          )}
+        </InputGroupAddon>
+      );
+    }
+    case "input-group-button": {
+      const iconName = resolvePreviewBinding(
+        source,
+        "icon",
+        binding.propMappings?.icon || "",
+      ).text.trim();
+      const sizeRaw = binding.propMappings?.inputGroupButtonSize;
+      const size: "xs" | "icon-xs" | "sm" | "icon-sm" =
+        sizeRaw === "icon-xs" || sizeRaw === "sm" || sizeRaw === "icon-sm" ? sizeRaw : "xs";
+      const variantRaw = binding.variant;
+      const variant: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link" =
+        variantRaw === "default" ||
+        variantRaw === "destructive" ||
+        variantRaw === "outline" ||
+        variantRaw === "secondary" ||
+        variantRaw === "link"
+          ? variantRaw
+          : "ghost";
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      return (
+        <InputGroupButton
+          size={size}
+          variant={variant}
+          disabled={isDisabled}
+          className={cn(!devicePreview && "pointer-events-none")}
+        >
+          {iconName && <StudioLucideIcon name={iconName} className="size-3.5 shrink-0" />}
+          {size !== "icon-xs" && size !== "icon-sm" && (
+            <span className="truncate">{labelText || "Action"}</span>
+          )}
+        </InputGroupButton>
+      );
+    }
+    case "input-group-text": {
+      const iconName = resolvePreviewBinding(
+        source,
+        "icon",
+        binding.propMappings?.icon || "",
+      ).text.trim();
+      const text = resolvePreviewBinding(source, "label", binding.label ?? "").text;
+      return (
+        <InputGroupText className="gap-1">
+          {iconName && <StudioLucideIcon name={iconName} className="size-3.5 shrink-0" />}
+          {text && <span className="truncate">{text}</span>}
+        </InputGroupText>
+      );
+    }
     case "input-otp": {
-      const len = Math.max(3, Math.min(8, resolvePreviewNum(source, "maxLength", 6)));
+      const len = Math.max(
+        1,
+        Math.min(
+          12,
+          resolvePreviewNum(
+            source,
+            "maxLength",
+            typeof binding.propMappings?.maxLength === "number"
+              ? binding.propMappings.maxLength
+              : 6,
+          ),
+        ),
+      );
+      if (slots?.content?.children.length) {
+        const patternRaw = resolvePreviewBinding(
+          source,
+          "otpPattern",
+          binding.propMappings?.otpPattern || "default",
+        ).text;
+        const otpPattern: "default" | "digits" | "digits_and_chars" =
+          patternRaw === "digits" || patternRaw === "digits_and_chars"
+            ? patternRaw
+            : "default";
+        const isDisabled = resolvePreviewBool(
+          source,
+          "disabled",
+          Boolean(binding.propMappings?.disabled),
+        );
+        return (
+          <InteractiveComposableOtp
+            maxLength={len}
+            otpPattern={otpPattern}
+            disabled={isDisabled}
+            devicePreview={devicePreview}
+          >
+            {renderSlotOrFallback("content", null)}
+          </InteractiveComposableOtp>
+        );
+      }
       const valPrev = resolvePreviewBinding(source, "value", "");
       return (
         <PreviewOtpInput
@@ -696,6 +946,62 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           labelText={labelText}
           badgeToken={valPrev.badgeToken}
         />
+      );
+    }
+    case "input-otp-group": {
+      const inner = slots?.content ? (
+        renderSlotOrFallback("content", null)
+      ) : (
+        <span className="px-2 py-1 text-[10px] text-muted-foreground">Drop OTP Slots</span>
+      );
+      return (
+        <div
+          data-slot="input-otp-group"
+          className="has-aria-invalid:ring-destructive/20 dark:has-aria-invalid:ring-destructive/40 has-aria-invalid:border-destructive rounded-md has-aria-invalid:ring-[2px] flex items-center"
+        >
+          {inner}
+        </div>
+      );
+    }
+    case "input-otp-slot": {
+      const slotIndex = Math.max(
+        0,
+        resolvePreviewNum(
+          source,
+          "slotIndex",
+          typeof binding.propMappings?.slotIndex === "number"
+            ? binding.propMappings.slotIndex
+            : 0,
+        ),
+      );
+      const isInvalid = resolvePreviewBool(
+        source,
+        "invalid",
+        Boolean(binding.propMappings?.invalid),
+      );
+      const otpCtx = ctx.otpContext;
+      const char = otpCtx?.value[slotIndex] ?? "";
+      const isActive = Boolean(otpCtx && otpCtx.activeIndex === slotIndex);
+      return (
+        <div
+          data-slot="input-otp-slot"
+          data-active={isActive ? "true" : "false"}
+          aria-invalid={isInvalid || undefined}
+          className="bg-input/20 dark:bg-input/30 border-input data-[active=true]:border-ring data-[active=true]:ring-ring/30 data-[active=true]:aria-invalid:ring-destructive/20 dark:data-[active=true]:aria-invalid:ring-destructive/40 aria-invalid:border-destructive data-[active=true]:aria-invalid:border-destructive size-7 border-y border-r text-xs/relaxed transition-all outline-none first:rounded-l-md first:border-l last:rounded-r-md data-[active=true]:ring-[2px] relative flex items-center justify-center data-[active=true]:z-10"
+        >
+          {char}
+        </div>
+      );
+    }
+    case "input-otp-separator": {
+      return (
+        <div
+          data-slot="input-otp-separator"
+          role="separator"
+          className="flex items-center text-muted-foreground"
+        >
+          <Minus className="size-4" />
+        </div>
       );
     }
     case "textarea": {

@@ -92,6 +92,12 @@ export function renderFormComponentJsx(
       return `<Input type="${inType}"${phAttr}${valProps}${disabledAttr}${readOnlyAttr} className="w-full" />`;
     }
     case "input-group": {
+      if (item.slots?.content?.children.length) {
+        ctx.addShadcnImport("@workspace/ui/components/input-group", ["InputGroup"]);
+        const disabledGroupAttr = item.propMappings?.disabled ? ' data-disabled="true"' : "";
+        const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<InputGroup${disabledGroupAttr}>${contentSlot}</InputGroup>`;
+      }
       ctx.addShadcnImport("@workspace/ui/components/input-group", [
         "InputGroup",
         "InputGroupAddon",
@@ -119,18 +125,104 @@ export function renderFormComponentJsx(
             : "";
       return `<InputGroup>${startAddon}<InputGroupInput${phAttr}${valProps}${disabledAttr}${readOnlyAttr} />${suffixText ? `<InputGroupAddon align="inline-end"><InputGroupText>${suffixText}</InputGroupText></InputGroupAddon>` : ""}</InputGroup>`;
     }
+    case "input-group-input": {
+      ctx.addShadcnImport("@workspace/ui/components/input-group", ["InputGroupInput"]);
+      const phAttr = ctx.renderStringPropAttr(item, "placeholder", "placeholder", "Search...");
+      const valProps =
+        valExpr && setterVar
+          ? ` value={String(${valExpr} ?? "")} onChange={(e) => ${setterVar}(e.target.value)}`
+          : valExpr
+            ? ` defaultValue={String(${valExpr} ?? "")}`
+            : "";
+      const invalidProp = item.propMappings?.invalid ? " aria-invalid" : "";
+      return `<InputGroupInput${phAttr}${valProps}${invalidProp}${disabledAttr}${readOnlyAttr} />`;
+    }
+    case "input-group-textarea": {
+      ctx.addShadcnImport("@workspace/ui/components/input-group", ["InputGroupTextarea"]);
+      const phAttr = ctx.renderStringPropAttr(
+        item,
+        "placeholder",
+        "placeholder",
+        "Enter message...",
+      );
+      const valProps =
+        valExpr && setterVar
+          ? ` value={String(${valExpr} ?? "")} onChange={(e) => ${setterVar}(e.target.value)}`
+          : valExpr
+            ? ` defaultValue={String(${valExpr} ?? "")}`
+            : "";
+      const invalidProp = item.propMappings?.invalid ? " aria-invalid" : "";
+      return `<InputGroupTextarea${phAttr}${valProps}${invalidProp}${disabledAttr}${readOnlyAttr} />`;
+    }
+    case "input-group-addon": {
+      ctx.addShadcnImport("@workspace/ui/components/input-group", ["InputGroupAddon"]);
+      const align = item.propMappings?.addonAlign || "inline-start";
+      const alignProp = align !== "inline-start" ? ` align=${JSON.stringify(align)}` : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<InputGroupAddon${alignProp}>${contentSlot}</InputGroupAddon>`;
+    }
+    case "input-group-button": {
+      ctx.addShadcnImport("@workspace/ui/components/input-group", ["InputGroupButton"]);
+      const size = item.propMappings?.inputGroupButtonSize;
+      const sizeProp = size && size !== "xs" ? ` size=${JSON.stringify(size)}` : "";
+      const variant = item.variant;
+      const variantProp =
+        variant && variant !== "ghost" ? ` variant=${JSON.stringify(variant)}` : "";
+      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const iconJsx = iconSym ? `<${iconSym} className="size-3.5 shrink-0" />` : "";
+      const isIconOnly = size === "icon-xs" || size === "icon-sm";
+      return `<InputGroupButton${sizeProp}${variantProp}${disabledAttr}>${iconJsx}${isIconOnly ? "" : labelJsx}</InputGroupButton>`;
+    }
+    case "input-group-text": {
+      ctx.addShadcnImport("@workspace/ui/components/input-group", ["InputGroupText"]);
+      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const iconJsx = iconSym ? `<${iconSym} className="size-3.5 shrink-0" />` : "";
+      const hasText = Boolean(item.label?.trim()) || Boolean(item.bindings?.label);
+      return `<InputGroupText>${iconJsx}${hasText ? labelJsx : ""}</InputGroupText>`;
+    }
     case "input-otp": {
       ctx.addShadcnImport("@workspace/ui/components/input-otp", ["InputOTP"]);
       const maxLenResolved = ctx.resolveBindingExpr(item, "maxLength");
       const maxLen =
-        maxLenResolved.isStatic && maxLenResolved.staticValue
+        maxLenResolved.isStatic && maxLenResolved.staticValue !== undefined
           ? Number(maxLenResolved.staticValue) || 6
-          : 6;
+          : typeof item.propMappings?.maxLength === "number"
+            ? item.propMappings.maxLength
+            : 6;
+      const pattern = item.propMappings?.otpPattern;
+      let patternProp = "";
+      if (pattern === "digits") {
+        ctx.addShadcnImport("input-otp", ["REGEXP_ONLY_DIGITS"]);
+        patternProp = " pattern={REGEXP_ONLY_DIGITS}";
+      } else if (pattern === "digits_and_chars") {
+        ctx.addShadcnImport("input-otp", ["REGEXP_ONLY_DIGITS_AND_CHARS"]);
+        patternProp = " pattern={REGEXP_ONLY_DIGITS_AND_CHARS}";
+      }
       const valProps =
         valExpr && setterVar
           ? ` value={String(${valExpr} ?? "")} onChange={(v) => ${setterVar}(v)}`
           : "";
-      return `<InputOTP maxLength={${maxLen}}${valProps}${disabledAttr} />`;
+      if (item.slots?.content?.children.length) {
+        const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<InputOTP maxLength={${maxLen}}${patternProp}${valProps}${disabledAttr}>${contentSlot}</InputOTP>`;
+      }
+      return `<InputOTP maxLength={${maxLen}}${patternProp}${valProps}${disabledAttr} />`;
+    }
+    case "input-otp-group": {
+      ctx.addShadcnImport("@workspace/ui/components/input-otp", ["InputOTPGroup"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<InputOTPGroup>${contentSlot}</InputOTPGroup>`;
+    }
+    case "input-otp-slot": {
+      ctx.addShadcnImport("@workspace/ui/components/input-otp", ["InputOTPSlot"]);
+      const idx =
+        typeof item.propMappings?.slotIndex === "number" ? item.propMappings.slotIndex : 0;
+      const invalidProp = item.propMappings?.invalid ? " aria-invalid" : "";
+      return `<InputOTPSlot index={${idx}}${invalidProp} />`;
+    }
+    case "input-otp-separator": {
+      ctx.addShadcnImport("@workspace/ui/components/input-otp", ["InputOTPSeparator"]);
+      return `<InputOTPSeparator />`;
     }
     case "textarea": {
       ctx.addShadcnImport("@workspace/ui/components/textarea", ["Textarea"]);

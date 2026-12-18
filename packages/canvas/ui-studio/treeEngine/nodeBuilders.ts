@@ -834,6 +834,195 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "input-otp") {
+    comp.propMappings = { maxLength: 6 };
+    const makeSlot = (slotId: string, idx: number): StudioComponentNode => ({
+      id: slotId,
+      nodeType: "component",
+      name: `Slot ${idx + 1}`,
+      label: `Slot ${idx + 1}`,
+      componentType: "input-otp-slot",
+      variant: "default",
+      propMappings: { slotIndex: idx },
+      layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    });
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "OTP Groups", {
+        display: "stack-h",
+        gap: 8,
+        children: [
+          {
+            id: `${id}-grp-1`,
+            nodeType: "component",
+            name: "OTP Group 1",
+            label: "OTP Group 1",
+            componentType: "input-otp-group",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-grp-1-slot`, "OTP Slots", {
+                display: "stack-h",
+                gap: 0,
+                children: [
+                  makeSlot(`${id}-slot-0`, 0),
+                  makeSlot(`${id}-slot-1`, 1),
+                  makeSlot(`${id}-slot-2`, 2),
+                ],
+              }),
+            },
+          },
+          {
+            id: `${id}-sep`,
+            nodeType: "component",
+            name: "OTP Separator",
+            label: "Separator",
+            componentType: "input-otp-separator",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-grp-2`,
+            nodeType: "component",
+            name: "OTP Group 2",
+            label: "OTP Group 2",
+            componentType: "input-otp-group",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-grp-2-slot`, "OTP Slots", {
+                display: "stack-h",
+                gap: 0,
+                children: [
+                  makeSlot(`${id}-slot-3`, 3),
+                  makeSlot(`${id}-slot-4`, 4),
+                  makeSlot(`${id}-slot-5`, 5),
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "input-otp-group") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "OTP Slots", {
+        display: "stack-h",
+        gap: 0,
+        children: [0, 1, 2].map((idx) => ({
+          id: `${id}-slot-${idx}`,
+          nodeType: "component" as const,
+          name: `Slot ${idx + 1}`,
+          label: `Slot ${idx + 1}`,
+          componentType: "input-otp-slot" as const,
+          variant: "default",
+          propMappings: { slotIndex: idx },
+          layout: { position: "relative" as const, widthMode: "hug" as const, heightMode: "hug" as const },
+          interactionKind: "flow" as const,
+          stackTier: "flow" as const,
+        })),
+      }),
+    };
+  }
+
+  if (componentType === "input-otp-slot") {
+    comp.propMappings = { slotIndex: 0 };
+  }
+
+  if (componentType === "input-group") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Input Group Parts", {
+        display: "stack-h",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-input`,
+            nodeType: "component",
+            name: "Input Group Input",
+            label: "Search...",
+            componentType: "input-group-input",
+            variant: "default",
+            propMappings: { placeholder: "Search..." },
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-addon`,
+            nodeType: "component",
+            name: "Input Group Addon",
+            label: "Addon",
+            componentType: "input-group-addon",
+            variant: "default",
+            propMappings: { addonAlign: "inline-end" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-addon-slot`, "Addon Content", {
+                display: "stack-h",
+                gap: 4,
+                children: [
+                  {
+                    id: `${id}-text`,
+                    nodeType: "component",
+                    name: "Input Group Text",
+                    label: "",
+                    componentType: "input-group-text",
+                    variant: "default",
+                    propMappings: { icon: "Search" },
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "input-group-input") {
+    comp.label = name === "Input Group Input" ? "Search..." : name;
+    comp.propMappings = { placeholder: comp.label };
+  }
+
+  if (componentType === "input-group-textarea") {
+    comp.label = name === "Input Group Textarea" ? "Enter message..." : name;
+    comp.propMappings = { placeholder: comp.label };
+  }
+
+  if (componentType === "input-group-addon") {
+    comp.propMappings = { addonAlign: "inline-start" };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Addon Content", {
+        display: "stack-h",
+        gap: 4,
+      }),
+    };
+  }
+
+  if (componentType === "input-group-button") {
+    comp.label = name === "Input Group Button" ? "Action" : name;
+    comp.variant = "ghost";
+    comp.propMappings = { inputGroupButtonSize: "xs" };
+  }
+
+  if (componentType === "input-group-text") {
+    comp.label = name === "Input Group Text" ? "https://" : name;
+  }
+
   if (componentType === "combobox") {
     comp.slots = {
       input: createStudioSlotFrame(`${id}-slot-input`, "Combobox Input", {

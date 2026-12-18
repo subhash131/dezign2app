@@ -515,6 +515,48 @@ export function StudioBindingInspector({
         ...(selectedNode.propMappings || {}),
         showClear: Boolean(next.value),
       };
+    } else if (desc.key === "addonAlign" && next?.kind === "static") {
+      const val = String(next.value ?? "inline-start");
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        addonAlign:
+          val === "inline-end" || val === "block-start" || val === "block-end"
+            ? val
+            : "inline-start",
+      };
+    } else if (desc.key === "inputGroupButtonSize" && next?.kind === "static") {
+      const val = String(next.value ?? "xs");
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        inputGroupButtonSize:
+          val === "icon-xs" || val === "sm" || val === "icon-sm" ? val : "xs",
+      };
+    } else if (desc.key === "icon" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        icon: String(next.value ?? ""),
+      };
+    } else if (desc.key === "variant" && next?.kind === "static") {
+      patch.variant = String(next.value ?? "default");
+    } else if (desc.key === "maxLength" && next?.kind === "static") {
+      const n = Number(next.value);
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        maxLength: Number.isFinite(n) ? n : 6,
+      };
+    } else if (desc.key === "otpPattern" && next?.kind === "static") {
+      const val = String(next.value ?? "default");
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        otpPattern:
+          val === "digits" || val === "digits_and_chars" ? val : "default",
+      };
+    } else if (desc.key === "slotIndex" && next?.kind === "static") {
+      const n = Number(next.value);
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        slotIndex: Number.isFinite(n) ? n : 0,
+      };
     } else if (desc.key === "value" && !desc.twoWay && next?.kind === "static") {
       patch.propMappings = {
         ...(selectedNode.propMappings || {}),

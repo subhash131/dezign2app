@@ -1071,6 +1071,50 @@ export function WebpageStudioWorkspace({
           }
         } else if (
           selected?.nodeType === "component" &&
+          selected.componentType === "input-group" &&
+          selected.slots?.content
+        ) {
+          if (
+            componentType === "input-group-input" ||
+            componentType === "input-group-textarea" ||
+            componentType === "input-group-addon"
+          ) {
+            targetFrameId = selected.slots.content.id;
+          } else if (
+            componentType === "input-group-button" ||
+            componentType === "input-group-text"
+          ) {
+            const addonNode = selected.slots.content.children.find(
+              (c) => c.nodeType === "component" && c.componentType === "input-group-addon",
+            );
+            const addonTarget =
+              addonNode && addonNode.nodeType === "component"
+                ? addonNode.slots?.content
+                : selected.slots.content;
+            if (addonTarget) targetFrameId = addonTarget.id;
+          }
+        } else if (
+          selected?.nodeType === "component" &&
+          selected.componentType === "input-otp" &&
+          selected.slots?.content
+        ) {
+          if (
+            componentType === "input-otp-group" ||
+            componentType === "input-otp-separator"
+          ) {
+            targetFrameId = selected.slots.content.id;
+          } else if (componentType === "input-otp-slot") {
+            const grpNode = selected.slots.content.children.find(
+              (c) => c.nodeType === "component" && c.componentType === "input-otp-group",
+            );
+            const grpTarget =
+              grpNode && grpNode.nodeType === "component"
+                ? grpNode.slots?.content
+                : selected.slots.content;
+            if (grpTarget) targetFrameId = grpTarget.id;
+          }
+        } else if (
+          selected?.nodeType === "component" &&
           selected.slots &&
           (selected.interactionKind === "overlay" ||
             selected.componentType === "sidebar" ||
@@ -1086,7 +1130,11 @@ export function WebpageStudioWorkspace({
             selected.componentType === "radio-group" ||
             selected.componentType === "combobox-content" ||
             selected.componentType === "combobox-list" ||
-            selected.componentType === "combobox-group") &&
+            selected.componentType === "combobox-group" ||
+            selected.componentType === "input-group" ||
+            selected.componentType === "input-group-addon" ||
+            selected.componentType === "input-otp" ||
+            selected.componentType === "input-otp-group") &&
           componentType !== "sidebar" &&
           componentType !== "topbar"
         ) {

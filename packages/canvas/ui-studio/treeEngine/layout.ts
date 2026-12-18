@@ -212,6 +212,13 @@ export function getDefaultBoxForComponentType(
     case "tabs-trigger":
     case "select-value":
     case "radio-group-item":
+    case "input-group-addon":
+    case "input-group-button":
+    case "input-group-text":
+    case "input-otp":
+    case "input-otp-group":
+    case "input-otp-slot":
+    case "input-otp-separator":
       return { position: "relative", widthMode: "hug", heightMode: "hug" };
     case "card":
     case "card-header":
@@ -242,7 +249,8 @@ export function getDefaultBoxForComponentType(
     case "separator":
     case "input":
     case "input-group":
-    case "input-otp":
+    case "input-group-input":
+    case "input-group-textarea":
     case "textarea":
     case "select":
     case "select-trigger":

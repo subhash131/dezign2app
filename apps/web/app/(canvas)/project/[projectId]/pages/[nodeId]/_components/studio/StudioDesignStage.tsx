@@ -958,7 +958,11 @@ export function StudioDesignStage({
           targetNode.componentType === "radio-group" ||
           targetNode.componentType === "combobox-content" ||
           targetNode.componentType === "combobox-list" ||
-          targetNode.componentType === "combobox-group") &&
+          targetNode.componentType === "combobox-group" ||
+          targetNode.componentType === "input-group" ||
+          targetNode.componentType === "input-group-addon" ||
+          targetNode.componentType === "input-otp" ||
+          targetNode.componentType === "input-otp-group") &&
         targetNode.slots?.content &&
         draggedType !== "sidebar" &&
         draggedType !== "topbar" &&
@@ -979,7 +983,11 @@ export function StudioDesignStage({
         !(targetNode.componentType === "radio-group" && draggedType === "radio-group") &&
         !(targetNode.componentType === "combobox-content" && draggedType === "combobox-content") &&
         !(targetNode.componentType === "combobox-list" && draggedType === "combobox-list") &&
-        !(targetNode.componentType === "combobox-group" && draggedType === "combobox-group")
+        !(targetNode.componentType === "combobox-group" && draggedType === "combobox-group") &&
+        !(targetNode.componentType === "input-group" && draggedType === "input-group") &&
+        !(targetNode.componentType === "input-group-addon" && draggedType === "input-group-addon") &&
+        !(targetNode.componentType === "input-otp" && draggedType === "input-otp") &&
+        !(targetNode.componentType === "input-otp-group" && draggedType === "input-otp-group")
       ) {
         const rect = nodeEl?.getBoundingClientRect();
         const inEdgeBand =
@@ -1000,7 +1008,11 @@ export function StudioDesignStage({
             targetNode.componentType === "radio-group" ||
             targetNode.componentType === "combobox-content" ||
             targetNode.componentType === "combobox-list" ||
-            targetNode.componentType === "combobox-group") &&
+            targetNode.componentType === "combobox-group" ||
+            targetNode.componentType === "input-group" ||
+            targetNode.componentType === "input-group-addon" ||
+            targetNode.componentType === "input-otp" ||
+            targetNode.componentType === "input-otp-group") &&
           rect &&
           rect.height > 0 &&
           (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||

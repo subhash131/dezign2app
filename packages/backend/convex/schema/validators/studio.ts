@@ -528,6 +528,10 @@ export const componentPropMappingsValidator = v.object({
   buttonSize: v.optional(
     v.union(v.literal("default"), v.literal("sm"), v.literal("lg"), v.literal("icon")),
   ),
+  icon: v.optional(v.string()),
+  iconPosition: v.optional(v.union(v.literal("left"), v.literal("right"))),
+  iconSize: v.optional(v.number()),
+  iconStrokeWidth: v.optional(v.number()),
   max: v.optional(v.number()),
   showPercent: v.optional(v.boolean()),
 
@@ -570,6 +574,21 @@ export const componentPropMappingsValidator = v.object({
   multiple: v.optional(v.boolean()),
   autoHighlight: v.optional(v.boolean()),
   showClear: v.optional(v.boolean()),
+  addonAlign: v.optional(
+    v.union(
+      v.literal("inline-start"),
+      v.literal("inline-end"),
+      v.literal("block-start"),
+      v.literal("block-end"),
+    ),
+  ),
+  inputGroupButtonSize: v.optional(
+    v.union(v.literal("xs"), v.literal("icon-xs"), v.literal("sm"), v.literal("icon-sm")),
+  ),
+  otpPattern: v.optional(
+    v.union(v.literal("default"), v.literal("digits"), v.literal("digits_and_chars")),
+  ),
+  slotIndex: v.optional(v.number()),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

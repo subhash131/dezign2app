@@ -307,6 +307,14 @@ export interface ComponentPropMappings {
   autoHighlight?: boolean;
   showClear?: boolean;
 
+  // InputGroup
+  addonAlign?: "inline-start" | "inline-end" | "block-start" | "block-end";
+  inputGroupButtonSize?: "xs" | "icon-xs" | "sm" | "icon-sm";
+
+  // InputOTP
+  otpPattern?: "default" | "digits" | "digits_and_chars";
+  slotIndex?: number;
+
   // Collapsible
   defaultOpen?: boolean;
 
@@ -430,7 +438,15 @@ export type ComponentBindingType =
   | "button-group"
   | "input"
   | "input-group"
+  | "input-group-input"
+  | "input-group-textarea"
+  | "input-group-addon"
+  | "input-group-button"
+  | "input-group-text"
   | "input-otp"
+  | "input-otp-group"
+  | "input-otp-slot"
+  | "input-otp-separator"
   | "textarea"
   | "card"
   | "card-header"

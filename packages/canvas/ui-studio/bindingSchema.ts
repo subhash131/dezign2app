@@ -193,21 +193,112 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   "input-group": {
     componentType: "input-group",
     props: [
-      { key: "label", label: "Label", kind: "text", category: "content", placeholder: "Website" },
-      { key: "icon", label: "Leading Icon", kind: "text", category: "content", placeholder: "Search" },
-      { key: "prefixText", label: "Prefix Addon", kind: "text", category: "content", placeholder: "https://" },
-      { key: "suffixText", label: "Suffix Addon", kind: "text", category: "content", placeholder: ".com" },
-      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "example" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Group Parts" }],
+  },
+  "input-group-input": {
+    componentType: "input-group-input",
+    props: [
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Search..." },
       { key: "value", label: "Input Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      { key: "invalid", label: "Invalid (aria-invalid)", kind: "boolean", category: "content", defaultValue: false },
       ...INPUT_GUARD_PROPS,
     ],
     events: [{ event: "change", label: "On Change" }],
   },
+  "input-group-textarea": {
+    componentType: "input-group-textarea",
+    props: [
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Enter message..." },
+      { key: "value", label: "Textarea Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      { key: "invalid", label: "Invalid (aria-invalid)", kind: "boolean", category: "content", defaultValue: false },
+      ...INPUT_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Change" }],
+  },
+  "input-group-addon": {
+    componentType: "input-group-addon",
+    props: [
+      {
+        key: "addonAlign",
+        label: "Align",
+        kind: "enum",
+        category: "content",
+        defaultValue: "inline-start",
+        enumOptions: [
+          { value: "inline-start", label: "Inline Start" },
+          { value: "inline-end", label: "Inline End" },
+          { value: "block-start", label: "Block Start" },
+          { value: "block-end", label: "Block End" },
+        ],
+      },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Addon Content" }],
+  },
+  "input-group-button": {
+    componentType: "input-group-button",
+    props: [
+      { key: "label", label: "Button Label", kind: "text", category: "content", placeholder: "Search" },
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "Copy" },
+      {
+        key: "inputGroupButtonSize",
+        label: "Size",
+        kind: "enum",
+        category: "content",
+        defaultValue: "xs",
+        enumOptions: [
+          { value: "xs", label: "XS" },
+          { value: "sm", label: "SM" },
+          { value: "icon-xs", label: "Icon XS" },
+          { value: "icon-sm", label: "Icon SM" },
+        ],
+      },
+      {
+        key: "variant",
+        label: "Variant",
+        kind: "enum",
+        category: "content",
+        defaultValue: "ghost",
+        enumOptions: [
+          { value: "ghost", label: "Ghost" },
+          { value: "default", label: "Default" },
+          { value: "outline", label: "Outline" },
+          { value: "secondary", label: "Secondary" },
+          { value: "destructive", label: "Destructive" },
+          { value: "link", label: "Link" },
+        ],
+      },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "click", label: "On Click" }],
+  },
+  "input-group-text": {
+    componentType: "input-group-text",
+    props: [
+      { key: "label", label: "Text", kind: "text", category: "content", placeholder: "https://" },
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "Search" },
+    ],
+    events: [],
+  },
   "input-otp": {
     componentType: "input-otp",
     props: [
-      { key: "label", label: "Label", kind: "text", category: "content", placeholder: "Verification Code" },
       { key: "maxLength", label: "Code Length", kind: "number", category: "content", defaultValue: 6 },
+      {
+        key: "otpPattern",
+        label: "Pattern",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "digits", label: "Digits Only" },
+          { value: "digits_and_chars", label: "Alphanumeric" },
+        ],
+      },
       { key: "value", label: "OTP Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
       ...COMMON_GUARD_PROPS,
     ],
@@ -215,6 +306,26 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
       { event: "change", label: "On Change" },
       { event: "submit", label: "On Complete" },
     ],
+    slots: [{ key: "content", label: "OTP Groups" }],
+  },
+  "input-otp-group": {
+    componentType: "input-otp-group",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "OTP Slots" }],
+  },
+  "input-otp-slot": {
+    componentType: "input-otp-slot",
+    props: [
+      { key: "slotIndex", label: "Slot Index", kind: "number", category: "content", defaultValue: 0 },
+      { key: "invalid", label: "Invalid (aria-invalid)", kind: "boolean", category: "content", defaultValue: false },
+    ],
+    events: [],
+  },
+  "input-otp-separator": {
+    componentType: "input-otp-separator",
+    props: [],
+    events: [],
   },
   textarea: {
     componentType: "textarea",

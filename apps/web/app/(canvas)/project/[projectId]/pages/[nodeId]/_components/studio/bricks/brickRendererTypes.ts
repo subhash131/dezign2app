@@ -116,6 +116,14 @@ export interface StudioComboboxContextValue {
 
 export const StudioComboboxContext = React.createContext<StudioComboboxContextValue | null>(null);
 
+export interface StudioOtpContextValue {
+  inOtp: boolean;
+  value: string;
+  activeIndex: number;
+}
+
+export const StudioOtpContext = React.createContext<StudioOtpContextValue | null>(null);
+
 export interface StudioCollapsibleContextValue {
   inCollapsible: boolean;
   open: boolean;
@@ -249,6 +257,7 @@ export interface StudioBrickRenderContext {
   selectContext: StudioSelectContextValue | null;
   radioGroupContext: StudioRadioGroupContextValue | null;
   comboboxContext: StudioComboboxContextValue | null;
+  otpContext: StudioOtpContextValue | null;
   collapsibleContext: StudioCollapsibleContextValue | null;
   overlayKind?: StudioOverlayKind;
   overlayInPortal?: boolean;

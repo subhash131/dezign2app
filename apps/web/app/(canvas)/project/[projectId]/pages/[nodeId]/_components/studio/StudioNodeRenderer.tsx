@@ -552,7 +552,9 @@ export function StudioNodeRenderer({
           node.componentType === "radio-group-item" ||
           node.componentType === "combobox-empty" ||
           node.componentType === "combobox-label" ||
-          node.componentType === "combobox-item")));
+          node.componentType === "combobox-item" ||
+          node.componentType === "input-group-button" ||
+          node.componentType === "input-group-text")));
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {
