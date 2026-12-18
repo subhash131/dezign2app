@@ -534,33 +534,168 @@ export function StudioRightInspector({
       </div>
 
       {/* Framer Top Alignment Strip */}
-      {selectedNode.nodeType === "frame" && effective.frameLayout && (
-        <div className="px-2.5 py-1.5 border-b border-sidebar-border grid grid-cols-8 gap-0.5 shrink-0">
-          {[
-            { icon: AlignStartHorizontal, title: "Align Start", action: () => patchLayoutForViewport({ alignItems: "start" }) },
-            { icon: AlignCenterHorizontal, title: "Align Center", action: () => patchLayoutForViewport({ alignItems: "center" }) },
-            { icon: AlignEndHorizontal, title: "Align End", action: () => patchLayoutForViewport({ alignItems: "end" }) },
-            { icon: AlignStartVertical, title: "Justify Start", action: () => patchLayoutForViewport({ justifyContent: "start" }) },
-            { icon: AlignCenterVertical, title: "Justify Center", action: () => patchLayoutForViewport({ justifyContent: "center" }) },
-            { icon: AlignEndVertical, title: "Justify End", action: () => patchLayoutForViewport({ justifyContent: "end" }) },
-            { icon: AlignHorizontalSpaceBetween, title: "Space Between", action: () => patchLayoutForViewport({ justifyContent: "between" }) },
-            { icon: AlignVerticalSpaceBetween, title: "Stretch", action: () => patchLayoutForViewport({ alignItems: "stretch" }) },
-          ].map((item, idx) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={item.action}
-                title={item.title}
-                className="h-6 rounded hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center cursor-pointer"
-              >
-                <Icon className="w-3.5 h-3.5" />
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {selectedNode.nodeType === "frame" &&
+        effective.frameLayout &&
+        effective.frameLayout.display !== "free" && (() => {
+          const fl = effective.frameLayout;
+          const currentAlign = fl.alignItems || "stretch";
+          const currentJustify = fl.justifyContent || "start";
+          const isVerticalStack = fl.display !== "stack-h" && fl.display !== "grid";
+
+          const toggleAlign = (value: StudioAlignItems) =>
+            patchLayoutForViewport({
+              alignItems: currentAlign === value && value !== "stretch" ? "stretch" : value,
+            });
+
+          const toggleJustify = (value: StudioJustifyContent) =>
+            patchLayoutForViewport({
+              justifyContent: currentJustify === value && value !== "start" ? "start" : value,
+            });
+
+          const items = isVerticalStack
+            ? [
+                {
+                  key: "v-start",
+                  icon: AlignStartHorizontal,
+                  title: "Align Top (Justify Start)",
+                  active: currentJustify === "start",
+                  action: () => toggleJustify("start"),
+                },
+                {
+                  key: "v-center",
+                  icon: AlignCenterHorizontal,
+                  title: "Align Middle (Justify Center)",
+                  active: currentJustify === "center",
+                  action: () => toggleJustify("center"),
+                },
+                {
+                  key: "v-end",
+                  icon: AlignEndHorizontal,
+                  title: "Align Bottom (Justify End)",
+                  active: currentJustify === "end",
+                  action: () => toggleJustify("end"),
+                },
+                {
+                  key: "h-start",
+                  icon: AlignStartVertical,
+                  title: "Align Left (Align Start)",
+                  active: currentAlign === "start",
+                  action: () => toggleAlign("start"),
+                },
+                {
+                  key: "h-center",
+                  icon: AlignCenterVertical,
+                  title: "Align Center (Align Center)",
+                  active: currentAlign === "center",
+                  action: () => toggleAlign("center"),
+                },
+                {
+                  key: "h-end",
+                  icon: AlignEndVertical,
+                  title: "Align Right (Align End)",
+                  active: currentAlign === "end",
+                  action: () => toggleAlign("end"),
+                },
+                {
+                  key: "between",
+                  icon: AlignVerticalSpaceBetween,
+                  title: "Space Between (Vertical)",
+                  active: currentJustify === "between",
+                  action: () => toggleJustify("between"),
+                },
+                {
+                  key: "stretch",
+                  icon: AlignHorizontalSpaceBetween,
+                  title: "Stretch Horizontally",
+                  active: currentAlign === "stretch",
+                  action: () => toggleAlign("stretch"),
+                },
+              ]
+            : [
+                {
+                  key: "v-start",
+                  icon: AlignStartHorizontal,
+                  title: "Align Top (Align Start)",
+                  active: currentAlign === "start",
+                  action: () => toggleAlign("start"),
+                },
+                {
+                  key: "v-center",
+                  icon: AlignCenterHorizontal,
+                  title: "Align Middle (Align Center)",
+                  active: currentAlign === "center",
+                  action: () => toggleAlign("center"),
+                },
+                {
+                  key: "v-end",
+                  icon: AlignEndHorizontal,
+                  title: "Align Bottom (Align End)",
+                  active: currentAlign === "end",
+                  action: () => toggleAlign("end"),
+                },
+                {
+                  key: "h-start",
+                  icon: AlignStartVertical,
+                  title: "Align Left (Justify Start)",
+                  active: currentJustify === "start",
+                  action: () => toggleJustify("start"),
+                },
+                {
+                  key: "h-center",
+                  icon: AlignCenterVertical,
+                  title: "Align Center (Justify Center)",
+                  active: currentJustify === "center",
+                  action: () => toggleJustify("center"),
+                },
+                {
+                  key: "h-end",
+                  icon: AlignEndVertical,
+                  title: "Align Right (Justify End)",
+                  active: currentJustify === "end",
+                  action: () => toggleJustify("end"),
+                },
+                {
+                  key: "between",
+                  icon: AlignHorizontalSpaceBetween,
+                  title: "Space Between (Horizontal)",
+                  active: currentJustify === "between",
+                  action: () => toggleJustify("between"),
+                },
+                {
+                  key: "stretch",
+                  icon: AlignVerticalSpaceBetween,
+                  title: "Stretch Vertically",
+                  active: currentAlign === "stretch",
+                  action: () => toggleAlign("stretch"),
+                },
+              ];
+
+          return (
+            <div className="px-2.5 py-1.5 border-b border-sidebar-border grid grid-cols-8 gap-0.5 shrink-0">
+              {items.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={item.action}
+                    title={item.title}
+                    aria-label={item.title}
+                    aria-pressed={item.active}
+                    className={cn(
+                      "h-6 rounded flex items-center justify-center cursor-pointer transition-colors border",
+                      item.active
+                        ? "bg-background text-foreground shadow-xs border-border/60"
+                        : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/60",
+                    )}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
 
       <ScrollArea className="flex-1 min-h-0">
         <div className="p-3 pb-10">
