@@ -1684,16 +1684,6 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     ],
     events: [{ event: "change", label: "On Page Change" }],
   },
-  chat: {
-    componentType: "chat",
-    props: [
-      { key: "chatTitle", label: "Chat Title", kind: "text", category: "content", placeholder: "AI Assistant" },
-      { key: "chatPlaceholder", label: "Input Placeholder", kind: "text", category: "content", placeholder: "Ask anything..." },
-      { key: "chatEmptyTitle", label: "Empty Heading", kind: "text", category: "content", placeholder: "How can I help?" },
-      { key: "messages", label: "Messages Array", kind: "array", category: "input" },
-    ],
-    events: [{ event: "submit", label: "On Send Message" }],
-  },
   "model-selector": {
     componentType: "model-selector",
     props: [
@@ -1815,6 +1805,22 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     events: [
       { event: "click", label: "On Click" },
     ],
+  },
+  chat: {
+    componentType: "chat",
+    props: [
+      { key: "chatTitle", label: "Chat Title", kind: "text", category: "content", placeholder: "AI Assistant" },
+      { key: "placeholder", label: "Input Placeholder", kind: "text", category: "content", placeholder: "Ask anything..." },
+      { key: "chatEmptyTitle", label: "Empty Title", kind: "text", category: "content", placeholder: "Start a conversation" },
+      { key: "chatEmptyDescription", label: "Empty Description", kind: "text", category: "content", placeholder: "Send a message to begin." },
+      { key: "chatShowAvatars", label: "Show Avatars", kind: "boolean", category: "content", defaultValue: true },
+      { key: "chatAutoScroll", label: "Auto Scroll", kind: "boolean", category: "content", defaultValue: true },
+      { key: "chatShowScrollButton", label: "Show Scroll Button", kind: "boolean", category: "content", defaultValue: true },
+      { key: "messages", label: "Messages Array", kind: "array", category: "input" },
+      { key: "value", label: "Input Draft", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "submit", label: "On Send Message" }],
   },
 };
 
@@ -1953,20 +1959,17 @@ export function resolveNodeBinding(
     case "pressed":
     case "open":
     case "rows":
-    case "messages":
     case "page": {
       const stateName =
         node.valueStateName ||
         pm.valueBinding ||
         pm.checkedBinding ||
-        pm.progressValueBinding ||
-        pm.chatMessagesBinding;
+        pm.progressValueBinding;
       const storeName =
         node.valueStoreName ||
         pm.valueStoreName ||
         pm.checkedStoreName ||
-        pm.progressValueStoreName ||
-        pm.chatMessagesStoreName;
+        pm.progressValueStoreName;
       if (stateName) {
         return {
           kind: "state",
@@ -2017,12 +2020,6 @@ export function resolveNodeBinding(
       }
       return undefined;
 
-    case "chatTitle":
-      return { kind: "static", value: pm.chatTitle || node.label || node.name || "AI Chat" };
-    case "chatPlaceholder":
-      return { kind: "static", value: pm.chatPlaceholder || "Type a message..." };
-    case "chatEmptyTitle":
-      return { kind: "static", value: pm.chatEmptyTitle || "AI Chat Thread" };
     case "topbarTitle":
       return { kind: "static", value: pm.topbarTitle || node.label || node.name || "App" };
     case "showAuthButtons":

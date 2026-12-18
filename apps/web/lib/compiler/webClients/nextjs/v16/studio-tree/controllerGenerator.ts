@@ -141,7 +141,7 @@ export function generateStudioController(
       declaredVars.add(varName);
       declaredSetters.add(setterName);
       const isBool = typeHint === "switch" || typeHint === "checkbox";
-      const isArr = typeHint === "table" || typeHint === "chat";
+      const isArr = typeHint === "table";
       const tsType: string = isBool ? "boolean" : isArr ? "unknown[]" : "string";
       const defVal = isBool ? "false" : isArr ? "[]" : '""';
       if (tsType === "string" || tsType === "number" || tsType === "boolean") {
@@ -154,9 +154,8 @@ export function generateStudioController(
   allComponents.forEach((item) => {
     const valState =
       item.valueStateName ||
-      item.propMappings?.chatMessagesBinding ||
       item.propMappings?.valueBinding;
-    const valStore = item.valueStoreName || item.propMappings?.chatMessagesStoreName;
+    const valStore = item.valueStoreName;
     ensureBindingStateVar(valState, valStore, item.valueStateId, item.componentType);
     ensureBindingStateVar(item.disabledStateName, item.disabledStoreName, undefined, "switch");
     ensureBindingStateVar(item.loadingStateName, item.loadingStoreName, undefined, "switch");

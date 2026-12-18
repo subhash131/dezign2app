@@ -3,10 +3,10 @@ import type { LegoComponentSpec } from "./types";
 export const AI_COMPONENT_SPECS: Record<string, LegoComponentSpec> = {
   chat: {
     type: "chat",
-    label: "AI Chat Thread",
-    description: "Full interactive AI chat thread with streaming & input",
+    label: "AI Chat",
+    description: "Interactive AI chat thread with Message Scroller, Bubble, and Prompt Input",
     category: "ai",
-    defaultGrid: { colSpan: 12, rowSpan: 8 },
+    defaultGrid: { colSpan: 8, rowSpan: 8 },
     isContainer: false,
     defaultInteractionKind: "flow",
     defaultStackTier: "flow",

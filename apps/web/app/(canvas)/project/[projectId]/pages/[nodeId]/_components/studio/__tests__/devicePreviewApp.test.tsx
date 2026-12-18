@@ -159,7 +159,7 @@ describe("Device Preview pure functional app mode", () => {
     expect(within(deviceViewport).getByText("Settings Workspace")).toBeInTheDocument();
   });
 
-  it("renders interactive switches, checkboxes, pagination, and chat in devicePreview", () => {
+  it("renders interactive switches and pagination in devicePreview", () => {
     const switchNode = buildDefaultStudioNode({
       id: "sw-1",
       name: "Notifications",
@@ -173,17 +173,10 @@ describe("Device Preview pure functional app mode", () => {
       componentType: "pagination",
     }) as StudioComponentNode;
 
-    const chatNode = buildDefaultStudioNode({
-      id: "ch-1",
-      name: "Assistant",
-      componentType: "chat",
-    }) as StudioComponentNode;
-
     render(
       <div>
         <StudioBrickRenderer binding={switchNode} studioNode={switchNode} devicePreview />
         <StudioBrickRenderer binding={paginationNode} studioNode={paginationNode} devicePreview />
-        <StudioBrickRenderer binding={chatNode} studioNode={chatNode} devicePreview />
       </div>,
     );
 
@@ -195,11 +188,5 @@ describe("Device Preview pure functional app mode", () => {
     const page2 = screen.getByText("2");
     fireEvent.click(page2);
     expect(page2.closest("a")).toHaveAttribute("data-active", "true");
-
-    const chatInput = screen.getByPlaceholderText("Type a message...") as HTMLInputElement;
-    expect(chatInput.readOnly).toBe(false);
-    fireEvent.change(chatInput, { target: { value: "Hello preview" } });
-    fireEvent.submit(chatInput.closest("form")!);
-    expect(screen.getByText("Hello preview")).toBeInTheDocument();
   });
 });

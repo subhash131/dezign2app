@@ -5,6 +5,7 @@ import type { SeparatorOrientation } from "@workspace/canvas";
 import { Badge } from "@workspace/ui/components/badge";
 import { Input } from "@workspace/ui/components/input";
 import { Progress } from "@workspace/ui/components/progress";
+import { Chat } from "@workspace/ui/components/chat";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@workspace/ui/components/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@workspace/ui/components/avatar";
 import { Skeleton } from "@workspace/ui/components/skeleton";
@@ -101,7 +102,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@workspace/ui/components/dropdown-menu";
-import { ArrowUp, ChevronDown, MessageSquare, Sparkles } from "lucide-react";
+import { ArrowUp, ChevronDown, Sparkles } from "lucide-react";
 import { StudioLucideIcon } from "../studioIcons";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -267,63 +268,6 @@ function InteractivePagination({
         </PaginationItem>
       </PaginationContent>
     </Pagination>
-  );
-}
-
-function InteractiveChatBrick({
-  title,
-  emptyTitle,
-  placeholder,
-  devicePreview,
-}: {
-  title: string;
-  emptyTitle: string;
-  placeholder: string;
-  devicePreview: boolean;
-}) {
-  const [draft, setDraft] = useState("");
-  const [messages, setMessages] = useState<string[]>([]);
-
-  return (
-    <div className="w-full h-full rounded-lg border bg-card p-3 flex flex-col justify-between overflow-hidden gap-2">
-      <div className="flex items-center gap-2 border-b pb-2 shrink-0">
-        <MessageSquare className="w-4 h-4 text-primary" />
-        <span className="text-xs font-semibold">{title}</span>
-      </div>
-      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5 justify-center">
-        {messages.length === 0 ? (
-          <div className="flex items-center justify-center text-xs text-muted-foreground">
-            {emptyTitle}
-          </div>
-        ) : (
-          messages.map((msg, idx) => (
-            <div
-              key={idx}
-              className="self-end max-w-[85%] rounded-lg bg-primary text-primary-foreground px-2.5 py-1 text-xs"
-            >
-              {msg}
-            </div>
-          ))
-        )}
-      </div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const trimmed = draft.trim();
-          if (!devicePreview || !trimmed) return;
-          setMessages((prev) => [...prev, trimmed]);
-          setDraft("");
-        }}
-      >
-        <Input
-          readOnly={!devicePreview}
-          value={devicePreview ? draft : ""}
-          onChange={devicePreview ? (e) => setDraft(e.target.value) : undefined}
-          placeholder={placeholder}
-          className={cn("h-8 text-xs", !devicePreview && "pointer-events-none")}
-        />
-      </form>
-    </div>
   );
 }
 
@@ -1167,6 +1111,66 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           )}
         </ScrollArea>
       );
+    case "chat": {
+      const title = resolvePreviewBinding(
+        source,
+        "chatTitle",
+        studioNode?.propMappings?.chatTitle ?? (labelText || "AI Assistant"),
+      ).text;
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        studioNode?.propMappings?.placeholder ?? "Ask anything...",
+      ).text;
+      const emptyTitle = resolvePreviewBinding(
+        source,
+        "chatEmptyTitle",
+        studioNode?.propMappings?.chatEmptyTitle ?? "Start a conversation",
+      ).text;
+      const emptyDescription = resolvePreviewBinding(
+        source,
+        "chatEmptyDescription",
+        studioNode?.propMappings?.chatEmptyDescription ?? "Send a message to begin.",
+      ).text;
+      const showAvatars = resolvePreviewBool(
+        source,
+        "chatShowAvatars",
+        studioNode?.propMappings?.chatShowAvatars ?? true,
+      );
+      const autoScroll = resolvePreviewBool(
+        source,
+        "chatAutoScroll",
+        studioNode?.propMappings?.chatAutoScroll ?? true,
+      );
+      const sampleMessages = [
+        {
+          id: "m1",
+          role: "user" as const,
+          content: "Add a dark mode toggle to the settings page.",
+        },
+        {
+          id: "m2",
+          role: "assistant" as const,
+          content: "next-themes is already set up, so I added a ModeToggle.",
+        },
+      ];
+      return (
+        <div
+          data-slot="chat-brick"
+          className={cn("w-full h-full min-h-[260px]", !devicePreview && "pointer-events-none")}
+        >
+          <Chat
+            title={title}
+            placeholder={placeholder}
+            emptyTitle={emptyTitle}
+            emptyDescription={emptyDescription}
+            showAvatars={showAvatars}
+            autoScroll={autoScroll}
+            messages={sampleMessages}
+          />
+        </div>
+      );
+    }
     case "resizable-panel-group": {
       const rawOrient = resolvePreviewBinding(
         source,
@@ -1281,15 +1285,6 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       const curPage = resolvePreviewNum(source, "page", 1);
       return <InteractivePagination initialPage={curPage} devicePreview={devicePreview} />;
     }
-    case "chat":
-      return (
-        <InteractiveChatBrick
-          title={resolvePreviewBinding(source, "chatTitle", binding.propMappings?.chatTitle || labelText).text}
-          emptyTitle={resolvePreviewBinding(source, "chatEmptyTitle", binding.propMappings?.chatEmptyTitle || "AI Chat Thread").text}
-          placeholder={resolvePreviewBinding(source, "chatPlaceholder", binding.propMappings?.chatPlaceholder || "Type a message...").text}
-          devicePreview={devicePreview}
-        />
-      );
     case "model-selector": {
       const placeholder = resolvePreviewBinding(
         source,

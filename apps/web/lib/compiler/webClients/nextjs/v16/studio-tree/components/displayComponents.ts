@@ -252,19 +252,6 @@ export function renderDisplayComponentJsx(
         : "";
       return `<div className="rounded-md border overflow-auto w-full"><Table>${captionJsx}<TableHeader><TableRow>${headCells}</TableRow></TableHeader><TableBody>{${rowsExpr}.length === 0 ? (<TableRow><TableCell colSpan={${cols.length}} className="text-center text-xs text-muted-foreground py-6">${emptyText}</TableCell></TableRow>) : ${rowsExpr}.map((row: unknown, idx: number) => (<TableRow key={idx}>${bodyCells}</TableRow>))}</TableBody>${footerJsx}</Table></div>`;
     }
-    case "chat": {
-      ctx.addShadcnImport("@workspace/ui/components/chat", ["Chat"]);
-      const msgRes = ctx.resolveBindingExpr(item, "messages");
-      const msgTarget = msgRes.expr || valExpr;
-      const messagesAttr = msgTarget
-        ? ` messages={Array.isArray(${msgTarget}) ? (${msgTarget} as any) : undefined}`
-        : "";
-      const sendAttr =
-        hasAction && ctx.needsController
-          ? ` onSendMessage={async (text) => { await ctrl.actions.on_${safeId}({ message: text }); }}`
-          : "";
-      return `<Chat title="${item.propMappings?.chatTitle || labelText}" placeholder="${item.propMappings?.chatPlaceholder || "Type a message..."}"${messagesAttr}${sendAttr} />`;
-    }
     case "item": {
       ctx.addShadcnImport("@workspace/ui/components/item", ["Item"]);
       const variant = item.variant;
@@ -440,6 +427,38 @@ export function renderDisplayComponentJsx(
       const valBind = valExpr && setterVar ? ` value={String(${valExpr} ?? "")} onChange={(e) => ${setterVar}(e.target.value)}` : "";
       const submitBind = clickAttr || "";
       return `<InputGroup><InputGroupTextarea placeholder=${JSON.stringify(placeholder)}${valBind} /><InputGroupAddon align="block-end"><DropdownMenu><DropdownMenuTrigger asChild><InputGroupButton size="sm">${modelLabel}<ChevronDown /></InputGroupButton></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuRadioGroup defaultValue=${JSON.stringify(defaultModel)}><DropdownMenuGroup><DropdownMenuLabel>OpenAI</DropdownMenuLabel><DropdownMenuRadioItem value="gpt-5">GPT-5</DropdownMenuRadioItem><DropdownMenuRadioItem value="gpt-5-mini">GPT-5 mini</DropdownMenuRadioItem></DropdownMenuGroup><DropdownMenuGroup><DropdownMenuLabel>Anthropic</DropdownMenuLabel><DropdownMenuRadioItem value="claude-sonnet-4-5">Claude Sonnet 4.5</DropdownMenuRadioItem><DropdownMenuRadioItem value="claude-haiku-4-5">Claude Haiku 4.5</DropdownMenuRadioItem></DropdownMenuGroup></DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu><DropdownMenu><DropdownMenuTrigger asChild><InputGroupButton size="sm">${effortLabel}<ChevronDown /></InputGroupButton></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuRadioGroup defaultValue=${JSON.stringify(defaultEffort)}><DropdownMenuRadioItem value="low">Low</DropdownMenuRadioItem><DropdownMenuRadioItem value="medium">Medium</DropdownMenuRadioItem><DropdownMenuRadioItem value="high">High</DropdownMenuRadioItem></DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu><InputGroupButton type="submit" variant="default" className="ml-auto"${submitBind}><ArrowUp /></InputGroupButton></InputGroupAddon></InputGroup>`;
+    }
+    case "chat": {
+      ctx.addShadcnImport("@workspace/ui/components/chat", ["Chat"]);
+      const title = ctx.renderTextSlotContent(
+        item,
+        "chatTitle",
+        item.propMappings?.chatTitle || labelText || "AI Assistant",
+      );
+      const placeholder = ctx.renderTextSlotContent(
+        item,
+        "placeholder",
+        item.propMappings?.placeholder || "Ask anything...",
+      );
+      const emptyTitle = ctx.renderTextSlotContent(
+        item,
+        "chatEmptyTitle",
+        item.propMappings?.chatEmptyTitle || "Start a conversation",
+      );
+      const emptyDesc = ctx.renderTextSlotContent(
+        item,
+        "chatEmptyDescription",
+        item.propMappings?.chatEmptyDescription || "Send a message to begin.",
+      );
+      const showAvatars = item.propMappings?.chatShowAvatars ?? true;
+      const autoScroll = item.propMappings?.chatAutoScroll ?? true;
+      const msgRes = ctx.resolveBindingExpr(item, "messages");
+      const msgTarget = msgRes.expr || valExpr;
+      const messagesAttr = msgTarget
+        ? ` messages={Array.isArray(${msgTarget}) ? ${msgTarget} : []}`
+        : "";
+      const sendAttr = clickAttr ? ` onSendMessage={async () => {}}` : "";
+      return `<Chat title=${JSON.stringify(title)} placeholder=${JSON.stringify(placeholder)} emptyTitle=${JSON.stringify(emptyTitle)} emptyDescription=${JSON.stringify(emptyDesc)} showAvatars={${showAvatars}} autoScroll={${autoScroll}}${messagesAttr}${sendAttr} />`;
     }
     default:
       return null;

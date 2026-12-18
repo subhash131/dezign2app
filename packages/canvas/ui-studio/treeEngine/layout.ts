@@ -301,8 +301,6 @@ export function getDefaultBoxForComponentType(
     case "popover-description":
     case "text":
       return { position: "relative", widthMode: "fill", heightMode: "hug" };
-    case "chat":
-      return { position: "relative", widthMode: "fill", heightMode: "fixed", heightValue: "420px" };
     case "image":
       return { position: "relative", widthMode: "fill", heightMode: "fixed", heightValue: "220px" };
     default:

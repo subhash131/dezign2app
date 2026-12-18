@@ -664,6 +664,36 @@ export function StudioBindingInspector({
         ...(selectedNode.propMappings || {}),
         reasoningEffort: val === "low" || val === "high" ? val : "medium",
       };
+    } else if (desc.key === "chatTitle" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatTitle: String(next.value ?? ""),
+      };
+    } else if (desc.key === "chatEmptyTitle" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatEmptyTitle: String(next.value ?? ""),
+      };
+    } else if (desc.key === "chatEmptyDescription" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatEmptyDescription: String(next.value ?? ""),
+      };
+    } else if (desc.key === "chatShowAvatars" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatShowAvatars: Boolean(next.value),
+      };
+    } else if (desc.key === "chatAutoScroll" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatAutoScroll: Boolean(next.value),
+      };
+    } else if (desc.key === "chatShowScrollButton" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        chatShowScrollButton: Boolean(next.value),
+      };
     } else if (desc.key === "value" && !desc.twoWay && next?.kind === "static") {
       patch.propMappings = {
         ...(selectedNode.propMappings || {}),

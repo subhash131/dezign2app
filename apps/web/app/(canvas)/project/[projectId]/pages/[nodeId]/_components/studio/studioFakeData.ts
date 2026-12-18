@@ -359,21 +359,6 @@ export function buildFakeDataPatchForNode(
           description: { kind: "static", value: "Updated 5 minutes ago across 142 active workspaces" },
         },
       };
-    case "chat":
-      return {
-        propMappings: {
-          ...(node.propMappings || {}),
-          chatTitle: "Workspace Copilot",
-          chatPlaceholder: "Ask about metrics, deployments, or users...",
-          chatEmptyTitle: "Ask anything to get started",
-        },
-        bindings: {
-          ...(node.bindings || {}),
-          chatTitle: { kind: "static", value: "Workspace Copilot" },
-          chatPlaceholder: { kind: "static", value: "Ask about metrics, deployments, or users..." },
-          chatEmptyTitle: { kind: "static", value: "Ask anything to get started" },
-        },
-      };
     case "avatar":
       return {
         label: "Jordan Davis",
