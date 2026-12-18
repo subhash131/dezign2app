@@ -152,7 +152,8 @@ export function InspectorStyleTab({
       )}
 
       {selectedNode.nodeType === "component" &&
-        selectedNode.componentType === "input" && (() => {
+        (selectedNode.componentType === "input" ||
+          selectedNode.componentType === "textarea") && (() => {
           const phBinding = selectedNode.bindings?.placeholder;
           const currentPlaceholder =
             phBinding?.kind === "static"
