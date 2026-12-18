@@ -262,4 +262,44 @@ describe("Calendar Studio primitive & compiler", () => {
     expect(uiCode).toContain('captionLayout="dropdown"');
     expect(uiCode).toContain("showWeekNumber");
   });
+
+  it("opens and closes Date Picker calendar popover when clicked in edit mode", () => {
+    const built = buildDefaultStudioNode({
+      id: "dp-edit",
+      name: "Date Picker",
+      componentType: "date-picker",
+    });
+    if (built.nodeType !== "component") {
+      throw new Error("Expected component node");
+    }
+
+    const onSelectNode = vi.fn();
+    const { container } = render(
+      <StudioNodeRenderer
+        node={built}
+        viewport="desktop"
+        selectedNodeId={null}
+        hoveredNodeId={null}
+        readOnly={false}
+        devicePreview={false}
+        showInlineSelection={true}
+        customComponents={[]}
+        motionReplayKey={0}
+        onSelectNode={onSelectNode}
+        onHoverNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelector('[data-slot="date-picker-content"]')).toBeNull();
+
+    const dpEl = container.querySelector('[data-slot="date-picker"]');
+    expect(dpEl).toBeTruthy();
+    fireEvent.click(dpEl!);
+    expect(onSelectNode).toHaveBeenCalledWith("dp-edit");
+    expect(container.querySelector('[data-slot="date-picker-content"]')).toBeTruthy();
+
+    fireEvent.click(dpEl!);
+    expect(container.querySelector('[data-slot="date-picker-content"]')).toBeNull();
+  });
 });

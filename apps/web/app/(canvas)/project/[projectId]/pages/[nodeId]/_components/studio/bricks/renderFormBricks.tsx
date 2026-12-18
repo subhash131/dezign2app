@@ -746,61 +746,100 @@ function PreviewDatePicker({
       : formattedSample
     : placeholder || "Pick a date";
 
-  return (
-    <Popover open={devicePreview ? open : false} onOpenChange={devicePreview ? setOpen : undefined}>
-      <PopoverTrigger asChild>
-        {variant === "input" ? (
-          <div
-            data-slot="date-picker"
-            className={cn(
-              "relative flex items-center w-full",
-              !devicePreview && "pointer-events-none",
-            )}
-          >
-            <Input
-              readOnly={!devicePreview}
-              disabled={disabled}
-              value={hasPicked ? displayLabel : ""}
-              placeholder={placeholder || "Pick a date"}
-              onChange={() => {}}
-              className="h-8 text-xs pr-8"
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              disabled={!devicePreview || disabled}
-              onClick={() => devicePreview && setOpen((prev) => !prev)}
-              className="absolute right-1 size-6 p-0"
-              aria-label="Open calendar"
-            >
-              <CalendarIcon className="size-3.5 text-muted-foreground" />
-            </Button>
-          </div>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            data-slot="date-picker"
-            data-empty={!hasPicked || undefined}
-            disabled={disabled}
-            onClick={() => devicePreview && setOpen((prev) => !prev)}
-            className={cn(
-              "w-full h-8 justify-start text-left font-normal text-xs",
-              !hasPicked && "text-muted-foreground",
-              !devicePreview && "pointer-events-none",
-            )}
-          >
-            <CalendarIcon className="mr-2 size-3.5 shrink-0" />
-            <span className="truncate">{displayLabel}</span>
-            {!devicePreview && badgeToken && (
-              <span className="ml-auto text-[9px] font-mono text-sky-400">{badgeToken}</span>
-            )}
-          </Button>
+  const triggerEl =
+    variant === "input" ? (
+      <div
+        data-slot="date-picker"
+        className={cn(
+          "relative flex items-center w-full",
+          !devicePreview && "pointer-events-none",
         )}
-      </PopoverTrigger>
+      >
+        <Input
+          readOnly={!devicePreview}
+          disabled={disabled}
+          value={hasPicked ? displayLabel : ""}
+          placeholder={placeholder || "Pick a date"}
+          onChange={() => {}}
+          className="h-8 text-xs pr-8"
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          disabled={!devicePreview || disabled}
+          onClick={() => devicePreview && setOpen((prev) => !prev)}
+          className="absolute right-1 size-6 p-0"
+          aria-label="Open calendar"
+        >
+          <CalendarIcon className="size-3.5 text-muted-foreground" />
+        </Button>
+      </div>
+    ) : (
+      <Button
+        type="button"
+        variant="outline"
+        data-slot="date-picker"
+        data-empty={!hasPicked || undefined}
+        disabled={disabled}
+        onClick={() => devicePreview && setOpen((prev) => !prev)}
+        className={cn(
+          "w-full h-8 justify-start text-left font-normal text-xs",
+          !hasPicked && "text-muted-foreground",
+          !devicePreview && "pointer-events-none",
+        )}
+      >
+        <CalendarIcon className="mr-2 size-3.5 shrink-0" />
+        <span className="truncate">{displayLabel}</span>
+        {!devicePreview && badgeToken && (
+          <span className="ml-auto text-[9px] font-mono text-sky-400">{badgeToken}</span>
+        )}
+      </Button>
+    );
+
+  if (!devicePreview) {
+    return (
+      <div className="relative w-full">
+        <div
+          className={cn("w-full", !disabled && "cursor-pointer")}
+          onClick={() => {
+            if (!disabled) {
+              setOpen((prev) => !prev);
+            }
+          }}
+        >
+          {triggerEl}
+        </div>
+        {open && (
+          <div
+            data-slot="date-picker-content"
+            className="absolute left-0 top-full z-50 mt-1 rounded-md border bg-popover text-popover-foreground shadow-md p-0"
+            onClick={(e) => {
+              e.stopPropagation();
+              setHasPicked(true);
+            }}
+          >
+            <PreviewCalendar
+              mode={mode}
+              captionLayout={captionLayout}
+              showWeekNumber={showWeekNumber}
+              showOutsideDays={showOutsideDays}
+              buttonVariant={buttonVariant}
+              disabled={disabled}
+              badgeToken={badgeToken}
+              devicePreview={devicePreview}
+            />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>{triggerEl}</PopoverTrigger>
       <PopoverContent className="w-auto p-0" align="start">
-        <div onClick={() => devicePreview && setHasPicked(true)}>
+        <div onClick={() => setHasPicked(true)}>
           <PreviewCalendar
             mode={mode}
             captionLayout={captionLayout}
