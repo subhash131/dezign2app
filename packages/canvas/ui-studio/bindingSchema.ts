@@ -1433,6 +1433,131 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     supportsOptions: true,
     slots: [{ key: "overlay", label: "Custom Menu Body" }],
   },
+  menubar: {
+    componentType: "menubar",
+    props: [...COMMON_GUARD_PROPS],
+    events: [],
+    slots: [{ key: "content", label: "Menus" }],
+  },
+  "menubar-menu": {
+    componentType: "menubar-menu",
+    props: [{ key: "value", label: "Menu Value", kind: "text", category: "content", placeholder: "file" }],
+    events: [],
+    slots: [
+      { key: "trigger", label: "Trigger" },
+      { key: "content", label: "Menu Content" },
+    ],
+  },
+  "menubar-trigger": {
+    componentType: "menubar-trigger",
+    props: [
+      { key: "label", label: "Trigger Label", kind: "text", category: "content", placeholder: "File" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+  },
+  "menubar-content": {
+    componentType: "menubar-content",
+    props: [...COMMON_GUARD_PROPS],
+    events: [],
+    slots: [{ key: "content", label: "Menu Items" }],
+  },
+  "menubar-group": {
+    componentType: "menubar-group",
+    props: [...COMMON_GUARD_PROPS],
+    events: [],
+    slots: [{ key: "content", label: "Group Items" }],
+  },
+  "menubar-label": {
+    componentType: "menubar-label",
+    props: [
+      { key: "label", label: "Label", kind: "text", category: "content", placeholder: "Section" },
+      { key: "inset", label: "Inset", kind: "boolean", category: "content", defaultValue: false },
+    ],
+    events: [],
+  },
+  "menubar-item": {
+    componentType: "menubar-item",
+    props: [
+      { key: "label", label: "Item Label", kind: "text", category: "content", placeholder: "New Tab" },
+      { key: "shortcut", label: "Shortcut", kind: "text", category: "content", placeholder: "⌘T" },
+      { key: "inset", label: "Inset", kind: "boolean", category: "content", defaultValue: false },
+      {
+        key: "variant",
+        label: "Variant",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "destructive", label: "Destructive" },
+        ],
+      },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "click", label: "On Select" }],
+  },
+  "menubar-checkbox-item": {
+    componentType: "menubar-checkbox-item",
+    props: [
+      { key: "label", label: "Item Label", kind: "text", category: "content", placeholder: "Show Bookmarks Bar" },
+      { key: "checked", label: "Checked State", kind: "boolean", category: "input", twoWay: true, valueFormat: "boolean", defaultValue: false },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "change", label: "On Checked Change" }],
+  },
+  "menubar-radio-group": {
+    componentType: "menubar-radio-group",
+    props: [
+      { key: "value", label: "Selected Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+    ],
+    events: [{ event: "change", label: "On Value Change" }],
+    slots: [{ key: "content", label: "Radio Items" }],
+  },
+  "menubar-radio-item": {
+    componentType: "menubar-radio-item",
+    props: [
+      { key: "label", label: "Item Label", kind: "text", category: "content", placeholder: "Option" },
+      { key: "value", label: "Item Value", kind: "text", category: "content", placeholder: "option-1" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [],
+  },
+  "menubar-separator": {
+    componentType: "menubar-separator",
+    props: [],
+    events: [],
+  },
+  "menubar-shortcut": {
+    componentType: "menubar-shortcut",
+    props: [
+      { key: "label", label: "Shortcut Text", kind: "text", category: "content", placeholder: "⌘T" },
+    ],
+    events: [],
+  },
+  "menubar-sub": {
+    componentType: "menubar-sub",
+    props: [],
+    events: [],
+    slots: [
+      { key: "trigger", label: "Sub Trigger" },
+      { key: "content", label: "Sub Content" },
+    ],
+  },
+  "menubar-sub-trigger": {
+    componentType: "menubar-sub-trigger",
+    props: [
+      { key: "label", label: "Label", kind: "text", category: "content", placeholder: "Share" },
+      { key: "inset", label: "Inset", kind: "boolean", category: "content", defaultValue: false },
+    ],
+    events: [],
+  },
+  "menubar-sub-content": {
+    componentType: "menubar-sub-content",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Submenu Items" }],
+  },
   breadcrumb: {
     componentType: "breadcrumb",
     props: [],

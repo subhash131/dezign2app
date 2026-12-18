@@ -788,6 +788,282 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "menubar") {
+    const buildMenu = (
+      suffix: string,
+      title: string,
+      items: StudioComponentNode[],
+    ): StudioComponentNode => ({
+      id: `${id}-menu-${suffix}`,
+      nodeType: "component",
+      name: title,
+      label: title,
+      componentType: "menubar-menu",
+      variant: "default",
+      propMappings: { value: suffix },
+      layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+      slots: {
+        trigger: createStudioSlotFrame(`${id}-menu-${suffix}-slot-trigger`, "Trigger", {
+          display: "stack-h",
+          gap: 0,
+          children: [
+            {
+              id: `${id}-menu-${suffix}-trigger`,
+              nodeType: "component",
+              name: title,
+              label: title,
+              componentType: "menubar-trigger",
+              variant: "default",
+              layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+          ],
+        }),
+        content: createStudioSlotFrame(`${id}-menu-${suffix}-slot-content`, "Content", {
+          display: "stack-v",
+          gap: 2,
+          children: [
+            {
+              id: `${id}-menu-${suffix}-content`,
+              nodeType: "component",
+              name: `${title} Content`,
+              label: `${title} Content`,
+              componentType: "menubar-content",
+              variant: "default",
+              layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "overlay",
+              slots: {
+                content: createStudioSlotFrame(`${id}-menu-${suffix}-content-slot`, "Menu Items", {
+                  display: "stack-v",
+                  gap: 2,
+                  children: items,
+                }),
+              },
+            },
+          ],
+        }),
+      },
+    });
+
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Menus", {
+        display: "stack-h",
+        gap: 2,
+        children: [
+          buildMenu("file", "File", [
+            {
+              id: `${id}-file-new-tab`,
+              nodeType: "component",
+              name: "New Tab",
+              label: "New Tab",
+              componentType: "menubar-item",
+              variant: "default",
+              propMappings: { shortcut: "⌘T" },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+            {
+              id: `${id}-file-new-win`,
+              nodeType: "component",
+              name: "New Window",
+              label: "New Window",
+              componentType: "menubar-item",
+              variant: "default",
+              propMappings: { shortcut: "⌘N" },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+            {
+              id: `${id}-file-sep`,
+              nodeType: "component",
+              name: "Separator",
+              label: "Separator",
+              componentType: "menubar-separator",
+              variant: "default",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+            {
+              id: `${id}-file-print`,
+              nodeType: "component",
+              name: "Print...",
+              label: "Print...",
+              componentType: "menubar-item",
+              variant: "default",
+              propMappings: { shortcut: "⌘P" },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+          ]),
+          buildMenu("edit", "Edit", [
+            {
+              id: `${id}-edit-undo`,
+              nodeType: "component",
+              name: "Undo",
+              label: "Undo",
+              componentType: "menubar-item",
+              variant: "default",
+              propMappings: { shortcut: "⌘Z" },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+            {
+              id: `${id}-edit-redo`,
+              nodeType: "component",
+              name: "Redo",
+              label: "Redo",
+              componentType: "menubar-item",
+              variant: "default",
+              propMappings: { shortcut: "⇧⌘Z" },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+          ]),
+          buildMenu("view", "View", [
+            {
+              id: `${id}-view-bookmarks`,
+              nodeType: "component",
+              name: "Always Show Bookmarks Bar",
+              label: "Always Show Bookmarks Bar",
+              componentType: "menubar-checkbox-item",
+              variant: "default",
+              propMappings: { defaultChecked: true },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+            {
+              id: `${id}-view-urls`,
+              nodeType: "component",
+              name: "Always Show Full URLs",
+              label: "Always Show Full URLs",
+              componentType: "menubar-checkbox-item",
+              variant: "default",
+              propMappings: { defaultChecked: false },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+          ]),
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "menubar-menu") {
+    comp.slots = {
+      trigger: createStudioSlotFrame(`${id}-slot-trigger`, "Trigger", {
+        display: "stack-h",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-trigger`,
+            nodeType: "component",
+            name: "File",
+            label: "File",
+            componentType: "menubar-trigger",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+      content: createStudioSlotFrame(`${id}-slot-content`, "Content", {
+        display: "stack-v",
+        gap: 2,
+        children: [
+          {
+            id: `${id}-content`,
+            nodeType: "component",
+            name: "Menu Content",
+            label: "Menu Content",
+            componentType: "menubar-content",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "overlay",
+            slots: {
+              content: createStudioSlotFrame(`${id}-content-slot`, "Menu Items", {
+                display: "stack-v",
+                gap: 2,
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (
+    componentType === "menubar-content" ||
+    componentType === "menubar-group" ||
+    componentType === "menubar-radio-group" ||
+    componentType === "menubar-sub-content"
+  ) {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Items", {
+        display: "stack-v",
+        gap: 2,
+      }),
+    };
+  }
+
+  if (componentType === "menubar-sub") {
+    comp.slots = {
+      trigger: createStudioSlotFrame(`${id}-slot-trigger`, "Sub Trigger", {
+        display: "stack-h",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-sub-trigger`,
+            nodeType: "component",
+            name: "Share",
+            label: "Share",
+            componentType: "menubar-sub-trigger",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+      content: createStudioSlotFrame(`${id}-slot-content`, "Sub Content", {
+        display: "stack-v",
+        gap: 2,
+        children: [
+          {
+            id: `${id}-sub-content`,
+            nodeType: "component",
+            name: "Sub Content",
+            label: "Sub Content",
+            componentType: "menubar-sub-content",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "overlay",
+            slots: {
+              content: createStudioSlotFrame(`${id}-sub-content-slot`, "Submenu Items", {
+                display: "stack-v",
+                gap: 2,
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
   if (componentType === "breadcrumb") {
     comp.collectionConfig = {
       optionsMode: "static",

@@ -636,6 +636,8 @@ export const componentPropMappingsValidator = v.object({
       v.literal("yyyy-MM-dd"),
     ),
   ),
+  inset: v.optional(v.boolean()),
+  shortcut: v.optional(v.string()),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

@@ -31,7 +31,7 @@ export function renderOverlayComponentJsx(
   attrs: ComponentSharedAttrs,
   ctx: StudioJsxContext,
 ): string | null {
-  const { labelText, labelJsx, clickAttr } = attrs;
+  const { labelText, labelJsx, valExpr, disabledAttr, clickAttr } = attrs;
 
   switch (item.componentType) {
     case "tooltip": {
@@ -367,6 +367,105 @@ export function renderOverlayComponentJsx(
         .map((o) => `<DropdownMenuItem key=${JSON.stringify(o.id)}>${o.label}</DropdownMenuItem>`)
         .join("");
       return `<DropdownMenu><DropdownMenuTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DropdownMenuTrigger><DropdownMenuContent>${itemsJsx}</DropdownMenuContent></DropdownMenu>`;
+    }
+    case "menubar": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["Menubar"]);
+      const content = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<Menubar>${content}</Menubar>`;
+    }
+    case "menubar-menu": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarMenu"]);
+      const trig = ctx.renderSlotChildrenJsx(item, "trigger", depth + 1);
+      const content = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<MenubarMenu>${trig}${content}</MenubarMenu>`;
+    }
+    case "menubar-trigger": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarTrigger"]);
+      return `<MenubarTrigger${disabledAttr}>${labelJsx}</MenubarTrigger>`;
+    }
+    case "menubar-content": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarContent"]);
+      const content = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<MenubarContent>${content}</MenubarContent>`;
+    }
+    case "menubar-group": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarGroup"]);
+      const content = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<MenubarGroup>${content}</MenubarGroup>`;
+    }
+    case "menubar-label": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarLabel"]);
+      const insetRes = ctx.resolveBindingExpr(item, "inset");
+      const inset = item.propMappings?.inset || (insetRes.isStatic && Boolean(insetRes.staticValue));
+      return `<MenubarLabel${inset ? " inset" : ""}>${labelJsx}</MenubarLabel>`;
+    }
+    case "menubar-item": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarItem"]);
+      const insetRes = ctx.resolveBindingExpr(item, "inset");
+      const inset = item.propMappings?.inset || (insetRes.isStatic && Boolean(insetRes.staticValue));
+      const variantAttr = item.variant === "destructive" ? ' variant="destructive"' : "";
+      const shortcutRes = ctx.resolveBindingExpr(item, "shortcut");
+      const shortcutText =
+        shortcutRes.isStatic && shortcutRes.staticValue
+          ? String(shortcutRes.staticValue)
+          : item.propMappings?.shortcut || "";
+      let shortcutJsx = "";
+      if (shortcutText) {
+        ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarShortcut"]);
+        shortcutJsx = `<MenubarShortcut>${shortcutText}</MenubarShortcut>`;
+      }
+      return `<MenubarItem${inset ? " inset" : ""}${variantAttr}${disabledAttr}${clickAttr}>${labelJsx}${shortcutJsx}</MenubarItem>`;
+    }
+    case "menubar-checkbox-item": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarCheckboxItem"]);
+      const chkRes = ctx.resolveBindingExpr(item, "checked");
+      const checkedAttr =
+        !chkRes.isStatic && chkRes.expr
+          ? ` checked={Boolean(${chkRes.expr})}`
+          : chkRes.staticValue || item.propMappings?.defaultChecked
+            ? " checked"
+            : "";
+      return `<MenubarCheckboxItem${checkedAttr}${disabledAttr}>${labelJsx}</MenubarCheckboxItem>`;
+    }
+    case "menubar-radio-group": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarRadioGroup"]);
+      const content = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      const valAttr = valExpr ? ` value={String(${valExpr} ?? "")}` : "";
+      return `<MenubarRadioGroup${valAttr}>${content}</MenubarRadioGroup>`;
+    }
+    case "menubar-radio-item": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarRadioItem"]);
+      const valRes = ctx.resolveBindingExpr(item, "value");
+      const itemVal =
+        valRes.isStatic && valRes.staticValue
+          ? String(valRes.staticValue)
+          : item.propMappings?.value || labelText || "option";
+      return `<MenubarRadioItem value=${JSON.stringify(itemVal)}${disabledAttr}>${labelJsx}</MenubarRadioItem>`;
+    }
+    case "menubar-separator": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarSeparator"]);
+      return `<MenubarSeparator />`;
+    }
+    case "menubar-shortcut": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarShortcut"]);
+      return `<MenubarShortcut>${labelJsx}</MenubarShortcut>`;
+    }
+    case "menubar-sub": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarSub"]);
+      const trig = ctx.renderSlotChildrenJsx(item, "trigger", depth + 1);
+      const content = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<MenubarSub>${trig}${content}</MenubarSub>`;
+    }
+    case "menubar-sub-trigger": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarSubTrigger"]);
+      const insetRes = ctx.resolveBindingExpr(item, "inset");
+      const inset = item.propMappings?.inset || (insetRes.isStatic && Boolean(insetRes.staticValue));
+      return `<MenubarSubTrigger${inset ? " inset" : ""}>${labelJsx}</MenubarSubTrigger>`;
+    }
+    case "menubar-sub-content": {
+      ctx.addShadcnImport("@workspace/ui/components/menubar", ["MenubarSubContent"]);
+      const content = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<MenubarSubContent>${content}</MenubarSubContent>`;
     }
     default:
       return null;

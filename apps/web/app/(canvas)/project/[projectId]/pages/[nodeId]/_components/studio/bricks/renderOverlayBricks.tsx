@@ -51,6 +51,23 @@ import {
   PopoverTrigger,
 } from "@workspace/ui/components/popover";
 import {
+  Menubar,
+  MenubarCheckboxItem,
+  MenubarContent,
+  MenubarGroup,
+  MenubarItem,
+  MenubarLabel,
+  MenubarMenu,
+  MenubarRadioGroup,
+  MenubarRadioItem,
+  MenubarSeparator,
+  MenubarShortcut,
+  MenubarSub,
+  MenubarSubContent,
+  MenubarSubTrigger,
+  MenubarTrigger,
+} from "@workspace/ui/components/menubar";
+import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
@@ -497,6 +514,7 @@ function InteractiveComposableTabs({
 export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNode | undefined {
   const {
     binding,
+    studioNode,
     source,
     labelText,
     devicePreview,
@@ -1547,6 +1565,265 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         labelText || "Description text here.",
       ).text;
       return <OverlayDescriptionRenderer descText={descText} />;
+    }
+    case "menubar": {
+      const content = renderSlotOrFallback(
+        "content",
+        <span className="px-2 text-xs text-muted-foreground">Empty Menubar</span>,
+      );
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="menubar"
+            className="bg-background h-9 rounded-md border p-1 flex items-center gap-1 w-fit"
+          >
+            {content}
+          </div>
+        );
+      }
+      return <Menubar>{content}</Menubar>;
+    }
+    case "menubar-menu": {
+      const trig = renderSlotOrFallback(
+        "trigger",
+        <span className="px-2 py-1 text-xs font-medium">{labelText || "File"}</span>,
+      );
+      const content = renderSlotOrFallback("content", null);
+      if (!devicePreview) {
+        return <div data-slot="menubar-menu" className="flex items-center">{trig}</div>;
+      }
+      const val = resolvePreviewBinding(
+        source,
+        "value",
+        studioNode?.propMappings?.value ?? labelText.toLowerCase(),
+      ).text;
+      return (
+        <MenubarMenu value={val || undefined}>
+          {trig}
+          {content}
+        </MenubarMenu>
+      );
+    }
+    case "menubar-trigger": {
+      const text = resolvePreviewBinding(source, "label", labelText || "File").text;
+      if (!devicePreview) {
+        return (
+          <span
+            data-slot="menubar-trigger"
+            className="rounded-sm px-2 py-1 text-xs font-medium flex items-center select-none"
+          >
+            {text}
+          </span>
+        );
+      }
+      return <MenubarTrigger>{text}</MenubarTrigger>;
+    }
+    case "menubar-content": {
+      const body = renderSlotOrFallback("content", null);
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="menubar-content"
+            className="bg-popover text-popover-foreground min-w-44 rounded-md border p-1 shadow-md"
+          >
+            {body}
+          </div>
+        );
+      }
+      return <MenubarContent>{body}</MenubarContent>;
+    }
+    case "menubar-group": {
+      const body = renderSlotOrFallback("content", null);
+      if (!devicePreview) {
+        return <div data-slot="menubar-group">{body}</div>;
+      }
+      return <MenubarGroup>{body}</MenubarGroup>;
+    }
+    case "menubar-label": {
+      const text = resolvePreviewBinding(source, "label", labelText || "Label").text;
+      const inset = resolvePreviewBool(source, "inset", studioNode?.propMappings?.inset ?? false);
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="menubar-label"
+            className={cn("px-2 py-1 text-xs font-medium", inset && "pl-7")}
+          >
+            {text}
+          </div>
+        );
+      }
+      return <MenubarLabel inset={inset}>{text}</MenubarLabel>;
+    }
+    case "menubar-item": {
+      const text = resolvePreviewBinding(source, "label", labelText || "Item").text;
+      const shortcut = resolvePreviewBinding(
+        source,
+        "shortcut",
+        studioNode?.propMappings?.shortcut ?? "",
+      ).text;
+      const inset = resolvePreviewBool(source, "inset", studioNode?.propMappings?.inset ?? false);
+      const isDestructive = binding.variant === "destructive";
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        studioNode?.propMappings?.disabled ?? false,
+      );
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="menubar-item"
+            className={cn(
+              "flex items-center gap-2 rounded-sm px-2 py-1.5 text-xs select-none",
+              inset && "pl-7",
+              isDestructive && "text-destructive",
+              isDisabled && "opacity-50",
+            )}
+          >
+            <span>{text}</span>
+            {shortcut && (
+              <span className="ml-auto text-xs tracking-widest text-muted-foreground">
+                {shortcut}
+              </span>
+            )}
+          </div>
+        );
+      }
+      return (
+        <MenubarItem
+          inset={inset}
+          variant={isDestructive ? "destructive" : "default"}
+          disabled={isDisabled}
+        >
+          {text}
+          {shortcut && <MenubarShortcut>{shortcut}</MenubarShortcut>}
+        </MenubarItem>
+      );
+    }
+    case "menubar-checkbox-item": {
+      const text = resolvePreviewBinding(source, "label", labelText || "Option").text;
+      const checked = resolvePreviewBool(
+        source,
+        "checked",
+        studioNode?.propMappings?.defaultChecked ?? false,
+      );
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        studioNode?.propMappings?.disabled ?? false,
+      );
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="menubar-checkbox-item"
+            className="flex items-center gap-2 rounded-sm py-1.5 pl-7 pr-2 text-xs select-none"
+          >
+            <span>{text}</span>
+          </div>
+        );
+      }
+      return (
+        <MenubarCheckboxItem checked={checked} disabled={isDisabled}>
+          {text}
+        </MenubarCheckboxItem>
+      );
+    }
+    case "menubar-radio-group": {
+      const body = renderSlotOrFallback("content", null);
+      const val = resolvePreviewBinding(source, "value", "").text;
+      if (!devicePreview) {
+        return <div data-slot="menubar-radio-group">{body}</div>;
+      }
+      return <MenubarRadioGroup value={val || undefined}>{body}</MenubarRadioGroup>;
+    }
+    case "menubar-radio-item": {
+      const text = resolvePreviewBinding(source, "label", labelText || "Option").text;
+      const val = resolvePreviewBinding(
+        source,
+        "value",
+        studioNode?.propMappings?.value ?? (labelText || "option"),
+      ).text;
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        studioNode?.propMappings?.disabled ?? false,
+      );
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="menubar-radio-item"
+            className="flex items-center gap-2 rounded-sm py-1.5 pl-7 pr-2 text-xs select-none"
+          >
+            <span>{text}</span>
+          </div>
+        );
+      }
+      return (
+        <MenubarRadioItem value={val} disabled={isDisabled}>
+          {text}
+        </MenubarRadioItem>
+      );
+    }
+    case "menubar-separator": {
+      if (!devicePreview) {
+        return <div data-slot="menubar-separator" className="-mx-1 my-1 h-px bg-border" />;
+      }
+      return <MenubarSeparator />;
+    }
+    case "menubar-shortcut": {
+      const text = resolvePreviewBinding(source, "label", labelText || "⌘T").text;
+      if (!devicePreview) {
+        return (
+          <span
+            data-slot="menubar-shortcut"
+            className="ml-auto text-xs tracking-widest text-muted-foreground"
+          >
+            {text}
+          </span>
+        );
+      }
+      return <MenubarShortcut>{text}</MenubarShortcut>;
+    }
+    case "menubar-sub": {
+      const trig = renderSlotOrFallback("trigger", null);
+      const content = renderSlotOrFallback("content", null);
+      if (!devicePreview) {
+        return <div data-slot="menubar-sub">{trig}</div>;
+      }
+      return (
+        <MenubarSub>
+          {trig}
+          {content}
+        </MenubarSub>
+      );
+    }
+    case "menubar-sub-trigger": {
+      const text = resolvePreviewBinding(source, "label", labelText || "Share").text;
+      const inset = resolvePreviewBool(source, "inset", studioNode?.propMappings?.inset ?? false);
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="menubar-sub-trigger"
+            className={cn("flex items-center rounded-sm px-2 py-1.5 text-xs", inset && "pl-7")}
+          >
+            {text}
+          </div>
+        );
+      }
+      return <MenubarSubTrigger inset={inset}>{text}</MenubarSubTrigger>;
+    }
+    case "menubar-sub-content": {
+      const body = renderSlotOrFallback("content", null);
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="menubar-sub-content"
+            className="bg-popover text-popover-foreground min-w-36 rounded-md border p-1 shadow-md"
+          >
+            {body}
+          </div>
+        );
+      }
+      return <MenubarSubContent>{body}</MenubarSubContent>;
     }
     default:
       return undefined;

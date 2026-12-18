@@ -336,6 +336,10 @@ export interface ComponentPropMappings {
   datePickerVariant?: "button" | "input";
   dateFormat?: "PPP" | "PP" | "P" | "yyyy-MM-dd";
 
+  // Menubar
+  inset?: boolean;
+  shortcut?: string;
+
   // Collapsible
   defaultOpen?: boolean;
 
@@ -563,6 +567,21 @@ export type ComponentBindingType =
   | "overlay-title"
   | "overlay-description"
   | "hover-card"
+  | "menubar"
+  | "menubar-menu"
+  | "menubar-trigger"
+  | "menubar-content"
+  | "menubar-group"
+  | "menubar-label"
+  | "menubar-item"
+  | "menubar-checkbox-item"
+  | "menubar-radio-group"
+  | "menubar-radio-item"
+  | "menubar-separator"
+  | "menubar-shortcut"
+  | "menubar-sub"
+  | "menubar-sub-trigger"
+  | "menubar-sub-content"
   | "tooltip"
   | "dropdown-menu"
   | "breadcrumb"
