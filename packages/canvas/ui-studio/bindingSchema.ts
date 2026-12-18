@@ -497,7 +497,18 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     componentType: "card",
     props: [
       { key: "title", label: "Card Title", kind: "text", category: "content", placeholder: "Card Title" },
-      { key: "description", label: "Card Description", kind: "text", category: "content", placeholder: "Supporting text" },
+      { key: "description", label: "Card Description", kind: "text", category: "content", placeholder: "Card Description" },
+      {
+        key: "cardSize",
+        label: "Size",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "sm", label: "Small (sm)" },
+        ],
+      },
     ],
     events: [],
     slots: [
@@ -505,6 +516,51 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
       { key: "content", label: "Card Content" },
       { key: "footer", label: "Card Footer" },
     ],
+  },
+  "card-header": {
+    componentType: "card-header",
+    props: [
+      { key: "title", label: "Header Title", kind: "text", category: "content", placeholder: "Card Title" },
+      { key: "description", label: "Header Description", kind: "text", category: "content", placeholder: "Card Description" },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Header Elements" }],
+  },
+  "card-title": {
+    componentType: "card-title",
+    props: [
+      { key: "text", label: "Title Text", kind: "text", category: "content", placeholder: "Card Title" },
+    ],
+    events: [],
+  },
+  "card-description": {
+    componentType: "card-description",
+    props: [
+      { key: "text", label: "Description Text", kind: "text", category: "content", placeholder: "Card Description" },
+    ],
+    events: [],
+  },
+  "card-action": {
+    componentType: "card-action",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Action Buttons" }],
+  },
+  "card-content": {
+    componentType: "card-content",
+    props: [
+      { key: "text", label: "Content Text", kind: "text", category: "content", placeholder: "Card Content" },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Card Body" }],
+  },
+  "card-footer": {
+    componentType: "card-footer",
+    props: [
+      { key: "text", label: "Footer Text", kind: "text", category: "content", placeholder: "Card Footer" },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Footer Content" }],
   },
   form: {
     componentType: "form",
@@ -918,6 +974,9 @@ export function resolveNodeBinding(
 
     case "buttonSize":
       return { kind: "static", value: pm.buttonSize || "default" };
+
+    case "cardSize":
+      return { kind: "static", value: pm.cardSize || "default" };
 
     case "href":
       return node.href ? { kind: "static", value: node.href } : undefined;

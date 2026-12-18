@@ -1796,17 +1796,22 @@ ${actionEntries.join("\n")}
       case "card":
       case "form": {
         const hasFooter = Boolean(item.slots?.footer && item.slots.footer.children.length > 0);
+        const headerSlotJsx = item.slots?.header?.children.length
+          ? renderSlotChildrenJsx(item, "header", depth + 1)
+          : "";
+        const cardSizeProp =
+          itemType === "card" && item.propMappings?.cardSize === "sm" ? ' size="sm"' : "";
         addShadcnImport("@workspace/ui/components/card", [
           "Card",
           "CardContent",
-          "CardDescription",
           "CardHeader",
-          "CardTitle",
+          ...(headerSlotJsx ? [] : ["CardTitle", "CardDescription"]),
           ...(hasFooter ? ["CardFooter"] : []),
         ]);
         const titleBody = renderTextSlotContent(item, "title", labelText);
         const descBody = renderTextSlotContent(item, "description", item.description || "");
         const descLine = descBody ? `<CardDescription>${descBody}</CardDescription>` : "";
+        const headerInner = headerSlotJsx || `<CardTitle>${titleBody}</CardTitle>${descLine}`;
         const contentSlot = renderSlotChildrenJsx(item, "content", depth + 1);
         const footerSlot = hasFooter ? renderSlotChildrenJsx(item, "footer", depth + 1) : "";
         const bodyContent = contentSlot
@@ -1815,11 +1820,59 @@ ${actionEntries.join("\n")}
             ? `<div className="text-lg font-semibold">{String(${valExpr} ?? "")}</div>`
             : `<div className="text-xs text-muted-foreground">${labelText}</div>`;
         const footerBlock = footerSlot ? `<CardFooter>${footerSlot}</CardFooter>` : "";
-        const cardInner = `<Card className="w-full"><CardHeader className="pb-2"><CardTitle className="text-base">${titleBody}</CardTitle>${descLine}</CardHeader><CardContent>${bodyContent}</CardContent>${footerBlock}</Card>`;
+        const cardInner = `<Card${cardSizeProp} className="w-full"><CardHeader>${headerInner}</CardHeader><CardContent>${bodyContent}</CardContent>${footerBlock}</Card>`;
         if (itemType === "form" && hasAction && needsController) {
           return `<form onSubmit={(e) => { e.preventDefault(); void ctrl.actions.on_${safeId}(); }} className="w-full">${cardInner}</form>`;
         }
         return cardInner;
+      }
+      case "card-header": {
+        const contentSlot = renderSlotChildrenJsx(item, "content", depth + 1);
+        if (contentSlot) {
+          addShadcnImport("@workspace/ui/components/card", ["CardHeader"]);
+          return `<CardHeader>${contentSlot}</CardHeader>`;
+        }
+        const titleBody = renderTextSlotContent(item, "title", labelText || "Card Title");
+        const descBody = renderTextSlotContent(item, "description", "");
+        addShadcnImport("@workspace/ui/components/card", [
+          "CardHeader",
+          "CardTitle",
+          ...(descBody ? ["CardDescription"] : []),
+        ]);
+        return `<CardHeader><CardTitle>${titleBody}</CardTitle>${descBody ? `<CardDescription>${descBody}</CardDescription>` : ""}</CardHeader>`;
+      }
+      case "card-title": {
+        addShadcnImport("@workspace/ui/components/card", ["CardTitle"]);
+        const titleBody = renderTextSlotContent(item, "text", labelText || "Card Title");
+        return `<CardTitle>${titleBody}</CardTitle>`;
+      }
+      case "card-description": {
+        addShadcnImport("@workspace/ui/components/card", ["CardDescription"]);
+        const descBody = renderTextSlotContent(item, "text", labelText || "Card Description");
+        return `<CardDescription>${descBody}</CardDescription>`;
+      }
+      case "card-action": {
+        addShadcnImport("@workspace/ui/components/card", ["CardAction"]);
+        const contentSlot = renderSlotChildrenJsx(item, "content", depth + 1);
+        return contentSlot ? `<CardAction>${contentSlot}</CardAction>` : "<CardAction />";
+      }
+      case "card-content": {
+        addShadcnImport("@workspace/ui/components/card", ["CardContent"]);
+        const contentSlot = renderSlotChildrenJsx(item, "content", depth + 1);
+        if (contentSlot) {
+          return `<CardContent>${contentSlot}</CardContent>`;
+        }
+        const contentBody = renderTextSlotContent(item, "text", labelText || "Card Content");
+        return `<CardContent><p>${contentBody}</p></CardContent>`;
+      }
+      case "card-footer": {
+        addShadcnImport("@workspace/ui/components/card", ["CardFooter"]);
+        const contentSlot = renderSlotChildrenJsx(item, "content", depth + 1);
+        if (contentSlot) {
+          return `<CardFooter>${contentSlot}</CardFooter>`;
+        }
+        const footerBody = renderTextSlotContent(item, "text", labelText || "Card Footer");
+        return `<CardFooter><p>${footerBody}</p></CardFooter>`;
       }
       case "tabs": {
         addShadcnImport("@workspace/ui/components/tabs", [

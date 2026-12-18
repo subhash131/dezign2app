@@ -523,7 +523,9 @@ export function StudioNodeRenderer({
           node.componentType === "popover-title" ||
           node.componentType === "popover-description" ||
           node.componentType === "overlay-title" ||
-          node.componentType === "overlay-description")));
+          node.componentType === "overlay-description" ||
+          node.componentType === "card-title" ||
+          node.componentType === "card-description")));
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {

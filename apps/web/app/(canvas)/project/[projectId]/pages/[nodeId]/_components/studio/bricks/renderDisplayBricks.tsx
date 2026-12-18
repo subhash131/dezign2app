@@ -20,6 +20,7 @@ import { Separator } from "@workspace/ui/components/separator";
 import { AspectRatio } from "@workspace/ui/components/aspect-ratio";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardFooter,
@@ -271,7 +272,12 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         );
       }
       return (
-        <div className="w-full h-full flex items-center font-medium px-1">
+        <div
+          className={cn(
+            "w-full h-full flex items-center",
+            binding.style?.fontWeight === "normal" ? "font-normal" : "font-medium px-1",
+          )}
+        >
           {resolvePreviewBinding(source, "text", labelText).text}
         </div>
       );
@@ -427,24 +433,30 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       const title = resolvePreviewBinding(source, "title", labelText).text;
       const desc = resolvePreviewBinding(source, "description", binding.description || "").text;
       const hasFooterSlot = Boolean(slots?.footer && slots.footer.children.length > 0);
+      const cardSize =
+        binding.componentType === "card" && binding.propMappings?.cardSize === "sm"
+          ? "sm"
+          : "default";
+      const cardHeaderSlotGridClass =
+        "has-[[data-slot=card-action]]:[&>[data-node-id]]:!grid has-[[data-slot=card-action]]:[&>[data-node-id]]:grid-cols-[1fr_auto] has-[[data-slot=card-action]]:[&>[data-node-id]]:auto-rows-min has-[[data-slot=card-action]]:[&>[data-node-id]]:items-start has-[[data-slot=card-action]]:[&>[data-node-id]]:gap-x-3 has-[[data-slot=card-action]]:[&>[data-node-id]]:gap-y-1 [&>[data-node-id]>*:has([data-slot=card-action])]:col-start-2 [&>[data-node-id]>*:has([data-slot=card-action])]:row-span-2 [&>[data-node-id]>*:has([data-slot=card-action])]:row-start-1 [&>[data-node-id]>*:has([data-slot=card-action])]:self-start [&>[data-node-id]>*:has([data-slot=card-action])]:justify-self-end [&>[data-node-id]>*:has([data-slot=card-action])]:w-auto";
       return (
-        <Card className="w-full h-full overflow-visible flex flex-col">
+        <Card size={cardSize} className="w-full h-full overflow-visible">
           {(slots?.header || !slots) && (
-            <CardHeader className="py-2.5 px-3 pb-1.5 shrink-0">
+            <CardHeader className={cn("shrink-0", slots?.header && cardHeaderSlotGridClass)}>
               {slots?.header ? (
                 renderSlotOrFallback("header", null)
               ) : (
                 <>
-                  <CardTitle className="text-sm font-semibold truncate">
+                  <CardTitle className="truncate">
                     <InlineBrickText ctx={ctx} propKey="title" value={title} />
                   </CardTitle>
                   {(desc || (!devicePreview && !ctx.readOnly)) && (
-                    <CardDescription className="text-[11px] truncate">
+                    <CardDescription className="truncate">
                       <InlineBrickText
                         ctx={ctx}
                         propKey="description"
                         target="description"
-                        value={desc || "Supporting text"}
+                        value={desc || (binding.componentType === "card" ? "Card Description" : "Supporting text")}
                         className={!desc ? "opacity-50 italic" : undefined}
                       />
                     </CardDescription>
@@ -454,7 +466,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             </CardHeader>
           )}
           {(slots?.content || (!slots && (binding.elements?.length || !devicePreview))) && (
-            <CardContent className="p-3 pt-1 flex-1 flex flex-col gap-2">
+            <CardContent className="flex-1 flex flex-col gap-2">
               {slots?.content ? (
                 renderSlotOrFallback("content", null)
               ) : binding.elements && binding.elements.length > 0 ? (
@@ -467,11 +479,90 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             </CardContent>
           )}
           {(hasFooterSlot || (!devicePreview && slots?.footer)) && (
-            <CardFooter className="px-3 py-2 border-t border-border/50">
+            <CardFooter>
               {renderSlotOrFallback("footer", null)}
             </CardFooter>
           )}
         </Card>
+      );
+    }
+    case "card-header": {
+      const hasHeaderChildren = Boolean(slots?.content?.children.length);
+      const hdrTitle = resolvePreviewBinding(source, "title", "").text;
+      const hdrDesc = resolvePreviewBinding(source, "description", "").text;
+      const cardHeaderSlotGridClass =
+        "has-[[data-slot=card-action]]:[&>[data-node-id]]:!grid has-[[data-slot=card-action]]:[&>[data-node-id]]:grid-cols-[1fr_auto] has-[[data-slot=card-action]]:[&>[data-node-id]]:auto-rows-min has-[[data-slot=card-action]]:[&>[data-node-id]]:items-start has-[[data-slot=card-action]]:[&>[data-node-id]]:gap-x-3 has-[[data-slot=card-action]]:[&>[data-node-id]]:gap-y-1 [&>[data-node-id]>*:has([data-slot=card-action])]:col-start-2 [&>[data-node-id]>*:has([data-slot=card-action])]:row-span-2 [&>[data-node-id]>*:has([data-slot=card-action])]:row-start-1 [&>[data-node-id]>*:has([data-slot=card-action])]:self-start [&>[data-node-id]>*:has([data-slot=card-action])]:justify-self-end [&>[data-node-id]>*:has([data-slot=card-action])]:w-auto";
+      return (
+        <CardHeader className={cn("w-full", hasHeaderChildren && cardHeaderSlotGridClass)}>
+          {hasHeaderChildren ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <>
+              <CardTitle>{hdrTitle || labelText || "Card Title"}</CardTitle>
+              {hdrDesc && <CardDescription>{hdrDesc}</CardDescription>}
+            </>
+          )}
+        </CardHeader>
+      );
+    }
+    case "card-title": {
+      const titleText = resolvePreviewBinding(source, "text", labelText || "Card Title").text;
+      return (
+        <CardTitle>
+          <InlineBrickText ctx={ctx} propKey="text" value={titleText} />
+        </CardTitle>
+      );
+    }
+    case "card-description": {
+      const descText = resolvePreviewBinding(source, "text", labelText || "Card Description").text;
+      return (
+        <CardDescription>
+          <InlineBrickText ctx={ctx} propKey="text" value={descText} />
+        </CardDescription>
+      );
+    }
+    case "card-action": {
+      const hasActionChildren = Boolean(slots?.content?.children.length);
+      return (
+        <CardAction>
+          {hasActionChildren ? (
+            renderSlotOrFallback("content", null)
+          ) : devicePreview ? null : (
+            <div className="text-[11px] text-muted-foreground border border-dashed rounded px-2 py-0.5">
+              Drop Button
+            </div>
+          )}
+        </CardAction>
+      );
+    }
+    case "card-content": {
+      const hasChildren = Boolean(slots?.content?.children.length);
+      const contentText = resolvePreviewBinding(source, "text", labelText || "Card Content").text;
+      return (
+        <CardContent className="w-full">
+          {hasChildren ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <p>
+              <InlineBrickText ctx={ctx} propKey="text" value={contentText} />
+            </p>
+          )}
+        </CardContent>
+      );
+    }
+    case "card-footer": {
+      const hasChildren = Boolean(slots?.content?.children.length);
+      const footerText = resolvePreviewBinding(source, "text", labelText || "Card Footer").text;
+      return (
+        <CardFooter className="w-full">
+          {hasChildren ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <p>
+              <InlineBrickText ctx={ctx} propKey="text" value={footerText} />
+            </p>
+          )}
+        </CardFooter>
       );
     }
     case "div":

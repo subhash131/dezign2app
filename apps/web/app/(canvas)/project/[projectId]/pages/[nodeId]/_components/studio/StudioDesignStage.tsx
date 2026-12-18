@@ -944,21 +944,33 @@ export function StudioDesignStage({
           targetNode.componentType === "sidebar-group" ||
           targetNode.componentType === "popover-content" ||
           targetNode.componentType === "popover-header" ||
-          targetNode.componentType === "overlay-header") &&
+          targetNode.componentType === "overlay-header" ||
+          targetNode.componentType === "card-header" ||
+          targetNode.componentType === "card-action" ||
+          targetNode.componentType === "card-content" ||
+          targetNode.componentType === "card-footer") &&
         targetNode.slots?.content &&
         draggedType !== "sidebar" &&
         draggedType !== "topbar" &&
         !(targetNode.componentType === "sidebar-group" && draggedType === "sidebar-group") &&
         !(targetNode.componentType === "popover-content" && draggedType === "popover-content") &&
         !(targetNode.componentType === "popover-header" && draggedType === "popover-header") &&
-        !(targetNode.componentType === "overlay-header" && draggedType === "overlay-header")
+        !(targetNode.componentType === "overlay-header" && draggedType === "overlay-header") &&
+        !(targetNode.componentType === "card-header" && draggedType === "card-header") &&
+        !(targetNode.componentType === "card-action" && draggedType === "card-action") &&
+        !(targetNode.componentType === "card-content" && draggedType === "card-content") &&
+        !(targetNode.componentType === "card-footer" && draggedType === "card-footer")
       ) {
         const rect = nodeEl?.getBoundingClientRect();
         const inEdgeBand =
           (targetNode.componentType === "sidebar-group" ||
             targetNode.componentType === "popover-content" ||
             targetNode.componentType === "popover-header" ||
-            targetNode.componentType === "overlay-header") &&
+            targetNode.componentType === "overlay-header" ||
+            targetNode.componentType === "card-header" ||
+            targetNode.componentType === "card-action" ||
+            targetNode.componentType === "card-content" ||
+            targetNode.componentType === "card-footer") &&
           rect &&
           rect.height > 0 &&
           (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||

@@ -388,8 +388,226 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
-  if (componentType === "card" || componentType === "form") {
-    const isForm = componentType === "form";
+  if (componentType === "card") {
+    comp.slots = {
+      header: createStudioSlotFrame(`${id}-slot-header`, `${name} Header`, {
+        gap: 4,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        children: [
+          {
+            id: `${id}-hdr-title`,
+            nodeType: "component",
+            name: "Card Title",
+            label: "Card Title",
+            componentType: "card-title",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-hdr-desc`,
+            nodeType: "component",
+            name: "Card Description",
+            label: "Card Description",
+            componentType: "card-description",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-hdr-action`,
+            nodeType: "component",
+            name: "Card Action",
+            label: "Card Action",
+            componentType: "card-action",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-hdr-action-slot-content`, "Card Action", {
+                display: "stack-h",
+                gap: 4,
+                children: [
+                  {
+                    id: `${id}-hdr-action-btn`,
+                    nodeType: "component",
+                    name: "Action",
+                    label: "Action",
+                    componentType: "button",
+                    variant: "link",
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+      content: createStudioSlotFrame(`${id}-slot-content`, `${name} Content`, {
+        gap: 4,
+        children: [
+          createSlotTextNode({
+            id: `${id}-content-text`,
+            name: "Card Content",
+            text: "Add your card content here. Edit this text or drop components into the body.",
+            fontSize: "sm",
+            fontWeight: "normal",
+          }),
+        ],
+      }),
+      footer: createStudioSlotFrame(`${id}-slot-footer`, `${name} Footer`, {
+        display: "stack-h",
+        gap: 8,
+        children: [
+          {
+            id: `${id}-footer-action`,
+            nodeType: "component",
+            name: "Action",
+            label: "Action",
+            componentType: "button",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "card-header") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Card Header", {
+        display: "stack-v",
+        gap: 4,
+        children: [
+          {
+            id: `${id}-title`,
+            nodeType: "component",
+            name: "Card Title",
+            label: "Card Title",
+            componentType: "card-title",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-desc`,
+            nodeType: "component",
+            name: "Card Description",
+            label: "Card Description",
+            componentType: "card-description",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-action`,
+            nodeType: "component",
+            name: "Card Action",
+            label: "Card Action",
+            componentType: "card-action",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-action-slot-content`, "Card Action", {
+                display: "stack-h",
+                gap: 4,
+                children: [
+                  {
+                    id: `${id}-action-btn`,
+                    nodeType: "component",
+                    name: "Action",
+                    label: "Action",
+                    componentType: "button",
+                    variant: "link",
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "card-title") {
+    comp.label = name === "Card Title" ? "Card Title" : name;
+  }
+
+  if (componentType === "card-description") {
+    comp.label = name === "Card Description" ? "Card Description" : name;
+  }
+
+  if (componentType === "card-action") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Card Action", {
+        display: "stack-h",
+        gap: 4,
+        children: [
+          {
+            id: `${id}-btn`,
+            nodeType: "component",
+            name: "Action",
+            label: "Action",
+            componentType: "button",
+            variant: "link",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "card-content") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Card Content", {
+        display: "stack-v",
+        gap: 4,
+        children: [
+          createSlotTextNode({
+            id: `${id}-text`,
+            name: "Card Content",
+            text: "Card Content",
+            fontSize: "sm",
+          }),
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "card-footer") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Card Footer", {
+        display: "stack-h",
+        gap: 8,
+        children: [
+          createSlotTextNode({
+            id: `${id}-text`,
+            name: "Card Footer",
+            text: "Card Footer",
+            fontSize: "sm",
+          }),
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "form") {
     comp.slots = {
       header: createStudioSlotFrame(`${id}-slot-header`, `${name} Header`, {
         gap: 2,
@@ -397,15 +615,15 @@ export function buildDefaultStudioNode(params: {
         children: [
           createSlotTextNode({
             id: `${id}-hdr-title`,
-            name: isForm ? "Form Title" : "Card Title",
+            name: "Form Title",
             text: name,
             fontSize: "sm",
             fontWeight: "semibold",
           }),
           createSlotTextNode({
             id: `${id}-hdr-desc`,
-            name: isForm ? "Form Description" : "Card Description",
-            text: isForm ? "Fill in details" : "Supporting text",
+            name: "Form Description",
+            text: "Fill in details",
             variant: "muted",
             fontSize: "xs",
           }),

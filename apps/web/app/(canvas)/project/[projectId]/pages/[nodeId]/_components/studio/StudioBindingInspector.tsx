@@ -444,6 +444,11 @@ export function StudioBindingInspector({
         ...(selectedNode.propMappings || {}),
         buttonSize: String(next.value ?? "default") as NonNullable<StudioComponentNode["propMappings"]>["buttonSize"],
       };
+    } else if (desc.key === "cardSize" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        cardSize: String(next.value ?? "default") as NonNullable<StudioComponentNode["propMappings"]>["cardSize"],
+      };
     } else if (desc.key === "hasLabel" && next?.kind === "static") {
       patch.propMappings = {
         ...(selectedNode.propMappings || {}),

@@ -231,6 +231,7 @@ export interface ComponentPropMappings {
   maxLength?: number;
 
   // Card
+  cardSize?: "default" | "sm";
   titleBinding?: string;
   titleMode?: "store_var" | "inline" | "expression";
   titleStoreId?: string;
@@ -396,6 +397,12 @@ export type ComponentBindingType =
   | "input-otp"
   | "textarea"
   | "card"
+  | "card-header"
+  | "card-title"
+  | "card-description"
+  | "card-action"
+  | "card-content"
+  | "card-footer"
   | "badge"
   | "switch"
   | "checkbox"

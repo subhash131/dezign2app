@@ -206,8 +206,14 @@ export function getDefaultBoxForComponentType(
     case "breadcrumb":
     case "pagination":
     case "sidebar-trigger":
+    case "card-action":
       return { position: "relative", widthMode: "hug", heightMode: "hug" };
     case "card":
+    case "card-header":
+    case "card-title":
+    case "card-description":
+    case "card-content":
+    case "card-footer":
     case "form":
     case "div":
     case "container":
