@@ -969,7 +969,9 @@ export function StudioDesignStage({
           targetNode.componentType === "item-content" ||
           targetNode.componentType === "item-actions" ||
           targetNode.componentType === "item-header" ||
-          targetNode.componentType === "item-footer") &&
+          targetNode.componentType === "item-footer" ||
+          targetNode.componentType === "alert" ||
+          targetNode.componentType === "alert-action") &&
         targetNode.slots?.content &&
         draggedType !== "sidebar" &&
         draggedType !== "topbar" &&
@@ -1001,7 +1003,9 @@ export function StudioDesignStage({
         !(targetNode.componentType === "item-content" && draggedType === "item-content") &&
         !(targetNode.componentType === "item-actions" && draggedType === "item-actions") &&
         !(targetNode.componentType === "item-header" && draggedType === "item-header") &&
-        !(targetNode.componentType === "item-footer" && draggedType === "item-footer")
+        !(targetNode.componentType === "item-footer" && draggedType === "item-footer") &&
+        !(targetNode.componentType === "alert" && draggedType === "alert") &&
+        !(targetNode.componentType === "alert-action" && draggedType === "alert-action")
       ) {
         const rect = nodeEl?.getBoundingClientRect();
         const inEdgeBand =
@@ -1033,7 +1037,9 @@ export function StudioDesignStage({
             targetNode.componentType === "item-content" ||
             targetNode.componentType === "item-actions" ||
             targetNode.componentType === "item-header" ||
-            targetNode.componentType === "item-footer") &&
+            targetNode.componentType === "item-footer" ||
+            targetNode.componentType === "alert" ||
+            targetNode.componentType === "alert-action") &&
           rect &&
           rect.height > 0 &&
           (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||

@@ -221,6 +221,7 @@ export function getDefaultBoxForComponentType(
     case "input-otp-separator":
     case "item-media":
     case "item-actions":
+    case "alert-action":
       return { position: "relative", widthMode: "hug", heightMode: "hug" };
     case "card":
     case "card-header":
@@ -256,6 +257,8 @@ export function getDefaultBoxForComponentType(
     case "aspect-ratio":
     case "empty":
     case "alert":
+    case "alert-title":
+    case "alert-description":
     case "separator":
     case "input":
     case "input-group":

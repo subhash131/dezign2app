@@ -716,26 +716,52 @@ export function buildDefaultStudioNode(params: {
   }
 
   if (componentType === "alert") {
+    comp.propMappings = { icon: "Info" };
     comp.slots = {
       content: createStudioSlotFrame(`${id}-slot-content`, `${name} Content`, {
         gap: 2,
         padding: { top: 0, right: 0, bottom: 0, left: 0 },
         children: [
-          createSlotTextNode({
-            id: `${id}-hdr-title`,
+          {
+            id: `${id}-title`,
+            nodeType: "component",
             name: "Alert Title",
-            text: name,
-            fontSize: "xs",
-            fontWeight: "semibold",
-          }),
-          createSlotTextNode({
-            id: `${id}-hdr-desc`,
+            label: "Heads up!",
+            componentType: "alert-title",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-desc`,
+            nodeType: "component",
             name: "Alert Description",
-            text: "Status notification banner",
-            variant: "muted",
-            fontSize: "xs",
-          }),
+            label: "You can add components and dependencies to your app using the cli.",
+            componentType: "alert-description",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
         ],
+      }),
+    };
+  }
+
+  if (componentType === "alert-title") {
+    comp.label = name === "Alert Title" ? "Heads up!" : name;
+  }
+
+  if (componentType === "alert-description") {
+    comp.label = name === "Alert Description" ? "Alert description" : name;
+  }
+
+  if (componentType === "alert-action") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Alert Action", {
+        display: "stack-h",
+        gap: 4,
       }),
     };
   }

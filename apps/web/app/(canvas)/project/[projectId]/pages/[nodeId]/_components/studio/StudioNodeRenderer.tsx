@@ -556,7 +556,9 @@ export function StudioNodeRenderer({
           node.componentType === "input-group-button" ||
           node.componentType === "input-group-text" ||
           node.componentType === "item-title" ||
-          node.componentType === "item-description")));
+          node.componentType === "item-description" ||
+          node.componentType === "alert-title" ||
+          node.componentType === "alert-description")));
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {

@@ -5,7 +5,7 @@ import type { SeparatorOrientation } from "@workspace/canvas";
 import { Badge } from "@workspace/ui/components/badge";
 import { Input } from "@workspace/ui/components/input";
 import { Progress } from "@workspace/ui/components/progress";
-import { Alert, AlertDescription, AlertTitle } from "@workspace/ui/components/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@workspace/ui/components/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@workspace/ui/components/avatar";
 import { Skeleton } from "@workspace/ui/components/skeleton";
 import { Spinner } from "@workspace/ui/components/spinner";
@@ -297,11 +297,15 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
     case "alert": {
       const title = resolvePreviewBinding(source, "title", labelText).text;
       const desc = resolvePreviewBinding(source, "description", "Status notification banner").text;
-      const iconName = resolvePreviewBinding(source, "icon", "").text.trim();
+      const iconName = resolvePreviewBinding(
+        source,
+        "icon",
+        binding.propMappings?.icon || "",
+      ).text.trim();
       return (
         <Alert
           variant={binding.variant === "destructive" ? "destructive" : "default"}
-          className="w-full h-full py-2 px-3 overflow-hidden"
+          className="w-full h-full py-2 px-3 overflow-visible"
         >
           {iconName && <StudioLucideIcon name={iconName} className="size-4" />}
           {slots?.content ? (
@@ -319,6 +323,29 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             </>
           ) : null}
         </Alert>
+      );
+    }
+    case "alert-title": {
+      const titleText = resolvePreviewBinding(source, "label", labelText || "Heads up!").text;
+      return <AlertTitle className="text-xs font-semibold">{titleText}</AlertTitle>;
+    }
+    case "alert-description": {
+      const descText = resolvePreviewBinding(
+        source,
+        "label",
+        labelText || "Alert description",
+      ).text;
+      return <AlertDescription className="text-[11px]">{descText}</AlertDescription>;
+    }
+    case "alert-action": {
+      return (
+        <AlertAction>
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-[10px] text-muted-foreground">Drop Action</span>
+          )}
+        </AlertAction>
       );
     }
     case "item": {

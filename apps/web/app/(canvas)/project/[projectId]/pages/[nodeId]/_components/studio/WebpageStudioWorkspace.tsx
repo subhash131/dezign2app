@@ -1140,6 +1140,15 @@ export function WebpageStudioWorkspace({
           targetFrameId = selected.slots.content.id;
         } else if (
           selected?.nodeType === "component" &&
+          selected.componentType === "alert" &&
+          selected.slots?.content &&
+          (componentType === "alert-title" ||
+            componentType === "alert-description" ||
+            componentType === "alert-action")
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
           selected.slots &&
           (selected.interactionKind === "overlay" ||
             selected.componentType === "sidebar" ||
@@ -1166,7 +1175,9 @@ export function WebpageStudioWorkspace({
             selected.componentType === "item-content" ||
             selected.componentType === "item-actions" ||
             selected.componentType === "item-header" ||
-            selected.componentType === "item-footer") &&
+            selected.componentType === "item-footer" ||
+            selected.componentType === "alert" ||
+            selected.componentType === "alert-action") &&
           componentType !== "sidebar" &&
           componentType !== "topbar"
         ) {

@@ -652,12 +652,41 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   alert: {
     componentType: "alert",
     props: [
-      { key: "title", label: "Alert Title", kind: "text", category: "content", placeholder: "Heads up!" },
-      { key: "description", label: "Alert Description", kind: "text", category: "content", placeholder: "Status notification banner" },
-      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "AlertCircle" },
+      {
+        key: "variant",
+        label: "Variant",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "destructive", label: "Destructive" },
+        ],
+      },
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "Info" },
     ],
     events: [],
     slots: [{ key: "content", label: "Alert Content" }],
+  },
+  "alert-title": {
+    componentType: "alert-title",
+    props: [
+      { key: "label", label: "Title", kind: "text", category: "content", placeholder: "Heads up!" },
+    ],
+    events: [],
+  },
+  "alert-description": {
+    componentType: "alert-description",
+    props: [
+      { key: "label", label: "Description", kind: "text", category: "content", placeholder: "Status notification banner" },
+    ],
+    events: [],
+  },
+  "alert-action": {
+    componentType: "alert-action",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Action Content" }],
   },
   avatar: {
     componentType: "avatar",

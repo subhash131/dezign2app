@@ -44,8 +44,25 @@ export function renderDisplayComponentJsx(
       return `<${iconSym} size={${iconSize}} strokeWidth={${strokeWidth}} className="shrink-0"${clickAttr} />`;
     }
     case "alert": {
+      ctx.addShadcnImport("@workspace/ui/components/alert", ["Alert"]);
+      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const iconJsx = iconSym ? `<${iconSym} />` : "";
+      const variantProp =
+        item.variant === "destructive" ? ' variant="destructive"' : "";
+      const hasComposableAlert = Boolean(
+        item.slots?.content?.children.some(
+          (c) =>
+            c.nodeType === "component" &&
+            (c.componentType === "alert-title" ||
+              c.componentType === "alert-description" ||
+              c.componentType === "alert-action"),
+        ),
+      );
+      if (hasComposableAlert) {
+        const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<Alert${variantProp}>${iconJsx}${contentSlot}</Alert>`;
+      }
       ctx.addShadcnImport("@workspace/ui/components/alert", [
-        "Alert",
         "AlertDescription",
         "AlertTitle",
       ]);
@@ -55,9 +72,20 @@ export function renderDisplayComponentJsx(
         "description",
         item.description || "Alert message",
       );
-      const iconSym = ctx.resolveOptionalLucideIconSym(item);
-      const iconJsx = iconSym ? `<${iconSym} className="size-4" />` : "";
-      return `<Alert variant="${item.variant === "destructive" ? "destructive" : "default"}">${iconJsx}<AlertTitle>${titleBody}</AlertTitle><AlertDescription>${descBody}</AlertDescription></Alert>`;
+      return `<Alert${variantProp}>${iconJsx}<AlertTitle>${titleBody}</AlertTitle><AlertDescription>${descBody}</AlertDescription></Alert>`;
+    }
+    case "alert-title": {
+      ctx.addShadcnImport("@workspace/ui/components/alert", ["AlertTitle"]);
+      return `<AlertTitle>${labelJsx}</AlertTitle>`;
+    }
+    case "alert-description": {
+      ctx.addShadcnImport("@workspace/ui/components/alert", ["AlertDescription"]);
+      return `<AlertDescription>${labelJsx}</AlertDescription>`;
+    }
+    case "alert-action": {
+      ctx.addShadcnImport("@workspace/ui/components/alert", ["AlertAction"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<AlertAction>${contentSlot}</AlertAction>`;
     }
     case "avatar": {
       ctx.addShadcnImport("@workspace/ui/components/avatar", [
