@@ -24,10 +24,25 @@ export function renderDisplayComponentJsx(
         posRes.isStatic && posRes.staticValue
           ? String(posRes.staticValue)
           : item.propMappings?.iconPosition || "left";
-      const iconJsx = iconSym ? `<${iconSym} className="size-3 shrink-0" />` : "";
+      const dataIcon = iconPos === "right" ? "inline-end" : "inline-start";
+      const loadingRes = ctx.resolveBindingExpr(item, "loading");
+      const hasSpinner = Boolean(loadingRes.isStatic && loadingRes.staticValue);
+      let adornmentJsx = "";
+      if (hasSpinner) {
+        ctx.addShadcnImport("@workspace/ui/components/spinner", ["Spinner"]);
+        adornmentJsx = `<Spinner data-icon=${JSON.stringify(dataIcon)} />`;
+      } else if (iconSym) {
+        adornmentJsx = `<${iconSym} data-icon=${JSON.stringify(dataIcon)} />`;
+      }
       const innerJsx =
-        iconPos === "right" ? `${badgeBody}${iconJsx}` : `${iconJsx}${badgeBody}`;
-      return `<Badge variant="${item.variant || "secondary"}"${clickAttr} className="gap-1">${innerJsx}</Badge>`;
+        iconPos === "right" ? `${badgeBody}${adornmentJsx}` : `${adornmentJsx}${badgeBody}`;
+      const variant = item.variant || "default";
+      const variantProp = variant !== "default" ? ` variant=${JSON.stringify(variant)}` : "";
+      const hrefVal = item.href?.trim();
+      if (hrefVal) {
+        return `<Badge${variantProp} asChild><a href=${JSON.stringify(hrefVal)}>${innerJsx}</a></Badge>`;
+      }
+      return `<Badge${variantProp}${clickAttr}>${innerJsx}</Badge>`;
     }
     case "icon": {
       const iconSym = ctx.resolveOptionalLucideIconSym(item, "Sparkles")!;

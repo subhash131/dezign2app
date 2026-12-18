@@ -256,19 +256,45 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
 
   switch (binding.componentType) {
     case "badge": {
-      const iconName = resolvePreviewBinding(source, "icon", "").text.trim();
-      const iconPos = resolvePreviewBinding(source, "iconPosition", "left").text;
+      const iconName = resolvePreviewBinding(
+        source,
+        "icon",
+        binding.propMappings?.icon || "",
+      ).text.trim();
+      const iconPos = resolvePreviewBinding(
+        source,
+        "iconPosition",
+        binding.propMappings?.iconPosition || "left",
+      ).text;
+      const showSpinner = resolvePreviewBool(source, "loading", false);
+      const variantRaw = binding.variant;
+      const variant: "default" | "secondary" | "destructive" | "outline" | "ghost" | "link" =
+        variantRaw === "secondary" ||
+        variantRaw === "destructive" ||
+        variantRaw === "outline" ||
+        variantRaw === "ghost" ||
+        variantRaw === "link"
+          ? variantRaw
+          : "default";
+      const startAdornment = showSpinner ? (
+        <Spinner data-icon="inline-start" />
+      ) : iconName && iconPos !== "right" ? (
+        <span data-icon="inline-start" className="inline-flex items-center">
+          <StudioLucideIcon name={iconName} className="size-3 shrink-0" />
+        </span>
+      ) : null;
+      const endAdornment =
+        !showSpinner && iconName && iconPos === "right" ? (
+          <span data-icon="inline-end" className="inline-flex items-center">
+            <StudioLucideIcon name={iconName} className="size-3 shrink-0" />
+          </span>
+        ) : null;
       return (
-        <div className="w-full h-full flex items-center">
-          <Badge
-            variant={(binding.variant as "default" | "secondary" | "outline" | "destructive") || "secondary"}
-            className="gap-1"
-          >
-            {iconName && iconPos !== "right" && <StudioLucideIcon name={iconName} className="size-3 shrink-0" />}
-            <span>{labelText}</span>
-            {iconName && iconPos === "right" && <StudioLucideIcon name={iconName} className="size-3 shrink-0" />}
-          </Badge>
-        </div>
+        <Badge variant={variant}>
+          {startAdornment}
+          <span>{labelText}</span>
+          {endAdornment}
+        </Badge>
       );
     }
     case "icon": {

@@ -604,6 +604,27 @@ export const componentPropMappingsValidator = v.object({
   attachmentSize: v.optional(
     v.union(v.literal("default"), v.literal("sm"), v.literal("xs")),
   ),
+  calendarMode: v.optional(
+    v.union(v.literal("single"), v.literal("range"), v.literal("multiple")),
+  ),
+  captionLayout: v.optional(
+    v.union(
+      v.literal("label"),
+      v.literal("dropdown"),
+      v.literal("dropdown-months"),
+      v.literal("dropdown-years"),
+    ),
+  ),
+  showWeekNumber: v.optional(v.boolean()),
+  showOutsideDays: v.optional(v.boolean()),
+  buttonVariant: v.optional(
+    v.union(
+      v.literal("ghost"),
+      v.literal("outline"),
+      v.literal("default"),
+      v.literal("secondary"),
+    ),
+  ),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

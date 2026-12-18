@@ -18,6 +18,7 @@ import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
 import {
+  Calendar as CalendarIcon,
   Group,
   Layers,
   Link2,
@@ -371,6 +372,162 @@ export function InspectorStyleTab({
                 <Switch
                   checked={currentDecorative}
                   onCheckedChange={setDecorative}
+                />
+              </div>
+            </div>
+          );
+        })()}
+
+      {/* Calendar Configuration (for Calendar bricks directly in Style tab) */}
+      {selectedNode.nodeType === "component" &&
+        selectedNode.componentType === "calendar" && (() => {
+          const modeBinding = selectedNode.bindings?.calendarMode;
+          const rawMode =
+            modeBinding?.kind === "static"
+              ? String(modeBinding.value ?? "single")
+              : selectedNode.propMappings?.calendarMode ?? "single";
+          const currentMode: "single" | "range" | "multiple" =
+            rawMode === "range" || rawMode === "multiple" ? rawMode : "single";
+
+          const captionBinding = selectedNode.bindings?.captionLayout;
+          const rawCaption =
+            captionBinding?.kind === "static"
+              ? String(captionBinding.value ?? "label")
+              : selectedNode.propMappings?.captionLayout ?? "label";
+          const currentCaption: "label" | "dropdown" | "dropdown-months" | "dropdown-years" =
+            rawCaption === "dropdown" ||
+            rawCaption === "dropdown-months" ||
+            rawCaption === "dropdown-years"
+              ? rawCaption
+              : "label";
+
+          const btnVarBinding = selectedNode.bindings?.buttonVariant;
+          const rawBtnVar =
+            btnVarBinding?.kind === "static"
+              ? String(btnVarBinding.value ?? "ghost")
+              : selectedNode.propMappings?.buttonVariant ?? "ghost";
+          const currentBtnVar: "ghost" | "outline" | "default" | "secondary" =
+            rawBtnVar === "outline" || rawBtnVar === "default" || rawBtnVar === "secondary"
+              ? rawBtnVar
+              : "ghost";
+
+          const weekBinding = selectedNode.bindings?.showWeekNumber;
+          const currentShowWeekNumber: boolean =
+            weekBinding?.kind === "static" && typeof weekBinding.value === "boolean"
+              ? weekBinding.value
+              : selectedNode.propMappings?.showWeekNumber ?? false;
+
+          const outsideBinding = selectedNode.bindings?.showOutsideDays;
+          const currentShowOutsideDays: boolean =
+            outsideBinding?.kind === "static" && typeof outsideBinding.value === "boolean"
+              ? outsideBinding.value
+              : selectedNode.propMappings?.showOutsideDays ?? true;
+
+          const updateCalendarProp = (
+            key: "calendarMode" | "captionLayout" | "buttonVariant" | "showWeekNumber" | "showOutsideDays",
+            value: string | boolean,
+          ) => {
+            const nextPropMappings = { ...(selectedNode.propMappings || {}) };
+            if (key === "calendarMode" && (value === "single" || value === "range" || value === "multiple")) {
+              nextPropMappings.calendarMode = value;
+            } else if (
+              key === "captionLayout" &&
+              (value === "label" || value === "dropdown" || value === "dropdown-months" || value === "dropdown-years")
+            ) {
+              nextPropMappings.captionLayout = value;
+            } else if (
+              key === "buttonVariant" &&
+              (value === "ghost" || value === "outline" || value === "default" || value === "secondary")
+            ) {
+              nextPropMappings.buttonVariant = value;
+            } else if (key === "showWeekNumber" && typeof value === "boolean") {
+              nextPropMappings.showWeekNumber = value;
+            } else if (key === "showOutsideDays" && typeof value === "boolean") {
+              nextPropMappings.showOutsideDays = value;
+            }
+            onUpdateNode(selectedNode.id, {
+              bindings: {
+                ...selectedNode.bindings,
+                [key]: { kind: "static", value },
+              },
+              propMappings: nextPropMappings,
+            });
+          };
+
+          const modes: Array<{ value: "single" | "range" | "multiple"; label: string }> = [
+            { value: "single", label: "Single" },
+            { value: "range", label: "Range" },
+            { value: "multiple", label: "Multiple" },
+          ];
+
+          return (
+            <div className="space-y-2.5 pt-2 border-t border-border/50">
+              <Label className="text-[11px] font-semibold flex items-center gap-1">
+                <CalendarIcon className="w-3 h-3 text-muted-foreground" />
+                Calendar
+              </Label>
+
+              <div className="space-y-1">
+                <Label className="text-[10px] text-muted-foreground">Selection Mode</Label>
+                <div className="grid grid-cols-3 gap-1 rounded-md bg-muted/50 p-0.5 border border-border/50">
+                  {modes.map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      onClick={() => updateCalendarProp("calendarMode", m.value)}
+                      className={`h-6 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                        currentMode === m.value
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-[10px] text-muted-foreground">Caption Layout</Label>
+                <select
+                  value={currentCaption}
+                  onChange={(e) => updateCalendarProp("captionLayout", e.target.value)}
+                  className="w-full h-7 rounded-md border border-border/60 bg-background px-2 text-[11px] text-foreground outline-none focus:border-primary"
+                >
+                  <option value="label">Label</option>
+                  <option value="dropdown">Dropdown (Month &amp; Year)</option>
+                  <option value="dropdown-months">Dropdown (Months)</option>
+                  <option value="dropdown-years">Dropdown (Years)</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-[10px] text-muted-foreground">Nav Button Variant</Label>
+                <select
+                  value={currentBtnVar}
+                  onChange={(e) => updateCalendarProp("buttonVariant", e.target.value)}
+                  className="w-full h-7 rounded-md border border-border/60 bg-background px-2 text-[11px] text-foreground outline-none focus:border-primary"
+                >
+                  <option value="ghost">Ghost</option>
+                  <option value="outline">Outline</option>
+                  <option value="default">Default</option>
+                  <option value="secondary">Secondary</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <Label className="text-[11px] font-medium">Show Week Numbers</Label>
+                <Switch
+                  checked={currentShowWeekNumber}
+                  onCheckedChange={(checked) => updateCalendarProp("showWeekNumber", checked)}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <Label className="text-[11px] font-medium">Show Outside Days</Label>
+                <Switch
+                  checked={currentShowOutsideDays}
+                  onCheckedChange={(checked) => updateCalendarProp("showOutsideDays", checked)}
                 />
               </div>
             </div>

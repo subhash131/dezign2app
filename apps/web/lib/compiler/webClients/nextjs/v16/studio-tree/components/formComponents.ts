@@ -550,11 +550,53 @@ export function renderFormComponentJsx(
     }
     case "calendar": {
       ctx.addShadcnImport("@workspace/ui/components/calendar", ["Calendar"]);
+      const modeRes = ctx.resolveBindingExpr(item, "calendarMode");
+      const rawMode =
+        modeRes.isStatic && modeRes.staticValue
+          ? String(modeRes.staticValue)
+          : item.propMappings?.calendarMode || "single";
+      const mode = rawMode === "range" || rawMode === "multiple" ? rawMode : "single";
+      const captionRes = ctx.resolveBindingExpr(item, "captionLayout");
+      const rawCaption =
+        captionRes.isStatic && captionRes.staticValue
+          ? String(captionRes.staticValue)
+          : item.propMappings?.captionLayout || "label";
+      const captionAttr =
+        rawCaption === "dropdown" ||
+        rawCaption === "dropdown-months" ||
+        rawCaption === "dropdown-years"
+          ? ` captionLayout="${rawCaption}"`
+          : "";
+      const weekRes = ctx.resolveBindingExpr(item, "showWeekNumber");
+      const showWeekNumber =
+        item.propMappings?.showWeekNumber !== undefined
+          ? Boolean(item.propMappings.showWeekNumber)
+          : weekRes.isStatic
+            ? Boolean(weekRes.staticValue)
+            : false;
+      const weekAttr = showWeekNumber ? " showWeekNumber" : "";
+      const outsideRes = ctx.resolveBindingExpr(item, "showOutsideDays");
+      const showOutsideDays =
+        item.propMappings?.showOutsideDays !== undefined
+          ? item.propMappings.showOutsideDays !== false
+          : outsideRes.isStatic
+            ? outsideRes.staticValue !== false
+            : true;
+      const outsideAttr = showOutsideDays ? "" : " showOutsideDays={false}";
+      const btnVarRes = ctx.resolveBindingExpr(item, "buttonVariant");
+      const rawBtnVar =
+        btnVarRes.isStatic && btnVarRes.staticValue
+          ? String(btnVarRes.staticValue)
+          : item.propMappings?.buttonVariant || "ghost";
+      const btnVarAttr =
+        rawBtnVar === "outline" || rawBtnVar === "default" || rawBtnVar === "secondary"
+          ? ` buttonVariant="${rawBtnVar}"`
+          : "";
       const valProps =
         valExpr && setterVar
           ? ` selected={${valExpr} ? new Date(String(${valExpr})) : undefined} onSelect={(d) => ${setterVar}(d ? d.toISOString() : "")}`
           : "";
-      return `<Calendar mode="single"${valProps} />`;
+      return `<Calendar mode="${mode}"${captionAttr}${weekAttr}${outsideAttr}${btnVarAttr}${valProps}${disabledAttr} />`;
     }
     case "field": {
       ctx.addShadcnImport("@workspace/ui/components/field", [

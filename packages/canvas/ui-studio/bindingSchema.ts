@@ -603,8 +603,7 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   calendar: {
     componentType: "calendar",
     props: [
-      { key: "label", label: "Label", kind: "text", category: "content", placeholder: "Pick a date" },
-      { key: "value", label: "Selected Date (ISO)", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      { key: "value", label: "Selected Date(s)", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
       ...COMMON_GUARD_PROPS,
     ],
     events: [{ event: "select", label: "On Date Select" }],
@@ -633,8 +632,23 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   badge: {
     componentType: "badge",
     props: [
-      { key: "label", label: "Badge Text", kind: "text", category: "content", placeholder: "Active" },
-      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "Check" },
+      { key: "label", label: "Badge Text", kind: "text", category: "content", placeholder: "Badge" },
+      {
+        key: "variant",
+        label: "Variant",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "secondary", label: "Secondary" },
+          { value: "destructive", label: "Destructive" },
+          { value: "outline", label: "Outline" },
+          { value: "ghost", label: "Ghost" },
+          { value: "link", label: "Link" },
+        ],
+      },
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "BadgeCheck" },
       {
         key: "iconPosition",
         label: "Icon Position",
@@ -642,10 +656,12 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
         category: "content",
         defaultValue: "left",
         enumOptions: [
-          { value: "left", label: "Left" },
-          { value: "right", label: "Right" },
+          { value: "left", label: "Left (inline-start)" },
+          { value: "right", label: "Right (inline-end)" },
         ],
       },
+      { key: "loading", label: "Show Spinner", kind: "boolean", category: "content", defaultValue: false },
+      { key: "href", label: "Link URL (asChild)", kind: "text", category: "content", placeholder: "https://..." },
     ],
     events: [{ event: "click", label: "On Click" }],
   },

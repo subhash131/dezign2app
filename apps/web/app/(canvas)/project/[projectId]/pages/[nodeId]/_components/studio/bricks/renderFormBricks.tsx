@@ -45,7 +45,7 @@ import {
   AlertDialogCancel,
 } from "@workspace/ui/components/alert-dialog";
 import { DialogClose } from "@workspace/ui/components/dialog";
-import { Check, ChevronsUpDown, Minus } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, Minus } from "lucide-react";
 import { StudioLucideIcon } from "../studioIcons";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -492,55 +492,214 @@ function PreviewCombobox({
 }
 
 function PreviewCalendar({
-  labelText,
+  mode,
+  captionLayout,
+  showWeekNumber,
+  showOutsideDays,
+  buttonVariant,
+  disabled,
   badgeToken,
   devicePreview,
 }: {
-  labelText: string;
+  mode: "single" | "range" | "multiple";
+  captionLayout: "label" | "dropdown" | "dropdown-months" | "dropdown-years";
+  showWeekNumber: boolean;
+  showOutsideDays: boolean;
+  buttonVariant: "ghost" | "outline" | "default" | "secondary";
+  disabled: boolean;
   badgeToken?: string;
   devicePreview: boolean;
 }) {
   const [selectedDay, setSelectedDay] = useState(9);
+  const [rangeEndDay, setRangeEndDay] = useState(12);
+  const [multipleDays, setMultipleDays] = useState<number[]>([9, 14]);
+  const [monthIdx, setMonthIdx] = useState(11);
+  const [year, setYear] = useState(2026);
+  const months = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+  ];
   const weekdays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+  // 3-week preview grid: 2 leading outside days (29, 30), days 1..16, 3 trailing outside days (1, 2, 3)
+  const weeks = [
+    {
+      wk: 49,
+      days: [
+        { day: 29, outside: true },
+        { day: 30, outside: true },
+        { day: 1, outside: false },
+        { day: 2, outside: false },
+        { day: 3, outside: false },
+        { day: 4, outside: false },
+        { day: 5, outside: false },
+      ],
+    },
+    {
+      wk: 50,
+      days: [
+        { day: 6, outside: false },
+        { day: 7, outside: false },
+        { day: 8, outside: false },
+        { day: 9, outside: false },
+        { day: 10, outside: false },
+        { day: 11, outside: false },
+        { day: 12, outside: false },
+      ],
+    },
+    {
+      wk: 51,
+      days: [
+        { day: 13, outside: false },
+        { day: 14, outside: false },
+        { day: 15, outside: false },
+        { day: 16, outside: false },
+        { day: 1, outside: true },
+        { day: 2, outside: true },
+        { day: 3, outside: true },
+      ],
+    },
+  ];
+
+  const handleDayClick = (day: number) => {
+    if (!devicePreview || disabled) return;
+    if (mode === "single") {
+      setSelectedDay(day);
+    } else if (mode === "range") {
+      if (day < selectedDay || selectedDay !== rangeEndDay) {
+        setSelectedDay(day);
+        setRangeEndDay(day);
+      } else {
+        setRangeEndDay(day);
+      }
+    } else {
+      setMultipleDays((prev) =>
+        prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day],
+      );
+    }
+  };
+
+  const isDaySelected = (day: number) => {
+    if (mode === "single") return day === selectedDay;
+    if (mode === "range") return day === selectedDay || day === rangeEndDay;
+    return multipleDays.includes(day);
+  };
+
+  const isDayInRange = (day: number) => {
+    if (mode !== "range") return false;
+    const lo = Math.min(selectedDay, rangeEndDay);
+    const hi = Math.max(selectedDay, rangeEndDay);
+    return day > lo && day < hi;
+  };
+
+  const showMonthDropdown = captionLayout === "dropdown" || captionLayout === "dropdown-months";
+  const showYearDropdown = captionLayout === "dropdown" || captionLayout === "dropdown-years";
 
   return (
     <div
+      data-slot="calendar"
+      aria-disabled={disabled || undefined}
       className={cn(
-        "w-fit rounded-md border bg-card p-3 space-y-2",
+        "w-fit rounded-md border bg-background p-3 space-y-2",
+        disabled && "opacity-50",
         !devicePreview && "pointer-events-none",
       )}
     >
-      <div className="flex items-center justify-between text-xs font-medium">
-        <span>{labelText || "Calendar"}</span>
-        {!devicePreview && badgeToken && (
-          <span className="text-[9px] font-mono text-sky-400">{badgeToken}</span>
-        )}
+      <div className="flex items-center justify-between gap-2">
+        <Button
+          type="button"
+          variant={buttonVariant}
+          size="icon"
+          disabled={!devicePreview || disabled}
+          aria-label="Previous month"
+          onClick={() => setMonthIdx((m) => (m === 0 ? 11 : m - 1))}
+          className="size-6 p-0"
+        >
+          <ChevronLeft className="size-3.5" />
+        </Button>
+        <div className="flex items-center gap-1.5 text-xs font-medium">
+          {showMonthDropdown ? (
+            <span className="inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[11px]">
+              {months[monthIdx]?.slice(0, 3)}
+              <ChevronDown className="size-3 text-muted-foreground" />
+            </span>
+          ) : (
+            <span>{months[monthIdx]}</span>
+          )}
+          {showYearDropdown ? (
+            <span className="inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[11px]">
+              {year}
+              <ChevronDown className="size-3 text-muted-foreground" />
+            </span>
+          ) : (
+            <span>{year}</span>
+          )}
+          {!devicePreview && badgeToken && (
+            <span className="text-[9px] font-mono text-sky-400">{badgeToken}</span>
+          )}
+        </div>
+        <Button
+          type="button"
+          variant={buttonVariant}
+          size="icon"
+          disabled={!devicePreview || disabled}
+          aria-label="Next month"
+          onClick={() => {
+            if (monthIdx === 11) {
+              setMonthIdx(0);
+              setYear((y) => y + 1);
+            } else {
+              setMonthIdx((m) => m + 1);
+            }
+          }}
+          className="size-6 p-0"
+        >
+          <ChevronRight className="size-3.5" />
+        </Button>
       </div>
-      <div className="grid grid-cols-7 gap-1 text-center text-[10px] text-muted-foreground">
-        {weekdays.map((d) => (
-          <span key={d} className="w-6">{d}</span>
+      <div className="space-y-1 text-center text-[10px]">
+        <div className={cn("grid gap-1 text-muted-foreground", showWeekNumber ? "grid-cols-8" : "grid-cols-7")}>
+          {showWeekNumber && <span className="w-6" />}
+          {weekdays.map((d) => (
+            <span key={d} className="w-6 font-normal">{d}</span>
+          ))}
+        </div>
+        {weeks.map((week) => (
+          <div
+            key={week.wk}
+            className={cn("grid gap-1 items-center", showWeekNumber ? "grid-cols-8" : "grid-cols-7")}
+          >
+            {showWeekNumber && (
+              <span className="w-6 text-[10px] text-muted-foreground tabular-nums">
+                {week.wk}
+              </span>
+            )}
+            {week.days.map((entry, idx) => {
+              if (entry.outside && !showOutsideDays) {
+                return <span key={idx} className="w-6 h-6" />;
+              }
+              const active = !entry.outside && isDaySelected(entry.day);
+              const inRange = !entry.outside && isDayInRange(entry.day);
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={!devicePreview || disabled || entry.outside}
+                  onClick={() => !entry.outside && handleDayClick(entry.day)}
+                  className={cn(
+                    "w-6 h-6 rounded-md flex items-center justify-center transition-colors",
+                    entry.outside && "text-muted-foreground opacity-50",
+                    !entry.outside && active && "bg-primary text-primary-foreground font-medium",
+                    !entry.outside && inRange && "bg-accent text-accent-foreground rounded-none",
+                    !entry.outside && !active && !inRange && "text-foreground/80 hover:bg-muted",
+                    devicePreview && !disabled && !entry.outside && "cursor-pointer",
+                  )}
+                >
+                  {entry.day}
+                </button>
+              );
+            })}
+          </div>
         ))}
-        {Array.from({ length: 14 }).map((_, i) => {
-          const day = i + 1;
-          const isActive = day === selectedDay;
-          return (
-            <button
-              key={i}
-              type="button"
-              disabled={!devicePreview}
-              onClick={devicePreview ? () => setSelectedDay(day) : undefined}
-              className={cn(
-                "w-6 h-6 rounded-md flex items-center justify-center transition-colors",
-                isActive
-                  ? "bg-primary text-primary-foreground font-medium"
-                  : "text-foreground/80 hover:bg-muted",
-                devicePreview && "cursor-pointer",
-              )}
-            >
-              {day}
-            </button>
-          );
-        })}
       </div>
     </div>
   );
@@ -1855,9 +2014,55 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
     }
     case "calendar": {
       const valPrev = resolvePreviewBinding(source, "value", "");
+      const rawMode = resolvePreviewBinding(
+        source,
+        "calendarMode",
+        studioNode?.propMappings?.calendarMode ?? "single",
+      ).text;
+      const mode = rawMode === "range" || rawMode === "multiple" ? rawMode : "single";
+      const rawCaption = resolvePreviewBinding(
+        source,
+        "captionLayout",
+        studioNode?.propMappings?.captionLayout ?? "label",
+      ).text;
+      const captionLayout =
+        rawCaption === "dropdown" ||
+        rawCaption === "dropdown-months" ||
+        rawCaption === "dropdown-years"
+          ? rawCaption
+          : "label";
+      const showWeekNumber = resolvePreviewBool(
+        source,
+        "showWeekNumber",
+        studioNode?.propMappings?.showWeekNumber ?? false,
+      );
+      const showOutsideDays = resolvePreviewBool(
+        source,
+        "showOutsideDays",
+        studioNode?.propMappings?.showOutsideDays ?? true,
+      );
+      const rawBtnVar = resolvePreviewBinding(
+        source,
+        "buttonVariant",
+        studioNode?.propMappings?.buttonVariant ?? "ghost",
+      ).text;
+      const buttonVariant =
+        rawBtnVar === "outline" || rawBtnVar === "default" || rawBtnVar === "secondary"
+          ? rawBtnVar
+          : "ghost";
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        studioNode?.propMappings?.disabled ?? false,
+      );
       return (
         <PreviewCalendar
-          labelText={labelText}
+          mode={mode}
+          captionLayout={captionLayout}
+          showWeekNumber={showWeekNumber}
+          showOutsideDays={showOutsideDays}
+          buttonVariant={buttonVariant}
+          disabled={isDisabled}
           badgeToken={valPrev.badgeToken}
           devicePreview={devicePreview}
         />

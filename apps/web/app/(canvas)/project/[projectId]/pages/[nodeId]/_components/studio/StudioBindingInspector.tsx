@@ -536,6 +536,11 @@ export function StudioBindingInspector({
         ...(selectedNode.propMappings || {}),
         icon: String(next.value ?? ""),
       };
+    } else if (desc.key === "iconPosition" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        iconPosition: next.value === "right" ? "right" : "left",
+      };
     } else if (desc.key === "variant" && next?.kind === "static") {
       patch.variant = String(next.value ?? "default");
     } else if (desc.key === "maxLength" && next?.kind === "static") {
@@ -580,6 +585,38 @@ export function StudioBindingInspector({
       patch.propMappings = {
         ...(selectedNode.propMappings || {}),
         attachmentSize: val === "sm" || val === "xs" ? val : "default",
+      };
+    } else if (desc.key === "calendarMode" && next?.kind === "static") {
+      const val = String(next.value ?? "single");
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        calendarMode: val === "range" || val === "multiple" ? val : "single",
+      };
+    } else if (desc.key === "captionLayout" && next?.kind === "static") {
+      const val = String(next.value ?? "label");
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        captionLayout:
+          val === "dropdown" || val === "dropdown-months" || val === "dropdown-years"
+            ? val
+            : "label",
+      };
+    } else if (desc.key === "showWeekNumber" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        showWeekNumber: Boolean(next.value),
+      };
+    } else if (desc.key === "showOutsideDays" && next?.kind === "static") {
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        showOutsideDays: Boolean(next.value),
+      };
+    } else if (desc.key === "buttonVariant" && next?.kind === "static") {
+      const val = String(next.value ?? "ghost");
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        buttonVariant:
+          val === "outline" || val === "default" || val === "secondary" ? val : "ghost",
       };
     } else if (desc.key === "value" && !desc.twoWay && next?.kind === "static") {
       patch.propMappings = {

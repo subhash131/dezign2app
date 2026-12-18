@@ -325,6 +325,13 @@ export interface ComponentPropMappings {
   attachmentState?: "idle" | "uploading" | "processing" | "error" | "done";
   attachmentSize?: "default" | "sm" | "xs";
 
+  // Calendar
+  calendarMode?: "single" | "range" | "multiple";
+  captionLayout?: "label" | "dropdown" | "dropdown-months" | "dropdown-years";
+  showWeekNumber?: boolean;
+  showOutsideDays?: boolean;
+  buttonVariant?: "ghost" | "outline" | "default" | "secondary";
+
   // Collapsible
   defaultOpen?: boolean;
 

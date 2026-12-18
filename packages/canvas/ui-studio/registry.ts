@@ -991,7 +991,7 @@ export const LEGO_COMPONENT_REGISTRY: Record<string, LegoComponentSpec> = {
     defaultInteractionKind: "flow",
     defaultStackTier: "flow",
     shadcnImport: "@workspace/ui/components/badge",
-    supportedVariants: ["default", "secondary", "outline", "destructive"],
+    supportedVariants: ["default", "secondary", "destructive", "outline", "ghost", "link"],
     sizePresets: [
       { label: "Tiny (1x1)", colSpan: 1, rowSpan: 1 },
       { label: "Pill (2x1)", colSpan: 2, rowSpan: 1 },
