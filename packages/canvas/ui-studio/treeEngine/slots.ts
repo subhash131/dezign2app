@@ -151,6 +151,58 @@ export function ensureSidebarSlots(node: StudioComponentNode): StudioComponentNo
   };
 }
 
+export function ensureSidebarGroupSlots(
+  node: StudioComponentNode,
+): StudioComponentNode {
+  if (node.componentType !== "sidebar-group") return node;
+  if (node.slots?.header) return node;
+  const groupLabel =
+    node.propMappings?.sidebarGroupLabel ||
+    node.label ||
+    node.name ||
+    "Group";
+  const headerTextNode: StudioComponentNode = {
+    id: `${node.id}-hdr-label`,
+    nodeType: "component",
+    name: "Group Header",
+    label: groupLabel,
+    componentType: "text",
+    variant: "muted",
+    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+    style: { fontSize: "xs", fontWeight: "medium" },
+    interactionKind: "flow",
+    stackTier: "flow",
+    bindings: {
+      text: { kind: "static", value: groupLabel },
+    },
+  };
+  return {
+    ...node,
+    slots: {
+      ...(node.slots || {}),
+      header: createStudioSlotFrame(`${node.id}-slot-header`, "Group Header", {
+        display: "stack-h",
+        gap: 4,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        children: [headerTextNode],
+      }),
+      ...(node.slots?.content
+        ? {}
+        : {
+            content: createStudioSlotFrame(
+              `${node.id}-slot-content`,
+              "Group Content",
+              {
+                display: "stack-v",
+                gap: 4,
+                padding: { top: 2, right: 2, bottom: 2, left: 2 },
+              },
+            ),
+          }),
+    },
+  };
+}
+
 function makeOverlayHeaderNode(
   id: string,
   titleLabel: string,

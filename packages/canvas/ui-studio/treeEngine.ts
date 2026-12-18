@@ -36,6 +36,7 @@ export {
   createDefaultOverlayChildren,
   createDefaultSidebarSlots,
   ensureOverlaySlots,
+  ensureSidebarGroupSlots,
   ensureSidebarSlots,
 } from "./treeEngine/slots";
 

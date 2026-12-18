@@ -15,7 +15,7 @@ import { StudioNodeRenderer } from "../StudioNodeRenderer";
 import { StudioBindingInspector } from "../StudioBindingInspector";
 import { StudioRightInspector } from "../StudioRightInspector";
 import { WebpageStudioWorkspace } from "../WebpageStudioWorkspace";
-import { resolveNextjsSegmentChain } from "../studioLayoutUtils";
+import { normalizeStudioNodeTree, resolveNextjsSegmentChain } from "../studioLayoutUtils";
 
 const mockUpsertStudioDocument = vi.fn().mockResolvedValue(undefined);
 
@@ -957,5 +957,50 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
     expect(uiFile).toBeDefined();
     expect(uiFile!.content).toContain("<SidebarGroup>");
     expect(uiFile!.content).not.toContain("<SidebarGroupLabel>");
+  });
+
+  it("upgrades legacy sidebar-group nodes without slots.header via normalizeStudioNodeTree and does not re-seed after deletion", () => {
+    const legacyGroup: StudioComponentNode = {
+      id: "legacy-grp",
+      nodeType: "component",
+      name: "Sidebar-group",
+      label: "Sidebar-group",
+      componentType: "sidebar-group",
+      variant: "default",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+      propMappings: {
+        sidebarGroupLabel: "Sidebar-group",
+      },
+      slots: {
+        content: {
+          id: "legacy-grp-slot-content",
+          nodeType: "frame",
+          name: "Group Content",
+          slotKey: "content",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: { display: "stack-v", gap: 4 },
+          children: [],
+        },
+      },
+    };
+
+    const normalized = normalizeStudioNodeTree(legacyGroup) as StudioComponentNode;
+    const hdrNode = normalized.slots?.header?.children[0] as StudioComponentNode;
+    expect(hdrNode).toBeDefined();
+    expect(hdrNode.componentType).toBe("text");
+    expect(hdrNode.label).toBe("Sidebar-group");
+
+    // Deleting the header node leaves slots.header empty; re-normalizing must not re-seed it
+    const afterDelete = deleteStudioNode(
+      {
+        ...buildDefaultPageStudioRoot("Page", false),
+        children: [normalized],
+      },
+      hdrNode.id,
+    );
+    const reNormalized = normalizeStudioNodeTree(afterDelete.children[0]!) as StudioComponentNode;
+    expect(reNormalized.slots?.header?.children).toHaveLength(0);
   });
 });

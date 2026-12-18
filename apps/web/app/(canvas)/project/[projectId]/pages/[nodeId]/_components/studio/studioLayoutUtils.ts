@@ -1,6 +1,7 @@
 import {
   buildDefaultPageStudioRoot,
   ensureOverlaySlots,
+  ensureSidebarGroupSlots,
   ensureSidebarSlots,
   findParentFrame,
   findStudioNodeById,
@@ -589,7 +590,7 @@ export function listWebAppRouterEntries(
     });
 }
 
-function normalizeStudioNodeTree(node: StudioNode): StudioNode {
+export function normalizeStudioNodeTree(node: StudioNode): StudioNode {
   if (node.nodeType === "frame") {
     let changed = false;
     const nextChildren = node.children.map((child) => {
@@ -601,6 +602,7 @@ function normalizeStudioNodeTree(node: StudioNode): StudioNode {
   }
   if (node.nodeType === "component") {
     let nextNode = ensureSidebarSlots(node);
+    nextNode = ensureSidebarGroupSlots(nextNode);
     nextNode = ensureOverlaySlots(nextNode);
     if (isSidebarStudioNode(nextNode)) {
       nextNode = sanitizeSidebarStudioNode(nextNode);
