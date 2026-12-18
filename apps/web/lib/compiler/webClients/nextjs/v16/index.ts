@@ -48,6 +48,10 @@ import {
   generatePageAndComponentFiles,
   ensureTransformerDependencies,
 } from "./pageFileGenerator";
+import {
+  compileStudioTreeToFiles,
+  generateCustomStudioComponentFiles,
+} from "./studioTreeCompiler";
 import { generateZustandStores, toPascalCase } from "./storeGenerators";
 import { resolveStoresEntityTypeRefs } from "./resolveStoreTypeRefs";
 import { generateBrowserStorageHelper } from "./browserStorageGenerator";
@@ -881,6 +885,32 @@ export function compileNextjsV16WebClient(
     });
   }
 
+  let rootStudioShellName: string | undefined;
+  if (
+    rootLayoutNode?.data?.studioSchemaVersion === 2 &&
+    rootLayoutNode?.data?.studioRoot
+  ) {
+    const webAppCustomComponents =
+      webAppNode?.data?.customComponents ||
+      allNodes.find(
+        (n) =>
+          n.type === "webApp" &&
+          Array.isArray(n.data?.customComponents) &&
+          n.data.customComponents.length > 0,
+      )?.data?.customComponents ||
+      [];
+    const rootShellFiles = compileStudioTreeToFiles({
+      rootFrame: rootLayoutNode.data.studioRoot,
+      outputDir: "app/_components",
+      compName: "RootLayoutShell",
+      isLayout: true,
+      sections: rootSections,
+      customComponents: webAppCustomComponents,
+    });
+    files.push(...rootShellFiles);
+    rootStudioShellName = "RootLayoutShell";
+  }
+
   files.push({
     filename: "app/layout.tsx",
     language: "typescript",
@@ -890,6 +920,7 @@ export function compileNextjsV16WebClient(
       showNav,
       resolvedProviders.hasProviders,
       hasRootEventsDrawer,
+      rootStudioShellName,
     ),
   });
 
@@ -910,6 +941,12 @@ export function compileNextjsV16WebClient(
     files,
   });
   files.push(...pageFiles);
+
+  // Emit project-level Custom Components (separated TSX + CSS modules)
+  const customComponents = webAppNode?.data?.customComponents;
+  if (Array.isArray(customComponents) && customComponents.length > 0) {
+    files.push(...generateCustomStudioComponentFiles(customComponents));
+  }
 
   const wsEmittersFile = generateWebAppWsEmittersFile(enrichedAllNodes, webSocketPackages);
   if (wsEmittersFile) {
@@ -1040,14 +1077,23 @@ export function compileNextjsV16WebClient(
     files.push(...generateZustandStores([resolvedFallbackStore || fallbackStore], { customTypes: canvasCustomTypes }));
   }
 
-  // Ensure package.json includes zustand dependency if stores are referenced
+  // Ensure package.json includes zustand / framer-motion if referenced
+  const hasFramerMotionImport = files.some((f) => f.content.includes('"framer-motion"'));
   const pkgJsonFile = files.find((f) => f.filename === "package.json");
-  if (pkgJsonFile && (hasStoreImport || allStores.length > 0)) {
+  if (pkgJsonFile && (hasStoreImport || allStores.length > 0 || hasFramerMotionImport)) {
     try {
       const parsed = JSON.parse(pkgJsonFile.content);
-      if (!parsed.dependencies?.zustand) {
-        parsed.dependencies = parsed.dependencies || {};
+      parsed.dependencies = parsed.dependencies || {};
+      let pkgChanged = false;
+      if ((hasStoreImport || allStores.length > 0) && !parsed.dependencies.zustand) {
         parsed.dependencies.zustand = "^5.0.0";
+        pkgChanged = true;
+      }
+      if (hasFramerMotionImport && !parsed.dependencies["framer-motion"]) {
+        parsed.dependencies["framer-motion"] = "^12.0.0";
+        pkgChanged = true;
+      }
+      if (pkgChanged) {
         pkgJsonFile.content = JSON.stringify(parsed, null, 2);
       }
     } catch {

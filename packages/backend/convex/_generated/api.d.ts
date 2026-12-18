@@ -24,6 +24,7 @@ import type * as canvas_entities from "../canvas/entities.js";
 import type * as canvas_frontend from "../canvas/frontend.js";
 import type * as canvas_nodes from "../canvas/nodes.js";
 import type * as canvas_snapshotHelpers from "../canvas/snapshotHelpers.js";
+import type * as canvas_studio from "../canvas/studio.js";
 import type * as canvas_testCases from "../canvas/testCases.js";
 import type * as canvas_transformerTestCases from "../canvas/transformerTestCases.js";
 import type * as canvas_versions from "../canvas/versions.js";
@@ -47,6 +48,7 @@ import type * as schema_validators_frontend from "../schema/validators/frontend.
 import type * as schema_validators_langgraph from "../schema/validators/langgraph.js";
 import type * as schema_validators_pipelineAndServices from "../schema/validators/pipelineAndServices.js";
 import type * as schema_validators_shared from "../schema/validators/shared.js";
+import type * as schema_validators_studio from "../schema/validators/studio.js";
 import type * as schema_workflows from "../schema/workflows.js";
 import type * as users from "../users.js";
 import type * as workflows__utils from "../workflows/_utils.js";
@@ -79,6 +81,7 @@ declare const fullApi: ApiFromModules<{
   "canvas/frontend": typeof canvas_frontend;
   "canvas/nodes": typeof canvas_nodes;
   "canvas/snapshotHelpers": typeof canvas_snapshotHelpers;
+  "canvas/studio": typeof canvas_studio;
   "canvas/testCases": typeof canvas_testCases;
   "canvas/transformerTestCases": typeof canvas_transformerTestCases;
   "canvas/versions": typeof canvas_versions;
@@ -102,6 +105,7 @@ declare const fullApi: ApiFromModules<{
   "schema/validators/langgraph": typeof schema_validators_langgraph;
   "schema/validators/pipelineAndServices": typeof schema_validators_pipelineAndServices;
   "schema/validators/shared": typeof schema_validators_shared;
+  "schema/validators/studio": typeof schema_validators_studio;
   "schema/workflows": typeof schema_workflows;
   users: typeof users;
   "workflows/_utils": typeof workflows__utils;

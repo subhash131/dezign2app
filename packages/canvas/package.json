@@ -17,6 +17,7 @@
     "./handles": "./handles.ts",
     "./builders": "./builders/index.ts",
     "./effects": "./effects/index.ts",
+    "./ui-studio": "./ui-studio/index.ts",
     "./schemas": "./schemas/index.ts",
     "./schemas/*": "./schemas/*.ts"
   },

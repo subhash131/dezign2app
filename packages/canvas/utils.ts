@@ -1883,3 +1883,31 @@ export function isWebhookPushPipelineStep(step: {
   return step.type === "webhook_push";
 }
 
+const DEFAULT_BORDER_RADIUS_MAP: Record<string, string> = {
+  none: "0px",
+  sm: "0.25rem",
+  md: "0.5rem",
+  lg: "0.75rem",
+  xl: "1rem",
+  full: "9999px",
+};
+
+/**
+ * Resolves a DesignStyleConfig borderRadius value (preset token, bare number, or CSS length/percentage) to a CSS string.
+ */
+export function resolveBorderRadiusCss(
+  value?: string,
+  presetMap: Record<string, string> = DEFAULT_BORDER_RADIUS_MAP,
+): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (presetMap[trimmed]) return presetMap[trimmed];
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) return `${trimmed}px`;
+  if (/^[\d.]+(?:px|rem|em|%|vw|vh|vmin|vmax)(?:\s+[\d.]+(?:px|rem|em|%|vw|vh|vmin|vmax))*$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+

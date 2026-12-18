@@ -359,7 +359,7 @@ export const ZoneLayoutSection = ({
                       size="sm"
                       variant="outline"
                       onClick={() => {
-                        if (projectId) router.push(`/project/${projectId}/pages/${connectedLayoutNode.id}`);
+                        if (projectId) router.push(`/project/${projectId}/pages/${connectedLayoutNode.id}?mode=design`);
                       }}
                       className="h-7 text-xs bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border-indigo-500/40 cursor-pointer"
                     >

@@ -12,3 +12,4 @@ export * from "./builders";
 export * from "./effects";
 export * from "./pushToClientTargets";
 export * from "./sectionTypeValidation";
+export * from "./ui-studio";

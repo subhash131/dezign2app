@@ -1,0 +1,55 @@
+export {
+  DEFAULT_BOX_LAYOUT,
+  DEFAULT_FRAME_LAYOUT,
+  applyFrozenSidebarPosition,
+  getDefaultBoxForComponentType,
+  getDefaultUnitForSizingMode,
+  isSidebarStudioNode,
+  normalizeCssLength,
+  resolveNodeEffectiveLayout,
+  sanitizeSidebarStudioNode,
+  stripSidebarFrozenPositionFromPatch,
+  type EffectiveNodeLayout,
+} from "./treeEngine/layout";
+
+export {
+  cloneStudioNodeWithFreshIds,
+  collectStudioComponentNodes,
+  countChildrenSlots,
+  createStudioSlotFrame,
+  deleteStudioNode,
+  duplicateStudioNode,
+  ensureLayoutHasChildrenSlot,
+  findParentFrame,
+  findStudioNodeById,
+  groupStudioNodesInFrame,
+  insertStudioNode,
+  isDescendantOf,
+  moveStudioNode,
+  normalizeStudioSelectionIds,
+  unwrapStudioFrame,
+  updateStudioNodeById,
+  wrapStudioNodeInFrame,
+  type StudioGroupFailureReason,
+  type StudioGroupResult,
+} from "./treeEngine/treeOps";
+
+export {
+  createDefaultOverlayChildren,
+  createDefaultSidebarSlots,
+  ensureOverlaySlots,
+  ensureSidebarGroupSlots,
+  ensureSidebarSlots,
+} from "./treeEngine/slots";
+
+export {
+  buildDefaultPageStudioRoot,
+  buildDefaultStudioNode,
+} from "./treeEngine/nodeBuilders";
+
+export { migrateSectionsGridToStudioTree } from "./treeEngine/migration";
+
+export {
+  flattenStudioTreeToRecords,
+  hydrateStudioTreeFromRecords,
+} from "./treeEngine/serialization";

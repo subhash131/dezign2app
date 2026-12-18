@@ -1712,7 +1712,7 @@ ${authButtonsJsx}
     }
 
     if (item.type === "popover") {
-      neededShadcnImports.add('import { Popover, PopoverTrigger, PopoverContent } from "@workspace/ui/components/popover";');
+      neededShadcnImports.add('import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@workspace/ui/components/popover";');
       neededShadcnImports.add('import { Button } from "@workspace/ui/components/button";');
       const descText = item.description || "Popover details and context";
       return `<Popover key="${item.id}">
@@ -1720,8 +1720,10 @@ ${authButtonsJsx}
             <Button variant="outline" size="sm"${disabledAttr}>${labelText}</Button>
           </PopoverTrigger>
           <PopoverContent className="text-xs p-3">
-            <div className="font-semibold mb-1">${labelText}</div>
-            <div className="text-muted-foreground">{valVar ? (typeof ${valVar} === "object" ? JSON.stringify(${valVar}) : String(${valVar})) : "${descText}"}</div>
+            <PopoverHeader>
+              <PopoverTitle>${labelText}</PopoverTitle>
+              <PopoverDescription>{valVar ? (typeof ${valVar} === "object" ? JSON.stringify(${valVar}) : String(${valVar})) : "${descText}"}</PopoverDescription>
+            </PopoverHeader>
           </PopoverContent>
         </Popover>`;
     }

@@ -1,0 +1,212 @@
+import {
+  CompiledFile,
+  CustomStudioComponent,
+  StudioComponentNode,
+  StudioFrameNode,
+  StudioNode,
+} from "@workspace/canvas";
+import { createStudioJsxContext } from "./uiContext";
+import { renderComponentInnerJsx } from "./renderComponentJsx";
+import {
+  buildVisibilityExpr,
+  resolveMotionPropsExpr,
+  toCamelCase,
+  toSafeCssIdent,
+} from "./utils";
+
+const INTERACTIVE_COMPONENT_TYPES = new Set([
+  "button",
+  "button-group",
+  "input",
+  "input-group",
+  "input-otp",
+  "textarea",
+  "select",
+  "combobox",
+  "radio-group",
+  "switch",
+  "checkbox",
+  "slider",
+  "toggle",
+  "toggle-group",
+  "calendar",
+  "tabs",
+  "accordion",
+  "collapsible",
+  "dialog",
+  "alert-dialog",
+  "sheet",
+  "drawer",
+  "popover",
+  "popover-trigger",
+  "hover-card",
+  "tooltip",
+  "dropdown-menu",
+  "pagination",
+  "chat",
+  "sidebar",
+]);
+
+export interface GenerateStudioUiTsxParams {
+  rootFrame: StudioFrameNode;
+  allComponents: StudioComponentNode[];
+  outputDir: string;
+  compName: string;
+  isLayout: boolean;
+  needsController: boolean;
+  controllerHookName: string;
+  customComponents: CustomStudioComponent[];
+}
+
+/**
+ * Generates `<CompName>.tsx` containing the compiled React component tree,
+ * imports, optional controller hook wiring, and route/search param hooks.
+ */
+export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): CompiledFile {
+  const {
+    rootFrame,
+    allComponents,
+    outputDir,
+    compName,
+    isLayout,
+    needsController,
+    controllerHookName,
+    customComponents,
+  } = params;
+
+  const ctx = createStudioJsxContext(
+    needsController,
+    customComponents,
+    (node, depth) => renderNodeJsx(node, depth),
+  );
+
+  function renderNodeJsx(node: StudioNode, depth: number): string {
+    const pad = "  ".repeat(depth);
+    const safeId = toSafeCssIdent(node.id);
+    const motionExpr = resolveMotionPropsExpr(node.motionPreset);
+    const visExpr = buildVisibilityExpr(node.visibilityRule);
+    if (motionExpr) ctx.needsFramerMotion = true;
+    if (node.motionPreset?.animatePresence && visExpr) ctx.needsAnimatePresence = true;
+
+    let innerJsx: string;
+    if (node.nodeType === "children-slot") {
+      if (node.suspenseFallback?.trim()) {
+        ctx.reactImports.add("Suspense");
+        innerJsx = `<div className={styles.node_${safeId}}>\n${pad}  <Suspense fallback={<div>${node.suspenseFallback}</div>}>\n${pad}    {children}\n${pad}  </Suspense>\n${pad}</div>`;
+      } else {
+        innerJsx = `<div className={styles.node_${safeId}}>{children}</div>`;
+      }
+    } else if (node.nodeType === "frame") {
+      const tag = motionExpr ? "motion.div" : node.htmlTag || "div";
+      const motionAttr = motionExpr ? ` ${motionExpr}` : "";
+      const childrenJsx = node.children
+        .map((c) => renderNodeJsx(c, depth + 1))
+        .join("\n");
+      innerJsx = childrenJsx
+        ? `<${tag} className={styles.node_${safeId}}${motionAttr}>\n${childrenJsx}\n${pad}</${tag}>`
+        : `<${tag} className={styles.node_${safeId}}${motionAttr} />`;
+    } else {
+      const tag = motionExpr ? "motion.div" : "div";
+      const motionAttr = motionExpr ? ` ${motionExpr}` : "";
+      const compBody = renderComponentInnerJsx(node, depth, ctx);
+      innerJsx = `<${tag} className={styles.node_${safeId}}${motionAttr}>\n${pad}  ${compBody}\n${pad}</${tag}>`;
+    }
+
+    if (node.linkTo && node.linkTo.trim()) {
+      ctx.nextImports.add('import Link from "next/link";');
+      innerJsx = `<Link href={${JSON.stringify(node.linkTo.trim())}} className="contents">\n${pad}  ${innerJsx}\n${pad}</Link>`;
+    }
+
+    if (node.repeat?.enabled && node.repeat.arrayStateName?.trim() && needsController) {
+      const arrVar = `ctrl.values.${toCamelCase(node.repeat.arrayStateName)}`;
+      const alias = toCamelCase(node.repeat.itemAlias || "item");
+      innerJsx = `{(Array.isArray(${arrVar}) ? ${arrVar} : []).map((${alias}: unknown, ${alias}Idx: number) => (\n${pad}  <React.Fragment key={${alias}Idx}>\n${pad}    ${innerJsx}\n${pad}  </React.Fragment>\n${pad}))}`;
+    }
+
+    if (visExpr && needsController) {
+      if (node.motionPreset?.animatePresence) {
+        return `${pad}<AnimatePresence>\n${pad}  {ctrl.visibility.${safeId} && (\n${pad}    ${innerJsx}\n${pad}  )}\n${pad}</AnimatePresence>`;
+      }
+      return `${pad}{ctrl.visibility.${safeId} && (\n${pad}  ${innerJsx}\n${pad})}`;
+    }
+    return `${pad}${innerJsx}`;
+  }
+
+  const treeJsx = renderNodeJsx(rootFrame, 2);
+  const framerImport = ctx.needsFramerMotion
+    ? `import { ${ctx.needsAnimatePresence ? "motion, AnimatePresence" : "motion"} } from "framer-motion";\n`
+    : "";
+
+  const isClientComponent =
+    needsController ||
+    ctx.needsFramerMotion ||
+    ctx.needsRouteParams ||
+    ctx.needsSearchParams ||
+    allComponents.some((c) => INTERACTIVE_COMPONENT_TYPES.has(c.componentType));
+
+  const shadcnImportLines = Array.from(ctx.shadcnImportMap.entries()).map(
+    ([mod, syms]) => `import { ${Array.from(syms).sort().join(", ")} } from "${mod}";`,
+  );
+  const lucideImportLine =
+    ctx.lucideImports.size > 0
+      ? `import { ${Array.from(ctx.lucideImports).sort().join(", ")} } from "lucide-react";\n`
+      : "";
+
+  const nextNavImportLine =
+    ctx.nextNavImports.size > 0
+      ? `import { ${Array.from(ctx.nextNavImports).join(", ")} } from "next/navigation";\n`
+      : "";
+
+  const readFieldHelperCode = ctx.needsReadFieldHelper
+    ? `\nfunction readStudioField(obj: unknown, path: string): unknown {\n  if (!path) return obj;\n  return path.split(".").reduce<unknown>((acc, key) => {\n    if (acc && typeof acc === "object" && key in (acc as Record<string, unknown>)) {\n      return (acc as Record<string, unknown>)[key];\n    }\n    return undefined;\n  }, obj);\n}\n`
+    : "";
+
+  const reactImportLine =
+    ctx.reactImports.size > 0
+      ? `import React, { ${Array.from(ctx.reactImports).join(", ")} } from "react";`
+      : `import React from "react";`;
+
+  const controllerImportLine = needsController
+    ? `import { ${controllerHookName}, type ${compName}TriggerFn } from "./use${compName}Controller";\n`
+    : "";
+
+  const propsInterface = isLayout
+    ? `export interface ${compName}Props {\n  children: React.ReactNode;\n${needsController ? `  onTrigger?: ${compName}TriggerFn;\n` : ""}}`
+    : `export interface ${compName}Props {\n${needsController ? `  onTrigger?: ${compName}TriggerFn;\n` : ""}}`;
+
+  const propsDestructure = isLayout
+    ? needsController
+      ? `{ children, onTrigger }: ${compName}Props`
+      : `{ children }: ${compName}Props`
+    : needsController
+      ? `{ onTrigger }: ${compName}Props`
+      : `_: ${compName}Props`;
+
+  const routeHooksBlock = [
+    ctx.needsRouteParams ? "  const routeParams = useParams();" : "",
+    ctx.needsSearchParams ? "  const routeSearchParams = useSearchParams();" : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const uiTsxCode = `${isClientComponent ? '"use client";\n\n' : ""}${reactImportLine}
+import styles from "./${compName}.module.css";
+${controllerImportLine}${nextNavImportLine}${Array.from(ctx.nextImports).join("\n")}${ctx.nextImports.size > 0 ? "\n" : ""}${shadcnImportLines.join("\n")}${shadcnImportLines.length > 0 ? "\n" : ""}${lucideImportLine}${Array.from(ctx.customImports).join("\n")}${ctx.customImports.size > 0 ? "\n" : ""}${framerImport}${readFieldHelperCode}
+${propsInterface}
+
+export function ${compName}(${propsDestructure}) {
+${needsController ? `  const ctrl = ${controllerHookName}({ onTrigger });\n` : ""}${routeHooksBlock ? `${routeHooksBlock}\n` : ""}
+  return (
+${treeJsx}
+  );
+}
+
+export default ${compName};
+`;
+
+  return {
+    filename: `${outputDir}/${compName}.tsx`,
+    language: "typescript",
+    content: uiTsxCode,
+  };
+}

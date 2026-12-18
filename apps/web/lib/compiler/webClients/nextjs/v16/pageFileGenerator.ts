@@ -55,6 +55,7 @@ import { typeStrToTsAndZod } from "../../../generators/schemaToTypeScript";
 import { generateApiClientFile } from "./apiClientTemplate";
 import { toPascalCase as toStorePascalCase } from "./storeGenerators";
 import { deriveRouteFileName, toPascalCase, toPascalServiceName } from "../../../utils";
+import { compileStudioTreeToFiles } from "./studioTreeCompiler";
 
 export interface GeneratePageAndComponentFilesParams {
   webClientNodes: BackendNode[];
@@ -1160,12 +1161,21 @@ export function generatePageAndComponentFiles({
       }
     }
 
+    const hasUnifiedStudioTree = Boolean(
+      node.data?.studioSchemaVersion === 2 && node.data?.studioRoot,
+    );
+    const unifiedActionMetas: EventComponentMeta[] = [];
+    const unifiedUnmountHooks: SectionUnmountHook[] = [];
+    const unifiedUnmountInlineStatements: string[] = [];
+
     normalizedSections.forEach((sec, secIdx) => {
       const secName = sec.name || `Section ${secIdx + 1}`;
       const secFolder = labelToSlug(secName, secIdx);
       const baseComp = slugToComponentName(secFolder).replace(/Page$/, "");
       const secCompName = baseComp.endsWith("Section") ? baseComp : `${baseComp}Section`;
-      const sectionDir = `${baseComponentsDir}/${secFolder}`;
+      const sectionDir = hasUnifiedStudioTree
+        ? `${baseComponentsDir}/studio`
+        : `${baseComponentsDir}/${secFolder}`;
 
       const secActionMetas: EventComponentMeta[] = [];
       const usedSectionHandlerFiles = new Set<string>();
@@ -1540,6 +1550,13 @@ export function generatePageAndComponentFiles({
       });
 
 
+      if (hasUnifiedStudioTree) {
+        unifiedActionMetas.push(...secActionMetas);
+        unifiedUnmountHooks.push(...sectionUnmountHooks);
+        unifiedUnmountInlineStatements.push(...sectionUnmountInlineStatements);
+        return;
+      }
+
       // Section component file INSIDE section folder under _components
       const sectionFilePath = `${sectionDir}/${secCompName}.tsx`;
       pageFiles.push({
@@ -1578,6 +1595,51 @@ export function generatePageAndComponentFiles({
         ),
       });
     });
+
+    if (hasUnifiedStudioTree && node.data?.studioRoot) {
+      const webAppCustomComponents =
+        allNodes.find(
+          (n) =>
+            n.type === "webApp" &&
+            Array.isArray(n.data?.customComponents) &&
+            n.data.customComponents.length > 0,
+        )?.data?.customComponents || [];
+      const studioDir = `${baseComponentsDir}/studio`;
+      const studioFiles = compileStudioTreeToFiles({
+        rootFrame: node.data.studioRoot,
+        outputDir: studioDir,
+        compName: "StudioPageView",
+        isLayout: false,
+        sections: normalizedSections,
+        eventComponents: unifiedActionMetas,
+        sectionUnmountOptions: {
+          unmountHooks: unifiedUnmountHooks,
+          unmountInlineStatements: unifiedUnmountInlineStatements,
+        },
+        customComponents: webAppCustomComponents,
+      });
+      pageFiles.push(...studioFiles);
+      pageFiles.push({
+        filename: `${studioDir}/index.ts`,
+        language: "typescript",
+        content: `export * from "./StudioPageView";\nexport { default } from "./StudioPageView";\n`,
+      });
+      sectionsMeta.push({
+        id: "studio-page-view",
+        name: "StudioPageView",
+        folderName: "studio",
+        componentName: "StudioPageView",
+        renderMode: "client",
+        loadStrategy: "eager",
+        actions: unifiedActionMetas,
+        hasSidebar: false,
+        hasChat: false,
+        hasComponentBindings: true,
+        hasAuthActions: unifiedActionMetas.some((a) =>
+          (a.eventItem?.actionSteps || []).some((s) => s.type === "auth"),
+        ),
+      });
+    }
 
     const isAuth = isAuthPage(pageMeta, effectiveAuthNode?.data);
     const hasCanvasMappedAuthUi = sectionsMeta.some(
