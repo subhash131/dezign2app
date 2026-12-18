@@ -27,6 +27,7 @@ import {
   StudioPreviewThemeContext,
   StudioAccordionContext,
   StudioCollapsibleContext,
+  StudioMenubarContext,
   StudioComboboxContext,
   StudioOtpContext,
   StudioRadioGroupContext,
@@ -86,6 +87,7 @@ export function StudioBrickRenderer({
   const tabsContext = React.useContext(StudioTabsContext);
   const accordionContext = React.useContext(StudioAccordionContext);
   const collapsibleContext = React.useContext(StudioCollapsibleContext);
+  const menubarContext = React.useContext(StudioMenubarContext);
   const selectContext = React.useContext(StudioSelectContext);
   const radioGroupContext = React.useContext(StudioRadioGroupContext);
   const comboboxContext = React.useContext(StudioComboboxContext);
@@ -205,6 +207,7 @@ export function StudioBrickRenderer({
     tabsContext,
     accordionContext,
     collapsibleContext,
+    menubarContext,
     selectContext,
     radioGroupContext,
     comboboxContext,

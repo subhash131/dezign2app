@@ -97,6 +97,7 @@ import {
   StudioPopoverContext,
   StudioAccordionContext,
   StudioCollapsibleContext,
+  StudioMenubarContext,
   StudioTabsContext,
 } from "./brickRendererTypes";
 
@@ -504,6 +505,112 @@ function InteractiveComposableTabs({
         {children}
       </Tabs>
     </StudioTabsContext.Provider>
+  );
+}
+
+function InteractiveStudioMenubar({ children }: { children: React.ReactNode }) {
+  const [openMenuValue, setOpenMenuValue] = React.useState<string | null>(null);
+  const onToggleMenu = React.useCallback((value: string) => {
+    setOpenMenuValue((prev) => (prev === value ? null : value));
+  }, []);
+
+  return (
+    <StudioMenubarContext.Provider
+      value={{
+        inMenubar: true,
+        openMenuValue,
+        onToggleMenu,
+      }}
+    >
+      <div
+        data-slot="menubar"
+        className="bg-background h-9 rounded-md border p-1 flex items-center gap-1 w-fit"
+      >
+        {children}
+      </div>
+    </StudioMenubarContext.Provider>
+  );
+}
+
+function InteractiveStudioMenubarMenu({
+  menuValue,
+  trigger,
+  content,
+  parentCtx,
+}: {
+  menuValue: string;
+  trigger: React.ReactNode;
+  content: React.ReactNode;
+  parentCtx: StudioBrickRenderContext["menubarContext"];
+}) {
+  const [standaloneOpen, setStandaloneOpen] = React.useState(false);
+  const inMenubar = Boolean(parentCtx?.inMenubar);
+  const isMenuOpen = inMenubar ? parentCtx?.openMenuValue === menuValue : standaloneOpen;
+
+  const menuCtx = React.useMemo(
+    () => ({
+      inMenubar,
+      inMenu: true,
+      menuValue,
+      isMenuOpen,
+      openMenuValue: inMenubar ? (parentCtx?.openMenuValue ?? null) : isMenuOpen ? menuValue : null,
+      onToggleMenu: inMenubar
+        ? parentCtx!.onToggleMenu
+        : () => setStandaloneOpen((prev) => !prev),
+    }),
+    [inMenubar, isMenuOpen, menuValue, parentCtx],
+  );
+
+  return (
+    <StudioMenubarContext.Provider value={menuCtx}>
+      <div data-slot="menubar-menu" className="relative flex items-center">
+        {trigger}
+        {isMenuOpen && content && (
+          <div className="absolute left-0 top-full z-50 mt-1">{content}</div>
+        )}
+      </div>
+    </StudioMenubarContext.Provider>
+  );
+}
+
+function InteractiveStudioMenubarSub({
+  trigger,
+  content,
+  parentCtx,
+}: {
+  trigger: React.ReactNode;
+  content: React.ReactNode;
+  parentCtx: StudioBrickRenderContext["menubarContext"];
+}) {
+  const [subOpen, setSubOpen] = React.useState(false);
+  const onToggleSub = React.useCallback(() => {
+    setSubOpen((prev) => !prev);
+  }, []);
+
+  const subCtx = React.useMemo(
+    () => ({
+      inMenubar: parentCtx?.inMenubar ?? false,
+      inMenu: parentCtx?.inMenu,
+      menuValue: parentCtx?.menuValue,
+      isMenuOpen: parentCtx?.isMenuOpen,
+      openMenuValue: parentCtx?.openMenuValue ?? null,
+      onToggleMenu: parentCtx?.onToggleMenu ?? (() => {}),
+      inSub: true,
+      isSubOpen: subOpen,
+      onToggleSub,
+    }),
+    [onToggleSub, parentCtx, subOpen],
+  );
+
+  return (
+    <StudioMenubarContext.Provider value={subCtx}>
+      <div data-slot="menubar-sub" className="relative">
+        {trigger}
+        {subOpen && content && (
+          <div className="absolute left-full top-0 z-50 ml-1">{content}</div>
+        )}
+      </div>
+    </StudioMenubarContext.Provider>
   );
 }
 
@@ -1572,14 +1679,7 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         <span className="px-2 text-xs text-muted-foreground">Empty Menubar</span>,
       );
       if (!devicePreview) {
-        return (
-          <div
-            data-slot="menubar"
-            className="bg-background h-9 rounded-md border p-1 flex items-center gap-1 w-fit"
-          >
-            {content}
-          </div>
-        );
+        return <InteractiveStudioMenubar>{content}</InteractiveStudioMenubar>;
       }
       return <Menubar>{content}</Menubar>;
     }
@@ -1589,14 +1689,22 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         <span className="px-2 py-1 text-xs font-medium">{labelText || "File"}</span>,
       );
       const content = renderSlotOrFallback("content", null);
+      const val =
+        resolvePreviewBinding(
+          source,
+          "value",
+          studioNode?.propMappings?.value ?? labelText.toLowerCase(),
+        ).text || binding.id;
       if (!devicePreview) {
-        return <div data-slot="menubar-menu" className="flex items-center">{trig}</div>;
+        return (
+          <InteractiveStudioMenubarMenu
+            menuValue={val}
+            trigger={trig}
+            content={content}
+            parentCtx={ctx.menubarContext}
+          />
+        );
       }
-      const val = resolvePreviewBinding(
-        source,
-        "value",
-        studioNode?.propMappings?.value ?? labelText.toLowerCase(),
-      ).text;
       return (
         <MenubarMenu value={val || undefined}>
           {trig}
@@ -1607,10 +1715,20 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
     case "menubar-trigger": {
       const text = resolvePreviewBinding(source, "label", labelText || "File").text;
       if (!devicePreview) {
+        const isMenuOpen = Boolean(ctx.menubarContext?.inMenu && ctx.menubarContext?.isMenuOpen);
         return (
           <span
             data-slot="menubar-trigger"
-            className="rounded-sm px-2 py-1 text-xs font-medium flex items-center select-none"
+            data-state={isMenuOpen ? "open" : "closed"}
+            onClick={
+              ctx.menubarContext?.inMenu && ctx.menubarContext.menuValue
+                ? () => ctx.menubarContext?.onToggleMenu(ctx.menubarContext.menuValue!)
+                : undefined
+            }
+            className={cn(
+              "rounded-sm px-2 py-1 text-xs font-medium flex items-center select-none cursor-pointer",
+              isMenuOpen && "bg-accent text-accent-foreground",
+            )}
           >
             {text}
           </span>
@@ -1787,7 +1905,13 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       const trig = renderSlotOrFallback("trigger", null);
       const content = renderSlotOrFallback("content", null);
       if (!devicePreview) {
-        return <div data-slot="menubar-sub">{trig}</div>;
+        return (
+          <InteractiveStudioMenubarSub
+            trigger={trig}
+            content={content}
+            parentCtx={ctx.menubarContext}
+          />
+        );
       }
       return (
         <MenubarSub>
@@ -1800,10 +1924,19 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       const text = resolvePreviewBinding(source, "label", labelText || "Share").text;
       const inset = resolvePreviewBool(source, "inset", studioNode?.propMappings?.inset ?? false);
       if (!devicePreview) {
+        const isSubOpen = Boolean(ctx.menubarContext?.inSub && ctx.menubarContext?.isSubOpen);
         return (
           <div
             data-slot="menubar-sub-trigger"
-            className={cn("flex items-center rounded-sm px-2 py-1.5 text-xs", inset && "pl-7")}
+            data-state={isSubOpen ? "open" : "closed"}
+            onClick={
+              ctx.menubarContext?.inSub ? () => ctx.menubarContext?.onToggleSub?.() : undefined
+            }
+            className={cn(
+              "flex items-center rounded-sm px-2 py-1.5 text-xs select-none cursor-pointer",
+              inset && "pl-7",
+              isSubOpen && "bg-accent text-accent-foreground",
+            )}
           >
             {text}
           </div>

@@ -132,6 +132,20 @@ export interface StudioCollapsibleContextValue {
 
 export const StudioCollapsibleContext = React.createContext<StudioCollapsibleContextValue | null>(null);
 
+export interface StudioMenubarContextValue {
+  inMenubar: boolean;
+  inMenu?: boolean;
+  menuValue?: string;
+  isMenuOpen?: boolean;
+  openMenuValue: string | null;
+  onToggleMenu: (value: string) => void;
+  inSub?: boolean;
+  isSubOpen?: boolean;
+  onToggleSub?: () => void;
+}
+
+export const StudioMenubarContext = React.createContext<StudioMenubarContextValue | null>(null);
+
 export type StudioOverlayKind = "dialog" | "alert-dialog" | "sheet" | "drawer" | "popover" | "hover-card" | "dropdown-menu";
 
 export const StudioOverlayKindContext = React.createContext<{
@@ -259,6 +273,7 @@ export interface StudioBrickRenderContext {
   comboboxContext: StudioComboboxContextValue | null;
   otpContext: StudioOtpContextValue | null;
   collapsibleContext: StudioCollapsibleContextValue | null;
+  menubarContext: StudioMenubarContextValue | null;
   overlayKind?: StudioOverlayKind;
   overlayInPortal?: boolean;
   overlayPortalContainer: HTMLElement | null;
