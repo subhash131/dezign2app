@@ -34,11 +34,6 @@ describe("AI Elements (Chat & Model Selector) Studio primitive & compiler", () =
     if (built.nodeType !== "component") {
       throw new Error("Expected component node");
     }
-    built.propMappings = {
-      placeholder: "Ask the agent to refactor...",
-      selectedModel: "claude-sonnet-4-5",
-      reasoningEffort: "high",
-    };
 
     const onSelectNode = vi.fn();
     const { container } = render(
@@ -64,13 +59,21 @@ describe("AI Elements (Chat & Model Selector) Studio primitive & compiler", () =
       throw new Error("Expected HTMLElement");
     }
     expect(container.querySelector("textarea")?.getAttribute("placeholder")).toBe(
-      "Ask the agent to refactor...",
+      "Ask the agent to change your code...",
     );
-    expect(container.textContent).toContain("Claude Sonnet 4.5");
-    expect(container.textContent).toContain("High");
+    expect(container.textContent).toContain("GPT-5");
+    expect(container.textContent).toContain("Medium");
 
-    fireEvent.click(msEl);
-    expect(onSelectNode).toHaveBeenCalledWith("ms-1");
+    const modelPicker = container.querySelector('[data-brick-id="ms-1-model"]');
+    expect(modelPicker).toBeTruthy();
+    if (modelPicker instanceof HTMLElement) {
+      fireEvent.click(modelPicker);
+      expect(onSelectNode).toHaveBeenCalledWith("ms-1-model");
+    }
+    expect(container.querySelector('[data-brick-id="ms-1-prompt"]')).toBeTruthy();
+    expect(container.querySelector('[data-brick-id="ms-1-toolbar"]')).toBeTruthy();
+    expect(container.querySelector('[data-brick-id="ms-1-effort"]')).toBeTruthy();
+    expect(container.querySelector('[data-brick-id="ms-1-send"]')).toBeTruthy();
 
     const root = buildDefaultPageStudioRoot("AiTest");
     const updatedRoot = insertStudioNode(root, root.id, built);
@@ -86,8 +89,9 @@ describe("AI Elements (Chat & Model Selector) Studio primitive & compiler", () =
     expect(uiCode).toContain("@workspace/ui/components/input-group");
     expect(uiCode).toContain("@workspace/ui/components/dropdown-menu");
     expect(uiCode).toContain("<InputGroup>");
-    expect(uiCode).toContain("<DropdownMenuRadioGroup");
-    expect(uiCode).toContain("Claude Sonnet 4.5");
-    expect(uiCode).toContain("High");
+    expect(uiCode).toContain("<InputGroupTextarea");
+    expect(uiCode).toContain("<InputGroupAddon");
+    expect(uiCode).toContain("<DropdownMenu>");
+    expect(uiCode).toContain("<InputGroupButton");
   });
 });

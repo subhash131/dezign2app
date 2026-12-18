@@ -66,7 +66,12 @@ describe("Table Studio primitive & compiler", () => {
     expect(container.querySelector('[data-slot="table-footer"]')?.textContent).toContain(
       "$2,500.00",
     );
-    expect(container.querySelectorAll("tbody tr").length).toBe(4);
+    expect(
+      container.querySelectorAll('[data-slot="table-body"] [data-slot="table-row"]').length,
+    ).toBe(4);
+    expect(container.querySelector('[data-brick-id="tbl-1-header"]')).toBeTruthy();
+    expect(container.querySelector('[data-brick-id="tbl-1-head-name"]')).toBeTruthy();
+    expect(container.querySelector('[data-brick-id="tbl-1-cell-status"]')).toBeTruthy();
 
     const root = buildDefaultPageStudioRoot("TableTest");
     const updatedRoot = insertStudioNode(root, root.id, built);
@@ -83,7 +88,8 @@ describe("Table Studio primitive & compiler", () => {
     expect(uiCode).toContain("@workspace/ui/components/table");
     expect(uiCode).toContain("TableCaption");
     expect(uiCode).toContain("TableFooter");
-    expect(uiCode).toContain("<TableCaption>A list of your recent invoices.</TableCaption>");
+    expect(uiCode).toContain("<TableCaption>");
+    expect(uiCode).toContain("A list of your recent invoices.");
     expect(uiCode).toContain("<TableFooter>");
     expect(uiCode).toContain("$2,500.00");
   });

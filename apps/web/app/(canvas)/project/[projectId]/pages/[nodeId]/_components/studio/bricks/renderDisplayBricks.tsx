@@ -5,7 +5,21 @@ import type { SeparatorOrientation } from "@workspace/canvas";
 import { Badge } from "@workspace/ui/components/badge";
 import { Input } from "@workspace/ui/components/input";
 import { Progress } from "@workspace/ui/components/progress";
-import { Chat } from "@workspace/ui/components/chat";
+import {
+  Bubble,
+  BubbleContent,
+  Chat,
+  Message,
+  MessageAvatar,
+  MessageContent,
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from "@workspace/ui/components/chat";
+import { Bot, Send } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@workspace/ui/components/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@workspace/ui/components/avatar";
 import { Skeleton } from "@workspace/ui/components/skeleton";
@@ -115,6 +129,15 @@ import {
   styleConfigToReactStyle,
 } from "./brickRendererTypes";
 import { InlineBrickText } from "./InlineBrickText";
+
+interface StudioTableContextValue {
+  previewRows: number;
+  captionOverride?: string;
+  footerLabelOverride?: string;
+  footerValueOverride?: string;
+}
+
+const StudioTableContext = React.createContext<StudioTableContextValue | null>(null);
 
 function InteractiveModelSelector({
   placeholder,
@@ -1031,7 +1054,6 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         "tableFooterValue",
         studioNode?.propMappings?.tableFooterValue ?? "",
       ).text;
-      const hasFooter = Boolean(footerLabel || footerValue);
       const previewRowCount = Math.max(
         1,
         Math.min(20, studioNode?.propMappings?.tablePreviewRows ?? 2),
@@ -1044,6 +1066,33 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
               { id: "c2", header: "Status", accessorPath: "status", cellKind: "badge" as const },
               { id: "c3", header: "Updated", accessorPath: "updatedAt", cellKind: "text" as const },
             ];
+      if (slots?.content?.children.length) {
+        return (
+          <StudioTableContext.Provider
+            value={{
+              previewRows: previewRowCount,
+              captionOverride: caption || undefined,
+              footerLabelOverride: footerLabel || undefined,
+              footerValueOverride: footerValue || undefined,
+            }}
+          >
+            <div
+              role="table"
+              data-slot="table"
+              className="w-full h-full rounded-md border bg-card overflow-hidden flex flex-col text-sm"
+            >
+              {!devicePreview && rowsPrev.badgeToken && (
+                <div className="px-2.5 py-1 border-b bg-muted/30 flex items-center justify-between text-[10px] font-mono text-sky-400">
+                  <span>rows ← {rowsPrev.badgeToken}</span>
+                  <span>{cols.length} cols</span>
+                </div>
+              )}
+              {renderSlotOrFallback("content", null)}
+            </div>
+          </StudioTableContext.Provider>
+        );
+      }
+      const hasFooter = Boolean(footerLabel || footerValue);
       return (
         <div className="w-full h-full rounded-md border bg-card overflow-hidden flex flex-col">
           {!devicePreview && rowsPrev.badgeToken && (
@@ -1100,6 +1149,99 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         </div>
       );
     }
+    case "table-header":
+      return (
+        <div role="rowgroup" data-slot="table-header" className="w-full border-b bg-muted/30">
+          {renderSlotOrFallback(
+            "content",
+            <div className="px-3 py-2 text-xs text-muted-foreground">Table Header</div>,
+          )}
+        </div>
+      );
+    case "table-body": {
+      const tableCtx = React.useContext(StudioTableContext);
+      const count = tableCtx?.previewRows ?? 1;
+      const bodySlot = renderSlotOrFallback(
+        "content",
+        <div className="px-3 py-2 text-xs text-muted-foreground">Table Body</div>,
+      );
+      return (
+        <div role="rowgroup" data-slot="table-body" className="w-full divide-y">
+          {Array.from({ length: count }).map((_, idx) => (
+            <React.Fragment key={idx}>{bodySlot}</React.Fragment>
+          ))}
+        </div>
+      );
+    }
+    case "table-footer": {
+      const tableCtx = React.useContext(StudioTableContext);
+      if (tableCtx?.footerLabelOverride || tableCtx?.footerValueOverride) {
+        return (
+          <div
+            role="rowgroup"
+            data-slot="table-footer"
+            className="w-full border-t bg-muted/50 font-medium px-3 py-2 flex items-center justify-between text-xs"
+          >
+            <span>{tableCtx.footerLabelOverride}</span>
+            <span>{tableCtx.footerValueOverride}</span>
+          </div>
+        );
+      }
+      return (
+        <div role="rowgroup" data-slot="table-footer" className="w-full border-t bg-muted/50 font-medium">
+          {renderSlotOrFallback(
+            "content",
+            <div className="px-3 py-2 text-xs text-muted-foreground">Table Footer</div>,
+          )}
+        </div>
+      );
+    }
+    case "table-row":
+      return (
+        <div
+          role="row"
+          data-slot="table-row"
+          className="w-full border-b last:border-b-0 hover:bg-muted/40 transition-colors"
+        >
+          {renderSlotOrFallback(
+            "content",
+            <div className="px-3 py-2 text-xs text-muted-foreground">Table Row</div>,
+          )}
+        </div>
+      );
+    case "table-head":
+      return (
+        <div
+          role="columnheader"
+          data-slot="table-head"
+          className="h-9 px-3 flex items-center text-xs font-medium text-muted-foreground"
+        >
+          {renderSlotOrFallback("content", <span>{labelText}</span>)}
+        </div>
+      );
+    case "table-cell":
+      return (
+        <div
+          role="cell"
+          data-slot="table-cell"
+          className="px-3 py-2 flex items-center text-xs"
+        >
+          {renderSlotOrFallback("content", <span>{labelText}</span>)}
+        </div>
+      );
+    case "table-caption": {
+      const tableCtx = React.useContext(StudioTableContext);
+      return (
+        <div
+          data-slot="table-caption"
+          className="py-2 px-3 text-xs text-muted-foreground text-center border-t"
+        >
+          {tableCtx?.captionOverride
+            ? tableCtx.captionOverride
+            : renderSlotOrFallback("content", <span>{labelText}</span>)}
+        </div>
+      );
+    }
     case "scroll-area":
       return (
         <ScrollArea className="w-full h-44 rounded-md border bg-card p-2">
@@ -1112,6 +1254,16 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         </ScrollArea>
       );
     case "chat": {
+      if (slots?.content?.children.length) {
+        return (
+          <div
+            data-slot="chat-brick"
+            className="w-full h-full min-h-[260px] flex flex-col rounded-xl border bg-background overflow-visible"
+          >
+            {renderSlotOrFallback("content", null)}
+          </div>
+        );
+      }
       const title = resolvePreviewBinding(
         source,
         "chatTitle",
@@ -1168,6 +1320,153 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             autoScroll={autoScroll}
             messages={sampleMessages}
           />
+        </div>
+      );
+    }
+    case "chat-header": {
+      if (slots?.content?.children.length) {
+        return (
+          <div
+            data-slot="chat-header"
+            className="flex items-center justify-between px-4 py-2.5 border-b border-border/40 bg-background/80"
+          >
+            {renderSlotOrFallback("content", null)}
+          </div>
+        );
+      }
+      const title = resolvePreviewBinding(source, "label", labelText || "Chat").text;
+      return (
+        <div
+          data-slot="chat-header"
+          className="flex items-center justify-between px-4 py-2.5 border-b border-border/40 bg-background/80"
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold">
+            <span className="size-6 rounded-md bg-muted flex items-center justify-center">
+              <Bot className="size-3.5 text-muted-foreground" />
+            </span>
+            <span>{title}</span>
+          </div>
+        </div>
+      );
+    }
+    case "message-scroller": {
+      const autoScroll = resolvePreviewBool(
+        source,
+        "chatAutoScroll",
+        studioNode?.propMappings?.chatAutoScroll ?? true,
+      );
+      const body = renderSlotOrFallback(
+        "content",
+        <div className="p-4 text-xs text-muted-foreground">Messages</div>,
+      );
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="message-scroller"
+            className="flex-1 min-h-[160px] w-full overflow-visible"
+          >
+            {body}
+          </div>
+        );
+      }
+      return (
+        <MessageScrollerProvider autoScroll={autoScroll}>
+          <MessageScroller className="flex-1 min-h-[160px] relative">
+            <MessageScrollerViewport className="flex-1 w-full overflow-y-auto">
+              <MessageScrollerContent className="w-full">{body}</MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton />
+          </MessageScroller>
+        </MessageScrollerProvider>
+      );
+    }
+    case "chat-message": {
+      const isUser = binding.variant === "user";
+      const text = resolvePreviewBinding(source, "label", labelText || "Message").text;
+      const showAvatar = resolvePreviewBool(
+        source,
+        "chatShowAvatars",
+        studioNode?.propMappings?.chatShowAvatars ?? true,
+      );
+      const messageBody = slots?.content?.children.length ? (
+        <Message align={isUser ? "end" : "start"}>
+          <MessageContent align={isUser ? "end" : "start"}>
+            <div
+              className={cn(
+                "flex items-center gap-2 rounded-2xl px-3 py-2 text-xs",
+                isUser
+                  ? "bg-muted text-foreground flex-row-reverse"
+                  : "bg-card border text-foreground",
+              )}
+            >
+              {renderSlotOrFallback("content", null)}
+            </div>
+          </MessageContent>
+        </Message>
+      ) : (
+        <Message align={isUser ? "end" : "start"}>
+          <MessageContent align={isUser ? "end" : "start"}>
+            {showAvatar && (
+              <MessageAvatar
+                fallback={isUser ? "U" : "AI"}
+                className={isUser ? "order-last ml-1" : "mr-1"}
+              />
+            )}
+            <Bubble align={isUser ? "end" : "start"} variant={isUser ? "muted" : "default"}>
+              <BubbleContent>{text}</BubbleContent>
+            </Bubble>
+          </MessageContent>
+        </Message>
+      );
+      if (!devicePreview) {
+        return <div data-slot="chat-message">{messageBody}</div>;
+      }
+      return (
+        <MessageScrollerItem messageId={binding.id} scrollAnchor={isUser}>
+          {messageBody}
+        </MessageScrollerItem>
+      );
+    }
+    case "chat-input": {
+      if (slots?.content?.children.length) {
+        return (
+          <div
+            data-slot="chat-input"
+            className={cn(
+              "w-full p-3 border-t border-border/30 bg-background/80",
+              !devicePreview && "pointer-events-none",
+            )}
+          >
+            <div className="flex items-center rounded-2xl border border-border/80 bg-muted/40 px-3 py-1.5 gap-2">
+              {renderSlotOrFallback("content", null)}
+            </div>
+          </div>
+        );
+      }
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        studioNode?.propMappings?.placeholder ?? "Ask anything...",
+      ).text;
+      return (
+        <div
+          data-slot="chat-input"
+          className={cn(
+            "w-full p-3 border-t border-border/30 bg-background/80",
+            !devicePreview && "pointer-events-none",
+          )}
+        >
+          <div className="flex items-center rounded-2xl border border-border/80 bg-muted/40 px-3 py-1.5 gap-2">
+            <Input
+              readOnly={!devicePreview}
+              placeholder={placeholder}
+              className="flex-1 bg-transparent border-0 shadow-none focus-visible:ring-0 text-xs h-7 p-0"
+            />
+            <span className="inline-flex items-center gap-1 rounded-xl bg-primary/20 text-muted-foreground px-2.5 h-7 text-xs font-medium">
+              <Send className="size-3" />
+              Send
+            </span>
+          </div>
         </div>
       );
     }
@@ -1286,6 +1585,16 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       return <InteractivePagination initialPage={curPage} devicePreview={devicePreview} />;
     }
     case "model-selector": {
+      if (slots?.content?.children.length) {
+        return (
+          <InputGroup
+            data-slot="model-selector"
+            className={cn("w-full h-auto", !devicePreview && "pointer-events-none")}
+          >
+            {renderSlotOrFallback("content", null)}
+          </InputGroup>
+        );
+      }
       const placeholder = resolvePreviewBinding(
         source,
         "placeholder",

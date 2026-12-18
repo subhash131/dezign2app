@@ -1112,6 +1112,424 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "chat") {
+    const buildChatHeaderChildren = (prefix: string): StudioComponentNode[] => [
+      {
+        id: `${prefix}-icon`,
+        nodeType: "component",
+        name: "Bot Icon",
+        label: "Bot",
+        componentType: "icon",
+        variant: "default",
+        propMappings: { icon: "Bot" },
+        layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+      },
+      {
+        id: `${prefix}-title`,
+        nodeType: "component",
+        name: "Chat Title",
+        label: "Chat",
+        componentType: "text",
+        variant: "default",
+        layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+      },
+    ];
+    const buildChatMessageChildren = (
+      prefix: string,
+      role: "user" | "assistant",
+      text: string,
+    ): StudioComponentNode[] => [
+      {
+        id: `${prefix}-avatar`,
+        nodeType: "component",
+        name: role === "user" ? "User Avatar" : "Assistant Avatar",
+        label: role === "user" ? "U" : "AI",
+        componentType: "avatar",
+        variant: "default",
+        layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+      },
+      {
+        id: `${prefix}-text`,
+        nodeType: "component",
+        name: "Message Text",
+        label: text,
+        componentType: "text",
+        variant: "default",
+        layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+      },
+    ];
+    const buildChatInputChildren = (prefix: string): StudioComponentNode[] => [
+      {
+        id: `${prefix}-field`,
+        nodeType: "component",
+        name: "Prompt Input",
+        label: "Ask anything...",
+        componentType: "input",
+        variant: "default",
+        propMappings: { placeholder: "Ask anything..." },
+        layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+      },
+      {
+        id: `${prefix}-send`,
+        nodeType: "component",
+        name: "Send Button",
+        label: "Send",
+        componentType: "button",
+        variant: "default",
+        propMappings: { icon: "Send" },
+        layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+      },
+    ];
+
+    comp.propMappings = {
+      chatTitle: "Chat",
+      placeholder: "Ask anything...",
+      chatShowAvatars: true,
+      chatAutoScroll: true,
+    };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Chat Parts", {
+        display: "stack-v",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-header`,
+            nodeType: "component",
+            name: "Chat Header",
+            label: "Chat",
+            componentType: "chat-header",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-header-slot`, "Header Content", {
+                display: "stack-h",
+                gap: 8,
+                children: buildChatHeaderChildren(`${id}-header`),
+              }),
+            },
+          },
+          {
+            id: `${id}-scroller`,
+            nodeType: "component",
+            name: "Message Scroller",
+            label: "Message Scroller",
+            componentType: "message-scroller",
+            variant: "default",
+            propMappings: { chatAutoScroll: true },
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-scroller-slot`, "Messages", {
+                display: "stack-v",
+                gap: 12,
+                padding: { top: 16, right: 16, bottom: 16, left: 16 },
+                children: [
+                  {
+                    id: `${id}-msg-1`,
+                    nodeType: "component",
+                    name: "User Message",
+                    label: "Add a dark mode toggle to the settings page.",
+                    componentType: "chat-message",
+                    variant: "user",
+                    propMappings: { chatShowAvatars: true },
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                    slots: {
+                      content: createStudioSlotFrame(`${id}-msg-1-slot`, "Message Content", {
+                        display: "stack-h",
+                        gap: 8,
+                        children: buildChatMessageChildren(
+                          `${id}-msg-1`,
+                          "user",
+                          "Add a dark mode toggle to the settings page.",
+                        ),
+                      }),
+                    },
+                  },
+                  {
+                    id: `${id}-msg-2`,
+                    nodeType: "component",
+                    name: "Assistant Message",
+                    label: "next-themes is already set up, so I added a ModeToggle.",
+                    componentType: "chat-message",
+                    variant: "assistant",
+                    propMappings: { chatShowAvatars: true },
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                    slots: {
+                      content: createStudioSlotFrame(`${id}-msg-2-slot`, "Message Content", {
+                        display: "stack-h",
+                        gap: 8,
+                        children: buildChatMessageChildren(
+                          `${id}-msg-2`,
+                          "assistant",
+                          "next-themes is already set up, so I added a ModeToggle.",
+                        ),
+                      }),
+                    },
+                  },
+                ],
+              }),
+            },
+          },
+          {
+            id: `${id}-input`,
+            nodeType: "component",
+            name: "Chat Prompt Input",
+            label: "Ask anything...",
+            componentType: "chat-input",
+            variant: "default",
+            propMappings: { placeholder: "Ask anything..." },
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-input-slot`, "Input Content", {
+                display: "stack-h",
+                gap: 8,
+                children: buildChatInputChildren(`${id}-input`),
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "chat-header") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Header Content", {
+        display: "stack-h",
+        gap: 8,
+        children: [
+          {
+            id: `${id}-icon`,
+            nodeType: "component",
+            name: "Bot Icon",
+            label: "Bot",
+            componentType: "icon",
+            variant: "default",
+            propMappings: { icon: "Bot" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-title`,
+            nodeType: "component",
+            name: "Chat Title",
+            label: "Chat",
+            componentType: "text",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "chat-message") {
+    comp.variant = "assistant";
+    comp.propMappings = { chatShowAvatars: true };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Message Content", {
+        display: "stack-h",
+        gap: 8,
+        children: [
+          {
+            id: `${id}-avatar`,
+            nodeType: "component",
+            name: "Assistant Avatar",
+            label: "AI",
+            componentType: "avatar",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-text`,
+            nodeType: "component",
+            name: "Message Text",
+            label: "Hello! How can I help?",
+            componentType: "text",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "chat-input") {
+    comp.propMappings = { placeholder: "Ask anything..." };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Input Content", {
+        display: "stack-h",
+        gap: 8,
+        children: [
+          {
+            id: `${id}-field`,
+            nodeType: "component",
+            name: "Prompt Input",
+            label: "Ask anything...",
+            componentType: "input",
+            variant: "default",
+            propMappings: { placeholder: "Ask anything..." },
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-send`,
+            nodeType: "component",
+            name: "Send Button",
+            label: "Send",
+            componentType: "button",
+            variant: "default",
+            propMappings: { icon: "Send" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "model-selector") {
+    comp.propMappings = {
+      placeholder: "Ask the agent to change your code...",
+      selectedModel: "gpt-5",
+      reasoningEffort: "medium",
+    };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Model Selector Parts", {
+        display: "stack-v",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-prompt`,
+            nodeType: "component",
+            name: "Prompt Textarea",
+            label: "Ask the agent to change your code...",
+            componentType: "input-group-textarea",
+            variant: "default",
+            propMappings: { placeholder: "Ask the agent to change your code..." },
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-toolbar`,
+            nodeType: "component",
+            name: "Model Selector Toolbar",
+            label: "Toolbar",
+            componentType: "input-group-addon",
+            variant: "default",
+            propMappings: { addonAlign: "block-end" },
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-toolbar-slot`, "Toolbar Items", {
+                display: "stack-h",
+                gap: 6,
+                children: [
+                  {
+                    id: `${id}-model`,
+                    nodeType: "component",
+                    name: "Model Picker",
+                    label: "GPT-5",
+                    componentType: "dropdown-menu",
+                    variant: "ghost",
+                    overlayConfig: { triggerLabel: "GPT-5" },
+                    collectionConfig: {
+                      optionsMode: "static",
+                      options: [
+                        { id: "gpt-5", label: "GPT-5", value: "gpt-5" },
+                        { id: "gpt-5-mini", label: "GPT-5 mini", value: "gpt-5-mini" },
+                        { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", value: "claude-sonnet-4-5" },
+                        { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", value: "claude-haiku-4-5" },
+                      ],
+                    },
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                  {
+                    id: `${id}-effort`,
+                    nodeType: "component",
+                    name: "Reasoning Effort",
+                    label: "Medium",
+                    componentType: "dropdown-menu",
+                    variant: "ghost",
+                    overlayConfig: { triggerLabel: "Medium" },
+                    collectionConfig: {
+                      optionsMode: "static",
+                      options: [
+                        { id: "low", label: "Low", value: "low" },
+                        { id: "medium", label: "Medium", value: "medium" },
+                        { id: "high", label: "High", value: "high" },
+                      ],
+                    },
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                  {
+                    id: `${id}-send`,
+                    nodeType: "component",
+                    name: "Send Prompt",
+                    label: "Send",
+                    componentType: "input-group-button",
+                    variant: "default",
+                    propMappings: { icon: "ArrowUp", inputGroupButtonSize: "icon-sm" },
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "message-scroller") {
+    comp.propMappings = { chatAutoScroll: true };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Messages", {
+        display: "stack-v",
+        gap: 12,
+        padding: { top: 16, right: 16, bottom: 16, left: 16 },
+      }),
+    };
+  }
+
   if (componentType === "menubar") {
     const buildMenu = (
       suffix: string,
@@ -1407,6 +1825,291 @@ export function buildDefaultStudioNode(params: {
         { id: "col-status", header: "Status", accessorPath: "status", cellKind: "badge" },
         { id: "col-updated", header: "Updated", accessorPath: "updatedAt", cellKind: "text" },
       ],
+    };
+    const makeHead = (suffix: string, text: string): StudioComponentNode => ({
+      id: `${id}-head-${suffix}`,
+      nodeType: "component",
+      name: `${text} Head`,
+      label: text,
+      componentType: "table-head",
+      variant: "default",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+      slots: {
+        content: createStudioSlotFrame(`${id}-head-${suffix}-slot`, "Header Content", {
+          display: "stack-h",
+          gap: 4,
+          children: [
+            {
+              id: `${id}-head-${suffix}-text`,
+              nodeType: "component",
+              name: "Header Text",
+              label: text,
+              componentType: "text",
+              variant: "default",
+              layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+          ],
+        }),
+      },
+    });
+    const makeCell = (
+      suffix: string,
+      cellName: string,
+      child: StudioComponentNode,
+    ): StudioComponentNode => ({
+      id: `${id}-cell-${suffix}`,
+      nodeType: "component",
+      name: cellName,
+      label: child.label,
+      componentType: "table-cell",
+      variant: "default",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+      slots: {
+        content: createStudioSlotFrame(`${id}-cell-${suffix}-slot`, "Cell Content", {
+          display: "stack-h",
+          gap: 4,
+          children: [child],
+        }),
+      },
+    });
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Table Parts", {
+        display: "stack-v",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-header`,
+            nodeType: "component",
+            name: "Table Header",
+            label: "Table Header",
+            componentType: "table-header",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-header-slot`, "Header Rows", {
+                display: "stack-v",
+                gap: 0,
+                children: [
+                  {
+                    id: `${id}-header-row`,
+                    nodeType: "component",
+                    name: "Header Row",
+                    label: "Header Row",
+                    componentType: "table-row",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                    slots: {
+                      content: createStudioSlotFrame(`${id}-header-row-slot`, "Cells", {
+                        display: "stack-h",
+                        gap: 0,
+                        children: [
+                          makeHead("name", "Name"),
+                          makeHead("status", "Status"),
+                          makeHead("updated", "Updated"),
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              }),
+            },
+          },
+          {
+            id: `${id}-body`,
+            nodeType: "component",
+            name: "Table Body",
+            label: "Table Body",
+            componentType: "table-body",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-body-slot`, "Body Rows", {
+                display: "stack-v",
+                gap: 0,
+                children: [
+                  {
+                    id: `${id}-body-row`,
+                    nodeType: "component",
+                    name: "Body Row",
+                    label: "Body Row",
+                    componentType: "table-row",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                    slots: {
+                      content: createStudioSlotFrame(`${id}-body-row-slot`, "Cells", {
+                        display: "stack-h",
+                        gap: 0,
+                        children: [
+                          makeCell("name", "Name Cell", {
+                            id: `${id}-cell-name-text`,
+                            nodeType: "component",
+                            name: "Name Text",
+                            label: "{name}",
+                            componentType: "text",
+                            variant: "muted",
+                            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          }),
+                          makeCell("status", "Status Cell", {
+                            id: `${id}-cell-status-badge`,
+                            nodeType: "component",
+                            name: "Status Badge",
+                            label: "{status}",
+                            componentType: "badge",
+                            variant: "secondary",
+                            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          }),
+                          makeCell("updated", "Updated Cell", {
+                            id: `${id}-cell-updated-text`,
+                            nodeType: "component",
+                            name: "Updated Text",
+                            label: "{updatedAt}",
+                            componentType: "text",
+                            variant: "muted",
+                            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          }),
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              }),
+            },
+          },
+          {
+            id: `${id}-footer`,
+            nodeType: "component",
+            name: "Table Footer",
+            label: "Table Footer",
+            componentType: "table-footer",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-footer-slot`, "Footer Rows", {
+                display: "stack-v",
+                gap: 0,
+                children: [
+                  {
+                    id: `${id}-footer-row`,
+                    nodeType: "component",
+                    name: "Footer Row",
+                    label: "Footer Row",
+                    componentType: "table-row",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                    slots: {
+                      content: createStudioSlotFrame(`${id}-footer-row-slot`, "Cells", {
+                        display: "stack-h",
+                        gap: 0,
+                        children: [
+                          makeCell("footer-label", "Footer Label Cell", {
+                            id: `${id}-footer-label-text`,
+                            nodeType: "component",
+                            name: "Footer Label",
+                            label: "Total",
+                            componentType: "text",
+                            variant: "default",
+                            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          }),
+                          makeCell("footer-value", "Footer Value Cell", {
+                            id: `${id}-footer-value-text`,
+                            nodeType: "component",
+                            name: "Footer Value",
+                            label: "$2,500.00",
+                            componentType: "text",
+                            variant: "default",
+                            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          }),
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              }),
+            },
+          },
+          {
+            id: `${id}-caption`,
+            nodeType: "component",
+            name: "Table Caption",
+            label: "A list of your recent invoices.",
+            componentType: "table-caption",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-caption-slot`, "Caption Content", {
+                display: "stack-h",
+                gap: 4,
+                children: [
+                  {
+                    id: `${id}-caption-text`,
+                    nodeType: "component",
+                    name: "Caption Text",
+                    label: "A list of your recent invoices.",
+                    componentType: "text",
+                    variant: "muted",
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (
+    componentType === "table-header" ||
+    componentType === "table-body" ||
+    componentType === "table-footer" ||
+    componentType === "table-row" ||
+    componentType === "table-head" ||
+    componentType === "table-cell" ||
+    componentType === "table-caption"
+  ) {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Content", {
+        display:
+          componentType === "table-row" ||
+          componentType === "table-head" ||
+          componentType === "table-cell" ||
+          componentType === "table-caption"
+            ? "stack-h"
+            : "stack-v",
+        gap: componentType === "table-head" || componentType === "table-cell" ? 4 : 0,
+      }),
     };
   }
 

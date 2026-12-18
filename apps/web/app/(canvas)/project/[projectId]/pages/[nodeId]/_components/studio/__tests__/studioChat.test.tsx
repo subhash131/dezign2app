@@ -26,7 +26,7 @@ describe("Chat Studio primitive & compiler", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders Chat with Message Scroller, Bubble, and Prompt Input and compiles Next.js JSX", () => {
+  it("renders composable Chat sub-components and shows purple selection ring on selected sub-component", () => {
     const built = buildDefaultStudioNode({
       id: "chat-1",
       name: "AI Chat",
@@ -35,19 +35,13 @@ describe("Chat Studio primitive & compiler", () => {
     if (built.nodeType !== "component") {
       throw new Error("Expected component node");
     }
-    built.propMappings = {
-      chatTitle: "Agent Thread",
-      placeholder: "Ask the agent...",
-      chatAutoScroll: true,
-      chatShowAvatars: true,
-    };
 
     const onSelectNode = vi.fn();
     const { container } = render(
       <StudioNodeRenderer
         node={built}
         viewport="desktop"
-        selectedNodeId={built.id}
+        selectedNodeId="chat-1-msg-1"
         hoveredNodeId={null}
         readOnly={false}
         devicePreview={false}
@@ -60,16 +54,32 @@ describe("Chat Studio primitive & compiler", () => {
       />,
     );
 
-    const chatEl = container.querySelector('[data-slot="chat-brick"]');
-    expect(chatEl).toBeTruthy();
-    if (!(chatEl instanceof HTMLElement)) {
+    expect(container.querySelector('[data-slot="chat-header"]')).toBeTruthy();
+    expect(container.querySelector('[data-slot="message-scroller"]')).toBeTruthy();
+    expect(container.querySelector('[data-slot="chat-input"]')).toBeTruthy();
+
+    const msgWrapper = container.querySelector('[data-brick-id="chat-1-msg-1"]');
+    expect(msgWrapper).toBeTruthy();
+    expect(msgWrapper?.querySelector(".ring-2.ring-violet-500")).toBeTruthy();
+
+    const inputBrick = container.querySelector('[data-brick-id="chat-1-input"]');
+    expect(inputBrick).toBeTruthy();
+    if (!(inputBrick instanceof HTMLElement)) {
       throw new Error("Expected HTMLElement");
     }
-    expect(container.textContent).toContain("Agent Thread");
-    expect(container.textContent).toContain("Add a dark mode toggle to the settings page.");
+    fireEvent.click(inputBrick);
+    expect(onSelectNode).toHaveBeenCalledWith("chat-1-input");
 
-    fireEvent.click(chatEl);
-    expect(onSelectNode).toHaveBeenCalledWith("chat-1");
+    const sendBtn = container.querySelector('[data-brick-id="chat-1-input-send"]');
+    expect(sendBtn).toBeTruthy();
+    if (sendBtn instanceof HTMLElement) {
+      fireEvent.click(sendBtn);
+      expect(onSelectNode).toHaveBeenCalledWith("chat-1-input-send");
+    }
+    expect(container.querySelector('[data-brick-id="chat-1-msg-1-avatar"]')).toBeTruthy();
+    expect(container.querySelector('[data-brick-id="chat-1-msg-1-text"]')).toBeTruthy();
+    expect(container.querySelector('[data-brick-id="chat-1-header-icon"]')).toBeTruthy();
+    expect(container.querySelector('[data-brick-id="chat-1-header-title"]')).toBeTruthy();
 
     const root = buildDefaultPageStudioRoot("ChatTest");
     const updatedRoot = insertStudioNode(root, root.id, built);
@@ -82,9 +92,11 @@ describe("Chat Studio primitive & compiler", () => {
       compName: "ChatTestPage",
     });
     const uiCode = files.map((f) => f.content).join("\n");
-    expect(uiCode).toContain("@workspace/ui/components/chat");
-    expect(uiCode).toContain('<Chat title="Agent Thread"');
-    expect(uiCode).toContain('placeholder="Ask the agent..."');
-    expect(uiCode).toContain("autoScroll={true}");
+    expect(uiCode).toContain("@workspace/ui/components/message-scroller");
+    expect(uiCode).toContain("@workspace/ui/components/message");
+    expect(uiCode).toContain("@workspace/ui/components/bubble");
+    expect(uiCode).toContain("<MessageScrollerProvider");
+    expect(uiCode).toContain("scrollAnchor");
+    expect(uiCode).toContain("<BubbleContent>");
   });
 });
