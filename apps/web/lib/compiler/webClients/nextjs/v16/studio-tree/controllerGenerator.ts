@@ -1,0 +1,404 @@
+import {
+  CompiledFile,
+  PageSection,
+  StudioComponentNode,
+  StudioFrameNode,
+  StudioNode,
+} from "@workspace/canvas";
+import { EventComponentMeta } from "../eventGenerators";
+import { SectionUnmountOptions } from "../sectionGenerators";
+import {
+  buildVisibilityExpr,
+  findMatchingEventComponent,
+  formatStateDefaultValue,
+  mapStateTypeToTs,
+  resolveActionTriggerUrl,
+  toCamelCase,
+  toPascalCase,
+  toSafeCssIdent,
+} from "./utils";
+
+export interface GenerateStudioControllerParams {
+  rootFrame: StudioFrameNode;
+  allComponents: StudioComponentNode[];
+  outputDir: string;
+  compName: string;
+  isLayout: boolean;
+  sections: PageSection[];
+  eventComponents: EventComponentMeta[];
+  sectionUnmountOptions?: SectionUnmountOptions;
+}
+
+export interface StudioControllerResult {
+  file: CompiledFile | null;
+  needsController: boolean;
+  controllerHookName: string;
+}
+
+/**
+ * Generates `use<CompName>Controller.ts` containing local/store state bindings,
+ * action handlers, visibility predicates, and unmount cleanup hooks.
+ */
+export function generateStudioController(
+  params: GenerateStudioControllerParams,
+): StudioControllerResult {
+  const {
+    rootFrame,
+    allComponents,
+    outputDir,
+    compName,
+    isLayout,
+    sections,
+    eventComponents,
+    sectionUnmountOptions,
+  } = params;
+
+  const controllerHookName = `use${compName}Controller`;
+  const allSectionStates = sections.flatMap((s) => s.states || []);
+  const allSectionStateObjects = sections.flatMap((s) => s.stateObjects || []);
+  const allSectionActions = sections.flatMap((s) => s.actions || []);
+
+  const declaredVars = new Set<string>();
+  const declaredSetters = new Set<string>();
+  const declaredPrimitiveLocalVars = new Set<string>();
+  const storeNames = new Set<string>();
+  const stateLines: string[] = [];
+  const usedActionHandlers = new Set<string>();
+
+  const findStoreNameForState = (stateName?: string, stateId?: string): string | undefined => {
+    if (!stateName && !stateId) return undefined;
+    const found = allSectionStateObjects.find(
+      (s) => (stateId && s.id === stateId) || (stateName && s.name === stateName),
+    );
+    return found?.storeName;
+  };
+
+  allSectionStates.forEach((st) => {
+    const varName = toCamelCase(st.name || "state");
+    const setterName = `set${toPascalCase(st.name || "state")}`;
+    if (!declaredVars.has(varName)) {
+      declaredVars.add(varName);
+      declaredSetters.add(setterName);
+      const tsType = mapStateTypeToTs(st.type || "string");
+      const defVal = formatStateDefaultValue(st.type || "string", st.defaultValue);
+      if (tsType === "string" || tsType === "number" || tsType === "boolean") {
+        declaredPrimitiveLocalVars.add(varName);
+      }
+      stateLines.push(`  const [${varName}, ${setterName}] = useState<${tsType}>(${defVal});`);
+    }
+  });
+
+  allSectionStateObjects.forEach((st) => {
+    const varName = toCamelCase(st.name || "state");
+    const setterName = `set${toPascalCase(st.name || "state")}`;
+    if (st.storeName) {
+      storeNames.add(st.storeName);
+      const cleanStore = st.storeName.replace(/Store$/i, "");
+      const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+      if (!declaredVars.has(varName)) {
+        declaredVars.add(varName);
+        stateLines.push(`  const ${varName} = ${hookName}((s) => s.${st.name});`);
+      }
+      if (!declaredSetters.has(setterName)) {
+        declaredSetters.add(setterName);
+        stateLines.push(`  const ${setterName} = ${hookName}((s) => s.${setterName});`);
+      }
+    } else if (!declaredVars.has(varName)) {
+      declaredVars.add(varName);
+      declaredSetters.add(setterName);
+      const tsType = mapStateTypeToTs(st.type || "string");
+      const defVal = formatStateDefaultValue(st.type || "string", st.defaultValue);
+      if (tsType === "string" || tsType === "number" || tsType === "boolean") {
+        declaredPrimitiveLocalVars.add(varName);
+      }
+      stateLines.push(`  const [${varName}, ${setterName}] = useState<${tsType}>(${defVal});`);
+    }
+  });
+
+  const ensureBindingStateVar = (
+    stateName?: string,
+    storeName?: string,
+    stateId?: string,
+    typeHint?: string,
+  ) => {
+    if (!stateName) return;
+    const varName = toCamelCase(stateName);
+    const setterName = `set${toPascalCase(stateName)}`;
+    const resolvedStore = storeName || findStoreNameForState(stateName, stateId);
+    if (resolvedStore) {
+      storeNames.add(resolvedStore);
+      const cleanStore = resolvedStore.replace(/Store$/i, "");
+      const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+      if (!declaredVars.has(varName)) {
+        declaredVars.add(varName);
+        stateLines.push(`  const ${varName} = ${hookName}((s) => s.${stateName});`);
+      }
+      if (!declaredSetters.has(setterName)) {
+        declaredSetters.add(setterName);
+        stateLines.push(`  const ${setterName} = ${hookName}((s) => s.${setterName});`);
+      }
+    } else if (!declaredVars.has(varName)) {
+      declaredVars.add(varName);
+      declaredSetters.add(setterName);
+      const isBool = typeHint === "switch" || typeHint === "checkbox";
+      const isArr = typeHint === "table" || typeHint === "chat";
+      const tsType: string = isBool ? "boolean" : isArr ? "unknown[]" : "string";
+      const defVal = isBool ? "false" : isArr ? "[]" : '""';
+      if (tsType === "string" || tsType === "number" || tsType === "boolean") {
+        declaredPrimitiveLocalVars.add(varName);
+      }
+      stateLines.push(`  const [${varName}, ${setterName}] = useState<${tsType}>(${defVal});`);
+    }
+  };
+
+  allComponents.forEach((item) => {
+    const valState =
+      item.valueStateName ||
+      item.propMappings?.chatMessagesBinding ||
+      item.propMappings?.valueBinding;
+    const valStore = item.valueStoreName || item.propMappings?.chatMessagesStoreName;
+    ensureBindingStateVar(valState, valStore, item.valueStateId, item.componentType);
+    ensureBindingStateVar(item.disabledStateName, item.disabledStoreName, undefined, "switch");
+    ensureBindingStateVar(item.loadingStateName, item.loadingStoreName, undefined, "switch");
+    if (item.visibilityRule?.stateName) {
+      ensureBindingStateVar(
+        item.visibilityRule.stateName,
+        item.visibilityRule.storeName,
+        undefined,
+        "switch",
+      );
+    }
+
+    if (item.bindings) {
+      for (const [propKey, src] of Object.entries(item.bindings)) {
+        if (src.kind === "state" && src.stateName) {
+          const hint =
+            propKey === "checked" ||
+            propKey === "pressed" ||
+            propKey === "open" ||
+            propKey === "disabled" ||
+            propKey === "readOnly" ||
+            propKey === "loading"
+              ? "switch"
+              : propKey === "rows" || propKey === "messages"
+                ? "table"
+                : item.componentType;
+          ensureBindingStateVar(src.stateName, src.storeName, undefined, hint);
+        }
+      }
+    }
+    if (
+      item.collectionConfig?.itemsBinding?.kind === "state" &&
+      item.collectionConfig.itemsBinding.stateName
+    ) {
+      ensureBindingStateVar(
+        item.collectionConfig.itemsBinding.stateName,
+        item.collectionConfig.itemsBinding.storeName,
+        undefined,
+        "table",
+      );
+    }
+  });
+
+  const collectRepeatStates = (node: StudioNode) => {
+    if (node.repeat?.enabled && node.repeat.arrayStateName) {
+      ensureBindingStateVar(
+        node.repeat.arrayStateName,
+        node.repeat.storeName,
+        undefined,
+        "table",
+      );
+    }
+    if (node.nodeType === "frame") {
+      node.children.forEach(collectRepeatStates);
+    } else if (node.nodeType === "component" && node.slots) {
+      Object.values(node.slots).forEach(collectRepeatStates);
+    }
+  };
+  collectRepeatStates(rootFrame);
+
+  const actionEntries: string[] = [];
+  const emittedActionKeys = new Set<string>();
+  const registerActionHandler = (
+    handlerKey: string,
+    actionId?: string,
+    actionName?: string,
+    fallbackEvent: string = "click",
+  ) => {
+    if ((!actionId && !actionName) || emittedActionKeys.has(handlerKey)) return;
+    emittedActionKeys.add(handlerKey);
+    const act = allSectionActions.find(
+      (a) => a.id === actionId || a.name === actionName,
+    );
+    const actName = act?.name || actionName || "action";
+    const actEvent = act?.event || fallbackEvent;
+    const actUrl = act?.url || "";
+    const actMethod = act?.method || "POST";
+    const matchedAct = findMatchingEventComponent(eventComponents, actionId, actionName);
+
+    const payloadExpr =
+      declaredPrimitiveLocalVars.size > 0
+        ? `{ ${Array.from(declaredPrimitiveLocalVars).join(", ")}, ...(extraPayload || {}) }`
+        : `extraPayload`;
+
+    if (matchedAct) {
+      usedActionHandlers.add(matchedAct.componentName);
+      actionEntries.push(
+        `      ${handlerKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await handle${matchedAct.componentName}({ onTrigger, payload: ${payloadExpr} });\n      },`,
+      );
+    } else {
+      actionEntries.push(
+        `      ${handlerKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await onTrigger?.(${JSON.stringify(actName)}, ${JSON.stringify(actEvent)}, ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, ${JSON.stringify(actMethod)}, false, undefined, undefined, extraPayload);\n      },`,
+      );
+    }
+  };
+
+  allComponents.forEach((item) => {
+    const safeKey = toSafeCssIdent(item.id);
+    if (item.actionId || item.actionName) {
+      registerActionHandler(
+        `on_${safeKey}`,
+        item.actionId,
+        item.actionName || item.name,
+        item.triggerEvent || "click",
+      );
+    }
+    if (item.eventBindings) {
+      for (const [evName, ev] of Object.entries(item.eventBindings)) {
+        if (ev.targetKind === "action" && (ev.actionId || ev.actionName)) {
+          registerActionHandler(
+            `on_${safeKey}_${toSafeCssIdent(evName)}`,
+            ev.actionId,
+            ev.actionName,
+            evName,
+          );
+          if (evName === "click" || evName === "submit" || evName === "change") {
+            registerActionHandler(
+              `on_${safeKey}`,
+              ev.actionId,
+              ev.actionName,
+              evName,
+            );
+          }
+        }
+      }
+    }
+  });
+
+  const visibilityEntries: string[] = [];
+  const collectVisibilityRecursive = (node: StudioNode) => {
+    const expr = buildVisibilityExpr(node.visibilityRule);
+    if (expr) {
+      visibilityEntries.push(`      ${toSafeCssIdent(node.id)}: ${expr},`);
+    }
+    if (node.nodeType === "frame") {
+      node.children.forEach(collectVisibilityRecursive);
+    } else if (node.nodeType === "component" && node.slots) {
+      Object.values(node.slots).forEach(collectVisibilityRecursive);
+    }
+  };
+  collectVisibilityRecursive(rootFrame);
+
+  const unmountHooks = sectionUnmountOptions?.unmountHooks || [];
+  const unmountInline = sectionUnmountOptions?.unmountInlineStatements || [];
+  const needsUseEffect = unmountHooks.length > 0 || unmountInline.length > 0;
+  const needsUseState = stateLines.some((l) => l.includes("useState<"));
+  const needsController =
+    !isLayout ||
+    stateLines.length > 0 ||
+    actionEntries.length > 0 ||
+    visibilityEntries.length > 0 ||
+    needsUseEffect;
+
+  if (!needsController) {
+    return { file: null, needsController: false, controllerHookName };
+  }
+
+  const controllerReactHooks = [
+    ...(needsUseState ? ["useState"] : []),
+    ...(needsUseEffect ? ["useEffect"] : []),
+  ];
+  const needsUnmountRouter = unmountHooks.some((h) => h.needsRouter);
+  const needsUnmountParams = unmountHooks.some((h) => h.needsParams);
+  const needsUnmountSearchParams = unmountHooks.some((h) => h.needsSearchParams);
+  const controllerNavImports: string[] = [];
+  if (needsUnmountRouter) controllerNavImports.push("useRouter");
+  if (needsUnmountParams) controllerNavImports.push("useParams");
+  if (needsUnmountSearchParams) controllerNavImports.push("useSearchParams");
+
+  const controllerStoreImports = Array.from(storeNames)
+    .map((sName) => {
+      const clean = sName.replace(/Store$/i, "");
+      const hookName = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
+      return `import { ${hookName} } from "@/lib/stores";`;
+    })
+    .join("\n");
+
+  const controllerActionImports = Array.from(usedActionHandlers)
+    .map((cName) => `import { handle${cName} } from "./${cName}";`)
+    .join("\n");
+
+  const controllerUnmountImports = unmountHooks
+    .map((h) => `import { ${h.handlerName} } from "${h.importPath}";`)
+    .join("\n");
+
+  const unmountBodyLines = [
+    ...unmountInline.map((s) => `      ${s}`),
+    ...unmountHooks.map((h) => {
+      const ctxArgs: string[] = [];
+      if (h.needsRouter) ctxArgs.push("router");
+      if (h.needsParams) ctxArgs.push("routeParams");
+      if (h.needsSearchParams) ctxArgs.push("routeSearchParams");
+      return `      void ${h.handlerName}(${ctxArgs.length > 0 ? `{ ${ctxArgs.join(", ")} }` : ""});`;
+    }),
+  ];
+
+  const valuesEntries = Array.from(declaredVars).map((v) => `      ${v},`);
+  const settersEntries = Array.from(declaredSetters).map((s) => `      ${s},`);
+
+  const controllerCode = `"use client";
+
+${controllerReactHooks.length > 0 ? `import { ${controllerReactHooks.join(", ")} } from "react";\n` : ""}${controllerNavImports.length > 0 ? `import { ${controllerNavImports.join(", ")} } from "next/navigation";\n` : ""}${controllerStoreImports ? `${controllerStoreImports}\n` : ""}${controllerActionImports ? `${controllerActionImports}\n` : ""}${controllerUnmountImports ? `${controllerUnmountImports}\n` : ""}
+export interface ${compName}TriggerFn {
+  (
+    eventName: string,
+    eventType: string,
+    url: string,
+    method: string,
+    requireAuth?: boolean,
+    customHeaders?: Record<string, string>,
+    queryParams?: Record<string, string>,
+    requestBody?: Record<string, string | number | boolean | null | undefined>,
+  ): Promise<unknown> | void;
+}
+
+export function ${controllerHookName}({ onTrigger }: { onTrigger?: ${compName}TriggerFn }) {
+${stateLines.join("\n")}${needsUnmountRouter ? "\n  const router = useRouter();" : ""}${needsUnmountParams ? "\n  const routeParams = useParams();" : ""}${needsUnmountSearchParams ? "\n  const routeSearchParams = useSearchParams();" : ""}
+${needsUseEffect ? `\n  useEffect(() => {\n    return () => {\n${unmountBodyLines.join("\n")}\n    };\n  }, []);\n` : ""}
+  return {
+    values: {
+${valuesEntries.join("\n")}
+    },
+    setters: {
+${settersEntries.join("\n")}
+    },
+    visibility: {
+${visibilityEntries.join("\n")}
+    },
+    actions: {
+${actionEntries.join("\n")}
+    },
+  };
+}
+`;
+
+  return {
+    file: {
+      filename: `${outputDir}/use${compName}Controller.ts`,
+      language: "typescript",
+      content: controllerCode,
+    },
+    needsController: true,
+    controllerHookName,
+  };
+}

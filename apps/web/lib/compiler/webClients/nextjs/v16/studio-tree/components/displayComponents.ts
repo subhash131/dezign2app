@@ -1,0 +1,187 @@
+import { StudioComponentNode } from "@workspace/canvas";
+import { ComponentSharedAttrs, StudioJsxContext } from "../uiContext";
+
+export function renderDisplayComponentJsx(
+  item: StudioComponentNode,
+  depth: number,
+  attrs: ComponentSharedAttrs,
+  ctx: StudioJsxContext,
+): string | null {
+  const { safeId, labelText, labelJsx, valExpr, hasAction, clickAttr } = attrs;
+
+  switch (item.componentType) {
+    case "image": {
+      const srcAttr = ctx.renderStringPropAttr(item, "src", "src", item.src || "/placeholder.svg");
+      const altAttr = ctx.renderStringPropAttr(item, "alt", "alt", item.alt || labelText);
+      return `<img${srcAttr}${altAttr} className="w-full h-full object-cover rounded-md" />`;
+    }
+    case "badge": {
+      ctx.addShadcnImport("@workspace/ui/components/badge", ["Badge"]);
+      const badgeBody = ctx.renderTextSlotContent(item, "label", labelText);
+      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const posRes = ctx.resolveBindingExpr(item, "iconPosition");
+      const iconPos =
+        posRes.isStatic && posRes.staticValue
+          ? String(posRes.staticValue)
+          : item.propMappings?.iconPosition || "left";
+      const iconJsx = iconSym ? `<${iconSym} className="size-3 shrink-0" />` : "";
+      const innerJsx =
+        iconPos === "right" ? `${badgeBody}${iconJsx}` : `${iconJsx}${badgeBody}`;
+      return `<Badge variant="${item.variant || "secondary"}"${clickAttr} className="gap-1">${innerJsx}</Badge>`;
+    }
+    case "icon": {
+      const iconSym = ctx.resolveOptionalLucideIconSym(item, "Sparkles")!;
+      const sizeRes = ctx.resolveBindingExpr(item, "iconSize");
+      const iconSize =
+        sizeRes.isStatic && sizeRes.staticValue !== undefined
+          ? Number(sizeRes.staticValue) || 20
+          : item.propMappings?.iconSize ?? 20;
+      const swRes = ctx.resolveBindingExpr(item, "iconStrokeWidth");
+      const strokeWidth =
+        swRes.isStatic && swRes.staticValue !== undefined
+          ? Number(swRes.staticValue) || 2
+          : item.propMappings?.iconStrokeWidth ?? 2;
+      return `<${iconSym} size={${iconSize}} strokeWidth={${strokeWidth}} className="shrink-0"${clickAttr} />`;
+    }
+    case "alert": {
+      ctx.addShadcnImport("@workspace/ui/components/alert", [
+        "Alert",
+        "AlertDescription",
+        "AlertTitle",
+      ]);
+      const titleBody = ctx.renderTextSlotContent(item, "title", labelText);
+      const descBody = ctx.renderTextSlotContent(
+        item,
+        "description",
+        item.description || "Alert message",
+      );
+      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const iconJsx = iconSym ? `<${iconSym} className="size-4" />` : "";
+      return `<Alert variant="${item.variant === "destructive" ? "destructive" : "default"}">${iconJsx}<AlertTitle>${titleBody}</AlertTitle><AlertDescription>${descBody}</AlertDescription></Alert>`;
+    }
+    case "avatar": {
+      ctx.addShadcnImport("@workspace/ui/components/avatar", [
+        "Avatar",
+        "AvatarFallback",
+        "AvatarImage",
+      ]);
+      const srcRes = ctx.resolveBindingExpr(item, "src");
+      const fallbackBody = ctx.renderTextSlotContent(
+        item,
+        "fallback",
+        labelText.slice(0, 2).toUpperCase(),
+      );
+      const imgJsx =
+        srcRes.isStatic && srcRes.staticValue
+          ? `<AvatarImage src={${JSON.stringify(String(srcRes.staticValue))}} alt={${JSON.stringify(labelText)}} />`
+          : !srcRes.isStatic && srcRes.expr
+            ? `{${srcRes.expr} && <AvatarImage src={String(${srcRes.expr})} alt={${JSON.stringify(labelText)}} />}`
+            : "";
+      return `<Avatar>${imgJsx}<AvatarFallback>${fallbackBody}</AvatarFallback></Avatar>`;
+    }
+    case "progress": {
+      ctx.addShadcnImport("@workspace/ui/components/progress", ["Progress"]);
+      const valExprStr = valExpr ? `Number(${valExpr}) || 0` : "60";
+      return `<div className="flex flex-col gap-1 w-full"><span className="text-xs font-medium">${labelJsx}</span><Progress value={${valExprStr}} /></div>`;
+    }
+    case "skeleton": {
+      ctx.addShadcnImport("@workspace/ui/components/skeleton", ["Skeleton"]);
+      return `<Skeleton className="w-full h-6" />`;
+    }
+    case "spinner": {
+      ctx.addShadcnImport("@workspace/ui/components/spinner", ["Spinner"]);
+      return `<div className="inline-flex items-center gap-2 text-xs"><Spinner /><span>${labelJsx}</span></div>`;
+    }
+    case "kbd": {
+      ctx.addShadcnImport("@workspace/ui/components/kbd", ["Kbd"]);
+      return `<Kbd>${labelJsx}</Kbd>`;
+    }
+    case "empty": {
+      ctx.addShadcnImport("@workspace/ui/components/empty", [
+        "Empty",
+        "EmptyContent",
+        "EmptyDescription",
+        "EmptyHeader",
+        "EmptyTitle",
+      ]);
+      const titleBody = ctx.renderTextSlotContent(item, "title", "No items yet");
+      const descBody = ctx.renderTextSlotContent(
+        item,
+        "description",
+        "Create your first record to get started.",
+      );
+      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const iconJsx = iconSym
+        ? `<div className="mb-1 flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground"><${iconSym} className="size-4" /></div>`
+        : "";
+      const actionsJsx = ctx.renderSlotChildrenJsx(item, "actions", depth + 1);
+      return `<Empty><EmptyHeader>${iconJsx}<EmptyTitle>${titleBody}</EmptyTitle><EmptyDescription>${descBody}</EmptyDescription></EmptyHeader>${actionsJsx ? `<EmptyContent>${actionsJsx}</EmptyContent>` : ""}</Empty>`;
+    }
+    case "separator": {
+      ctx.addShadcnImport("@workspace/ui/components/separator", ["Separator"]);
+      return `<Separator className="my-2" />`;
+    }
+    case "text": {
+      const textBody = ctx.renderTextSlotContent(item, "text", labelText);
+      const cls =
+        item.variant === "heading"
+          ? "text-xl font-bold tracking-tight"
+          : item.variant === "muted"
+            ? "text-sm text-muted-foreground"
+            : "text-sm";
+      return `<div className="${cls}">${textBody}</div>`;
+    }
+    case "table": {
+      ctx.addShadcnImport("@workspace/ui/components/table", [
+        "Table",
+        "TableBody",
+        "TableCell",
+        "TableHead",
+        "TableHeader",
+        "TableRow",
+      ]);
+      const rowsRes = ctx.resolveBindingExpr(item, "rows");
+      const rowsTarget = rowsRes.expr || valExpr;
+      const rowsExpr = rowsTarget ? `(Array.isArray(${rowsTarget}) ? ${rowsTarget} : [])` : "[]";
+      const cols =
+        item.collectionConfig?.columns && item.collectionConfig.columns.length > 0
+          ? item.collectionConfig.columns
+          : [{ id: "col-1", header: labelText, accessorPath: "name", cellKind: "text" as const }];
+      const emptyText = ctx.renderTextSlotContent(
+        item,
+        "emptyText",
+        item.collectionConfig?.emptyText || "No records",
+      );
+      ctx.needsReadFieldHelper = true;
+      const headCells = cols
+        .map((c) => `<TableHead key=${JSON.stringify(c.id)}>${c.header}</TableHead>`)
+        .join("");
+      const bodyCells = cols
+        .map((c) => {
+          const valRead = `readStudioField(row, ${JSON.stringify(c.accessorPath)})`;
+          if (c.cellKind === "badge") {
+            ctx.addShadcnImport("@workspace/ui/components/badge", ["Badge"]);
+            return `<TableCell key=${JSON.stringify(c.id)}><Badge variant="secondary">{String(${valRead} ?? "")}</Badge></TableCell>`;
+          }
+          return `<TableCell key=${JSON.stringify(c.id)} className="text-xs">{String(${valRead} ?? "")}</TableCell>`;
+        })
+        .join("");
+      return `<div className="rounded-md border overflow-auto w-full"><Table><TableHeader><TableRow>${headCells}</TableRow></TableHeader><TableBody>{${rowsExpr}.length === 0 ? (<TableRow><TableCell colSpan={${cols.length}} className="text-center text-xs text-muted-foreground py-6">${emptyText}</TableCell></TableRow>) : ${rowsExpr}.map((row: unknown, idx: number) => (<TableRow key={idx}>${bodyCells}</TableRow>))}</TableBody></Table></div>`;
+    }
+    case "chat": {
+      ctx.addShadcnImport("@workspace/ui/components/chat", ["Chat"]);
+      const msgRes = ctx.resolveBindingExpr(item, "messages");
+      const msgTarget = msgRes.expr || valExpr;
+      const messagesAttr = msgTarget
+        ? ` messages={Array.isArray(${msgTarget}) ? (${msgTarget} as any) : undefined}`
+        : "";
+      const sendAttr =
+        hasAction && ctx.needsController
+          ? ` onSendMessage={async (text) => { await ctrl.actions.on_${safeId}({ message: text }); }}`
+          : "";
+      return `<Chat title="${item.propMappings?.chatTitle || labelText}" placeholder="${item.propMappings?.chatPlaceholder || "Type a message..."}"${messagesAttr}${sendAttr} />`;
+    }
+    default:
+      return null;
+  }
+}

@@ -1,0 +1,175 @@
+import { StudioComponentNode } from "@workspace/canvas";
+import { ComponentSharedAttrs, StudioJsxContext } from "../uiContext";
+
+export function renderContainerComponentJsx(
+  item: StudioComponentNode,
+  depth: number,
+  attrs: ComponentSharedAttrs,
+  ctx: StudioJsxContext,
+): string | null {
+  const { safeId, labelText, labelJsx, valExpr, setterVar, hasAction, clickAttr } = attrs;
+  const itemType = item.componentType;
+
+  switch (itemType) {
+    case "card":
+    case "form": {
+      const hasFooter = Boolean(item.slots?.footer && item.slots.footer.children.length > 0);
+      const headerSlotJsx = item.slots?.header?.children.length
+        ? ctx.renderSlotChildrenJsx(item, "header", depth + 1)
+        : "";
+      const cardSizeProp =
+        itemType === "card" && item.propMappings?.cardSize === "sm" ? ' size="sm"' : "";
+      ctx.addShadcnImport("@workspace/ui/components/card", [
+        "Card",
+        "CardContent",
+        "CardHeader",
+        ...(headerSlotJsx ? [] : ["CardTitle", "CardDescription"]),
+        ...(hasFooter ? ["CardFooter"] : []),
+      ]);
+      const titleBody = ctx.renderTextSlotContent(item, "title", labelText);
+      const descBody = ctx.renderTextSlotContent(item, "description", item.description || "");
+      const descLine = descBody ? `<CardDescription>${descBody}</CardDescription>` : "";
+      const headerInner = headerSlotJsx || `<CardTitle>${titleBody}</CardTitle>${descLine}`;
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      const footerSlot = hasFooter ? ctx.renderSlotChildrenJsx(item, "footer", depth + 1) : "";
+      const bodyContent = contentSlot
+        ? contentSlot
+        : valExpr
+          ? `<div className="text-lg font-semibold">{String(${valExpr} ?? "")}</div>`
+          : `<div className="text-xs text-muted-foreground">${labelText}</div>`;
+      const footerBlock = footerSlot ? `<CardFooter>${footerSlot}</CardFooter>` : "";
+      const cardInner = `<Card${cardSizeProp} className="w-full"><CardHeader>${headerInner}</CardHeader><CardContent>${bodyContent}</CardContent>${footerBlock}</Card>`;
+      if (itemType === "form" && hasAction && ctx.needsController) {
+        return `<form onSubmit={(e) => { e.preventDefault(); void ctrl.actions.on_${safeId}(); }} className="w-full">${cardInner}</form>`;
+      }
+      return cardInner;
+    }
+    case "card-header": {
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      if (contentSlot) {
+        ctx.addShadcnImport("@workspace/ui/components/card", ["CardHeader"]);
+        return `<CardHeader>${contentSlot}</CardHeader>`;
+      }
+      const titleBody = ctx.renderTextSlotContent(item, "title", labelText || "Card Title");
+      const descBody = ctx.renderTextSlotContent(item, "description", "");
+      ctx.addShadcnImport("@workspace/ui/components/card", [
+        "CardHeader",
+        "CardTitle",
+        ...(descBody ? ["CardDescription"] : []),
+      ]);
+      return `<CardHeader><CardTitle>${titleBody}</CardTitle>${descBody ? `<CardDescription>${descBody}</CardDescription>` : ""}</CardHeader>`;
+    }
+    case "card-title": {
+      ctx.addShadcnImport("@workspace/ui/components/card", ["CardTitle"]);
+      const titleBody = ctx.renderTextSlotContent(item, "text", labelText || "Card Title");
+      return `<CardTitle>${titleBody}</CardTitle>`;
+    }
+    case "card-description": {
+      ctx.addShadcnImport("@workspace/ui/components/card", ["CardDescription"]);
+      const descBody = ctx.renderTextSlotContent(item, "text", labelText || "Card Description");
+      return `<CardDescription>${descBody}</CardDescription>`;
+    }
+    case "card-action": {
+      ctx.addShadcnImport("@workspace/ui/components/card", ["CardAction"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return contentSlot ? `<CardAction>${contentSlot}</CardAction>` : "<CardAction />";
+    }
+    case "card-content": {
+      ctx.addShadcnImport("@workspace/ui/components/card", ["CardContent"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      if (contentSlot) {
+        return `<CardContent>${contentSlot}</CardContent>`;
+      }
+      const contentBody = ctx.renderTextSlotContent(item, "text", labelText || "Card Content");
+      return `<CardContent><p>${contentBody}</p></CardContent>`;
+    }
+    case "card-footer": {
+      ctx.addShadcnImport("@workspace/ui/components/card", ["CardFooter"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      if (contentSlot) {
+        return `<CardFooter>${contentSlot}</CardFooter>`;
+      }
+      const footerBody = ctx.renderTextSlotContent(item, "text", labelText || "Card Footer");
+      return `<CardFooter><p>${footerBody}</p></CardFooter>`;
+    }
+    case "tabs": {
+      ctx.addShadcnImport("@workspace/ui/components/tabs", [
+        "Tabs",
+        "TabsContent",
+        "TabsList",
+        "TabsTrigger",
+      ]);
+      const tabItems = item.expandableConfig?.items || [
+        { id: "tab-1", label: "Overview", content: "Overview content", elements: [] },
+        { id: "tab-2", label: "Details", content: "Details content", elements: [] },
+      ];
+      const defaultTab = item.expandableConfig?.defaultActiveTabId || tabItems[0]?.id || "tab-1";
+      const valProps =
+        valExpr && setterVar
+          ? ` value={String(${valExpr} || ${JSON.stringify(defaultTab)})} onValueChange={(v) => ${setterVar}(v)}`
+          : ` defaultValue=${JSON.stringify(defaultTab)}`;
+      const triggers = tabItems
+        .map(
+          (t) =>
+            `<TabsTrigger key=${JSON.stringify(t.id)} value=${JSON.stringify(t.id)}>${t.label}</TabsTrigger>`,
+        )
+        .join("");
+      const contents = tabItems
+        .map((t) => {
+          const slotJsx = ctx.renderSlotChildrenJsx(item, t.id, depth + 1);
+          return `<TabsContent key=${JSON.stringify(t.id)} value=${JSON.stringify(t.id)} className="p-3 border rounded-md mt-2">${slotJsx || t.content || t.label}</TabsContent>`;
+        })
+        .join("");
+      return `<Tabs${valProps} className="w-full"><TabsList>${triggers}</TabsList>${contents}</Tabs>`;
+    }
+    case "accordion": {
+      ctx.addShadcnImport("@workspace/ui/components/accordion", [
+        "Accordion",
+        "AccordionContent",
+        "AccordionItem",
+        "AccordionTrigger",
+      ]);
+      const accItems = item.expandableConfig?.items || [
+        { id: "acc-1", label: "Section 1", content: "Expandable content 1", elements: [] },
+      ];
+      const itemsJsx = accItems
+        .map((a) => {
+          const slotJsx = ctx.renderSlotChildrenJsx(item, a.id, depth + 1);
+          return `<AccordionItem key=${JSON.stringify(a.id)} value=${JSON.stringify(a.id)}><AccordionTrigger>${a.label}</AccordionTrigger><AccordionContent>${slotJsx || a.content || a.label}</AccordionContent></AccordionItem>`;
+        })
+        .join("");
+      return `<Accordion type="single" collapsible className="w-full">${itemsJsx}</Accordion>`;
+    }
+    case "collapsible": {
+      ctx.addShadcnImport("@workspace/ui/components/collapsible", [
+        "Collapsible",
+        "CollapsibleContent",
+        "CollapsibleTrigger",
+      ]);
+      ctx.addShadcnImport("@workspace/ui/components/button", ["Button"]);
+      const slotJsx = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<Collapsible className="w-full"><CollapsibleTrigger asChild><Button variant="outline" size="sm">${labelJsx}</Button></CollapsibleTrigger><CollapsibleContent className="pt-2">${slotJsx}</CollapsibleContent></Collapsible>`;
+    }
+    case "scroll-area": {
+      ctx.addShadcnImport("@workspace/ui/components/scroll-area", ["ScrollArea"]);
+      const slotJsx = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ScrollArea className="w-full h-full">${slotJsx}</ScrollArea>`;
+    }
+    case "aspect-ratio": {
+      ctx.addShadcnImport("@workspace/ui/components/aspect-ratio", ["AspectRatio"]);
+      const ratioRes = ctx.resolveBindingExpr(item, "ratio");
+      const ratioStr =
+        ratioRes.isStatic && ratioRes.staticValue ? String(ratioRes.staticValue) : "16/9";
+      const [w, h] = ratioStr.split("/").map(Number);
+      const ratioNum = w && h ? (w / h).toFixed(4) : "1.7778";
+      const slotJsx = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<AspectRatio ratio={${ratioNum}}>${slotJsx || `<div className="w-full h-full bg-muted rounded-md" />`}</AspectRatio>`;
+    }
+    case "div": {
+      const slotJsx = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<div className="w-full h-full"${clickAttr}>${slotJsx}</div>`;
+    }
+    default:
+      return null;
+  }
+}
