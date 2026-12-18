@@ -1461,10 +1461,22 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             c.nodeType === "component" &&
             (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
         );
+        const rawSide = resolvePreviewBinding(
+          source,
+          "sheetSide",
+          studioNode?.propMappings?.sheetSide ?? source.overlayConfig?.side ?? "right",
+        ).text;
+        const sheetSide: "top" | "right" | "bottom" | "left" =
+          rawSide === "top" || rawSide === "bottom" || rawSide === "left" ? rawSide : "right";
+        const showCloseButton = resolvePreviewBool(
+          source,
+          "showCloseButton",
+          studioNode?.propMappings?.showCloseButton ?? true,
+        );
         return (
           <Sheet>
             <SheetTrigger asChild>{triggerBtn}</SheetTrigger>
-            <SheetContent>
+            <SheetContent side={sheetSide} showCloseButton={showCloseButton}>
               {hasOverlayChildren ? (
                 <StudioOverlayKindContext.Provider value={{ kind: "sheet", inPortal: true }}>
                   {!hasOverlayHeaderOrTitle && (

@@ -644,6 +644,10 @@ export const componentPropMappingsValidator = v.object({
   defaultSize: v.optional(v.float64()),
   minSize: v.optional(v.float64()),
   maxSize: v.optional(v.float64()),
+  sheetSide: v.optional(
+    v.union(v.literal("top"), v.literal("right"), v.literal("bottom"), v.literal("left")),
+  ),
+  showCloseButton: v.optional(v.boolean()),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

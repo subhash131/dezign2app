@@ -145,7 +145,11 @@ export function renderOverlayComponentJsx(
         "description",
         item.overlayConfig?.description || "",
       );
-      const side = item.overlayConfig?.side || "right";
+      const rawSide = item.propMappings?.sheetSide || item.overlayConfig?.side || "right";
+      const side =
+        rawSide === "top" || rawSide === "bottom" || rawSide === "left" ? rawSide : "right";
+      const showCloseAttr =
+        item.propMappings?.showCloseButton === false ? " showCloseButton={false}" : "";
       const overlaySlot = ctx.renderOverlaySlotWithKind(item, "sheet", depth + 1);
       if (overlaySlot) {
         const hasHdr = hasOverlayHeaderOrTitle(item);
@@ -156,7 +160,7 @@ export function renderOverlayComponentJsx(
             : ["Sheet", "SheetContent", "SheetTitle", "SheetTrigger"],
         );
         const srTitle = hasHdr ? "" : `<SheetTitle className="sr-only">${titleBody}</SheetTitle>`;
-        return `<Sheet><SheetTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></SheetTrigger><SheetContent side="${side}">${srTitle}<div className="p-4">${overlaySlot}</div></SheetContent></Sheet>`;
+        return `<Sheet><SheetTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></SheetTrigger><SheetContent side="${side}"${showCloseAttr}>${srTitle}<div className="p-4">${overlaySlot}</div></SheetContent></Sheet>`;
       }
       ctx.addShadcnImport("@workspace/ui/components/sheet", [
         "Sheet",
@@ -166,7 +170,7 @@ export function renderOverlayComponentJsx(
         "SheetTitle",
         "SheetTrigger",
       ]);
-      return `<Sheet><SheetTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></SheetTrigger><SheetContent side="${side}"><SheetHeader><SheetTitle>${titleBody}</SheetTitle>${descBody ? `<SheetDescription>${descBody}</SheetDescription>` : ""}</SheetHeader></SheetContent></Sheet>`;
+      return `<Sheet><SheetTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></SheetTrigger><SheetContent side="${side}"${showCloseAttr}><SheetHeader><SheetTitle>${titleBody}</SheetTitle>${descBody ? `<SheetDescription>${descBody}</SheetDescription>` : ""}</SheetHeader></SheetContent></Sheet>`;
     }
     case "drawer": {
       ctx.addShadcnImport("@workspace/ui/components/button", ["Button"]);

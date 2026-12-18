@@ -784,6 +784,90 @@ export function InspectorStyleTab({
           );
         })()}
 
+      {/* Sheet Configuration (directly in Style tab) */}
+      {selectedNode.nodeType === "component" &&
+        selectedNode.componentType === "sheet" && (() => {
+          const sideBinding = selectedNode.bindings?.sheetSide;
+          const rawSide =
+            sideBinding?.kind === "static"
+              ? String(sideBinding.value ?? "right")
+              : selectedNode.propMappings?.sheetSide ?? selectedNode.overlayConfig?.side ?? "right";
+          const currentSide: "top" | "right" | "bottom" | "left" =
+            rawSide === "top" || rawSide === "bottom" || rawSide === "left" ? rawSide : "right";
+
+          const closeBinding = selectedNode.bindings?.showCloseButton;
+          const currentShowCloseButton =
+            closeBinding?.kind === "static" && typeof closeBinding.value === "boolean"
+              ? closeBinding.value
+              : selectedNode.propMappings?.showCloseButton ?? true;
+
+          const sides: Array<{ value: "top" | "right" | "bottom" | "left"; label: string }> = [
+            { value: "left", label: "Left" },
+            { value: "right", label: "Right" },
+            { value: "top", label: "Top" },
+            { value: "bottom", label: "Bottom" },
+          ];
+
+          return (
+            <div className="space-y-2.5 pt-2 border-t border-border/50">
+              <Label className="text-[11px] font-semibold">Sheet</Label>
+              <div className="space-y-1">
+                <Label className="text-[10px] text-muted-foreground">Side</Label>
+                <div className="grid grid-cols-4 gap-1 rounded-md bg-muted/50 p-0.5 border border-border/50">
+                  {sides.map((s) => (
+                    <button
+                      key={s.value}
+                      type="button"
+                      onClick={() =>
+                        onUpdateNode(selectedNode.id, {
+                          bindings: {
+                            ...selectedNode.bindings,
+                            sheetSide: { kind: "static", value: s.value },
+                          },
+                          propMappings: {
+                            ...selectedNode.propMappings,
+                            sheetSide: s.value,
+                          },
+                          overlayConfig: {
+                            ...selectedNode.overlayConfig,
+                            side: s.value,
+                          },
+                        })
+                      }
+                      className={`h-6 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                        currentSide === s.value
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <Label className="text-[11px] font-medium">Show Close Button</Label>
+                <Switch
+                  checked={currentShowCloseButton}
+                  onCheckedChange={(checked) =>
+                    onUpdateNode(selectedNode.id, {
+                      bindings: {
+                        ...selectedNode.bindings,
+                        showCloseButton: { kind: "static", value: checked },
+                      },
+                      propMappings: {
+                        ...selectedNode.propMappings,
+                        showCloseButton: checked,
+                      },
+                    })
+                  }
+                />
+              </div>
+            </div>
+          );
+        })()}
+
       {/* Framer Link Section (Next.js <Link>) */}
       {!isOverlayComponent &&
         ((selectedNode.nodeType === "frame" && !isRootNode) ||

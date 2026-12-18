@@ -1342,7 +1342,7 @@ export const LEGO_COMPONENT_REGISTRY: Record<string, LegoComponentSpec> = {
   },
   sheet: {
     type: "sheet",
-    label: "Sheet / Drawer",
+    label: "Sheet",
     description: "Trigger button in grid + slide-over sheet overlay artboard",
     category: "overlay",
     defaultGrid: { colSpan: 3, rowSpan: 1 },
@@ -2990,10 +2990,10 @@ export const LEGO_PALETTE_CATEGORIES: Array<{
   id: LegoPaletteCategory;
   label: string;
 }> = [
-  { id: "layout", label: "Layout & Containers" },
-  { id: "form", label: "Inputs & Actions" },
-  { id: "display", label: "Data & Display" },
-  { id: "overlay", label: "Overlays & Modals" },
-  { id: "navigation", label: "Navigation" },
-  { id: "ai", label: "AI Elements" },
-];
+    { id: "layout", label: "Layout & Containers" },
+    { id: "form", label: "Inputs & Actions" },
+    { id: "display", label: "Data & Display" },
+    { id: "overlay", label: "Overlays & Modals" },
+    { id: "navigation", label: "Navigation" },
+    { id: "ai", label: "AI Elements" },
+  ];

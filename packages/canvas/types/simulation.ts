@@ -350,6 +350,10 @@ export interface ComponentPropMappings {
   minSize?: number;
   maxSize?: number;
 
+  // Sheet
+  sheetSide?: "top" | "right" | "bottom" | "left";
+  showCloseButton?: boolean;
+
   // Collapsible
   defaultOpen?: boolean;
 
