@@ -5,9 +5,12 @@ import {
   buildDefaultPageStudioRoot,
   buildDefaultStudioNode,
   insertStudioNode,
+  migrateSectionsGridToStudioTree,
+  type StudioComponentNode,
 } from "@workspace/canvas";
 import { compileStudioTreeToFiles } from "@/lib/compiler/webClients/nextjs/v16/studioTreeCompiler";
 import { StudioNodeRenderer } from "../StudioNodeRenderer";
+import { normalizeStudioNodeTree } from "../studioLayoutUtils";
 
 describe("Chat Studio primitive & compiler", () => {
   beforeEach(() => {
@@ -98,5 +101,65 @@ describe("Chat Studio primitive & compiler", () => {
     expect(uiCode).toContain("<MessageScrollerProvider");
     expect(uiCode).toContain("scrollAnchor");
     expect(uiCode).toContain("<BubbleContent>");
+  });
+
+  it("migrates legacy section chat bindings and upgrades single-block studio chat nodes into composable Chat Parts", () => {
+    const migrated = migrateSectionsGridToStudioTree(
+      [
+        {
+          id: "sec-chat",
+          name: "Main",
+          layout: "stack",
+          componentBindings: [
+            {
+              id: "chat-legacy",
+              name: "Chat",
+              label: "Support Chat",
+              componentType: "chat",
+              propMappings: {
+                chatTitle: "Support Chat",
+                placeholder: "Type a message...",
+              },
+            },
+          ],
+        },
+      ],
+      { isLayout: false, pageName: "ChatPage", rootId: "root-chat" },
+    );
+
+    const migratedChat = migrated.children.find(
+      (n): n is StudioComponentNode => n.nodeType === "component" && n.componentType === "chat",
+    );
+    expect(migratedChat?.slots?.content?.name).toBe("Chat Parts");
+    expect(migratedChat?.slots?.content?.children.map((c) => c.nodeType === "component" ? c.componentType : null)).toEqual([
+      "chat-header",
+      "message-scroller",
+      "chat-input",
+    ]);
+
+    const flatSavedChat: StudioComponentNode = {
+      id: "chat-saved",
+      nodeType: "component",
+      name: "Chat",
+      label: "Chat",
+      componentType: "chat",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+    };
+    const upgraded = normalizeStudioNodeTree(flatSavedChat) as StudioComponentNode;
+    expect(upgraded.slots?.content?.name).toBe("Chat Parts");
+    expect(upgraded.slots?.content?.children).toHaveLength(3);
+
+    const emptiedChat: StudioComponentNode = {
+      ...upgraded,
+      slots: {
+        ...upgraded.slots,
+        content: {
+          ...upgraded.slots!.content!,
+          children: [],
+        },
+      },
+    };
+    const reNormalized = normalizeStudioNodeTree(emptiedChat) as StudioComponentNode;
+    expect(reNormalized.slots?.content?.children).toHaveLength(0);
   });
 });

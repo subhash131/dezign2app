@@ -606,3 +606,230 @@ export function ensureOverlaySlots(node: StudioComponentNode): StudioComponentNo
     },
   };
 }
+
+export function createDefaultChatSlots(
+  id: string,
+  options?: {
+    chatTitle?: string;
+    placeholder?: string;
+    chatShowAvatars?: boolean;
+    chatAutoScroll?: boolean;
+  },
+): Record<string, StudioFrameNode> {
+  const chatTitle = options?.chatTitle || "Chat";
+  const placeholder = options?.placeholder || "Ask anything...";
+  const chatShowAvatars = options?.chatShowAvatars ?? true;
+  const chatAutoScroll = options?.chatAutoScroll ?? true;
+
+  const buildChatHeaderChildren = (prefix: string): StudioComponentNode[] => [
+    {
+      id: `${prefix}-icon`,
+      nodeType: "component",
+      name: "Bot Icon",
+      label: "Bot",
+      componentType: "icon",
+      variant: "default",
+      propMappings: { icon: "Bot" },
+      layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    },
+    {
+      id: `${prefix}-title`,
+      nodeType: "component",
+      name: "Chat Title",
+      label: chatTitle,
+      componentType: "text",
+      variant: "default",
+      layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    },
+  ];
+
+  const buildChatMessageChildren = (
+    prefix: string,
+    role: "user" | "assistant",
+    text: string,
+  ): StudioComponentNode[] => [
+    {
+      id: `${prefix}-avatar`,
+      nodeType: "component",
+      name: role === "user" ? "User Avatar" : "Assistant Avatar",
+      label: role === "user" ? "U" : "AI",
+      componentType: "avatar",
+      variant: "default",
+      layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    },
+    {
+      id: `${prefix}-text`,
+      nodeType: "component",
+      name: "Message Text",
+      label: text,
+      componentType: "text",
+      variant: "default",
+      layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    },
+  ];
+
+  const buildChatInputChildren = (prefix: string): StudioComponentNode[] => [
+    {
+      id: `${prefix}-field`,
+      nodeType: "component",
+      name: "Prompt Input",
+      label: placeholder,
+      componentType: "input",
+      variant: "default",
+      propMappings: { placeholder },
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    },
+    {
+      id: `${prefix}-send`,
+      nodeType: "component",
+      name: "Send Button",
+      label: "Send",
+      componentType: "button",
+      variant: "default",
+      propMappings: { icon: "Send" },
+      layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    },
+  ];
+
+  return {
+    content: createStudioSlotFrame(`${id}-slot-content`, "Chat Parts", {
+      display: "stack-v",
+      gap: 0,
+      children: [
+        {
+          id: `${id}-header`,
+          nodeType: "component",
+          name: "Chat Header",
+          label: chatTitle,
+          componentType: "chat-header",
+          variant: "default",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+          slots: {
+            content: createStudioSlotFrame(`${id}-header-slot`, "Header Content", {
+              display: "stack-h",
+              gap: 8,
+              children: buildChatHeaderChildren(`${id}-header`),
+            }),
+          },
+        },
+        {
+          id: `${id}-scroller`,
+          nodeType: "component",
+          name: "Message Scroller",
+          label: "Message Scroller",
+          componentType: "message-scroller",
+          variant: "default",
+          propMappings: { chatAutoScroll },
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+          slots: {
+            content: createStudioSlotFrame(`${id}-scroller-slot`, "Messages", {
+              display: "stack-v",
+              gap: 12,
+              padding: { top: 16, right: 16, bottom: 16, left: 16 },
+              children: [
+                {
+                  id: `${id}-msg-1`,
+                  nodeType: "component",
+                  name: "User Message",
+                  label: "Add a dark mode toggle to the settings page.",
+                  componentType: "chat-message",
+                  variant: "user",
+                  propMappings: { chatShowAvatars },
+                  layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                  interactionKind: "flow",
+                  stackTier: "flow",
+                  slots: {
+                    content: createStudioSlotFrame(`${id}-msg-1-slot`, "Message Content", {
+                      display: "stack-h",
+                      gap: 8,
+                      children: buildChatMessageChildren(
+                        `${id}-msg-1`,
+                        "user",
+                        "Add a dark mode toggle to the settings page.",
+                      ),
+                    }),
+                  },
+                },
+                {
+                  id: `${id}-msg-2`,
+                  nodeType: "component",
+                  name: "Assistant Message",
+                  label: "next-themes is already set up, so I added a ModeToggle.",
+                  componentType: "chat-message",
+                  variant: "assistant",
+                  propMappings: { chatShowAvatars },
+                  layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                  interactionKind: "flow",
+                  stackTier: "flow",
+                  slots: {
+                    content: createStudioSlotFrame(`${id}-msg-2-slot`, "Message Content", {
+                      display: "stack-h",
+                      gap: 8,
+                      children: buildChatMessageChildren(
+                        `${id}-msg-2`,
+                        "assistant",
+                        "next-themes is already set up, so I added a ModeToggle.",
+                      ),
+                    }),
+                  },
+                },
+              ],
+            }),
+          },
+        },
+        {
+          id: `${id}-input`,
+          nodeType: "component",
+          name: "Chat Prompt Input",
+          label: placeholder,
+          componentType: "chat-input",
+          variant: "default",
+          propMappings: { placeholder },
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+          slots: {
+            content: createStudioSlotFrame(`${id}-input-slot`, "Input Content", {
+              display: "stack-h",
+              gap: 8,
+              children: buildChatInputChildren(`${id}-input`),
+            }),
+          },
+        },
+      ],
+    }),
+  };
+}
+
+export function ensureChatSlots(node: StudioComponentNode): StudioComponentNode {
+  if (node.componentType !== "chat") return node;
+  if (node.slots?.content) return node;
+  return {
+    ...node,
+    slots: {
+      ...(node.slots || {}),
+      ...createDefaultChatSlots(node.id, {
+        chatTitle: node.propMappings?.chatTitle || node.label || node.name || "Chat",
+        placeholder: node.propMappings?.placeholder || node.placeholder || "Ask anything...",
+        chatShowAvatars: node.propMappings?.chatShowAvatars ?? true,
+        chatAutoScroll: node.propMappings?.chatAutoScroll ?? true,
+      }),
+    },
+  };
+}

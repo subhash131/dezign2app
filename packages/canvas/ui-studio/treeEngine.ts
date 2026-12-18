@@ -35,8 +35,10 @@ export {
 } from "./treeEngine/treeOps";
 
 export {
+  createDefaultChatSlots,
   createDefaultOverlayChildren,
   createDefaultSidebarSlots,
+  ensureChatSlots,
   ensureOverlaySlots,
   ensureSidebarGroupSlots,
   ensureSidebarSlots,

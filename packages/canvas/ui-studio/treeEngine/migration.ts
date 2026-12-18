@@ -13,6 +13,7 @@ import type {
 import { getDefaultBoxForComponentType } from "./layout";
 import {
   buildDefaultSidebarHeaderRow,
+  createDefaultChatSlots,
   createDefaultOverlayChildren,
   createDefaultSidebarSlots,
 } from "./slots";
@@ -193,7 +194,16 @@ function convertSectionBindingToStudioNode(
             ),
           },
         }
-        : {}),
+        : b.componentType === "chat"
+          ? {
+            slots: createDefaultChatSlots(b.id, {
+              chatTitle: b.propMappings?.chatTitle || b.label || b.name || "Chat",
+              placeholder: b.propMappings?.placeholder || "Ask anything...",
+              chatShowAvatars: b.propMappings?.chatShowAvatars ?? true,
+              chatAutoScroll: b.propMappings?.chatAutoScroll ?? true,
+            }),
+          }
+          : {}),
     layout: {
       ...baseBox,
       ...(widthRatio ? { widthMode: "relative", widthValue: widthRatio } : {}),
