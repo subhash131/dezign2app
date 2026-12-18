@@ -93,6 +93,29 @@ export function renderContainerComponentJsx(
       return `<CardFooter><p>${footerBody}</p></CardFooter>`;
     }
     case "tabs": {
+      const hasComposableList = Boolean(item.slots?.list?.children.length);
+      const hasComposableContent = Boolean(
+        item.slots?.content?.children.some(
+          (c) => c.nodeType === "component" && c.componentType === "tabs-content",
+        ),
+      );
+      const orientationProp =
+        item.propMappings?.orientation === "vertical" ? ' orientation="vertical"' : "";
+      if (hasComposableList || hasComposableContent) {
+        ctx.addShadcnImport("@workspace/ui/components/tabs", ["Tabs"]);
+        const defaultTab =
+          item.propMappings?.defaultValue ||
+          item.expandableConfig?.defaultActiveTabId ||
+          "tab-1";
+        const valProps =
+          valExpr && setterVar
+            ? ` value={String(${valExpr} || ${JSON.stringify(defaultTab)})} onValueChange={(v) => ${setterVar}(v)}`
+            : ` defaultValue=${JSON.stringify(defaultTab)}`;
+        const listJsx = ctx.renderSlotChildrenJsx(item, "list", depth + 1);
+        const contentJsx = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<Tabs${valProps}${orientationProp} className="w-full">${listJsx}${contentJsx}</Tabs>`;
+      }
+
       ctx.addShadcnImport("@workspace/ui/components/tabs", [
         "Tabs",
         "TabsContent",
@@ -120,7 +143,28 @@ export function renderContainerComponentJsx(
           return `<TabsContent key=${JSON.stringify(t.id)} value=${JSON.stringify(t.id)} className="p-3 border rounded-md mt-2">${slotJsx || t.content || t.label}</TabsContent>`;
         })
         .join("");
-      return `<Tabs${valProps} className="w-full"><TabsList>${triggers}</TabsList>${contents}</Tabs>`;
+      return `<Tabs${valProps}${orientationProp} className="w-full"><TabsList>${triggers}</TabsList>${contents}</Tabs>`;
+    }
+    case "tabs-list": {
+      ctx.addShadcnImport("@workspace/ui/components/tabs", ["TabsList"]);
+      const variantProp =
+        item.propMappings?.variant === "line" || item.variant === "line"
+          ? ' variant="line"'
+          : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<TabsList${variantProp}>${contentSlot}</TabsList>`;
+    }
+    case "tabs-trigger": {
+      ctx.addShadcnImport("@workspace/ui/components/tabs", ["TabsTrigger"]);
+      const val = item.propMappings?.value || item.id;
+      const disabledProp = item.propMappings?.disabled ? " disabled" : "";
+      return `<TabsTrigger value=${JSON.stringify(val)}${disabledProp}>${labelJsx}</TabsTrigger>`;
+    }
+    case "tabs-content": {
+      ctx.addShadcnImport("@workspace/ui/components/tabs", ["TabsContent"]);
+      const val = item.propMappings?.value || "tab-1";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<TabsContent value=${JSON.stringify(val)}>${contentSlot || labelJsx}</TabsContent>`;
     }
     case "accordion": {
       ctx.addShadcnImport("@workspace/ui/components/accordion", [

@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import type { StudioComponentNode } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@workspace/ui/components/tabs";
 import {
@@ -70,16 +71,158 @@ import {
 } from "@workspace/ui/components/tooltip";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
-import { resolvePreviewBinding } from "../studioBindingPreview";
+import { resolvePreviewBinding, resolvePreviewBool } from "../studioBindingPreview";
+import { StudioLucideIcon } from "../studioIcons";
 import {
   LIGHT_PREVIEW_POPOVER_STYLE,
   StudioBrickRenderContext,
   StudioOverlayKindContext,
   StudioPopoverContext,
+  StudioTabsContext,
 } from "./brickRendererTypes";
 
 function useOverlayKind() {
   return React.useContext(StudioOverlayKindContext);
+}
+
+function LegacyTabsAutoUpgrader({
+  studioNode,
+  onUpdateNode,
+}: {
+  studioNode: NonNullable<StudioBrickRenderContext["studioNode"]>;
+  onUpdateNode: NonNullable<StudioBrickRenderContext["onUpdateNode"]>;
+}) {
+  const upgradedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (upgradedRef.current) return;
+    upgradedRef.current = true;
+    const items = studioNode.expandableConfig?.items || [
+      { id: "tab-1", label: "Overview", content: "Overview content", elements: [] },
+      { id: "tab-2", label: "Details", content: "Details content", elements: [] },
+    ];
+    const id = studioNode.id;
+    const triggers: StudioComponentNode[] = items.map((item, idx) => ({
+      id: `${id}-trigger-${idx + 1}`,
+      nodeType: "component",
+      name: item.label || `Tab ${idx + 1}`,
+      label: item.label || `Tab ${idx + 1}`,
+      componentType: "tabs-trigger",
+      variant: "default",
+      propMappings: { value: item.id },
+      layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+      interactionKind: "flow",
+      stackTier: "flow",
+    }));
+    const contents: StudioComponentNode[] = items.map((item, idx) => {
+      const legacySlot = studioNode.slots?.[item.id];
+      return {
+        id: `${id}-content-${idx + 1}`,
+        nodeType: "component",
+        name: `${item.label || `Tab ${idx + 1}`} Content`,
+        label: item.content || `${item.label || `Tab ${idx + 1}`} content`,
+        componentType: "tabs-content",
+        variant: "default",
+        propMappings: { value: item.id },
+        layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+        slots: {
+          content: {
+            id: `${id}-content-${idx + 1}-slot`,
+            nodeType: "frame",
+            name: `Tab: ${item.label || item.id}`,
+            label: `Tab: ${item.label || item.id}`,
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            frameLayout: { display: "stack-v", gap: 4 },
+            children: legacySlot?.children ? [...legacySlot.children] : [],
+          },
+        },
+      };
+    });
+    onUpdateNode(id, {
+      slots: {
+        list: {
+          id: `${id}-slot-list`,
+          nodeType: "frame",
+          name: "Tabs List",
+          label: "Tabs List",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: { display: "stack-h", gap: 4 },
+          children: [
+            {
+              id: `${id}-list`,
+              nodeType: "component",
+              name: "Tabs List",
+              label: "Tabs List",
+              componentType: "tabs-list",
+              variant: "default",
+              layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+              slots: {
+                content: {
+                  id: `${id}-list-slot-content`,
+                  nodeType: "frame",
+                  name: "Tabs Triggers",
+                  label: "Tabs Triggers",
+                  layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                  frameLayout: { display: "stack-h", gap: 2 },
+                  children: triggers,
+                },
+              },
+            },
+          ],
+        },
+        content: {
+          id: `${id}-slot-content`,
+          nodeType: "frame",
+          name: "Tabs Content",
+          label: "Tabs Content",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: { display: "stack-v", gap: 8 },
+          children: contents,
+        },
+      },
+    });
+  }, [studioNode, onUpdateNode]);
+  return null;
+}
+
+function InteractiveComposableTabs({
+  defaultValue,
+  orientation,
+  children,
+}: {
+  defaultValue: string;
+  orientation: "horizontal" | "vertical";
+  children: React.ReactNode;
+}) {
+  const [activeValue, setActiveValue] = React.useState(defaultValue);
+  React.useEffect(() => {
+    setActiveValue((prev) => prev || defaultValue);
+  }, [defaultValue]);
+  return (
+    <StudioTabsContext.Provider
+      value={{
+        inTabs: true,
+        orientation,
+        activeValue,
+        onSelectTab: setActiveValue,
+      }}
+    >
+      <Tabs
+        value={activeValue}
+        onValueChange={setActiveValue}
+        orientation={orientation}
+        className={cn(
+          "w-full h-full flex p-2 rounded-md border bg-card gap-2",
+          orientation === "vertical" ? "flex-row items-start" : "flex-col",
+        )}
+      >
+        {children}
+      </Tabs>
+    </StudioTabsContext.Provider>
+  );
 }
 
 /**
@@ -96,6 +239,7 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
     slots,
     previewTheme,
     inPopoverContext,
+    tabsContext,
     overlayPortalContainer,
     renderSlotOrFallback,
     renderInnerElement,
@@ -103,13 +247,77 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
 
   switch (binding.componentType) {
     case "tabs": {
+      const orientationRaw = resolvePreviewBinding(
+        source,
+        "orientation",
+        binding.propMappings?.orientation || "horizontal",
+      ).text;
+      const orientation: "horizontal" | "vertical" =
+        orientationRaw === "vertical" ? "vertical" : "horizontal";
+      const hasComposableList = Boolean(slots?.list?.children.length);
+      const hasComposableContent = Boolean(
+        slots?.content?.children.some(
+          (c) => c.nodeType === "component" && c.componentType === "tabs-content",
+        ),
+      );
+
+      if (hasComposableList || hasComposableContent) {
+        const firstTrigger = (() => {
+          const listNode = slots?.list?.children.find(
+            (c) => c.nodeType === "component" && c.componentType === "tabs-list",
+          );
+          if (listNode && listNode.nodeType === "component") {
+            const trig = listNode.slots?.content?.children.find(
+              (c) => c.nodeType === "component" && c.componentType === "tabs-trigger",
+            );
+            if (trig && trig.nodeType === "component") {
+              return trig.propMappings?.value || trig.id;
+            }
+          }
+          return undefined;
+        })();
+        const firstContent = (() => {
+          const panel = slots?.content?.children.find(
+            (c) => c.nodeType === "component" && c.componentType === "tabs-content",
+          );
+          if (panel && panel.nodeType === "component") {
+            return panel.propMappings?.value || panel.id;
+          }
+          return undefined;
+        })();
+        const defaultTab =
+          resolvePreviewBinding(source, "defaultValue", "").text.trim() ||
+          binding.expandableConfig?.defaultActiveTabId ||
+          firstTrigger ||
+          firstContent ||
+          "tab-1";
+
+        return (
+          <InteractiveComposableTabs defaultValue={defaultTab} orientation={orientation}>
+            {slots?.list ? renderSlotOrFallback("list", null) : null}
+            {slots?.content ? renderSlotOrFallback("content", null) : null}
+          </InteractiveComposableTabs>
+        );
+      }
+
       const items = binding.expandableConfig?.items || [
         { id: "tab-1", label: "Overview", content: "Overview panel" },
         { id: "tab-2", label: "Details", content: "Details panel" },
       ];
       const defaultTab = binding.expandableConfig?.defaultActiveTabId || items[0]?.id || "tab-1";
       return (
-        <Tabs defaultValue={defaultTab} className="w-full h-full flex flex-col p-2 rounded-md border bg-card">
+        <>
+          {!devicePreview && !ctx.readOnly && ctx.studioNode && ctx.onUpdateNode && (
+            <LegacyTabsAutoUpgrader studioNode={ctx.studioNode} onUpdateNode={ctx.onUpdateNode} />
+          )}
+          <Tabs
+            defaultValue={defaultTab}
+            orientation={orientation}
+            className={cn(
+              "w-full h-full flex p-2 rounded-md border bg-card gap-2",
+              orientation === "vertical" ? "flex-row items-start" : "flex-col",
+            )}
+          >
           <TabsList className="w-fit shrink-0">
             {items.map((t) => (
               <TabsTrigger key={t.id} value={t.id} className="text-xs">
@@ -135,6 +343,118 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             </TabsContent>
           ))}
         </Tabs>
+        </>
+      );
+    }
+    case "tabs-list": {
+      const listVariantRaw = resolvePreviewBinding(
+        source,
+        "variant",
+        binding.propMappings?.variant || binding.variant || "default",
+      ).text;
+      const listVariant = listVariantRaw === "line" ? "line" : "default";
+      const listBody = (
+        <TabsList
+          variant={listVariant}
+          className={cn(
+            "w-fit shrink-0",
+            tabsContext?.orientation === "vertical" && "flex-col h-fit",
+          )}
+        >
+          {slots?.content ? (
+            renderSlotOrFallback(
+              "content",
+              <span className="px-2 text-[10px] text-muted-foreground">Drop Tabs Trigger</span>,
+            )
+          ) : (
+            <span className="px-2 text-[10px] text-muted-foreground">Drop Tabs Trigger</span>
+          )}
+        </TabsList>
+      );
+      if (tabsContext?.inTabs) {
+        return listBody;
+      }
+      return <Tabs defaultValue="tab-1">{listBody}</Tabs>;
+    }
+    case "tabs-trigger": {
+      const triggerVal =
+        resolvePreviewBinding(source, "value", binding.propMappings?.value || binding.id).text ||
+        binding.id;
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      const iconName = resolvePreviewBinding(source, "icon", "").text.trim();
+      const triggerNode = (
+        <div
+          className="inline-flex"
+          onClick={
+            !devicePreview
+              ? () => tabsContext?.onSelectTab(triggerVal)
+              : undefined
+          }
+        >
+          <TabsTrigger
+            value={triggerVal}
+            disabled={isDisabled}
+            onClick={
+              devicePreview
+                ? () => {
+                    if (!isDisabled) {
+                      tabsContext?.onSelectTab(triggerVal);
+                    }
+                  }
+                : undefined
+            }
+            className={cn("text-xs", !devicePreview && "pointer-events-none")}
+          >
+            {iconName && <StudioLucideIcon name={iconName} className="size-3.5 shrink-0" />}
+            <span className="truncate">{labelText || "Tab"}</span>
+          </TabsTrigger>
+        </div>
+      );
+      if (tabsContext?.inTabs) {
+        return triggerNode;
+      }
+      return (
+        <Tabs defaultValue={triggerVal}>
+          <TabsList>{triggerNode}</TabsList>
+        </Tabs>
+      );
+    }
+    case "tabs-content": {
+      const contentVal =
+        resolvePreviewBinding(source, "value", binding.propMappings?.value || "tab-1").text ||
+        "tab-1";
+      const hasChildren = Boolean(slots?.content?.children.length);
+      const fallbackText = resolvePreviewBinding(
+        source,
+        "label",
+        labelText || `${contentVal} tab content`,
+      ).text;
+      const inner = hasChildren ? (
+        renderSlotOrFallback("content", null)
+      ) : (
+        <div className="text-xs text-muted-foreground">{fallbackText}</div>
+      );
+      if (tabsContext?.inTabs) {
+        return (
+          <TabsContent
+            value={contentVal}
+            className="flex-1 rounded border border-dashed p-2 text-xs text-muted-foreground overflow-visible"
+          >
+            {inner}
+          </TabsContent>
+        );
+      }
+      return (
+        <div
+          data-slot="tabs-content"
+          className="w-full rounded border border-dashed p-2 text-xs text-muted-foreground"
+        >
+          {inner}
+        </div>
       );
     }
     case "accordion": {

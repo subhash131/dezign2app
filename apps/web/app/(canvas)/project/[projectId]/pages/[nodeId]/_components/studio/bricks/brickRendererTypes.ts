@@ -56,6 +56,15 @@ export const StudioOverlayPortalContext = React.createContext<HTMLElement | null
 
 export const StudioPopoverContext = React.createContext<boolean>(false);
 
+export interface StudioTabsContextValue {
+  inTabs: boolean;
+  orientation: "horizontal" | "vertical";
+  activeValue: string;
+  onSelectTab: (value: string) => void;
+}
+
+export const StudioTabsContext = React.createContext<StudioTabsContextValue | null>(null);
+
 export type StudioOverlayKind = "dialog" | "alert-dialog" | "sheet" | "drawer" | "popover" | "hover-card" | "dropdown-menu";
 
 export const StudioOverlayKindContext = React.createContext<{
@@ -176,6 +185,7 @@ export interface StudioBrickRenderContext {
   disableSidebarWidthTransition: boolean;
   previewTheme: { darkPreview: boolean } | null;
   inPopoverContext: boolean;
+  tabsContext: StudioTabsContextValue | null;
   overlayKind?: StudioOverlayKind;
   overlayInPortal?: boolean;
   overlayPortalContainer: HTMLElement | null;

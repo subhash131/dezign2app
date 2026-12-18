@@ -285,6 +285,10 @@ export interface ComponentPropMappings {
   orientation?: SeparatorOrientation;
   decorative?: boolean;
 
+  // Tabs
+  value?: string;
+  variant?: string;
+
   // Sidebar
   sidebarTitle?: string;
   sidebarSubtitle?: string;
@@ -437,6 +441,9 @@ export type ComponentBindingType =
   | "table"
   | "form"
   | "tabs"
+  | "tabs-list"
+  | "tabs-trigger"
+  | "tabs-content"
   | "accordion"
   | "collapsible"
   | "scroll-area"

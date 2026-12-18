@@ -587,9 +587,62 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     componentType: "tabs",
     props: [
       { key: "value", label: "Active Tab State", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      { key: "defaultValue", label: "Default Tab", kind: "text", category: "content", placeholder: "tab-1" },
+      {
+        key: "orientation",
+        label: "Orientation",
+        kind: "enum",
+        category: "content",
+        defaultValue: "horizontal",
+        enumOptions: [
+          { value: "horizontal", label: "Horizontal" },
+          { value: "vertical", label: "Vertical" },
+        ],
+      },
     ],
     events: [{ event: "change", label: "On Tab Change" }],
     supportsExpandableItems: true,
+    slots: [
+      { key: "list", label: "Tabs List" },
+      { key: "content", label: "Tabs Content" },
+    ],
+  },
+  "tabs-list": {
+    componentType: "tabs-list",
+    props: [
+      {
+        key: "variant",
+        label: "List Variant",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "line", label: "Line" },
+        ],
+      },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Tabs Triggers" }],
+  },
+  "tabs-trigger": {
+    componentType: "tabs-trigger",
+    props: [
+      { key: "label", label: "Trigger Label", kind: "text", category: "content", placeholder: "Overview" },
+      { key: "value", label: "Tab Value", kind: "text", category: "content", placeholder: "tab-1" },
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "Sparkles" },
+      { key: "disabled", label: "Disabled", kind: "boolean", category: "content", defaultValue: false },
+    ],
+    events: [{ event: "click", label: "On Select" }],
+  },
+  "tabs-content": {
+    componentType: "tabs-content",
+    props: [
+      { key: "value", label: "Tab Value", kind: "text", category: "content", placeholder: "tab-1" },
+      { key: "label", label: "Fallback Text", kind: "text", category: "content", placeholder: "Tab content" },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Panel Content" }],
   },
   accordion: {
     componentType: "accordion",

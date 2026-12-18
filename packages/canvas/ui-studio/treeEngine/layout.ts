@@ -208,6 +208,8 @@ export function getDefaultBoxForComponentType(
     case "pagination":
     case "sidebar-trigger":
     case "card-action":
+    case "tabs-list":
+    case "tabs-trigger":
       return { position: "relative", widthMode: "hug", heightMode: "hug" };
     case "card":
     case "card-header":
@@ -223,6 +225,7 @@ export function getDefaultBoxForComponentType(
     case "stack-h":
     case "table":
     case "tabs":
+    case "tabs-content":
     case "accordion":
     case "collapsible":
     case "scroll-area":

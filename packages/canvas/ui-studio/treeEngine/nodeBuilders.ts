@@ -785,6 +785,56 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "tabs-list") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Tabs List", {
+        display: "stack-h",
+        gap: 2,
+        children: [
+          {
+            id: `${id}-trigger-1`,
+            nodeType: "component",
+            name: "Overview",
+            label: "Overview",
+            componentType: "tabs-trigger",
+            variant: "default",
+            propMappings: { value: "tab-1" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-trigger-2`,
+            nodeType: "component",
+            name: "Details",
+            label: "Details",
+            componentType: "tabs-trigger",
+            variant: "default",
+            propMappings: { value: "tab-2" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "tabs-trigger") {
+    comp.label = name === "Tabs Trigger" ? "Tab" : name;
+    comp.propMappings = { value: "tab-1" };
+  }
+
+  if (componentType === "tabs-content") {
+    comp.propMappings = { value: "tab-1" };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Tab Content", {
+        display: "stack-v",
+        gap: 4,
+      }),
+    };
+  }
+
   if (spec.defaultInteractionKind === "expandable") {
     if (componentType === "tabs") {
       comp.expandableConfig = {
@@ -796,8 +846,97 @@ export function buildDefaultStudioNode(params: {
         ],
       };
       comp.slots = {
-        "tab-1": createStudioSlotFrame(`${id}-slot-tab-1`, "Tab: Overview", { gap: 4 }),
-        "tab-2": createStudioSlotFrame(`${id}-slot-tab-2`, "Tab: Details", { gap: 4 }),
+        list: createStudioSlotFrame(`${id}-slot-list`, "Tabs List", {
+          display: "stack-h",
+          gap: 4,
+          children: [
+            {
+              id: `${id}-list`,
+              nodeType: "component",
+              name: "Tabs List",
+              label: "Tabs List",
+              componentType: "tabs-list",
+              variant: "default",
+              layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+              slots: {
+                content: createStudioSlotFrame(`${id}-list-slot-content`, "Tabs Triggers", {
+                  display: "stack-h",
+                  gap: 2,
+                  children: [
+                    {
+                      id: `${id}-trigger-1`,
+                      nodeType: "component",
+                      name: "Overview",
+                      label: "Overview",
+                      componentType: "tabs-trigger",
+                      variant: "default",
+                      propMappings: { value: "tab-1" },
+                      layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                      interactionKind: "flow",
+                      stackTier: "flow",
+                    },
+                    {
+                      id: `${id}-trigger-2`,
+                      nodeType: "component",
+                      name: "Details",
+                      label: "Details",
+                      componentType: "tabs-trigger",
+                      variant: "default",
+                      propMappings: { value: "tab-2" },
+                      layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                      interactionKind: "flow",
+                      stackTier: "flow",
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        content: createStudioSlotFrame(`${id}-slot-content`, "Tabs Content", {
+          display: "stack-v",
+          gap: 8,
+          children: [
+            {
+              id: `${id}-content-1`,
+              nodeType: "component",
+              name: "Overview Content",
+              label: "Overview content",
+              componentType: "tabs-content",
+              variant: "default",
+              propMappings: { value: "tab-1" },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+              slots: {
+                content: createStudioSlotFrame(`${id}-content-1-slot`, "Tab: Overview", {
+                  display: "stack-v",
+                  gap: 4,
+                }),
+              },
+            },
+            {
+              id: `${id}-content-2`,
+              nodeType: "component",
+              name: "Details Content",
+              label: "Details content",
+              componentType: "tabs-content",
+              variant: "default",
+              propMappings: { value: "tab-2" },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+              slots: {
+                content: createStudioSlotFrame(`${id}-content-2-slot`, "Tab: Details", {
+                  display: "stack-v",
+                  gap: 4,
+                }),
+              },
+            },
+          ],
+        }),
       };
     } else if (componentType === "accordion") {
       comp.expandableConfig = {
