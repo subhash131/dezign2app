@@ -1161,6 +1161,23 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     events: [],
     slots: [{ key: "content", label: "Scrollable Content" }],
   },
+  "resizable-panel-group": {
+    componentType: "resizable-panel-group",
+    props: [...COMMON_GUARD_PROPS],
+    events: [],
+    slots: [{ key: "content", label: "Panels & Handles" }],
+  },
+  "resizable-panel": {
+    componentType: "resizable-panel",
+    props: [...COMMON_GUARD_PROPS],
+    events: [],
+    slots: [{ key: "content", label: "Panel Content" }],
+  },
+  "resizable-handle": {
+    componentType: "resizable-handle",
+    props: [...COMMON_GUARD_PROPS],
+    events: [],
+  },
   item: {
     componentType: "item",
     props: [

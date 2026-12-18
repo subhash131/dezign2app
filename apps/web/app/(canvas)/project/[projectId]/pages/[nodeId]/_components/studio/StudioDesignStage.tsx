@@ -272,6 +272,8 @@ export function StudioDesignStage({
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
+  const [scaledContentEl, setScaledContentEl] = useState<HTMLDivElement | null>(null);
+  const [scaledContentSize, setScaledContentSize] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
     const el = stageRef.current;
@@ -283,6 +285,23 @@ export function StudioDesignStage({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (!scaledContentEl || typeof ResizeObserver === "undefined") {
+      setScaledContentSize({ width: 0, height: 0 });
+      return;
+    }
+    const update = () => {
+      setScaledContentSize({
+        width: scaledContentEl.offsetWidth,
+        height: scaledContentEl.offsetHeight,
+      });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(scaledContentEl);
+    return () => observer.disconnect();
+  }, [scaledContentEl]);
 
   useEffect(() => {
     return () => {
@@ -1648,10 +1667,10 @@ export function StudioDesignStage({
                   updateDropTarget(null);
                 }
               }}
-              className="flex-1 min-h-0 overflow-auto hide-scrollbar relative p-6 flex flex-col items-center bg-[#8c8a89]"
+              className="flex-1 min-h-0 overflow-auto hide-scrollbar relative p-6 flex flex-col bg-[#8c8a89]"
             >
               {devicePreview ? (
-                <div data-studio-artboard="device" className="shrink-0">
+                <div data-studio-artboard="device" className="shrink-0 m-auto">
                   <DevicePreviewFrame
                     viewport={viewport}
                     preset={resolvedPreset}
@@ -1679,47 +1698,75 @@ export function StudioDesignStage({
                 </div>
               ) : multiBreakpoint ? (
                 <div
-                  className="flex items-start gap-8 origin-top-left transition-transform"
-                  style={{ transform: `scale(${stageZoom})` }}
+                  className="shrink-0 m-auto"
+                  style={
+                    scaledContentSize.width > 0 && scaledContentSize.height > 0
+                      ? {
+                          width: Math.round(scaledContentSize.width * stageZoom),
+                          height: Math.round(scaledContentSize.height * stageZoom),
+                        }
+                      : undefined
+                  }
                 >
-                  {(["desktop", "tablet", "mobile"] as const).map((bp) => {
-                    const abId = `multi-${bp}`;
-                    const abMinHeight = resolveOuterArtboardMinHeight(bp);
-                    return (
-                      <div key={bp} data-studio-artboard={abId} className="flex flex-col gap-1.5 shrink-0">
-                        <div className="flex items-center justify-between px-0.5 text-[11px] font-mono">
-                          <span className="text-violet-700 font-semibold capitalize">
-                            {bp}
-                          </span>
-                          <span className="text-zinc-700">{BREAKPOINT_WIDTH_PX[bp]}px</span>
+                  <div
+                    ref={setScaledContentEl}
+                    className="flex items-start gap-8 w-max origin-top-left transition-transform"
+                    style={{ transform: `scale(${stageZoom})` }}
+                  >
+                    {(["desktop", "tablet", "mobile"] as const).map((bp) => {
+                      const abId = `multi-${bp}`;
+                      const abMinHeight = resolveOuterArtboardMinHeight(bp);
+                      return (
+                        <div key={bp} data-studio-artboard={abId} className="flex flex-col gap-1.5 shrink-0">
+                          <div className="flex items-center justify-between px-0.5 text-[11px] font-mono">
+                            <span className="text-violet-700 font-semibold capitalize">
+                              {bp}
+                            </span>
+                            <span className="text-zinc-700">{BREAKPOINT_WIDTH_PX[bp]}px</span>
+                          </div>
+                          <div
+                            className={cn(
+                              "border border-black/15 shadow-2xl overflow-visible flex flex-col",
+                              darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
+                            )}
+                            style={{
+                              width: `${BREAKPOINT_WIDTH_PX[bp]}px`,
+                              ...(abMinHeight ? { minHeight: abMinHeight } : {}),
+                            }}
+                          >
+                            {renderComposedBreakpoint(bp, abId)}
+                          </div>
                         </div>
-                        <div
-                          className={cn(
-                            "border border-black/15 shadow-2xl overflow-visible flex flex-col",
-                            darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
-                          )}
-                          style={{
-                            width: `${BREAKPOINT_WIDTH_PX[bp]}px`,
-                            ...(abMinHeight ? { minHeight: abMinHeight } : {}),
-                          }}
-                        >
-                          {renderComposedBreakpoint(bp, abId)}
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
                 <div
-                  data-studio-artboard={`single-${viewport}`}
-                  className="origin-top transition-transform flex flex-col gap-1.5"
-                  style={{
-                    transform: `scale(${stageZoom})`,
-                    width: viewport === "desktop" ? "100%" : `${BREAKPOINT_WIDTH_PX[viewport]}px`,
-                    maxWidth:
-                      viewport === "desktop" ? "1280px" : `${BREAKPOINT_WIDTH_PX[viewport]}px`,
-                  }}
+                  className="shrink-0 m-auto"
+                  style={
+                    scaledContentSize.width > 0 && scaledContentSize.height > 0
+                      ? {
+                          width: Math.round(scaledContentSize.width * stageZoom),
+                          height: Math.round(scaledContentSize.height * stageZoom),
+                        }
+                      : undefined
+                  }
                 >
+                  <div
+                    ref={setScaledContentEl}
+                    data-studio-artboard={`single-${viewport}`}
+                    className="origin-top-left transition-transform flex flex-col gap-1.5"
+                    style={{
+                      transform: `scale(${stageZoom})`,
+                      width:
+                        viewport === "desktop"
+                          ? stageSize.width > 0
+                            ? `${Math.min(Math.max(320, stageSize.width - 48), 1280)}px`
+                            : "1280px"
+                          : `${BREAKPOINT_WIDTH_PX[viewport]}px`,
+                    }}
+                  >
                   <div
                     className={cn(
                       "w-full border border-black/15 shadow-2xl overflow-visible flex flex-col relative",
@@ -1771,6 +1818,7 @@ export function StudioDesignStage({
                         onDropNode={handleDropNode}
                       />
                     )}
+                  </div>
                   </div>
                 </div>
               )}

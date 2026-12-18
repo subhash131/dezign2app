@@ -18,6 +18,11 @@ import {
   EmptyTitle,
 } from "@workspace/ui/components/empty";
 import { Separator } from "@workspace/ui/components/separator";
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@workspace/ui/components/resizable";
 import { AspectRatio } from "@workspace/ui/components/aspect-ratio";
 import {
   Card,
@@ -1005,6 +1010,87 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           )}
         </ScrollArea>
       );
+    case "resizable-panel-group": {
+      const rawOrient = resolvePreviewBinding(
+        source,
+        "orientation",
+        studioNode?.propMappings?.orientation ?? "horizontal",
+      ).text;
+      const orientation = rawOrient === "vertical" ? "vertical" : "horizontal";
+      const content = renderSlotOrFallback(
+        "content",
+        devicePreview ? null : (
+          <div className="text-xs text-muted-foreground p-2">Empty Resizable Panel Group</div>
+        ),
+      );
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="resizable-panel-group"
+            data-orientation={orientation}
+            className={cn(
+              "flex w-full h-full min-h-[120px] rounded-md border overflow-hidden",
+              orientation === "vertical" ? "flex-col" : "flex-row",
+            )}
+          >
+            {content}
+          </div>
+        );
+      }
+      return (
+        <ResizablePanelGroup
+          direction={orientation}
+          className="w-full h-full min-h-[120px] rounded-md border"
+        >
+          {content}
+        </ResizablePanelGroup>
+      );
+    }
+    case "resizable-panel": {
+      const defaultSize = studioNode?.propMappings?.defaultSize;
+      const minSize = studioNode?.propMappings?.minSize;
+      const maxSize = studioNode?.propMappings?.maxSize;
+      const panelContent = renderSlotOrFallback(
+        "content",
+        <div className="flex h-full items-center justify-center p-4 text-xs font-medium text-muted-foreground">
+          {labelText || "Panel"}
+        </div>,
+      );
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="resizable-panel"
+            style={{ flexGrow: defaultSize ?? 50, flexBasis: 0 }}
+            className="min-w-0 min-h-0 flex-1 overflow-auto"
+          >
+            {panelContent}
+          </div>
+        );
+      }
+      return (
+        <ResizablePanel defaultSize={defaultSize} minSize={minSize} maxSize={maxSize}>
+          {panelContent}
+        </ResizablePanel>
+      );
+    }
+    case "resizable-handle": {
+      const withHandle = resolvePreviewBool(
+        source,
+        "withHandle",
+        studioNode?.propMappings?.withHandle ?? false,
+      );
+      if (!devicePreview) {
+        return (
+          <div
+            data-slot="resizable-handle"
+            className="bg-border relative flex items-center justify-center shrink-0 w-px h-full min-h-[24px]"
+          >
+            {withHandle && <div className="bg-border h-6 w-1.5 rounded-lg z-10 shrink-0" />}
+          </div>
+        );
+      }
+      return <ResizableHandle withHandle={withHandle} />;
+    }
     case "breadcrumb":
       return (
         <Breadcrumb>

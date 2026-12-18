@@ -263,6 +263,39 @@ export function renderContainerComponentJsx(
       const slotJsx = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
       return `<ScrollArea className="w-full h-full">${slotJsx}</ScrollArea>`;
     }
+    case "resizable-panel-group": {
+      ctx.addShadcnImport("@workspace/ui/components/resizable", ["ResizablePanelGroup"]);
+      const orientRes = ctx.resolveBindingExpr(item, "orientation");
+      const rawOrient =
+        orientRes.isStatic && orientRes.staticValue
+          ? String(orientRes.staticValue)
+          : item.propMappings?.orientation || "horizontal";
+      const orientation = rawOrient === "vertical" ? "vertical" : "horizontal";
+      const slotJsx = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ResizablePanelGroup direction="${orientation}" className="w-full h-full rounded-lg border">${slotJsx}</ResizablePanelGroup>`;
+    }
+    case "resizable-panel": {
+      ctx.addShadcnImport("@workspace/ui/components/resizable", ["ResizablePanel"]);
+      const defaultSize = item.propMappings?.defaultSize;
+      const minSize = item.propMappings?.minSize;
+      const maxSize = item.propMappings?.maxSize;
+      const sizeAttrs = [
+        defaultSize !== undefined ? ` defaultSize={${defaultSize}}` : "",
+        minSize !== undefined ? ` minSize={${minSize}}` : "",
+        maxSize !== undefined ? ` maxSize={${maxSize}}` : "",
+      ].join("");
+      const slotJsx = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ResizablePanel${sizeAttrs}>${slotJsx || labelJsx}</ResizablePanel>`;
+    }
+    case "resizable-handle": {
+      ctx.addShadcnImport("@workspace/ui/components/resizable", ["ResizableHandle"]);
+      const handleRes = ctx.resolveBindingExpr(item, "withHandle");
+      const withHandle =
+        item.propMappings?.withHandle !== undefined
+          ? Boolean(item.propMappings.withHandle)
+          : handleRes.isStatic && Boolean(handleRes.staticValue);
+      return `<ResizableHandle${withHandle ? " withHandle" : ""} />`;
+    }
     case "aspect-ratio": {
       ctx.addShadcnImport("@workspace/ui/components/aspect-ratio", ["AspectRatio"]);
       const ratioRes = ctx.resolveBindingExpr(item, "ratio");

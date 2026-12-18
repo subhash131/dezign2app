@@ -614,6 +614,176 @@ export function InspectorStyleTab({
           );
         })()}
 
+      {/* Resizable Configuration (directly in Style tab) */}
+      {selectedNode.nodeType === "component" &&
+        selectedNode.componentType === "resizable-panel-group" && (() => {
+          const orientBinding = selectedNode.bindings?.orientation;
+          const currentOrientation: "horizontal" | "vertical" =
+            orientBinding?.kind === "static"
+              ? orientBinding.value === "vertical"
+                ? "vertical"
+                : "horizontal"
+              : selectedNode.propMappings?.orientation === "vertical"
+                ? "vertical"
+                : "horizontal";
+
+          const setOrientation = (next: "horizontal" | "vertical") => {
+            const contentSlot = selectedNode.slots?.content;
+            onUpdateNode(selectedNode.id, {
+              bindings: {
+                ...selectedNode.bindings,
+                orientation: { kind: "static", value: next },
+              },
+              propMappings: {
+                ...selectedNode.propMappings,
+                orientation: next,
+              },
+              ...(contentSlot
+                ? {
+                    slots: {
+                      ...selectedNode.slots,
+                      content: {
+                        ...contentSlot,
+                        frameLayout: {
+                          ...contentSlot.frameLayout,
+                          display: next === "vertical" ? "stack-v" : "stack-h",
+                        },
+                      },
+                    },
+                  }
+                : {}),
+            });
+          };
+
+          return (
+            <div className="space-y-2.5 pt-2 border-t border-border/50">
+              <Label className="text-[11px] font-semibold">Resizable Panel Group</Label>
+              <div className="space-y-1">
+                <Label className="text-[10px] text-muted-foreground">Orientation</Label>
+                <div className="grid grid-cols-2 gap-1 rounded-md bg-muted/50 p-0.5 border border-border/50">
+                  <button
+                    type="button"
+                    onClick={() => setOrientation("horizontal")}
+                    className={`h-6 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                      currentOrientation === "horizontal"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Horizontal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrientation("vertical")}
+                    className={`h-6 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                      currentOrientation === "vertical"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Vertical
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+      {selectedNode.nodeType === "component" &&
+        selectedNode.componentType === "resizable-panel" && (() => {
+          const defaultSize = selectedNode.propMappings?.defaultSize;
+          const minSize = selectedNode.propMappings?.minSize;
+          const maxSize = selectedNode.propMappings?.maxSize;
+
+          const updateSizeProp = (key: "defaultSize" | "minSize" | "maxSize", raw: string) => {
+            const parsed = raw.trim() === "" ? undefined : Number(raw);
+            const nextVal = parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined;
+            onUpdateNode(selectedNode.id, {
+              propMappings: {
+                ...selectedNode.propMappings,
+                [key]: nextVal,
+              },
+            });
+          };
+
+          return (
+            <div className="space-y-2.5 pt-2 border-t border-border/50">
+              <Label className="text-[11px] font-semibold">Resizable Panel</Label>
+              <div className="grid grid-cols-3 gap-1.5">
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Default %</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={defaultSize ?? ""}
+                    placeholder="50"
+                    onChange={(e) => updateSizeProp("defaultSize", e.target.value)}
+                    className="h-7 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Min %</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={minSize ?? ""}
+                    placeholder="Auto"
+                    onChange={(e) => updateSizeProp("minSize", e.target.value)}
+                    className="h-7 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Max %</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={maxSize ?? ""}
+                    placeholder="100"
+                    onChange={(e) => updateSizeProp("maxSize", e.target.value)}
+                    className="h-7 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+      {selectedNode.nodeType === "component" &&
+        selectedNode.componentType === "resizable-handle" && (() => {
+          const withHandleBinding = selectedNode.bindings?.withHandle;
+          const currentWithHandle =
+            withHandleBinding?.kind === "static" && typeof withHandleBinding.value === "boolean"
+              ? withHandleBinding.value
+              : selectedNode.propMappings?.withHandle ?? false;
+
+          return (
+            <div className="space-y-2.5 pt-2 border-t border-border/50">
+              <Label className="text-[11px] font-semibold">Resizable Handle</Label>
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <Label className="text-[11px] font-medium">Show Handle</Label>
+                <Switch
+                  checked={currentWithHandle}
+                  onCheckedChange={(checked) =>
+                    onUpdateNode(selectedNode.id, {
+                      bindings: {
+                        ...selectedNode.bindings,
+                        withHandle: { kind: "static", value: checked },
+                      },
+                      propMappings: {
+                        ...selectedNode.propMappings,
+                        withHandle: checked,
+                      },
+                    })
+                  }
+                />
+              </div>
+            </div>
+          );
+        })()}
+
       {/* Framer Link Section (Next.js <Link>) */}
       {!isOverlayComponent &&
         ((selectedNode.nodeType === "frame" && !isRootNode) ||

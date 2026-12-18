@@ -1034,6 +1034,84 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "resizable-panel-group") {
+    comp.propMappings = { orientation: "horizontal" };
+    comp.layout = {
+      position: "relative",
+      widthMode: "fill",
+      heightMode: "hug",
+    };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Panels & Handles", {
+        display: "stack-h",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-panel-1`,
+            nodeType: "component",
+            name: "Panel One",
+            label: "One",
+            componentType: "resizable-panel",
+            variant: "default",
+            propMappings: { defaultSize: 50 },
+            layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-panel-1-slot`, "Panel One", {
+                display: "stack-v",
+                gap: 6,
+                padding: { top: 16, right: 16, bottom: 16, left: 16 },
+              }),
+            },
+          },
+          {
+            id: `${id}-handle-1`,
+            nodeType: "component",
+            name: "Handle",
+            label: "Handle",
+            componentType: "resizable-handle",
+            variant: "default",
+            propMappings: { withHandle: true },
+            layout: { position: "relative", widthMode: "hug", heightMode: "fill" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-panel-2`,
+            nodeType: "component",
+            name: "Panel Two",
+            label: "Two",
+            componentType: "resizable-panel",
+            variant: "default",
+            propMappings: { defaultSize: 50 },
+            layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-panel-2-slot`, "Panel Two", {
+                display: "stack-v",
+                gap: 6,
+                padding: { top: 16, right: 16, bottom: 16, left: 16 },
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "resizable-panel") {
+    comp.propMappings = { defaultSize: 50 };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Panel Content", {
+        display: "stack-v",
+        gap: 6,
+        padding: { top: 16, right: 16, bottom: 16, left: 16 },
+      }),
+    };
+  }
+
   if (componentType === "menubar") {
     const buildMenu = (
       suffix: string,

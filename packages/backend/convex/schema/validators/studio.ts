@@ -640,6 +640,10 @@ export const componentPropMappingsValidator = v.object({
   shortcut: v.optional(v.string()),
   required: v.optional(v.boolean()),
   shortcuts: v.optional(v.boolean()),
+  withHandle: v.optional(v.boolean()),
+  defaultSize: v.optional(v.float64()),
+  minSize: v.optional(v.float64()),
+  maxSize: v.optional(v.float64()),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

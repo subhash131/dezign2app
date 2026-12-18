@@ -344,6 +344,12 @@ export interface ComponentPropMappings {
   required?: boolean;
   shortcuts?: boolean;
 
+  // Resizable
+  withHandle?: boolean;
+  defaultSize?: number;
+  minSize?: number;
+  maxSize?: number;
+
   // Collapsible
   defaultOpen?: boolean;
 
@@ -600,6 +606,9 @@ export type ComponentBindingType =
   | "questionnaire-skip"
   | "questionnaire-next"
   | "questionnaire-submit"
+  | "resizable-panel-group"
+  | "resizable-panel"
+  | "resizable-handle"
   | "tooltip"
   | "dropdown-menu"
   | "breadcrumb"
