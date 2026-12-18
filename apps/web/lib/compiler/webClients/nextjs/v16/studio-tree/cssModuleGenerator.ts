@@ -41,7 +41,7 @@ const SHADOW_MAP: Record<string, string> = {
   lg: "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
 };
 
-function buildStyleTokenCssDeclarations(style?: DesignStyleConfig): string[] {
+export function buildStyleTokenCssDeclarations(style?: DesignStyleConfig): string[] {
   if (!style) return [];
   const rules: string[] = [];
   if (style.background) rules.push(`  background-color: ${style.background};`);

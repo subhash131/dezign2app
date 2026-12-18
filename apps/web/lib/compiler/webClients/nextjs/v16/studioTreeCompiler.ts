@@ -11,6 +11,8 @@ import { generateStudioController } from "./studio-tree/controllerGenerator";
 import { generateStudioCssModule } from "./studio-tree/cssModuleGenerator";
 import { generateStudioUiTsx } from "./studio-tree/uiTsxGenerator";
 
+export { generateCustomStudioComponentFiles } from "./studio-tree/customComponentGenerator";
+
 export interface CompileStudioTreeParams {
   rootFrame: StudioFrameNode;
   outputDir: string;

@@ -48,8 +48,10 @@ import {
   generatePageAndComponentFiles,
   ensureTransformerDependencies,
 } from "./pageFileGenerator";
-import { generateCustomStudioComponentFiles } from "./studioSectionCompiler";
-import { compileStudioTreeToFiles } from "./studioTreeCompiler";
+import {
+  compileStudioTreeToFiles,
+  generateCustomStudioComponentFiles,
+} from "./studioTreeCompiler";
 import { generateZustandStores, toPascalCase } from "./storeGenerators";
 import { resolveStoresEntityTypeRefs } from "./resolveStoreTypeRefs";
 import { generateBrowserStorageHelper } from "./browserStorageGenerator";
