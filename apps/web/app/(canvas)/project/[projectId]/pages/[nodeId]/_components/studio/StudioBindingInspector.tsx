@@ -557,6 +557,12 @@ export function StudioBindingInspector({
         ...(selectedNode.propMappings || {}),
         slotIndex: Number.isFinite(n) ? n : 0,
       };
+    } else if (desc.key === "itemSize" && next?.kind === "static") {
+      const val = String(next.value ?? "default");
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        itemSize: val === "sm" || val === "xs" ? val : "default",
+      };
     } else if (desc.key === "value" && !desc.twoWay && next?.kind === "static") {
       patch.propMappings = {
         ...(selectedNode.propMappings || {}),

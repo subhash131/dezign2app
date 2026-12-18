@@ -219,6 +219,8 @@ export function getDefaultBoxForComponentType(
     case "input-otp-group":
     case "input-otp-slot":
     case "input-otp-separator":
+    case "item-media":
+    case "item-actions":
       return { position: "relative", widthMode: "hug", heightMode: "hug" };
     case "card":
     case "card-header":
@@ -226,6 +228,14 @@ export function getDefaultBoxForComponentType(
     case "card-description":
     case "card-content":
     case "card-footer":
+    case "item":
+    case "item-group":
+    case "item-content":
+    case "item-title":
+    case "item-description":
+    case "item-header":
+    case "item-footer":
+    case "item-separator":
     case "form":
     case "div":
     case "container":

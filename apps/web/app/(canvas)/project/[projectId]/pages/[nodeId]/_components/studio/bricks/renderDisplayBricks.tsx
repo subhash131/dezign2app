@@ -36,6 +36,18 @@ import {
   TableHeader,
   TableRow,
 } from "@workspace/ui/components/table";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemFooter,
+  ItemGroup,
+  ItemHeader,
+  ItemMedia,
+  ItemSeparator,
+  ItemTitle,
+} from "@workspace/ui/components/item";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import {
   Breadcrumb,
@@ -307,6 +319,115 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             </>
           ) : null}
         </Alert>
+      );
+    }
+    case "item": {
+      const variantRaw = binding.variant;
+      const variant: "default" | "outline" | "muted" =
+        variantRaw === "outline" || variantRaw === "muted" ? variantRaw : "default";
+      const sizeRaw = binding.propMappings?.itemSize;
+      const size: "default" | "sm" | "xs" =
+        sizeRaw === "sm" || sizeRaw === "xs" ? sizeRaw : "default";
+      return (
+        <Item variant={variant} size={size} className="w-full">
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-xs text-muted-foreground">Drop Item Parts</span>
+          )}
+        </Item>
+      );
+    }
+    case "item-group": {
+      return (
+        <ItemGroup className="w-full">
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-xs text-muted-foreground">Drop Item nodes</span>
+          )}
+        </ItemGroup>
+      );
+    }
+    case "item-separator": {
+      return <ItemSeparator />;
+    }
+    case "item-media": {
+      const variantRaw = binding.variant;
+      const variant: "default" | "icon" | "image" =
+        variantRaw === "icon" || variantRaw === "image" ? variantRaw : "default";
+      const iconName = resolvePreviewBinding(
+        source,
+        "icon",
+        binding.propMappings?.icon || "",
+      ).text.trim();
+      const hasChildren = Boolean(slots?.content?.children.length);
+      return (
+        <ItemMedia variant={variant}>
+          {hasChildren ? (
+            renderSlotOrFallback("content", null)
+          ) : iconName ? (
+            <StudioLucideIcon name={iconName} className="size-4 shrink-0" />
+          ) : (
+            <StudioLucideIcon name="Sparkles" className="size-4 shrink-0" />
+          )}
+        </ItemMedia>
+      );
+    }
+    case "item-content": {
+      return (
+        <ItemContent>
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-xs text-muted-foreground">Drop Item Title / Description</span>
+          )}
+        </ItemContent>
+      );
+    }
+    case "item-title": {
+      const titleText = resolvePreviewBinding(source, "label", labelText || "Item Title").text;
+      return <ItemTitle>{titleText}</ItemTitle>;
+    }
+    case "item-description": {
+      const descText = resolvePreviewBinding(
+        source,
+        "label",
+        labelText || "Item description",
+      ).text;
+      return <ItemDescription>{descText}</ItemDescription>;
+    }
+    case "item-actions": {
+      return (
+        <ItemActions>
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-[10px] text-muted-foreground">Drop Actions</span>
+          )}
+        </ItemActions>
+      );
+    }
+    case "item-header": {
+      return (
+        <ItemHeader>
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-[10px] text-muted-foreground">Drop Header</span>
+          )}
+        </ItemHeader>
+      );
+    }
+    case "item-footer": {
+      return (
+        <ItemFooter>
+          {slots?.content ? (
+            renderSlotOrFallback("content", null)
+          ) : (
+            <span className="text-[10px] text-muted-foreground">Drop Footer</span>
+          )}
+        </ItemFooter>
       );
     }
     case "avatar": {

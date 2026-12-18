@@ -199,6 +199,68 @@ export function renderDisplayComponentJsx(
           : "";
       return `<Chat title="${item.propMappings?.chatTitle || labelText}" placeholder="${item.propMappings?.chatPlaceholder || "Type a message..."}"${messagesAttr}${sendAttr} />`;
     }
+    case "item": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["Item"]);
+      const variant = item.variant;
+      const variantProp =
+        variant === "outline" || variant === "muted"
+          ? ` variant=${JSON.stringify(variant)}`
+          : "";
+      const size = item.propMappings?.itemSize;
+      const sizeProp =
+        size === "sm" || size === "xs" ? ` size=${JSON.stringify(size)}` : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<Item${variantProp}${sizeProp}>${contentSlot}</Item>`;
+    }
+    case "item-group": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemGroup"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ItemGroup>${contentSlot}</ItemGroup>`;
+    }
+    case "item-separator": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemSeparator"]);
+      return `<ItemSeparator />`;
+    }
+    case "item-media": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemMedia"]);
+      const variant = item.variant;
+      const variantProp =
+        variant === "icon" || variant === "image"
+          ? ` variant=${JSON.stringify(variant)}`
+          : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      const iconSym = !contentSlot ? ctx.resolveOptionalLucideIconSym(item) : undefined;
+      const iconJsx = iconSym ? `<${iconSym} />` : "";
+      return `<ItemMedia${variantProp}>${contentSlot || iconJsx}</ItemMedia>`;
+    }
+    case "item-content": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemContent"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ItemContent>${contentSlot}</ItemContent>`;
+    }
+    case "item-title": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemTitle"]);
+      return `<ItemTitle>${labelJsx}</ItemTitle>`;
+    }
+    case "item-description": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemDescription"]);
+      return `<ItemDescription>${labelJsx}</ItemDescription>`;
+    }
+    case "item-actions": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemActions"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ItemActions>${contentSlot}</ItemActions>`;
+    }
+    case "item-header": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemHeader"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ItemHeader>${contentSlot}</ItemHeader>`;
+    }
+    case "item-footer": {
+      ctx.addShadcnImport("@workspace/ui/components/item", ["ItemFooter"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<ItemFooter>${contentSlot}</ItemFooter>`;
+    }
     default:
       return null;
   }

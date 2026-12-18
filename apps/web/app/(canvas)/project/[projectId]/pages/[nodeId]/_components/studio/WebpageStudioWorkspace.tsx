@@ -1115,6 +1115,31 @@ export function WebpageStudioWorkspace({
           }
         } else if (
           selected?.nodeType === "component" &&
+          selected.componentType === "item-group" &&
+          selected.slots?.content &&
+          (componentType === "item" || componentType === "item-separator")
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
+          selected.componentType === "item" &&
+          selected.slots?.content &&
+          (componentType === "item-media" ||
+            componentType === "item-content" ||
+            componentType === "item-actions" ||
+            componentType === "item-header" ||
+            componentType === "item-footer")
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
+          selected.componentType === "item-content" &&
+          selected.slots?.content &&
+          (componentType === "item-title" || componentType === "item-description")
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
           selected.slots &&
           (selected.interactionKind === "overlay" ||
             selected.componentType === "sidebar" ||
@@ -1134,7 +1159,14 @@ export function WebpageStudioWorkspace({
             selected.componentType === "input-group" ||
             selected.componentType === "input-group-addon" ||
             selected.componentType === "input-otp" ||
-            selected.componentType === "input-otp-group") &&
+            selected.componentType === "input-otp-group" ||
+            selected.componentType === "item-group" ||
+            selected.componentType === "item" ||
+            selected.componentType === "item-media" ||
+            selected.componentType === "item-content" ||
+            selected.componentType === "item-actions" ||
+            selected.componentType === "item-header" ||
+            selected.componentType === "item-footer") &&
           componentType !== "sidebar" &&
           componentType !== "topbar"
         ) {

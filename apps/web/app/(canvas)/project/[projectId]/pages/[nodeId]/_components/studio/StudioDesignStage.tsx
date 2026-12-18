@@ -962,7 +962,14 @@ export function StudioDesignStage({
           targetNode.componentType === "input-group" ||
           targetNode.componentType === "input-group-addon" ||
           targetNode.componentType === "input-otp" ||
-          targetNode.componentType === "input-otp-group") &&
+          targetNode.componentType === "input-otp-group" ||
+          targetNode.componentType === "item-group" ||
+          targetNode.componentType === "item" ||
+          targetNode.componentType === "item-media" ||
+          targetNode.componentType === "item-content" ||
+          targetNode.componentType === "item-actions" ||
+          targetNode.componentType === "item-header" ||
+          targetNode.componentType === "item-footer") &&
         targetNode.slots?.content &&
         draggedType !== "sidebar" &&
         draggedType !== "topbar" &&
@@ -987,7 +994,14 @@ export function StudioDesignStage({
         !(targetNode.componentType === "input-group" && draggedType === "input-group") &&
         !(targetNode.componentType === "input-group-addon" && draggedType === "input-group-addon") &&
         !(targetNode.componentType === "input-otp" && draggedType === "input-otp") &&
-        !(targetNode.componentType === "input-otp-group" && draggedType === "input-otp-group")
+        !(targetNode.componentType === "input-otp-group" && draggedType === "input-otp-group") &&
+        !(targetNode.componentType === "item-group" && draggedType === "item-group") &&
+        !(targetNode.componentType === "item" && draggedType === "item") &&
+        !(targetNode.componentType === "item-media" && draggedType === "item-media") &&
+        !(targetNode.componentType === "item-content" && draggedType === "item-content") &&
+        !(targetNode.componentType === "item-actions" && draggedType === "item-actions") &&
+        !(targetNode.componentType === "item-header" && draggedType === "item-header") &&
+        !(targetNode.componentType === "item-footer" && draggedType === "item-footer")
       ) {
         const rect = nodeEl?.getBoundingClientRect();
         const inEdgeBand =
@@ -1012,7 +1026,14 @@ export function StudioDesignStage({
             targetNode.componentType === "input-group" ||
             targetNode.componentType === "input-group-addon" ||
             targetNode.componentType === "input-otp" ||
-            targetNode.componentType === "input-otp-group") &&
+            targetNode.componentType === "input-otp-group" ||
+            targetNode.componentType === "item-group" ||
+            targetNode.componentType === "item" ||
+            targetNode.componentType === "item-media" ||
+            targetNode.componentType === "item-content" ||
+            targetNode.componentType === "item-actions" ||
+            targetNode.componentType === "item-header" ||
+            targetNode.componentType === "item-footer") &&
           rect &&
           rect.height > 0 &&
           (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||

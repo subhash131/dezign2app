@@ -315,6 +315,9 @@ export interface ComponentPropMappings {
   otpPattern?: "default" | "digits" | "digits_and_chars";
   slotIndex?: number;
 
+  // Item
+  itemSize?: "default" | "sm" | "xs";
+
   // Collapsible
   defaultOpen?: boolean;
 
@@ -505,6 +508,16 @@ export type ComponentBindingType =
   | "collapsible-trigger"
   | "collapsible-content"
   | "scroll-area"
+  | "item"
+  | "item-group"
+  | "item-separator"
+  | "item-media"
+  | "item-content"
+  | "item-title"
+  | "item-description"
+  | "item-actions"
+  | "item-header"
+  | "item-footer"
   | "dialog"
   | "alert-dialog"
   | "sheet"

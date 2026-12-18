@@ -834,6 +834,190 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "item") {
+    comp.variant = "outline";
+    comp.propMappings = { itemSize: "default" };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Item Parts", {
+        display: "stack-h",
+        gap: 12,
+        children: [
+          {
+            id: `${id}-media`,
+            nodeType: "component",
+            name: "Item Media",
+            label: "Media",
+            componentType: "item-media",
+            variant: "icon",
+            propMappings: { icon: "Sparkles" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-media-slot`, "Media Content", {
+                display: "stack-h",
+                gap: 4,
+              }),
+            },
+          },
+          {
+            id: `${id}-content`,
+            nodeType: "component",
+            name: "Item Content",
+            label: "Content",
+            componentType: "item-content",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-content-slot`, "Content", {
+                display: "stack-v",
+                gap: 4,
+                children: [
+                  {
+                    id: `${id}-title`,
+                    nodeType: "component",
+                    name: "Item Title",
+                    label: "Basic Item",
+                    componentType: "item-title",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                  {
+                    id: `${id}-desc`,
+                    nodeType: "component",
+                    name: "Item Description",
+                    label: "A simple item with title and description.",
+                    componentType: "item-description",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              }),
+            },
+          },
+          {
+            id: `${id}-actions`,
+            nodeType: "component",
+            name: "Item Actions",
+            label: "Actions",
+            componentType: "item-actions",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-actions-slot`, "Actions", {
+                display: "stack-h",
+                gap: 6,
+                children: [
+                  {
+                    id: `${id}-action-btn`,
+                    nodeType: "component",
+                    name: "Action",
+                    label: "Action",
+                    componentType: "button",
+                    variant: "outline",
+                    propMappings: { buttonSize: "sm" },
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "item-group") {
+    const item1 = buildDefaultStudioNode({
+      id: `${id}-item-1`,
+      name: "Item 1",
+      componentType: "item",
+    });
+    const item2 = buildDefaultStudioNode({
+      id: `${id}-item-2`,
+      name: "Item 2",
+      componentType: "item",
+    });
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Items", {
+        display: "stack-v",
+        gap: 0,
+        children: [item1, item2],
+      }),
+    };
+  }
+
+  if (componentType === "item-media") {
+    comp.variant = "icon";
+    comp.propMappings = { icon: "Sparkles" };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Media Content", {
+        display: "stack-h",
+        gap: 4,
+      }),
+    };
+  }
+
+  if (componentType === "item-content") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Content", {
+        display: "stack-v",
+        gap: 4,
+        children: [
+          {
+            id: `${id}-title`,
+            nodeType: "component",
+            name: "Item Title",
+            label: "Item Title",
+            componentType: "item-title",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-desc`,
+            nodeType: "component",
+            name: "Item Description",
+            label: "Item description",
+            componentType: "item-description",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "item-title") {
+    comp.label = name === "Item Title" ? "Item Title" : name;
+  }
+
+  if (componentType === "item-description") {
+    comp.label = name === "Item Description" ? "Item description" : name;
+  }
+
+  if (componentType === "item-actions" || componentType === "item-header" || componentType === "item-footer") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, name, {
+        display: "stack-h",
+        gap: 6,
+      }),
+    };
+  }
+
   if (componentType === "input-otp") {
     comp.propMappings = { maxLength: 6 };
     const makeSlot = (slotId: string, idx: number): StudioComponentNode => ({

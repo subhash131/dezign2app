@@ -589,6 +589,9 @@ export const componentPropMappingsValidator = v.object({
     v.union(v.literal("default"), v.literal("digits"), v.literal("digits_and_chars")),
   ),
   slotIndex: v.optional(v.number()),
+  itemSize: v.optional(
+    v.union(v.literal("default"), v.literal("sm"), v.literal("xs")),
+  ),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

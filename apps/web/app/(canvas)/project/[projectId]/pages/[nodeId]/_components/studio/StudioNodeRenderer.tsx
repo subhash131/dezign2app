@@ -554,7 +554,9 @@ export function StudioNodeRenderer({
           node.componentType === "combobox-label" ||
           node.componentType === "combobox-item" ||
           node.componentType === "input-group-button" ||
-          node.componentType === "input-group-text")));
+          node.componentType === "input-group-text" ||
+          node.componentType === "item-title" ||
+          node.componentType === "item-description")));
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {

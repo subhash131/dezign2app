@@ -1015,6 +1015,106 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     events: [],
     slots: [{ key: "content", label: "Scrollable Content" }],
   },
+  item: {
+    componentType: "item",
+    props: [
+      {
+        key: "variant",
+        label: "Variant",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "outline", label: "Outline" },
+          { value: "muted", label: "Muted" },
+        ],
+      },
+      {
+        key: "itemSize",
+        label: "Size",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "sm", label: "Small" },
+          { value: "xs", label: "XS" },
+        ],
+      },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Item Parts" }],
+  },
+  "item-group": {
+    componentType: "item-group",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Items" }],
+  },
+  "item-separator": {
+    componentType: "item-separator",
+    props: [],
+    events: [],
+  },
+  "item-media": {
+    componentType: "item-media",
+    props: [
+      {
+        key: "variant",
+        label: "Variant",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "icon", label: "Icon" },
+          { value: "image", label: "Image" },
+        ],
+      },
+      { key: "icon", label: "Icon Name", kind: "text", category: "content", placeholder: "Sparkles" },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Media Content" }],
+  },
+  "item-content": {
+    componentType: "item-content",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Content" }],
+  },
+  "item-title": {
+    componentType: "item-title",
+    props: [
+      { key: "label", label: "Title", kind: "text", category: "content", placeholder: "Item Title" },
+    ],
+    events: [],
+  },
+  "item-description": {
+    componentType: "item-description",
+    props: [
+      { key: "label", label: "Description", kind: "text", category: "content", placeholder: "Item description" },
+    ],
+    events: [],
+  },
+  "item-actions": {
+    componentType: "item-actions",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Actions" }],
+  },
+  "item-header": {
+    componentType: "item-header",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Header" }],
+  },
+  "item-footer": {
+    componentType: "item-footer",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Footer" }],
+  },
   dialog: {
     componentType: "dialog",
     props: [
