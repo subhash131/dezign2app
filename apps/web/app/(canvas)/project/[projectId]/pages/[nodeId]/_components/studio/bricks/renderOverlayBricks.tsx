@@ -79,6 +79,7 @@ import {
   StudioOverlayKindContext,
   StudioPopoverContext,
   StudioAccordionContext,
+  StudioCollapsibleContext,
   StudioTabsContext,
 } from "./brickRendererTypes";
 
@@ -349,6 +350,109 @@ function InteractiveComposableAccordion({
   );
 }
 
+function LegacyCollapsibleAutoUpgrader({
+  studioNode,
+  onUpdateNode,
+}: {
+  studioNode: NonNullable<StudioBrickRenderContext["studioNode"]>;
+  onUpdateNode: NonNullable<StudioBrickRenderContext["onUpdateNode"]>;
+}) {
+  const upgradedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (upgradedRef.current) return;
+    upgradedRef.current = true;
+    const id = studioNode.id;
+    const existingSlot = studioNode.slots?.content;
+    const triggerLabel =
+      studioNode.label && studioNode.label !== "Collapsible"
+        ? studioNode.label
+        : studioNode.name && studioNode.name !== "Collapsible"
+          ? studioNode.name
+          : "Toggle details";
+    onUpdateNode(id, {
+      propMappings: {
+        ...studioNode.propMappings,
+        defaultOpen: studioNode.propMappings?.defaultOpen ?? true,
+      },
+      slots: {
+        content: {
+          id: `${id}-slot-content`,
+          nodeType: "frame",
+          name: "Collapsible Parts",
+          label: "Collapsible Parts",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: { display: "stack-v", gap: 4 },
+          children: [
+            {
+              id: `${id}-trigger`,
+              nodeType: "component",
+              name: "Collapsible Trigger",
+              label: triggerLabel,
+              componentType: "collapsible-trigger",
+              variant: "default",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+            },
+            {
+              id: `${id}-content`,
+              nodeType: "component",
+              name: "Collapsible Content",
+              label: "Collapsible content",
+              componentType: "collapsible-content",
+              variant: "default",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+              slots: {
+                content: {
+                  id: existingSlot?.id || `${id}-content-slot`,
+                  nodeType: "frame",
+                  name: "Collapsible Body",
+                  label: "Collapsible Body",
+                  layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                  frameLayout: { display: "stack-v", gap: 8 },
+                  children: existingSlot?.children || [],
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+  }, [studioNode, onUpdateNode]);
+  return null;
+}
+
+function InteractiveComposableCollapsible({
+  defaultOpen,
+  children,
+}: {
+  defaultOpen: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = React.useState(defaultOpen);
+  React.useEffect(() => {
+    setOpen(defaultOpen);
+  }, [defaultOpen]);
+
+  const onToggle = React.useCallback(() => {
+    setOpen((prev) => !prev);
+  }, []);
+
+  return (
+    <StudioCollapsibleContext.Provider value={{ inCollapsible: true, open, onToggle }}>
+      <Collapsible
+        open={open}
+        onOpenChange={setOpen}
+        className="w-full rounded-md border bg-card p-2"
+      >
+        {children}
+      </Collapsible>
+    </StudioCollapsibleContext.Provider>
+  );
+}
+
 function InteractiveComposableTabs({
   defaultValue,
   orientation,
@@ -402,6 +506,7 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
     inPopoverContext,
     tabsContext,
     accordionContext,
+    collapsibleContext,
     overlayPortalContainer,
     renderSlotOrFallback,
     renderInnerElement,
@@ -797,23 +902,117 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         </div>
       );
     }
-    case "collapsible":
+    case "collapsible": {
+      const hasComposableParts = Boolean(
+        slots?.content?.children.some(
+          (c) =>
+            c.nodeType === "component" &&
+            (c.componentType === "collapsible-trigger" ||
+              c.componentType === "collapsible-content"),
+        ),
+      );
+      const defaultOpen = resolvePreviewBool(
+        source,
+        "defaultOpen",
+        binding.propMappings?.defaultOpen !== false,
+      );
+      if (hasComposableParts) {
+        return (
+          <InteractiveComposableCollapsible defaultOpen={defaultOpen}>
+            {renderSlotOrFallback("content", null)}
+          </InteractiveComposableCollapsible>
+        );
+      }
       return (
-        <Collapsible defaultOpen className="w-full rounded-md border bg-card p-2">
-          <CollapsibleTrigger className="w-full flex items-center justify-between text-xs font-medium py-1">
-            <span>{labelText}</span>
-            <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
-          </CollapsibleTrigger>
-          <CollapsibleContent className="pt-2">
-            {renderSlotOrFallback(
-              "content",
-              <div className="text-xs text-muted-foreground border border-dashed rounded p-2">
-                Collapsible Content Slot
-              </div>,
+        <>
+          {!devicePreview && !ctx.readOnly && ctx.studioNode && ctx.onUpdateNode && (
+            <LegacyCollapsibleAutoUpgrader
+              studioNode={ctx.studioNode}
+              onUpdateNode={ctx.onUpdateNode}
+            />
+          )}
+          <Collapsible defaultOpen={defaultOpen} className="w-full rounded-md border bg-card p-2">
+            <CollapsibleTrigger className="w-full flex items-center justify-between text-xs font-medium py-1">
+              <span>{labelText}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-2">
+              {renderSlotOrFallback(
+                "content",
+                <div className="text-xs text-muted-foreground border border-dashed rounded p-2">
+                  Collapsible Content Slot
+                </div>,
+              )}
+            </CollapsibleContent>
+          </Collapsible>
+        </>
+      );
+    }
+    case "collapsible-trigger": {
+      const triggerEl = (
+        <div
+          className="w-full"
+          onClick={
+            !devicePreview && collapsibleContext?.inCollapsible
+              ? () => collapsibleContext.onToggle()
+              : undefined
+          }
+        >
+          <CollapsibleTrigger
+            className={cn(
+              "w-full flex items-center justify-between text-xs font-medium py-1",
+              !devicePreview && "pointer-events-none",
             )}
-          </CollapsibleContent>
+          >
+            <span>{labelText || "Toggle details"}</span>
+            <ChevronDown
+              className={cn(
+                "w-3.5 h-3.5 text-muted-foreground transition-transform duration-200",
+                collapsibleContext?.open && "rotate-180",
+              )}
+            />
+          </CollapsibleTrigger>
+        </div>
+      );
+      if (collapsibleContext?.inCollapsible) {
+        return triggerEl;
+      }
+      return (
+        <Collapsible defaultOpen className="w-full rounded-md border bg-card px-2 py-1">
+          {triggerEl}
         </Collapsible>
       );
+    }
+    case "collapsible-content": {
+      const hasChildren = Boolean(slots?.content?.children.length);
+      const fallbackText = resolvePreviewBinding(
+        source,
+        "label",
+        labelText || "Collapsible content",
+      ).text;
+      const inner = hasChildren ? (
+        renderSlotOrFallback("content", null)
+      ) : (
+        <div className="text-xs text-muted-foreground border border-dashed rounded p-2">
+          {fallbackText}
+        </div>
+      );
+      if (collapsibleContext?.inCollapsible) {
+        return (
+          <CollapsibleContent className="pt-2 overflow-visible">
+            {inner}
+          </CollapsibleContent>
+        );
+      }
+      return (
+        <div
+          data-slot="collapsible-content"
+          className="w-full rounded border border-dashed p-2 text-xs text-muted-foreground"
+        >
+          {inner}
+        </div>
+      );
+    }
     case "tooltip": {
       const trig = resolvePreviewBinding(source, "triggerLabel", labelText).text;
       const tip = resolvePreviewBinding(source, "description", "Tooltip text").text;

@@ -559,6 +559,7 @@ export const componentPropMappingsValidator = v.object({
 
   value: v.optional(v.string()),
   variant: v.optional(v.string()),
+  defaultOpen: v.optional(v.boolean()),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

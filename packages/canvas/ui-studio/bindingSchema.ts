@@ -705,9 +705,25 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     componentType: "collapsible",
     props: [
       { key: "label", label: "Trigger Label", kind: "text", category: "content", placeholder: "Toggle details" },
+      { key: "defaultOpen", label: "Default Open", kind: "boolean", category: "content", defaultValue: true },
       { key: "open", label: "Open State", kind: "boolean", category: "input", twoWay: true, valueFormat: "boolean" },
     ],
     events: [{ event: "openChange", label: "On Open Change" }],
+    slots: [{ key: "content", label: "Collapsible Parts" }],
+  },
+  "collapsible-trigger": {
+    componentType: "collapsible-trigger",
+    props: [
+      { key: "label", label: "Trigger Label", kind: "text", category: "content", placeholder: "Toggle details" },
+    ],
+    events: [{ event: "click", label: "On Toggle" }],
+  },
+  "collapsible-content": {
+    componentType: "collapsible-content",
+    props: [
+      { key: "label", label: "Fallback Text", kind: "text", category: "content", placeholder: "Collapsible content" },
+    ],
+    events: [],
     slots: [{ key: "content", label: "Collapsible Content" }],
   },
   "scroll-area": {

@@ -226,6 +226,20 @@ export function renderContainerComponentJsx(
       return `<AccordionContent>${contentSlot || labelJsx}</AccordionContent>`;
     }
     case "collapsible": {
+      const hasComposableParts = Boolean(
+        item.slots?.content?.children.some(
+          (c) =>
+            c.nodeType === "component" &&
+            (c.componentType === "collapsible-trigger" ||
+              c.componentType === "collapsible-content"),
+        ),
+      );
+      if (hasComposableParts) {
+        ctx.addShadcnImport("@workspace/ui/components/collapsible", ["Collapsible"]);
+        const defaultOpenProp = item.propMappings?.defaultOpen === false ? "" : " defaultOpen";
+        const slotJsx = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<Collapsible${defaultOpenProp} className="w-full">${slotJsx}</Collapsible>`;
+      }
       ctx.addShadcnImport("@workspace/ui/components/collapsible", [
         "Collapsible",
         "CollapsibleContent",
@@ -234,6 +248,15 @@ export function renderContainerComponentJsx(
       ctx.addShadcnImport("@workspace/ui/components/button", ["Button"]);
       const slotJsx = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
       return `<Collapsible className="w-full"><CollapsibleTrigger asChild><Button variant="outline" size="sm">${labelJsx}</Button></CollapsibleTrigger><CollapsibleContent className="pt-2">${slotJsx}</CollapsibleContent></Collapsible>`;
+    }
+    case "collapsible-trigger": {
+      ctx.addShadcnImport("@workspace/ui/components/collapsible", ["CollapsibleTrigger"]);
+      return `<CollapsibleTrigger className="w-full flex items-center justify-between text-sm font-medium py-1">${labelJsx}</CollapsibleTrigger>`;
+    }
+    case "collapsible-content": {
+      ctx.addShadcnImport("@workspace/ui/components/collapsible", ["CollapsibleContent"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<CollapsibleContent className="pt-2">${contentSlot || labelJsx}</CollapsibleContent>`;
     }
     case "scroll-area": {
       ctx.addShadcnImport("@workspace/ui/components/scroll-area", ["ScrollArea"]);

@@ -678,7 +678,6 @@ export function buildDefaultStudioNode(params: {
   }
 
   if (
-    componentType === "collapsible" ||
     componentType === "scroll-area" ||
     componentType === "aspect-ratio"
   ) {
@@ -877,6 +876,59 @@ export function buildDefaultStudioNode(params: {
 
   if (componentType === "accordion-trigger") {
     comp.label = name === "Accordion Trigger" ? "Section Title" : name;
+  }
+
+  if (componentType === "collapsible") {
+    comp.propMappings = { defaultOpen: true };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Collapsible Parts", {
+        display: "stack-v",
+        gap: 4,
+        children: [
+          {
+            id: `${id}-trigger`,
+            nodeType: "component",
+            name: "Collapsible Trigger",
+            label: name === "Collapsible" ? "Toggle details" : name,
+            componentType: "collapsible-trigger",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-content`,
+            nodeType: "component",
+            name: "Collapsible Content",
+            label: "Collapsible content",
+            componentType: "collapsible-content",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-content-slot`, "Collapsible Body", {
+                display: "stack-v",
+                gap: 8,
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "collapsible-trigger") {
+    comp.label = name === "Collapsible Trigger" ? "Toggle details" : name;
+  }
+
+  if (componentType === "collapsible-content") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Collapsible Content", {
+        display: "stack-v",
+        gap: 8,
+      }),
+    };
   }
 
   if (componentType === "accordion-content") {

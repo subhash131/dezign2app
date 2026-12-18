@@ -231,6 +231,8 @@ export function getDefaultBoxForComponentType(
     case "accordion-trigger":
     case "accordion-content":
     case "collapsible":
+    case "collapsible-trigger":
+    case "collapsible-content":
     case "scroll-area":
     case "aspect-ratio":
     case "empty":

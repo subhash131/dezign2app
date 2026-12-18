@@ -950,7 +950,8 @@ export function StudioDesignStage({
           targetNode.componentType === "card-content" ||
           targetNode.componentType === "card-footer" ||
           targetNode.componentType === "accordion-content" ||
-          targetNode.componentType === "accordion-item") &&
+          targetNode.componentType === "accordion-item" ||
+          targetNode.componentType === "collapsible-content") &&
         targetNode.slots?.content &&
         draggedType !== "sidebar" &&
         draggedType !== "topbar" &&
@@ -963,7 +964,8 @@ export function StudioDesignStage({
         !(targetNode.componentType === "card-content" && draggedType === "card-content") &&
         !(targetNode.componentType === "card-footer" && draggedType === "card-footer") &&
         !(targetNode.componentType === "accordion-content" && draggedType === "accordion-content") &&
-        !(targetNode.componentType === "accordion-item" && draggedType === "accordion-item")
+        !(targetNode.componentType === "accordion-item" && draggedType === "accordion-item") &&
+        !(targetNode.componentType === "collapsible-content" && draggedType === "collapsible-content")
       ) {
         const rect = nodeEl?.getBoundingClientRect();
         const inEdgeBand =
@@ -976,7 +978,8 @@ export function StudioDesignStage({
             targetNode.componentType === "card-content" ||
             targetNode.componentType === "card-footer" ||
             targetNode.componentType === "accordion-content" ||
-            targetNode.componentType === "accordion-item") &&
+            targetNode.componentType === "accordion-item" ||
+            targetNode.componentType === "collapsible-content") &&
           rect &&
           rect.height > 0 &&
           (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||

@@ -293,6 +293,9 @@ export interface ComponentPropMappings {
   selectionMode?: "single" | "multiple";
   collapsible?: boolean;
 
+  // Collapsible
+  defaultOpen?: boolean;
+
   // Sidebar
   sidebarTitle?: string;
   sidebarSubtitle?: string;
@@ -453,6 +456,8 @@ export type ComponentBindingType =
   | "accordion-trigger"
   | "accordion-content"
   | "collapsible"
+  | "collapsible-trigger"
+  | "collapsible-content"
   | "scroll-area"
   | "dialog"
   | "alert-dialog"

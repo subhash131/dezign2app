@@ -971,15 +971,36 @@ export function WebpageStudioWorkspace({
           targetFrameId = selected.slots.content.id;
         } else if (
           selected?.nodeType === "component" &&
+          selected.componentType === "collapsible" &&
+          selected.slots?.content &&
+          (componentType === "collapsible-trigger" || componentType === "collapsible-content")
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
+          selected.componentType === "collapsible" &&
+          selected.slots?.content &&
+          componentType !== "sidebar" &&
+          componentType !== "topbar"
+        ) {
+          const contentChild = selected.slots.content.children.find(
+            (c) => c.nodeType === "component" && c.componentType === "collapsible-content",
+          );
+          targetFrameId =
+            contentChild && contentChild.nodeType === "component" && contentChild.slots?.content
+              ? contentChild.slots.content.id
+              : selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
           selected.slots &&
           (selected.interactionKind === "overlay" ||
             selected.componentType === "sidebar" ||
             selected.componentType === "sidebar-group" ||
             selected.componentType === "card" ||
-            selected.componentType === "collapsible" ||
             selected.componentType === "scroll-area" ||
             selected.componentType === "tabs-list" ||
-            selected.componentType === "accordion-content") &&
+            selected.componentType === "accordion-content" ||
+            selected.componentType === "collapsible-content") &&
           componentType !== "sidebar" &&
           componentType !== "topbar"
         ) {
