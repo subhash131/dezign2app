@@ -70,6 +70,7 @@ describe("Accordion composable tool group, selection & compiler", () => {
         onDeleteNode={vi.fn()}
         onOpenOverlayArtboard={vi.fn()}
         onOpenCreateCustomComponent={vi.fn()}
+        onAddStackSection={vi.fn()}
       />,
     );
 
