@@ -360,6 +360,10 @@ export interface ComponentPropMappings {
   tableFooterValue?: string;
   tablePreviewRows?: number;
 
+  // AI Model Selector
+  selectedModel?: string;
+  reasoningEffort?: "low" | "medium" | "high";
+
   // Collapsible
   defaultOpen?: boolean;
 
@@ -619,6 +623,7 @@ export type ComponentBindingType =
   | "resizable-panel-group"
   | "resizable-panel"
   | "resizable-handle"
+  | "model-selector"
   | "tooltip"
   | "dropdown-menu"
   | "breadcrumb"

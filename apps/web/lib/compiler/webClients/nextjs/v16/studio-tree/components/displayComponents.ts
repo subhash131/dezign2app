@@ -394,6 +394,53 @@ export function renderDisplayComponentJsx(
       }
       return `<AttachmentTrigger${ariaProp} />`;
     }
+    case "model-selector": {
+      ctx.addShadcnImport("@workspace/ui/components/input-group", [
+        "InputGroup",
+        "InputGroupAddon",
+        "InputGroupButton",
+        "InputGroupTextarea",
+      ]);
+      ctx.addShadcnImport("@workspace/ui/components/dropdown-menu", [
+        "DropdownMenu",
+        "DropdownMenuContent",
+        "DropdownMenuGroup",
+        "DropdownMenuLabel",
+        "DropdownMenuRadioGroup",
+        "DropdownMenuRadioItem",
+        "DropdownMenuTrigger",
+      ]);
+      ctx.lucideImports.add("ArrowUp");
+      ctx.lucideImports.add("ChevronDown");
+      const phRes = ctx.resolveBindingExpr(item, "placeholder");
+      const placeholder =
+        phRes.isStatic && phRes.staticValue
+          ? String(phRes.staticValue)
+          : item.propMappings?.placeholder || "Ask the agent to change your code...";
+      const modelRes = ctx.resolveBindingExpr(item, "selectedModel");
+      const defaultModel =
+        modelRes.isStatic && modelRes.staticValue
+          ? String(modelRes.staticValue)
+          : item.propMappings?.selectedModel || "gpt-5";
+      const effortRes = ctx.resolveBindingExpr(item, "reasoningEffort");
+      const defaultEffort =
+        effortRes.isStatic && effortRes.staticValue
+          ? String(effortRes.staticValue)
+          : item.propMappings?.reasoningEffort || "medium";
+      const modelLabel =
+        defaultModel === "gpt-5-mini"
+          ? "GPT-5 mini"
+          : defaultModel === "claude-sonnet-4-5"
+            ? "Claude Sonnet 4.5"
+            : defaultModel === "claude-haiku-4-5"
+              ? "Claude Haiku 4.5"
+              : "GPT-5";
+      const effortLabel =
+        defaultEffort === "low" ? "Low" : defaultEffort === "high" ? "High" : "Medium";
+      const valBind = valExpr && setterVar ? ` value={String(${valExpr} ?? "")} onChange={(e) => ${setterVar}(e.target.value)}` : "";
+      const submitBind = clickAttr || "";
+      return `<InputGroup><InputGroupTextarea placeholder=${JSON.stringify(placeholder)}${valBind} /><InputGroupAddon align="block-end"><DropdownMenu><DropdownMenuTrigger asChild><InputGroupButton size="sm">${modelLabel}<ChevronDown /></InputGroupButton></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuRadioGroup defaultValue=${JSON.stringify(defaultModel)}><DropdownMenuGroup><DropdownMenuLabel>OpenAI</DropdownMenuLabel><DropdownMenuRadioItem value="gpt-5">GPT-5</DropdownMenuRadioItem><DropdownMenuRadioItem value="gpt-5-mini">GPT-5 mini</DropdownMenuRadioItem></DropdownMenuGroup><DropdownMenuGroup><DropdownMenuLabel>Anthropic</DropdownMenuLabel><DropdownMenuRadioItem value="claude-sonnet-4-5">Claude Sonnet 4.5</DropdownMenuRadioItem><DropdownMenuRadioItem value="claude-haiku-4-5">Claude Haiku 4.5</DropdownMenuRadioItem></DropdownMenuGroup></DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu><DropdownMenu><DropdownMenuTrigger asChild><InputGroupButton size="sm">${effortLabel}<ChevronDown /></InputGroupButton></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuRadioGroup defaultValue=${JSON.stringify(defaultEffort)}><DropdownMenuRadioItem value="low">Low</DropdownMenuRadioItem><DropdownMenuRadioItem value="medium">Medium</DropdownMenuRadioItem><DropdownMenuRadioItem value="high">High</DropdownMenuRadioItem></DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu><InputGroupButton type="submit" variant="default" className="ml-auto"${submitBind}><ArrowUp /></InputGroupButton></InputGroupAddon></InputGroup>`;
+    }
     default:
       return null;
   }

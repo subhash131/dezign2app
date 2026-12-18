@@ -1694,6 +1694,40 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     ],
     events: [{ event: "submit", label: "On Send Message" }],
   },
+  "model-selector": {
+    componentType: "model-selector",
+    props: [
+      { key: "placeholder", label: "Prompt Placeholder", kind: "text", category: "content", placeholder: "Ask the agent to change your code..." },
+      {
+        key: "selectedModel",
+        label: "Default Model",
+        kind: "enum",
+        category: "content",
+        defaultValue: "gpt-5",
+        enumOptions: [
+          { value: "gpt-5", label: "GPT-5" },
+          { value: "gpt-5-mini", label: "GPT-5 mini" },
+          { value: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
+          { value: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
+        ],
+      },
+      {
+        key: "reasoningEffort",
+        label: "Reasoning Effort",
+        kind: "enum",
+        category: "content",
+        defaultValue: "medium",
+        enumOptions: [
+          { value: "low", label: "Low" },
+          { value: "medium", label: "Medium" },
+          { value: "high", label: "High" },
+        ],
+      },
+      { key: "value", label: "Prompt Text", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      ...COMMON_GUARD_PROPS,
+    ],
+    events: [{ event: "submit", label: "On Send Prompt" }],
+  },
   topbar: {
     componentType: "topbar",
     props: [

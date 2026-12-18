@@ -86,7 +86,22 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from "@workspace/ui/components/pagination";
-import { MessageSquare, Sparkles } from "lucide-react";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupTextarea,
+} from "@workspace/ui/components/input-group";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@workspace/ui/components/dropdown-menu";
+import { ArrowUp, ChevronDown, MessageSquare, Sparkles } from "lucide-react";
 import { StudioLucideIcon } from "../studioIcons";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -99,6 +114,111 @@ import {
   styleConfigToReactStyle,
 } from "./brickRendererTypes";
 import { InlineBrickText } from "./InlineBrickText";
+
+function InteractiveModelSelector({
+  placeholder,
+  defaultModel,
+  defaultEffort,
+  disabled,
+  devicePreview,
+}: {
+  placeholder: string;
+  defaultModel: string;
+  defaultEffort: "low" | "medium" | "high";
+  disabled: boolean;
+  devicePreview: boolean;
+}) {
+  const [model, setModel] = useState(defaultModel);
+  const [effort, setEffort] = useState<"low" | "medium" | "high">(defaultEffort);
+  const [prompt, setPrompt] = useState("");
+
+  const modelLabels: Record<string, string> = {
+    "gpt-5": "GPT-5",
+    "gpt-5-mini": "GPT-5 mini",
+    "claude-sonnet-4-5": "Claude Sonnet 4.5",
+    "claude-haiku-4-5": "Claude Haiku 4.5",
+  };
+  const effortLabels: Record<string, string> = {
+    low: "Low",
+    medium: "Medium",
+    high: "High",
+  };
+
+  return (
+    <InputGroup
+      data-slot="model-selector"
+      className={cn("w-full", !devicePreview && "pointer-events-none")}
+    >
+      <InputGroupTextarea
+        placeholder={placeholder}
+        readOnly={!devicePreview}
+        disabled={disabled}
+        value={prompt}
+        onChange={(e) => setPrompt(e.target.value)}
+        className="text-xs min-h-14"
+      />
+      <InputGroupAddon align="block-end">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <InputGroupButton size="sm" disabled={!devicePreview || disabled}>
+              {modelLabels[model] ?? model}
+              <ChevronDown className="size-3.5" />
+            </InputGroupButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuRadioGroup value={model} onValueChange={setModel}>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>OpenAI</DropdownMenuLabel>
+                <DropdownMenuRadioItem value="gpt-5">GPT-5</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="gpt-5-mini">GPT-5 mini</DropdownMenuRadioItem>
+              </DropdownMenuGroup>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Anthropic</DropdownMenuLabel>
+                <DropdownMenuRadioItem value="claude-sonnet-4-5">
+                  Claude Sonnet 4.5
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="claude-haiku-4-5">
+                  Claude Haiku 4.5
+                </DropdownMenuRadioItem>
+              </DropdownMenuGroup>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <InputGroupButton size="sm" disabled={!devicePreview || disabled}>
+              {effortLabels[effort] ?? effort}
+              <ChevronDown className="size-3.5" />
+            </InputGroupButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuRadioGroup
+              value={effort}
+              onValueChange={(val) => {
+                if (val === "low" || val === "medium" || val === "high") {
+                  setEffort(val);
+                }
+              }}
+            >
+              <DropdownMenuRadioItem value="low">Low</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="medium">Medium</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="high">High</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <InputGroupButton
+          type="button"
+          variant="default"
+          disabled={!devicePreview || disabled}
+          className="ml-auto"
+          aria-label="Send prompt"
+        >
+          <ArrowUp className="size-3.5" />
+        </InputGroupButton>
+      </InputGroupAddon>
+    </InputGroup>
+  );
+}
 
 function InteractivePagination({
   initialPage,
@@ -1170,6 +1290,39 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           devicePreview={devicePreview}
         />
       );
+    case "model-selector": {
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        studioNode?.propMappings?.placeholder ?? "Ask the agent to change your code...",
+      ).text;
+      const defaultModel = resolvePreviewBinding(
+        source,
+        "selectedModel",
+        studioNode?.propMappings?.selectedModel ?? "gpt-5",
+      ).text;
+      const rawEffort = resolvePreviewBinding(
+        source,
+        "reasoningEffort",
+        studioNode?.propMappings?.reasoningEffort ?? "medium",
+      ).text;
+      const defaultEffort =
+        rawEffort === "low" || rawEffort === "high" ? rawEffort : "medium";
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        studioNode?.propMappings?.disabled ?? false,
+      );
+      return (
+        <InteractiveModelSelector
+          placeholder={placeholder}
+          defaultModel={defaultModel}
+          defaultEffort={defaultEffort}
+          disabled={isDisabled}
+          devicePreview={devicePreview}
+        />
+      );
+    }
     default:
       return (
         <div className="w-full h-full rounded border bg-card px-3 py-2 flex items-center text-xs font-medium">
