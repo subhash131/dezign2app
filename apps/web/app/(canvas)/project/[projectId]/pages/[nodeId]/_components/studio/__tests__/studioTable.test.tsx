@@ -4,11 +4,15 @@ import { fireEvent, render } from "@testing-library/react";
 import {
   buildDefaultPageStudioRoot,
   buildDefaultStudioNode,
+  collectStudioComponentNodes,
   insertStudioNode,
+  migrateSectionsGridToStudioTree,
+  type StudioComponentNode,
 } from "@workspace/canvas";
 import { compileStudioTreeToFiles } from "@/lib/compiler/webClients/nextjs/v16/studioTreeCompiler";
 import { StudioNodeRenderer } from "../StudioNodeRenderer";
 import { InspectorStyleTab } from "../inspector/InspectorStyleTab";
+import { normalizeStudioNodeTree } from "../studioLayoutUtils";
 
 describe("Table Studio primitive & compiler", () => {
   beforeEach(() => {
@@ -145,5 +149,66 @@ describe("Table Studio primitive & compiler", () => {
         propMappings: expect.objectContaining({ tablePreviewRows: 3 }),
       }),
     );
+  });
+
+  it("migrates legacy section table bindings and upgrades single-block studio table nodes into composable Table Parts", () => {
+    const migrated = migrateSectionsGridToStudioTree(
+      [
+        {
+          id: "sec-tbl",
+          name: "Main",
+          layout: "stack",
+          componentBindings: [
+            {
+              id: "tbl-legacy",
+              name: "Orders Table",
+              label: "Orders Table",
+              componentType: "table",
+              propMappings: {
+                tableCaption: "Recent orders.",
+                tableFooterLabel: "Sum",
+                tableFooterValue: "$999.00",
+              },
+            },
+          ],
+        },
+      ],
+      { isLayout: false, pageName: "OrdersPage", rootId: "root-orders" },
+    );
+
+    const migratedTable = collectStudioComponentNodes(migrated).find(
+      (n) => n.componentType === "table",
+    );
+    expect(migratedTable?.slots?.content?.name).toBe("Table Parts");
+    expect(
+      migratedTable?.slots?.content?.children.map((c) =>
+        c.nodeType === "component" ? c.componentType : null,
+      ),
+    ).toEqual(["table-header", "table-body", "table-footer", "table-caption"]);
+
+    const flatSavedTable: StudioComponentNode = {
+      id: "tbl-saved",
+      nodeType: "component",
+      name: "Table",
+      label: "Table",
+      componentType: "table",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+    };
+    const upgraded = normalizeStudioNodeTree(flatSavedTable) as StudioComponentNode;
+    expect(upgraded.slots?.content?.name).toBe("Table Parts");
+    expect(upgraded.slots?.content?.children).toHaveLength(4);
+
+    const emptiedTable: StudioComponentNode = {
+      ...upgraded,
+      slots: {
+        ...upgraded.slots,
+        content: {
+          ...upgraded.slots!.content!,
+          children: [],
+        },
+      },
+    };
+    const reNormalized = normalizeStudioNodeTree(emptiedTable) as StudioComponentNode;
+    expect(reNormalized.slots?.content?.children).toHaveLength(0);
   });
 });

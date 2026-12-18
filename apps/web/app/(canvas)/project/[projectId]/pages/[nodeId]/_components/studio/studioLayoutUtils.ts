@@ -5,6 +5,7 @@ import {
   ensureOverlaySlots,
   ensureSidebarGroupSlots,
   ensureSidebarSlots,
+  ensureTableSlots,
   findParentFrame,
   findStudioNodeById,
   isSidebarStudioNode,
@@ -614,6 +615,7 @@ export function normalizeStudioNodeTree(node: StudioNode): StudioNode {
     nextNode = ensureOverlaySlots(nextNode);
     nextNode = ensureChatSlots(nextNode);
     nextNode = ensureModelSelectorSlots(nextNode);
+    nextNode = ensureTableSlots(nextNode);
     if (isSidebarStudioNode(nextNode)) {
       nextNode = sanitizeSidebarStudioNode(nextNode);
     }

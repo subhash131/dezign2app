@@ -1061,3 +1061,297 @@ export function ensureModelSelectorSlots(
     },
   };
 }
+
+export function createDefaultTableSlots(
+  id: string,
+  options?: {
+    tableCaption?: string;
+    tableFooterLabel?: string;
+    tableFooterValue?: string;
+  },
+): Record<string, StudioFrameNode> {
+  const captionText = options?.tableCaption || "A list of your recent invoices.";
+  const footerLabel = options?.tableFooterLabel || "Total";
+  const footerValue = options?.tableFooterValue || "$2,500.00";
+
+  const makeHead = (suffix: string, text: string): StudioComponentNode => ({
+    id: `${id}-head-${suffix}`,
+    nodeType: "component",
+    name: `${text} Head`,
+    label: text,
+    componentType: "table-head",
+    variant: "default",
+    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+    interactionKind: "flow",
+    stackTier: "flow",
+    slots: {
+      content: createStudioSlotFrame(`${id}-head-${suffix}-slot`, "Header Content", {
+        display: "stack-h",
+        gap: 4,
+        children: [
+          {
+            id: `${id}-head-${suffix}-text`,
+            nodeType: "component",
+            name: "Header Text",
+            label: text,
+            componentType: "text",
+            variant: "default",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    },
+  });
+
+  const makeCell = (
+    suffix: string,
+    cellName: string,
+    child: StudioComponentNode,
+  ): StudioComponentNode => ({
+    id: `${id}-cell-${suffix}`,
+    nodeType: "component",
+    name: cellName,
+    label: child.label,
+    componentType: "table-cell",
+    variant: "default",
+    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+    interactionKind: "flow",
+    stackTier: "flow",
+    slots: {
+      content: createStudioSlotFrame(`${id}-cell-${suffix}-slot`, "Cell Content", {
+        display: "stack-h",
+        gap: 4,
+        children: [child],
+      }),
+    },
+  });
+
+  return {
+    content: createStudioSlotFrame(`${id}-slot-content`, "Table Parts", {
+      display: "stack-v",
+      gap: 0,
+      children: [
+        {
+          id: `${id}-header`,
+          nodeType: "component",
+          name: "Table Header",
+          label: "Table Header",
+          componentType: "table-header",
+          variant: "default",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+          slots: {
+            content: createStudioSlotFrame(`${id}-header-slot`, "Header Rows", {
+              display: "stack-v",
+              gap: 0,
+              children: [
+                {
+                  id: `${id}-header-row`,
+                  nodeType: "component",
+                  name: "Header Row",
+                  label: "Header Row",
+                  componentType: "table-row",
+                  variant: "default",
+                  layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                  interactionKind: "flow",
+                  stackTier: "flow",
+                  slots: {
+                    content: createStudioSlotFrame(`${id}-header-row-slot`, "Cells", {
+                      display: "stack-h",
+                      gap: 0,
+                      children: [
+                        makeHead("name", "Name"),
+                        makeHead("status", "Status"),
+                        makeHead("updated", "Updated"),
+                      ],
+                    }),
+                  },
+                },
+              ],
+            }),
+          },
+        },
+        {
+          id: `${id}-body`,
+          nodeType: "component",
+          name: "Table Body",
+          label: "Table Body",
+          componentType: "table-body",
+          variant: "default",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+          slots: {
+            content: createStudioSlotFrame(`${id}-body-slot`, "Body Rows", {
+              display: "stack-v",
+              gap: 0,
+              children: [
+                {
+                  id: `${id}-body-row`,
+                  nodeType: "component",
+                  name: "Body Row",
+                  label: "Body Row",
+                  componentType: "table-row",
+                  variant: "default",
+                  layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                  interactionKind: "flow",
+                  stackTier: "flow",
+                  slots: {
+                    content: createStudioSlotFrame(`${id}-body-row-slot`, "Cells", {
+                      display: "stack-h",
+                      gap: 0,
+                      children: [
+                        makeCell("name", "Name Cell", {
+                          id: `${id}-cell-name-text`,
+                          nodeType: "component",
+                          name: "Name Text",
+                          label: "{name}",
+                          componentType: "text",
+                          variant: "muted",
+                          layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                          interactionKind: "flow",
+                          stackTier: "flow",
+                        }),
+                        makeCell("status", "Status Cell", {
+                          id: `${id}-cell-status-badge`,
+                          nodeType: "component",
+                          name: "Status Badge",
+                          label: "{status}",
+                          componentType: "badge",
+                          variant: "secondary",
+                          layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                          interactionKind: "flow",
+                          stackTier: "flow",
+                        }),
+                        makeCell("updated", "Updated Cell", {
+                          id: `${id}-cell-updated-text`,
+                          nodeType: "component",
+                          name: "Updated Text",
+                          label: "{updatedAt}",
+                          componentType: "text",
+                          variant: "muted",
+                          layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                          interactionKind: "flow",
+                          stackTier: "flow",
+                        }),
+                      ],
+                    }),
+                  },
+                },
+              ],
+            }),
+          },
+        },
+        {
+          id: `${id}-footer`,
+          nodeType: "component",
+          name: "Table Footer",
+          label: "Table Footer",
+          componentType: "table-footer",
+          variant: "default",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+          slots: {
+            content: createStudioSlotFrame(`${id}-footer-slot`, "Footer Rows", {
+              display: "stack-v",
+              gap: 0,
+              children: [
+                {
+                  id: `${id}-footer-row`,
+                  nodeType: "component",
+                  name: "Footer Row",
+                  label: "Footer Row",
+                  componentType: "table-row",
+                  variant: "default",
+                  layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                  interactionKind: "flow",
+                  stackTier: "flow",
+                  slots: {
+                    content: createStudioSlotFrame(`${id}-footer-row-slot`, "Cells", {
+                      display: "stack-h",
+                      gap: 0,
+                      children: [
+                        makeCell("footer-label", "Footer Label Cell", {
+                          id: `${id}-footer-label-text`,
+                          nodeType: "component",
+                          name: "Footer Label",
+                          label: footerLabel,
+                          componentType: "text",
+                          variant: "default",
+                          layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                          interactionKind: "flow",
+                          stackTier: "flow",
+                        }),
+                        makeCell("footer-value", "Footer Value Cell", {
+                          id: `${id}-footer-value-text`,
+                          nodeType: "component",
+                          name: "Footer Value",
+                          label: footerValue,
+                          componentType: "text",
+                          variant: "default",
+                          layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                          interactionKind: "flow",
+                          stackTier: "flow",
+                        }),
+                      ],
+                    }),
+                  },
+                },
+              ],
+            }),
+          },
+        },
+        {
+          id: `${id}-caption`,
+          nodeType: "component",
+          name: "Table Caption",
+          label: captionText,
+          componentType: "table-caption",
+          variant: "default",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+          slots: {
+            content: createStudioSlotFrame(`${id}-caption-slot`, "Caption Content", {
+              display: "stack-h",
+              gap: 4,
+              children: [
+                {
+                  id: `${id}-caption-text`,
+                  nodeType: "component",
+                  name: "Caption Text",
+                  label: captionText,
+                  componentType: "text",
+                  variant: "muted",
+                  layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                  interactionKind: "flow",
+                  stackTier: "flow",
+                },
+              ],
+            }),
+          },
+        },
+      ],
+    }),
+  };
+}
+
+export function ensureTableSlots(node: StudioComponentNode): StudioComponentNode {
+  if (node.componentType !== "table") return node;
+  if (node.slots?.content) return node;
+  return {
+    ...node,
+    slots: {
+      ...(node.slots || {}),
+      ...createDefaultTableSlots(node.id, {
+        tableCaption: node.propMappings?.tableCaption,
+        tableFooterLabel: node.propMappings?.tableFooterLabel,
+        tableFooterValue: node.propMappings?.tableFooterValue,
+      }),
+    },
+  };
+}

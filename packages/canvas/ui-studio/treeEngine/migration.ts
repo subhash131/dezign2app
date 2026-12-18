@@ -17,6 +17,7 @@ import {
   createDefaultModelSelectorSlots,
   createDefaultOverlayChildren,
   createDefaultSidebarSlots,
+  createDefaultTableSlots,
 } from "./slots";
 import { createStudioSlotFrame } from "./treeOps";
 
@@ -212,7 +213,15 @@ function convertSectionBindingToStudioNode(
                 reasoningEffort: b.propMappings?.reasoningEffort,
               }),
             }
-            : {}),
+            : b.componentType === "table"
+              ? {
+                slots: createDefaultTableSlots(b.id, {
+                  tableCaption: b.propMappings?.tableCaption,
+                  tableFooterLabel: b.propMappings?.tableFooterLabel,
+                  tableFooterValue: b.propMappings?.tableFooterValue,
+                }),
+              }
+              : {}),
     layout: {
       ...baseBox,
       ...(widthRatio ? { widthMode: "relative", widthValue: widthRatio } : {}),
