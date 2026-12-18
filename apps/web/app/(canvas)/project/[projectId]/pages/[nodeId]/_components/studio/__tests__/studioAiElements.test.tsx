@@ -4,10 +4,14 @@ import { fireEvent, render } from "@testing-library/react";
 import {
   buildDefaultPageStudioRoot,
   buildDefaultStudioNode,
+  collectStudioComponentNodes,
   insertStudioNode,
+  migrateSectionsGridToStudioTree,
+  type StudioComponentNode,
 } from "@workspace/canvas";
 import { compileStudioTreeToFiles } from "@/lib/compiler/webClients/nextjs/v16/studioTreeCompiler";
 import { StudioNodeRenderer } from "../StudioNodeRenderer";
+import { normalizeStudioNodeTree } from "../studioLayoutUtils";
 
 describe("AI Elements (Chat & Model Selector) Studio primitive & compiler", () => {
   beforeEach(() => {
@@ -93,5 +97,66 @@ describe("AI Elements (Chat & Model Selector) Studio primitive & compiler", () =
     expect(uiCode).toContain("<InputGroupAddon");
     expect(uiCode).toContain("<DropdownMenu>");
     expect(uiCode).toContain("<InputGroupButton");
+  });
+
+  it("migrates legacy section model-selector bindings and upgrades single-block studio nodes into composable Model Selector Parts", () => {
+    const migrated = migrateSectionsGridToStudioTree(
+      [
+        {
+          id: "sec-ms",
+          name: "Main",
+          layout: "stack",
+          componentBindings: [
+            {
+              id: "ms-legacy",
+              name: "Model Selector",
+              label: "Model Selector",
+              componentType: "model-selector",
+              propMappings: {
+                placeholder: "Ask anything...",
+                selectedModel: "claude-sonnet-4-5",
+                reasoningEffort: "high",
+              },
+            },
+          ],
+        },
+      ],
+      { isLayout: false, pageName: "AiPage", rootId: "root-ai" },
+    );
+
+    const migratedMs = collectStudioComponentNodes(migrated).find(
+      (n) => n.componentType === "model-selector",
+    );
+    expect(migratedMs?.slots?.content?.name).toBe("Model Selector Parts");
+    expect(
+      migratedMs?.slots?.content?.children.map((c) =>
+        c.nodeType === "component" ? c.componentType : null,
+      ),
+    ).toEqual(["input-group-textarea", "input-group-addon"]);
+
+    const flatSavedMs: StudioComponentNode = {
+      id: "ms-saved",
+      nodeType: "component",
+      name: "Model Selector",
+      label: "Model Selector",
+      componentType: "model-selector",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+    };
+    const upgraded = normalizeStudioNodeTree(flatSavedMs) as StudioComponentNode;
+    expect(upgraded.slots?.content?.name).toBe("Model Selector Parts");
+    expect(upgraded.slots?.content?.children).toHaveLength(2);
+
+    const emptiedMs: StudioComponentNode = {
+      ...upgraded,
+      slots: {
+        ...upgraded.slots,
+        content: {
+          ...upgraded.slots!.content!,
+          children: [],
+        },
+      },
+    };
+    const reNormalized = normalizeStudioNodeTree(emptiedMs) as StudioComponentNode;
+    expect(reNormalized.slots?.content?.children).toHaveLength(0);
   });
 });

@@ -833,3 +833,140 @@ export function ensureChatSlots(node: StudioComponentNode): StudioComponentNode 
     },
   };
 }
+
+const DEFAULT_MODEL_OPTIONS = [
+  { id: "gpt-5", label: "GPT-5", value: "gpt-5" },
+  { id: "gpt-5-mini", label: "GPT-5 mini", value: "gpt-5-mini" },
+  { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", value: "claude-sonnet-4-5" },
+  { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", value: "claude-haiku-4-5" },
+];
+
+const DEFAULT_EFFORT_OPTIONS = [
+  { id: "low", label: "Low", value: "low" },
+  { id: "medium", label: "Medium", value: "medium" },
+  { id: "high", label: "High", value: "high" },
+];
+
+export function createDefaultModelSelectorSlots(
+  id: string,
+  options?: {
+    placeholder?: string;
+    selectedModel?: string;
+    reasoningEffort?: string;
+  },
+): Record<string, StudioFrameNode> {
+  const placeholder = options?.placeholder || "Ask the agent to change your code...";
+  const selectedModel = options?.selectedModel || "gpt-5";
+  const reasoningEffort = options?.reasoningEffort || "medium";
+  const modelLabel =
+    DEFAULT_MODEL_OPTIONS.find((m) => m.value === selectedModel)?.label ||
+    selectedModel ||
+    "GPT-5";
+  const effortLabel =
+    DEFAULT_EFFORT_OPTIONS.find((e) => e.value === reasoningEffort)?.label ||
+    reasoningEffort ||
+    "Medium";
+
+  return {
+    content: createStudioSlotFrame(`${id}-slot-content`, "Model Selector Parts", {
+      display: "stack-v",
+      gap: 0,
+      children: [
+        {
+          id: `${id}-prompt`,
+          nodeType: "component",
+          name: "Prompt Textarea",
+          label: placeholder,
+          componentType: "input-group-textarea",
+          variant: "default",
+          propMappings: { placeholder },
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+        },
+        {
+          id: `${id}-toolbar`,
+          nodeType: "component",
+          name: "Model Selector Toolbar",
+          label: "Toolbar",
+          componentType: "input-group-addon",
+          variant: "default",
+          propMappings: { addonAlign: "block-end" },
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+          slots: {
+            content: createStudioSlotFrame(`${id}-toolbar-slot`, "Toolbar Items", {
+              display: "stack-h",
+              gap: 6,
+              children: [
+                {
+                  id: `${id}-model`,
+                  nodeType: "component",
+                  name: "Model Picker",
+                  label: modelLabel,
+                  componentType: "dropdown-menu",
+                  variant: "ghost",
+                  overlayConfig: { triggerLabel: modelLabel },
+                  collectionConfig: {
+                    optionsMode: "static",
+                    options: DEFAULT_MODEL_OPTIONS,
+                  },
+                  layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                  interactionKind: "flow",
+                  stackTier: "flow",
+                },
+                {
+                  id: `${id}-effort`,
+                  nodeType: "component",
+                  name: "Reasoning Effort",
+                  label: effortLabel,
+                  componentType: "dropdown-menu",
+                  variant: "ghost",
+                  overlayConfig: { triggerLabel: effortLabel },
+                  collectionConfig: {
+                    optionsMode: "static",
+                    options: DEFAULT_EFFORT_OPTIONS,
+                  },
+                  layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                  interactionKind: "flow",
+                  stackTier: "flow",
+                },
+                {
+                  id: `${id}-send`,
+                  nodeType: "component",
+                  name: "Send Prompt",
+                  label: "Send",
+                  componentType: "input-group-button",
+                  variant: "default",
+                  propMappings: { icon: "ArrowUp", inputGroupButtonSize: "icon-sm" },
+                  layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                  interactionKind: "flow",
+                  stackTier: "flow",
+                },
+              ],
+            }),
+          },
+        },
+      ],
+    }),
+  };
+}
+
+export function ensureModelSelectorSlots(
+  node: StudioComponentNode,
+): StudioComponentNode {
+  if (node.componentType !== "model-selector") return node;
+  if (node.slots?.content) return node;
+  return {
+    ...node,
+    slots: {
+      ...(node.slots || {}),
+      ...createDefaultModelSelectorSlots(node.id, {
+        placeholder: node.propMappings?.placeholder || node.placeholder,
+        selectedModel: node.propMappings?.selectedModel,
+        reasoningEffort: node.propMappings?.reasoningEffort,
+      }),
+    },
+  };
+}

@@ -4,6 +4,7 @@ import { fireEvent, render } from "@testing-library/react";
 import {
   buildDefaultPageStudioRoot,
   buildDefaultStudioNode,
+  collectStudioComponentNodes,
   insertStudioNode,
   migrateSectionsGridToStudioTree,
   type StudioComponentNode,
@@ -127,8 +128,8 @@ describe("Chat Studio primitive & compiler", () => {
       { isLayout: false, pageName: "ChatPage", rootId: "root-chat" },
     );
 
-    const migratedChat = migrated.children.find(
-      (n): n is StudioComponentNode => n.nodeType === "component" && n.componentType === "chat",
+    const migratedChat = collectStudioComponentNodes(migrated).find(
+      (n) => n.componentType === "chat",
     );
     expect(migratedChat?.slots?.content?.name).toBe("Chat Parts");
     expect(migratedChat?.slots?.content?.children.map((c) => c.nodeType === "component" ? c.componentType : null)).toEqual([

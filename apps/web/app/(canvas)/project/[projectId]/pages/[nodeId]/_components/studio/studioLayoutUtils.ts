@@ -1,6 +1,7 @@
 import {
   buildDefaultPageStudioRoot,
   ensureChatSlots,
+  ensureModelSelectorSlots,
   ensureOverlaySlots,
   ensureSidebarGroupSlots,
   ensureSidebarSlots,
@@ -612,6 +613,7 @@ export function normalizeStudioNodeTree(node: StudioNode): StudioNode {
     nextNode = ensureSidebarGroupSlots(nextNode);
     nextNode = ensureOverlaySlots(nextNode);
     nextNode = ensureChatSlots(nextNode);
+    nextNode = ensureModelSelectorSlots(nextNode);
     if (isSidebarStudioNode(nextNode)) {
       nextNode = sanitizeSidebarStudioNode(nextNode);
     }

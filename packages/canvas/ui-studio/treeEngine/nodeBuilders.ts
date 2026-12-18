@@ -10,6 +10,7 @@ import { getDefaultBoxForComponentType } from "./layout";
 import {
   buildDefaultSidebarHeaderRow,
   createDefaultChatSlots,
+  createDefaultModelSelectorSlots,
   createDefaultOverlayChildren,
   createDefaultSidebarSlots,
 } from "./slots";
@@ -1234,99 +1235,7 @@ export function buildDefaultStudioNode(params: {
       selectedModel: "gpt-5",
       reasoningEffort: "medium",
     };
-    comp.slots = {
-      content: createStudioSlotFrame(`${id}-slot-content`, "Model Selector Parts", {
-        display: "stack-v",
-        gap: 0,
-        children: [
-          {
-            id: `${id}-prompt`,
-            nodeType: "component",
-            name: "Prompt Textarea",
-            label: "Ask the agent to change your code...",
-            componentType: "input-group-textarea",
-            variant: "default",
-            propMappings: { placeholder: "Ask the agent to change your code..." },
-            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
-            interactionKind: "flow",
-            stackTier: "flow",
-          },
-          {
-            id: `${id}-toolbar`,
-            nodeType: "component",
-            name: "Model Selector Toolbar",
-            label: "Toolbar",
-            componentType: "input-group-addon",
-            variant: "default",
-            propMappings: { addonAlign: "block-end" },
-            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
-            interactionKind: "flow",
-            stackTier: "flow",
-            slots: {
-              content: createStudioSlotFrame(`${id}-toolbar-slot`, "Toolbar Items", {
-                display: "stack-h",
-                gap: 6,
-                children: [
-                  {
-                    id: `${id}-model`,
-                    nodeType: "component",
-                    name: "Model Picker",
-                    label: "GPT-5",
-                    componentType: "dropdown-menu",
-                    variant: "ghost",
-                    overlayConfig: { triggerLabel: "GPT-5" },
-                    collectionConfig: {
-                      optionsMode: "static",
-                      options: [
-                        { id: "gpt-5", label: "GPT-5", value: "gpt-5" },
-                        { id: "gpt-5-mini", label: "GPT-5 mini", value: "gpt-5-mini" },
-                        { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", value: "claude-sonnet-4-5" },
-                        { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", value: "claude-haiku-4-5" },
-                      ],
-                    },
-                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
-                    interactionKind: "flow",
-                    stackTier: "flow",
-                  },
-                  {
-                    id: `${id}-effort`,
-                    nodeType: "component",
-                    name: "Reasoning Effort",
-                    label: "Medium",
-                    componentType: "dropdown-menu",
-                    variant: "ghost",
-                    overlayConfig: { triggerLabel: "Medium" },
-                    collectionConfig: {
-                      optionsMode: "static",
-                      options: [
-                        { id: "low", label: "Low", value: "low" },
-                        { id: "medium", label: "Medium", value: "medium" },
-                        { id: "high", label: "High", value: "high" },
-                      ],
-                    },
-                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
-                    interactionKind: "flow",
-                    stackTier: "flow",
-                  },
-                  {
-                    id: `${id}-send`,
-                    nodeType: "component",
-                    name: "Send Prompt",
-                    label: "Send",
-                    componentType: "input-group-button",
-                    variant: "default",
-                    propMappings: { icon: "ArrowUp", inputGroupButtonSize: "icon-sm" },
-                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
-                    interactionKind: "flow",
-                    stackTier: "flow",
-                  },
-                ],
-              }),
-            },
-          },
-        ],
-      }),
-    };
+    comp.slots = createDefaultModelSelectorSlots(id);
   }
 
   if (componentType === "message-scroller") {

@@ -36,9 +36,11 @@ export {
 
 export {
   createDefaultChatSlots,
+  createDefaultModelSelectorSlots,
   createDefaultOverlayChildren,
   createDefaultSidebarSlots,
   ensureChatSlots,
+  ensureModelSelectorSlots,
   ensureOverlaySlots,
   ensureSidebarGroupSlots,
   ensureSidebarSlots,

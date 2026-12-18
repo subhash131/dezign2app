@@ -14,6 +14,7 @@ import { getDefaultBoxForComponentType } from "./layout";
 import {
   buildDefaultSidebarHeaderRow,
   createDefaultChatSlots,
+  createDefaultModelSelectorSlots,
   createDefaultOverlayChildren,
   createDefaultSidebarSlots,
 } from "./slots";
@@ -203,7 +204,15 @@ function convertSectionBindingToStudioNode(
               chatAutoScroll: b.propMappings?.chatAutoScroll ?? true,
             }),
           }
-          : {}),
+          : b.componentType === "model-selector"
+            ? {
+              slots: createDefaultModelSelectorSlots(b.id, {
+                placeholder: b.propMappings?.placeholder,
+                selectedModel: b.propMappings?.selectedModel,
+                reasoningEffort: b.propMappings?.reasoningEffort,
+              }),
+            }
+            : {}),
     layout: {
       ...baseBox,
       ...(widthRatio ? { widthMode: "relative", widthValue: widthRatio } : {}),
