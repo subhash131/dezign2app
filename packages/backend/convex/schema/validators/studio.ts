@@ -566,6 +566,7 @@ export const componentPropMappingsValidator = v.object({
   alignItemWithTrigger: v.optional(v.boolean()),
   invalid: v.optional(v.boolean()),
   defaultChecked: v.optional(v.boolean()),
+  switchSize: v.optional(v.union(v.literal("sm"), v.literal("default"))),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

@@ -239,8 +239,20 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   switch: {
     componentType: "switch",
     props: [
-      { key: "label", label: "Switch Label", kind: "text", category: "content", placeholder: "Enable notifications" },
       { key: "checked", label: "Checked State", kind: "boolean", category: "input", twoWay: true, valueFormat: "boolean" },
+      { key: "defaultChecked", label: "Default Checked", kind: "boolean", category: "content", defaultValue: false },
+      {
+        key: "switchSize",
+        label: "Size",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "sm", label: "Small" },
+        ],
+      },
+      { key: "invalid", label: "Invalid (aria-invalid)", kind: "boolean", category: "content", defaultValue: false },
       ...COMMON_GUARD_PROPS,
     ],
     events: [{ event: "change", label: "On Checked Change" }],

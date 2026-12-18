@@ -58,6 +58,56 @@ import {
 } from "./brickRendererTypes";
 import { InlineBrickText } from "./InlineBrickText";
 
+function PreviewSwitch({
+  initialChecked,
+  size,
+  disabled,
+  invalid,
+  devicePreview,
+  badgeToken,
+}: {
+  initialChecked: boolean;
+  size: "sm" | "default";
+  disabled: boolean;
+  invalid: boolean;
+  devicePreview: boolean;
+  badgeToken?: string;
+}) {
+  const [checked, setChecked] = useState(initialChecked);
+  React.useEffect(() => {
+    setChecked(initialChecked);
+  }, [initialChecked]);
+
+  if (devicePreview) {
+    return (
+      <Switch
+        size={size}
+        defaultChecked={initialChecked}
+        disabled={disabled}
+        aria-invalid={invalid || undefined}
+      />
+    );
+  }
+
+  return (
+    <div
+      className="inline-flex items-center gap-1.5"
+      onClick={!disabled ? () => setChecked((prev) => !prev) : undefined}
+    >
+      <Switch
+        size={size}
+        checked={checked}
+        disabled={disabled}
+        aria-invalid={invalid || undefined}
+        className="pointer-events-none"
+      />
+      {badgeToken && (
+        <span className="text-[9px] font-mono text-sky-400 shrink-0">{badgeToken}</span>
+      )}
+    </div>
+  );
+}
+
 function PreviewCheckbox({
   initialChecked,
   disabled,
@@ -890,27 +940,31 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
     }
     case "switch": {
       const checkedPrev = resolvePreviewBinding(source, "checked", "");
-      const isChecked = resolvePreviewBool(source, "checked", true);
+      const initialChecked = resolvePreviewBool(
+        source,
+        "checked",
+        Boolean(binding.propMappings?.defaultChecked),
+      );
+      const size = binding.propMappings?.switchSize === "sm" ? "sm" : "default";
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      const isInvalid = resolvePreviewBool(
+        source,
+        "invalid",
+        Boolean(binding.propMappings?.invalid),
+      );
       return (
-        <label className="w-full h-full flex items-center justify-between gap-2 px-2 text-xs cursor-pointer">
-          <div className="flex items-center gap-2 min-w-0">
-            <Switch
-              checked={devicePreview ? undefined : isChecked}
-              defaultChecked={devicePreview ? isChecked : undefined}
-              className={cn(!devicePreview && "pointer-events-none")}
-            />
-            <InlineBrickText
-              ctx={ctx}
-              propKey="label"
-              target="label"
-              value={labelText}
-              className="truncate font-medium"
-            />
-          </div>
-          {!devicePreview && checkedPrev.badgeToken && (
-            <span className="text-[9px] font-mono text-sky-400 shrink-0">{checkedPrev.badgeToken}</span>
-          )}
-        </label>
+        <PreviewSwitch
+          initialChecked={initialChecked}
+          size={size}
+          disabled={isDisabled}
+          invalid={isInvalid}
+          devicePreview={devicePreview}
+          badgeToken={checkedPrev.badgeToken}
+        />
       );
     }
     case "checkbox": {

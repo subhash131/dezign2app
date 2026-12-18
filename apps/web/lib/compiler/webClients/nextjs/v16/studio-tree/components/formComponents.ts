@@ -292,8 +292,12 @@ export function renderFormComponentJsx(
           ? ` checked={Boolean(${chkExpr})} onCheckedChange={(c) => ${chkSetter}(c)}`
           : chkExpr
             ? ` checked={Boolean(${chkExpr})}`
-            : "";
-      return `<label className="flex items-center gap-2 text-sm cursor-pointer"><Switch${checkedProps}${disabledAttr} /><span>${labelJsx}</span></label>`;
+            : item.propMappings?.defaultChecked
+              ? " defaultChecked"
+              : "";
+      const sizeProp = item.propMappings?.switchSize === "sm" ? ' size="sm"' : "";
+      const invalidProp = item.propMappings?.invalid ? " aria-invalid" : "";
+      return `<Switch${sizeProp}${checkedProps}${invalidProp}${disabledAttr} />`;
     }
     case "checkbox": {
       ctx.addShadcnImport("@workspace/ui/components/checkbox", ["Checkbox"]);
