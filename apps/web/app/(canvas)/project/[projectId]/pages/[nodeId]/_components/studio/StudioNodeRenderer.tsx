@@ -545,7 +545,10 @@ export function StudioNodeRenderer({
           node.componentType === "card-description" ||
           node.componentType === "tabs-trigger" ||
           node.componentType === "accordion-trigger" ||
-          node.componentType === "collapsible-trigger")));
+          node.componentType === "collapsible-trigger" ||
+          node.componentType === "select-value" ||
+          node.componentType === "select-label" ||
+          node.componentType === "select-item")));
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {

@@ -149,19 +149,34 @@ export function renderFormComponentJsx(
       return `<Textarea${phAttr}${valProps}${disabledAttr}${readOnlyAttr} className="w-full" />`;
     }
     case "select": {
+      ctx.addShadcnImport("@workspace/ui/components/select", ["Select"]);
+      const valProps =
+        valExpr && setterVar
+          ? ` value={String(${valExpr} ?? "")} onValueChange={(v) => ${setterVar}(v)}`
+          : "";
+      const cc = item.collectionConfig;
+      const hasComposableSelect =
+        Boolean(item.slots?.trigger?.children.length) ||
+        Boolean(item.slots?.content?.children.length);
+      if (
+        hasComposableSelect &&
+        !(
+          cc?.optionsMode === "dynamic" &&
+          cc.itemsBinding?.kind === "state" &&
+          cc.itemsBinding.stateName
+        )
+      ) {
+        const triggerSlot = ctx.renderSlotChildrenJsx(item, "trigger", depth + 1);
+        const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<Select${valProps}${disabledAttr}>${triggerSlot}${contentSlot}</Select>`;
+      }
       ctx.addShadcnImport("@workspace/ui/components/select", [
-        "Select",
         "SelectContent",
         "SelectItem",
         "SelectTrigger",
         "SelectValue",
       ]);
       const phAttr = ctx.renderStringPropAttr(item, "placeholder", "placeholder", labelText);
-      const valProps =
-        valExpr && setterVar
-          ? ` value={String(${valExpr} ?? "")} onValueChange={(v) => ${setterVar}(v)}`
-          : "";
-      const cc = item.collectionConfig;
       let itemsJsx = `<SelectItem value="option-1">Option 1</SelectItem><SelectItem value="option-2">Option 2</SelectItem>`;
       if (
         cc?.optionsMode === "dynamic" &&
@@ -182,6 +197,43 @@ export function renderFormComponentJsx(
           .join("");
       }
       return `<Select${valProps}${disabledAttr}><SelectTrigger className="w-full"><SelectValue${phAttr} /></SelectTrigger><SelectContent>${itemsJsx}</SelectContent></Select>`;
+    }
+    case "select-trigger": {
+      ctx.addShadcnImport("@workspace/ui/components/select", ["SelectTrigger"]);
+      const sizeProp = item.propMappings?.selectSize === "sm" ? ' size="sm"' : "";
+      const invalidProp = item.propMappings?.invalid ? " aria-invalid" : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<SelectTrigger${sizeProp}${invalidProp}${disabledAttr} className="w-full">${contentSlot}</SelectTrigger>`;
+    }
+    case "select-value": {
+      ctx.addShadcnImport("@workspace/ui/components/select", ["SelectValue"]);
+      const phAttr = ctx.renderStringPropAttr(item, "placeholder", "placeholder", labelText);
+      return `<SelectValue${phAttr} />`;
+    }
+    case "select-content": {
+      ctx.addShadcnImport("@workspace/ui/components/select", ["SelectContent"]);
+      const posProp =
+        item.propMappings?.alignItemWithTrigger === false ? ' position="popper"' : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<SelectContent${posProp}>${contentSlot}</SelectContent>`;
+    }
+    case "select-group": {
+      ctx.addShadcnImport("@workspace/ui/components/select", ["SelectGroup"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<SelectGroup>${contentSlot}</SelectGroup>`;
+    }
+    case "select-label": {
+      ctx.addShadcnImport("@workspace/ui/components/select", ["SelectLabel"]);
+      return `<SelectLabel>${labelJsx}</SelectLabel>`;
+    }
+    case "select-item": {
+      ctx.addShadcnImport("@workspace/ui/components/select", ["SelectItem"]);
+      const val = item.propMappings?.value || item.id;
+      return `<SelectItem value=${JSON.stringify(val)}${disabledAttr}>${labelJsx}</SelectItem>`;
+    }
+    case "select-separator": {
+      ctx.addShadcnImport("@workspace/ui/components/select", ["SelectSeparator"]);
+      return `<SelectSeparator />`;
     }
     case "combobox": {
       ctx.addShadcnImport("@workspace/ui/components/select", [

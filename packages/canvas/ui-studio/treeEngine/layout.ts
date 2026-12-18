@@ -210,6 +210,7 @@ export function getDefaultBoxForComponentType(
     case "card-action":
     case "tabs-list":
     case "tabs-trigger":
+    case "select-value":
       return { position: "relative", widthMode: "hug", heightMode: "hug" };
     case "card":
     case "card-header":
@@ -243,6 +244,12 @@ export function getDefaultBoxForComponentType(
     case "input-otp":
     case "textarea":
     case "select":
+    case "select-trigger":
+    case "select-content":
+    case "select-group":
+    case "select-label":
+    case "select-item":
+    case "select-separator":
     case "combobox":
     case "radio-group":
     case "field":

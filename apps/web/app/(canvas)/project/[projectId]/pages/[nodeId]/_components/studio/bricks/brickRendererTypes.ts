@@ -76,6 +76,19 @@ export interface StudioAccordionContextValue {
 
 export const StudioAccordionContext = React.createContext<StudioAccordionContextValue | null>(null);
 
+export interface StudioSelectContextValue {
+  inSelect: boolean;
+  inSelectTrigger?: boolean;
+  inSelectContent?: boolean;
+  inSelectGroup?: boolean;
+  open: boolean;
+  value: string;
+  onToggleOpen: () => void;
+  onSelectValue: (value: string) => void;
+}
+
+export const StudioSelectContext = React.createContext<StudioSelectContextValue | null>(null);
+
 export interface StudioCollapsibleContextValue {
   inCollapsible: boolean;
   open: boolean;
@@ -206,6 +219,7 @@ export interface StudioBrickRenderContext {
   inPopoverContext: boolean;
   tabsContext: StudioTabsContextValue | null;
   accordionContext: StudioAccordionContextValue | null;
+  selectContext: StudioSelectContextValue | null;
   collapsibleContext: StudioCollapsibleContextValue | null;
   overlayKind?: StudioOverlayKind;
   overlayInPortal?: boolean;

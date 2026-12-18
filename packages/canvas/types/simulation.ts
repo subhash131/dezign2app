@@ -293,6 +293,11 @@ export interface ComponentPropMappings {
   selectionMode?: "single" | "multiple";
   collapsible?: boolean;
 
+  // Select
+  selectSize?: "sm" | "default";
+  alignItemWithTrigger?: boolean;
+  invalid?: boolean;
+
   // Collapsible
   defaultOpen?: boolean;
 
@@ -430,6 +435,13 @@ export type ComponentBindingType =
   | "checkbox"
   | "radio-group"
   | "select"
+  | "select-trigger"
+  | "select-value"
+  | "select-content"
+  | "select-group"
+  | "select-label"
+  | "select-item"
+  | "select-separator"
   | "combobox"
   | "slider"
   | "toggle"

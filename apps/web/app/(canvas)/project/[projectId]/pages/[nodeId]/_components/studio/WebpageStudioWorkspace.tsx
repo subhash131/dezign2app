@@ -992,6 +992,32 @@ export function WebpageStudioWorkspace({
               : selected.slots.content.id;
         } else if (
           selected?.nodeType === "component" &&
+          selected.componentType === "select" &&
+          selected.slots
+        ) {
+          if (componentType === "select-trigger" && selected.slots.trigger) {
+            targetFrameId = selected.slots.trigger.id;
+          } else if (componentType === "select-content" && selected.slots.content) {
+            targetFrameId = selected.slots.content.id;
+          } else if (
+            componentType === "select-group" ||
+            componentType === "select-label" ||
+            componentType === "select-item" ||
+            componentType === "select-separator"
+          ) {
+            const contentNode = selected.slots.content?.children.find(
+              (c) => c.nodeType === "component" && c.componentType === "select-content",
+            );
+            const contentTarget =
+              contentNode && contentNode.nodeType === "component"
+                ? contentNode.slots?.content
+                : selected.slots.content;
+            if (contentTarget) {
+              targetFrameId = contentTarget.id;
+            }
+          }
+        } else if (
+          selected?.nodeType === "component" &&
           selected.slots &&
           (selected.interactionKind === "overlay" ||
             selected.componentType === "sidebar" ||
@@ -1000,7 +1026,10 @@ export function WebpageStudioWorkspace({
             selected.componentType === "scroll-area" ||
             selected.componentType === "tabs-list" ||
             selected.componentType === "accordion-content" ||
-            selected.componentType === "collapsible-content") &&
+            selected.componentType === "collapsible-content" ||
+            selected.componentType === "select-trigger" ||
+            selected.componentType === "select-content" ||
+            selected.componentType === "select-group") &&
           componentType !== "sidebar" &&
           componentType !== "topbar"
         ) {

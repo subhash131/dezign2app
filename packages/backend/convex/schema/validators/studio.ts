@@ -560,6 +560,11 @@ export const componentPropMappingsValidator = v.object({
   value: v.optional(v.string()),
   variant: v.optional(v.string()),
   defaultOpen: v.optional(v.boolean()),
+  selectionMode: v.optional(v.union(v.literal("single"), v.literal("multiple"))),
+  collapsible: v.optional(v.boolean()),
+  selectSize: v.optional(v.union(v.literal("sm"), v.literal("default"))),
+  alignItemWithTrigger: v.optional(v.boolean()),
+  invalid: v.optional(v.boolean()),
 
   sidebarTitle: v.optional(v.string()),
   sidebarSubtitle: v.optional(v.string()),

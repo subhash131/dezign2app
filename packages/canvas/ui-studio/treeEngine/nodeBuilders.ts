@@ -834,6 +834,196 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "select") {
+    comp.slots = {
+      trigger: createStudioSlotFrame(`${id}-slot-trigger`, "Select Trigger", {
+        display: "stack-v",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-trigger`,
+            nodeType: "component",
+            name: "Select Trigger",
+            label: "Select Trigger",
+            componentType: "select-trigger",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-trigger-slot`, "Trigger Value", {
+                display: "stack-h",
+                gap: 4,
+                children: [
+                  {
+                    id: `${id}-value`,
+                    nodeType: "component",
+                    name: "Select Value",
+                    label: "Select an option",
+                    componentType: "select-value",
+                    variant: "default",
+                    propMappings: { placeholder: "Select an option" },
+                    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+      content: createStudioSlotFrame(`${id}-slot-content`, "Select Content", {
+        display: "stack-v",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-content`,
+            nodeType: "component",
+            name: "Select Content",
+            label: "Select Content",
+            componentType: "select-content",
+            variant: "default",
+            propMappings: { alignItemWithTrigger: true },
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-content-slot`, "Select Items", {
+                display: "stack-v",
+                gap: 2,
+                children: [
+                  {
+                    id: `${id}-group-1`,
+                    nodeType: "component",
+                    name: "Select Group",
+                    label: "Options",
+                    componentType: "select-group",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                    slots: {
+                      content: createStudioSlotFrame(`${id}-group-1-slot`, "Group Items", {
+                        display: "stack-v",
+                        gap: 2,
+                        children: [
+                          {
+                            id: `${id}-label-1`,
+                            nodeType: "component",
+                            name: "Options",
+                            label: "Options",
+                            componentType: "select-label",
+                            variant: "default",
+                            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          },
+                          {
+                            id: `${id}-item-1`,
+                            nodeType: "component",
+                            name: "Light",
+                            label: "Light",
+                            componentType: "select-item",
+                            variant: "default",
+                            propMappings: { value: "light" },
+                            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          },
+                          {
+                            id: `${id}-item-2`,
+                            nodeType: "component",
+                            name: "Dark",
+                            label: "Dark",
+                            componentType: "select-item",
+                            variant: "default",
+                            propMappings: { value: "dark" },
+                            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          },
+                          {
+                            id: `${id}-item-3`,
+                            nodeType: "component",
+                            name: "System",
+                            label: "System",
+                            componentType: "select-item",
+                            variant: "default",
+                            propMappings: { value: "system" },
+                            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "select-trigger") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Trigger Value", {
+        display: "stack-h",
+        gap: 4,
+        children: [
+          {
+            id: `${id}-value`,
+            nodeType: "component",
+            name: "Select Value",
+            label: "Select an option",
+            componentType: "select-value",
+            variant: "default",
+            propMappings: { placeholder: "Select an option" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "select-value") {
+    comp.label = name === "Select Value" ? "Select an option" : name;
+    comp.propMappings = { placeholder: comp.label };
+  }
+
+  if (componentType === "select-content") {
+    comp.propMappings = { alignItemWithTrigger: true };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Select Items", {
+        display: "stack-v",
+        gap: 2,
+      }),
+    };
+  }
+
+  if (componentType === "select-group") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Group Items", {
+        display: "stack-v",
+        gap: 2,
+      }),
+    };
+  }
+
+  if (componentType === "select-label") {
+    comp.label = name === "Select Label" ? "Options" : name;
+  }
+
+  if (componentType === "select-item") {
+    comp.label = name === "Select Item" ? "Option" : name;
+    comp.propMappings = { value: "option-1" };
+  }
+
   if (componentType === "accordion-item") {
     comp.propMappings = { value: "acc-1" };
     comp.slots = {

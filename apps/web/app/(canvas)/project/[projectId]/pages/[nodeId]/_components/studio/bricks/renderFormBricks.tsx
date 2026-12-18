@@ -26,7 +26,10 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
@@ -48,8 +51,58 @@ import {
   resolvePreviewBool,
   resolvePreviewNum,
 } from "../studioBindingPreview";
-import type { BrickCollectionOption, StudioBrickRenderContext } from "./brickRendererTypes";
+import {
+  StudioSelectContext,
+  type BrickCollectionOption,
+  type StudioBrickRenderContext,
+} from "./brickRendererTypes";
 import { InlineBrickText } from "./InlineBrickText";
+
+function InteractiveComposableSelect({
+  defaultValue,
+  devicePreview,
+  children,
+}: {
+  defaultValue: string;
+  devicePreview: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(defaultValue);
+
+  const onToggleOpen = React.useCallback(() => {
+    setOpen((prev) => !prev);
+  }, []);
+
+  const onSelectValue = React.useCallback((nextVal: string) => {
+    setValue(nextVal);
+    setOpen(false);
+  }, []);
+
+  return (
+    <StudioSelectContext.Provider
+      value={{
+        inSelect: true,
+        open,
+        value,
+        onToggleOpen,
+        onSelectValue,
+      }}
+    >
+      {devicePreview ? (
+        <Select value={value || undefined} onValueChange={onSelectValue}>
+          {children}
+        </Select>
+      ) : (
+        <Select value={value || undefined} open={false}>
+          <div data-slot="select" className="relative w-full flex flex-col gap-1">
+            {children}
+          </div>
+        </Select>
+      )}
+    </StudioSelectContext.Provider>
+  );
+}
 
 function PreviewOtpInput({
   length,
@@ -240,6 +293,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
     labelText,
     devicePreview,
     buttonJustifyClass,
+    slots,
     defaultOptions,
     renderSlotOrFallback,
     onNavigateRoute,
@@ -462,8 +516,27 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       );
     }
     case "select": {
+      const hasComposableSelect =
+        Boolean(slots?.trigger?.children.length) ||
+        Boolean(slots?.content?.children.length);
       const placeholder = resolvePreviewBinding(source, "placeholder", labelText).text;
       const valPrev = resolvePreviewBinding(source, "value", "");
+      if (hasComposableSelect) {
+        const defaultVal =
+          valPrev.text ||
+          (typeof binding.propMappings?.defaultValue === "string"
+            ? binding.propMappings.defaultValue
+            : "");
+        return (
+          <InteractiveComposableSelect
+            defaultValue={defaultVal}
+            devicePreview={devicePreview}
+          >
+            {slots?.trigger ? renderSlotOrFallback("trigger", null) : null}
+            {slots?.content ? renderSlotOrFallback("content", null) : null}
+          </InteractiveComposableSelect>
+        );
+      }
       return (
         <div className="w-full h-full flex flex-col justify-center gap-1">
           <div className="flex items-center justify-between gap-1">
@@ -492,6 +565,238 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           </Select>
         </div>
       );
+    }
+    case "select-trigger": {
+      const size = binding.propMappings?.selectSize === "sm" ? "sm" : "default";
+      const isInvalid = resolvePreviewBool(
+        source,
+        "invalid",
+        Boolean(binding.propMappings?.invalid),
+      );
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      const triggerCtx = ctx.selectContext
+        ? { ...ctx.selectContext, inSelectTrigger: true }
+        : {
+            inSelect: true,
+            inSelectTrigger: true,
+            open: false,
+            value: "",
+            onToggleOpen: () => {},
+            onSelectValue: () => {},
+          };
+      const inner = slots?.content ? (
+        renderSlotOrFallback("content", null)
+      ) : (
+        <SelectValue placeholder={labelText || "Select an option"} />
+      );
+      if (devicePreview && ctx.selectContext?.inSelect) {
+        return (
+          <SelectTrigger
+            size={size}
+            disabled={isDisabled}
+            aria-invalid={isInvalid || undefined}
+            className="w-full text-xs"
+          >
+            <StudioSelectContext.Provider value={triggerCtx}>
+              {inner}
+            </StudioSelectContext.Provider>
+          </SelectTrigger>
+        );
+      }
+      const triggerBtn = (
+        <div
+          className="w-full"
+          onClick={
+            !devicePreview && ctx.selectContext?.inSelect
+              ? () => ctx.selectContext?.onToggleOpen()
+              : undefined
+          }
+        >
+          <SelectTrigger
+            size={size}
+            disabled={isDisabled}
+            aria-invalid={isInvalid || undefined}
+            className={cn("w-full text-xs", !devicePreview && "pointer-events-none")}
+          >
+            <StudioSelectContext.Provider value={triggerCtx}>
+              {inner}
+            </StudioSelectContext.Provider>
+          </SelectTrigger>
+        </div>
+      );
+      if (ctx.selectContext?.inSelect) {
+        return triggerBtn;
+      }
+      return <Select>{triggerBtn}</Select>;
+    }
+    case "select-value": {
+      const placeholder = resolvePreviewBinding(
+        source,
+        "placeholder",
+        labelText || "Select an option",
+      ).text;
+      if (devicePreview && ctx.selectContext?.inSelect) {
+        return <SelectValue placeholder={placeholder} />;
+      }
+      const selectedVal = ctx.selectContext?.value;
+      return (
+        <span
+          data-slot="select-value"
+          className={cn(
+            "text-xs truncate",
+            !selectedVal && "text-muted-foreground",
+          )}
+        >
+          {selectedVal || placeholder}
+        </span>
+      );
+    }
+    case "select-content": {
+      const alignItemWithTrigger = resolvePreviewBool(
+        source,
+        "alignItemWithTrigger",
+        binding.propMappings?.alignItemWithTrigger !== false,
+      );
+      const contentCtx = ctx.selectContext
+        ? { ...ctx.selectContext, inSelectContent: true }
+        : {
+            inSelect: true,
+            inSelectContent: true,
+            open: true,
+            value: "",
+            onToggleOpen: () => {},
+            onSelectValue: () => {},
+          };
+      const inner = slots?.content ? (
+        renderSlotOrFallback("content", null)
+      ) : (
+        <div className="px-2 py-1.5 text-[10px] text-muted-foreground">
+          Drop Select Group or Select Item
+        </div>
+      );
+      if (devicePreview && ctx.selectContext?.inSelect) {
+        return (
+          <SelectContent position={alignItemWithTrigger ? "item-aligned" : "popper"}>
+            <StudioSelectContext.Provider value={contentCtx}>
+              {inner}
+            </StudioSelectContext.Provider>
+          </SelectContent>
+        );
+      }
+      if (ctx.selectContext?.inSelect && !ctx.selectContext.open) {
+        return <></>;
+      }
+      return (
+        <div
+          data-slot="select-content"
+          className="bg-popover text-popover-foreground ring-foreground/10 w-full min-w-32 rounded-lg p-1 shadow-md ring-1"
+        >
+          <StudioSelectContext.Provider value={contentCtx}>
+            {inner}
+          </StudioSelectContext.Provider>
+        </div>
+      );
+    }
+    case "select-group": {
+      const groupCtx = ctx.selectContext
+        ? { ...ctx.selectContext, inSelectGroup: true }
+        : {
+            inSelect: true,
+            inSelectContent: true,
+            inSelectGroup: true,
+            open: true,
+            value: "",
+            onToggleOpen: () => {},
+            onSelectValue: () => {},
+          };
+      const inner = slots?.content ? (
+        renderSlotOrFallback("content", null)
+      ) : (
+        <div className="px-2 py-1 text-[10px] text-muted-foreground">
+          Drop Select Label or Select Item
+        </div>
+      );
+      if (devicePreview && ctx.selectContext?.inSelectContent) {
+        return (
+          <SelectGroup>
+            <StudioSelectContext.Provider value={groupCtx}>
+              {inner}
+            </StudioSelectContext.Provider>
+          </SelectGroup>
+        );
+      }
+      return (
+        <div data-slot="select-group" className="scroll-my-1 p-1 flex flex-col gap-0.5">
+          <StudioSelectContext.Provider value={groupCtx}>
+            {inner}
+          </StudioSelectContext.Provider>
+        </div>
+      );
+    }
+    case "select-label": {
+      const text = resolvePreviewBinding(source, "label", labelText || "Options").text;
+      if (devicePreview && ctx.selectContext?.inSelectGroup) {
+        return <SelectLabel>{text}</SelectLabel>;
+      }
+      return (
+        <div
+          data-slot="select-label"
+          className="text-muted-foreground px-2 py-1.5 text-xs"
+        >
+          {text}
+        </div>
+      );
+    }
+    case "select-item": {
+      const itemVal =
+        resolvePreviewBinding(source, "value", binding.propMappings?.value || binding.id).text ||
+        binding.id;
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      const itemLabel = resolvePreviewBinding(
+        source,
+        "label",
+        labelText || itemVal,
+      ).text;
+      if (devicePreview && ctx.selectContext?.inSelectContent) {
+        return (
+          <SelectItem value={itemVal} disabled={isDisabled}>
+            {itemLabel}
+          </SelectItem>
+        );
+      }
+      const isSelectedItem = ctx.selectContext?.value === itemVal;
+      return (
+        <div
+          data-slot="select-item"
+          data-disabled={isDisabled ? "true" : undefined}
+          onClick={
+            !devicePreview && !isDisabled && ctx.selectContext?.inSelect
+              ? () => ctx.selectContext?.onSelectValue(itemVal)
+              : undefined
+          }
+          className={cn(
+            "relative flex w-full items-center justify-between rounded-md py-1.5 pr-6 pl-2 text-xs select-none hover:bg-accent hover:text-accent-foreground",
+            isDisabled && "pointer-events-none opacity-50",
+          )}
+        >
+          <span className="truncate">{itemLabel}</span>
+          {isSelectedItem && <Check className="size-3.5 absolute right-2" />}
+        </div>
+      );
+    }
+    case "select-separator": {
+      if (devicePreview && ctx.selectContext?.inSelectContent) {
+        return <SelectSeparator />;
+      }
+      return <div data-slot="select-separator" className="bg-border/50 -mx-1 my-1 h-px" />;
     }
     case "combobox": {
       const placeholder = resolvePreviewBinding(source, "placeholder", "Search...").text;

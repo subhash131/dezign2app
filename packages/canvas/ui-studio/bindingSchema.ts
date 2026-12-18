@@ -263,7 +263,73 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
       ...COMMON_GUARD_PROPS,
     ],
     events: [{ event: "change", label: "On Value Change" }],
+    slots: [
+      { key: "trigger", label: "Select Trigger" },
+      { key: "content", label: "Select Content" },
+    ],
     supportsOptions: true,
+  },
+  "select-trigger": {
+    componentType: "select-trigger",
+    props: [
+      {
+        key: "selectSize",
+        label: "Size",
+        kind: "enum",
+        category: "content",
+        defaultValue: "default",
+        enumOptions: [
+          { value: "default", label: "Default" },
+          { value: "sm", label: "Small" },
+        ],
+      },
+      { key: "invalid", label: "Invalid (aria-invalid)", kind: "boolean", category: "content", defaultValue: false },
+      { key: "disabled", label: "Disabled", kind: "boolean", category: "content", defaultValue: false },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Trigger Content" }],
+  },
+  "select-value": {
+    componentType: "select-value",
+    props: [
+      { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Select an option" },
+    ],
+    events: [],
+  },
+  "select-content": {
+    componentType: "select-content",
+    props: [
+      { key: "alignItemWithTrigger", label: "Align With Trigger", kind: "boolean", category: "content", defaultValue: true },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Dropdown Items" }],
+  },
+  "select-group": {
+    componentType: "select-group",
+    props: [],
+    events: [],
+    slots: [{ key: "content", label: "Group Items" }],
+  },
+  "select-label": {
+    componentType: "select-label",
+    props: [
+      { key: "label", label: "Group Label", kind: "text", category: "content", placeholder: "Options" },
+    ],
+    events: [],
+  },
+  "select-item": {
+    componentType: "select-item",
+    props: [
+      { key: "label", label: "Item Label", kind: "text", category: "content", placeholder: "Option 1" },
+      { key: "value", label: "Item Value", kind: "text", category: "content", placeholder: "option-1" },
+      { key: "disabled", label: "Disabled", kind: "boolean", category: "content", defaultValue: false },
+    ],
+    events: [],
+  },
+  "select-separator": {
+    componentType: "select-separator",
+    props: [],
+    events: [],
   },
   combobox: {
     componentType: "combobox",
