@@ -52,11 +52,52 @@ import {
   resolvePreviewNum,
 } from "../studioBindingPreview";
 import {
+  StudioRadioGroupContext,
   StudioSelectContext,
   type BrickCollectionOption,
   type StudioBrickRenderContext,
 } from "./brickRendererTypes";
 import { InlineBrickText } from "./InlineBrickText";
+
+function InteractiveComposableRadioGroup({
+  defaultValue,
+  orientation,
+  disabled,
+  devicePreview,
+  children,
+}: {
+  defaultValue: string;
+  orientation: "vertical" | "horizontal";
+  disabled: boolean;
+  devicePreview: boolean;
+  children: React.ReactNode;
+}) {
+  const [value, setValue] = useState(defaultValue);
+  React.useEffect(() => {
+    setValue(defaultValue);
+  }, [defaultValue]);
+
+  return (
+    <StudioRadioGroupContext.Provider
+      value={{
+        inRadioGroup: true,
+        value,
+        onSelectValue: setValue,
+      }}
+    >
+      <RadioGroup
+        value={devicePreview ? undefined : value}
+        defaultValue={devicePreview ? defaultValue : undefined}
+        onValueChange={devicePreview ? setValue : undefined}
+        orientation={orientation}
+        disabled={disabled}
+        className={cn(orientation === "horizontal" && "flex flex-row items-center gap-4")}
+      >
+        {children}
+      </RadioGroup>
+    </StudioRadioGroupContext.Provider>
+  );
+}
 
 function PreviewSwitch({
   initialChecked,
@@ -908,6 +949,38 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       );
     }
     case "radio-group": {
+      if (slots?.content?.children.length) {
+        const defaultVal =
+          resolvePreviewBinding(
+            source,
+            "defaultValue",
+            binding.propMappings?.defaultValue !== undefined
+              ? String(binding.propMappings.defaultValue)
+              : "option-one",
+          ).text.trim() || "option-one";
+        const orientationRaw = resolvePreviewBinding(
+          source,
+          "orientation",
+          binding.propMappings?.orientation || "vertical",
+        ).text;
+        const orientation: "vertical" | "horizontal" =
+          orientationRaw === "horizontal" ? "horizontal" : "vertical";
+        const isDisabled = resolvePreviewBool(
+          source,
+          "disabled",
+          Boolean(binding.propMappings?.disabled),
+        );
+        return (
+          <InteractiveComposableRadioGroup
+            defaultValue={defaultVal}
+            orientation={orientation}
+            disabled={isDisabled}
+            devicePreview={devicePreview}
+          >
+            {renderSlotOrFallback("content", null)}
+          </InteractiveComposableRadioGroup>
+        );
+      }
       const valPrev = resolvePreviewBinding(source, "value", "");
       return (
         <div className="w-full h-full flex flex-col gap-1.5">
@@ -937,6 +1010,48 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           </RadioGroup>
         </div>
       );
+    }
+    case "radio-group-item": {
+      const itemVal =
+        resolvePreviewBinding(source, "value", binding.propMappings?.value || binding.id).text ||
+        binding.id;
+      const itemLabel = resolvePreviewBinding(source, "label", binding.label ?? "").text;
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      const isInvalid = resolvePreviewBool(
+        source,
+        "invalid",
+        Boolean(binding.propMappings?.invalid),
+      );
+      const itemEl = (
+        <div
+          className="inline-flex items-center gap-2"
+          onClick={
+            !devicePreview && !isDisabled && ctx.radioGroupContext?.inRadioGroup
+              ? () => ctx.radioGroupContext?.onSelectValue(itemVal)
+              : undefined
+          }
+        >
+          <RadioGroupItem
+            value={itemVal}
+            disabled={isDisabled}
+            aria-invalid={isInvalid || undefined}
+            className={cn(!devicePreview && "pointer-events-none")}
+          />
+          {itemLabel && (
+            <span className={cn("text-xs font-medium truncate", isDisabled && "opacity-50")}>
+              {itemLabel}
+            </span>
+          )}
+        </div>
+      );
+      if (ctx.radioGroupContext?.inRadioGroup) {
+        return itemEl;
+      }
+      return <RadioGroup defaultValue={itemVal}>{itemEl}</RadioGroup>;
     }
     case "switch": {
       const checkedPrev = resolvePreviewBinding(source, "checked", "");

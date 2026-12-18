@@ -89,6 +89,14 @@ export interface StudioSelectContextValue {
 
 export const StudioSelectContext = React.createContext<StudioSelectContextValue | null>(null);
 
+export interface StudioRadioGroupContextValue {
+  inRadioGroup: boolean;
+  value: string;
+  onSelectValue: (value: string) => void;
+}
+
+export const StudioRadioGroupContext = React.createContext<StudioRadioGroupContextValue | null>(null);
+
 export interface StudioCollapsibleContextValue {
   inCollapsible: boolean;
   open: boolean;
@@ -220,6 +228,7 @@ export interface StudioBrickRenderContext {
   tabsContext: StudioTabsContextValue | null;
   accordionContext: StudioAccordionContextValue | null;
   selectContext: StudioSelectContextValue | null;
+  radioGroupContext: StudioRadioGroupContextValue | null;
   collapsibleContext: StudioCollapsibleContextValue | null;
   overlayKind?: StudioOverlayKind;
   overlayInPortal?: boolean;

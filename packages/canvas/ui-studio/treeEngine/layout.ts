@@ -211,6 +211,7 @@ export function getDefaultBoxForComponentType(
     case "tabs-list":
     case "tabs-trigger":
     case "select-value":
+    case "radio-group-item":
       return { position: "relative", widthMode: "hug", heightMode: "hug" };
     case "card":
     case "card-header":

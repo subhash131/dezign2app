@@ -834,6 +834,47 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "radio-group") {
+    comp.propMappings = { defaultValue: "option-one" };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Radio Items", {
+        display: "stack-v",
+        gap: 8,
+        children: [
+          {
+            id: `${id}-item-1`,
+            nodeType: "component",
+            name: "Option One",
+            label: "Option One",
+            componentType: "radio-group-item",
+            variant: "default",
+            propMappings: { value: "option-one" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-item-2`,
+            nodeType: "component",
+            name: "Option Two",
+            label: "Option Two",
+            componentType: "radio-group-item",
+            variant: "default",
+            propMappings: { value: "option-two" },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "radio-group-item") {
+    comp.label = name === "Radio Group Item" ? "Option" : name;
+    comp.propMappings = { value: id };
+  }
+
   if (componentType === "select") {
     comp.slots = {
       trigger: createStudioSlotFrame(`${id}-slot-trigger`, "Select Trigger", {

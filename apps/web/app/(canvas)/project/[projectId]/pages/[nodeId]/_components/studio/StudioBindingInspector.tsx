@@ -692,7 +692,8 @@ export function StudioBindingInspector({
       )}
 
       {/* 3. Collection Options Builder (Select, RadioGroup, Combobox, ToggleGroup, ButtonGroup, Breadcrumb, DropdownMenu) */}
-      {schema.supportsOptions && (
+      {schema.supportsOptions &&
+        !(selectedNode.componentType === "radio-group" && selectedNode.slots?.content) && (
         <div className="space-y-2 pt-2 border-t border-border/50">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">

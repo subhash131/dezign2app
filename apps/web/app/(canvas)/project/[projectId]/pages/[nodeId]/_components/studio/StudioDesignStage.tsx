@@ -954,7 +954,8 @@ export function StudioDesignStage({
           targetNode.componentType === "collapsible-content" ||
           targetNode.componentType === "select-trigger" ||
           targetNode.componentType === "select-content" ||
-          targetNode.componentType === "select-group") &&
+          targetNode.componentType === "select-group" ||
+          targetNode.componentType === "radio-group") &&
         targetNode.slots?.content &&
         draggedType !== "sidebar" &&
         draggedType !== "topbar" &&
@@ -971,7 +972,8 @@ export function StudioDesignStage({
         !(targetNode.componentType === "collapsible-content" && draggedType === "collapsible-content") &&
         !(targetNode.componentType === "select-trigger" && draggedType === "select-trigger") &&
         !(targetNode.componentType === "select-content" && draggedType === "select-content") &&
-        !(targetNode.componentType === "select-group" && draggedType === "select-group")
+        !(targetNode.componentType === "select-group" && draggedType === "select-group") &&
+        !(targetNode.componentType === "radio-group" && draggedType === "radio-group")
       ) {
         const rect = nodeEl?.getBoundingClientRect();
         const inEdgeBand =
@@ -988,7 +990,8 @@ export function StudioDesignStage({
             targetNode.componentType === "collapsible-content" ||
             targetNode.componentType === "select-trigger" ||
             targetNode.componentType === "select-content" ||
-            targetNode.componentType === "select-group") &&
+            targetNode.componentType === "select-group" ||
+            targetNode.componentType === "radio-group") &&
           rect &&
           rect.height > 0 &&
           (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||

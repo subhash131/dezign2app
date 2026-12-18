@@ -261,15 +261,26 @@ export function renderFormComponentJsx(
       return `<Select${valProps}${disabledAttr}><SelectTrigger className="w-full"><SelectValue${phAttr} /></SelectTrigger><SelectContent>${itemsJsx}</SelectContent></Select>`;
     }
     case "radio-group": {
-      ctx.addShadcnImport("@workspace/ui/components/radio-group", [
-        "RadioGroup",
-        "RadioGroupItem",
-      ]);
-      ctx.addShadcnImport("@workspace/ui/components/label", ["Label"]);
+      ctx.addShadcnImport("@workspace/ui/components/radio-group", ["RadioGroup"]);
       const valProps =
         valExpr && setterVar
           ? ` value={String(${valExpr} ?? "")} onValueChange={(v) => ${setterVar}(v)}`
           : "";
+      const defaultVal =
+        typeof item.propMappings?.defaultValue === "string" &&
+        item.propMappings.defaultValue.trim()
+          ? item.propMappings.defaultValue.trim()
+          : undefined;
+      const defaultValProp =
+        !valProps && defaultVal ? ` defaultValue=${JSON.stringify(defaultVal)}` : "";
+      const orientationProp =
+        item.propMappings?.orientation === "horizontal" ? ' orientation="horizontal"' : "";
+      if (item.slots?.content?.children.length) {
+        const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<RadioGroup${valProps}${defaultValProp}${orientationProp}${disabledAttr}>${contentSlot}</RadioGroup>`;
+      }
+      ctx.addShadcnImport("@workspace/ui/components/radio-group", ["RadioGroupItem"]);
+      ctx.addShadcnImport("@workspace/ui/components/label", ["Label"]);
       const opts = item.collectionConfig?.options || [
         { id: "opt-1", label: "Option 1", value: "option-1" },
         { id: "opt-2", label: "Option 2", value: "option-2" },
@@ -280,7 +291,18 @@ export function renderFormComponentJsx(
             `<div key=${JSON.stringify(o.id)} className="flex items-center gap-2"><RadioGroupItem value=${JSON.stringify(o.value)} id=${JSON.stringify(`${safeId}_${o.id}`)} /><Label htmlFor=${JSON.stringify(`${safeId}_${o.id}`)}>${o.label}</Label></div>`,
         )
         .join("");
-      return `<RadioGroup${valProps}${disabledAttr}>${itemsJsx}</RadioGroup>`;
+      return `<RadioGroup${valProps}${defaultValProp}${orientationProp}${disabledAttr}>${itemsJsx}</RadioGroup>`;
+    }
+    case "radio-group-item": {
+      ctx.addShadcnImport("@workspace/ui/components/radio-group", ["RadioGroupItem"]);
+      const val = item.propMappings?.value || item.id;
+      const invalidProp = item.propMappings?.invalid ? " aria-invalid" : "";
+      const hasLabel = Boolean(item.label?.trim()) || Boolean(item.bindings?.label);
+      if (hasLabel) {
+        ctx.addShadcnImport("@workspace/ui/components/label", ["Label"]);
+        return `<div className="flex items-center gap-2"><RadioGroupItem value=${JSON.stringify(val)} id=${JSON.stringify(safeId)}${invalidProp}${disabledAttr} /><Label htmlFor=${JSON.stringify(safeId)}>${labelJsx}</Label></div>`;
+      }
+      return `<RadioGroupItem value=${JSON.stringify(val)}${invalidProp}${disabledAttr} />`;
     }
     case "switch": {
       ctx.addShadcnImport("@workspace/ui/components/switch", ["Switch"]);

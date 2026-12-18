@@ -260,12 +260,34 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   "radio-group": {
     componentType: "radio-group",
     props: [
-      { key: "label", label: "Group Label", kind: "text", category: "content", placeholder: "Plan Tier" },
       { key: "value", label: "Selected Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
+      { key: "defaultValue", label: "Default Value", kind: "text", category: "content", placeholder: "option-one" },
+      {
+        key: "orientation",
+        label: "Orientation",
+        kind: "enum",
+        category: "content",
+        defaultValue: "vertical",
+        enumOptions: [
+          { value: "vertical", label: "Vertical" },
+          { value: "horizontal", label: "Horizontal" },
+        ],
+      },
       ...COMMON_GUARD_PROPS,
     ],
     events: [{ event: "change", label: "On Value Change" }],
+    slots: [{ key: "content", label: "Radio Items" }],
     supportsOptions: true,
+  },
+  "radio-group-item": {
+    componentType: "radio-group-item",
+    props: [
+      { key: "label", label: "Item Label", kind: "text", category: "content", placeholder: "Option One" },
+      { key: "value", label: "Item Value", kind: "text", category: "content", placeholder: "option-one" },
+      { key: "invalid", label: "Invalid (aria-invalid)", kind: "boolean", category: "content", defaultValue: false },
+      { key: "disabled", label: "Disabled", kind: "boolean", category: "content", defaultValue: false },
+    ],
+    events: [],
   },
   select: {
     componentType: "select",

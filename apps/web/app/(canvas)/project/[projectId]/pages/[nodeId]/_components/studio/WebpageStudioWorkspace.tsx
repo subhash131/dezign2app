@@ -1018,6 +1018,13 @@ export function WebpageStudioWorkspace({
           }
         } else if (
           selected?.nodeType === "component" &&
+          selected.componentType === "radio-group" &&
+          selected.slots?.content &&
+          componentType === "radio-group-item"
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
           selected.slots &&
           (selected.interactionKind === "overlay" ||
             selected.componentType === "sidebar" ||
@@ -1029,7 +1036,8 @@ export function WebpageStudioWorkspace({
             selected.componentType === "collapsible-content" ||
             selected.componentType === "select-trigger" ||
             selected.componentType === "select-content" ||
-            selected.componentType === "select-group") &&
+            selected.componentType === "select-group" ||
+            selected.componentType === "radio-group") &&
           componentType !== "sidebar" &&
           componentType !== "topbar"
         ) {

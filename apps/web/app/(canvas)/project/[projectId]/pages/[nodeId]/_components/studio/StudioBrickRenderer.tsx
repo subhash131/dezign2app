@@ -27,6 +27,7 @@ import {
   StudioPreviewThemeContext,
   StudioAccordionContext,
   StudioCollapsibleContext,
+  StudioRadioGroupContext,
   StudioSelectContext,
   StudioTabsContext,
   resolveMotionAnimation,
@@ -84,6 +85,7 @@ export function StudioBrickRenderer({
   const accordionContext = React.useContext(StudioAccordionContext);
   const collapsibleContext = React.useContext(StudioCollapsibleContext);
   const selectContext = React.useContext(StudioSelectContext);
+  const radioGroupContext = React.useContext(StudioRadioGroupContext);
   const overlayCtx = React.useContext(StudioOverlayKindContext);
   const overlayKind = overlayCtx?.kind;
   const overlayInPortal = overlayCtx?.inPortal;
@@ -200,6 +202,7 @@ export function StudioBrickRenderer({
     accordionContext,
     collapsibleContext,
     selectContext,
+    radioGroupContext,
     overlayKind,
     overlayInPortal,
     overlayPortalContainer,

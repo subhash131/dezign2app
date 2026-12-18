@@ -548,7 +548,8 @@ export function StudioNodeRenderer({
           node.componentType === "collapsible-trigger" ||
           node.componentType === "select-value" ||
           node.componentType === "select-label" ||
-          node.componentType === "select-item")));
+          node.componentType === "select-item" ||
+          node.componentType === "radio-group-item")));
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {

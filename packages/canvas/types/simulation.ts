@@ -438,6 +438,7 @@ export type ComponentBindingType =
   | "switch"
   | "checkbox"
   | "radio-group"
+  | "radio-group-item"
   | "select"
   | "select-trigger"
   | "select-value"
