@@ -957,6 +957,20 @@ export function WebpageStudioWorkspace({
           }
         } else if (
           selected?.nodeType === "component" &&
+          selected.componentType === "accordion" &&
+          selected.slots?.content &&
+          componentType === "accordion-item"
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
+          selected.componentType === "accordion-item" &&
+          selected.slots?.content &&
+          (componentType === "accordion-trigger" || componentType === "accordion-content")
+        ) {
+          targetFrameId = selected.slots.content.id;
+        } else if (
+          selected?.nodeType === "component" &&
           selected.slots &&
           (selected.interactionKind === "overlay" ||
             selected.componentType === "sidebar" ||
@@ -964,7 +978,8 @@ export function WebpageStudioWorkspace({
             selected.componentType === "card" ||
             selected.componentType === "collapsible" ||
             selected.componentType === "scroll-area" ||
-            selected.componentType === "tabs-list") &&
+            selected.componentType === "tabs-list" ||
+            selected.componentType === "accordion-content") &&
           componentType !== "sidebar" &&
           componentType !== "topbar"
         ) {

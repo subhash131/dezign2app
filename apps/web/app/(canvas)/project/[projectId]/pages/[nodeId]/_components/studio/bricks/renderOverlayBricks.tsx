@@ -78,6 +78,7 @@ import {
   StudioBrickRenderContext,
   StudioOverlayKindContext,
   StudioPopoverContext,
+  StudioAccordionContext,
   StudioTabsContext,
 } from "./brickRendererTypes";
 
@@ -188,6 +189,166 @@ function LegacyTabsAutoUpgrader({
   return null;
 }
 
+function LegacyAccordionAutoUpgrader({
+  studioNode,
+  onUpdateNode,
+}: {
+  studioNode: NonNullable<StudioBrickRenderContext["studioNode"]>;
+  onUpdateNode: NonNullable<StudioBrickRenderContext["onUpdateNode"]>;
+}) {
+  const upgradedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (upgradedRef.current) return;
+    upgradedRef.current = true;
+    const items = studioNode.expandableConfig?.items || [
+      { id: "acc-1", label: "Section 1", content: "Expandable body 1", elements: [] },
+      { id: "acc-2", label: "Section 2", content: "Expandable body 2", elements: [] },
+    ];
+    const id = studioNode.id;
+    const itemNodes = items.map((item, idx) => {
+      const existingSlot = studioNode.slots?.[item.id];
+      const val = item.id || `acc-${idx + 1}`;
+      return {
+        id: `${id}-item-${idx + 1}`,
+        nodeType: "component" as const,
+        name: item.label || `Section ${idx + 1}`,
+        label: item.label || `Section ${idx + 1}`,
+        componentType: "accordion-item" as const,
+        variant: "default",
+        propMappings: { value: val },
+        layout: { position: "relative" as const, widthMode: "fill" as const, heightMode: "hug" as const },
+        interactionKind: "flow" as const,
+        stackTier: "flow" as const,
+        slots: {
+          content: {
+            id: `${id}-item-${idx + 1}-slot`,
+            nodeType: "frame" as const,
+            name: item.label || `Section ${idx + 1}`,
+            label: item.label || `Section ${idx + 1}`,
+            layout: { position: "relative" as const, widthMode: "fill" as const, heightMode: "hug" as const },
+            frameLayout: { display: "stack-v" as const, gap: 0 },
+            children: [
+              {
+                id: `${id}-trigger-${idx + 1}`,
+                nodeType: "component" as const,
+                name: item.label || `Section ${idx + 1}`,
+                label: item.label || `Section ${idx + 1}`,
+                componentType: "accordion-trigger" as const,
+                variant: "default",
+                layout: { position: "relative" as const, widthMode: "fill" as const, heightMode: "hug" as const },
+                interactionKind: "flow" as const,
+                stackTier: "flow" as const,
+              },
+              {
+                id: `${id}-content-${idx + 1}`,
+                nodeType: "component" as const,
+                name: `${item.label || `Section ${idx + 1}`} Content`,
+                label: item.content || `Expandable body ${idx + 1}`,
+                componentType: "accordion-content" as const,
+                variant: "default",
+                layout: { position: "relative" as const, widthMode: "fill" as const, heightMode: "hug" as const },
+                interactionKind: "flow" as const,
+                stackTier: "flow" as const,
+                slots: {
+                  content: {
+                    id: existingSlot?.id || `${id}-content-${idx + 1}-slot`,
+                    nodeType: "frame" as const,
+                    name: `${item.label || `Section ${idx + 1}`} Body`,
+                    label: `${item.label || `Section ${idx + 1}`} Body`,
+                    layout: { position: "relative" as const, widthMode: "fill" as const, heightMode: "hug" as const },
+                    frameLayout: { display: "stack-v" as const, gap: 8 },
+                    children: existingSlot?.children || [],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+    });
+    onUpdateNode(id, {
+      slots: {
+        content: {
+          id: `${id}-slot-content`,
+          nodeType: "frame",
+          name: "Accordion Items",
+          label: "Accordion Items",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: { display: "stack-v", gap: 0 },
+          children: itemNodes,
+        },
+      },
+    });
+  }, [studioNode, onUpdateNode]);
+  return null;
+}
+
+function InteractiveComposableAccordion({
+  defaultValue,
+  selectionMode,
+  collapsible,
+  children,
+}: {
+  defaultValue?: string;
+  selectionMode: "single" | "multiple";
+  collapsible: boolean;
+  children: React.ReactNode;
+}) {
+  const [openValues, setOpenValues] = React.useState<string[]>(
+    defaultValue ? [defaultValue] : [],
+  );
+  React.useEffect(() => {
+    setOpenValues((prev) => (prev.length > 0 ? prev : defaultValue ? [defaultValue] : []));
+  }, [defaultValue]);
+
+  const onToggleItem = React.useCallback(
+    (value: string) => {
+      setOpenValues((prev) => {
+        const isOpen = prev.includes(value);
+        if (selectionMode === "multiple") {
+          return isOpen ? prev.filter((v) => v !== value) : [...prev, value];
+        }
+        if (isOpen) {
+          return collapsible ? [] : prev;
+        }
+        return [value];
+      });
+    },
+    [selectionMode, collapsible],
+  );
+
+  return (
+    <StudioAccordionContext.Provider
+      value={{
+        inAccordion: true,
+        selectionMode,
+        onToggleItem,
+      }}
+    >
+      {selectionMode === "multiple" ? (
+        <Accordion
+          type="multiple"
+          value={openValues}
+          onValueChange={setOpenValues}
+          className="w-full h-full bg-card px-2 overflow-visible"
+        >
+          {children}
+        </Accordion>
+      ) : (
+        <Accordion
+          type="single"
+          collapsible={collapsible}
+          value={openValues[0] ?? ""}
+          onValueChange={(v) => setOpenValues(v ? [v] : [])}
+          className="w-full h-full bg-card px-2 overflow-visible"
+        >
+          {children}
+        </Accordion>
+      )}
+    </StudioAccordionContext.Provider>
+  );
+}
+
 function InteractiveComposableTabs({
   defaultValue,
   orientation,
@@ -240,6 +401,7 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
     previewTheme,
     inPopoverContext,
     tabsContext,
+    accordionContext,
     overlayPortalContainer,
     renderSlotOrFallback,
     renderInnerElement,
@@ -472,23 +634,167 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       );
     }
     case "accordion": {
+      const hasComposableItems = Boolean(
+        slots?.content?.children.some(
+          (c) => c.nodeType === "component" && c.componentType === "accordion-item",
+        ),
+      );
+      const selectionModeRaw = resolvePreviewBinding(
+        source,
+        "selectionMode",
+        binding.propMappings?.selectionMode || "single",
+      ).text;
+      const selectionMode: "single" | "multiple" =
+        selectionModeRaw === "multiple" ? "multiple" : "single";
+      const isCollapsible = resolvePreviewBool(
+        source,
+        "collapsible",
+        binding.propMappings?.collapsible !== false,
+      );
+
+      if (hasComposableItems) {
+        const firstItemNode = slots?.content?.children.find(
+          (c) => c.nodeType === "component" && c.componentType === "accordion-item",
+        );
+        const firstItemValue =
+          firstItemNode && firstItemNode.nodeType === "component"
+            ? firstItemNode.propMappings?.value || firstItemNode.id
+            : "acc-1";
+        const defaultVal =
+          resolvePreviewBinding(source, "defaultValue", "").text.trim() || firstItemValue;
+        return (
+          <InteractiveComposableAccordion
+            defaultValue={defaultVal}
+            selectionMode={selectionMode}
+            collapsible={isCollapsible}
+          >
+            {renderSlotOrFallback("content", null)}
+          </InteractiveComposableAccordion>
+        );
+      }
+
       const items = binding.expandableConfig?.items || [
         { id: "acc-1", label: "Section 1", content: "Expandable content 1" },
         { id: "acc-2", label: "Section 2", content: "Expandable content 2" },
       ];
       return (
-        <Accordion type="single" collapsible defaultValue={items[0]?.id} className="w-full h-full bg-card px-2 overflow-visible">
-          {items.map((item) => (
-            <AccordionItem key={item.id} value={item.id}>
-              <AccordionTrigger className="text-xs py-2">{item.label}</AccordionTrigger>
-              <AccordionContent className="text-xs text-muted-foreground">
-                {slots?.[item.id]
-                  ? renderSlotOrFallback(item.id, item.content || "Accordion body")
-                  : item.content || "Accordion body"}
-              </AccordionContent>
-            </AccordionItem>
-          ))}
+        <>
+          {!devicePreview && !ctx.readOnly && ctx.studioNode && ctx.onUpdateNode && (
+            <LegacyAccordionAutoUpgrader
+              studioNode={ctx.studioNode}
+              onUpdateNode={ctx.onUpdateNode}
+            />
+          )}
+          <Accordion type="single" collapsible defaultValue={items[0]?.id} className="w-full h-full bg-card px-2 overflow-visible">
+            {items.map((item) => (
+              <AccordionItem key={item.id} value={item.id}>
+                <AccordionTrigger className="text-xs py-2">{item.label}</AccordionTrigger>
+                <AccordionContent className="text-xs text-muted-foreground">
+                  {slots?.[item.id]
+                    ? renderSlotOrFallback(item.id, item.content || "Accordion body")
+                    : item.content || "Accordion body"}
+                </AccordionContent>
+              </AccordionItem>
+            ))}
+          </Accordion>
+        </>
+      );
+    }
+    case "accordion-item": {
+      const itemVal =
+        resolvePreviewBinding(source, "value", binding.propMappings?.value || binding.id).text ||
+        binding.id;
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      const itemCtxValue = accordionContext?.inAccordion
+        ? { ...accordionContext, inAccordionItem: true, itemValue: itemVal }
+        : {
+            inAccordion: true,
+            inAccordionItem: true,
+            itemValue: itemVal,
+            selectionMode: "single" as const,
+            onToggleItem: () => {},
+          };
+      const itemEl = (
+        <AccordionItem value={itemVal} disabled={isDisabled}>
+          <StudioAccordionContext.Provider value={itemCtxValue}>
+            {slots?.content ? (
+              renderSlotOrFallback("content", null)
+            ) : (
+              <div className="p-2 text-[10px] text-muted-foreground">
+                Drop Accordion Trigger &amp; Content
+              </div>
+            )}
+          </StudioAccordionContext.Provider>
+        </AccordionItem>
+      );
+      if (accordionContext?.inAccordion) {
+        return itemEl;
+      }
+      return (
+        <Accordion type="single" collapsible defaultValue={itemVal} className="w-full bg-card px-2">
+          {itemEl}
         </Accordion>
+      );
+    }
+    case "accordion-trigger": {
+      const triggerEl = (
+        <div
+          className="w-full"
+          onClick={
+            !devicePreview && accordionContext?.itemValue
+              ? () => accordionContext.onToggleItem(accordionContext.itemValue!)
+              : undefined
+          }
+        >
+          <AccordionTrigger
+            className={cn("text-xs py-2", !devicePreview && "pointer-events-none")}
+          >
+            {labelText || "Section Title"}
+          </AccordionTrigger>
+        </div>
+      );
+      if (accordionContext?.inAccordion && accordionContext?.inAccordionItem) {
+        return triggerEl;
+      }
+      if (accordionContext?.inAccordion) {
+        return <AccordionItem value={binding.id}>{triggerEl}</AccordionItem>;
+      }
+      return (
+        <Accordion type="single" collapsible className="w-full bg-card px-2">
+          <AccordionItem value={binding.id}>{triggerEl}</AccordionItem>
+        </Accordion>
+      );
+    }
+    case "accordion-content": {
+      const hasChildren = Boolean(slots?.content?.children.length);
+      const fallbackText = resolvePreviewBinding(
+        source,
+        "label",
+        labelText || "Accordion body",
+      ).text;
+      const inner = hasChildren ? (
+        renderSlotOrFallback("content", null)
+      ) : (
+        <div className="text-xs text-muted-foreground">{fallbackText}</div>
+      );
+      if (accordionContext?.inAccordion && accordionContext?.inAccordionItem) {
+        return (
+          <AccordionContent className="text-xs text-muted-foreground overflow-visible">
+            {inner}
+          </AccordionContent>
+        );
+      }
+      return (
+        <div
+          data-slot="accordion-content"
+          className="w-full rounded border border-dashed p-2 text-xs text-muted-foreground"
+        >
+          {inner}
+        </div>
       );
     }
     case "collapsible":

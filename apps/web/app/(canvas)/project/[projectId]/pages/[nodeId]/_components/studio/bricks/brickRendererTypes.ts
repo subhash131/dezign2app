@@ -66,6 +66,16 @@ export interface StudioTabsContextValue {
 
 export const StudioTabsContext = React.createContext<StudioTabsContextValue | null>(null);
 
+export interface StudioAccordionContextValue {
+  inAccordion: boolean;
+  inAccordionItem?: boolean;
+  itemValue?: string;
+  selectionMode: "single" | "multiple";
+  onToggleItem: (value: string) => void;
+}
+
+export const StudioAccordionContext = React.createContext<StudioAccordionContextValue | null>(null);
+
 export type StudioOverlayKind = "dialog" | "alert-dialog" | "sheet" | "drawer" | "popover" | "hover-card" | "dropdown-menu";
 
 export const StudioOverlayKindContext = React.createContext<{
@@ -187,6 +197,7 @@ export interface StudioBrickRenderContext {
   previewTheme: { darkPreview: boolean } | null;
   inPopoverContext: boolean;
   tabsContext: StudioTabsContextValue | null;
+  accordionContext: StudioAccordionContextValue | null;
   overlayKind?: StudioOverlayKind;
   overlayInPortal?: boolean;
   overlayPortalContainer: HTMLElement | null;

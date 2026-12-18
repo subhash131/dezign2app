@@ -948,7 +948,9 @@ export function StudioDesignStage({
           targetNode.componentType === "card-header" ||
           targetNode.componentType === "card-action" ||
           targetNode.componentType === "card-content" ||
-          targetNode.componentType === "card-footer") &&
+          targetNode.componentType === "card-footer" ||
+          targetNode.componentType === "accordion-content" ||
+          targetNode.componentType === "accordion-item") &&
         targetNode.slots?.content &&
         draggedType !== "sidebar" &&
         draggedType !== "topbar" &&
@@ -959,7 +961,9 @@ export function StudioDesignStage({
         !(targetNode.componentType === "card-header" && draggedType === "card-header") &&
         !(targetNode.componentType === "card-action" && draggedType === "card-action") &&
         !(targetNode.componentType === "card-content" && draggedType === "card-content") &&
-        !(targetNode.componentType === "card-footer" && draggedType === "card-footer")
+        !(targetNode.componentType === "card-footer" && draggedType === "card-footer") &&
+        !(targetNode.componentType === "accordion-content" && draggedType === "accordion-content") &&
+        !(targetNode.componentType === "accordion-item" && draggedType === "accordion-item")
       ) {
         const rect = nodeEl?.getBoundingClientRect();
         const inEdgeBand =
@@ -970,7 +974,9 @@ export function StudioDesignStage({
             targetNode.componentType === "card-header" ||
             targetNode.componentType === "card-action" ||
             targetNode.componentType === "card-content" ||
-            targetNode.componentType === "card-footer") &&
+            targetNode.componentType === "card-footer" ||
+            targetNode.componentType === "accordion-content" ||
+            targetNode.componentType === "accordion-item") &&
           rect &&
           rect.height > 0 &&
           (e.clientY - rect.top < Math.min(8, rect.height * 0.2) ||

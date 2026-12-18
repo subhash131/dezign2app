@@ -25,6 +25,7 @@ import {
   StudioOverlayPortalContext,
   StudioPopoverContext,
   StudioPreviewThemeContext,
+  StudioAccordionContext,
   StudioTabsContext,
   resolveMotionAnimation,
   styleConfigToReactStyle,
@@ -78,6 +79,7 @@ export function StudioBrickRenderer({
 }: StudioBrickRendererProps) {
   const inPopoverContext = React.useContext(StudioPopoverContext);
   const tabsContext = React.useContext(StudioTabsContext);
+  const accordionContext = React.useContext(StudioAccordionContext);
   const overlayCtx = React.useContext(StudioOverlayKindContext);
   const overlayKind = overlayCtx?.kind;
   const overlayInPortal = overlayCtx?.inPortal;
@@ -191,6 +193,7 @@ export function StudioBrickRenderer({
     previewTheme,
     inPopoverContext,
     tabsContext,
+    accordionContext,
     overlayKind,
     overlayInPortal,
     overlayPortalContainer,

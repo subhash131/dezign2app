@@ -838,7 +838,8 @@ export function StudioBindingInspector({
 
       {/* 5. Tabs / Accordion Items Manager (synced with slots for legacy Tabs / Accordion) */}
       {schema.supportsExpandableItems &&
-        !(selectedNode.componentType === "tabs" && selectedNode.slots?.list) && (
+        !(selectedNode.componentType === "tabs" && selectedNode.slots?.list) &&
+        !(selectedNode.componentType === "accordion" && selectedNode.slots?.content) && (
         <div className="space-y-2 pt-2 border-t border-border/50">
           <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
             {selectedNode.componentType === "tabs" ? "Tab Panels" : "Accordion Sections"}

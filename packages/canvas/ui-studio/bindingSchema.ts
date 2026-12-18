@@ -658,9 +658,48 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
           { value: "multiple", label: "Multiple" },
         ],
       },
+      {
+        key: "collapsible",
+        label: "Collapsible",
+        kind: "boolean",
+        category: "content",
+        defaultValue: true,
+      },
+      {
+        key: "defaultValue",
+        label: "Default Open Item",
+        kind: "text",
+        category: "content",
+        placeholder: "acc-1",
+      },
     ],
     events: [],
+    slots: [{ key: "content", label: "Accordion Items" }],
     supportsExpandableItems: true,
+  },
+  "accordion-item": {
+    componentType: "accordion-item",
+    props: [
+      { key: "value", label: "Item Value", kind: "text", category: "content", placeholder: "acc-1" },
+      { key: "disabled", label: "Disabled", kind: "boolean", category: "content", defaultValue: false },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Item Parts" }],
+  },
+  "accordion-trigger": {
+    componentType: "accordion-trigger",
+    props: [
+      { key: "label", label: "Trigger Label", kind: "text", category: "content", placeholder: "Section 1" },
+    ],
+    events: [{ event: "click", label: "On Toggle" }],
+  },
+  "accordion-content": {
+    componentType: "accordion-content",
+    props: [
+      { key: "label", label: "Fallback Text", kind: "text", category: "content", placeholder: "Accordion body" },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Section Content" }],
   },
   collapsible: {
     componentType: "collapsible",

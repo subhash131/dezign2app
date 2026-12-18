@@ -543,7 +543,8 @@ export function StudioNodeRenderer({
           node.componentType === "overlay-description" ||
           node.componentType === "card-title" ||
           node.componentType === "card-description" ||
-          node.componentType === "tabs-trigger")));
+          node.componentType === "tabs-trigger" ||
+          node.componentType === "accordion-trigger")));
 
   const renderNodeBody = () => {
     if (node.nodeType === "children-slot") {
@@ -632,7 +633,9 @@ export function StudioNodeRenderer({
           size={Math.max(draftText.length, 3)}
           className={cn(
             "w-auto max-w-full rounded border border-primary bg-transparent text-foreground text-xs outline-none",
-            node.nodeType === "component" && node.componentType === "tabs-trigger"
+            node.nodeType === "component" &&
+            (node.componentType === "tabs-trigger" ||
+              node.componentType === "accordion-trigger")
               ? "px-1.5 py-0.5"
               : "px-2 py-1",
           )}

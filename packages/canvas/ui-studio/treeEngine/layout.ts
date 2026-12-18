@@ -227,6 +227,9 @@ export function getDefaultBoxForComponentType(
     case "tabs":
     case "tabs-content":
     case "accordion":
+    case "accordion-item":
+    case "accordion-trigger":
+    case "accordion-content":
     case "collapsible":
     case "scroll-area":
     case "aspect-ratio":

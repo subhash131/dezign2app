@@ -289,6 +289,10 @@ export interface ComponentPropMappings {
   value?: string;
   variant?: string;
 
+  // Accordion
+  selectionMode?: "single" | "multiple";
+  collapsible?: boolean;
+
   // Sidebar
   sidebarTitle?: string;
   sidebarSubtitle?: string;
@@ -445,6 +449,9 @@ export type ComponentBindingType =
   | "tabs-trigger"
   | "tabs-content"
   | "accordion"
+  | "accordion-item"
+  | "accordion-trigger"
+  | "accordion-content"
   | "collapsible"
   | "scroll-area"
   | "dialog"

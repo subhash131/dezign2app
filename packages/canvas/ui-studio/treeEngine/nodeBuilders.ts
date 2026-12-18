@@ -835,6 +835,59 @@ export function buildDefaultStudioNode(params: {
     };
   }
 
+  if (componentType === "accordion-item") {
+    comp.propMappings = { value: "acc-1" };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Accordion Item", {
+        display: "stack-v",
+        gap: 0,
+        children: [
+          {
+            id: `${id}-trigger`,
+            nodeType: "component",
+            name: "Section Title",
+            label: "Section Title",
+            componentType: "accordion-trigger",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-content`,
+            nodeType: "component",
+            name: "Section Content",
+            label: "Expandable body",
+            componentType: "accordion-content",
+            variant: "default",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+            slots: {
+              content: createStudioSlotFrame(`${id}-content-slot`, "Section Body", {
+                display: "stack-v",
+                gap: 8,
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  }
+
+  if (componentType === "accordion-trigger") {
+    comp.label = name === "Accordion Trigger" ? "Section Title" : name;
+  }
+
+  if (componentType === "accordion-content") {
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Accordion Content", {
+        display: "stack-v",
+        gap: 8,
+      }),
+    };
+  }
+
   if (spec.defaultInteractionKind === "expandable") {
     if (componentType === "tabs") {
       comp.expandableConfig = {
@@ -947,8 +1000,108 @@ export function buildDefaultStudioNode(params: {
         ],
       };
       comp.slots = {
-        "acc-1": createStudioSlotFrame(`${id}-slot-acc-1`, "Section 1 Body", { gap: 8 }),
-        "acc-2": createStudioSlotFrame(`${id}-slot-acc-2`, "Section 2 Body", { gap: 8 }),
+        content: createStudioSlotFrame(`${id}-slot-content`, "Accordion Items", {
+          display: "stack-v",
+          gap: 0,
+          children: [
+            {
+              id: `${id}-item-1`,
+              nodeType: "component",
+              name: "Section 1",
+              label: "Section 1",
+              componentType: "accordion-item",
+              variant: "default",
+              propMappings: { value: "acc-1" },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+              slots: {
+                content: createStudioSlotFrame(`${id}-item-1-slot`, "Section 1", {
+                  display: "stack-v",
+                  gap: 0,
+                  children: [
+                    {
+                      id: `${id}-trigger-1`,
+                      nodeType: "component",
+                      name: "Section 1",
+                      label: "Section 1",
+                      componentType: "accordion-trigger",
+                      variant: "default",
+                      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                      interactionKind: "flow",
+                      stackTier: "flow",
+                    },
+                    {
+                      id: `${id}-content-1`,
+                      nodeType: "component",
+                      name: "Section 1 Content",
+                      label: "Expandable body 1",
+                      componentType: "accordion-content",
+                      variant: "default",
+                      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                      interactionKind: "flow",
+                      stackTier: "flow",
+                      slots: {
+                        content: createStudioSlotFrame(`${id}-content-1-slot`, "Section 1 Body", {
+                          display: "stack-v",
+                          gap: 8,
+                        }),
+                      },
+                    },
+                  ],
+                }),
+              },
+            },
+            {
+              id: `${id}-item-2`,
+              nodeType: "component",
+              name: "Section 2",
+              label: "Section 2",
+              componentType: "accordion-item",
+              variant: "default",
+              propMappings: { value: "acc-2" },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              interactionKind: "flow",
+              stackTier: "flow",
+              slots: {
+                content: createStudioSlotFrame(`${id}-item-2-slot`, "Section 2", {
+                  display: "stack-v",
+                  gap: 0,
+                  children: [
+                    {
+                      id: `${id}-trigger-2`,
+                      nodeType: "component",
+                      name: "Section 2",
+                      label: "Section 2",
+                      componentType: "accordion-trigger",
+                      variant: "default",
+                      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                      interactionKind: "flow",
+                      stackTier: "flow",
+                    },
+                    {
+                      id: `${id}-content-2`,
+                      nodeType: "component",
+                      name: "Section 2 Content",
+                      label: "Expandable body 2",
+                      componentType: "accordion-content",
+                      variant: "default",
+                      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                      interactionKind: "flow",
+                      stackTier: "flow",
+                      slots: {
+                        content: createStudioSlotFrame(`${id}-content-2-slot`, "Section 2 Body", {
+                          display: "stack-v",
+                          gap: 8,
+                        }),
+                      },
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
       };
     }
   }

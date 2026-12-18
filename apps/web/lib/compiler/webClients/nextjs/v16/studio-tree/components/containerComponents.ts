@@ -167,8 +167,33 @@ export function renderContainerComponentJsx(
       return `<TabsContent value=${JSON.stringify(val)}>${contentSlot || labelJsx}</TabsContent>`;
     }
     case "accordion": {
+      ctx.addShadcnImport("@workspace/ui/components/accordion", ["Accordion"]);
+      const hasComposableItems = Boolean(
+        item.slots?.content?.children.some(
+          (c) => c.nodeType === "component" && c.componentType === "accordion-item",
+        ),
+      );
+      const selectionMode =
+        item.propMappings?.selectionMode === "multiple" ? "multiple" : "single";
+      const collapsibleProp =
+        selectionMode === "single" && item.propMappings?.collapsible !== false
+          ? " collapsible"
+          : "";
+      const defaultVal =
+        typeof item.propMappings?.defaultValue === "string" &&
+        item.propMappings.defaultValue.trim()
+          ? item.propMappings.defaultValue.trim()
+          : undefined;
+      const defaultValProp = defaultVal
+        ? selectionMode === "multiple"
+          ? ` defaultValue={${JSON.stringify([defaultVal])}}`
+          : ` defaultValue=${JSON.stringify(defaultVal)}`
+        : "";
+      if (hasComposableItems) {
+        const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+        return `<Accordion type=${JSON.stringify(selectionMode)}${collapsibleProp}${defaultValProp} className="w-full">${contentSlot}</Accordion>`;
+      }
       ctx.addShadcnImport("@workspace/ui/components/accordion", [
-        "Accordion",
         "AccordionContent",
         "AccordionItem",
         "AccordionTrigger",
@@ -182,7 +207,23 @@ export function renderContainerComponentJsx(
           return `<AccordionItem key=${JSON.stringify(a.id)} value=${JSON.stringify(a.id)}><AccordionTrigger>${a.label}</AccordionTrigger><AccordionContent>${slotJsx || a.content || a.label}</AccordionContent></AccordionItem>`;
         })
         .join("");
-      return `<Accordion type="single" collapsible className="w-full">${itemsJsx}</Accordion>`;
+      return `<Accordion type=${JSON.stringify(selectionMode)}${collapsibleProp}${defaultValProp} className="w-full">${itemsJsx}</Accordion>`;
+    }
+    case "accordion-item": {
+      ctx.addShadcnImport("@workspace/ui/components/accordion", ["AccordionItem"]);
+      const val = item.propMappings?.value || item.id;
+      const disabledProp = item.propMappings?.disabled ? " disabled" : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<AccordionItem value=${JSON.stringify(val)}${disabledProp}>${contentSlot}</AccordionItem>`;
+    }
+    case "accordion-trigger": {
+      ctx.addShadcnImport("@workspace/ui/components/accordion", ["AccordionTrigger"]);
+      return `<AccordionTrigger>${labelJsx}</AccordionTrigger>`;
+    }
+    case "accordion-content": {
+      ctx.addShadcnImport("@workspace/ui/components/accordion", ["AccordionContent"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<AccordionContent>${contentSlot || labelJsx}</AccordionContent>`;
     }
     case "collapsible": {
       ctx.addShadcnImport("@workspace/ui/components/collapsible", [
