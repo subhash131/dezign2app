@@ -198,6 +198,8 @@ export interface StudioFrameNode extends StudioNodeBase {
   htmlTag?: "div" | "section" | "header" | "main" | "aside" | "footer" | "nav";
   /** Links back to a PageSection id when migrated/synced from section metadata */
   sectionId?: string;
+  /** True when created by grouping/wrapping elements so canvas clicks select the group first */
+  isGroup?: boolean;
 }
 
 export interface StudioChildrenSlotNode extends StudioNodeBase {

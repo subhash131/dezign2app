@@ -43,6 +43,7 @@ export interface StudioNodeRendererProps {
   selectedNodeId: string | null;
   selectedNodeIds?: string[];
   hoveredNodeId: string | null;
+  insideUnselectedGroupId?: string | null;
   customComponents: CustomStudioComponent[];
   motionReplayKey: number;
   activeLiveBox?: ActiveLiveBoxOverride | null;
@@ -268,6 +269,7 @@ export function StudioNodeRenderer({
   selectedNodeId,
   selectedNodeIds,
   hoveredNodeId,
+  insideUnselectedGroupId = null,
   customComponents,
   motionReplayKey,
   activeLiveBox = null,
@@ -302,7 +304,22 @@ export function StudioNodeRenderer({
     !readOnly &&
     !devicePreview &&
     !isSelected &&
-    Boolean(selectedNodeId && isDescendantOf(node, selectedNodeId));
+    Boolean(
+      selectedNodeIds && selectedNodeIds.length > 0
+        ? selectedNodeIds.some((id) => isDescendantOf(node, id))
+        : selectedNodeId && isDescendantOf(node, selectedNodeId),
+    );
+  const childGroupRedirectId =
+    insideUnselectedGroupId ??
+    (!readOnly &&
+    !devicePreview &&
+    !isRoot &&
+    node.nodeType === "frame" &&
+    node.isGroup &&
+    !isSelected &&
+    !containsSelectedDescendant
+      ? node.id
+      : null);
   const isParentOfSelected =
     !readOnly &&
     !devicePreview &&
@@ -570,6 +587,7 @@ export function StudioNodeRenderer({
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}
           hoveredNodeId={hoveredNodeId}
+          insideUnselectedGroupId={childGroupRedirectId}
           customComponents={customComponents}
           motionReplayKey={motionReplayKey}
           activeLiveBox={activeLiveBox}
@@ -685,6 +703,7 @@ export function StudioNodeRenderer({
             selectedNodeId={selectedNodeId}
             selectedNodeIds={selectedNodeIds}
             hoveredNodeId={hoveredNodeId}
+            insideUnselectedGroupId={childGroupRedirectId}
             customComponents={customComponents}
             motionReplayKey={motionReplayKey}
             activeLiveBox={activeLiveBox}
@@ -752,12 +771,13 @@ export function StudioNodeRenderer({
       onMouseOver={(e) => {
         if (readOnly || devicePreview) return;
         e.stopPropagation();
-        onHoverNode(node.id, artboardId);
+        onHoverNode(insideUnselectedGroupId ?? node.id, artboardId);
       }}
       onMouseOut={(e) => {
         if (readOnly || devicePreview) return;
         e.stopPropagation();
-        if (hoveredNodeId === node.id) onHoverNode(null, artboardId);
+        const targetHoverId = insideUnselectedGroupId ?? node.id;
+        if (hoveredNodeId === targetHoverId) onHoverNode(null, artboardId);
       }}
       onClick={(e) => {
         if (devicePreview) {
@@ -776,10 +796,14 @@ export function StudioNodeRenderer({
           return;
         }
         e.stopPropagation();
+        const targetSelectId =
+          insideUnselectedGroupId && !(e.metaKey || e.ctrlKey)
+            ? insideUnselectedGroupId
+            : node.id;
         if (e.shiftKey || e.metaKey || e.ctrlKey) {
-          onSelectNode(node.id, { toggle: true });
+          onSelectNode(targetSelectId, { toggle: true });
         } else {
-          onSelectNode(node.id);
+          onSelectNode(targetSelectId);
         }
       }}
       onDoubleClick={(e) => {

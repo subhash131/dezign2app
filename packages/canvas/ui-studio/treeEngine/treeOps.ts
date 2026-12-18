@@ -279,6 +279,7 @@ function createWrapperFrame(
     nodeType: "frame",
     name: display === "stack-h" ? "Row Stack" : "Stack",
     label: display === "stack-h" ? "Row Stack" : "Stack",
+    isGroup: true,
     layout: {
       position: "relative",
       widthMode: firstChild?.layout.widthMode ?? "fill",
