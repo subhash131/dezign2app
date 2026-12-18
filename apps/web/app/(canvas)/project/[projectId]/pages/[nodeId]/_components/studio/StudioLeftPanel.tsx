@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ComponentBindingType,
   CustomStudioComponent,
@@ -108,6 +108,67 @@ export function StudioLeftPanel({
     nodeId: string;
     position: "before" | "inside" | "after";
   } | null>(null);
+  const layersContainerRef = useRef<HTMLDivElement>(null);
+  const studioRootRef = useRef(studioRoot);
+  studioRootRef.current = studioRoot;
+
+  useEffect(() => {
+    if (activeTab !== "layers" || !selectedNodeId) return;
+
+    const findAncestorIds = (node: StudioNode, targetId: string): string[] | null => {
+      if (node.id === targetId) return [];
+      if (node.nodeType === "frame") {
+        for (const child of node.children) {
+          const path = findAncestorIds(child, targetId);
+          if (path) return [node.id, ...path];
+        }
+      } else if (node.nodeType === "component" && node.slots) {
+        for (const slotFrame of Object.values(node.slots)) {
+          const path = findAncestorIds(slotFrame, targetId);
+          if (path) return [node.id, ...path];
+        }
+      }
+      return null;
+    };
+
+    const ancestorIds = findAncestorIds(studioRootRef.current, selectedNodeId);
+    if (ancestorIds && ancestorIds.length > 0) {
+      setCollapsedFrames((prev) => {
+        const hasCollapsedAncestor = ancestorIds.some((id) => prev.has(id));
+        if (!hasCollapsedAncestor) return prev;
+        const next = new Set(prev);
+        for (const id of ancestorIds) {
+          next.delete(id);
+        }
+        return next;
+      });
+    }
+
+    const rafId = requestAnimationFrame(() => {
+      const viewport = layersContainerRef.current?.querySelector<HTMLElement>(
+        '[data-slot="scroll-area-viewport"]',
+      );
+      if (!viewport) return;
+
+      const viewportRect = viewport.getBoundingClientRect();
+      if (viewportRect.height === 0) return;
+
+      const layerEl = viewport.querySelector<HTMLElement>(
+        `[data-layer-node-id="${CSS.escape(selectedNodeId)}"]`,
+      );
+      if (!layerEl) return;
+
+      const layerRect = layerEl.getBoundingClientRect();
+      const isOutOfView =
+        layerRect.top < viewportRect.top || layerRect.bottom > viewportRect.bottom;
+
+      if (isOutOfView) {
+        layerEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    });
+
+    return () => cancelAnimationFrame(rafId);
+  }, [activeTab, selectedNodeId]);
 
   const toggleToolGroup = (groupId: string) => {
     setCollapsedToolGroups((prev) => {
@@ -803,7 +864,10 @@ export function StudioLeftPanel({
       )}
 
       {activeTab === "layers" && (
-        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+        <div
+          ref={layersContainerRef}
+          className="flex-1 flex flex-col min-h-0 overflow-hidden"
+        >
           <div className="p-2 border-b border-sidebar-border/60 space-y-1.5 shrink-0">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-2" />
