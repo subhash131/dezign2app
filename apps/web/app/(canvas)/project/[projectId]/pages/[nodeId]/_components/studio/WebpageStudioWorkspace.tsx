@@ -933,13 +933,38 @@ export function WebpageStudioWorkspace({
           targetFrameId = selected.id;
         } else if (
           selected?.nodeType === "component" &&
+          selected.componentType === "tabs" &&
+          selected.slots &&
+          (componentType === "tabs-trigger" ||
+            componentType === "tabs-list" ||
+            componentType === "tabs-content")
+        ) {
+          if (componentType === "tabs-trigger") {
+            const listNode = selected.slots.list?.children.find(
+              (c) => c.nodeType === "component" && c.componentType === "tabs-list",
+            );
+            const triggerTarget =
+              listNode && listNode.nodeType === "component"
+                ? listNode.slots?.content
+                : selected.slots.list;
+            if (triggerTarget) {
+              targetFrameId = triggerTarget.id;
+            }
+          } else if (componentType === "tabs-list" && selected.slots.list) {
+            targetFrameId = selected.slots.list.id;
+          } else if (componentType === "tabs-content" && selected.slots.content) {
+            targetFrameId = selected.slots.content.id;
+          }
+        } else if (
+          selected?.nodeType === "component" &&
           selected.slots &&
           (selected.interactionKind === "overlay" ||
             selected.componentType === "sidebar" ||
             selected.componentType === "sidebar-group" ||
             selected.componentType === "card" ||
             selected.componentType === "collapsible" ||
-            selected.componentType === "scroll-area") &&
+            selected.componentType === "scroll-area" ||
+            selected.componentType === "tabs-list") &&
           componentType !== "sidebar" &&
           componentType !== "topbar"
         ) {

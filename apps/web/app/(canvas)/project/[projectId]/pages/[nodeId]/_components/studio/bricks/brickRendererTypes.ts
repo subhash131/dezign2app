@@ -58,6 +58,7 @@ export const StudioPopoverContext = React.createContext<boolean>(false);
 
 export interface StudioTabsContextValue {
   inTabs: boolean;
+  inTabsList?: boolean;
   orientation: "horizontal" | "vertical";
   activeValue: string;
   onSelectTab: (value: string) => void;

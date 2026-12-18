@@ -353,6 +353,15 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         binding.propMappings?.variant || binding.variant || "default",
       ).text;
       const listVariant = listVariantRaw === "line" ? "line" : "default";
+      const listContextValue = tabsContext?.inTabs
+        ? { ...tabsContext, inTabsList: true }
+        : {
+            inTabs: true,
+            inTabsList: true,
+            orientation: "horizontal" as const,
+            activeValue: "tab-1",
+            onSelectTab: () => {},
+          };
       const listBody = (
         <TabsList
           variant={listVariant}
@@ -361,14 +370,16 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             tabsContext?.orientation === "vertical" && "flex-col h-fit",
           )}
         >
-          {slots?.content ? (
-            renderSlotOrFallback(
-              "content",
-              <span className="px-2 text-[10px] text-muted-foreground">Drop Tabs Trigger</span>,
-            )
-          ) : (
-            <span className="px-2 text-[10px] text-muted-foreground">Drop Tabs Trigger</span>
-          )}
+          <StudioTabsContext.Provider value={listContextValue}>
+            {slots?.content ? (
+              renderSlotOrFallback(
+                "content",
+                <span className="px-2 text-[10px] text-muted-foreground">Drop Tabs Trigger</span>,
+              )
+            ) : (
+              <span className="px-2 text-[10px] text-muted-foreground">Drop Tabs Trigger</span>
+            )}
+          </StudioTabsContext.Provider>
         </TabsList>
       );
       if (tabsContext?.inTabs) {
@@ -414,8 +425,11 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           </TabsTrigger>
         </div>
       );
-      if (tabsContext?.inTabs) {
+      if (tabsContext?.inTabs && tabsContext?.inTabsList) {
         return triggerNode;
+      }
+      if (tabsContext?.inTabs) {
+        return <TabsList>{triggerNode}</TabsList>;
       }
       return (
         <Tabs defaultValue={triggerVal}>

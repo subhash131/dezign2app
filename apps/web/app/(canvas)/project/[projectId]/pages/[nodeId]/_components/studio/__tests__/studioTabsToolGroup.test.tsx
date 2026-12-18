@@ -210,4 +210,42 @@ describe("Studio Tabs Tool Group & Composable Tabs", () => {
     expect(pageFile).toContain('variant="line"');
     expect(pageFile).toContain("disabled");
   });
+
+  it("safely renders a TabsTrigger inserted inside Tabs outside TabsList without RovingFocusGroup error", () => {
+    const root = buildDefaultPageStudioRoot("Home", false);
+    const builtTabs = buildDefaultStudioNode({
+      id: "tabs-safe",
+      name: "Tabs",
+      componentType: "tabs",
+    });
+    if (builtTabs.nodeType !== "component") {
+      throw new Error("Expected component node");
+    }
+    const extraTrigger = buildDefaultStudioNode({
+      id: "extra-trigger",
+      name: "Extra Tab",
+      componentType: "tabs-trigger",
+    });
+    let tree = insertStudioNode(root, root.id, builtTabs);
+    tree = insertStudioNode(tree, builtTabs.slots!.list!.id, extraTrigger);
+
+    const { container } = render(
+      <StudioNodeRenderer
+        node={tree}
+        viewport="desktop"
+        selectedNodeId={null}
+        hoveredNodeId={null}
+        readOnly={false}
+        devicePreview={false}
+        customComponents={[]}
+        motionReplayKey={0}
+        onSelectNode={vi.fn()}
+        onHoverNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+      />,
+    );
+
+    const triggers = container.querySelectorAll('[data-slot="tabs-trigger"]');
+    expect(triggers).toHaveLength(3);
+  });
 });
