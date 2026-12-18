@@ -71,13 +71,26 @@ describe("AI Elements (Chat & Model Selector) Studio primitive & compiler", () =
     const modelPicker = container.querySelector('[data-brick-id="ms-1-model"]');
     expect(modelPicker).toBeTruthy();
     if (modelPicker instanceof HTMLElement) {
+      expect(modelPicker.querySelector("svg")).toBeTruthy();
       fireEvent.click(modelPicker);
       expect(onSelectNode).toHaveBeenCalledWith("ms-1-model");
     }
+    const effortPicker = container.querySelector('[data-brick-id="ms-1-effort"]');
+    expect(effortPicker?.querySelector("svg")).toBeTruthy();
     expect(container.querySelector('[data-brick-id="ms-1-prompt"]')).toBeTruthy();
     expect(container.querySelector('[data-brick-id="ms-1-toolbar"]')).toBeTruthy();
     expect(container.querySelector('[data-brick-id="ms-1-effort"]')).toBeTruthy();
     expect(container.querySelector('[data-brick-id="ms-1-send"]')).toBeTruthy();
+
+    const toolbarNode = built.slots?.content?.children[1];
+    if (toolbarNode?.nodeType !== "component") {
+      throw new Error("Expected toolbar component node");
+    }
+    expect(toolbarNode.slots?.content?.frameLayout.justifyContent).toBe("between");
+    expect(toolbarNode.slots?.content?.children.map((c) => c.id)).toEqual([
+      "ms-1-pickers",
+      "ms-1-send",
+    ]);
 
     const root = buildDefaultPageStudioRoot("AiTest");
     const updatedRoot = insertStudioNode(root, root.id, built);

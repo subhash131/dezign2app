@@ -867,6 +867,77 @@ export function createDefaultModelSelectorSlots(
     reasoningEffort ||
     "Medium";
 
+  const toolbarSlot = createStudioSlotFrame(`${id}-toolbar-slot`, "Toolbar Items", {
+    display: "stack-h",
+    gap: 6,
+    children: [
+      {
+        id: `${id}-pickers`,
+        nodeType: "frame",
+        name: "Model Pickers",
+        label: "Model Pickers",
+        layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+        frameLayout: {
+          display: "stack-h",
+          gap: 6,
+          alignItems: "center",
+          justifyContent: "start",
+        },
+        children: [
+          {
+            id: `${id}-model`,
+            nodeType: "component",
+            name: "Model Picker",
+            label: modelLabel,
+            componentType: "dropdown-menu",
+            variant: "ghost",
+            overlayConfig: { triggerLabel: modelLabel },
+            collectionConfig: {
+              optionsMode: "static",
+              options: DEFAULT_MODEL_OPTIONS,
+            },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+          {
+            id: `${id}-effort`,
+            nodeType: "component",
+            name: "Reasoning Effort",
+            label: effortLabel,
+            componentType: "dropdown-menu",
+            variant: "ghost",
+            overlayConfig: { triggerLabel: effortLabel },
+            collectionConfig: {
+              optionsMode: "static",
+              options: DEFAULT_EFFORT_OPTIONS,
+            },
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            interactionKind: "flow",
+            stackTier: "flow",
+          },
+        ],
+      },
+      {
+        id: `${id}-send`,
+        nodeType: "component",
+        name: "Send Prompt",
+        label: "Send",
+        componentType: "input-group-button",
+        variant: "default",
+        propMappings: { icon: "ArrowUp", inputGroupButtonSize: "icon-sm" },
+        layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+        interactionKind: "flow",
+        stackTier: "flow",
+      },
+    ],
+  });
+  toolbarSlot.frameLayout = {
+    ...toolbarSlot.frameLayout,
+    alignItems: "center",
+    justifyContent: "between",
+  };
+
   return {
     content: createStudioSlotFrame(`${id}-slot-content`, "Model Selector Parts", {
       display: "stack-v",
@@ -896,56 +967,7 @@ export function createDefaultModelSelectorSlots(
           interactionKind: "flow",
           stackTier: "flow",
           slots: {
-            content: createStudioSlotFrame(`${id}-toolbar-slot`, "Toolbar Items", {
-              display: "stack-h",
-              gap: 6,
-              children: [
-                {
-                  id: `${id}-model`,
-                  nodeType: "component",
-                  name: "Model Picker",
-                  label: modelLabel,
-                  componentType: "dropdown-menu",
-                  variant: "ghost",
-                  overlayConfig: { triggerLabel: modelLabel },
-                  collectionConfig: {
-                    optionsMode: "static",
-                    options: DEFAULT_MODEL_OPTIONS,
-                  },
-                  layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
-                  interactionKind: "flow",
-                  stackTier: "flow",
-                },
-                {
-                  id: `${id}-effort`,
-                  nodeType: "component",
-                  name: "Reasoning Effort",
-                  label: effortLabel,
-                  componentType: "dropdown-menu",
-                  variant: "ghost",
-                  overlayConfig: { triggerLabel: effortLabel },
-                  collectionConfig: {
-                    optionsMode: "static",
-                    options: DEFAULT_EFFORT_OPTIONS,
-                  },
-                  layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
-                  interactionKind: "flow",
-                  stackTier: "flow",
-                },
-                {
-                  id: `${id}-send`,
-                  nodeType: "component",
-                  name: "Send Prompt",
-                  label: "Send",
-                  componentType: "input-group-button",
-                  variant: "default",
-                  propMappings: { icon: "ArrowUp", inputGroupButtonSize: "icon-sm" },
-                  layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
-                  interactionKind: "flow",
-                  stackTier: "flow",
-                },
-              ],
-            }),
+            content: toolbarSlot,
           },
         },
       ],
@@ -957,16 +979,85 @@ export function ensureModelSelectorSlots(
   node: StudioComponentNode,
 ): StudioComponentNode {
   if (node.componentType !== "model-selector") return node;
-  if (node.slots?.content) return node;
+  if (!node.slots?.content) {
+    return {
+      ...node,
+      slots: {
+        ...(node.slots || {}),
+        ...createDefaultModelSelectorSlots(node.id, {
+          placeholder: node.propMappings?.placeholder || node.placeholder,
+          selectedModel: node.propMappings?.selectedModel,
+          reasoningEffort: node.propMappings?.reasoningEffort,
+        }),
+      },
+    };
+  }
+
+  // Upgrade untouched legacy flat toolbars ([model, effort, send]) so pickers
+  // stay grouped on the left and the send button is aligned to the right.
+  const contentChildren = node.slots.content.children;
+  const toolbarIdx = contentChildren.findIndex(
+    (c): c is StudioComponentNode =>
+      c.nodeType === "component" && c.id === `${node.id}-toolbar`,
+  );
+  if (toolbarIdx === -1) return node;
+  const toolbar = contentChildren[toolbarIdx] as StudioComponentNode;
+  const toolbarSlot = toolbar.slots?.content;
+  if (!toolbarSlot || toolbarSlot.frameLayout.justifyContent === "between") {
+    return node;
+  }
+  const [c0, c1, c2] = toolbarSlot.children;
+  if (
+    toolbarSlot.children.length !== 3 ||
+    c0?.id !== `${node.id}-model` ||
+    c1?.id !== `${node.id}-effort` ||
+    c2?.id !== `${node.id}-send`
+  ) {
+    return node;
+  }
+
+  const pickersFrame: StudioFrameNode = {
+    id: `${node.id}-pickers`,
+    nodeType: "frame",
+    name: "Model Pickers",
+    label: "Model Pickers",
+    layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+    frameLayout: {
+      display: "stack-h",
+      gap: 6,
+      alignItems: "center",
+      justifyContent: "start",
+    },
+    children: [c0, c1],
+  };
+
+  const nextToolbar: StudioComponentNode = {
+    ...toolbar,
+    slots: {
+      ...toolbar.slots,
+      content: {
+        ...toolbarSlot,
+        frameLayout: {
+          ...toolbarSlot.frameLayout,
+          alignItems: "center",
+          justifyContent: "between",
+        },
+        children: [pickersFrame, c2],
+      },
+    },
+  };
+
+  const nextContentChildren = [...contentChildren];
+  nextContentChildren[toolbarIdx] = nextToolbar;
+
   return {
     ...node,
     slots: {
-      ...(node.slots || {}),
-      ...createDefaultModelSelectorSlots(node.id, {
-        placeholder: node.propMappings?.placeholder || node.placeholder,
-        selectedModel: node.propMappings?.selectedModel,
-        reasoningEffort: node.propMappings?.reasoningEffort,
-      }),
+      ...node.slots,
+      content: {
+        ...node.slots.content,
+        children: nextContentChildren,
+      },
     },
   };
 }
