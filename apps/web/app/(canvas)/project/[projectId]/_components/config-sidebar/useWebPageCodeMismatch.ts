@@ -13,6 +13,7 @@ import {
   parsePageRoute,
 } from "@workspace/canvas";
 import { compileWebPageNodes } from "@/lib/compiler/compileWebPageNode";
+import { useStudioMergedNodes } from "../hooks/useStudioMergedNodes";
 import {
   DiffSummary,
   computeDiffHunks,
@@ -51,6 +52,22 @@ export function useWebPageCodeMismatch({
 }: UseWebPageCodeMismatchProps) {
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const patchNodeData = useMutation(api.canvas.patchNodeData);
+
+  const mergedAllNodes = useStudioMergedNodes(
+    projectId,
+    allNodes.length > 0 ? allNodes : node ? [node] : [],
+  );
+  const effectiveNode = useMemo(
+    () => (node ? mergedAllNodes.find((n) => n.id === node.id) ?? node : node),
+    [mergedAllNodes, node],
+  );
+  const effectiveWebAppNode = useMemo(
+    () =>
+      connectedWebAppNode
+        ? mergedAllNodes.find((n) => n.id === connectedWebAppNode.id) ?? connectedWebAppNode
+        : connectedWebAppNode,
+    [mergedAllNodes, connectedWebAppNode],
+  );
 
   const [status, setStatus] = useState<MismatchStatus>("checking");
   const [localDiskCode, setLocalDiskCode] = useState<string>("");
@@ -122,17 +139,20 @@ export function useWebPageCodeMismatch({
 
   // Compute Server Baseline Code
   const serverCode = useMemo<string>(() => {
-    if (!node) return "";
-    if (typeof node.data?.pageSourceCode === "string" && node.data.pageSourceCode.trim().length > 0) {
-      return node.data.pageSourceCode;
+    if (!effectiveNode) return "";
+    if (
+      typeof effectiveNode.data?.pageSourceCode === "string" &&
+      effectiveNode.data.pageSourceCode.trim().length > 0
+    ) {
+      return effectiveNode.data.pageSourceCode;
     }
 
     try {
       // Generate default compiler baseline for this page node
       const singlePageNode: BackendNode = {
-        ...node,
+        ...effectiveNode,
         data: {
-          ...node.data,
+          ...effectiveNode.data,
           pageSourceCode: undefined, // ensure we generate compiler baseline
         },
       };
@@ -141,12 +161,12 @@ export function useWebPageCodeMismatch({
         [singlePageNode],
         endpoints,
         [],
-        allNodes,
+        mergedAllNodes,
         allEdges,
         "Dezign2App",
         [],
         webAppSlug,
-        connectedWebAppNode || undefined,
+        effectiveWebAppNode || undefined,
       );
 
       const targetFile = result.files.find(
@@ -161,7 +181,15 @@ export function useWebPageCodeMismatch({
       console.warn("[useWebPageCodeMismatch] Failed to compute compiler baseline:", e);
       return "";
     }
-  }, [node, endpoints, allNodes, allEdges, webAppSlug, connectedWebAppNode, pageFolderSlug]);
+  }, [
+    effectiveNode,
+    endpoints,
+    mergedAllNodes,
+    allEdges,
+    webAppSlug,
+    effectiveWebAppNode,
+    pageFolderSlug,
+  ]);
 
   const hasCustomServerFile = Boolean(
     typeof node?.data?.pageSourceCode === "string" && node.data.pageSourceCode.trim().length > 0,
