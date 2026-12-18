@@ -229,8 +229,9 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   checkbox: {
     componentType: "checkbox",
     props: [
-      { key: "label", label: "Checkbox Label", kind: "text", category: "content", placeholder: "Accept terms" },
       { key: "checked", label: "Checked State", kind: "boolean", category: "input", twoWay: true, valueFormat: "boolean" },
+      { key: "defaultChecked", label: "Default Checked", kind: "boolean", category: "content", defaultValue: false },
+      { key: "invalid", label: "Invalid (aria-invalid)", kind: "boolean", category: "content", defaultValue: false },
       ...COMMON_GUARD_PROPS,
     ],
     events: [{ event: "change", label: "On Checked Change" }],

@@ -58,6 +58,52 @@ import {
 } from "./brickRendererTypes";
 import { InlineBrickText } from "./InlineBrickText";
 
+function PreviewCheckbox({
+  initialChecked,
+  disabled,
+  invalid,
+  devicePreview,
+  badgeToken,
+}: {
+  initialChecked: boolean;
+  disabled: boolean;
+  invalid: boolean;
+  devicePreview: boolean;
+  badgeToken?: string;
+}) {
+  const [checked, setChecked] = useState(initialChecked);
+  React.useEffect(() => {
+    setChecked(initialChecked);
+  }, [initialChecked]);
+
+  if (devicePreview) {
+    return (
+      <Checkbox
+        defaultChecked={initialChecked}
+        disabled={disabled}
+        aria-invalid={invalid || undefined}
+      />
+    );
+  }
+
+  return (
+    <div
+      className="inline-flex items-center gap-1.5"
+      onClick={!disabled ? () => setChecked((prev) => !prev) : undefined}
+    >
+      <Checkbox
+        checked={checked}
+        disabled={disabled}
+        aria-invalid={invalid || undefined}
+        className="pointer-events-none"
+      />
+      {badgeToken && (
+        <span className="text-[9px] font-mono text-sky-400 shrink-0">{badgeToken}</span>
+      )}
+    </div>
+  );
+}
+
 function InteractiveComposableSelect({
   defaultValue,
   devicePreview,
@@ -869,27 +915,29 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
     }
     case "checkbox": {
       const checkedPrev = resolvePreviewBinding(source, "checked", "");
-      const isChecked = resolvePreviewBool(source, "checked", true);
+      const initialChecked = resolvePreviewBool(
+        source,
+        "checked",
+        Boolean(binding.propMappings?.defaultChecked),
+      );
+      const isDisabled = resolvePreviewBool(
+        source,
+        "disabled",
+        Boolean(binding.propMappings?.disabled),
+      );
+      const isInvalid = resolvePreviewBool(
+        source,
+        "invalid",
+        Boolean(binding.propMappings?.invalid),
+      );
       return (
-        <label className="w-full h-full flex items-center justify-between gap-2 px-2 text-xs cursor-pointer">
-          <div className="flex items-center gap-2 min-w-0">
-            <Checkbox
-              checked={devicePreview ? undefined : isChecked}
-              defaultChecked={devicePreview ? isChecked : undefined}
-              className={cn(!devicePreview && "pointer-events-none")}
-            />
-            <InlineBrickText
-              ctx={ctx}
-              propKey="label"
-              target="label"
-              value={labelText}
-              className="truncate font-medium"
-            />
-          </div>
-          {!devicePreview && checkedPrev.badgeToken && (
-            <span className="text-[9px] font-mono text-sky-400 shrink-0">{checkedPrev.badgeToken}</span>
-          )}
-        </label>
+        <PreviewCheckbox
+          initialChecked={initialChecked}
+          disabled={isDisabled}
+          invalid={isInvalid}
+          devicePreview={devicePreview}
+          badgeToken={checkedPrev.badgeToken}
+        />
       );
     }
     case "slider": {

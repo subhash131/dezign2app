@@ -298,6 +298,9 @@ export interface ComponentPropMappings {
   alignItemWithTrigger?: boolean;
   invalid?: boolean;
 
+  // Checkbox
+  defaultChecked?: boolean;
+
   // Collapsible
   defaultOpen?: boolean;
 

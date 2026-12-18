@@ -305,8 +305,11 @@ export function renderFormComponentJsx(
           ? ` checked={Boolean(${chkExpr})} onCheckedChange={(c) => ${chkSetter}(Boolean(c))}`
           : chkExpr
             ? ` checked={Boolean(${chkExpr})}`
-            : "";
-      return `<label className="flex items-center gap-2 text-sm cursor-pointer"><Checkbox${checkedProps}${disabledAttr} /><span>${labelJsx}</span></label>`;
+            : item.propMappings?.defaultChecked
+              ? " defaultChecked"
+              : "";
+      const invalidProp = item.propMappings?.invalid ? " aria-invalid" : "";
+      return `<Checkbox${checkedProps}${invalidProp}${disabledAttr} />`;
     }
     case "slider": {
       ctx.addShadcnImport("@workspace/ui/components/slider", ["Slider"]);
