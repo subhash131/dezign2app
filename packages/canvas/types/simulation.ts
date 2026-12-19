@@ -436,6 +436,12 @@ export interface ComponentPropMappings {
   chatStreamProtocol?: "SSE" | "WEBSOCKET";
   chatStreamEventName?: string;
 
+  // Reasoning / Trace (AI Elements)
+  reasoningStreaming?: boolean;
+  reasoningDuration?: string;
+  reasoningDefaultOpen?: boolean;
+  traceStatus?: "running" | "done" | "error";
+
   // Overlay default slot seeding flag (prevents re-seeding after user deletes default children)
   _overlayDefaultsSeeded?: boolean;
 
@@ -642,6 +648,13 @@ export type ComponentBindingType =
   | "chat-message"
   | "chat-input"
   | "model-selector"
+  | "reasoning"
+  | "trace-collapsible"
+  | "trace-line"
+  | "trace-icon"
+  | "trace-title"
+  | "trace-description"
+  | "trace-content"
   | "tooltip"
   | "dropdown-menu"
   | "breadcrumb"
