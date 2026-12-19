@@ -700,6 +700,12 @@ export const componentPropMappingsValidator = v.object({
   chatPlaceholder: v.optional(v.string()),
   chatAutoScroll: v.optional(v.boolean()),
   chatShowScrollButton: v.optional(v.boolean()),
+  reasoningStreaming: v.optional(v.boolean()),
+  reasoningDuration: v.optional(v.string()),
+  reasoningDefaultOpen: v.optional(v.boolean()),
+  traceStatus: v.optional(
+    v.union(v.literal("running"), v.literal("done"), v.literal("error")),
+  ),
   chatEmptyTitle: v.optional(v.string()),
   chatEmptyDescription: v.optional(v.string()),
   chatShowAvatars: v.optional(v.boolean()),

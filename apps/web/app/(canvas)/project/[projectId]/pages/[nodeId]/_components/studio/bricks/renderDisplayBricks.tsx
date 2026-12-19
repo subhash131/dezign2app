@@ -19,7 +19,17 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@workspace/ui/components/chat";
-import { Bot, Send } from "lucide-react";
+import { Bot, CircleCheck, LoaderCircle, Send } from "lucide-react";
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "@workspace/ui/components/trace";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@workspace/ui/components/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@workspace/ui/components/avatar";
 import { Skeleton } from "@workspace/ui/components/skeleton";
@@ -1627,6 +1637,155 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         />
       );
     }
+    case "reasoning": {
+      if (slots?.content?.children.length) {
+        return (
+          <Trace
+            className={cn(!devicePreview && "pointer-events-none")}
+          >
+            {renderSlotOrFallback("content", null)}
+          </Trace>
+        );
+      }
+      const streaming = resolvePreviewBool(
+        source,
+        "reasoningStreaming",
+        studioNode?.propMappings?.reasoningStreaming ?? false,
+      );
+      const duration = resolvePreviewBinding(
+        source,
+        "reasoningDuration",
+        studioNode?.propMappings?.reasoningDuration ?? "4s",
+      ).text;
+      const defaultOpen = resolvePreviewBool(
+        source,
+        "reasoningDefaultOpen",
+        studioNode?.propMappings?.reasoningDefaultOpen ?? true,
+      );
+      return (
+        <Trace className={cn(!devicePreview && "pointer-events-none")}>
+          <TraceCollapsible defaultOpen={defaultOpen || streaming}>
+            <TraceCollapsibleTrigger>
+              <TraceLine status={streaming ? "running" : "done"}>
+                <TraceIcon>
+                  {streaming ? (
+                    <LoaderCircle className="animate-spin" />
+                  ) : (
+                    <CircleCheck />
+                  )}
+                </TraceIcon>
+                <TraceTitle>{streaming ? "Thinking" : "Thought"}</TraceTitle>
+                {duration ? <TraceDescription>{duration}</TraceDescription> : null}
+              </TraceLine>
+            </TraceCollapsibleTrigger>
+            <TraceCollapsibleContent>
+              {labelText && labelText !== "Reasoning"
+                ? labelText
+                : "Checking the existing layout and theme setup before adding the toggle control."}
+            </TraceCollapsibleContent>
+          </TraceCollapsible>
+        </Trace>
+      );
+    }
+    case "trace-collapsible": {
+      const defaultOpen = resolvePreviewBool(
+        source,
+        "reasoningDefaultOpen",
+        studioNode?.propMappings?.reasoningDefaultOpen ?? true,
+      );
+      const contentChildren = slots?.content?.children ?? [];
+      const lineNode = contentChildren.find(
+        (c) => c.nodeType === "component" && c.componentType === "trace-line",
+      );
+      if (contentChildren.length > 0 && lineNode) {
+        return (
+          <TraceCollapsible defaultOpen={defaultOpen}>
+            <div className="flex flex-col gap-1">
+              {renderSlotOrFallback("content", null)}
+            </div>
+          </TraceCollapsible>
+        );
+      }
+      return (
+        <TraceCollapsible defaultOpen={defaultOpen}>
+          {renderSlotOrFallback(
+            "content",
+            <TraceCollapsibleTrigger>
+              <TraceLine>
+                <TraceIcon>
+                  <CircleCheck />
+                </TraceIcon>
+                <TraceTitle>Thought</TraceTitle>
+              </TraceLine>
+            </TraceCollapsibleTrigger>,
+          )}
+        </TraceCollapsible>
+      );
+    }
+    case "trace-line": {
+      const rawStatus = resolvePreviewBinding(
+        source,
+        "traceStatus",
+        studioNode?.propMappings?.traceStatus ?? "done",
+      ).text;
+      const status =
+        rawStatus === "running" || rawStatus === "error" ? rawStatus : "done";
+      if (slots?.content?.children.length) {
+        return (
+          <TraceLine status={status}>
+            {renderSlotOrFallback("content", null)}
+          </TraceLine>
+        );
+      }
+      return (
+        <TraceLine status={status}>
+          <TraceIcon>
+            {status === "running" ? (
+              <LoaderCircle className="animate-spin" />
+            ) : (
+              <CircleCheck />
+            )}
+          </TraceIcon>
+          <TraceTitle>{labelText || (status === "running" ? "Thinking" : "Thought")}</TraceTitle>
+        </TraceLine>
+      );
+    }
+    case "trace-icon": {
+      const iconName = studioNode?.propMappings?.icon || labelText || "CircleCheck";
+      const isSpinner = iconName === "LoaderCircle" || iconName === "Loader2";
+      return (
+        <TraceIcon>
+          {isSpinner ? (
+            <LoaderCircle className="animate-spin" />
+          ) : (
+            <CircleCheck />
+          )}
+        </TraceIcon>
+      );
+    }
+    case "trace-title":
+      return (
+        <TraceTitle>
+          {resolvePreviewBinding(source, "text", labelText || "Thought").text}
+        </TraceTitle>
+      );
+    case "trace-description":
+      return (
+        <TraceDescription>
+          {resolvePreviewBinding(source, "text", labelText || "4s").text}
+        </TraceDescription>
+      );
+    case "trace-content":
+      return (
+        <TraceCollapsibleContent>
+          {resolvePreviewBinding(
+            source,
+            "text",
+            labelText ||
+              "Checking the existing layout and theme setup before adding the toggle control.",
+          ).text}
+        </TraceCollapsibleContent>
+      );
     default:
       return (
         <div className="w-full h-full rounded border bg-card px-3 py-2 flex items-center text-xs font-medium">

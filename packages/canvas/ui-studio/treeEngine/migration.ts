@@ -16,6 +16,7 @@ import {
   createDefaultChatSlots,
   createDefaultModelSelectorSlots,
   createDefaultOverlayChildren,
+  createDefaultReasoningSlots,
   createDefaultSidebarSlots,
   createDefaultTableSlots,
 } from "./slots";
@@ -221,7 +222,15 @@ function convertSectionBindingToStudioNode(
                   tableFooterValue: b.propMappings?.tableFooterValue,
                 }),
               }
-              : {}),
+              : b.componentType === "reasoning"
+                ? {
+                  slots: createDefaultReasoningSlots(b.id, {
+                    streaming: b.propMappings?.reasoningStreaming,
+                    duration: b.propMappings?.reasoningDuration,
+                    defaultOpen: b.propMappings?.reasoningDefaultOpen,
+                  }),
+                }
+                : {}),
     layout: {
       ...baseBox,
       ...(widthRatio ? { widthMode: "relative", widthValue: widthRatio } : {}),
