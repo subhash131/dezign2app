@@ -43,6 +43,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type {
+  CustomTypeItem,
   HookItem,
   HookReducerAction,
   HookScope,
@@ -133,12 +134,51 @@ export const HookTypeSelect: React.FC<HookTypeSelectProps> = ({
   );
 };
 
-function getDefaultInitialValueForType(rawType: string): string {
+function splitTopLevelUnion(rawType: string): string[] {
+  const parts: string[] = [];
+  let depthAngle = 0;
+  let depthBrace = 0;
+  let depthParen = 0;
+  let current = "";
+  for (let i = 0; i < rawType.length; i += 1) {
+    const ch = rawType[i];
+    if (ch === "<") depthAngle += 1;
+    else if (ch === ">") depthAngle = Math.max(0, depthAngle - 1);
+    else if (ch === "{") depthBrace += 1;
+    else if (ch === "}") depthBrace = Math.max(0, depthBrace - 1);
+    else if (ch === "(") depthParen += 1;
+    else if (ch === ")") depthParen = Math.max(0, depthParen - 1);
+
+    if (ch === "|" && depthAngle === 0 && depthBrace === 0 && depthParen === 0) {
+      if (current.trim()) parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
+function getDefaultInitialValueForType(
+  rawType: string,
+  customTypeMap?: Map<string, CustomTypeItem>,
+  depth = 0,
+): string {
   const type = rawType.trim() || "string";
+  const unionParts = splitTopLevelUnion(type);
+  if (unionParts.length > 1) {
+    if (unionParts.some((p) => p.toLowerCase() === "undefined")) return "undefined";
+    if (unionParts.some((p) => p.toLowerCase() === "null")) return "null";
+    return getDefaultInitialValueForType(unionParts[0] || "string", customTypeMap, depth + 1);
+  }
+
   const lower = type.toLowerCase();
   if (lower === "string") return '""';
   if (lower === "number" || lower === "bigint") return "0";
   if (lower === "boolean") return "false";
+  if (lower === "null") return "null";
+  if (lower === "undefined") return "undefined";
   if (lower === "array" || lower.endsWith("[]") || lower.startsWith("array<")) {
     return "[]";
   }
@@ -146,12 +186,77 @@ function getDefaultInitialValueForType(rawType: string): string {
     return "{}";
   }
   if (lower === "any" || lower === "unknown") return "undefined";
+
+function parseRawInterfaceFields(
+  rawCode: string,
+): Array<{ name: string; type: string }> {
+  const braceStart = rawCode.indexOf("{");
+  const braceEnd = rawCode.lastIndexOf("}");
+  if (braceStart === -1 || braceEnd <= braceStart) return [];
+  const body = rawCode.slice(braceStart + 1, braceEnd);
+  const fields: Array<{ name: string; type: string }> = [];
+  body
+    .split(/[;\n]+/)
+    .map((line) => line.trim())
+    .forEach((line) => {
+      if (!line || line.startsWith("//") || line.startsWith("/*")) return;
+      const match = line.match(/^([a-zA-Z_$][a-zA-Z0-9_$]*)\??\s*:\s*(.+?)\s*,?$/);
+      if (match && match[1] && match[2]) {
+        fields.push({ name: match[1], type: match[2].trim() });
+      }
+    });
+  return fields;
+}
+
+  // Inspect custom type definition from canvas `types` nodes
+  const customType = customTypeMap?.get(type);
+  if (customType && depth < 2) {
+    if (customType.kind === "enum" && customType.enumValues && customType.enumValues.length > 0) {
+      return JSON.stringify(customType.enumValues[0]);
+    }
+    if (customType.kind === "type" && customType.typeAliasValue) {
+      return getDefaultInitialValueForType(customType.typeAliasValue, customTypeMap, depth + 1);
+    }
+    const activeFields = (customType.fields || []).filter((f) => !f.isOmitted && f.name);
+    if (activeFields.length > 0) {
+      const entries = activeFields.map((field) => {
+        if (field.defaultValue !== undefined && field.defaultValue.trim() !== "") {
+          const defVal = field.defaultValue.trim();
+          const fieldType = field.isArray ? `${field.type}[]` : field.type;
+          const formatted = validateAndFormatUseStateInit(defVal, fieldType, customTypeMap).formatted;
+          return `${JSON.stringify(field.name)}: ${formatted}`;
+        }
+        const fieldType = field.isArray ? `${field.type}[]` : field.type;
+        const val = getDefaultInitialValueForType(fieldType, customTypeMap, depth + 1);
+        return `${JSON.stringify(field.name)}: ${val}`;
+      });
+      return `{ ${entries.join(", ")} }`;
+    }
+    // Fallback: parse rawCode for visual-empty interfaces / object type aliases
+    if (customType.rawCode) {
+      const rawFields = parseRawInterfaceFields(customType.rawCode);
+      if (rawFields.length > 0) {
+        const entries = rawFields.map(
+          (f) =>
+            `${JSON.stringify(f.name)}: ${getDefaultInitialValueForType(f.type, customTypeMap, depth + 1)}`,
+        );
+        return `{ ${entries.join(", ")} }`;
+      }
+      const aliasMatch = customType.rawCode.match(/=\s*([^;]+);?$/m);
+      if (customType.kind === "type" && aliasMatch && aliasMatch[1]) {
+        return getDefaultInitialValueForType(aliasMatch[1].trim(), customTypeMap, depth + 1);
+      }
+    }
+    return "{}";
+  }
+
   return "null";
 }
 
 function validateAndFormatUseStateInit(
   rawValue: string,
   rawType: string,
+  customTypeMap?: Map<string, CustomTypeItem>,
 ): { formatted: string; error: string | null } {
   const value = rawValue.trim();
   const type = rawType.trim() || "string";
@@ -161,7 +266,32 @@ function validateAndFormatUseStateInit(
     return { formatted: "", error: null };
   }
 
-  // Allow explicit null / undefined literals for nullable/optional types or as fallback
+  // Handle union types (e.g. string | undefined, CustomType | null)
+  const unionParts = splitTopLevelUnion(type);
+  if (unionParts.length > 1) {
+    const memberResults = unionParts.map((part) =>
+      validateAndFormatUseStateInit(value, part, customTypeMap),
+    );
+    const match = memberResults.find((r) => !r.error);
+    if (match) return match;
+    return {
+      formatted: value,
+      error: `Value does not match any member of union type ${type}.`,
+    };
+  }
+
+  if (lower === "null") {
+    return value === "null"
+      ? { formatted: "null", error: null }
+      : { formatted: value, error: `Expected "null" for type null.` };
+  }
+
+  if (lower === "undefined") {
+    return value === "undefined"
+      ? { formatted: "undefined", error: null }
+      : { formatted: value, error: `Expected "undefined" for type undefined.` };
+  }
+
   if (value === "null" || value === "undefined") {
     return { formatted: value, error: null };
   }
@@ -224,6 +354,22 @@ function validateAndFormatUseStateInit(
     }
   }
 
+  // Follow custom type aliases and enums from canvas `types` nodes
+  const customType = customTypeMap?.get(type);
+  if (customType?.kind === "type" && customType.typeAliasValue) {
+    return validateAndFormatUseStateInit(value, customType.typeAliasValue, customTypeMap);
+  }
+  if (customType?.kind === "enum" && customType.enumValues && customType.enumValues.length > 0) {
+    const stripped = value.replace(/^['"]|['"]$/g, "");
+    if (customType.enumValues.includes(stripped)) {
+      return { formatted: JSON.stringify(stripped), error: null };
+    }
+    return {
+      formatted: value,
+      error: `Expected one of: ${customType.enumValues.map((v) => `"${v}"`).join(" | ")}.`,
+    };
+  }
+
   const isObjectType =
     lower === "object" ||
     lower.startsWith("record<") ||
@@ -272,6 +418,22 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
   onDelete,
   scopeControl,
 }) => {
+  const storeNodes = useBackendCanvasStore((s) => s.nodes);
+  const customTypeMap = useMemo(() => {
+    const map = new Map<string, CustomTypeItem>();
+    storeNodes.forEach((n) => {
+      if (n.type === "types" && Array.isArray(n.data?.types)) {
+        n.data.types.forEach((t) => {
+          const key = t?.name?.trim();
+          if (key && !map.has(key)) {
+            map.set(key, t);
+          }
+        });
+      }
+    });
+    return map;
+  }, [storeNodes]);
+
   const entry = getHookCatalogEntry(hook.hookType);
   const inputParams: Parameter[] = hook.inputParams || [];
   const returnSchema: Parameter[] = hook.returnSchema || [];
@@ -333,9 +495,14 @@ function deriveSetterName(varName: string): string {
   const derivedSetter = deriveSetterName(hook.name);
   const currentSetter = hook.setterName ?? derivedSetter;
   const effectiveUseStateType = hook.valueType || "string";
-  const initCheck = validateAndFormatUseStateInit(
-    hook.initialValue || "",
+  const defaultInitForCurrentType = getDefaultInitialValueForType(
     effectiveUseStateType,
+    customTypeMap,
+  );
+  const initCheck = validateAndFormatUseStateInit(
+    hook.initialValue ?? defaultInitForCurrentType,
+    effectiveUseStateType,
+    customTypeMap,
   );
 
   return (
@@ -409,7 +576,7 @@ function deriveSetterName(varName: string): string {
                   initialValue:
                     hook.initialValue && hook.initialValue.trim()
                       ? hook.initialValue
-                      : getDefaultInitialValueForType(nextValueType),
+                      : getDefaultInitialValueForType(nextValueType, customTypeMap),
                 });
               } else {
                 updateField("hookType", nextType);
@@ -468,17 +635,30 @@ function deriveSetterName(varName: string): string {
                       const base = nextType.replace(/\[\]$/, "").trim() || "string";
                       const isArr = effectiveUseStateType.endsWith("[]");
                       const nextFullType = isArr ? `${base}[]` : base;
-                      const prevDefault = getDefaultInitialValueForType(effectiveUseStateType);
+                      const prevDefault = getDefaultInitialValueForType(
+                        effectiveUseStateType,
+                        customTypeMap,
+                      );
                       const currentInit = (hook.initialValue || "").trim();
                       const shouldResetInit =
                         !currentInit ||
                         currentInit === prevDefault ||
-                        Boolean(validateAndFormatUseStateInit(currentInit, nextFullType).error);
+                        currentInit === "null" ||
+                        currentInit === "undefined" ||
+                        Boolean(
+                          validateAndFormatUseStateInit(currentInit, nextFullType, customTypeMap)
+                            .error,
+                        );
                       onChange({
                         ...hook,
                         valueType: nextFullType,
                         ...(shouldResetInit
-                          ? { initialValue: getDefaultInitialValueForType(nextFullType) }
+                          ? {
+                              initialValue: getDefaultInitialValueForType(
+                                nextFullType,
+                                customTypeMap,
+                              ),
+                            }
                           : {}),
                       });
                     }}
@@ -506,17 +686,30 @@ function deriveSetterName(varName: string): string {
                       const isArr = effectiveUseStateType.endsWith("[]");
                       const base = effectiveUseStateType.replace(/\[\]$/, "").trim() || "string";
                       const nextFullType = isArr ? base : `${base}[]`;
-                      const prevDefault = getDefaultInitialValueForType(effectiveUseStateType);
+                      const prevDefault = getDefaultInitialValueForType(
+                        effectiveUseStateType,
+                        customTypeMap,
+                      );
                       const currentInit = (hook.initialValue || "").trim();
                       const shouldResetInit =
                         !currentInit ||
                         currentInit === prevDefault ||
-                        Boolean(validateAndFormatUseStateInit(currentInit, nextFullType).error);
+                        currentInit === "null" ||
+                        currentInit === "undefined" ||
+                        Boolean(
+                          validateAndFormatUseStateInit(currentInit, nextFullType, customTypeMap)
+                            .error,
+                        );
                       onChange({
                         ...hook,
                         valueType: nextFullType,
                         ...(shouldResetInit
-                          ? { initialValue: getDefaultInitialValueForType(nextFullType) }
+                          ? {
+                              initialValue: getDefaultInitialValueForType(
+                                nextFullType,
+                                customTypeMap,
+                              ),
+                            }
                           : {}),
                       });
                     }}
@@ -528,9 +721,9 @@ function deriveSetterName(varName: string): string {
               <div className="space-y-1.5">
                 <Label className="text-xs">Initial Value</Label>
                 <Input
-                  value={hook.initialValue ?? getDefaultInitialValueForType(effectiveUseStateType)}
+                  value={hook.initialValue ?? defaultInitForCurrentType}
                   onChange={(e) => updateField("initialValue", e.target.value)}
-                  placeholder={getDefaultInitialValueForType(effectiveUseStateType)}
+                  placeholder={defaultInitForCurrentType}
                   className={cn(
                     "h-8 text-xs font-mono",
                     initCheck.error && "border-destructive focus-visible:ring-destructive",
@@ -548,7 +741,7 @@ function deriveSetterName(varName: string): string {
             )}
             <div
               className={cn(
-                "rounded-md border px-2.5 py-1.5 font-mono text-[11px]",
+                "rounded-md border px-2.5 py-1.5 font-mono text-[11px] whitespace-pre-wrap break-words",
                 initCheck.error
                   ? "border-destructive/50 bg-destructive/10 text-destructive"
                   : "border-border bg-muted/40 text-muted-foreground",

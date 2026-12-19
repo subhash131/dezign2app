@@ -336,9 +336,9 @@ export const HookNode = ({
                         </span>
                         <Badge
                           variant="secondary"
-                          className="h-4 px-1.5 text-[9px] font-mono font-normal uppercase tracking-wide shrink-0"
+                          className="h-4 px-1.5 text-[9px] font-mono font-normal tracking-wide shrink-0"
                         >
-                          {entry.shortLabel}
+                          {entry.type === "custom" ? "custom" : entry.label}
                         </Badge>
                         {hook.valueType && (
                           <span className="text-[10px] font-mono text-muted-foreground truncate leading-none">
