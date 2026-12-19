@@ -47,6 +47,7 @@ export const hookItemSchema = z.object({
   hookType: reactHookTypeSchema.default("custom"),
   description: z.string().optional(),
   valueType: z.string().optional(),
+  setterName: z.string().optional(),
   initialValue: z.string().optional(),
   deps: z.array(z.string()).optional(),
   providerName: z.string().optional(),

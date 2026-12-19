@@ -660,6 +660,7 @@ export interface HookItem {
   hookType: HookType;
   description?: string;
   valueType?: string;
+  setterName?: string;
   initialValue?: string;
   deps?: string[];
   providerName?: string;

@@ -1022,6 +1022,7 @@ export function buildHookItem(input: {
     | "custom";
   description?: string;
   valueType?: string;
+  setterName?: string;
   initialValue?: string;
   deps?: string[];
   providerName?: string;
@@ -1040,6 +1041,7 @@ export function buildHookItem(input: {
     hookType: input.hookType || ("custom" as const),
     ...(input.description ? { description: input.description } : {}),
     ...(input.valueType ? { valueType: input.valueType } : {}),
+    ...(input.setterName ? { setterName: input.setterName } : {}),
     ...(input.initialValue !== undefined ? { initialValue: input.initialValue } : {}),
     ...(input.deps ? { deps: input.deps } : {}),
     ...(input.providerName ? { providerName: input.providerName } : {}),

@@ -63,6 +63,7 @@ import {
 } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "sonner";
+import { TypeCombobox } from "./TypeCombobox";
 
 export interface HookTypeSelectProps {
   value: HookType;
@@ -132,6 +133,129 @@ export const HookTypeSelect: React.FC<HookTypeSelectProps> = ({
   );
 };
 
+function getDefaultInitialValueForType(rawType: string): string {
+  const type = rawType.trim() || "string";
+  const lower = type.toLowerCase();
+  if (lower === "string") return '""';
+  if (lower === "number" || lower === "bigint") return "0";
+  if (lower === "boolean") return "false";
+  if (lower === "array" || lower.endsWith("[]") || lower.startsWith("array<")) {
+    return "[]";
+  }
+  if (lower === "object" || lower.startsWith("record<") || lower.startsWith("{")) {
+    return "{}";
+  }
+  if (lower === "any" || lower === "unknown") return "undefined";
+  return "null";
+}
+
+function validateAndFormatUseStateInit(
+  rawValue: string,
+  rawType: string,
+): { formatted: string; error: string | null } {
+  const value = rawValue.trim();
+  const type = rawType.trim() || "string";
+  const lower = type.toLowerCase();
+
+  if (!value) {
+    return { formatted: "", error: null };
+  }
+
+  // Allow explicit null / undefined literals for nullable/optional types or as fallback
+  if (value === "null" || value === "undefined") {
+    return { formatted: value, error: null };
+  }
+
+  if (lower === "string") {
+    const isQuoted =
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2) ||
+      (value.startsWith("`") && value.endsWith("`") && value.length >= 2);
+    return {
+      formatted: isQuoted ? value : JSON.stringify(value),
+      error: null,
+    };
+  }
+
+  if (lower === "number" || lower === "bigint") {
+    const num = Number(value);
+    if (!Number.isFinite(num)) {
+      return {
+        formatted: value,
+        error: `Expected a valid ${type} literal (e.g. 0, 42, 3.14).`,
+      };
+    }
+    return { formatted: value, error: null };
+  }
+
+  if (lower === "boolean") {
+    if (value === "true" || value === "false") {
+      return { formatted: value, error: null };
+    }
+    return {
+      formatted: value,
+      error: `Expected "true" or "false" for type ${type}.`,
+    };
+  }
+
+  const isArrayType =
+    lower === "array" || lower.endsWith("[]") || lower.startsWith("array<");
+  if (isArrayType) {
+    if (!value.startsWith("[")) {
+      return {
+        formatted: value,
+        error: `Expected an array literal (e.g. []) for type ${type}.`,
+      };
+    }
+    try {
+      const parsed: object | string | number | boolean | null = JSON.parse(value);
+      if (!Array.isArray(parsed)) {
+        return {
+          formatted: value,
+          error: `Expected an array literal (e.g. []) for type ${type}.`,
+        };
+      }
+      return { formatted: JSON.stringify(parsed), error: null };
+    } catch {
+      return {
+        formatted: value,
+        error: `Invalid JSON array syntax for type ${type} (e.g. ["a", "b"]).`,
+      };
+    }
+  }
+
+  const isObjectType =
+    lower === "object" ||
+    lower.startsWith("record<") ||
+    lower.startsWith("{") ||
+    (lower !== "any" && lower !== "unknown");
+  if (isObjectType) {
+    if (!value.startsWith("{")) {
+      return {
+        formatted: value,
+        error: `Expected an object literal (e.g. {}) for type ${type}.`,
+      };
+    }
+    try {
+      const parsed: object | string | number | boolean | null = JSON.parse(value);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return {
+          formatted: value,
+          error: `Expected an object literal (e.g. {}) for type ${type}.`,
+        };
+      }
+      return { formatted: JSON.stringify(parsed), error: null };
+    } catch {
+      return {
+        formatted: value,
+        error: `Invalid JSON object syntax for type ${type} (e.g. {"key": "value"}).`,
+      };
+    }
+  }
+
+  return { formatted: value, error: null };
+}
+
 export interface HookItemEditorProps {
   hook: HookItem;
   onChange: (next: HookItem) => void;
@@ -198,7 +322,21 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
     ]);
   };
 
+function deriveSetterName(varName: string): string {
+  const clean = varName.trim();
+  if (!clean) return "";
+  return `set${clean.charAt(0).toUpperCase()}${clean.slice(1)}`;
+}
+
   const logicMode = hook.logicMode || "natural_language";
+  const isUseState = hook.hookType === "useState";
+  const derivedSetter = deriveSetterName(hook.name);
+  const currentSetter = hook.setterName ?? derivedSetter;
+  const effectiveUseStateType = hook.valueType || "string";
+  const initCheck = validateAndFormatUseStateInit(
+    hook.initialValue || "",
+    effectiveUseStateType,
+  );
 
   return (
     <Card className="shadow-none">
@@ -228,104 +366,258 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
       <Separator />
 
       <CardContent className="space-y-4 p-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {/* Name */}
-          <div className="space-y-1.5">
-            <Label className="text-xs">Name</Label>
-            <Input
-              value={hook.name}
-              onChange={(e) => updateField("name", e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))}
-              placeholder={hook.hookType === "custom" ? "useMyHook" : hook.hookType}
-              className="h-8 text-xs font-mono"
-            />
+        {/* Hook Type Selector (always first, full width) */}
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5">
+            <Label className="text-xs">React Hook Type</Label>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`About ${entry.label}`}
+                  title={entry.description}
+                  className="size-4 rounded-full text-muted-foreground hover:text-foreground"
+                >
+                  <Info className="size-3" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent side="top" align="start" className="w-64 p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-semibold">{entry.label}</span>
+                  <Badge variant="secondary" className="text-[9px] font-mono uppercase">
+                    {REACT_HOOK_CATEGORY_LABELS[entry.category]}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {entry.description}
+                </p>
+              </PopoverContent>
+            </Popover>
           </div>
-
-          {/* Hook Type + Info Popover */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <Label className="text-xs">React Hook Type</Label>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`About ${entry.label}`}
-                    title={entry.description}
-                    className="size-4 rounded-full text-muted-foreground hover:text-foreground"
-                  >
-                    <Info className="size-3" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent side="top" align="start" className="w-64 p-3 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-semibold">{entry.label}</span>
-                    <Badge variant="secondary" className="text-[9px] font-mono uppercase">
-                      {REACT_HOOK_CATEGORY_LABELS[entry.category]}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    {entry.description}
-                  </p>
-                </PopoverContent>
-              </Popover>
-            </div>
-            <HookTypeSelect
-              value={hook.hookType}
-              onChange={(nextType) => updateField("hookType", nextType)}
-            />
-          </div>
+          <HookTypeSelect
+            value={hook.hookType}
+            onChange={(nextType) => {
+              if (nextType === "useState") {
+                const nextValueType = hook.valueType || "string";
+                onChange({
+                  ...hook,
+                  hookType: nextType,
+                  setterName: hook.setterName || deriveSetterName(hook.name),
+                  valueType: nextValueType,
+                  initialValue:
+                    hook.initialValue && hook.initialValue.trim()
+                      ? hook.initialValue
+                      : getDefaultInitialValueForType(nextValueType),
+                });
+              } else {
+                updateField("hookType", nextType);
+              }
+            }}
+          />
         </div>
 
         {/* Optional Scope Control (used inside WebPage local hooks) */}
         {scopeControl}
 
-        {/* Description */}
-        <div className="space-y-1.5">
-          <Label className="text-xs">Description</Label>
-          <Textarea
-            value={hook.description || ""}
-            onChange={(e) => updateField("description", e.target.value)}
-            placeholder="What does this hook manage or compute?"
-            className="min-h-[60px] text-xs"
-          />
-        </div>
-
-        {/* Provider Name (useContext) */}
-        {entry.supportsProvider && (
-          <div className="space-y-1.5">
-            <Label className="text-xs">Provider Component Name</Label>
-            <Input
-              value={hook.providerName || ""}
-              onChange={(e) => updateField("providerName", e.target.value)}
-              placeholder="e.g. ThemeProvider"
-              className="h-8 text-xs font-mono"
-            />
+        {/* useState: Variable Name | Variable Setter / Initial Value | Type Selector / Preview */}
+        {isUseState ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Variable Name</Label>
+                <Input
+                  value={hook.name}
+                  onChange={(e) => {
+                    const nextName = e.target.value.replace(/[^a-zA-Z0-9_]/g, "");
+                    const prevDerived = deriveSetterName(hook.name);
+                    const shouldAutoUpdate =
+                      !hook.setterName || hook.setterName === prevDerived;
+                    onChange({
+                      ...hook,
+                      name: nextName,
+                      ...(shouldAutoUpdate
+                        ? { setterName: deriveSetterName(nextName) }
+                        : {}),
+                    });
+                  }}
+                  placeholder="count"
+                  className="h-8 text-xs font-mono"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Variable Setter</Label>
+                <Input
+                  value={currentSetter}
+                  onChange={(e) =>
+                    updateField("setterName", e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))
+                  }
+                  placeholder={derivedSetter || "setCount"}
+                  className="h-8 text-xs font-mono"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Variable Type</Label>
+                <div className="flex items-center gap-1.5">
+                  <TypeCombobox
+                    value={effectiveUseStateType.replace(/\[\]$/, "") || "string"}
+                    onValueChange={(nextType) => {
+                      const base = nextType.replace(/\[\]$/, "").trim() || "string";
+                      const isArr = effectiveUseStateType.endsWith("[]");
+                      const nextFullType = isArr ? `${base}[]` : base;
+                      const prevDefault = getDefaultInitialValueForType(effectiveUseStateType);
+                      const currentInit = (hook.initialValue || "").trim();
+                      const shouldResetInit =
+                        !currentInit ||
+                        currentInit === prevDefault ||
+                        Boolean(validateAndFormatUseStateInit(currentInit, nextFullType).error);
+                      onChange({
+                        ...hook,
+                        valueType: nextFullType,
+                        ...(shouldResetInit
+                          ? { initialValue: getDefaultInitialValueForType(nextFullType) }
+                          : {}),
+                      });
+                    }}
+                    primitivePreset="typescript"
+                    placeholder="Select type..."
+                    wrapperClassName="flex-1 min-w-0"
+                    className="h-8 w-full border border-input bg-background"
+                  />
+                  <Button
+                    type="button"
+                    variant={effectiveUseStateType.endsWith("[]") ? "secondary" : "outline"}
+                    size="sm"
+                    aria-pressed={effectiveUseStateType.endsWith("[]")}
+                    title={
+                      effectiveUseStateType.endsWith("[]")
+                        ? "Array type enabled — click to switch to single value"
+                        : "Click to make array type ([])"
+                    }
+                    className={cn(
+                      "h-8 px-2.5 font-mono text-xs shrink-0",
+                      effectiveUseStateType.endsWith("[]") &&
+                        "border border-primary/50 text-foreground",
+                    )}
+                    onClick={() => {
+                      const isArr = effectiveUseStateType.endsWith("[]");
+                      const base = effectiveUseStateType.replace(/\[\]$/, "").trim() || "string";
+                      const nextFullType = isArr ? base : `${base}[]`;
+                      const prevDefault = getDefaultInitialValueForType(effectiveUseStateType);
+                      const currentInit = (hook.initialValue || "").trim();
+                      const shouldResetInit =
+                        !currentInit ||
+                        currentInit === prevDefault ||
+                        Boolean(validateAndFormatUseStateInit(currentInit, nextFullType).error);
+                      onChange({
+                        ...hook,
+                        valueType: nextFullType,
+                        ...(shouldResetInit
+                          ? { initialValue: getDefaultInitialValueForType(nextFullType) }
+                          : {}),
+                      });
+                    }}
+                  >
+                    []
+                  </Button>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Initial Value</Label>
+                <Input
+                  value={hook.initialValue ?? getDefaultInitialValueForType(effectiveUseStateType)}
+                  onChange={(e) => updateField("initialValue", e.target.value)}
+                  placeholder={getDefaultInitialValueForType(effectiveUseStateType)}
+                  className={cn(
+                    "h-8 text-xs font-mono",
+                    initCheck.error && "border-destructive focus-visible:ring-destructive",
+                  )}
+                />
+              </div>
+            </div>
+            {initCheck.error && (
+              <Alert variant="destructive" className="py-2">
+                <AlertCircle className="size-3.5" />
+                <AlertDescription className="text-[11px]">
+                  {initCheck.error}
+                </AlertDescription>
+              </Alert>
+            )}
+            <div
+              className={cn(
+                "rounded-md border px-2.5 py-1.5 font-mono text-[11px]",
+                initCheck.error
+                  ? "border-destructive/50 bg-destructive/10 text-destructive"
+                  : "border-border bg-muted/40 text-muted-foreground",
+              )}
+            >
+              const [{hook.name || "value"}, {currentSetter || "setValue"}] = useState
+              {`<${effectiveUseStateType}>`}({initCheck.formatted});
+            </div>
           </div>
-        )}
-
-        {/* Value Type & Initial Value */}
-        {entry.supportsValue && (
-          <div className="grid grid-cols-2 gap-3">
+        ) : (
+          <>
+            {/* Name */}
             <div className="space-y-1.5">
-              <Label className="text-xs">Value Type</Label>
+              <Label className="text-xs">Name</Label>
               <Input
-                value={hook.valueType || ""}
-                onChange={(e) => updateField("valueType", e.target.value)}
-                placeholder="string, boolean, User"
+                value={hook.name}
+                onChange={(e) => updateField("name", e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))}
+                placeholder={hook.hookType === "custom" ? "useMyHook" : hook.hookType}
                 className="h-8 text-xs font-mono"
               />
             </div>
+            {/* Description */}
             <div className="space-y-1.5">
-              <Label className="text-xs">Initial / Default</Label>
-              <Input
-                value={hook.initialValue || ""}
-                onChange={(e) => updateField("initialValue", e.target.value)}
-                placeholder='"" / false / null'
-                className="h-8 text-xs font-mono"
+              <Label className="text-xs">Description</Label>
+              <Textarea
+                value={hook.description || ""}
+                onChange={(e) => updateField("description", e.target.value)}
+                placeholder="What does this hook manage or compute?"
+                className="min-h-[60px] text-xs"
               />
             </div>
-          </div>
+
+            {/* Provider Name (useContext) */}
+            {entry.supportsProvider && (
+              <div className="space-y-1.5">
+                <Label className="text-xs">Provider Component Name</Label>
+                <Input
+                  value={hook.providerName || ""}
+                  onChange={(e) => updateField("providerName", e.target.value)}
+                  placeholder="e.g. ThemeProvider"
+                  className="h-8 text-xs font-mono"
+                />
+              </div>
+            )}
+
+            {/* Value Type & Initial Value */}
+            {entry.supportsValue && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Value Type</Label>
+                  <Input
+                    value={hook.valueType || ""}
+                    onChange={(e) => updateField("valueType", e.target.value)}
+                    placeholder="string, boolean, User"
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Initial / Default</Label>
+                  <Input
+                    value={hook.initialValue || ""}
+                    onChange={(e) => updateField("initialValue", e.target.value)}
+                    placeholder='"" / false / null'
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+              </div>
+            )}
+          </>
         )}
 
         {/* Dependency Array */}
@@ -489,44 +781,48 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
           </div>
         )}
 
-        <Separator />
+        {!isUseState && (
+          <>
+            <Separator />
 
-        {/* Implementation Mode */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <Label className="text-xs">Implementation</Label>
-            <Tabs
-              value={logicMode}
-              onValueChange={(v) =>
-                updateField("logicMode", v === "code" ? "code" : "natural_language")
-              }
-            >
-              <TabsList className="h-7">
-                <TabsTrigger value="natural_language" className="h-5 px-2 text-[10px] gap-1">
-                  <Sparkles className="size-3" /> Prompt
-                </TabsTrigger>
-                <TabsTrigger value="code" className="h-5 px-2 text-[10px] gap-1">
-                  <Code2 className="size-3" /> Code
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </div>
-          {logicMode === "natural_language" ? (
-            <Textarea
-              value={hook.prompt || ""}
-              onChange={(e) => updateField("prompt", e.target.value)}
-              placeholder="Describe what this hook should do..."
-              className="min-h-[76px] text-xs"
-            />
-          ) : (
-            <Textarea
-              value={hook.code || ""}
-              onChange={(e) => updateField("code", e.target.value)}
-              placeholder="const [value, setValue] = useState(initialValue);"
-              className="min-h-[104px] text-xs font-mono"
-            />
-          )}
-        </div>
+            {/* Implementation Mode */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs">Implementation</Label>
+                <Tabs
+                  value={logicMode}
+                  onValueChange={(v) =>
+                    updateField("logicMode", v === "code" ? "code" : "natural_language")
+                  }
+                >
+                  <TabsList className="h-7">
+                    <TabsTrigger value="natural_language" className="h-5 px-2 text-[10px] gap-1">
+                      <Sparkles className="size-3" /> Prompt
+                    </TabsTrigger>
+                    <TabsTrigger value="code" className="h-5 px-2 text-[10px] gap-1">
+                      <Code2 className="size-3" /> Code
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+              </div>
+              {logicMode === "natural_language" ? (
+                <Textarea
+                  value={hook.prompt || ""}
+                  onChange={(e) => updateField("prompt", e.target.value)}
+                  placeholder="Describe what this hook should do..."
+                  className="min-h-[76px] text-xs"
+                />
+              ) : (
+                <Textarea
+                  value={hook.code || ""}
+                  onChange={(e) => updateField("code", e.target.value)}
+                  placeholder="const [value, setValue] = useState(initialValue);"
+                  className="min-h-[104px] text-xs font-mono"
+                />
+              )}
+            </div>
+          </>
+        )}
       </CardContent>
     </Card>
   );
