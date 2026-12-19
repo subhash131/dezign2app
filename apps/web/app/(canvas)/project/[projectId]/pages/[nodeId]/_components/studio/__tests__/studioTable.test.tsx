@@ -157,7 +157,7 @@ describe("Table Studio primitive & compiler", () => {
         {
           id: "sec-tbl",
           name: "Main",
-          layout: "stack",
+          actions: [],
           componentBindings: [
             {
               id: "tbl-legacy",
