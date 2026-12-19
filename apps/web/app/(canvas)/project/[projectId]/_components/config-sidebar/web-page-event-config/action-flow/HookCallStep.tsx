@@ -1,0 +1,707 @@
+"use client";
+
+import React, { useMemo } from "react";
+import { Anchor, ExternalLink, Plus, Trash2 } from "lucide-react";
+import { Label } from "@workspace/ui/components/label";
+import { Input } from "@workspace/ui/components/input";
+import { Badge } from "@workspace/ui/components/badge";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  getHookCatalogEntry,
+  type BackendNode,
+  type Endpoint,
+  type HookItem,
+  type HookScope,
+  type UIEventItem,
+  type WebAppZone,
+} from "@workspace/canvas";
+import { cn } from "@workspace/ui/lib/utils";
+import type {
+  AvailablePath,
+  FrontendActionStepDraft,
+  FrontendFieldSource,
+  FrontendTransformBinding,
+} from "./types";
+import type { ComboboxOption } from "./ActionFlowCombobox";
+import { FrontendFieldSourceInput } from "./FrontendFieldSourceInput";
+
+function getHookNodeScope(node: BackendNode): HookScope {
+  if (node.data?.scope === "app") return "app";
+  if (node.data?.scope === "page") return "page";
+  return "zone";
+}
+
+function getHookScopeBadgeClass(scope?: string): string {
+  if (scope === "app") {
+    return "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400";
+  }
+  if (scope === "page") {
+    return "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
+  }
+  return "border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400";
+}
+
+function getHookScopeLabel(node: BackendNode, allNodes: BackendNode[]): string {
+  const scope = getHookNodeScope(node);
+  if (scope === "app") return "APP";
+  if (scope === "page") {
+    const page = allNodes.find(
+      (n) => n.id === node.data?.targetPageId && n.type === "webPage",
+    );
+    return page
+      ? `PAGE: ${String(page.data?.label || page.id).toUpperCase()}`
+      : "PAGE";
+  }
+  const webApp = allNodes.find(
+    (n) => n.id === node.data?.targetWebAppId && n.type === "webApp",
+  );
+  const zones: WebAppZone[] = webApp?.data?.zones ?? [];
+  const zone = zones.find((z) => z.id === node.data?.zoneId);
+  return zone ? `ZONE: ${zone.name.toUpperCase()}` : "ZONE";
+}
+
+function getDefaultSetterName(hook: HookItem): string {
+  if (hook.setterName?.trim()) return hook.setterName.trim();
+  const base = (hook.name || "state").trim();
+  return `set${base.charAt(0).toUpperCase()}${base.slice(1)}`;
+}
+
+function getDefaultCallMode(hook: HookItem): "setter" | "dispatch" | "call" {
+  if (hook.hookType === "useState") return "setter";
+  if (hook.hookType === "useReducer") return "dispatch";
+  return "call";
+}
+
+function getLiteralPlaceholderForType(valueType?: string): string {
+  const t = (valueType || "").trim();
+  const lower = t.toLowerCase();
+  if (!t) return "Static value...";
+  if (t.endsWith("[]") || lower === "array" || lower.startsWith("array<")) {
+    return "e.g. [] or JSON array";
+  }
+  if (lower === "boolean") return "true or false";
+  if (lower === "number") return "e.g. 0";
+  if (lower === "object" || lower.startsWith("record<")) {
+    return "e.g. {} or JSON object";
+  }
+  return `Value (${t})...`;
+}
+
+function getLiteralTypeWarning(
+  source: FrontendFieldSource | undefined,
+  valueType?: string,
+): string | null {
+  if (!source || source.kind !== "literal" || !valueType) return null;
+  const raw = (source.value ?? "").trim();
+  if (!raw) return null;
+  const t = valueType.trim();
+  const lower = t.toLowerCase();
+
+  if (lower === "number" && Number.isNaN(Number(raw))) {
+    return `Expected a number for "${t}".`;
+  }
+  if (lower === "boolean" && raw !== "true" && raw !== "false") {
+    return `Expected "true" or "false" for "${t}".`;
+  }
+  if (t.endsWith("[]") || lower === "array" || lower.startsWith("array<")) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        return `Expected a JSON array for "${t}".`;
+      }
+    } catch {
+      return `Expected a valid JSON array for "${t}".`;
+    }
+  }
+  if (lower === "object" || lower.startsWith("record<")) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return `Expected a JSON object for "${t}".`;
+      }
+    } catch {
+      return `Expected a valid JSON object for "${t}".`;
+    }
+  }
+  return null;
+}
+
+export interface HookCallStepProps {
+  draft: FrontendActionStepDraft;
+  allSteps: FrontendActionStepDraft[];
+  stepIndex: number;
+  allNodes: BackendNode[];
+  endpoints?: (Endpoint & { nodeId: string })[];
+  webPageNodeId?: string;
+  actionId?: string;
+  actionItem?: UIEventItem;
+  incomingPaths?: AvailablePath[];
+  isItemScoped?: boolean;
+  itemKeyField?: string;
+  itemSourceStateName?: string;
+  itemPropSuggestions?: ComboboxOption[];
+  onChange: (updated: FrontendActionStepDraft) => void;
+}
+
+export const HookCallStep: React.FC<HookCallStepProps> = ({
+  draft,
+  allSteps,
+  stepIndex,
+  allNodes,
+  endpoints = [],
+  webPageNodeId,
+  incomingPaths = [],
+  isItemScoped = false,
+  itemKeyField,
+  itemSourceStateName,
+  itemPropSuggestions = [],
+  onChange,
+}) => {
+  const edges = useBackendCanvasStore((s) => s.edges);
+  const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
+
+  // Strict scope filtering matching Render State (SectionStateObjectsList):
+  // - page hooks: only targetPageId === webPageNodeId
+  // - zone hooks: matching webApp + zoneId
+  // - app hooks: matching webApp
+  const accessibleHookNodes = useMemo(() => {
+    const incomingWebAppEdge = webPageNodeId
+      ? edges.find((e) => {
+          const isSource = e.source === webPageNodeId;
+          const isTarget = e.target === webPageNodeId;
+          if (!isSource && !isTarget) return false;
+          const otherId = isSource ? e.target : e.source;
+          const otherNode = allNodes.find((n) => n.id === otherId);
+          return otherNode?.type === "webApp";
+        })
+      : undefined;
+
+    const connectedWebAppId = incomingWebAppEdge
+      ? incomingWebAppEdge.source === webPageNodeId
+        ? incomingWebAppEdge.target
+        : incomingWebAppEdge.source
+      : null;
+
+    const connectedWebAppNode = connectedWebAppId
+      ? allNodes.find((n) => n.id === connectedWebAppId && n.type === "webApp")
+      : null;
+
+    const connectedZoneHandle =
+      connectedWebAppNode && incomingWebAppEdge
+        ? incomingWebAppEdge.source === connectedWebAppNode.id
+          ? incomingWebAppEdge.sourceHandle
+          : incomingWebAppEdge.targetHandle
+        : null;
+
+    const currentPageNode = webPageNodeId
+      ? allNodes.find((n) => n.id === webPageNodeId)
+      : undefined;
+
+    const connectedZoneId =
+      connectedWebAppNode?.data?.zones?.find(
+        (z: WebAppZone) => z.handleId === connectedZoneHandle,
+      )?.id ??
+      (connectedZoneHandle === "public-in"
+        ? "zone-public"
+        : connectedZoneHandle === "private-in"
+          ? "zone-private"
+          : currentPageNode?.data?.zoneId ?? null);
+
+    return allNodes
+      .filter((n) => {
+        if (n.type !== "hook") return false;
+        if (!webPageNodeId) return true;
+        const scope = getHookNodeScope(n);
+        if (scope === "page") {
+          return n.data?.targetPageId === webPageNodeId;
+        }
+        const matchesWebApp =
+          !n.data?.targetWebAppId ||
+          !connectedWebAppId ||
+          n.data.targetWebAppId === connectedWebAppId;
+        if (scope === "app") return matchesWebApp;
+        if (!matchesWebApp) return false;
+        if (!n.data?.zoneId) return false;
+        return Boolean(connectedZoneId && n.data.zoneId === connectedZoneId);
+      })
+      .sort((a, b) => {
+        const pri = (n: BackendNode) => {
+          const sc = getHookNodeScope(n);
+          if (sc === "page") return 3;
+          if (sc === "zone") return 2;
+          return 1;
+        };
+        const diff = pri(b) - pri(a);
+        if (diff !== 0) return diff;
+        return String(a.data?.label || "").localeCompare(
+          String(b.data?.label || ""),
+        );
+      });
+  }, [allNodes, edges, webPageNodeId]);
+
+  const selectedHookNode = useMemo(
+    () => accessibleHookNodes.find((n) => n.id === draft.hookNodeId),
+    [accessibleHookNodes, draft.hookNodeId],
+  );
+
+  const hookItems: HookItem[] = useMemo(
+    () =>
+      Array.isArray(selectedHookNode?.data?.reactHooks)
+        ? selectedHookNode.data.reactHooks
+        : [],
+    [selectedHookNode],
+  );
+
+  const selectedHook = useMemo(
+    () => hookItems.find((h) => h.id === draft.hookId),
+    [hookItems, draft.hookId],
+  );
+
+  // For useState / useReducer hooks, always enforce the canonical invocation mode
+  // and read the configured setterName straight from the HookNode.
+  const isUseState = selectedHook?.hookType === "useState";
+  const isUseReducer = selectedHook?.hookType === "useReducer";
+  const resolvedSetterName = selectedHook
+    ? getDefaultSetterName(selectedHook)
+    : draft.hookSetterName || "setValue";
+  const callMode: "setter" | "dispatch" | "call" = selectedHook
+    ? getDefaultCallMode(selectedHook)
+    : draft.hookCallMode || "call";
+  const literalTypeWarning =
+    callMode === "setter"
+      ? getLiteralTypeWarning(draft.hookValueSource, selectedHook?.valueType)
+      : null;
+
+  const handleSelectHookNode = (hookNodeId: string) => {
+    const node = accessibleHookNodes.find((n) => n.id === hookNodeId);
+    if (!node) return;
+    const scope = getHookNodeScope(node);
+    const items: HookItem[] = Array.isArray(node.data?.reactHooks)
+      ? node.data.reactHooks
+      : [];
+    const first = items[0];
+    if (first) {
+      handleSelectHookItem(node, first);
+      return;
+    }
+    onChange({
+      ...draft,
+      hookNodeId: node.id,
+      hookId: undefined,
+      hookName: undefined,
+      hookScope: scope,
+      hookType: undefined,
+      hookCallMode: "call",
+      hookSetterName: undefined,
+      hookActionName: undefined,
+      hookBindings: [],
+    });
+  };
+
+  const handleSelectHookItem = (node: BackendNode, hook: HookItem) => {
+    const scope = getHookNodeScope(node);
+    const mode = getDefaultCallMode(hook);
+    const bindings: FrontendTransformBinding[] =
+      mode === "call" && Array.isArray(hook.inputParams)
+        ? hook.inputParams.map((p) => ({
+            paramName: p.name,
+            paramType: p.type,
+            required: p.required,
+            source: { kind: "literal", value: p.defaultValue ?? "" },
+          }))
+        : [];
+    const firstAction =
+      mode === "dispatch" && Array.isArray(hook.actions) && hook.actions.length > 0
+        ? hook.actions[0]?.name
+        : undefined;
+
+    onChange({
+      ...draft,
+      hookNodeId: node.id,
+      hookId: hook.id,
+      hookName: hook.name,
+      hookScope: scope,
+      hookType: hook.hookType,
+      hookCallMode: mode,
+      hookSetterName: mode === "setter" ? getDefaultSetterName(hook) : undefined,
+      hookActionName: firstAction,
+      hookValueSource:
+        mode === "setter" || mode === "dispatch"
+          ? draft.hookValueSource ?? { kind: "literal", value: "" }
+          : undefined,
+      hookBindings: bindings,
+    });
+  };
+
+  const updateBinding = (index: number, source: FrontendFieldSource) => {
+    const next = [...(draft.hookBindings || [])];
+    const current = next[index];
+    if (!current) return;
+    next[index] = { ...current, source };
+    onChange({ ...draft, hookBindings: next });
+  };
+
+  const addCustomBinding = () => {
+    const next = [
+      ...(draft.hookBindings || []),
+      {
+        paramName: `arg${(draft.hookBindings?.length || 0) + 1}`,
+        source: { kind: "literal" as const, value: "" },
+      },
+    ];
+    onChange({ ...draft, hookBindings: next });
+  };
+
+  const removeBinding = (index: number) => {
+    const next = (draft.hookBindings || []).filter((_, i) => i !== index);
+    onChange({ ...draft, hookBindings: next });
+  };
+
+  return (
+    <div className="space-y-3">
+      {/* Hook Node Picker */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <Label className="text-[11px] font-medium flex items-center gap-1.5">
+            <Anchor size={11} className="text-sky-500" />
+            Hook Node
+          </Label>
+          {selectedHookNode && (
+            <button
+              type="button"
+              onClick={() =>
+                setActiveConfigItem({
+                  id: selectedHookNode.id,
+                  nodeId: selectedHookNode.id,
+                  type: "hook",
+                })
+              }
+              className="flex items-center gap-1 text-[10px] text-sky-500 hover:underline cursor-pointer"
+            >
+              <span>Open Hook Node</span>
+              <ExternalLink size={10} />
+            </button>
+          )}
+        </div>
+
+        {accessibleHookNodes.length === 0 ? (
+          <div className="p-2.5 rounded-md border border-dashed border-border/60 bg-muted/20 text-[11px] text-muted-foreground">
+            No accessible Hook nodes for this page. Add an App, Zone, or Page-scoped HookNode to invoke hook functions here.
+          </div>
+        ) : (
+          <Select
+            value={draft.hookNodeId || ""}
+            onValueChange={handleSelectHookNode}
+          >
+            <SelectTrigger className="h-8 text-xs">
+              <SelectValue placeholder="Select a Hook node..." />
+            </SelectTrigger>
+            <SelectContent>
+              {accessibleHookNodes.map((hn) => {
+                const scope = getHookNodeScope(hn);
+                const scopeLabel = getHookScopeLabel(hn, allNodes);
+                const label =
+                  hn.data?.label ||
+                  (scope === "app"
+                    ? "App Hooks"
+                    : scope === "page"
+                      ? "Page Hooks"
+                      : "Zone Hooks");
+                const count = Array.isArray(hn.data?.reactHooks)
+                  ? hn.data.reactHooks.length
+                  : 0;
+                return (
+                  <SelectItem key={hn.id} value={hn.id} className="text-xs">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={cn(
+                          "px-1.5 py-0 rounded text-[9px] font-mono uppercase border",
+                          getHookScopeBadgeClass(scope),
+                        )}
+                      >
+                        {scopeLabel}
+                      </span>
+                      <span>{label}</span>
+                      <span className="text-[10px] font-mono text-muted-foreground">
+                        ({count})
+                      </span>
+                    </div>
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
+
+      {/* Hook Item Picker */}
+      {selectedHookNode && (
+        <div className="space-y-1.5">
+          <Label className="text-[11px] font-medium">Hook / Function</Label>
+          {hookItems.length === 0 ? (
+            <div className="p-2 rounded-md border border-dashed border-border/60 bg-muted/20 text-[11px] text-muted-foreground">
+              No hooks defined on this node yet.
+            </div>
+          ) : (
+            <Select
+              value={draft.hookId || ""}
+              onValueChange={(hookId) => {
+                const hook = hookItems.find((h) => h.id === hookId);
+                if (hook) handleSelectHookItem(selectedHookNode, hook);
+              }}
+            >
+              <SelectTrigger className="h-8 text-xs font-mono">
+                <SelectValue placeholder="Select a hook..." />
+              </SelectTrigger>
+              <SelectContent>
+                {hookItems.map((h) => {
+                  const entry = getHookCatalogEntry(h.hookType);
+                  return (
+                    <SelectItem key={h.id} value={h.id} className="text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono">{h.name}</span>
+                        <Badge
+                          variant="secondary"
+                          className="h-4 px-1 text-[9px] font-mono font-normal"
+                        >
+                          {entry.type === "custom" ? "custom" : entry.label}
+                        </Badge>
+                        {h.valueType && (
+                          <span className="text-[10px] font-mono text-muted-foreground">
+                            {h.valueType}
+                          </span>
+                        )}
+                      </div>
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      )}
+
+      {/* Call Mode + Config */}
+      {selectedHook && (
+        <>
+          {isUseState ? (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <Label className="text-[10px] text-muted-foreground">
+                  Setter (from Hook Node)
+                </Label>
+                {selectedHook.valueType && (
+                  <Badge
+                    variant="outline"
+                    className="h-4 px-1.5 text-[9px] font-mono font-normal border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  >
+                    {selectedHook.valueType}
+                  </Badge>
+                )}
+              </div>
+              <div
+                className="h-7 px-2.5 rounded-md border border-border/60 bg-muted/30 flex items-center justify-between text-xs font-mono text-foreground"
+                title="Configured on the Hook Node — edit the Hook Node to rename this setter"
+              >
+                <span>{resolvedSetterName}(…)</span>
+                <span className="text-[9px] font-sans text-muted-foreground">
+                  State Setter
+                </span>
+              </div>
+            </div>
+          ) : isUseReducer ? (
+            <div className="space-y-1">
+              <Label className="text-[10px] text-muted-foreground">
+                Reducer Action Type
+              </Label>
+              {Array.isArray(selectedHook.actions) &&
+              selectedHook.actions.length > 0 ? (
+                <Select
+                  value={draft.hookActionName || ""}
+                  onValueChange={(val) =>
+                    onChange({ ...draft, hookActionName: val, hookCallMode: "dispatch" })
+                  }
+                >
+                  <SelectTrigger className="h-7 text-xs font-mono">
+                    <SelectValue placeholder="Select action..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {selectedHook.actions.map((act) => (
+                      <SelectItem
+                        key={act.id}
+                        value={act.name}
+                        className="text-xs font-mono"
+                      >
+                        {act.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  value={draft.hookActionName || ""}
+                  onChange={(e) =>
+                    onChange({
+                      ...draft,
+                      hookActionName: e.target.value,
+                      hookCallMode: "dispatch",
+                    })
+                  }
+                  placeholder="RESET"
+                  className="h-7 text-xs font-mono"
+                />
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <Label className="text-[10px] text-muted-foreground">
+                Output Variable (optional)
+              </Label>
+              <Input
+                value={draft.outputVariable || ""}
+                onChange={(e) =>
+                  onChange({ ...draft, outputVariable: e.target.value })
+                }
+                placeholder="hookResult"
+                className="h-7 text-xs font-mono"
+              />
+            </div>
+          )}
+
+          {/* Setter / Dispatch Value */}
+          {(callMode === "setter" || callMode === "dispatch") && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label className="text-[10px] text-muted-foreground">
+                  {callMode === "setter" ? "New Value" : "Payload (optional)"}
+                </Label>
+                {callMode === "setter" && selectedHook.valueType && (
+                  <span className="text-[9px] font-mono text-muted-foreground">
+                    Expected: {selectedHook.valueType}
+                  </span>
+                )}
+              </div>
+              <FrontendFieldSourceInput
+                source={draft.hookValueSource ?? { kind: "literal", value: "" }}
+                onChange={(src) =>
+                  onChange({
+                    ...draft,
+                    hookCallMode: callMode,
+                    ...(isUseState ? { hookSetterName: resolvedSetterName } : {}),
+                    hookValueSource: src,
+                  })
+                }
+                allSteps={allSteps}
+                stepIndex={stepIndex}
+                allNodes={allNodes}
+                endpoints={endpoints}
+                webPageNodeId={webPageNodeId}
+                incomingPaths={incomingPaths}
+                isItemScoped={isItemScoped}
+                itemKeyField={itemKeyField}
+                itemSourceStateName={itemSourceStateName}
+                itemPropSuggestions={itemPropSuggestions}
+                literalPlaceholder={
+                  callMode === "setter"
+                    ? getLiteralPlaceholderForType(selectedHook.valueType)
+                    : "Static value..."
+                }
+              />
+              {literalTypeWarning && (
+                <p className="text-[10px] text-amber-500">
+                  {literalTypeWarning}
+                </p>
+              )}
+              {stepIndex === 0 && (
+                <p className="text-[10px] text-muted-foreground/80">
+                  Add a step above this one (e.g. Request, Transformer, or Variable) to bind its output here.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Function Call Arguments */}
+          {callMode === "call" && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-[10px] text-muted-foreground">
+                  Arguments
+                </Label>
+                <button
+                  type="button"
+                  onClick={addCustomBinding}
+                  className="flex items-center gap-1 text-[10px] text-sky-500 hover:underline cursor-pointer"
+                >
+                  <Plus size={10} />
+                  Add Arg
+                </button>
+              </div>
+              {(draft.hookBindings || []).length === 0 ? (
+                <div className="text-[10px] text-muted-foreground italic">
+                  No arguments configured (calls {selectedHook.name}()).
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {(draft.hookBindings || []).map((b, idx) => (
+                    <div
+                      key={`${b.paramName}-${idx}`}
+                      className="p-2 rounded-md border border-border/50 bg-muted/15 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Input
+                            value={b.paramName}
+                            onChange={(e) => {
+                              const next = [...(draft.hookBindings || [])];
+                              next[idx] = { ...b, paramName: e.target.value };
+                              onChange({ ...draft, hookBindings: next });
+                            }}
+                            className="h-6 text-[11px] font-mono w-32"
+                          />
+                          {b.paramType && (
+                            <span className="text-[9px] font-mono text-muted-foreground">
+                              {b.paramType}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeBinding(idx)}
+                          className="p-0.5 text-muted-foreground hover:text-destructive cursor-pointer"
+                          title="Remove argument"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                      <FrontendFieldSourceInput
+                        source={b.source ?? { kind: "literal", value: "" }}
+                        onChange={(src) => updateBinding(idx, src)}
+                        allSteps={allSteps}
+                        stepIndex={stepIndex}
+                        allNodes={allNodes}
+                        endpoints={endpoints}
+                        webPageNodeId={webPageNodeId}
+                        incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
+                        itemPropSuggestions={itemPropSuggestions}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};

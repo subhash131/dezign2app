@@ -65,6 +65,21 @@ export function createDefaultFrontendStep(
         ...defaults,
       };
 
+    case "hook_call":
+      return {
+        id,
+        order,
+        type: "hook_call",
+        name: "Call Hook",
+        hookCallMode: "call",
+        hookValueSource: {
+          kind: "literal",
+          value: "",
+        },
+        hookBindings: [],
+        ...defaults,
+      };
+
     case "navigation":
       return {
         id,

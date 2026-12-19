@@ -806,6 +806,7 @@ export function generatePageAndComponentFiles({
       "transform",
       "storage_put",
       "state_mutation",
+      "hook_call",
       "browser_storage",
       "websocket_emit",
       "webrtc_emit",

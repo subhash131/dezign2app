@@ -9,6 +9,7 @@ import { FrontendStepRowHeader } from "./FrontendStepRowHeader";
 import { ApiCallStep } from "./ApiCallStep";
 import { StoragePutStep } from "./StoragePutStep";
 import { StateMutationStep } from "./StateMutationStep";
+import { HookCallStep } from "./HookCallStep";
 import { NavigationStep } from "./NavigationStep";
 import { QueryParamsStep } from "./QueryParamsStep";
 import { TransformerStep } from "./TransformerStep";
@@ -195,6 +196,25 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   incomingPaths={incomingPaths}
                   isItemScoped={isItemScoped}
                   itemKeyField={itemKeyField}
+                  itemPropSuggestions={itemPropSuggestions}
+                  onChange={onChange}
+                />
+              )}
+
+              {step.type === "hook_call" && (
+                <HookCallStep
+                  draft={step}
+                  allSteps={allSteps}
+                  stepIndex={index}
+                  allNodes={allNodes}
+                  endpoints={endpoints}
+                  webPageNodeId={webPageNodeId}
+                  actionId={actionId}
+                  actionItem={actionItem}
+                  incomingPaths={incomingPaths}
+                  isItemScoped={isItemScoped}
+                  itemKeyField={itemKeyField}
+                  itemSourceStateName={itemSourceStateName}
                   itemPropSuggestions={itemPropSuggestions}
                   onChange={onChange}
                 />

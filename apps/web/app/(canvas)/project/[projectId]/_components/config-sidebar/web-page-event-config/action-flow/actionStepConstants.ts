@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Anchor,
   Globe,
   HardDrive,
   Sliders,
@@ -54,6 +55,12 @@ export const FRONTEND_STEP_TYPE_META: Record<
     icon: React.createElement(Sliders, { size: 12 }),
     color: "text-purple-500 bg-purple-500/10 border-purple-500/30",
     description: "Update client component state or global state store",
+  },
+  hook_call: {
+    label: "Call Hook",
+    icon: React.createElement(Anchor, { size: 12 }),
+    color: "text-sky-500 bg-sky-500/10 border-sky-500/30",
+    description: "Call a React Hook setter, reducer dispatch, or custom hook function",
   },
   navigation: {
     label: "Navigate",
@@ -155,6 +162,7 @@ export const FRONTEND_ADDABLE_STEP_TYPES: readonly FrontendActionStepType[] = [
   "webrtc_emit",
   "storage_put",
   "state_mutation",
+  "hook_call",
   "browser_storage",
   "navigation",
   "update_query_params",

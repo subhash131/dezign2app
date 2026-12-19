@@ -4,6 +4,7 @@ export type FrontendActionStepType =
   | "api_call"
   | "storage_put"
   | "state_mutation"
+  | "hook_call"
   | "navigation"
   | "custom_code"
   | "condition"
@@ -253,6 +254,18 @@ export type FrontendActionStepDraft = {
   // --- For type === "parallel" ---
   failureMode?: "all" | "allSettled";
   parallelBranches?: FrontendParallelBranch[];
+
+  // --- For type === "hook_call" ---
+  hookNodeId?: string;
+  hookId?: string;
+  hookName?: string;
+  hookScope?: "app" | "zone" | "page";
+  hookType?: string;
+  hookCallMode?: "setter" | "dispatch" | "call";
+  hookSetterName?: string;
+  hookActionName?: string;
+  hookValueSource?: FrontendFieldSource;
+  hookBindings?: FrontendTransformBinding[];
 
   // --- For type === "early_return" ---
   returnValueSource?: FrontendFieldSource;
