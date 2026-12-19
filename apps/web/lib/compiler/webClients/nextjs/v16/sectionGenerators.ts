@@ -11,9 +11,24 @@ export interface SectionUnmountHook {
   needsSearchParams?: boolean;
 }
 
+export interface SectionHookInjection {
+  importStatements?: string[];
+  declarationLines?: string[];
+  helperLines?: string[];
+  reactImports?: string[];
+  reactDomImports?: string[];
+  requiresClient?: boolean;
+  /** When section.separateUiAndCode is true, points to generated use<Section>Controller.ts */
+  controllerHook?: {
+    symbolName: string;
+    importPath: string;
+  };
+}
+
 export interface SectionUnmountOptions {
   unmountHooks?: SectionUnmountHook[];
   unmountInlineStatements?: string[];
+  hookInjection?: SectionHookInjection;
 }
 
 export interface SectionMeta {
@@ -197,6 +212,7 @@ export function generateSectionComponent(
 ): string {
   const sectionUnmountHooks = sectionUnmountOptions?.unmountHooks || [];
   const sectionUnmountStatements = sectionUnmountOptions?.unmountInlineStatements || [];
+  const hookInjection = sectionUnmountOptions?.hookInjection;
   const hasSectionUnmount =
     sectionUnmountHooks.length > 0 || sectionUnmountStatements.length > 0;
   const { libraryImports, requiresClient: libRequiresClient } = resolveLibraryImports(section.libraries);
@@ -320,7 +336,8 @@ export function generateSectionComponent(
     hasStateObjects ||
     hasStoreBindings ||
     hasComponentBindings ||
-    hasSectionUnmount;
+    hasSectionUnmount ||
+    Boolean(hookInjection?.requiresClient);
 
   // Only import action components that are actually rendered as unmapped fallbacks
   const actionImports = unmappedEventComponents
@@ -723,11 +740,37 @@ export function generateSectionComponent(
   const reactHookNames: string[] = [];
   if (needsUseState) reactHookNames.push("useState");
   if (needsUseEffect) reactHookNames.push("useEffect");
+  (hookInjection?.reactImports || []).forEach((name) => {
+    if (!reactHookNames.includes(name)) reactHookNames.push(name);
+  });
 
   const reactImport =
     reactHookNames.length > 0
       ? `import React, { ${reactHookNames.join(", ")} } from "react";`
       : `import React from "react";`;
+  const reactDomHookImports = Array.from(new Set(hookInjection?.reactDomImports || []));
+  const reactDomImportLine =
+    reactDomHookImports.length > 0
+      ? `import { ${reactDomHookImports.join(", ")} } from "react-dom";\n`
+      : "";
+  const injectedHookImports = [
+    ...(hookInjection?.controllerHook
+      ? [`import { ${hookInjection.controllerHook.symbolName} } from "${hookInjection.controllerHook.importPath}";`]
+      : []),
+    ...(hookInjection?.importStatements || []),
+  ];
+  const injectedHookImportBlock =
+    injectedHookImports.length > 0 ? `${Array.from(new Set(injectedHookImports)).join("\n")}\n` : "";
+  const injectedHookHelperBlock =
+    (hookInjection?.helperLines || []).length > 0
+      ? `${hookInjection!.helperLines!.join("\n\n")}\n\n`
+      : "";
+  const injectedHookDeclLines = [
+    ...(hookInjection?.controllerHook
+      ? [`  const _controller = ${hookInjection.controllerHook.symbolName}();`]
+      : []),
+    ...(hookInjection?.declarationLines || []),
+  ];
 
   const needsUnmountRouter = sectionUnmountHooks.some((h) => h.needsRouter);
   const needsUnmountParams = sectionUnmountHooks.some((h) => h.needsParams);
@@ -767,6 +810,7 @@ export function generateSectionComponent(
   const combinedSetupLines = [
     debugStateSetup,
     stateDeclarations,
+    ...injectedHookDeclLines,
     ...stateObjectHookCalls,
     ...guardHookCalls,
     ...componentHookCalls,
@@ -2092,7 +2136,7 @@ ${childElements.map((el) => `              ${el}`).join("\n")}
     .join("\n");
 
   return `${isClient ? `"use client";\n\n` : ""}${reactImport}
-${sectionNavImportLine}${extraComponentImports ? `${extraComponentImports}\n` : ""}${toastImport}${libraryImports}${storeImports ? `${storeImports}\n` : ""}${actionImports ? `${actionImports}\n` : ""}${mappedActionImports ? `${mappedActionImports}\n` : ""}${sectionUnmountHandlerImports ? `${sectionUnmountHandlerImports}\n` : ""}export interface ${sectionCompName}Props {
+${reactDomImportLine}${sectionNavImportLine}${injectedHookImportBlock}${extraComponentImports ? `${extraComponentImports}\n` : ""}${toastImport}${libraryImports}${storeImports ? `${storeImports}\n` : ""}${actionImports ? `${actionImports}\n` : ""}${mappedActionImports ? `${mappedActionImports}\n` : ""}${sectionUnmountHandlerImports ? `${sectionUnmountHandlerImports}\n` : ""}${injectedHookHelperBlock}export interface ${sectionCompName}Props {
   onTrigger?: (
     eventName: string,
     eventType: string,

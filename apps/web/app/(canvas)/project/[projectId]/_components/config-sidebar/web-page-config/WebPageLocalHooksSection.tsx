@@ -3,7 +3,12 @@
 import React, { useState } from "react";
 import { Anchor, ArrowUpRight, Plus } from "lucide-react";
 import type { BackendNode, HookItem, HookScope, HookType, WebAppZone } from "@workspace/canvas/types";
-import { generateCanvasId, getHookCatalogEntry, getHookOutHandle } from "@workspace/canvas";
+import {
+  generateCanvasId,
+  getDefaultShareModeForHook,
+  getHookCatalogEntry,
+  getHookOutHandle,
+} from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Button } from "@workspace/ui/components/button";
 import { HookItemEditor } from "../HookConfig";
@@ -76,6 +81,11 @@ export const WebPageLocalHooksSection: React.FC<WebPageLocalHooksSectionProps> =
     const zones: WebAppZone[] = webAppNode?.data?.zones ?? [];
     const zoneObj = zones.find((z) => z.id === zoneId);
 
+    const promotedHook: HookItem = {
+      ...hook,
+      shareMode: getDefaultShareModeForHook(hook),
+    };
+
     let destNode = allNodes.find(
       (n) =>
         n.type === "hook" &&
@@ -101,14 +111,14 @@ export const WebPageLocalHooksSection: React.FC<WebPageLocalHooksSectionProps> =
           scope: targetScope,
           targetWebAppId: webAppId,
           ...(targetScope === "zone" && zoneId ? { zoneId } : {}),
-          reactHooks: [hook],
+          reactHooks: [promotedHook],
         },
       };
       addNode(destNode);
     } else {
       const destHooks: HookItem[] = Array.isArray(destNode.data?.reactHooks) ? destNode.data.reactHooks : [];
       updateNode(destNode.id, {
-        data: { ...destNode.data, reactHooks: [...destHooks, hook] },
+        data: { ...destNode.data, reactHooks: [...destHooks, promotedHook] },
       });
     }
 
@@ -117,13 +127,13 @@ export const WebPageLocalHooksSection: React.FC<WebPageLocalHooksSectionProps> =
       id: generateCanvasId("edge"),
       source: destNode.id,
       target: pageNode.id,
-      sourceHandle: getHookOutHandle(hook.id),
+      sourceHandle: getHookOutHandle(promotedHook.id),
       targetHandle: "page-in",
       type: "hook-reference",
       data: {
-        hookId: hook.id,
-        hookName: hook.name,
-        hookType: hook.hookType,
+        hookId: promotedHook.id,
+        hookName: promotedHook.name,
+        hookType: promotedHook.hookType,
         hookScope: targetScope,
       },
     });
@@ -152,8 +162,8 @@ export const WebPageLocalHooksSection: React.FC<WebPageLocalHooksSectionProps> =
           <Anchor size={14} className="text-cyan-500" />
           <div>
             <h4 className="text-xs font-semibold">Page Hooks (Local)</h4>
-            <p className="text-[10px] text-muted-foreground">
-              Scoped to this page only ({localHooks.length})
+            <p className="text-[10px] text-muted-foreground leading-snug">
+              Shared across sections on this page ({localHooks.length}). For single-section UI state use Section State; for effects use Actions.
             </p>
           </div>
         </div>

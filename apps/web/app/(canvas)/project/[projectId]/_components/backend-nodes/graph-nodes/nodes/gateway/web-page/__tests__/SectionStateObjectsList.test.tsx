@@ -93,12 +93,13 @@ describe("SectionStateObjectsList handles", () => {
     expect(innerCard?.className).not.toContain("relative");
   });
 
-  it("opens enlarged Render State picker with Hook Nodes across app, zone, and page scopes", () => {
+  it("opens enlarged Render State picker with Hook Nodes across app and zone scopes", () => {
     const hookNodes: BackendNode[] = [
       {
         id: "hook-app",
         type: "hook",
         position: { x: 0, y: 0 },
+        fractionalIndex: "a1",
         data: {
           label: "App Auth Hooks",
           scope: "app",
@@ -111,8 +112,9 @@ describe("SectionStateObjectsList handles", () => {
         id: "hook-zone",
         type: "hook",
         position: { x: 0, y: 0 },
+        fractionalIndex: "a2",
         data: {
-          label: "Dashboard Zone Hooks",
+          label: "Public Zone Hooks",
           scope: "zone",
           zoneId: "zone-public",
           reactHooks: [
@@ -121,28 +123,16 @@ describe("SectionStateObjectsList handles", () => {
         },
       },
       {
-        id: "hook-page",
+        id: "hook-other-zone",
         type: "hook",
         position: { x: 0, y: 0 },
+        fractionalIndex: "a3",
         data: {
-          label: "Profile Page Hooks",
-          scope: "page",
-          targetPageId: "page-1",
+          label: "Private Zone Hooks",
+          scope: "zone",
+          zoneId: "zone-private",
           reactHooks: [
-            { id: "h-page-1", name: "useEditMode", hookType: "useState", valueType: "boolean" },
-          ],
-        },
-      },
-      {
-        id: "hook-other-page",
-        type: "hook",
-        position: { x: 0, y: 0 },
-        data: {
-          label: "Chat Page Hooks",
-          scope: "page",
-          targetPageId: "page-chat",
-          reactHooks: [
-            { id: "h-chat-1", name: "useChatMessages", hookType: "useState", valueType: "string" },
+            { id: "h-private-1", name: "usePrivateFlag", hookType: "useState", valueType: "boolean" },
           ],
         },
       },
@@ -154,6 +144,7 @@ describe("SectionStateObjectsList handles", () => {
           id: "page-1",
           type: "webPage",
           position: { x: 0, y: 0 },
+          fractionalIndex: "a0",
           data: { label: "/", zoneId: "zone-public" },
         },
         ...hookNodes,
@@ -192,30 +183,30 @@ describe("SectionStateObjectsList handles", () => {
     // Switch to Hooks tab
     fireEvent.click(getByText("Hooks"));
 
-    // All 3 scopes should be visible in the filter strip
+    // Only shared app and zone scopes exist in HookNode filter strip
     expect(getByText("All")).toBeTruthy();
     expect(getByText("App")).toBeTruthy();
     expect(getByText("Zone")).toBeTruthy();
-    expect(getByText("Page")).toBeTruthy();
+    expect(queryByText("Page")).toBeNull();
 
-    // Another page's scoped hooks must NOT be listed
-    expect(queryByText("Chat Page Hooks")).toBeNull();
-    expect(queryByText("useChatMessages")).toBeNull();
+    // Another zone's scoped hooks must NOT be listed
+    expect(queryByText("Private Zone Hooks")).toBeNull();
+    expect(queryByText("usePrivateFlag")).toBeNull();
 
-    // Select a page-scoped hook variable belonging to this page
-    fireEvent.click(getByText("useEditMode"));
+    // Select a zone-scoped hook variable belonging to this page's zone
+    fireEvent.click(getByText("useSidebarOpen"));
     fireEvent.click(getByText("Done"));
 
     expect(updateSections).toHaveBeenCalled();
     const updatedSections = updateSections.mock.calls.at(-1)?.[0] as PageSection[];
     expect(updatedSections[0]?.stateObjects).toHaveLength(1);
     expect(updatedSections[0]?.stateObjects?.[0]).toMatchObject({
-      name: "useEditMode",
+      name: "useSidebarOpen",
       type: "boolean",
       sourceType: "hook",
-      hookNodeId: "hook-page",
-      hookId: "h-page-1",
-      hookScope: "page",
+      hookNodeId: "hook-zone",
+      hookId: "h-zone-1",
+      hookScope: "zone",
     });
   });
 });

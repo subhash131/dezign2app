@@ -492,6 +492,22 @@ export const pageSectionSchema = z.object({
     .array(pageStateObjectSchema)
     .optional()
     .describe("Dynamic Zustand store state objects rendered in this section"),
+  hookRefs: z
+    .array(
+      z.object({
+        hookNodeId: z.string(),
+        hookId: z.string(),
+        hookName: z.string().optional(),
+        hookType: z.string().optional(),
+        hookScope: z.enum(["app", "zone"]).optional(),
+      }),
+    )
+    .optional()
+    .describe("Shared App/Zone HookNode items included in this section/component"),
+  localHooks: z
+    .array(hookItemSchema)
+    .optional()
+    .describe("Section-scoped React-specific hooks (useMemo, useCallback, useRef, useReducer, etc.)"),
   componentBindings: z
     .array(sectionComponentBindingSchema)
     .optional()

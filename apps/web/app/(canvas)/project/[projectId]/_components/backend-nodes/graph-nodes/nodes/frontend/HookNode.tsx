@@ -9,9 +9,12 @@ import {
   CANVAS_ROW_HANDLE_CLASS,
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+  getDefaultShareModeForHook,
   getHookCatalogEntry,
   getHookInHandle,
   getHookOutHandle,
+  getRecommendedHookTypesForScope,
+  resolveEffectiveShareMode,
   generateCanvasId,
 } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
@@ -24,8 +27,6 @@ import {
   useSimulationNodeState,
   getSimulationNodeBorderClass,
 } from "../../common";
-
-const EMPTY_HOOK_PRESETS: readonly HookType[] = ["useContext", "useState", "useEffect", "custom"];
 
 export const HookNode = ({
   id,
@@ -42,21 +43,17 @@ export const HookNode = ({
   const simulation = useSimulationNodeState(id);
   const borderClass = getSimulationNodeBorderClass(simulation, Boolean(selected));
 
-  const scope =
-    data.scope === "app" ? "app" : data.scope === "page" ? "page" : "zone";
+  const scope = data.scope === "app" ? "app" : "zone";
+  const emptyPresets = getRecommendedHookTypesForScope(scope);
   const hooks: HookItem[] = Array.isArray(data.reactHooks) ? data.reactHooks : [];
 
   const zoneLabel = useMemo(() => {
     if (scope === "app") return "APP";
-    if (scope === "page") {
-      const page = nodes.find((n) => n.id === data.targetPageId && n.type === "webPage");
-      return page ? `PAGE: ${String(page.data?.label || page.id).toUpperCase()}` : "PAGE";
-    }
     const webApp = nodes.find((n) => n.id === data.targetWebAppId && n.type === "webApp");
     const zones: WebAppZone[] = webApp?.data?.zones ?? [];
     const zone = zones.find((z) => z.id === data.zoneId);
     return zone ? `ZONE: ${zone.name.toUpperCase()}` : "ZONE";
-  }, [scope, nodes, data.targetWebAppId, data.zoneId, data.targetPageId]);
+  }, [scope, nodes, data.targetWebAppId, data.zoneId]);
 
   const [editingHookId, setEditingHookId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
@@ -101,6 +98,7 @@ export const HookNode = ({
       id: newId,
       name: defaultName,
       hookType,
+      shareMode: getDefaultShareModeForHook({ hookType }),
       ...(hookType === "useContext"
         ? { providerName: `${defaultName.replace(/^use/, "")}Provider` }
         : {}),
@@ -117,7 +115,10 @@ export const HookNode = ({
   };
 
   const handleCommitRename = (hookId: string, rawValue?: string) => {
-    const trimmed = (rawValue ?? inputRef.current?.value ?? editingName).trim();
+    const trimmed = (rawValue ?? inputRef.current?.value ?? editingName)
+      .trim()
+      .replace(/\s+([a-zA-Z0-9_])/g, (_, ch: string) => ch.toUpperCase())
+      .replace(/[^a-zA-Z0-9_]/g, "");
     if (!trimmed) {
       setEditingHookId(null);
       return;
@@ -151,9 +152,7 @@ export const HookNode = ({
     });
   };
 
-  const title =
-    data.label ||
-    (scope === "app" ? "App Hooks" : scope === "page" ? "Page Hooks" : "Zone Hooks");
+  const title = data.label || (scope === "app" ? "App Hooks" : "Zone Hooks");
 
   return (
     <div
@@ -180,9 +179,7 @@ export const HookNode = ({
                   "h-4 px-1.5 text-[9px] font-mono font-medium uppercase tracking-wider shrink-0 max-w-[140px] truncate",
                   scope === "app"
                     ? "border-amber-500/40 bg-amber-500/10 text-amber-500"
-                    : scope === "page"
-                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
-                      : "border-sky-500/40 bg-sky-500/10 text-sky-400",
+                    : "border-sky-500/40 bg-sky-500/10 text-sky-400",
                 )}
                 title={zoneLabel}
               >
@@ -245,10 +242,10 @@ export const HookNode = ({
         {hooks.length === 0 ? (
           <div className="p-3 flex flex-col gap-2.5">
             <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Add React hooks for this {scope === "app" ? "app" : scope === "page" ? "page" : "zone"}.
+              Add shared React hooks or providers for this {scope === "app" ? "app" : "zone"}.
             </p>
             <div className="grid grid-cols-2 gap-1.5 nodrag">
-              {EMPTY_HOOK_PRESETS.map((preset) => (
+              {emptyPresets.map((preset) => (
                 <Button
                   key={preset}
                   type="button"
@@ -270,6 +267,7 @@ export const HookNode = ({
           <div className="divide-y divide-border/60">
             {hooks.map((hook) => {
               const entry = getHookCatalogEntry(hook.hookType);
+              const shareMode = resolveEffectiveShareMode(hook, scope);
               const isEditing = editingHookId === hook.id;
               return (
                 <div
@@ -339,6 +337,22 @@ export const HookNode = ({
                           className="h-4 px-1.5 text-[9px] font-mono font-normal tracking-wide shrink-0"
                         >
                           {entry.type === "custom" ? "custom" : entry.label}
+                        </Badge>
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "h-4 px-1 text-[8px] font-mono uppercase tracking-wider shrink-0",
+                            shareMode === "provider"
+                              ? "border-amber-500/40 text-amber-600 dark:text-amber-400"
+                              : "border-sky-500/40 text-sky-600 dark:text-sky-400",
+                          )}
+                          title={
+                            shareMode === "provider"
+                              ? "Compiles to Context Provider"
+                              : "Compiles to reusable custom hook"
+                          }
+                        >
+                          {shareMode === "provider" ? "PROV" : "HOOK"}
                         </Badge>
                         {hook.valueType && (
                           <span className="text-[10px] font-mono text-muted-foreground truncate leading-none">

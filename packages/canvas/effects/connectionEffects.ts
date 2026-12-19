@@ -1748,24 +1748,6 @@ export function resolveConnectionSideEffects({
     const hookNodeData = readNodeData<CanvasHookNodeData>(sourceNode);
     const pageData = readNodeData<CanvasWebPageNodeData>(targetNode);
     if (
-      hookNodeData.scope === "page" &&
-      hookNodeData.targetPageId &&
-      hookNodeData.targetPageId !== targetNode.id
-    ) {
-      return {
-        valid: false,
-        reason: "Page-scoped hooks can only connect to their assigned page. Change the node scope to Zone or App to share it.",
-        edgeType: "hook-reference",
-        sourceHandle: effSourceHandle,
-        targetHandle: effTargetHandle,
-        nodePatches: [],
-        endpointPatches: [],
-        eventPatches: [],
-        createdNodes: [],
-        createdEdges: [],
-      };
-    }
-    if (
       hookNodeData.scope === "zone" &&
       hookNodeData.zoneId &&
       pageData.zoneId &&

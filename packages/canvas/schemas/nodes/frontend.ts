@@ -41,10 +41,13 @@ export const hookReducerActionSchema = z.object({
   description: z.string().optional(),
 });
 
+export const hookShareModeSchema = z.enum(["inline", "provider", "custom-hook"]);
+
 export const hookItemSchema = z.object({
   id: z.string(),
   name: z.string(),
   hookType: reactHookTypeSchema.default("custom"),
+  shareMode: hookShareModeSchema.optional(),
   description: z.string().optional(),
   valueType: z.string().optional(),
   setterName: z.string().optional(),
@@ -71,10 +74,9 @@ export type HookItemSchemaType = z.infer<typeof hookItemSchema>;
 export const hookNodeDataSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
-    scope: z.enum(["app", "zone", "page"]).optional().default("zone"),
+    scope: z.enum(["app", "zone"]).optional().default("zone"),
     targetWebAppId: z.string().optional(),
     zoneId: z.string().optional(),
-    targetPageId: z.string().optional(),
     reactHooks: z.array(hookItemSchema).optional().default([]),
   })
   .passthrough();
@@ -84,10 +86,9 @@ export type HookNodeData = z.infer<typeof hookNodeDataSchema>;
 export const hookNodeDataInputSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
-    scope: z.enum(["app", "zone", "page"]).optional().default("zone"),
+    scope: z.enum(["app", "zone"]).optional().default("zone"),
     targetWebAppId: z.string().optional(),
     zoneId: z.string().optional(),
-    targetPageId: z.string().optional(),
     reactHooks: z.array(hookItemInputSchema).optional(),
   })
   .passthrough();

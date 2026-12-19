@@ -44,6 +44,7 @@ export type BackendEdge = {
     sectionId?: string;
     stateObjectId?: string;
     // --- Scoped React Hook Reference Fields ---
+    isHookSubscription?: boolean;
     hookId?: string;
     hookName?: string;
     hookType?: string;

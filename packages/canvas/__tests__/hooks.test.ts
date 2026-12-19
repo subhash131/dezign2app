@@ -7,6 +7,11 @@ import {
   parseHookHandleId,
   buildHookData,
   buildHookItem,
+  hookNodeDataSchema,
+  pageSectionSchema,
+  resolveEffectiveShareMode,
+  isClientOnlyHook,
+  isAmbiguousSharedHook,
   resolveConnectionSideEffects,
   findAndRemoveOrphanedGraphEdges,
 } from "../index";
@@ -177,5 +182,36 @@ describe("Scoped React Hooks", () => {
     expect(healed.changed).toBe(true);
     expect(healed.orphanedEdgeIds).toEqual(["edge-stale"]);
     expect(healed.edges.map((e) => e.id)).toEqual(["edge-keep"]);
+  });
+
+  it("resolves effective shareMode, client boundaries, and rejects legacy page scope on HookNode", () => {
+    expect(resolveEffectiveShareMode({ hookType: "useState" }, "section")).toBe("inline");
+    expect(resolveEffectiveShareMode({ hookType: "useMemo" }, "page")).toBe("inline");
+    expect(resolveEffectiveShareMode({ hookType: "useContext" }, "zone")).toBe("provider");
+    expect(resolveEffectiveShareMode({ hookType: "useState" }, "app")).toBe("provider");
+    expect(resolveEffectiveShareMode({ hookType: "custom" }, "app")).toBe("custom-hook");
+    expect(
+      resolveEffectiveShareMode({ hookType: "useState", shareMode: "custom-hook" }, "zone"),
+    ).toBe("custom-hook");
+
+    expect(isClientOnlyHook("useState")).toBe(true);
+    expect(isClientOnlyHook("useMemo")).toBe(true);
+    expect(isClientOnlyHook("use")).toBe(false);
+    expect(isAmbiguousSharedHook("useState")).toBe(true);
+    expect(isAmbiguousSharedHook("custom")).toBe(false);
+
+    // HookNode schema strictly allows only app | zone
+    expect(hookNodeDataSchema.safeParse({ scope: "app" }).success).toBe(true);
+    expect(hookNodeDataSchema.safeParse({ scope: "zone" }).success).toBe(true);
+    expect(hookNodeDataSchema.safeParse({ scope: "page" }).success).toBe(false);
+
+    // PageSection accepts section-scoped localHooks
+    const parsedSection = pageSectionSchema.safeParse({
+      id: "sec-1",
+      name: "FilterBar",
+      actions: [],
+      localHooks: [{ id: "h1", name: "filtered", hookType: "useMemo" }],
+    });
+    expect(parsedSection.success).toBe(true);
   });
 });

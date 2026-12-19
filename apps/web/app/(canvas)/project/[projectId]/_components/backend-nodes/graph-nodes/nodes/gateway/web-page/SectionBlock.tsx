@@ -15,6 +15,7 @@ import { Input } from "@workspace/ui/components/input";
 import { SectionActionRow } from "./SectionActionRow";
 import { SectionStateObjectsList } from "./SectionStateObjectsList";
 import { SectionComponentBindingsList } from "./SectionComponentBindingsList";
+import { SectionHooksStrip } from "./SectionHooksStrip";
 
 import { useSectionCollapseStore } from "@/lib/stores/sectionCollapseStore";
 import { NodeDeletionDialog } from "../../../../../node-deletion-dialog";
@@ -533,6 +534,31 @@ export const SectionBlock = ({
             </button>
           )}
 
+          {/* Local Section Hooks Count Badge (shared hookRefs + localHooks) */}
+          {(() => {
+            const totalHooks =
+              (section.localHooks?.length || 0) + (section.hookRefs?.length || 0);
+            if (totalHooks === 0) return null;
+            return (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveConfigItem({
+                    type: "pageSection",
+                    id: section.id,
+                    nodeId,
+                    initialTab: "state",
+                  });
+                }}
+                className="text-[8px] font-mono px-1 py-0.2 rounded border bg-violet-500/10 hover:bg-violet-500/20 text-violet-600 dark:text-violet-400 border-violet-500/30 font-medium cursor-pointer transition-colors"
+                title={`${totalHooks} hook${totalHooks === 1 ? "" : "s"} in this section (Click to configure)`}
+              >
+                {totalHooks} {totalHooks === 1 ? "hook" : "hooks"}
+              </button>
+            );
+          })()}
+
           {/* Add Action to section */}
           <button
             type="button"
@@ -599,6 +625,14 @@ export const SectionBlock = ({
             sections={sections}
             updateSections={updateSections}
             typeMismatches={typeMismatches.filter((m) => m.kind === "state")}
+          />
+
+          {/* Compact Hook Mapping Strip (shared App/Zone hookRefs + section-local hooks) */}
+          <SectionHooksStrip
+            nodeId={nodeId}
+            section={section}
+            sections={sections}
+            updateSections={updateSections}
           />
 
           {/* Subsection 2: Actions & Triggers */}

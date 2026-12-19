@@ -1020,6 +1020,7 @@ export function buildHookItem(input: {
     | "useFormStatus"
     | "use"
     | "custom";
+  shareMode?: "inline" | "provider" | "custom-hook";
   description?: string;
   valueType?: string;
   setterName?: string;
@@ -1039,6 +1040,7 @@ export function buildHookItem(input: {
     id: input.id || generateCanvasId("hook"),
     name: input.name,
     hookType: input.hookType || ("custom" as const),
+    ...(input.shareMode ? { shareMode: input.shareMode } : {}),
     ...(input.description ? { description: input.description } : {}),
     ...(input.valueType ? { valueType: input.valueType } : {}),
     ...(input.setterName ? { setterName: input.setterName } : {}),
@@ -1088,23 +1090,20 @@ export function buildHookItem(input: {
 
 export function buildHookData(input: {
   label?: string;
-  scope?: "app" | "zone" | "page";
+  scope?: "app" | "zone";
   targetWebAppId?: string;
   zoneId?: string;
-  targetPageId?: string;
   description?: string;
   hooks?: Array<Parameters<typeof buildHookItem>[0]>;
 }) {
   const scope = input.scope || ("zone" as const);
-  const defaultLabel =
-    scope === "app" ? "App Hooks" : scope === "page" ? "Page Hooks" : "Zone Hooks";
+  const defaultLabel = scope === "app" ? "App Hooks" : "Zone Hooks";
   return {
     label: input.label || defaultLabel,
     scope,
     ...(input.description ? { description: input.description } : {}),
     ...(input.targetWebAppId ? { targetWebAppId: input.targetWebAppId } : {}),
     ...(scope === "zone" && input.zoneId ? { zoneId: input.zoneId } : {}),
-    ...(scope === "page" && input.targetPageId ? { targetPageId: input.targetPageId } : {}),
     reactHooks: (input.hooks || []).map(buildHookItem),
   };
 }

@@ -34,7 +34,6 @@ import { FrontendFieldSourceInput } from "./FrontendFieldSourceInput";
 
 function getHookNodeScope(node: BackendNode): HookScope {
   if (node.data?.scope === "app") return "app";
-  if (node.data?.scope === "page") return "page";
   return "zone";
 }
 
@@ -42,23 +41,12 @@ function getHookScopeBadgeClass(scope?: string): string {
   if (scope === "app") {
     return "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400";
   }
-  if (scope === "page") {
-    return "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
-  }
   return "border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400";
 }
 
 function getHookScopeLabel(node: BackendNode, allNodes: BackendNode[]): string {
   const scope = getHookNodeScope(node);
   if (scope === "app") return "APP";
-  if (scope === "page") {
-    const page = allNodes.find(
-      (n) => n.id === node.data?.targetPageId && n.type === "webPage",
-    );
-    return page
-      ? `PAGE: ${String(page.data?.label || page.id).toUpperCase()}`
-      : "PAGE";
-  }
   const webApp = allNodes.find(
     (n) => n.id === node.data?.targetWebAppId && n.type === "webApp",
   );
@@ -219,9 +207,6 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
         if (n.type !== "hook") return false;
         if (!webPageNodeId) return true;
         const scope = getHookNodeScope(n);
-        if (scope === "page") {
-          return n.data?.targetPageId === webPageNodeId;
-        }
         const matchesWebApp =
           !n.data?.targetWebAppId ||
           !connectedWebAppId ||
@@ -232,12 +217,7 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
         return Boolean(connectedZoneId && n.data.zoneId === connectedZoneId);
       })
       .sort((a, b) => {
-        const pri = (n: BackendNode) => {
-          const sc = getHookNodeScope(n);
-          if (sc === "page") return 3;
-          if (sc === "zone") return 2;
-          return 1;
-        };
+        const pri = (n: BackendNode) => (getHookNodeScope(n) === "zone" ? 2 : 1);
         const diff = pri(b) - pri(a);
         if (diff !== 0) return diff;
         return String(a.data?.label || "").localeCompare(
@@ -311,9 +291,7 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
     const bindings: FrontendTransformBinding[] =
       mode === "call" && Array.isArray(hook.inputParams)
         ? hook.inputParams.map((p) => ({
-            paramName: p.name,
-            paramType: p.type,
-            required: p.required,
+            argName: p.name,
             source: { kind: "literal", value: p.defaultValue ?? "" },
           }))
         : [];
@@ -349,11 +327,11 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
   };
 
   const addCustomBinding = () => {
-    const next = [
+    const next: FrontendTransformBinding[] = [
       ...(draft.hookBindings || []),
       {
-        paramName: `arg${(draft.hookBindings?.length || 0) + 1}`,
-        source: { kind: "literal" as const, value: "" },
+        argName: `arg${(draft.hookBindings?.length || 0) + 1}`,
+        source: { kind: "literal", value: "" },
       },
     ];
     onChange({ ...draft, hookBindings: next });
@@ -408,12 +386,7 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
                 const scope = getHookNodeScope(hn);
                 const scopeLabel = getHookScopeLabel(hn, allNodes);
                 const label =
-                  hn.data?.label ||
-                  (scope === "app"
-                    ? "App Hooks"
-                    : scope === "page"
-                      ? "Page Hooks"
-                      : "Zone Hooks");
+                  hn.data?.label || (scope === "app" ? "App Hooks" : "Zone Hooks");
                 const count = Array.isArray(hn.data?.reactHooks)
                   ? hn.data.reactHooks.length
                   : 0;
@@ -649,25 +622,29 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {(draft.hookBindings || []).map((b, idx) => (
+                  {(draft.hookBindings || []).map((b, idx) => {
+                    const matchedParamType = selectedHook.inputParams?.find(
+                      (p) => p.name === b.argName,
+                    )?.type;
+                    return (
                     <div
-                      key={`${b.paramName}-${idx}`}
+                      key={`${b.argName}-${idx}`}
                       className="p-2 rounded-md border border-border/50 bg-muted/15 space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <Input
-                            value={b.paramName}
+                            value={b.argName}
                             onChange={(e) => {
                               const next = [...(draft.hookBindings || [])];
-                              next[idx] = { ...b, paramName: e.target.value };
+                              next[idx] = { ...b, argName: e.target.value };
                               onChange({ ...draft, hookBindings: next });
                             }}
                             className="h-6 text-[11px] font-mono w-32"
                           />
-                          {b.paramType && (
+                          {matchedParamType && (
                             <span className="text-[9px] font-mono text-muted-foreground">
-                              {b.paramType}
+                              {matchedParamType}
                             </span>
                           )}
                         </div>
@@ -695,7 +672,8 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
                         itemPropSuggestions={itemPropSuggestions}
                       />
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

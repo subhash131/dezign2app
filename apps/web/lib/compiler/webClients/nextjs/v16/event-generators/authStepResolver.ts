@@ -276,14 +276,14 @@ export function renderChildActionStep(
             `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`,
         );
         const valExpr = child.hookValueSource
-          ? resolveFieldSourceExpr(child.hookValueSource, stepOutputMap, ctx)
+          ? resolveFieldSourceExpression(child.hookValueSource, ctx)
           : "undefined";
         return `${indent}${setter}(${valExpr});\n`;
       }
       if (mode === "dispatch") {
         const actionType = JSON.stringify(child.hookActionName?.trim() || "ACTION");
         const payloadExpr = child.hookValueSource
-          ? resolveFieldSourceExpr(child.hookValueSource, stepOutputMap, ctx)
+          ? resolveFieldSourceExpression(child.hookValueSource, ctx)
           : "";
         return payloadExpr && payloadExpr !== '""'
           ? `${indent}dispatch({ type: ${actionType}, payload: ${payloadExpr} });\n`
@@ -292,7 +292,7 @@ export function renderChildActionStep(
       const args = (child.hookBindings || [])
         .map((b) =>
           b.source
-            ? resolveFieldSourceExpr(b.source, stepOutputMap, ctx)
+            ? resolveFieldSourceExpression(b.source, ctx)
             : "undefined",
         )
         .join(", ");

@@ -1,4 +1,4 @@
-import type { HookType, ReactHookCategory } from "../types/web-app";
+import type { HookItem, HookScope, HookShareMode, HookType, ReactHookCategory } from "../types/web-app";
 
 export interface ReactHookCatalogEntry {
   type: HookType;
@@ -6,7 +6,11 @@ export interface ReactHookCatalogEntry {
   category: ReactHookCategory;
   shortLabel: string;
   description: string;
-  defaultScopeHint?: "app" | "zone" | "page";
+  defaultScopeHint?: "app" | "zone" | "page" | "section";
+  /** Default compilation shape when placed inside an app/zone HooksNode. */
+  defaultShareMode?: HookShareMode;
+  /** Whether calling this hook requires a "use client" boundary in Next.js App Router. */
+  requiresClientBoundary?: boolean;
   supportsValue?: boolean;
   supportsDeps?: boolean;
   supportsActions?: boolean;
@@ -262,6 +266,73 @@ export function getHookCatalogEntry(hookType?: string): ReactHookCatalogEntry {
     return REACT_HOOK_CATALOG_BY_TYPE[hookType];
   }
   return REACT_HOOK_CATALOG_BY_TYPE.custom;
+}
+
+const PROVIDER_DEFAULT_TYPES = new Set<HookType>([
+  "useContext",
+  "useState",
+  "useReducer",
+  "useSyncExternalStore",
+]);
+
+const AMBIGUOUS_SHARED_HOOK_TYPES = new Set<HookType>([
+  "useState",
+  "useReducer",
+  "useEffect",
+  "useLayoutEffect",
+  "useMemo",
+  "useCallback",
+]);
+
+const SERVER_SAFE_HOOK_TYPES = new Set<HookType>(["use", "useId"]);
+
+/** Whether a hook type requires a "use client" boundary in Next.js App Router. */
+export function isClientOnlyHook(hookType?: string): boolean {
+  const entry = getHookCatalogEntry(hookType);
+  if (entry.requiresClientBoundary !== undefined) return entry.requiresClientBoundary;
+  return !SERVER_SAFE_HOOK_TYPES.has(entry.type);
+}
+
+/** Whether a hook placed at app/zone scope benefits from choosing Shared Provider vs Custom Hook. */
+export function isAmbiguousSharedHook(hookType?: string): boolean {
+  return Boolean(hookType && AMBIGUOUS_SHARED_HOOK_TYPES.has(getHookCatalogEntry(hookType).type));
+}
+
+/** Default share mode when a hook is placed in an app/zone HooksNode (without explicit shareMode). */
+export function getDefaultShareModeForHook(hook: Pick<HookItem, "hookType" | "targetEndpointId">): HookShareMode {
+  const entry = getHookCatalogEntry(hook.hookType);
+  if (entry.defaultShareMode) return entry.defaultShareMode;
+  if (hook.targetEndpointId) return "custom-hook";
+  if (PROVIDER_DEFAULT_TYPES.has(entry.type)) return "provider";
+  return "custom-hook";
+}
+
+/** Resolves the effective compilation shape for a hook given its container scope. */
+export function resolveEffectiveShareMode(
+  hook: Pick<HookItem, "hookType" | "shareMode" | "targetEndpointId">,
+  scope: HookScope | "page" | "section",
+): HookShareMode {
+  if (scope === "section") return "inline";
+  if (scope === "page") {
+    if (hook.shareMode === "provider" || hook.shareMode === "custom-hook") {
+      return hook.shareMode;
+    }
+    return "inline";
+  }
+  if (hook.shareMode === "provider" || hook.shareMode === "custom-hook") {
+    return hook.shareMode;
+  }
+  return getDefaultShareModeForHook(hook);
+}
+
+/** Scope-appropriate preset hook types for progressive-disclosure UIs. */
+export function getRecommendedHookTypesForScope(
+  scope: HookScope | "page" | "section",
+): readonly HookType[] {
+  if (scope === "app" || scope === "zone") {
+    return ["useContext", "custom", "useState", "useEffect"];
+  }
+  return ["useMemo", "useCallback", "useRef", "useReducer"];
 }
 
 export const HOOK_OUT_HANDLE_PREFIX = "hook-out-";

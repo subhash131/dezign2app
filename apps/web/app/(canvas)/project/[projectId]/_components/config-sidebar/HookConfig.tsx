@@ -57,10 +57,13 @@ import {
   REACT_HOOK_CATEGORY_LABELS,
   REACT_HOOK_CATEGORY_ORDER,
   generateCanvasId,
+  getDefaultShareModeForHook,
   getHookCatalogEntry,
   getHookInHandle,
   getHookOutHandle,
+  isAmbiguousSharedHook,
   isHookType,
+  resolveEffectiveShareMode,
 } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "sonner";
@@ -187,26 +190,26 @@ function getDefaultInitialValueForType(
   }
   if (lower === "any" || lower === "unknown") return "undefined";
 
-function parseRawInterfaceFields(
-  rawCode: string,
-): Array<{ name: string; type: string }> {
-  const braceStart = rawCode.indexOf("{");
-  const braceEnd = rawCode.lastIndexOf("}");
-  if (braceStart === -1 || braceEnd <= braceStart) return [];
-  const body = rawCode.slice(braceStart + 1, braceEnd);
-  const fields: Array<{ name: string; type: string }> = [];
-  body
-    .split(/[;\n]+/)
-    .map((line) => line.trim())
-    .forEach((line) => {
-      if (!line || line.startsWith("//") || line.startsWith("/*")) return;
-      const match = line.match(/^([a-zA-Z_$][a-zA-Z0-9_$]*)\??\s*:\s*(.+?)\s*,?$/);
-      if (match && match[1] && match[2]) {
-        fields.push({ name: match[1], type: match[2].trim() });
-      }
-    });
-  return fields;
-}
+  function parseRawInterfaceFields(
+    rawCode: string,
+  ): Array<{ name: string; type: string }> {
+    const braceStart = rawCode.indexOf("{");
+    const braceEnd = rawCode.lastIndexOf("}");
+    if (braceStart === -1 || braceEnd <= braceStart) return [];
+    const body = rawCode.slice(braceStart + 1, braceEnd);
+    const fields: Array<{ name: string; type: string }> = [];
+    body
+      .split(/[;\n]+/)
+      .map((line) => line.trim())
+      .forEach((line) => {
+        if (!line || line.startsWith("//") || line.startsWith("/*")) return;
+        const match = line.match(/^([a-zA-Z_$][a-zA-Z0-9_$]*)\??\s*:\s*(.+?)\s*,?$/);
+        if (match && match[1] && match[2]) {
+          fields.push({ name: match[1], type: match[2].trim() });
+        }
+      });
+    return fields;
+  }
 
   // Inspect custom type definition from canvas `types` nodes
   const customType = customTypeMap?.get(type);
@@ -407,6 +410,8 @@ export interface HookItemEditorProps {
   onChange: (next: HookItem) => void;
   onDelete?: () => void;
   scopeControl?: React.ReactNode;
+  /** When set ("app" | "zone"), shows the Shared Provider vs Custom Hook selector for ambiguous hooks. */
+  nodeScope?: HookScope;
 }
 
 /**
@@ -417,6 +422,7 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
   onChange,
   onDelete,
   scopeControl,
+  nodeScope,
 }) => {
   const storeNodes = useBackendCanvasStore((s) => s.nodes);
   const customTypeMap = useMemo(() => {
@@ -484,11 +490,20 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
     ]);
   };
 
-function deriveSetterName(varName: string): string {
-  const clean = varName.trim();
-  if (!clean) return "";
-  return `set${clean.charAt(0).toUpperCase()}${clean.slice(1)}`;
-}
+  function toCamelCaseIdentifier(raw: string, keepTrailingSpace = false): string {
+    const hasTrailingSpace = keepTrailingSpace && /\s$/.test(raw);
+    const camel = raw
+      .replace(/^\s+/, "")
+      .replace(/\s+([a-zA-Z0-9_])/g, (_, ch: string) => ch.toUpperCase())
+      .replace(/[^a-zA-Z0-9_]/g, "");
+    return hasTrailingSpace && camel ? `${camel} ` : camel;
+  }
+
+  function deriveSetterName(varName: string): string {
+    const clean = toCamelCaseIdentifier(varName);
+    if (!clean) return "";
+    return `set${clean.charAt(0).toUpperCase()}${clean.slice(1)}`;
+  }
 
   const logicMode = hook.logicMode || "natural_language";
   const isUseState = hook.hookType === "useState";
@@ -566,11 +581,18 @@ function deriveSetterName(varName: string): string {
           <HookTypeSelect
             value={hook.hookType}
             onChange={(nextType) => {
+              const nextShareMode = nodeScope
+                ? getDefaultShareModeForHook({
+                  hookType: nextType,
+                  targetEndpointId: hook.targetEndpointId,
+                })
+                : hook.shareMode;
               if (nextType === "useState") {
                 const nextValueType = hook.valueType || "string";
                 onChange({
                   ...hook,
                   hookType: nextType,
+                  shareMode: nextShareMode,
                   setterName: hook.setterName || deriveSetterName(hook.name),
                   valueType: nextValueType,
                   initialValue:
@@ -579,13 +601,47 @@ function deriveSetterName(varName: string): string {
                       : getDefaultInitialValueForType(nextValueType, customTypeMap),
                 });
               } else {
-                updateField("hookType", nextType);
+                onChange({
+                  ...hook,
+                  hookType: nextType,
+                  shareMode: nextShareMode,
+                });
               }
             }}
           />
         </div>
 
-        {/* Optional Scope Control (used inside WebPage local hooks) */}
+        {/* Share Mode selector for ambiguous app/zone hooks */}
+        {nodeScope && isAmbiguousSharedHook(hook.hookType) && (
+          <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/20 p-2.5">
+            <Label className="text-[11px] font-medium">Compilation Mode</Label>
+            <Tabs
+              value={resolveEffectiveShareMode(hook, nodeScope)}
+              onValueChange={(v) => {
+                if (v === "provider" || v === "custom-hook") {
+                  updateField("shareMode", v);
+                }
+              }}
+              className="w-full"
+            >
+              <TabsList className="flex w-full h-8 items-center gap-1 border border-border/60">
+                <TabsTrigger value="provider" className="text-[11px] flex-1">
+                  Shared Provider
+                </TabsTrigger>
+                <TabsTrigger value="custom-hook" className="text-[11px] flex-1">
+                  Custom Hook
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <p className="text-[10px] text-muted-foreground leading-snug">
+              {resolveEffectiveShareMode(hook, nodeScope) === "provider"
+                ? `Wraps ${nodeScope === "app" ? "app/providers.tsx" : "zone layout.tsx"} so every page shares one instance.`
+                : "Emits a standalone hook module — each caller gets its own instance."}
+            </p>
+          </div>
+        )}
+
+        {/* Optional Scope Control (used inside WebPage / Section local hooks) */}
         {scopeControl}
 
         {/* useState: Variable Name | Variable Setter / Initial Value | Type Selector / Preview */}
@@ -597,7 +653,7 @@ function deriveSetterName(varName: string): string {
                 <Input
                   value={hook.name}
                   onChange={(e) => {
-                    const nextName = e.target.value.replace(/[^a-zA-Z0-9_]/g, "");
+                    const nextName = toCamelCaseIdentifier(e.target.value, true);
                     const prevDerived = deriveSetterName(hook.name);
                     const shouldAutoUpdate =
                       !hook.setterName || hook.setterName === prevDerived;
@@ -609,6 +665,21 @@ function deriveSetterName(varName: string): string {
                         : {}),
                     });
                   }}
+                  onBlur={() => {
+                    const cleaned = toCamelCaseIdentifier(hook.name);
+                    if (cleaned !== hook.name) {
+                      const prevDerived = deriveSetterName(hook.name);
+                      const shouldAutoUpdate =
+                        !hook.setterName || hook.setterName === prevDerived;
+                      onChange({
+                        ...hook,
+                        name: cleaned,
+                        ...(shouldAutoUpdate
+                          ? { setterName: deriveSetterName(cleaned) }
+                          : {}),
+                      });
+                    }
+                  }}
                   placeholder="count"
                   className="h-8 text-xs font-mono"
                 />
@@ -618,8 +689,12 @@ function deriveSetterName(varName: string): string {
                 <Input
                   value={currentSetter}
                   onChange={(e) =>
-                    updateField("setterName", e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))
+                    updateField("setterName", toCamelCaseIdentifier(e.target.value, true))
                   }
+                  onBlur={() => {
+                    const cleaned = toCamelCaseIdentifier(currentSetter);
+                    if (cleaned !== currentSetter) updateField("setterName", cleaned);
+                  }}
                   placeholder={derivedSetter || "setCount"}
                   className="h-8 text-xs font-mono"
                 />
@@ -654,11 +729,11 @@ function deriveSetterName(varName: string): string {
                         valueType: nextFullType,
                         ...(shouldResetInit
                           ? {
-                              initialValue: getDefaultInitialValueForType(
-                                nextFullType,
-                                customTypeMap,
-                              ),
-                            }
+                            initialValue: getDefaultInitialValueForType(
+                              nextFullType,
+                              customTypeMap,
+                            ),
+                          }
                           : {}),
                       });
                     }}
@@ -680,7 +755,7 @@ function deriveSetterName(varName: string): string {
                     className={cn(
                       "h-8 px-2.5 font-mono text-xs shrink-0",
                       effectiveUseStateType.endsWith("[]") &&
-                        "border border-primary/50 text-foreground",
+                      "border border-primary/50 text-foreground",
                     )}
                     onClick={() => {
                       const isArr = effectiveUseStateType.endsWith("[]");
@@ -705,11 +780,11 @@ function deriveSetterName(varName: string): string {
                         valueType: nextFullType,
                         ...(shouldResetInit
                           ? {
-                              initialValue: getDefaultInitialValueForType(
-                                nextFullType,
-                                customTypeMap,
-                              ),
-                            }
+                            initialValue: getDefaultInitialValueForType(
+                              nextFullType,
+                              customTypeMap,
+                            ),
+                          }
                           : {}),
                       });
                     }}
@@ -747,7 +822,7 @@ function deriveSetterName(varName: string): string {
                   : "border-border bg-muted/40 text-muted-foreground",
               )}
             >
-              const [{hook.name || "value"}, {currentSetter || "setValue"}] = useState
+              const [{hook.name.trim() || "value"}, {currentSetter.trim() || "setValue"}] = useState
               {`<${effectiveUseStateType}>`}({initCheck.formatted});
             </div>
           </div>
@@ -758,7 +833,11 @@ function deriveSetterName(varName: string): string {
               <Label className="text-xs">Name</Label>
               <Input
                 value={hook.name}
-                onChange={(e) => updateField("name", e.target.value.replace(/[^a-zA-Z0-9_]/g, ""))}
+                onChange={(e) => updateField("name", toCamelCaseIdentifier(e.target.value, true))}
+                onBlur={() => {
+                  const cleaned = toCamelCaseIdentifier(hook.name);
+                  if (cleaned !== hook.name) updateField("name", cleaned);
+                }}
                 placeholder={hook.hookType === "custom" ? "useMyHook" : hook.hookType}
                 className="h-8 text-xs font-mono"
               />
@@ -1063,8 +1142,7 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
   if (!node) return null;
 
   const data = node.data;
-  const scope: HookScope =
-    data.scope === "app" ? "app" : data.scope === "page" ? "page" : "zone";
+  const scope: HookScope = data.scope === "app" ? "app" : "zone";
   const webAppNodes = allNodes.filter((n) => n.type === "webApp");
   const webAppNode =
     webAppNodes.find((n) => n.id === data.targetWebAppId) || webAppNodes[0];
@@ -1075,44 +1153,28 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
     Array.isArray(app?.data?.zones) && app.data.zones.length > 0
       ? (app.data.zones as WebAppZone[])
       : DEFAULT_ZONES;
-  const getPagesForApp = (appId?: string) => {
-    const allPages = allNodes.filter((n) => n.type === "webPage");
-    if (!appId) return allPages;
-    const edgeLinkedPageIds = new Set<string>();
-    edges.forEach((e) => {
-      if (e.source === appId) edgeLinkedPageIds.add(e.target);
-      if (e.target === appId) edgeLinkedPageIds.add(e.source);
-    });
-    return allPages.filter(
-      (p) =>
-        p.data?.targetWebAppId === appId ||
-        p.data?.parentId === appId ||
-        p.parentId === appId ||
-        edgeLinkedPageIds.has(p.id),
-    );
-  };
   const currentWebAppName = webAppNode ? getWebAppName(webAppNode) : null;
 
   const [draftScope, setDraftScope] = useState<HookScope>(scope);
   const [draftAppId, setDraftAppId] = useState<string>(resolvedWebAppId);
   const [draftZoneId, setDraftZoneId] = useState<string>(data.zoneId || "");
-  const [draftPageId, setDraftPageId] = useState<string>(data.targetPageId || "");
 
   React.useEffect(() => {
     setDraftScope(scope);
     setDraftAppId(resolvedWebAppId);
     setDraftZoneId(data.zoneId || "");
-    setDraftPageId(data.targetPageId || "");
-  }, [node.id, scope, resolvedWebAppId, data.zoneId, data.targetPageId]);
+  }, [node.id, scope, resolvedWebAppId, data.zoneId]);
 
   const activeHook = hooks.find((h) => h.id === activeHookId) || null;
 
   const handleAddHook = () => {
     const newId = generateCanvasId("hook");
+    const hookType: HookType = scope === "app" ? "useContext" : "custom";
     const newHook: HookItem = {
       id: newId,
       name: scope === "app" ? `useAppHook${hooks.length + 1}` : `useHook${hooks.length + 1}`,
-      hookType: scope === "app" ? "useContext" : scope === "page" ? "useState" : "custom",
+      hookType,
+      shareMode: getDefaultShareModeForHook({ hookType }),
     };
     updateNode(node.id, {
       data: {
@@ -1155,17 +1217,14 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
     nextScope: HookScope,
     nextAppId: string,
     nextZoneId?: string,
-    nextPageId?: string,
   ) => {
     return allNodes.find((n) => {
       if (n.type !== "hook" || n.id === node.id) return false;
-      const nScope: HookScope =
-        n.data?.scope === "app" ? "app" : n.data?.scope === "page" ? "page" : "zone";
+      const nScope: HookScope = n.data?.scope === "app" ? "app" : "zone";
       if (nScope !== nextScope) return false;
       const nAppId = n.data?.targetWebAppId || webAppNodes[0]?.id || "";
       if (nextScope === "app") return nAppId === nextAppId;
-      if (nextScope === "zone") return nAppId === nextAppId && n.data?.zoneId === nextZoneId;
-      return nAppId === nextAppId && n.data?.targetPageId === nextPageId;
+      return nAppId === nextAppId && n.data?.zoneId === nextZoneId;
     });
   };
 
@@ -1173,37 +1232,25 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
     nextScope: HookScope,
     nextAppId: string,
     nextZoneId?: string,
-    nextPageId?: string,
   ) => {
     const destAppNode = webAppNodes.find((n) => n.id === nextAppId);
     const destAppName = destAppNode ? getWebAppName(destAppNode) : undefined;
     const destZones = getZonesForApp(destAppNode);
     const zoneObj = destZones.find((z) => z.id === nextZoneId);
-    const destPageNode = nextPageId
-      ? allNodes.find((n) => n.id === nextPageId && n.type === "webPage")
-      : undefined;
-    const pageName = destPageNode ? String(destPageNode.data?.label || destPageNode.id) : undefined;
 
     const scopeLabel =
       nextScope === "app"
         ? destAppName
           ? `App: ${destAppName}`
           : "App scope"
-        : nextScope === "zone"
-          ? `Zone: ${zoneObj?.name || nextZoneId || "Zone"}${destAppName ? ` (${destAppName})` : ""}`
-          : `Page: ${pageName || nextPageId || "Page"}${destAppName ? ` (${destAppName})` : ""}`;
+        : `Zone: ${zoneObj?.name || nextZoneId || "Zone"}${destAppName ? ` (${destAppName})` : ""}`;
 
-    const existingNode = findScopeConflict(nextScope, nextAppId, nextZoneId, nextPageId);
+    const existingNode = findScopeConflict(nextScope, nextAppId, nextZoneId);
     if (existingNode) {
       setScopeConflict({
         existingNodeId: existingNode.id,
         existingLabel:
-          existingNode.data?.label ||
-          (nextScope === "app"
-            ? "App Hooks"
-            : nextScope === "page"
-              ? "Page Hooks"
-              : "Zone Hooks"),
+          existingNode.data?.label || (nextScope === "app" ? "App Hooks" : "Zone Hooks"),
         scopeLabel,
       });
       return;
@@ -1216,9 +1263,7 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
         ? destAppName
           ? `${destAppName} Hooks`
           : "App Hooks"
-        : nextScope === "zone"
-          ? `${destAppName ? `${destAppName} — ` : ""}${zoneObj?.name || "Zone"} Hooks`
-          : `${destAppName ? `${destAppName} — ` : ""}${pageName || "Page"} Hooks`;
+        : `${destAppName ? `${destAppName} — ` : ""}${zoneObj?.name || "Zone"} Hooks`;
 
     updateNode(node.id, {
       data: {
@@ -1227,7 +1272,6 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
         scope: nextScope,
         targetWebAppId: nextAppId || undefined,
         zoneId: nextScope === "zone" ? nextZoneId : undefined,
-        targetPageId: nextScope === "page" ? nextPageId : undefined,
       },
     });
     toast.success(`Updated scope to ${scopeLabel}.`);
@@ -1241,20 +1285,12 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
 
     if (nextScope === "app") {
       setDraftZoneId("");
-      setDraftPageId("");
       if (appId) commitNodeScope("app", appId);
-    } else if (nextScope === "zone") {
-      setDraftPageId("");
+    } else {
       const appZones = getZonesForApp(webAppNodes.find((n) => n.id === appId));
       const zoneId = appZones.some((z) => z.id === draftZoneId) ? draftZoneId : "";
       setDraftZoneId(zoneId);
       if (appId && zoneId) commitNodeScope("zone", appId, zoneId);
-    } else {
-      setDraftZoneId("");
-      const appPages = getPagesForApp(appId);
-      const pageId = appPages.some((p) => p.id === draftPageId) ? draftPageId : "";
-      setDraftPageId(pageId);
-      if (appId && pageId) commitNodeScope("page", appId, undefined, pageId);
     }
   };
 
@@ -1263,21 +1299,14 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
     setScopeConflict(null);
     if (draftScope === "app") {
       commitNodeScope("app", nextAppId);
-    } else if (draftScope === "zone") {
-      setDraftZoneId("");
     } else {
-      setDraftPageId("");
+      setDraftZoneId("");
     }
   };
 
   const handleSelectZoneStep = (nextZoneId: string) => {
     setDraftZoneId(nextZoneId);
     commitNodeScope("zone", draftAppId, nextZoneId);
-  };
-
-  const handleSelectPageStep = (nextPageId: string) => {
-    setDraftPageId(nextPageId);
-    commitNodeScope("page", draftAppId, undefined, nextPageId);
   };
 
   const handleOpenExistingNode = (existingNodeId: string) => {
@@ -1292,15 +1321,6 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
 
   const selectedAppNode = webAppNodes.find((n) => n.id === draftAppId);
   const selectedAppZones = getZonesForApp(selectedAppNode);
-  const selectedAppPages = getPagesForApp(draftAppId);
-
-  const currentPageLabel =
-    scope === "page" && data.targetPageId
-      ? String(
-          allNodes.find((n) => n.id === data.targetPageId && n.type === "webPage")?.data?.label ||
-            data.targetPageId,
-        )
-      : null;
 
   return (
     <div className="space-y-4 p-4">
@@ -1312,25 +1332,16 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
           </div>
           <div className="min-w-0">
             <h3 className="text-sm font-semibold truncate">
-              {data.label ||
-                (scope === "app"
-                  ? "App Hooks"
-                  : scope === "page"
-                    ? "Page Hooks"
-                    : "Zone Hooks")}
+              {data.label || (scope === "app" ? "App Hooks" : "Zone Hooks")}
             </h3>
             <p className="text-xs text-muted-foreground truncate">
               {scope === "app"
                 ? currentWebAppName
                   ? `Shared across all zones in ${currentWebAppName}`
                   : "Shared across all zones"
-                : scope === "page"
-                  ? currentPageLabel
-                    ? `Scoped to ${currentPageLabel}${currentWebAppName ? ` (${currentWebAppName})` : ""}`
-                    : "Scoped to a single page"
-                  : currentWebAppName
-                    ? `Scoped to a zone in ${currentWebAppName}`
-                    : "Scoped to pages in this zone"}
+                : currentWebAppName
+                  ? `Scoped to a zone in ${currentWebAppName}`
+                  : "Scoped to pages in this zone"}
             </p>
           </div>
         </div>
@@ -1339,12 +1350,14 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
         </Button>
       </div>
 
-      {/* Node Scope Card — 3-step picker */}
+      {/* Node Scope Card — 2-scope picker (page/section hooks live in WebPage & Section config sidebars) */}
       <Card className="shadow-none">
         <CardHeader className="px-4 py-3 space-y-0.5">
           <CardTitle className="text-xs font-medium">Node Scope</CardTitle>
           <CardDescription className="text-[11px]">
-            Choose where these hooks are shared. Each app, zone, or page can have one hooks node.
+            Shared hooks & providers across pages. For persisted reactive state use a{" "}
+            <span className="font-medium text-foreground">State Store</span>; for single-page or
+            section hooks use Page / Section config.
           </CardDescription>
         </CardHeader>
         <Separator />
@@ -1355,14 +1368,13 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
             <Tabs
               value={draftScope}
               onValueChange={(v) => {
-                if (v === "app" || v === "zone" || v === "page") handleSelectScopeStep(v);
+                if (v === "app" || v === "zone") handleSelectScopeStep(v);
               }}
               className="w-full"
             >
-              <TabsList className="grid w-full grid-cols-3 h-8">
-                <TabsTrigger value="app" className="text-xs">App</TabsTrigger>
-                <TabsTrigger value="zone" className="text-xs">Zone</TabsTrigger>
-                <TabsTrigger value="page" className="text-xs">Page</TabsTrigger>
+              <TabsList className="flex w-full h-8 items-center gap-1 border border-border/60">
+                <TabsTrigger value="app" className="text-xs flex-1">App</TabsTrigger>
+                <TabsTrigger value="zone" className="text-xs flex-1">Zone</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -1396,7 +1408,7 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
               )}
             </div>
 
-            {/* Step 3a: Zone */}
+            {/* Step 3: Zone */}
             {draftScope === "zone" && draftAppId && (
               <div className="space-y-1.5">
                 <Label className="text-xs">3. Zone</Label>
@@ -1416,37 +1428,6 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
                     })}
                   </SelectContent>
                 </Select>
-              </div>
-            )}
-
-            {/* Step 3b: Page */}
-            {draftScope === "page" && draftAppId && (
-              <div className="space-y-1.5">
-                <Label className="text-xs">3. Page</Label>
-                {selectedAppPages.length > 0 ? (
-                  <Select value={draftPageId || undefined} onValueChange={handleSelectPageStep}>
-                    <SelectTrigger className="h-8 w-full text-xs">
-                      <SelectValue placeholder="Select a page..." />
-                    </SelectTrigger>
-                    <SelectContent className="max-h-64">
-                      {selectedAppPages.map((p) => {
-                        const taken = Boolean(
-                          findScopeConflict("page", draftAppId, undefined, p.id),
-                        );
-                        return (
-                          <SelectItem key={p.id} value={p.id} className="text-xs">
-                            {String(p.data?.label || p.id)}
-                            {taken ? " (already configured)" : ""}
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <p className="text-xs text-muted-foreground pt-1">
-                    No pages found for {selectedAppNode ? getWebAppName(selectedAppNode) : "this app"}.
-                  </p>
-                )}
               </div>
             )}
           </div>
@@ -1477,6 +1458,8 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
         </CardContent>
       </Card>
 
+      <Separator />
+
       {/* Hooks Tabs + Active Hook Editor */}
       {hooks.length > 0 ? (
         <div className="space-y-3">
@@ -1504,6 +1487,7 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
           {activeHook && (
             <HookItemEditor
               hook={activeHook}
+              nodeScope={scope}
               onChange={handleUpdateHook}
               onDelete={() => handleDeleteHook(activeHook.id)}
             />

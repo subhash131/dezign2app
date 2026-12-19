@@ -86,10 +86,12 @@ export const backendEdgeDataValidator = v.object({
   isStateSubscription: v.optional(v.boolean()),
   isStateMutation: v.optional(v.boolean()),
   isHookSubscription: v.optional(v.boolean()),
+  hookId: v.optional(v.string()),
   hookScope: v.optional(
-    v.union(v.literal("app"), v.literal("zone"), v.literal("page")),
+    v.union(v.literal("app"), v.literal("zone")),
   ),
   hookName: v.optional(v.string()),
+  hookType: v.optional(v.string()),
   storeName: v.optional(v.string()),
   fieldName: v.optional(v.string()),
   storeId: v.optional(v.string()),

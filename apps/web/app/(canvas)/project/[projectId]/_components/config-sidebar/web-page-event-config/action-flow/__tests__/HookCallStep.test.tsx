@@ -29,16 +29,18 @@ describe("HookCallStep", () => {
       id: "page-1",
       type: "webPage",
       position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
       data: { label: "/", zoneId: "zone-public" },
     },
     {
-      id: "hook-page-1",
+      id: "hook-zone-public",
       type: "hook",
       position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
       data: {
-        label: "Home Hooks",
-        scope: "page",
-        targetPageId: "page-1",
+        label: "Public Zone Hooks",
+        scope: "zone",
+        zoneId: "zone-public",
         reactHooks: [
           {
             id: "h-count",
@@ -58,13 +60,14 @@ describe("HookCallStep", () => {
       },
     },
     {
-      id: "hook-other-page",
+      id: "hook-other-zone",
       type: "hook",
       position: { x: 0, y: 0 },
+      fractionalIndex: "a2",
       data: {
-        label: "Chat Hooks",
-        scope: "page",
-        targetPageId: "page-chat",
+        label: "Private Zone Hooks",
+        scope: "zone",
+        zoneId: "zone-private",
         reactHooks: [
           { id: "h-chat", name: "messages", hookType: "useState", valueType: "string[]" },
         ],
@@ -76,7 +79,7 @@ describe("HookCallStep", () => {
     useBackendCanvasStore.setState({ nodes, edges: [] });
   });
 
-  it("restricts accessible hook nodes to the current page scope", () => {
+  it("restricts accessible hook nodes to the current page zone scope", () => {
     const draft: FrontendActionStepDraft = {
       id: "step-1",
       order: 1,
@@ -95,8 +98,8 @@ describe("HookCallStep", () => {
       />,
     );
 
-    expect(getByText("Home Hooks")).toBeTruthy();
-    expect(queryByText("Chat Hooks")).toBeNull();
+    expect(getByText("Public Zone Hooks")).toBeTruthy();
+    expect(queryByText("Private Zone Hooks")).toBeNull();
   });
 
   it("switches to setter mode when selecting a useState hook", () => {
@@ -105,7 +108,7 @@ describe("HookCallStep", () => {
       id: "step-1",
       order: 1,
       type: "hook_call",
-      hookNodeId: "hook-page-1",
+      hookNodeId: "hook-zone-public",
       hookId: "h-fn",
       hookName: "refreshFeed",
       hookCallMode: "call",
@@ -127,10 +130,10 @@ describe("HookCallStep", () => {
 
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
-        hookNodeId: "hook-page-1",
+        hookNodeId: "hook-zone-public",
         hookId: "h-count",
         hookName: "count",
-        hookScope: "page",
+        hookScope: "zone",
         hookType: "useState",
         hookCallMode: "setter",
         hookSetterName: "setCount",
@@ -179,7 +182,7 @@ describe("HookCallStep", () => {
           hookName: "refreshFeed",
           hookCallMode: "call",
           outputVariable: "feedData",
-          hookBindings: [{ paramName: "limit", source: { kind: "literal", value: "10" } }],
+          hookBindings: [{ argName: "limit", source: { kind: "literal", value: "10" } }],
         },
         nodes,
         [],

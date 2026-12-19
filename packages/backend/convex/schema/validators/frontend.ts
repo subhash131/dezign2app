@@ -270,7 +270,7 @@ export const pageStateObjectConvexValidator = v.object({
   hookId: v.optional(v.string()),
   hookName: v.optional(v.string()),
   hookScope: v.optional(
-    v.union(v.literal("app"), v.literal("zone"), v.literal("page")),
+    v.union(v.literal("app"), v.literal("zone")),
   ),
   hookType: v.optional(v.string()),
   customTypeId: v.optional(v.string()),
@@ -397,6 +397,18 @@ export const pageSectionConvexValidator = v.object({
   actions: v.array(webPageEventConvexValidator),
   states: v.optional(v.array(v.any())),
   stateObjects: v.optional(v.array(pageStateObjectConvexValidator)),
+  hookRefs: v.optional(
+    v.array(
+      v.object({
+        hookNodeId: v.string(),
+        hookId: v.string(),
+        hookName: v.optional(v.string()),
+        hookType: v.optional(v.string()),
+        hookScope: v.optional(v.union(v.literal("app"), v.literal("zone"))),
+      }),
+    ),
+  ),
+  localHooks: v.optional(v.array(zodToConvex(hookItemSchema))),
   componentBindings: v.optional(
     v.array(sectionComponentBindingConvexValidator),
   ),

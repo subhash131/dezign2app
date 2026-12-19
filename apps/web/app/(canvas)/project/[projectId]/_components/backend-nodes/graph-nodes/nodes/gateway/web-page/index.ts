@@ -7,3 +7,4 @@ export * from "./WebRtcSection";
 export * from "./useZoneHandLayout";
 export * from "./SectionStateObjectsList";
 export * from "./SectionComponentBindingsList";
+export * from "./SectionHooksStrip";

@@ -598,8 +598,11 @@ export interface CanvasPageRefNodeData {
   targetPageType?: string;
 }
 
-/** Scope for a HooksNode container on the canvas graph. */
-export type HookScope = "app" | "zone" | "page";
+/** Scope for a HooksNode container on the canvas graph (page/section hooks live in config sidebars). */
+export type HookScope = "app" | "zone";
+
+/** How a hook item compiles: inline in a component, wrapped in a Context Provider, or as a reusable custom hook file. */
+export type HookShareMode = "inline" | "provider" | "custom-hook";
 
 /** Official React 19 hook & API categories. */
 export type ReactHookCategory =
@@ -653,11 +656,13 @@ export interface HookReducerAction {
   description?: string;
 }
 
-/** Single React hook definition inside an app/zone HooksNode or page localHooks. */
+/** Single React hook definition inside an app/zone HooksNode, page localHooks, or section localHooks. */
 export interface HookItem {
   id: string;
   name: string;
   hookType: HookType;
+  /** Compilation output mode. Ignored (always "inline") inside section.localHooks. */
+  shareMode?: HookShareMode;
   description?: string;
   valueType?: string;
   setterName?: string;
@@ -674,12 +679,11 @@ export interface HookItem {
   targetEventId?: string;
 }
 
-/** Scoped Hooks container node fields for canvas graph view (1 per webApp root, zone, or page). */
+/** Scoped Hooks container node fields for canvas graph view (1 per webApp root or zone). */
 export interface CanvasHookNodeData {
   scope?: HookScope;
   targetWebAppId?: string;
   zoneId?: string;
-  targetPageId?: string;
   /** Distinct from AuthNode's `hooks` (AuthHookConfig[]) to avoid BackendNodeData union collision. */
   reactHooks?: HookItem[];
 }

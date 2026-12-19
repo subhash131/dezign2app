@@ -42,17 +42,6 @@ export function handleFrontendConnect({
     const matchedHook = hooks.find((h) => h.id === hookId);
 
     if (
-      sourceNode.data?.scope === "page" &&
-      sourceNode.data?.targetPageId &&
-      sourceNode.data.targetPageId !== targetNode.id
-    ) {
-      toast.error(
-        "Page-scoped hooks can only connect to their assigned page. Change the node scope to Zone or App to share it.",
-      );
-      return true;
-    }
-
-    if (
       sourceNode.data?.scope === "zone" &&
       sourceNode.data?.zoneId &&
       targetNode.data?.zoneId &&

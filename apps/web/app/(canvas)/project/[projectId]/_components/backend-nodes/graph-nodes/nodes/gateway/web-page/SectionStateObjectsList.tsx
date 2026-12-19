@@ -63,7 +63,6 @@ const FIELD_TYPES = ["string", "number", "boolean", "array", "object"];
 
 function getHookNodeScope(node: BackendNode): HookScope {
   if (node.data?.scope === "app") return "app";
-  if (node.data?.scope === "page") return "page";
   return "zone";
 }
 
@@ -71,19 +70,12 @@ function getHookScopeBadgeClass(scope?: string): string {
   if (scope === "app") {
     return "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400";
   }
-  if (scope === "page") {
-    return "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
-  }
   return "border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400";
 }
 
 function getHookScopeLabel(node: BackendNode, allNodes: BackendNode[]): string {
   const scope = getHookNodeScope(node);
   if (scope === "app") return "APP";
-  if (scope === "page") {
-    const page = allNodes.find((n) => n.id === node.data?.targetPageId && n.type === "webPage");
-    return page ? `PAGE: ${String(page.data?.label || page.id).toUpperCase()}` : "PAGE";
-  }
   const webApp = allNodes.find((n) => n.id === node.data?.targetWebAppId && n.type === "webApp");
   const zones: WebAppZone[] = webApp?.data?.zones ?? [];
   const zone = zones.find((z) => z.id === node.data?.zoneId);
@@ -356,14 +348,10 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
         : currentPageNode?.data?.zoneId ?? null);
 
   // Enforce strict scope accessibility so a page can only consume:
-  // - its own page-scoped hooks (targetPageId === nodeId)
   // - its own zone's hooks (matching webApp + zoneId)
   // - its own app's hooks (matching webApp)
   const isHookNodeAccessibleForPage = (n: BackendNode): boolean => {
     const scope = getHookNodeScope(n);
-    if (scope === "page") {
-      return n.data?.targetPageId === nodeId;
-    }
     const matchesWebApp =
       !n.data?.targetWebAppId ||
       !connectedWebAppId ||
@@ -385,12 +373,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
     const bSel = configuredStates.filter((s) => s.hookNodeId === b.id).length;
     if (aSel !== bSel) return bSel - aSel;
 
-    const getPriority = (n: BackendNode) => {
-      const scope = getHookNodeScope(n);
-      if (scope === "page") return 3;
-      if (scope === "zone") return 2;
-      return 1;
-    };
+    const getPriority = (n: BackendNode) => (getHookNodeScope(n) === "zone" ? 2 : 1);
 
     const aPri = getPriority(a);
     const bPri = getPriority(b);
@@ -646,7 +629,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
     const scope = getHookNodeScope(hookNode);
     const hookNodeName =
       hookNode.data?.label ||
-      (scope === "app" ? "App Hooks" : scope === "page" ? "Page Hooks" : "Zone Hooks");
+      (scope === "app" ? "App Hooks" : "Zone Hooks");
     const current = latestLocalStatesRef.current ?? (section.stateObjects || []);
     const isAlreadySelected = current.some(
       (s) => s.hookId === hook.id && s.hookNodeId === hookNode.id,
@@ -693,7 +676,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
     const scope = getHookNodeScope(hookNode);
     const hookNodeName =
       hookNode.data?.label ||
-      (scope === "app" ? "App Hooks" : scope === "page" ? "Page Hooks" : "Zone Hooks");
+      (scope === "app" ? "App Hooks" : "Zone Hooks");
     const current = latestLocalStatesRef.current ?? (section.stateObjects || []);
     const existingKeys = new Set(
       current
@@ -897,9 +880,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
           isHook
             ? st.hookScope === "app"
               ? "!bg-amber-500"
-              : st.hookScope === "page"
-                ? "!bg-emerald-500"
-                : "!bg-sky-500"
+              : "!bg-sky-500"
             : "!bg-purple-500",
           isConnected && CANVAS_HANDLE_CONNECTED_CLASS,
         )}
@@ -1059,9 +1040,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                             : isHookStateObject(st)
                               ? st.hookScope === "app"
                                 ? "bg-amber-500"
-                                : st.hookScope === "page"
-                                  ? "bg-emerald-500"
-                                  : "bg-sky-500"
+                                : "bg-sky-500"
                               : "bg-cyan-500",
                         )}
                       />
@@ -1320,16 +1299,10 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
               {/* Scope Filter (only in Hooks tab) */}
               {sourceTab === "hook" && sortedHookNodes.length > 0 && (
                 <div className="flex items-center gap-1 px-2 py-1.5 border-b border-border/40 shrink-0">
-                  {(["all", "app", "zone", "page"] as const).map((sc) => {
+                  {(["all", "app", "zone"] as const).map((sc) => {
                     const isActive = hookScopeFilter === sc;
                     const label =
-                      sc === "all"
-                        ? "All"
-                        : sc === "app"
-                          ? "App"
-                          : sc === "zone"
-                            ? "Zone"
-                            : "Page";
+                      sc === "all" ? "All" : sc === "app" ? "App" : "Zone";
                     return (
                       <button
                         key={sc}
@@ -1417,12 +1390,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                     const scope = getHookNodeScope(hn);
                     const scopeLabel = getHookScopeLabel(hn, nodes);
                     const hName =
-                      hn.data?.label ||
-                      (scope === "app"
-                        ? "App Hooks"
-                        : scope === "page"
-                          ? "Page Hooks"
-                          : "Zone Hooks");
+                      hn.data?.label || (scope === "app" ? "App Hooks" : "Zone Hooks");
                     const hCount = Array.isArray(hn.data?.reactHooks)
                       ? hn.data.reactHooks.length
                       : 0;
@@ -1450,11 +1418,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                           <span
                             className={cn(
                               "w-1.5 h-1.5 rounded-full shrink-0 mt-1.5",
-                              scope === "app"
-                                ? "bg-amber-500"
-                                : scope === "page"
-                                  ? "bg-emerald-500"
-                                  : "bg-sky-500",
+                              scope === "app" ? "bg-amber-500" : "bg-sky-500",
                             )}
                           />
                           <div className="min-w-0">
@@ -1641,9 +1605,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                         {currentHookNode.data?.label ||
                           (getHookNodeScope(currentHookNode) === "app"
                             ? "App Hooks"
-                            : getHookNodeScope(currentHookNode) === "page"
-                              ? "Page Hooks"
-                              : "Zone Hooks")}
+                            : "Zone Hooks")}
                       </span>
                       <span
                         className={cn(
@@ -1758,9 +1720,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                               isSelected
                                 ? scope === "app"
                                   ? "bg-amber-500/[0.08]"
-                                  : scope === "page"
-                                    ? "bg-emerald-500/[0.08]"
-                                    : "bg-sky-500/[0.08]"
+                                  : "bg-sky-500/[0.08]"
                                 : "hover:bg-muted/30",
                             )}
                           >
@@ -1771,9 +1731,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                                   isSelected
                                     ? scope === "app"
                                       ? "bg-amber-500 border-amber-500 text-white"
-                                      : scope === "page"
-                                        ? "bg-emerald-500 border-emerald-500 text-white"
-                                        : "bg-sky-500 border-sky-500 text-white"
+                                      : "bg-sky-500 border-sky-500 text-white"
                                     : "border-muted-foreground/40 bg-transparent",
                                 )}
                               >

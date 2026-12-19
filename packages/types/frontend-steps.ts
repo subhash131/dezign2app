@@ -259,7 +259,7 @@ export type FrontendActionStepDraft = {
   hookNodeId?: string;
   hookId?: string;
   hookName?: string;
-  hookScope?: "app" | "zone" | "page";
+  hookScope?: "app" | "zone";
   hookType?: string;
   hookCallMode?: "setter" | "dispatch" | "call";
   hookSetterName?: string;
