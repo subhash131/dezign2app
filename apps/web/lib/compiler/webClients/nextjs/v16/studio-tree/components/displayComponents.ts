@@ -571,6 +571,90 @@ export function renderDisplayComponentJsx(
           : item.propMappings?.placeholder || "Ask anything...";
       return `<div className="w-full p-3 border-t border-border/30"><div className="flex items-center rounded-2xl border border-border/80 bg-muted/40 px-3 py-1.5 gap-2"><Input placeholder=${JSON.stringify(ph)} className="flex-1 bg-transparent border-0 shadow-none focus-visible:ring-0 text-xs h-8 p-0" /><Button type="submit" size="sm"><Send className="size-3 mr-1" />Send</Button></div></div>`;
     }
+    case "reasoning": {
+      ctx.addShadcnImport("@workspace/ui/components/trace", ["Trace"]);
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      if (contentSlot) {
+        return `<Trace>${contentSlot}</Trace>`;
+      }
+      ctx.addShadcnImport("@workspace/ui/components/trace", [
+        "TraceCollapsible",
+        "TraceCollapsibleTrigger",
+        "TraceCollapsibleContent",
+        "TraceLine",
+        "TraceIcon",
+        "TraceTitle",
+        "TraceDescription",
+      ]);
+      const streaming = Boolean(item.propMappings?.reasoningStreaming);
+      const duration = item.propMappings?.reasoningDuration;
+      const defaultOpen = item.propMappings?.reasoningDefaultOpen ?? true;
+      ctx.lucideImports.add(streaming ? "LoaderCircle" : "CircleCheck");
+      const iconJsx = streaming
+        ? `<LoaderCircle className="animate-spin" />`
+        : `<CircleCheck />`;
+      const descJsx = duration
+        ? `<TraceDescription>${escapeJsxText(duration)}</TraceDescription>`
+        : "";
+      const bodyText =
+        item.label && item.label !== "Reasoning"
+          ? item.label
+          : "Checking the existing layout and theme setup before adding the toggle control.";
+      return `<Trace><TraceCollapsible${defaultOpen || streaming ? " defaultOpen" : ""}><TraceCollapsibleTrigger><TraceLine${streaming ? ' status="running"' : ""}><TraceIcon>${iconJsx}</TraceIcon><TraceTitle>${streaming ? "Thinking" : "Thought"}</TraceTitle>${descJsx}</TraceLine></TraceCollapsibleTrigger><TraceCollapsibleContent className="whitespace-pre-wrap">${escapeJsxText(bodyText)}</TraceCollapsibleContent></TraceCollapsible></Trace>`;
+    }
+    case "trace-collapsible": {
+      ctx.addShadcnImport("@workspace/ui/components/trace", [
+        "TraceCollapsible",
+        "TraceCollapsibleTrigger",
+      ]);
+      const defaultOpen = item.propMappings?.reasoningDefaultOpen ?? true;
+      const slotChildren = item.slots?.content?.children ?? [];
+      const lineChild = slotChildren.find(
+        (c) => c.nodeType === "component" && c.componentType === "trace-line",
+      );
+      if (lineChild) {
+        const restChildren = slotChildren.filter((c) => c.id !== lineChild.id);
+        const triggerInner = ctx.renderNodeJsx(lineChild, depth + 1);
+        const restJsx = restChildren
+          .map((c) => ctx.renderNodeJsx(c, depth + 1))
+          .filter(Boolean)
+          .join("\n");
+        return `<TraceCollapsible${defaultOpen ? " defaultOpen" : ""}><TraceCollapsibleTrigger>${triggerInner}</TraceCollapsibleTrigger>${restJsx}</TraceCollapsible>`;
+      }
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<TraceCollapsible${defaultOpen ? " defaultOpen" : ""}>${contentSlot || ""}</TraceCollapsible>`;
+    }
+    case "trace-line": {
+      ctx.addShadcnImport("@workspace/ui/components/trace", ["TraceLine"]);
+      const status = item.propMappings?.traceStatus;
+      const statusAttr =
+        status === "running" || status === "error"
+          ? ` status=${JSON.stringify(status)}`
+          : "";
+      const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
+      return `<TraceLine${statusAttr}>${contentSlot || labelJsx}</TraceLine>`;
+    }
+    case "trace-icon": {
+      ctx.addShadcnImport("@workspace/ui/components/trace", ["TraceIcon"]);
+      const iconName = item.propMappings?.icon || item.label || "CircleCheck";
+      const isSpinner = iconName === "LoaderCircle" || iconName === "Loader2";
+      ctx.lucideImports.add(isSpinner ? "LoaderCircle" : "CircleCheck");
+      return `<TraceIcon>${isSpinner ? '<LoaderCircle className="animate-spin" />' : "<CircleCheck />"}</TraceIcon>`;
+    }
+    case "trace-title": {
+      ctx.addShadcnImport("@workspace/ui/components/trace", ["TraceTitle"]);
+      return `<TraceTitle>${labelJsx}</TraceTitle>`;
+    }
+    case "trace-description": {
+      ctx.addShadcnImport("@workspace/ui/components/trace", ["TraceDescription"]);
+      return `<TraceDescription>${labelJsx}</TraceDescription>`;
+    }
+    case "trace-content": {
+      ctx.addShadcnImport("@workspace/ui/components/trace", [
+        "TraceCollapsibleContent",
+      ]);
+      return `<TraceCollapsibleContent className="whitespace-pre-wrap">${labelJsx}</TraceCollapsibleContent>`;
+    }
     default:
       return null;
   }

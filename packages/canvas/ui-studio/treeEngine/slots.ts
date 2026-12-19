@@ -1355,3 +1355,138 @@ export function ensureTableSlots(node: StudioComponentNode): StudioComponentNode
     },
   };
 }
+
+export function createDefaultReasoningSlots(
+  id: string,
+  options?: {
+    streaming?: boolean;
+    duration?: string;
+    defaultOpen?: boolean;
+    text?: string;
+  },
+): Record<string, StudioFrameNode> {
+  const streaming = options?.streaming ?? false;
+  const duration = options?.duration ?? "4s";
+  const defaultOpen = options?.defaultOpen ?? true;
+  const thinkingText =
+    options?.text ||
+    "Checking the existing layout and theme setup before adding the toggle control.";
+
+  return {
+    content: createStudioSlotFrame(`${id}-slot-content`, "Reasoning Parts", {
+      display: "stack-v",
+      gap: 4,
+      children: [
+        {
+          id: `${id}-collapsible`,
+          nodeType: "component",
+          name: "Trace Collapsible",
+          label: "Trace Collapsible",
+          componentType: "trace-collapsible",
+          variant: "default",
+          propMappings: { reasoningDefaultOpen: defaultOpen },
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          interactionKind: "flow",
+          stackTier: "flow",
+          slots: {
+            content: createStudioSlotFrame(
+              `${id}-collapsible-slot`,
+              "Collapsible Parts",
+              {
+                display: "stack-v",
+                gap: 4,
+                children: [
+                  {
+                    id: `${id}-line`,
+                    nodeType: "component",
+                    name: "Trace Line",
+                    label: streaming ? "Thinking" : "Thought",
+                    componentType: "trace-line",
+                    variant: "default",
+                    propMappings: { traceStatus: streaming ? "running" : "done" },
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                    slots: {
+                      content: createStudioSlotFrame(`${id}-line-slot`, "Line Parts", {
+                        display: "stack-h",
+                        gap: 6,
+                        children: [
+                          {
+                            id: `${id}-icon`,
+                            nodeType: "component",
+                            name: "Trace Icon",
+                            label: streaming ? "LoaderCircle" : "CircleCheck",
+                            componentType: "trace-icon",
+                            variant: "default",
+                            propMappings: {
+                              icon: streaming ? "LoaderCircle" : "CircleCheck",
+                            },
+                            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          },
+                          {
+                            id: `${id}-title`,
+                            nodeType: "component",
+                            name: "Trace Title",
+                            label: streaming ? "Thinking" : "Thought",
+                            componentType: "trace-title",
+                            variant: "default",
+                            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          },
+                          {
+                            id: `${id}-description`,
+                            nodeType: "component",
+                            name: "Trace Description",
+                            label: duration,
+                            componentType: "trace-description",
+                            variant: "default",
+                            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                            interactionKind: "flow",
+                            stackTier: "flow",
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                  {
+                    id: `${id}-content`,
+                    nodeType: "component",
+                    name: "Trace Content",
+                    label: thinkingText,
+                    componentType: "trace-content",
+                    variant: "default",
+                    layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    interactionKind: "flow",
+                    stackTier: "flow",
+                  },
+                ],
+              },
+            ),
+          },
+        },
+      ],
+    }),
+  };
+}
+
+export function ensureReasoningSlots(
+  node: StudioComponentNode,
+): StudioComponentNode {
+  if (node.componentType !== "reasoning") return node;
+  if (node.slots?.content) return node;
+  return {
+    ...node,
+    slots: {
+      ...(node.slots || {}),
+      ...createDefaultReasoningSlots(node.id, {
+        streaming: node.propMappings?.reasoningStreaming,
+        duration: node.propMappings?.reasoningDuration,
+        defaultOpen: node.propMappings?.reasoningDefaultOpen,
+      }),
+    },
+  };
+}

@@ -1775,6 +1775,71 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
     events: [{ event: "submit", label: "On Send Prompt" }],
     slots: [{ key: "content", label: "Model Selector Parts" }],
   },
+  reasoning: {
+    componentType: "reasoning",
+    props: [
+      { key: "reasoningStreaming", label: "Streaming", kind: "boolean", category: "content", defaultValue: false },
+      { key: "reasoningDuration", label: "Duration", kind: "text", category: "content", placeholder: "4s" },
+      { key: "reasoningDefaultOpen", label: "Default Open", kind: "boolean", category: "content", defaultValue: true },
+    ],
+    events: [{ event: "change", label: "On Open Change" }],
+    slots: [{ key: "content", label: "Reasoning Parts" }],
+  },
+  "trace-collapsible": {
+    componentType: "trace-collapsible",
+    props: [
+      { key: "reasoningDefaultOpen", label: "Default Open", kind: "boolean", category: "content", defaultValue: true },
+    ],
+    events: [{ event: "change", label: "On Open Change" }],
+    slots: [{ key: "content", label: "Collapsible Parts" }],
+  },
+  "trace-line": {
+    componentType: "trace-line",
+    props: [
+      {
+        key: "traceStatus",
+        label: "Status",
+        kind: "enum",
+        category: "content",
+        defaultValue: "done",
+        enumOptions: [
+          { value: "done", label: "Done" },
+          { value: "running", label: "Running" },
+          { value: "error", label: "Error" },
+        ],
+      },
+    ],
+    events: [],
+    slots: [{ key: "content", label: "Line Parts" }],
+  },
+  "trace-icon": {
+    componentType: "trace-icon",
+    props: [
+      { key: "icon", label: "Icon", kind: "text", category: "content", placeholder: "CircleCheck" },
+    ],
+    events: [],
+  },
+  "trace-title": {
+    componentType: "trace-title",
+    props: [
+      { key: "text", label: "Title", kind: "text", category: "content", placeholder: "Thought" },
+    ],
+    events: [],
+  },
+  "trace-description": {
+    componentType: "trace-description",
+    props: [
+      { key: "text", label: "Duration / Description", kind: "text", category: "content", placeholder: "4s" },
+    ],
+    events: [],
+  },
+  "trace-content": {
+    componentType: "trace-content",
+    props: [
+      { key: "text", label: "Thinking Text", kind: "text", category: "content", placeholder: "Let me inspect the codebase first..." },
+    ],
+    events: [],
+  },
   topbar: {
     componentType: "topbar",
     props: [

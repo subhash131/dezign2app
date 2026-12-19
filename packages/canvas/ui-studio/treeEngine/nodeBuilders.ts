@@ -12,6 +12,7 @@ import {
   createDefaultChatSlots,
   createDefaultModelSelectorSlots,
   createDefaultOverlayChildren,
+  createDefaultReasoningSlots,
   createDefaultSidebarSlots,
   createDefaultTableSlots,
 } from "./slots";
@@ -1237,6 +1238,35 @@ export function buildDefaultStudioNode(params: {
       reasoningEffort: "medium",
     };
     comp.slots = createDefaultModelSelectorSlots(id);
+  }
+
+  if (componentType === "reasoning") {
+    comp.propMappings = {
+      reasoningStreaming: false,
+      reasoningDuration: "4s",
+      reasoningDefaultOpen: true,
+    };
+    comp.slots = createDefaultReasoningSlots(id);
+  }
+
+  if (componentType === "trace-collapsible") {
+    comp.propMappings = { reasoningDefaultOpen: true };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Collapsible Parts", {
+        display: "stack-v",
+        gap: 4,
+      }),
+    };
+  }
+
+  if (componentType === "trace-line") {
+    comp.propMappings = { traceStatus: "done" };
+    comp.slots = {
+      content: createStudioSlotFrame(`${id}-slot-content`, "Line Parts", {
+        display: "stack-h",
+        gap: 6,
+      }),
+    };
   }
 
   if (componentType === "message-scroller") {
