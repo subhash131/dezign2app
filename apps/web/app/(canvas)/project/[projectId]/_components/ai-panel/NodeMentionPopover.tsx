@@ -90,7 +90,6 @@ function getNodeTypeIcon(nodeType: string) {
     case "transformer":
     case "transformer_ref":
     case "hook":
-    case "hook_ref":
     case "state_store":
     case "browser_storage":
       return <FileCode2 className="w-3.5 h-3.5 text-teal-500 shrink-0" />;

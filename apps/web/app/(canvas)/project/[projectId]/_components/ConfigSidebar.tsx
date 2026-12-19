@@ -364,8 +364,12 @@ export const ConfigSidebar = () => {
               nodeId={nodeId}
               initialTab={activeConfigItem.initialTab}
             />
-          ) : type === "hook" || type === "hook_ref" ? (
-            <HookConfig id={id} nodeId={nodeId} />
+          ) : type === "hook" ? (
+            <HookConfig
+              id={id}
+              nodeId={nodeId}
+              selectedHookId={activeConfigItem.selectedHookId}
+            />
           ) : type === "state_store" ? (
             <StateStoreConfig id={id} nodeId={nodeId} />
           ) : type === "browser_storage" ? (

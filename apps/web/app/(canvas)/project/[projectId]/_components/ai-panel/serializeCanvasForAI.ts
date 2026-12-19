@@ -176,8 +176,11 @@ function formatNodeDetailsForAI(
       )
       .join(", ");
     lines.push(`  engine=${data.storageEngine ?? data.storageType ?? "localStorage"}, keys=[${keys}], handle=\`storage-in\``);
-  } else if (node.type === "hook" || node.type === "hook_ref") {
-    lines.push(`  hookName=${data.hookName ?? data.functionName ?? data.label ?? ""}, handles=\`hook-in\`, \`hook-out\``);
+  } else if (node.type === "hook") {
+    const hooks = Array.isArray(data.reactHooks)
+      ? data.reactHooks.map((h: { id?: string; name?: string; hookType?: string }) => `${h.name ?? h.id}:${h.hookType ?? "custom"}`).join(", ")
+      : "";
+    lines.push(`  scope=${data.scope ?? "zone"}, zoneId=${data.zoneId ?? ""}, reactHooks=[${hooks}]`);
   } else if (node.type === "service") {
     const nodeEps = endpoints.length > 0 ? endpoints : (data.endpoints ?? []);
     if (nodeEps.length > 0) {

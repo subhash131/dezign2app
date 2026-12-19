@@ -10,7 +10,6 @@ import {
   BACKEND_NODE_EVENTSTREAM,
   BACKEND_NODE_EXTERNAL,
   BACKEND_NODE_HOOK,
-  BACKEND_NODE_HOOK_REF,
   BACKEND_NODE_IDENTITY_PROVIDER,
   BACKEND_NODE_KAFKA,
   BACKEND_NODE_LANGGRAPH,
@@ -93,7 +92,7 @@ export const SPECIALIST_OWNED_NODE_TYPES: Record<
   stateStore: ["state_store"],
   browserStorage: ["browser_storage"],
   types: [BACKEND_NODE_CUSTOM_TYPES],
-  customHook: [BACKEND_NODE_HOOK, BACKEND_NODE_HOOK_REF],
+  customHook: [BACKEND_NODE_HOOK],
   edgeWiring: [],
 };
 

@@ -364,9 +364,8 @@ export function getNodeDimensions(node: LayoutNodeLike): {
       }
       return { width: estWidth, height: estHeight };
     }
-    case "hook":
-    case "hook_ref": {
-      return { width: 240, height: 50 };
+    case "hook": {
+      return { width: 280, height: 120 };
     }
     case "types": {
       const typesCount =

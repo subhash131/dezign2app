@@ -1434,9 +1434,14 @@ export function formatCanvasState(
       lines.push(
         `  engine=${data.storageEngine || "localStorage"}, keys=[${keys.map((k) => `${k.name}:${k.type}(id="${k.id}")`).join(", ")}]`,
       );
-    } else if (type === "hook" || type === "hook_ref") {
+    } else if (type === "hook") {
+      const hooks = Array.isArray(data.reactHooks)
+        ? data.reactHooks
+            .map((h: { id?: string; name?: string; hookType?: string }) => `${h.name ?? h.id}:${h.hookType ?? "custom"}`)
+            .join(", ")
+        : "";
       lines.push(
-        `  hookName=${data.hookName ?? ""}, scope=${data.scope ?? "global"}, hookRef=${data.hookRef ?? ""}; handles=\`hook-in\`, \`hook-out\``,
+        `  scope=${data.scope ?? "zone"}, zoneId=${data.zoneId ?? ""}, reactHooks=[${hooks}]`,
       );
     } else if (type === "service" || type === "serverless" || type === "api_gateway") {
       const roleLabel =

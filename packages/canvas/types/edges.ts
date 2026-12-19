@@ -43,6 +43,11 @@ export type BackendEdge = {
     fieldId?: string;
     sectionId?: string;
     stateObjectId?: string;
+    // --- Scoped React Hook Reference Fields ---
+    hookId?: string;
+    hookName?: string;
+    hookType?: string;
+    hookScope?: "app" | "zone";
     // --- Identity Connection Fields ---
     protocol?: string;
     grantType?: string;

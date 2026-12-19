@@ -505,7 +505,7 @@ export const EDGE_TYPE_MAP: Record<string, string> = {
   "endpoint-out→hook-in": "connection",
   "resource-def-out→hook-in": "message",
   "hook-out→hook-in": "reference",
-  "hook-out→page-in": "connection",
+  "hook-out→page-in": "hook-reference",
   "hook-out→component-in": "connection",
   "hook-out→endpoint-in": "connection",
   "component-out→component-in": "reference",

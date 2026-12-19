@@ -996,62 +996,109 @@ export function buildBrowserStorageData(input: {
   };
 }
 
-export function buildHookData(input: {
-  label?: string;
-  hookName: string;
-  scope?: "global" | "local";
-  hookType?: "query" | "mutation" | "subscription" | "custom";
-  targetWebAppId?: string;
-  targetPageId?: string;
+export function buildHookItem(input: {
+  id?: string;
+  name: string;
+  hookType?:
+    | "useState"
+    | "useReducer"
+    | "useOptimistic"
+    | "useActionState"
+    | "useContext"
+    | "useRef"
+    | "useImperativeHandle"
+    | "useEffect"
+    | "useLayoutEffect"
+    | "useInsertionEffect"
+    | "useEffectEvent"
+    | "useMemo"
+    | "useCallback"
+    | "useTransition"
+    | "useDeferredValue"
+    | "useId"
+    | "useSyncExternalStore"
+    | "useDebugValue"
+    | "custom";
   description?: string;
+  valueType?: string;
+  initialValue?: string;
+  deps?: string[];
+  providerName?: string;
+  actions?: Array<{ id?: string; name: string; payloadType?: string; description?: string }>;
   inputParams?: Array<{ id?: string; name: string; type: string; required?: boolean; defaultValue?: string; description?: string }>;
   returnSchema?: Array<{ id?: string; name: string; type: string; required?: boolean; description?: string }>;
   logicMode?: "natural_language" | "code";
   prompt?: string;
   code?: string;
+  targetEndpointId?: string;
+  targetEventId?: string;
 }) {
   return {
-    label: input.label || input.hookName,
-    hookName: input.hookName,
-    ...(input.description ? { description: input.description } : {}),
-    scope: input.scope || ("global" as const),
+    id: input.id || generateCanvasId("hook"),
+    name: input.name,
     hookType: input.hookType || ("custom" as const),
-    ...(input.targetWebAppId ? { targetWebAppId: input.targetWebAppId } : {}),
-    ...(input.targetPageId ? { targetPageId: input.targetPageId } : {}),
-    inputParams: (input.inputParams || []).map((p) => ({
-      id: p.id || generateCanvasId("hparam"),
-      name: p.name,
-      type: p.type,
-      required: p.required ?? true,
-      ...(p.defaultValue !== undefined ? { defaultValue: p.defaultValue } : {}),
-      ...(p.description ? { description: p.description } : {}),
-    })),
-    returnSchema: (input.returnSchema || []).map((r) => ({
-      id: r.id || generateCanvasId("hret"),
-      name: r.name,
-      type: r.type,
-      required: r.required ?? true,
-      ...(r.description ? { description: r.description } : {}),
-    })),
-    logicMode: input.logicMode || ("natural_language" as const),
+    ...(input.description ? { description: input.description } : {}),
+    ...(input.valueType ? { valueType: input.valueType } : {}),
+    ...(input.initialValue !== undefined ? { initialValue: input.initialValue } : {}),
+    ...(input.deps ? { deps: input.deps } : {}),
+    ...(input.providerName ? { providerName: input.providerName } : {}),
+    ...(input.actions
+      ? {
+          actions: input.actions.map((a) => ({
+            id: a.id || generateCanvasId("hact"),
+            name: a.name,
+            ...(a.payloadType ? { payloadType: a.payloadType } : {}),
+            ...(a.description ? { description: a.description } : {}),
+          })),
+        }
+      : {}),
+    ...(input.inputParams
+      ? {
+          inputParams: input.inputParams.map((p) => ({
+            id: p.id || generateCanvasId("hparam"),
+            name: p.name,
+            type: p.type,
+            required: p.required ?? true,
+            ...(p.defaultValue !== undefined ? { defaultValue: p.defaultValue } : {}),
+            ...(p.description ? { description: p.description } : {}),
+          })),
+        }
+      : {}),
+    ...(input.returnSchema
+      ? {
+          returnSchema: input.returnSchema.map((r) => ({
+            id: r.id || generateCanvasId("hret"),
+            name: r.name,
+            type: r.type,
+            required: r.required ?? true,
+            ...(r.description ? { description: r.description } : {}),
+          })),
+        }
+      : {}),
+    ...(input.logicMode ? { logicMode: input.logicMode } : {}),
     ...(input.prompt ? { prompt: input.prompt } : {}),
     ...(input.code ? { code: input.code } : {}),
+    ...(input.targetEndpointId ? { targetEndpointId: input.targetEndpointId } : {}),
+    ...(input.targetEventId ? { targetEventId: input.targetEventId } : {}),
   };
 }
 
-export function buildHookRefData(input: {
+export function buildHookData(input: {
   label?: string;
-  hookRef: string;
+  scope?: "app" | "zone";
   targetWebAppId?: string;
-  targetPageId?: string;
-  targetPageIds?: string[];
+  zoneId?: string;
+  description?: string;
+  hooks?: Array<Parameters<typeof buildHookItem>[0]>;
 }) {
+  const scope = input.scope || ("zone" as const);
   return {
-    label: input.label || "Hook (Ref)",
-    hookRef: input.hookRef,
+    label: input.label || (scope === "app" ? "App Hooks" : "Zone Hooks"),
+    scope,
+    ...(input.description ? { description: input.description } : {}),
     ...(input.targetWebAppId ? { targetWebAppId: input.targetWebAppId } : {}),
-    ...(input.targetPageId ? { targetPageId: input.targetPageId } : {}),
-    ...(input.targetPageIds ? { targetPageIds: input.targetPageIds } : {}),
+    ...(scope === "zone" && input.zoneId ? { zoneId: input.zoneId } : {}),
+    reactHooks: (input.hooks || []).map(buildHookItem),
   };
 }
 

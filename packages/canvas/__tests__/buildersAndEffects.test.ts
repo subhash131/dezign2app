@@ -11,7 +11,6 @@ import {
   buildEntityData,
   buildExternalApiData,
   buildHookData,
-  buildHookRefData,
   buildKafkaData,
   buildLangGraphData,
   buildPageRefData,
@@ -60,7 +59,6 @@ import {
   validateUniqueTransformerName,
   validateWebAppPageConnection,
   hookNodeDataSchema,
-  hookRefDataSchema,
   kafkaDataSchema,
   langgraphDataSchema,
   pageRefDataSchema,
@@ -177,14 +175,18 @@ describe("@workspace/canvas builders & effects", () => {
     expect(() => browserStorageNodeDataSchema.parse(browserStorage)).not.toThrow();
 
     const hookData = buildHookData({
-      hookName: "useOrders",
-      inputParams: [{ name: "userId", type: "string" }],
-      returnSchema: [{ name: "orders", type: "Order[]" }],
+      scope: "zone",
+      zoneId: "zone-private",
+      hooks: [
+        {
+          name: "useOrders",
+          hookType: "custom",
+          inputParams: [{ name: "userId", type: "string" }],
+          returnSchema: [{ name: "orders", type: "Order[]" }],
+        },
+      ],
     });
     expect(() => hookNodeDataSchema.parse(hookData)).not.toThrow();
-
-    const hookRefData = buildHookRefData({ hookRef: "hook-1" });
-    expect(() => hookRefDataSchema.parse(hookRefData)).not.toThrow();
   });
 
   it("validates all Cluster 2-5 builders against strict & canonical Zod schemas", () => {

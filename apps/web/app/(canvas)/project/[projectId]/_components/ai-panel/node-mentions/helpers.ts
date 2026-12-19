@@ -16,8 +16,7 @@ const NODE_TYPE_LABELS: Record<string, string> = {
   types: "Types",
   transformer: "Transformer",
   transformer_ref: "Transformer Ref",
-  hook: "Hook",
-  hook_ref: "Hook Ref",
+  hook: "Hooks",
   langgraph: "LangGraph",
   langgraph_step: "Graph Step",
   kafka: "Kafka",
@@ -192,7 +191,6 @@ export function getPrimaryNodeLabel(node: BackendNode): string {
     data?.storeName,
     data?.storageName,
     data?.functionName,
-    data?.hookName,
     data?.route,
     node.type,
   ];

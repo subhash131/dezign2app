@@ -138,18 +138,9 @@ function getRawGraphNodeData(
   if (type === "hook") {
     return {
       ...baseData,
-      hookName: label || "",
-      scope: "global",
-      hookType: "query",
-      inputParams: [],
-      returnSchema: [],
-    };
-  }
-
-  if (type === "hook_ref") {
-    return {
-      ...baseData,
-      label: label || "Hook Ref",
+      label: label || "Zone Hooks",
+      scope: "zone",
+      reactHooks: [],
     };
   }
 

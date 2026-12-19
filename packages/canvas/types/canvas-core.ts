@@ -186,7 +186,6 @@ export type ConfigItemType =
   | "transformer"
   | "transformer_ref"
   | "hook"
-  | "hook_ref"
   | "db_ref"
   | "redis_cache"
   | "vector_db_ref"
@@ -222,6 +221,7 @@ export interface ActiveConfigItem {
   endpointId?: string;
   initialTab?: "trigger" | "test-cases" | "sse" | "ws" | "webrtc" | "polling" | "state" | (string & {});
   selectedStoreId?: string;
+  selectedHookId?: string;
 }
 
 export type EndpointWithNode = Endpoint & { nodeId: string };

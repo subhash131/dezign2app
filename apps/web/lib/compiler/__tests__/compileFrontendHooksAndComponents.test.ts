@@ -1,11 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { compileMonorepo } from "../compileMonorepo";
-import { compileFrontendNodes } from "../compileFrontendHelpers";
 
 describe("Frontend Hooks Compilation", () => {
-  it("compiles global hooks to packages/ui/ and app-local hooks to their owning apps", () => {
-    // 1. WebApp Nodes
+  it("compiles app-scoped hooks to packages/ui/ and zone-scoped hooks to their owning apps", () => {
     const adminApp: BackendNode = {
       id: "webapp-admin",
       type: "webApp",
@@ -28,7 +26,6 @@ describe("Frontend Hooks Compilation", () => {
       },
     };
 
-    // 2. WebPage Nodes
     const adminDashboard: BackendNode = {
       id: "page-admin-dash",
       type: "webPage",
@@ -37,6 +34,7 @@ describe("Frontend Hooks Compilation", () => {
       data: {
         label: "/dashboard",
         appSlug: "admin-portal",
+        zoneId: "zone-private",
       },
     };
 
@@ -49,49 +47,67 @@ describe("Frontend Hooks Compilation", () => {
         label: "/",
         appSlug: "storefront",
         isRoot: true,
+        zoneId: "zone-public",
       },
     };
 
-    // 3. Global Hook
-    const globalHook: BackendNode = {
-      id: "hook-debounce",
+    const sharedAppHooks: BackendNode = {
+      id: "hooks-shared",
       type: "hook",
       position: { x: 200, y: -200 },
       fractionalIndex: "a4",
       data: {
-        label: "useDebounce",
-        hookName: "useDebounce",
-        scope: "global",
-        inputParams: [{ id: "1", name: "value", type: "string", required: true }],
-        returnSchema: [{ id: "2", name: "debouncedValue", type: "string", required: true }],
+        label: "App Hooks",
+        scope: "app",
+        reactHooks: [
+          {
+            id: "h-debounce",
+            name: "useDebounce",
+            hookType: "custom",
+            inputParams: [{ id: "1", name: "value", type: "string", required: true }],
+            returnSchema: [{ id: "2", name: "debouncedValue", type: "string", required: true }],
+          },
+        ],
       },
     };
 
-    // 4. Local Hook for Admin Portal
-    const adminHook: BackendNode = {
-      id: "hook-admin-stats",
+    const adminZoneHooks: BackendNode = {
+      id: "hooks-admin-zone",
       type: "hook",
       position: { x: -200, y: 200 },
       fractionalIndex: "a6",
       data: {
-        label: "useAdminStats",
-        hookName: "useAdminStats",
-        scope: "local",
+        label: "Admin Zone Hooks",
+        scope: "zone",
         targetWebAppId: "webapp-admin",
+        zoneId: "zone-private",
+        reactHooks: [
+          {
+            id: "h-admin-stats",
+            name: "useAdminStats",
+            hookType: "useContext",
+          },
+        ],
       },
     };
 
-    // 5. Local Hook for Storefront
-    const storeHook: BackendNode = {
-      id: "hook-cart-sync",
+    const storeZoneHooks: BackendNode = {
+      id: "hooks-store-zone",
       type: "hook",
       position: { x: 700, y: 200 },
       fractionalIndex: "a8",
       data: {
-        label: "useCartSync",
-        hookName: "useCartSync",
-        scope: "local",
+        label: "Store Zone Hooks",
+        scope: "zone",
         targetWebAppId: "webapp-store",
+        zoneId: "zone-public",
+        reactHooks: [
+          {
+            id: "h-cart-sync",
+            name: "useCartSync",
+            hookType: "useEffect",
+          },
+        ],
       },
     };
 
@@ -100,9 +116,9 @@ describe("Frontend Hooks Compilation", () => {
       storeApp,
       adminDashboard,
       storeHome,
-      globalHook,
-      adminHook,
-      storeHook,
+      sharedAppHooks,
+      adminZoneHooks,
+      storeZoneHooks,
     ];
 
     const edges: BackendEdge[] = [
@@ -122,7 +138,6 @@ describe("Frontend Hooks Compilation", () => {
       },
     ];
 
-    // Compile Monorepo
     const result = compileMonorepo(
       allNodes,
       [],
@@ -134,20 +149,14 @@ describe("Frontend Hooks Compilation", () => {
 
     const fileMap = new Map(result.files.map((f) => [f.filename, f.content]));
 
-    // 1. Verify Global Hook in packages/ui/
     expect(fileMap.has("packages/ui/src/hooks/useDebounce.ts")).toBe(true);
-
     const debounceContent = fileMap.get("packages/ui/src/hooks/useDebounce.ts")!;
     expect(debounceContent).toContain("export function useDebounce");
     expect(debounceContent).toContain("DebounceArgs");
 
-    // 2. Verify Admin-Local items in apps/admin-portal/
     expect(fileMap.has("apps/admin-portal/hooks/useAdminStats.ts")).toBe(true);
-
-    // 3. Verify Storefront-Local items in apps/storefront/
     expect(fileMap.has("apps/storefront/hooks/useCartSync.ts")).toBe(true);
 
-    // 4. Verify Scope Isolation
     expect(fileMap.has("apps/storefront/hooks/useAdminStats.ts")).toBe(false);
     expect(fileMap.has("apps/admin-portal/hooks/useCartSync.ts")).toBe(false);
   });

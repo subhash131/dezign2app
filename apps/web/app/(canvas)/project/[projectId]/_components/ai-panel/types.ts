@@ -106,9 +106,9 @@ export interface SerializedNodeData {
   storeName?: string;
   storageEngine?: string;
   storageType?: string;
-  hookName?: string;
   functionName?: string;
   scope?: string;
+  reactHooks?: Array<{ id?: string; name?: string; hookType?: string }>;
   targetPageId?: string;
   targetWebAppId?: string;
   targetServiceId?: string;

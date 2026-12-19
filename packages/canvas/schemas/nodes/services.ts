@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hookItemSchema } from "./frontend";
 import {
   schemaModelSchema,
   schemaModelInputSchema,
@@ -611,6 +612,7 @@ export const webPageDataSchema = simpleDataSchema.extend({
   events: z.array(clientEventInputSchema).optional(),
   sections: z.array(pageSectionSchema).optional().describe("Sections hierarchy containing actions"),
   stateObjects: z.array(pageStateObjectSchema).optional().describe("Dynamic state objects configured on this page"),
+  localHooks: z.array(hookItemSchema).optional().describe("Page-scoped React hooks (useState, useMemo, useEffect, etc.)"),
   realtimeConnections: z.array(realtimeConnectionSchema).optional().describe("Real-time push streams"),
   websocketEnabled: z.boolean().optional().describe("Whether WebSocket client listeners/emitters are enabled on this WebPage"),
   websocketListeners: z

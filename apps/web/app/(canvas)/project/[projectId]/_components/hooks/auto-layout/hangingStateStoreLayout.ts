@@ -109,9 +109,7 @@ export function layoutHangingStateStoreNodes({
           srcNode?.type === "transformer_ref" ||
           tgtNode?.type === "transformer_ref" ||
           srcNode?.type === "hook" ||
-          tgtNode?.type === "hook" ||
-          srcNode?.type === "hook_ref" ||
-          tgtNode?.type === "hook_ref";
+          tgtNode?.type === "hook";
         return touchesAppPage && isTrans;
       });
 

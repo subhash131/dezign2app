@@ -1,15 +1,15 @@
 import { BackendNode, BackendEdge } from "@/types/canvas";
-import { CompiledFile, Endpoint } from "@workspace/canvas/types";
+import { CompiledFile, Endpoint, HookItem } from "@workspace/canvas/types";
 import { toPascalCase, toVarName } from "./utils";
 
 export interface CompiledFrontendResult {
-  /** Global files to write into packages/ui/ or packages/hooks/ */
+  /** Shared files (app hooks without a specific targetWebAppId) */
   globalFiles: CompiledFile[];
   /** App-local files keyed by appSlug */
   appLocalFiles: Map<string, CompiledFile[]>;
 }
 
-function mapTypeToTs(type: string): string {
+function mapTypeToTs(type?: string): string {
   const t = (type || "string").toLowerCase();
   if (["number", "int", "integer", "float", "double"].includes(t)) return "number";
   if (["boolean", "bool"].includes(t)) return "boolean";
@@ -19,23 +19,21 @@ function mapTypeToTs(type: string): string {
 }
 
 /**
- * Generates a TypeScript React Hook file
+ * Generates a TypeScript React Hook file from a HookItem.
  */
 export function generateHookFile(
-  hookNode: BackendNode,
-  allNodes: BackendNode[] = [],
+  hook: HookItem,
   endpoints: (Endpoint & { nodeId: string })[] = [],
 ): CompiledFile {
-  const rawName = hookNode.data?.hookName || hookNode.data?.label || "useCustomHook";
+  const rawName = hook.name || "useCustomHook";
   const hookName = rawName.startsWith("use")
     ? rawName
     : `use${toPascalCase(toVarName(rawName))}`;
   const Pascal = toPascalCase(toVarName(hookName.replace(/^use/, "")));
 
-  const inputParams = hookNode.data?.inputParams || [];
-  const returnSchema = hookNode.data?.returnSchema || [];
+  const inputParams = hook.inputParams || [];
+  const returnSchema = hook.returnSchema || [];
 
-  // Build input args interface
   const inputInterfaceName = `${Pascal}Args`;
   const inputFields =
     inputParams.length > 0
@@ -47,7 +45,6 @@ export function generateHookFile(
           .join("\n")
       : "  [key: string]: string | number | boolean | null | undefined;";
 
-  // Build return interface
   const returnInterfaceName = `${Pascal}Result`;
   const returnFields =
     returnSchema.length > 0
@@ -59,13 +56,13 @@ export function generateHookFile(
           .join("\n")
       : `  data: Record<string, string | number | boolean | null> | null;\n  isLoading: boolean;\n  error: Error | null;`;
 
-  // Linked endpoint details
-  const endpointId = hookNode.data?.targetEndpointId;
-  const boundEndpoint = endpoints.find((e) => e.id === endpointId);
+  const boundEndpoint = hook.targetEndpointId
+    ? endpoints.find((e) => e.id === hook.targetEndpointId)
+    : undefined;
 
   let body = "";
-  if (hookNode.data?.code && hookNode.data.code.trim()) {
-    body = hookNode.data.code
+  if (hook.code && hook.code.trim()) {
+    body = hook.code
       .split("\n")
       .map((l) => `  ${l}`)
       .join("\n");
@@ -74,7 +71,7 @@ export function generateHookFile(
     const route = boundEndpoint.name || "/";
     body = `  const [data, setData] = useState<Record<string, string | number | boolean | null> | null>(null);\n  const [isLoading, setIsLoading] = useState<boolean>(false);\n  const [error, setError] = useState<Error | null>(null);\n\n  useEffect(() => {\n    let isMounted = true;\n    setIsLoading(true);\n    fetch("${route}", {\n      method: "${method}",\n      headers: { "Content-Type": "application/json" },\n    })\n      .then((res) => res.json())\n      .then((json: Record<string, string | number | boolean | null>) => { if (isMounted) { setData(json); setIsLoading(false); } })\n      .catch((err: Error) => { if (isMounted) { setError(err); setIsLoading(false); } });\n    return () => { isMounted = false; };\n  }, [JSON.stringify(args)]);\n\n  return { data, isLoading, error };`;
   } else {
-    body = `  const [data, setData] = useState<Record<string, string | number | boolean | null> | null>(null);\n  const [isLoading, setIsLoading] = useState<boolean>(false);\n  const [error, setError] = useState<Error | null>(null);\n\n  // TODO: Implement custom hook logic\n  return { data, isLoading, error };`;
+    body = `  const [data, setData] = useState<Record<string, string | number | boolean | null> | null>(null);\n  const [isLoading, setIsLoading] = useState<boolean>(false);\n  const [error, setError] = useState<Error | null>(null);\n\n  // TODO: Implement ${hook.hookType} hook logic\n  return { data, isLoading, error };`;
   }
 
   const content = `"use client";\n\nimport { useState, useEffect } from "react";\n\nexport interface ${inputInterfaceName} {\n${inputFields}\n}\n\nexport interface ${returnInterfaceName} {\n${returnFields}\n}\n\nexport function ${hookName}(args?: ${inputInterfaceName}): ${returnInterfaceName} {\n${body}\n}\n`;
@@ -87,11 +84,12 @@ export function generateHookFile(
 }
 
 /**
- * Compiles all frontend Hook nodes into Global Packages and App-Local Directories
+ * Compiles all scoped HooksNode items into Global Packages (when app-scoped with no targetWebAppId)
+ * and App-Local Directories (when attached to a specific webApp or zone).
  */
 export function compileFrontendNodes(
   allNodes: BackendNode[],
-  allEdges: BackendEdge[] = [],
+  _allEdges: BackendEdge[] = [],
   endpoints: (Endpoint & { nodeId: string })[] = [],
 ): CompiledFrontendResult {
   const globalFiles: CompiledFile[] = [];
@@ -100,7 +98,6 @@ export function compileFrontendNodes(
   const hookNodes = allNodes.filter((n) => n.type === "hook");
   const webAppNodes = allNodes.filter((n) => n.type === "webApp");
 
-  // Helper to resolve appSlug for a node
   const getAppSlugForNode = (node: BackendNode): string => {
     if (node.data?.targetWebAppId) {
       const app = webAppNodes.find((a) => a.id === node.data?.targetWebAppId);
@@ -119,21 +116,25 @@ export function compileFrontendNodes(
     );
   };
 
-  // Process Hook Nodes
   hookNodes.forEach((hNode) => {
-    const file = generateHookFile(hNode, allNodes, endpoints);
-    if (hNode.data?.scope === "global") {
-      globalFiles.push({
-        ...file,
-        filename: `packages/ui/src/${file.filename}`,
-      });
-    } else {
-      const appSlug = getAppSlugForNode(hNode);
-      if (!appLocalFiles.has(appSlug)) {
-        appLocalFiles.set(appSlug, []);
+    const items: HookItem[] = Array.isArray(hNode.data?.reactHooks) ? hNode.data.reactHooks : [];
+    const isSharedGlobal = hNode.data?.scope === "app" && !hNode.data?.targetWebAppId;
+
+    items.forEach((hook) => {
+      const file = generateHookFile(hook, endpoints);
+      if (isSharedGlobal) {
+        globalFiles.push({
+          ...file,
+          filename: `packages/ui/src/${file.filename}`,
+        });
+      } else {
+        const appSlug = getAppSlugForNode(hNode);
+        if (!appLocalFiles.has(appSlug)) {
+          appLocalFiles.set(appSlug, []);
+        }
+        appLocalFiles.get(appSlug)!.push(file);
       }
-      appLocalFiles.get(appSlug)!.push(file);
-    }
+    });
   });
 
   return {

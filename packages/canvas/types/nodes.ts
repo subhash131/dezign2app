@@ -29,7 +29,6 @@ import type {
   CanvasEmailNodeData,
   CanvasPageRefNodeData,
   CanvasHookNodeData,
-  CanvasHookRefNodeData,
   CanvasStateStoreNodeData,
   CanvasBrowserStorageNodeData,
 } from "./web-app";
@@ -93,7 +92,6 @@ export type BackendNodeType =
   | "transformer"
   | "transformer_ref"
   | "hook"
-  | "hook_ref"
   | "types"
   | "state_store"
   | "browser_storage";
@@ -289,39 +287,43 @@ export interface CanvasStorageNodeData {
  * Sub-type interfaces are prefixed with `Canvas` to avoid naming conflicts
  * with the Zod-inferred schema types in `@workspace/canvas/schemas`.
  */
-export type BackendNodeData = BaseNodeData &
+export type BackendNodeData = Omit<BaseNodeData, "scope"> & {
+  scope?: "global" | "local" | "app" | "zone";
+} &
   Partial<
-    CanvasDatabaseNodeData &
-      CanvasEntityNodeData &
-      CanvasServiceNodeData &
-      CanvasExternalNodeData &
-      CanvasWebAppNodeData &
-      CanvasWebPageNodeData &
-      MessagingNodeData &
-      CanvasStorageNodeData &
-      CanvasStorageOperationRefNodeData &
-      CanvasWorkerNodeData &
-      CanvasServerlessNodeData &
-      CanvasInfrastructureNodeData &
-      CanvasAINodeData &
-      CanvasIdentityProviderNodeData &
-      CanvasAuthNodeData &
-      CanvasPaymentsNodeData &
-      CanvasEmailNodeData &
-      CanvasLangGraphNodeData &
-      CanvasLangGraphStepNodeData &
-      LangGraphMemoryDefinition &
-      LangGraphMiddlewareDefinition &
-      CanvasPageRefNodeData &
-      CanvasTransformerNodeData &
-      CanvasTransformerRefNodeData &
-      CanvasHookNodeData &
-      CanvasHookRefNodeData &
-      CanvasTypesNodeData &
-      CanvasStateStoreNodeData &
-      CanvasBrowserStorageNodeData &
-      WebSocketNodeData &
-      WebRtcNodeData
+    Omit<
+      CanvasDatabaseNodeData &
+        CanvasEntityNodeData &
+        CanvasServiceNodeData &
+        CanvasExternalNodeData &
+        CanvasWebAppNodeData &
+        CanvasWebPageNodeData &
+        MessagingNodeData &
+        CanvasStorageNodeData &
+        CanvasStorageOperationRefNodeData &
+        CanvasWorkerNodeData &
+        CanvasServerlessNodeData &
+        CanvasInfrastructureNodeData &
+        CanvasAINodeData &
+        CanvasIdentityProviderNodeData &
+        CanvasAuthNodeData &
+        CanvasPaymentsNodeData &
+        CanvasEmailNodeData &
+        CanvasLangGraphNodeData &
+        CanvasLangGraphStepNodeData &
+        LangGraphMemoryDefinition &
+        LangGraphMiddlewareDefinition &
+        CanvasPageRefNodeData &
+        CanvasTransformerNodeData &
+        CanvasTransformerRefNodeData &
+        CanvasHookNodeData &
+        CanvasTypesNodeData &
+        CanvasStateStoreNodeData &
+        CanvasBrowserStorageNodeData &
+        WebSocketNodeData &
+        WebRtcNodeData,
+      "scope"
+    >
   >;
 
 export type BackendNode = {

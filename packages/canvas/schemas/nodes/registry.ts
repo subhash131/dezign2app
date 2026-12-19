@@ -44,7 +44,6 @@ import {
 } from "./transformer";
 import {
   hookNodeDataSchema,
-  hookRefDataSchema,
   stateStoreNodeDataSchema,
   browserStorageNodeDataSchema,
 } from "./frontend";
@@ -98,7 +97,6 @@ export const nodeDataSchemas: Record<string, z.ZodSchema> = {
   transformer: transformerNodeDataSchema,
   transformer_ref: transformerRefDataSchema,
   hook: hookNodeDataSchema,
-  hook_ref: hookRefDataSchema,
   state_store: stateStoreNodeDataSchema,
   browser_storage: browserStorageNodeDataSchema,
 };

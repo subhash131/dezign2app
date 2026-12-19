@@ -91,7 +91,6 @@ const INTERMEDIATE_STEP_TYPES = new Set([
   "transformer_ref",
   "transformer",
   "hook",
-  "hook_ref",
 ]);
 
 /**

@@ -27,7 +27,7 @@ const DOMAIN_DIRECTORY = [
   '- "stateStore": `StateStoreNode` (`state_store`, Zustand fields, defaultValues, reducers/actions).',
   '- "browserStorage": `BrowserStorageNode` (`browser_storage`, `localStorage`/`sessionStorage` keys).',
   '- "types": `TypesNode` (`types`, shared TypeScript interfaces, DTOs, enums).',
-  '- "customHook": `CustomHookNode` (`hook`, `hook_ref`, custom React hooks).',
+  '- "customHook": `HooksNode` (`hook`, scoped app/zone React hooks container).',
   '- "service": Backend API services (`service`), REST endpoints, endpoint `pipelineSteps[]`, workers, serverless.',
   '- "database": SchemaView `database`, `entity` (tables/columns/FKs/indexes), `db_ref` (service DB bindings).',
   '- "cache": Redis instance (`redis_instance`), `redis_schema`, `redis_cache_ref`, `vector_db_ref`.',
