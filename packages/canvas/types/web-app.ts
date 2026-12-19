@@ -599,9 +599,9 @@ export interface CanvasPageRefNodeData {
 }
 
 /** Scope for a HooksNode container on the canvas graph. */
-export type HookScope = "app" | "zone";
+export type HookScope = "app" | "zone" | "page";
 
-/** Official React built-in hook categories (https://react.dev/reference/react/hooks). */
+/** Official React 19 hook & API categories. */
 export type ReactHookCategory =
   | "state"
   | "context"
@@ -609,15 +609,17 @@ export type ReactHookCategory =
   | "effect"
   | "performance"
   | "other"
+  | "react-dom"
+  | "api"
   | "custom";
 
-/** Official React built-in hooks (https://react.dev/reference/react/hooks). */
+/** Official React 19 built-in hooks + React DOM hook (useFormStatus). */
 export type ReactHookKind =
   // State Hooks
   | "useState"
   | "useReducer"
-  | "useOptimistic"
   | "useActionState"
+  | "useOptimistic"
   // Context Hooks
   | "useContext"
   // Ref Hooks
@@ -627,7 +629,6 @@ export type ReactHookKind =
   | "useEffect"
   | "useLayoutEffect"
   | "useInsertionEffect"
-  | "useEffectEvent"
   // Performance Hooks
   | "useMemo"
   | "useCallback"
@@ -636,9 +637,14 @@ export type ReactHookKind =
   // Other Hooks
   | "useId"
   | "useSyncExternalStore"
-  | "useDebugValue";
+  | "useDebugValue"
+  // React DOM Hooks
+  | "useFormStatus";
 
-export type HookType = ReactHookKind | "custom";
+/** React 19 APIs that are not traditional hooks (different usage rules). */
+export type ReactApiKind = "use";
+
+export type HookType = ReactHookKind | ReactApiKind | "custom";
 
 export interface HookReducerAction {
   id: string;
@@ -667,11 +673,12 @@ export interface HookItem {
   targetEventId?: string;
 }
 
-/** Scoped Hooks container node fields for canvas graph view (1 per webApp root or per zone). */
+/** Scoped Hooks container node fields for canvas graph view (1 per webApp root, zone, or page). */
 export interface CanvasHookNodeData {
   scope?: HookScope;
   targetWebAppId?: string;
   zoneId?: string;
+  targetPageId?: string;
   /** Distinct from AuthNode's `hooks` (AuthHookConfig[]) to avoid BackendNodeData union collision. */
   reactHooks?: HookItem[];
 }

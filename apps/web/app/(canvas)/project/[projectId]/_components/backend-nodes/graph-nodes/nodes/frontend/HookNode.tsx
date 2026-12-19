@@ -16,6 +16,9 @@ import {
 } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { Badge } from "@workspace/ui/components/badge";
+import { Button } from "@workspace/ui/components/button";
+import { Separator } from "@workspace/ui/components/separator";
 import { LocalInput } from "../../common/LocalInput";
 import {
   useSimulationNodeState,
@@ -39,16 +42,21 @@ export const HookNode = ({
   const simulation = useSimulationNodeState(id);
   const borderClass = getSimulationNodeBorderClass(simulation, Boolean(selected));
 
-  const scope = data.scope === "app" ? "app" : "zone";
+  const scope =
+    data.scope === "app" ? "app" : data.scope === "page" ? "page" : "zone";
   const hooks: HookItem[] = Array.isArray(data.reactHooks) ? data.reactHooks : [];
 
   const zoneLabel = useMemo(() => {
     if (scope === "app") return "APP";
+    if (scope === "page") {
+      const page = nodes.find((n) => n.id === data.targetPageId && n.type === "webPage");
+      return page ? `PAGE: ${String(page.data?.label || page.id).toUpperCase()}` : "PAGE";
+    }
     const webApp = nodes.find((n) => n.id === data.targetWebAppId && n.type === "webApp");
     const zones: WebAppZone[] = webApp?.data?.zones ?? [];
     const zone = zones.find((z) => z.id === data.zoneId);
     return zone ? `ZONE: ${zone.name.toUpperCase()}` : "ZONE";
-  }, [scope, nodes, data.targetWebAppId, data.zoneId]);
+  }, [scope, nodes, data.targetWebAppId, data.zoneId, data.targetPageId]);
 
   const [editingHookId, setEditingHookId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
@@ -143,210 +151,242 @@ export const HookNode = ({
     });
   };
 
-  const title = data.label || (scope === "app" ? "App Hooks" : "Zone Hooks");
+  const title =
+    data.label ||
+    (scope === "app" ? "App Hooks" : scope === "page" ? "Page Hooks" : "Zone Hooks");
 
   return (
     <div
       className={cn(
-        "group relative flex flex-col rounded-xl bg-card/95 backdrop-blur border-2 min-w-[260px] max-w-[320px] shadow-md transition-all duration-150 select-none",
+        "group relative flex flex-col rounded-xl border bg-card text-card-foreground shadow-sm transition-all duration-150 select-none w-[288px]",
         selected
-          ? "border-cyan-500 shadow-cyan-500/15 ring-1 ring-cyan-500/20"
-          : "border-border/80 hover:border-cyan-500/50 hover:shadow-lg",
+          ? "border-primary/70 ring-2 ring-primary/15 shadow-md"
+          : "border-border hover:border-primary/40 hover:shadow-md",
         borderClass,
       )}
       onDoubleClick={(e) => handleOpenNodeConfig(e)}
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-border/60">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <div className="p-1.5 rounded-lg bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 shrink-0">
-            <Anchor size={14} />
+      <div className="flex items-start justify-between gap-2 px-3 py-2.5">
+        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+          <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-foreground">
+            <Anchor className="size-3.5" />
           </div>
-          <div className="flex flex-col min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span
+          <div className="flex flex-col gap-1 min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Badge
+                variant="outline"
                 className={cn(
-                  "text-[7px] font-mono px-1.5 py-0.5 rounded font-semibold uppercase tracking-wide",
+                  "h-4 px-1.5 text-[9px] font-mono font-medium uppercase tracking-wider shrink-0 max-w-[140px] truncate",
                   scope === "app"
-                    ? "bg-amber-500/15 text-amber-500"
-                    : "bg-sky-500/15 text-sky-400",
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-500"
+                    : scope === "page"
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
+                      : "border-sky-500/40 bg-sky-500/10 text-sky-400",
                 )}
+                title={zoneLabel}
               >
                 {zoneLabel}
-              </span>
-              <span className="text-[8px] font-mono text-muted-foreground">
+              </Badge>
+              <Badge variant="secondary" className="h-4 px-1.5 text-[9px] font-mono tabular-nums shrink-0">
                 {hooks.length}
-              </span>
+              </Badge>
             </div>
-            <span className="text-xs font-semibold text-foreground truncate" title={title}>
+            <span className="text-xs font-medium text-foreground truncate leading-tight" title={title}>
               {title}
             </span>
           </div>
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            className="p-1 rounded-md text-muted-foreground/70 hover:text-cyan-500 hover:bg-cyan-500/10 transition-colors"
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6 text-muted-foreground hover:text-foreground"
             onClick={(e) => {
               e.stopPropagation();
               handleAddHook();
             }}
             title="Add Hook"
           >
-            <Plus size={13} />
-          </button>
-          <button
-            className="p-1 rounded-md text-muted-foreground/60 hover:text-foreground hover:bg-muted/40 transition-colors"
+            <Plus className="size-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6 text-muted-foreground hover:text-foreground"
             onClick={(e) => handleOpenNodeConfig(e)}
             title="Configure Hooks"
           >
-            <Settings size={13} />
-          </button>
-          <button
-            className="p-1 rounded-md text-muted-foreground/50 hover:text-destructive hover:bg-destructive/10 transition-colors"
+            <Settings className="size-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
             onClick={(e) => {
               e.stopPropagation();
               requestDeleteNode(id);
             }}
             title="Delete Hooks Node"
           >
-            <Trash size={13} />
-          </button>
+            <Trash className="size-3.5" />
+          </Button>
         </div>
       </div>
 
+      <Separator />
+
       {/* Hook Rows */}
-      <div className="flex flex-col divide-y divide-border/40">
+      <div className="flex flex-col">
         {hooks.length === 0 ? (
-          <div className="px-3 py-3 flex flex-col gap-2">
-            <p className="text-[10px] text-muted-foreground">
-              Add reusable React hooks for this {scope === "app" ? "app" : "zone"}.
+          <div className="p-3 flex flex-col gap-2.5">
+            <p className="text-[11px] text-muted-foreground leading-relaxed">
+              Add React hooks for this {scope === "app" ? "app" : scope === "page" ? "page" : "zone"}.
             </p>
-            <div className="flex flex-wrap gap-1 nodrag">
+            <div className="grid grid-cols-2 gap-1.5 nodrag">
               {EMPTY_HOOK_PRESETS.map((preset) => (
-                <button
+                <Button
                   key={preset}
-                  className="text-[9px] font-mono px-2 py-1 rounded-md border border-border/70 bg-muted/40 hover:bg-cyan-500/10 hover:border-cyan-500/40 hover:text-cyan-500 transition-colors"
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 justify-start px-2 font-mono text-[10px] font-normal"
                   onClick={(e) => {
                     e.stopPropagation();
                     handleAddHook(preset);
                   }}
                 >
-                  + {preset}
-                </button>
+                  <Plus className="size-3 mr-1 text-muted-foreground shrink-0" />
+                  <span className="truncate">{preset}</span>
+                </Button>
               ))}
             </div>
           </div>
         ) : (
-          hooks.map((hook) => {
-            const entry = getHookCatalogEntry(hook.hookType);
-            const isEditing = editingHookId === hook.id;
-            return (
-              <div
-                key={hook.id}
-                className="group/row relative flex items-center justify-between gap-2 px-3 py-2 hover:bg-muted/30 transition-colors cursor-pointer"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleOpenNodeConfig(e, hook.id);
-                }}
-              >
-                {/* Target handle (left) */}
-                <Handle
-                  type="target"
-                  position={Position.Left}
-                  id={getHookInHandle(hook.id)}
-                  className={cn(
-                    CANVAS_ROW_HANDLE_CLASS,
-                    CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
-                    "!bg-cyan-500/80 !border-2 !border-background hover:scale-125 transition-all",
-                  )}
-                />
+          <div className="divide-y divide-border/60">
+            {hooks.map((hook) => {
+              const entry = getHookCatalogEntry(hook.hookType);
+              const isEditing = editingHookId === hook.id;
+              return (
+                <div
+                  key={hook.id}
+                  className="group/row relative flex items-center justify-between gap-2 px-3 py-1 min-h-[28px] hover:bg-muted/40 transition-colors cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenNodeConfig(e, hook.id);
+                  }}
+                >
+                  {/* Target handle (left) */}
+                  <Handle
+                    type="target"
+                    position={Position.Left}
+                    id={getHookInHandle(hook.id)}
+                    className={cn(
+                      CANVAS_ROW_HANDLE_CLASS,
+                      CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                      "!bg-primary/80 !border-2 !border-background hover:scale-125 transition-all",
+                    )}
+                  />
 
-                <div className="flex flex-col min-w-0 flex-1">
-                  {isEditing ? (
-                    <div
-                      className="nodrag nowheel nopan"
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <LocalInput
-                        ref={inputRef}
-                        value={editingName}
-                        debounceMs={0}
-                        placeholder="Hook name..."
-                        onChange={(e) => setEditingName(e.target.value)}
-                        className="h-5 text-xs font-medium px-1 py-0 bg-background/80 border-border/80 w-full"
-                        autoFocus
-                        onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            handleCommitRename(hook.id, e.currentTarget.value);
-                          }
-                          if (e.key === "Escape") {
-                            e.preventDefault();
-                            setEditingHookId(null);
-                          }
-                        }}
-                        onBlur={(e) => handleCommitRename(hook.id, e.currentTarget.value)}
-                      />
-                    </div>
-                  ) : (
-                    <span
-                      className="text-xs font-medium text-foreground truncate hover:text-cyan-400 transition-colors"
-                      title={hook.name}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        setEditingHookId(hook.id);
-                        setEditingName(hook.name);
-                      }}
-                    >
-                      {hook.name}
-                    </span>
-                  )}
-                  <div className="flex items-center gap-1 mt-0.5">
-                    <span className="text-[7px] font-mono px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-500 font-medium uppercase">
-                      {entry.shortLabel}
-                    </span>
-                    {hook.valueType && (
-                      <span className="text-[7px] font-mono text-muted-foreground truncate">
-                        {hook.valueType}
-                      </span>
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    {isEditing ? (
+                      <div
+                        className="nodrag nowheel nopan flex-1 min-w-0"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <LocalInput
+                          ref={inputRef}
+                          value={editingName}
+                          debounceMs={0}
+                          placeholder="Hook name..."
+                          onChange={(e) => setEditingName(e.target.value)}
+                          className="h-5 text-xs font-mono px-1.5 py-0 w-full"
+                          autoFocus
+                          onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleCommitRename(hook.id, e.currentTarget.value);
+                            }
+                            if (e.key === "Escape") {
+                              e.preventDefault();
+                              setEditingHookId(null);
+                            }
+                          }}
+                          onBlur={(e) => handleCommitRename(hook.id, e.currentTarget.value)}
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <span
+                          className="text-xs font-mono font-medium text-foreground truncate leading-none"
+                          title={hook.name}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            setEditingHookId(hook.id);
+                            setEditingName(hook.name);
+                          }}
+                        >
+                          {hook.name}
+                        </span>
+                        <Badge
+                          variant="secondary"
+                          className="h-4 px-1.5 text-[9px] font-mono font-normal uppercase tracking-wide shrink-0"
+                        >
+                          {entry.shortLabel}
+                        </Badge>
+                        {hook.valueType && (
+                          <span className="text-[10px] font-mono text-muted-foreground truncate leading-none">
+                            {hook.valueType}
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
-                </div>
 
-                <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-opacity shrink-0">
-                  <button
-                    className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/60"
-                    onClick={(e) => handleOpenNodeConfig(e, hook.id)}
-                    title="Edit Hook"
-                  >
-                    <Settings size={11} />
-                  </button>
-                  <button
-                    className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                    onClick={(e) => handleDeleteHook(e, hook.id)}
-                    title="Remove Hook"
-                  >
-                    <Trash2 size={11} />
-                  </button>
-                </div>
+                  <div className="hidden group-hover/row:flex items-center gap-0.5 shrink-0">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-5 text-muted-foreground hover:text-foreground"
+                      onClick={(e) => handleOpenNodeConfig(e, hook.id)}
+                      title="Edit Hook"
+                    >
+                      <Settings className="size-3" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-5 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                      onClick={(e) => handleDeleteHook(e, hook.id)}
+                      title="Remove Hook"
+                    >
+                      <Trash2 className="size-3" />
+                    </Button>
+                  </div>
 
-                {/* Source handle (right) */}
-                <Handle
-                  type="source"
-                  position={Position.Right}
-                  id={getHookOutHandle(hook.id)}
-                  className={cn(
-                    CANVAS_ROW_HANDLE_CLASS,
-                    CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
-                    "!bg-cyan-500 !border-2 !border-background hover:scale-125 transition-all",
-                  )}
-                />
-              </div>
-            );
-          })
+                  {/* Source handle (right) */}
+                  <Handle
+                    type="source"
+                    position={Position.Right}
+                    id={getHookOutHandle(hook.id)}
+                    className={cn(
+                      CANVAS_ROW_HANDLE_CLASS,
+                      CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+                      "!bg-primary !border-2 !border-background hover:scale-125 transition-all",
+                    )}
+                  />
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>

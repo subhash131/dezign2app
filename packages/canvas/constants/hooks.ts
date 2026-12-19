@@ -6,7 +6,6 @@ export interface ReactHookCatalogEntry {
   category: ReactHookCategory;
   shortLabel: string;
   description: string;
-  isAdvanced?: boolean;
   defaultScopeHint?: "app" | "zone" | "page";
   supportsValue?: boolean;
   supportsDeps?: boolean;
@@ -22,7 +21,9 @@ export const REACT_HOOK_CATEGORY_LABELS: Record<ReactHookCategory, string> = {
   effect: "Effect Hooks",
   performance: "Performance Hooks",
   other: "Other Hooks",
-  custom: "Your Own Hooks",
+  "react-dom": "React DOM Hooks",
+  api: "React 19 API (Not a Hook)",
+  custom: "Custom Hooks",
 };
 
 export const REACT_HOOK_CATEGORY_ORDER: ReactHookCategory[] = [
@@ -31,13 +32,15 @@ export const REACT_HOOK_CATEGORY_ORDER: ReactHookCategory[] = [
   "ref",
   "effect",
   "performance",
-  "custom",
   "other",
+  "react-dom",
+  "api",
+  "custom",
 ];
 
 /**
- * Official built-in React Hooks catalog (https://react.dev/reference/react/hooks)
- * plus "custom" for user-defined composite hooks.
+ * React 19 built-in hooks (17) + React DOM hook (useFormStatus)
+ * + React 19 `use` API (separate category) + `custom`.
  */
 export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
   // State Hooks
@@ -46,7 +49,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useState",
     category: "state",
     shortLabel: "STATE",
-    description: "Declares a state variable that you can update directly.",
+    description: "Local state — declares a state variable that you can update directly.",
     defaultScopeHint: "page",
     supportsValue: true,
   },
@@ -55,30 +58,30 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useReducer",
     category: "state",
     shortLabel: "REDUCER",
-    description: "Declares a state variable with update logic inside a reducer function.",
+    description: "Complex state management — update logic lives inside a reducer function.",
     defaultScopeHint: "page",
     supportsValue: true,
     supportsActions: true,
-  },
-  {
-    type: "useOptimistic",
-    label: "useOptimistic",
-    category: "state",
-    shortLabel: "OPTIMISTIC",
-    description: "Optimistically updates the UI while an async action is pending.",
-    defaultScopeHint: "page",
-    supportsValue: true,
   },
   {
     type: "useActionState",
     label: "useActionState",
     category: "state",
     shortLabel: "ACTION",
-    description: "Updates state based on the result of a form action.",
+    description: "Manage action state — updates state based on the result of a form or server action.",
     defaultScopeHint: "page",
     supportsValue: true,
     supportsActions: true,
     supportsParams: true,
+  },
+  {
+    type: "useOptimistic",
+    label: "useOptimistic",
+    category: "state",
+    shortLabel: "OPTIMISTIC",
+    description: "Optimistic UI updates — shows an expected state while an async action is pending.",
+    defaultScopeHint: "page",
+    supportsValue: true,
   },
 
   // Context Hooks
@@ -87,7 +90,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useContext",
     category: "context",
     shortLabel: "CONTEXT",
-    description: "Reads and subscribes to a React context provided by an ancestor.",
+    description: "Consume context — reads and subscribes to a React context provided by an ancestor.",
     defaultScopeHint: "app",
     supportsValue: true,
     supportsProvider: true,
@@ -99,7 +102,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useRef",
     category: "ref",
     shortLabel: "REF",
-    description: "References a mutable value or DOM node that isn't needed for rendering.",
+    description: "Mutable references — holds a value or DOM node without triggering re-renders.",
     defaultScopeHint: "page",
     supportsValue: true,
   },
@@ -108,8 +111,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useImperativeHandle",
     category: "ref",
     shortLabel: "IMPERATIVE",
-    description: "Customizes the handle exposed as a ref to parent components.",
-    isAdvanced: true,
+    description: "Customize exposed refs — controls the handle exposed to parent components.",
     defaultScopeHint: "page",
     supportsParams: true,
   },
@@ -120,7 +122,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useEffect",
     category: "effect",
     shortLabel: "EFFECT",
-    description: "Connects and synchronizes a component with an external system.",
+    description: "Synchronize with external systems (network, browser APIs, subscriptions).",
     defaultScopeHint: "page",
     supportsDeps: true,
   },
@@ -129,8 +131,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useLayoutEffect",
     category: "effect",
     shortLabel: "LAYOUT",
-    description: "Fires before the browser repaints the screen (DOM measurements).",
-    isAdvanced: true,
+    description: "Synchronous layout effects — fires before browser repaint for DOM measurements.",
     defaultScopeHint: "page",
     supportsDeps: true,
   },
@@ -139,20 +140,9 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useInsertionEffect",
     category: "effect",
     shortLabel: "INSERTION",
-    description: "Fires before DOM mutations (for CSS-in-JS libraries).",
-    isAdvanced: true,
+    description: "CSS-in-JS insertion — fires before any DOM mutations.",
     defaultScopeHint: "app",
     supportsDeps: true,
-  },
-  {
-    type: "useEffectEvent",
-    label: "useEffectEvent",
-    category: "effect",
-    shortLabel: "EFF-EVENT",
-    description: "Extracts non-reactive event logic out of an Effect.",
-    isAdvanced: true,
-    defaultScopeHint: "page",
-    supportsParams: true,
   },
 
   // Performance Hooks
@@ -161,7 +151,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useMemo",
     category: "performance",
     shortLabel: "MEMO",
-    description: "Caches the result of an expensive calculation between re-renders.",
+    description: "Cache calculations — memoizes the result of a computation between re-renders.",
     defaultScopeHint: "page",
     supportsValue: true,
     supportsDeps: true,
@@ -171,7 +161,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useCallback",
     category: "performance",
     shortLabel: "CALLBACK",
-    description: "Caches a function definition between re-renders.",
+    description: "Cache functions — memoizes a function definition between re-renders.",
     defaultScopeHint: "page",
     supportsDeps: true,
     supportsParams: true,
@@ -181,7 +171,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useTransition",
     category: "performance",
     shortLabel: "TRANSITION",
-    description: "Marks state updates as non-blocking transitions.",
+    description: "Non-blocking state updates — keeps the UI responsive during heavy updates.",
     defaultScopeHint: "page",
   },
   {
@@ -189,8 +179,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useDeferredValue",
     category: "performance",
     shortLabel: "DEFERRED",
-    description: "Defers updating a non-urgent part of the UI.",
-    isAdvanced: true,
+    description: "Defer UI updates — delays updating a non-urgent part of the UI.",
     defaultScopeHint: "page",
     supportsValue: true,
   },
@@ -201,8 +190,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useId",
     category: "other",
     shortLabel: "ID",
-    description: "Generates unique IDs for accessibility attributes.",
-    isAdvanced: true,
+    description: "Generate unique IDs suitable for accessibility attributes.",
     defaultScopeHint: "page",
   },
   {
@@ -210,8 +198,7 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useSyncExternalStore",
     category: "other",
     shortLabel: "EXT-STORE",
-    description: "Subscribes a component to an external store.",
-    isAdvanced: true,
+    description: "Subscribe to external stores safely with concurrent rendering.",
     defaultScopeHint: "app",
     supportsValue: true,
   },
@@ -220,12 +207,32 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useDebugValue",
     category: "other",
     shortLabel: "DEBUG",
-    description: "Displays a label for a custom hook in React DevTools.",
-    isAdvanced: true,
+    description: "Custom hook debugging — adds a label in React DevTools.",
     defaultScopeHint: "zone",
   },
 
-  // Your own Hooks
+  // React DOM Hooks
+  {
+    type: "useFormStatus",
+    label: "useFormStatus",
+    category: "react-dom",
+    shortLabel: "FORM-STATUS",
+    description: "Access parent form submission status (pending, data, method, action) from react-dom.",
+    defaultScopeHint: "page",
+  },
+
+  // React 19 API (not technically a Hook)
+  {
+    type: "use",
+    label: "use",
+    category: "api",
+    shortLabel: "API: USE",
+    description: "React 19 API (not a Hook): read a Promise or Context with conditional usage allowed.",
+    defaultScopeHint: "page",
+    supportsValue: true,
+  },
+
+  // Custom Hook
   {
     type: "custom",
     label: "Custom Hook",
@@ -237,22 +244,24 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
   },
 ];
 
-export const REACT_HOOK_CATALOG_MAP = new Map<HookType, ReactHookCatalogEntry>(
-  REACT_HOOK_CATALOG.map((entry) => [entry.type, entry]),
-);
+export const REACT_HOOK_CATALOG_BY_TYPE: Record<HookType, ReactHookCatalogEntry> =
+  REACT_HOOK_CATALOG.reduce(
+    (acc, entry) => {
+      acc[entry.type] = entry;
+      return acc;
+    },
+    {} as Record<HookType, ReactHookCatalogEntry>,
+  );
 
-const CUSTOM_HOOK_ENTRY: ReactHookCatalogEntry =
-  REACT_HOOK_CATALOG.find((entry) => entry.type === "custom") ?? REACT_HOOK_CATALOG[0]!;
-
-export function isHookType(value: string): value is HookType {
-  return REACT_HOOK_CATALOG.some((entry) => entry.type === value);
+export function isHookType(value?: string | null): value is HookType {
+  return Boolean(value && value in REACT_HOOK_CATALOG_BY_TYPE);
 }
 
 export function getHookCatalogEntry(hookType?: string): ReactHookCatalogEntry {
-  if (hookType && isHookType(hookType)) {
-    return REACT_HOOK_CATALOG_MAP.get(hookType) ?? CUSTOM_HOOK_ENTRY;
+  if (isHookType(hookType)) {
+    return REACT_HOOK_CATALOG_BY_TYPE[hookType];
   }
-  return CUSTOM_HOOK_ENTRY;
+  return REACT_HOOK_CATALOG_BY_TYPE.custom;
 }
 
 export const HOOK_OUT_HANDLE_PREFIX = "hook-out-";

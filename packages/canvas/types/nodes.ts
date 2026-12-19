@@ -29,6 +29,7 @@ import type {
   CanvasEmailNodeData,
   CanvasPageRefNodeData,
   CanvasHookNodeData,
+  HookScope,
   CanvasStateStoreNodeData,
   CanvasBrowserStorageNodeData,
 } from "./web-app";
@@ -288,7 +289,7 @@ export interface CanvasStorageNodeData {
  * with the Zod-inferred schema types in `@workspace/canvas/schemas`.
  */
 export type BackendNodeData = Omit<BaseNodeData, "scope"> & {
-  scope?: "global" | "local" | "app" | "zone";
+  scope?: "global" | "local" | HookScope;
 } &
   Partial<
     Omit<

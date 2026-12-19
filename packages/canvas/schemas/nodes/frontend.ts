@@ -6,8 +6,8 @@ export const reactHookTypeSchema = z.enum([
   // State Hooks
   "useState",
   "useReducer",
-  "useOptimistic",
   "useActionState",
+  "useOptimistic",
   // Context Hooks
   "useContext",
   // Ref Hooks
@@ -17,7 +17,6 @@ export const reactHookTypeSchema = z.enum([
   "useEffect",
   "useLayoutEffect",
   "useInsertionEffect",
-  "useEffectEvent",
   // Performance Hooks
   "useMemo",
   "useCallback",
@@ -27,6 +26,10 @@ export const reactHookTypeSchema = z.enum([
   "useId",
   "useSyncExternalStore",
   "useDebugValue",
+  // React DOM Hooks
+  "useFormStatus",
+  // React 19 API (not a Hook)
+  "use",
   // Custom Hook
   "custom",
 ]);
@@ -67,9 +70,10 @@ export type HookItemSchemaType = z.infer<typeof hookItemSchema>;
 export const hookNodeDataSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
-    scope: z.enum(["app", "zone"]).optional().default("zone"),
+    scope: z.enum(["app", "zone", "page"]).optional().default("zone"),
     targetWebAppId: z.string().optional(),
     zoneId: z.string().optional(),
+    targetPageId: z.string().optional(),
     reactHooks: z.array(hookItemSchema).optional().default([]),
   })
   .passthrough();
@@ -79,9 +83,10 @@ export type HookNodeData = z.infer<typeof hookNodeDataSchema>;
 export const hookNodeDataInputSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
-    scope: z.enum(["app", "zone"]).optional().default("zone"),
+    scope: z.enum(["app", "zone", "page"]).optional().default("zone"),
     targetWebAppId: z.string().optional(),
     zoneId: z.string().optional(),
+    targetPageId: z.string().optional(),
     reactHooks: z.array(hookItemInputSchema).optional(),
   })
   .passthrough();

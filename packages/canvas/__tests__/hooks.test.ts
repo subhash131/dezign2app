@@ -12,19 +12,16 @@ import {
 } from "../index";
 
 describe("Scoped React Hooks", () => {
-  it("provides the official React built-in hook categories plus custom", () => {
+  it("provides all 18 React 19 hooks, the use API, and custom hook", () => {
     const types = new Set(REACT_HOOK_CATALOG.map((e) => e.type));
     expect(types.has("useState")).toBe(true);
     expect(types.has("useReducer")).toBe(true);
-    expect(types.has("useOptimistic")).toBe(true);
-    expect(types.has("useActionState")).toBe(true);
     expect(types.has("useContext")).toBe(true);
     expect(types.has("useRef")).toBe(true);
     expect(types.has("useImperativeHandle")).toBe(true);
     expect(types.has("useEffect")).toBe(true);
     expect(types.has("useLayoutEffect")).toBe(true);
     expect(types.has("useInsertionEffect")).toBe(true);
-    expect(types.has("useEffectEvent")).toBe(true);
     expect(types.has("useMemo")).toBe(true);
     expect(types.has("useCallback")).toBe(true);
     expect(types.has("useTransition")).toBe(true);
@@ -32,7 +29,13 @@ describe("Scoped React Hooks", () => {
     expect(types.has("useId")).toBe(true);
     expect(types.has("useSyncExternalStore")).toBe(true);
     expect(types.has("useDebugValue")).toBe(true);
+    expect(types.has("useActionState")).toBe(true);
+    expect(types.has("useOptimistic")).toBe(true);
+    expect(types.has("useFormStatus")).toBe(true);
+    expect(types.has("use")).toBe(true);
     expect(types.has("custom")).toBe(true);
+    expect(getHookCatalogEntry("useFormStatus").category).toBe("react-dom");
+    expect(getHookCatalogEntry("use").category).toBe("api");
     expect(getHookCatalogEntry("useContext").category).toBe("context");
     expect(getHookCatalogEntry("unknown").type).toBe("custom");
   });

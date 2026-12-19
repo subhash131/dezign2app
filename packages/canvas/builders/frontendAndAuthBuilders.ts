@@ -1002,15 +1002,14 @@ export function buildHookItem(input: {
   hookType?:
     | "useState"
     | "useReducer"
-    | "useOptimistic"
     | "useActionState"
+    | "useOptimistic"
     | "useContext"
     | "useRef"
     | "useImperativeHandle"
     | "useEffect"
     | "useLayoutEffect"
     | "useInsertionEffect"
-    | "useEffectEvent"
     | "useMemo"
     | "useCallback"
     | "useTransition"
@@ -1018,6 +1017,8 @@ export function buildHookItem(input: {
     | "useId"
     | "useSyncExternalStore"
     | "useDebugValue"
+    | "useFormStatus"
+    | "use"
     | "custom";
   description?: string;
   valueType?: string;
@@ -1085,19 +1086,23 @@ export function buildHookItem(input: {
 
 export function buildHookData(input: {
   label?: string;
-  scope?: "app" | "zone";
+  scope?: "app" | "zone" | "page";
   targetWebAppId?: string;
   zoneId?: string;
+  targetPageId?: string;
   description?: string;
   hooks?: Array<Parameters<typeof buildHookItem>[0]>;
 }) {
   const scope = input.scope || ("zone" as const);
+  const defaultLabel =
+    scope === "app" ? "App Hooks" : scope === "page" ? "Page Hooks" : "Zone Hooks";
   return {
-    label: input.label || (scope === "app" ? "App Hooks" : "Zone Hooks"),
+    label: input.label || defaultLabel,
     scope,
     ...(input.description ? { description: input.description } : {}),
     ...(input.targetWebAppId ? { targetWebAppId: input.targetWebAppId } : {}),
     ...(scope === "zone" && input.zoneId ? { zoneId: input.zoneId } : {}),
+    ...(scope === "page" && input.targetPageId ? { targetPageId: input.targetPageId } : {}),
     reactHooks: (input.hooks || []).map(buildHookItem),
   };
 }

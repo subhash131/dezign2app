@@ -1,4 +1,6 @@
 import { v } from "convex/values";
+import { zodToConvex } from "convex-helpers/server/zod";
+import { hookItemSchema } from "@workspace/canvas/schemas";
 import {
   backendParameterValidator,
   backendRequestBodyValidator,
@@ -577,6 +579,7 @@ export const webPageConvexDataValidator = v.object({
   events: v.optional(v.array(webPageEventConvexValidator)),
   sections: v.optional(v.array(pageSectionConvexValidator)),
   stateObjects: v.optional(v.array(pageStateObjectConvexValidator)),
+  localHooks: v.optional(v.array(zodToConvex(hookItemSchema))),
   pageStores: v.optional(v.array(v.any())),
   realtimeConnections: v.optional(v.array(realtimeConnectionConvexValidator)),
   websocketEnabled: v.optional(v.boolean()),
