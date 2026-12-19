@@ -39,6 +39,7 @@ import type {
 } from "./types";
 import { ActionFlowCombobox, ComboboxOption } from "./ActionFlowCombobox";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
+import { StepCombobox } from "../../pipeline-step-editor/StepCombobox";
 import { cn } from "@workspace/ui/lib/utils";
 
 export interface NavigationStepProps {
@@ -836,7 +837,7 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
                       <div className="flex items-center gap-2 flex-1 min-w-0">
                         {priorStepsWithOptions.length > 0 && (
                           <div className="w-44 shrink-0">
-                            <Select
+                            <StepCombobox
                               value={source.stepId || priorStepsWithOptions[0]?.id || ""}
                               onValueChange={(val) =>
                                 handleUpdateParamBinding(paramName, {
@@ -844,18 +845,15 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
                                   stepId: val,
                                 })
                               }
-                            >
-                              <SelectTrigger className="w-full h-7 text-xs bg-background truncate">
-                                <SelectValue placeholder="Select step..." />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {priorStepsWithOptions.map((s, idx) => (
-                                  <SelectItem key={s.id} value={s.id}>
-                                    Step {s.order || idx + 1} ({s.type})
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
+                              options={priorStepsWithOptions.map((s, idx) => ({
+                                value: s.id,
+                                label: `Step ${s.order || idx + 1}: ${s.name || s.type}`,
+                                group: "Pipeline Steps",
+                                keywords: `${s.type} ${s.outputVariable || ""}`,
+                              }))}
+                              placeholder="Select step..."
+                              className="w-full h-7 text-xs bg-background"
+                            />
                           </div>
                         )}
                         <div className="flex-1 min-w-0">

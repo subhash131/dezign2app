@@ -21,6 +21,7 @@ import type {
 } from "./types";
 import { ActionFlowCombobox } from "./ActionFlowCombobox";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
+import { StepCombobox } from "../../pipeline-step-editor/StepCombobox";
 import {
   buildStateVarSource,
   extractPageMappingContext,
@@ -501,7 +502,7 @@ export const QueryParamsStep: React.FC<QueryParamsStepProps> = ({
                     const selectedPriorStep = priorSteps.find((s) => s.id === selStepId);
                     return (
                       <div className="flex items-center gap-1 min-w-0 flex-1">
-                        <Select
+                        <StepCombobox
                           value={vSource.kind === "prev_response" ? vSource.stepId || "" : ""}
                           onValueChange={(val) =>
                             handleUpdateParam(pIdx, {
@@ -515,18 +516,16 @@ export const QueryParamsStep: React.FC<QueryParamsStepProps> = ({
                               },
                             })
                           }
-                        >
-                          <SelectTrigger className="h-7 text-xs bg-background w-24 shrink-0">
-                            <SelectValue placeholder="Step" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {priorSteps.map((s, idx) => (
-                              <SelectItem key={s.id} value={s.id}>
-                                Step {idx + 1}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          options={priorSteps.map((s, idx) => ({
+                            value: s.id,
+                            label: `Step ${idx + 1}: ${s.name || s.type}`,
+                            group: "Pipeline Steps",
+                            keywords: `${s.type} ${s.outputVariable || ""}`,
+                          }))}
+                          placeholder="Step"
+                          wrapperClassName="w-36 shrink-0"
+                          className="h-7 text-xs bg-background"
+                        />
                         <div className="flex-1 min-w-0">
                           <ResponseFieldPicker
                             value={vSource.kind === "prev_response" ? vSource.fieldPath || "" : ""}
