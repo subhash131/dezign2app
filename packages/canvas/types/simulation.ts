@@ -481,11 +481,17 @@ export interface PageStateObject {
   type: string;
   isArray?: boolean;
   defaultValue?: JSONValue;
+  sourceType?: "store" | "hook";
   storeId?: string;
   storeNodeId?: string;
   storeName?: string;
   fieldId?: string;
   storeFieldId?: string;
+  hookNodeId?: string;
+  hookId?: string;
+  hookName?: string;
+  hookScope?: "app" | "zone" | "page";
+  hookType?: string;
   customTypeId?: string;
   customTypeGroupId?: string;
   description?: string;

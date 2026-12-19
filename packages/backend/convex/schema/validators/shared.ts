@@ -85,6 +85,11 @@ export const backendEdgeDataValidator = v.object({
   // --- State Store Subscription & Mutation Fields ---
   isStateSubscription: v.optional(v.boolean()),
   isStateMutation: v.optional(v.boolean()),
+  isHookSubscription: v.optional(v.boolean()),
+  hookScope: v.optional(
+    v.union(v.literal("app"), v.literal("zone"), v.literal("page")),
+  ),
+  hookName: v.optional(v.string()),
   storeName: v.optional(v.string()),
   fieldName: v.optional(v.string()),
   storeId: v.optional(v.string()),

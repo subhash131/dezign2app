@@ -2,11 +2,11 @@ import React, { useState } from "react";
 import { Handle, Position } from "@xyflow/react";
 import {
   AlertCircle,
+  Anchor,
   Database,
   Settings,
   Plus,
   Trash2,
-  Pencil,
   Check,
   X,
   Search,
@@ -19,13 +19,18 @@ import {
   PageSection,
   UIEventItem,
 } from "@/types/canvas";
+import type { HookItem, HookScope, WebAppZone } from "@workspace/canvas/types";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   CANVAS_ROW_HANDLE_CLASS,
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_HANDLE_CONNECTED_CLASS,
 } from "@workspace/canvas/constants";
-import type { SectionTypeMismatch } from "@workspace/canvas";
+import {
+  type SectionTypeMismatch,
+  getHookCatalogEntry,
+  getHookOutHandle,
+} from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   Dialog,
@@ -37,7 +42,6 @@ import {
 } from "@workspace/ui/components/dialog";
 import { Input } from "@workspace/ui/components/input";
 import { Button } from "@workspace/ui/components/button";
-import { Label } from "@workspace/ui/components/label";
 import {
   Select,
   SelectContent,
@@ -57,6 +61,39 @@ interface SectionStateObjectsListProps {
 
 const FIELD_TYPES = ["string", "number", "boolean", "array", "object"];
 
+function getHookNodeScope(node: BackendNode): HookScope {
+  if (node.data?.scope === "app") return "app";
+  if (node.data?.scope === "page") return "page";
+  return "zone";
+}
+
+function getHookScopeBadgeClass(scope?: string): string {
+  if (scope === "app") {
+    return "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400";
+  }
+  if (scope === "page") {
+    return "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
+  }
+  return "border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400";
+}
+
+function getHookScopeLabel(node: BackendNode, allNodes: BackendNode[]): string {
+  const scope = getHookNodeScope(node);
+  if (scope === "app") return "APP";
+  if (scope === "page") {
+    const page = allNodes.find((n) => n.id === node.data?.targetPageId && n.type === "webPage");
+    return page ? `PAGE: ${String(page.data?.label || page.id).toUpperCase()}` : "PAGE";
+  }
+  const webApp = allNodes.find((n) => n.id === node.data?.targetWebAppId && n.type === "webApp");
+  const zones: WebAppZone[] = webApp?.data?.zones ?? [];
+  const zone = zones.find((z) => z.id === node.data?.zoneId);
+  return zone ? `ZONE: ${zone.name.toUpperCase()}` : "ZONE";
+}
+
+function isHookStateObject(st: PageStateObject): boolean {
+  return st.sourceType === "hook" || Boolean(st.hookNodeId && st.hookId);
+}
+
 export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = ({
   nodeId,
   section,
@@ -71,7 +108,10 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
 
   const [isPickerOpen, setIsPickerOpen] = useState(false);
+  const [sourceTab, setSourceTab] = useState<"store" | "hook">("hook");
   const [selectedStoreId, setSelectedStoreId] = useState<string>("");
+  const [selectedHookNodeId, setSelectedHookNodeId] = useState<string>("");
+  const [hookScopeFilter, setHookScopeFilter] = useState<"all" | HookScope>("all");
   const [fieldSearch, setFieldSearch] = useState<string>("");
 
   // Local state for picker dialog to guarantee 0ms instant UI checkbox toggle
@@ -88,14 +128,57 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
 
   const configuredStates: PageStateObject[] = localPickerStates ?? (section.stateObjects || []);
 
-  // Auto-sync edges for configured state objects (ensures edges are drawn between state store fields and rendered section state)
+  // Auto-sync edges for configured state objects (ensures edges are drawn between state store fields / hook nodes and rendered section state)
+  const committedStatesRef = section.stateObjects;
   React.useEffect(() => {
-    if (!configuredStates || configuredStates.length === 0) return;
+    if (!committedStatesRef || committedStatesRef.length === 0) return;
+    const { nodes: currentNodes, edges: currentEdges } = useBackendCanvasStore.getState();
 
-    configuredStates.forEach((st) => {
-      let storeNode = nodes.find((n) => n.id === st.storeId && n.type === "state_store");
+    committedStatesRef.forEach((st) => {
+      if (isHookStateObject(st)) {
+        const hookNode = currentNodes.find((n) => n.id === st.hookNodeId && n.type === "hook");
+        if (!hookNode) return;
+        const reactHooks: HookItem[] = Array.isArray(hookNode.data?.reactHooks)
+          ? hookNode.data.reactHooks
+          : [];
+        const hookItem = reactHooks.find((h) => h.id === st.hookId || h.name === st.name);
+        if (!hookItem) return;
+
+        const expectedSourceHandle = getHookOutHandle(hookItem.id);
+        const expectedTargetHandle = `section-state-in-${section.id}-${st.id}`;
+        const edgeId = `edge-hook-state-${hookNode.id}-${hookItem.id}-${nodeId}-${section.id}-${st.id}`;
+
+        const edgeExists = currentEdges.some(
+          (e) =>
+            e.id === edgeId ||
+            (e.source === hookNode.id &&
+              e.target === nodeId &&
+              e.sourceHandle === expectedSourceHandle &&
+              e.targetHandle === expectedTargetHandle),
+        );
+
+        if (!edgeExists) {
+          addEdge({
+            id: edgeId,
+            source: hookNode.id,
+            target: nodeId,
+            sourceHandle: expectedSourceHandle,
+            targetHandle: expectedTargetHandle,
+            type: "connection",
+            data: {
+              isHookSubscription: true,
+              hookScope: getHookNodeScope(hookNode),
+              hookName: hookNode.data?.label || st.hookName || "Hooks",
+              fieldName: st.name,
+            },
+          });
+        }
+        return;
+      }
+
+      let storeNode = currentNodes.find((n) => n.id === st.storeId && n.type === "state_store");
       if (!storeNode && st.storeName) {
-        storeNode = nodes.find(
+        storeNode = currentNodes.find(
           (n) => n.type === "state_store" && (n.data?.label === st.storeName || n.data?.storeName === st.storeName),
         );
       }
@@ -107,18 +190,20 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
 
       const expectedSourceHandle = `store-field-out-${field.id}`;
       const expectedTargetHandle = `section-state-in-${section.id}-${st.id}`;
+      const edgeId = `edge-state-${storeNode.id}-${field.id}-${nodeId}-${section.id}-${st.id}`;
 
-      const edgeExists = edges.some(
+      const edgeExists = currentEdges.some(
         (e) =>
-          e.source === storeNode!.id &&
-          e.target === nodeId &&
-          e.sourceHandle === expectedSourceHandle &&
-          e.targetHandle === expectedTargetHandle,
+          e.id === edgeId ||
+          (e.source === storeNode!.id &&
+            e.target === nodeId &&
+            e.sourceHandle === expectedSourceHandle &&
+            e.targetHandle === expectedTargetHandle),
       );
 
       if (!edgeExists) {
         addEdge({
-          id: `edge-state-${storeNode.id}-${field.id}-${nodeId}-${section.id}-${st.id}`,
+          id: edgeId,
           source: storeNode.id,
           target: nodeId,
           sourceHandle: expectedSourceHandle,
@@ -132,20 +217,21 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
         });
       }
     });
-  }, [configuredStates, section.id, nodeId, nodes, edges, addEdge]);
+  }, [committedStatesRef, section.id, nodeId, addEdge]);
 
   // Auto-sync type reference edges between TypesNode and section state objects
   React.useEffect(() => {
-    if (!configuredStates || configuredStates.length === 0) return;
+    if (!committedStatesRef || committedStatesRef.length === 0) return;
+    const { nodes: currentNodes, edges: currentEdges } = useBackendCanvasStore.getState();
 
-    configuredStates.forEach((st) => {
+    committedStatesRef.forEach((st) => {
       if (!st.type) return;
       const baseTypeName = st.type.replace(/\[\]$/, "").trim();
       if (!baseTypeName || ["string", "number", "boolean", "array", "object", "any"].includes(baseTypeName.toLowerCase())) {
         return;
       }
 
-      const typesNode = nodes.find(
+      const typesNode = currentNodes.find(
         (n) => n.type === "types" && (n.data?.types || []).some((t: any) => t.name === baseTypeName),
       );
       if (!typesNode) return;
@@ -155,18 +241,20 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
 
       const expectedSourceHandle = `type-out-${typeItem.id}`;
       const expectedTargetHandle = `section-state-in-${section.id}-${st.id}`;
+      const edgeId = `edge-type-${typesNode.id}-${typeItem.id}-${nodeId}-${section.id}-${st.id}`;
 
-      const edgeExists = edges.some(
+      const edgeExists = currentEdges.some(
         (e) =>
-          e.source === typesNode.id &&
-          e.target === nodeId &&
-          e.sourceHandle === expectedSourceHandle &&
-          e.targetHandle === expectedTargetHandle,
+          e.id === edgeId ||
+          (e.source === typesNode.id &&
+            e.target === nodeId &&
+            e.sourceHandle === expectedSourceHandle &&
+            e.targetHandle === expectedTargetHandle),
       );
 
       if (!edgeExists) {
         addEdge({
-          id: `edge-type-${typesNode.id}-${typeItem.id}-${nodeId}-${section.id}-${st.id}`,
+          id: edgeId,
           source: typesNode.id,
           target: nodeId,
           sourceHandle: expectedSourceHandle,
@@ -179,7 +267,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
         });
       }
     });
-  }, [configuredStates, section.id, nodeId, nodes, edges, addEdge]);
+  }, [committedStatesRef, section.id, nodeId, addEdge]);
 
   // 1. Discover all StateStore nodes for this WebPage
   const connectedStoreIds = new Set<string>();
@@ -234,6 +322,95 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
   const activeStoreId = selectedStoreId || associatedStores[0]?.id || "";
   const currentStore = associatedStores.find((s) => s.id === activeStoreId) || associatedStores[0];
 
+  // 2. Discover all Hook nodes (app / zone / page scopes)
+  const incomingWebAppEdge = edges.find((e) => {
+    const isSource = e.source === nodeId;
+    const isTarget = e.target === nodeId;
+    if (!isSource && !isTarget) return false;
+    const otherId = isSource ? e.target : e.source;
+    const otherNode = nodes.find((n) => n.id === otherId);
+    return otherNode?.type === "webApp";
+  });
+  const connectedWebAppId = incomingWebAppEdge
+    ? incomingWebAppEdge.source === nodeId
+      ? incomingWebAppEdge.target
+      : incomingWebAppEdge.source
+    : null;
+  const connectedWebAppNode = connectedWebAppId
+    ? nodes.find((n) => n.id === connectedWebAppId && n.type === "webApp")
+    : null;
+  const connectedZoneHandle =
+    connectedWebAppNode && incomingWebAppEdge
+      ? incomingWebAppEdge.source === connectedWebAppNode.id
+        ? incomingWebAppEdge.sourceHandle
+        : incomingWebAppEdge.targetHandle
+      : null;
+  const currentPageNode = nodes.find((n) => n.id === nodeId);
+  const connectedZoneId =
+    connectedWebAppNode?.data?.zones?.find((z: WebAppZone) => z.handleId === connectedZoneHandle)
+      ?.id ??
+    (connectedZoneHandle === "public-in"
+      ? "zone-public"
+      : connectedZoneHandle === "private-in"
+        ? "zone-private"
+        : currentPageNode?.data?.zoneId ?? null);
+
+  // Enforce strict scope accessibility so a page can only consume:
+  // - its own page-scoped hooks (targetPageId === nodeId)
+  // - its own zone's hooks (matching webApp + zoneId)
+  // - its own app's hooks (matching webApp)
+  const isHookNodeAccessibleForPage = (n: BackendNode): boolean => {
+    const scope = getHookNodeScope(n);
+    if (scope === "page") {
+      return n.data?.targetPageId === nodeId;
+    }
+    const matchesWebApp =
+      !n.data?.targetWebAppId ||
+      !connectedWebAppId ||
+      n.data.targetWebAppId === connectedWebAppId;
+    if (scope === "app") {
+      return matchesWebApp;
+    }
+    // zone scope
+    if (!matchesWebApp) return false;
+    if (!n.data?.zoneId) return false;
+    return Boolean(connectedZoneId && n.data.zoneId === connectedZoneId);
+  };
+
+  const allHookNodes = nodes.filter(
+    (n) => n.type === "hook" && isHookNodeAccessibleForPage(n),
+  );
+  const sortedHookNodes = [...allHookNodes].sort((a, b) => {
+    const aSel = configuredStates.filter((s) => s.hookNodeId === a.id).length;
+    const bSel = configuredStates.filter((s) => s.hookNodeId === b.id).length;
+    if (aSel !== bSel) return bSel - aSel;
+
+    const getPriority = (n: BackendNode) => {
+      const scope = getHookNodeScope(n);
+      if (scope === "page") return 3;
+      if (scope === "zone") return 2;
+      return 1;
+    };
+
+    const aPri = getPriority(a);
+    const bPri = getPriority(b);
+    if (aPri !== bPri) return bPri - aPri;
+
+    return String(a.data?.label || "").localeCompare(String(b.data?.label || ""));
+  });
+
+  const scopeFilteredHookNodes =
+    hookScopeFilter === "all"
+      ? sortedHookNodes
+      : sortedHookNodes.filter((n) => getHookNodeScope(n) === hookScopeFilter);
+
+  const activeHookNodeId =
+    scopeFilteredHookNodes.some((n) => n.id === selectedHookNodeId)
+      ? selectedHookNodeId
+      : scopeFilteredHookNodes[0]?.id || "";
+  const currentHookNode =
+    scopeFilteredHookNodes.find((n) => n.id === activeHookNodeId) || scopeFilteredHookNodes[0];
+
   const commitStates = React.useCallback(
     (nextStates: PageStateObject[]) => {
       // 1. Synchronize edges for removed state objects
@@ -252,7 +429,22 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
       const currentIds = new Set(currentConfigured.map((s) => s.id));
       const addedStates = nextStates.filter((s) => !currentIds.has(s.id));
       addedStates.forEach((newObj) => {
-        if (newObj.storeId && newObj.fieldId) {
+        if (isHookStateObject(newObj) && newObj.hookNodeId && newObj.hookId) {
+          addEdge({
+            id: `edge-hook-state-${newObj.hookNodeId}-${newObj.hookId}-${nodeId}-${section.id}-${newObj.id}`,
+            source: newObj.hookNodeId,
+            target: nodeId,
+            sourceHandle: getHookOutHandle(newObj.hookId),
+            targetHandle: `section-state-in-${section.id}-${newObj.id}`,
+            type: "connection",
+            data: {
+              isHookSubscription: true,
+              hookScope: newObj.hookScope,
+              hookName: newObj.hookName || "Hooks",
+              fieldName: newObj.name,
+            },
+          });
+        } else if (newObj.storeId && newObj.fieldId) {
           addEdge({
             id: `edge-state-${newObj.storeId}-${newObj.fieldId}-${nodeId}-${section.id}-${newObj.id}`,
             source: newObj.storeId,
@@ -307,16 +499,21 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
   }, []);
 
   const handleOpenPicker = () => {
-    setLocalPickerStates(section.stateObjects || []);
+    const initial = section.stateObjects || [];
+    latestLocalStatesRef.current = initial;
+    setLocalPickerStates(initial);
     setIsPickerOpen(true);
   };
 
   const handleDialogChange = (open: boolean) => {
     if (!open) {
       flushCommit();
+      latestLocalStatesRef.current = null;
       setLocalPickerStates(null);
     } else {
-      setLocalPickerStates(section.stateObjects || []);
+      const initial = section.stateObjects || [];
+      latestLocalStatesRef.current = initial;
+      setLocalPickerStates(initial);
     }
     setIsPickerOpen(open);
   };
@@ -331,15 +528,23 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
   // Toggle a field from the selected store - instantaneous 0ms UI update
   const handleToggleStoreField = (store: BackendNode, field: GlobalStoreField) => {
     const storeName = store.data?.label || store.data?.storeName || "Store";
-    const current = configuredStates;
+    const current = latestLocalStatesRef.current ?? (section.stateObjects || []);
     const isAlreadySelected = current.some(
-      (s) => s.fieldId === field.id || (s.storeId === store.id && s.name === field.name),
+      (s) =>
+        !isHookStateObject(s) &&
+        ((Boolean(field.id) && s.fieldId === field.id) ||
+          (s.storeId === store.id && s.name === field.name)),
     );
 
     let nextStates: PageStateObject[];
     if (isAlreadySelected) {
       nextStates = current.filter(
-        (s) => !(s.fieldId === field.id || (s.storeId === store.id && s.name === field.name)),
+        (s) =>
+          isHookStateObject(s) ||
+          !(
+            (Boolean(field.id) && s.fieldId === field.id) ||
+            (s.storeId === store.id && s.name === field.name)
+          ),
       );
     } else {
       const comp = field.suggestedComponent || (field.type === "boolean" ? "switch" : (field.type === "string" || field.type === "number") ? "input" : "badge");
@@ -348,6 +553,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
         name: field.name,
         type: field.type,
         defaultValue: field.defaultValue,
+        sourceType: "store",
         storeId: store.id,
         storeName,
         fieldId: field.id,
@@ -369,6 +575,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
       nextStates = [...current, newObj];
     }
 
+    latestLocalStatesRef.current = nextStates;
     setLocalPickerStates(nextStates);
     scheduleCommit(nextStates);
   };
@@ -376,11 +583,20 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
   // Select all visible fields of current store - instantaneous 0ms UI update
   const handleSelectAllVisible = (store: BackendNode, fields: GlobalStoreField[]) => {
     const storeName = store.data?.label || store.data?.storeName || "Store";
-    const current = configuredStates;
-    const existingFieldIds = new Set(current.map((s) => s.fieldId));
+    const current = latestLocalStatesRef.current ?? (section.stateObjects || []);
+    const existingFieldIds = new Set(
+      current
+        .filter((s) => !isHookStateObject(s) && Boolean(s.fieldId))
+        .map((s) => s.fieldId as string),
+    );
+    const existingStoreNames = new Set(
+      current
+        .filter((s) => !isHookStateObject(s) && s.storeId === store.id)
+        .map((s) => s.name),
+    );
 
     const toAdd: PageStateObject[] = fields
-      .filter((f) => !existingFieldIds.has(f.id))
+      .filter((f) => !(f.id && existingFieldIds.has(f.id)) && !existingStoreNames.has(f.name))
       .map((f) => {
         const comp = f.suggestedComponent || (f.type === "boolean" ? "switch" : (f.type === "string" || f.type === "number") ? "input" : "badge");
         return {
@@ -388,6 +604,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
           name: f.name,
           type: f.type,
           defaultValue: f.defaultValue,
+          sourceType: "store",
           storeId: store.id,
           storeName,
           fieldId: f.id,
@@ -410,14 +627,119 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
 
     if (toAdd.length === 0) return;
     const nextStates = [...current, ...toAdd];
+    latestLocalStatesRef.current = nextStates;
     setLocalPickerStates(nextStates);
     scheduleCommit(nextStates);
   };
 
   // Deselect all fields of current store - instantaneous 0ms UI update
   const handleDeselectAllCurrentStore = (store: BackendNode) => {
-    const current = configuredStates;
-    const nextStates = current.filter((s) => s.storeId !== store.id);
+    const current = latestLocalStatesRef.current ?? (section.stateObjects || []);
+    const nextStates = current.filter((s) => isHookStateObject(s) || s.storeId !== store.id);
+    latestLocalStatesRef.current = nextStates;
+    setLocalPickerStates(nextStates);
+    scheduleCommit(nextStates);
+  };
+
+  // Toggle a hook item from the selected HookNode - instantaneous 0ms UI update
+  const handleToggleHookItem = (hookNode: BackendNode, hook: HookItem) => {
+    const scope = getHookNodeScope(hookNode);
+    const hookNodeName =
+      hookNode.data?.label ||
+      (scope === "app" ? "App Hooks" : scope === "page" ? "Page Hooks" : "Zone Hooks");
+    const current = latestLocalStatesRef.current ?? (section.stateObjects || []);
+    const isAlreadySelected = current.some(
+      (s) => s.hookId === hook.id && s.hookNodeId === hookNode.id,
+    );
+
+    let nextStates: PageStateObject[];
+    if (isAlreadySelected) {
+      nextStates = current.filter(
+        (s) => !(s.hookId === hook.id && s.hookNodeId === hookNode.id),
+      );
+    } else {
+      const valType = hook.valueType || "string";
+      const comp =
+        valType === "boolean"
+          ? "switch"
+          : valType === "string" || valType === "number"
+            ? "input"
+            : "badge";
+      const newObj: PageStateObject = {
+        id: `state-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+        name: hook.name,
+        type: valType,
+        defaultValue: hook.initialValue,
+        sourceType: "hook",
+        hookNodeId: hookNode.id,
+        hookId: hook.id,
+        hookName: hookNodeName,
+        hookScope: scope,
+        hookType: hook.hookType,
+        renderConfig: {
+          enabled: true,
+          component: comp,
+        },
+      };
+      nextStates = [...current, newObj];
+    }
+
+    latestLocalStatesRef.current = nextStates;
+    setLocalPickerStates(nextStates);
+    scheduleCommit(nextStates);
+  };
+
+  const handleSelectAllVisibleHooks = (hookNode: BackendNode, items: HookItem[]) => {
+    const scope = getHookNodeScope(hookNode);
+    const hookNodeName =
+      hookNode.data?.label ||
+      (scope === "app" ? "App Hooks" : scope === "page" ? "Page Hooks" : "Zone Hooks");
+    const current = latestLocalStatesRef.current ?? (section.stateObjects || []);
+    const existingKeys = new Set(
+      current
+        .filter((s) => s.hookNodeId === hookNode.id && s.hookId)
+        .map((s) => s.hookId as string),
+    );
+
+    const toAdd: PageStateObject[] = items
+      .filter((h) => !existingKeys.has(h.id))
+      .map((hook) => {
+        const valType = hook.valueType || "string";
+        const comp =
+          valType === "boolean"
+            ? "switch"
+            : valType === "string" || valType === "number"
+              ? "input"
+              : "badge";
+        return {
+          id: `state-${Date.now()}-${Math.random().toString(36).substr(2, 4)}-${hook.id}`,
+          name: hook.name,
+          type: valType,
+          defaultValue: hook.initialValue,
+          sourceType: "hook",
+          hookNodeId: hookNode.id,
+          hookId: hook.id,
+          hookName: hookNodeName,
+          hookScope: scope,
+          hookType: hook.hookType,
+          renderConfig: {
+            enabled: true,
+            component: comp,
+          },
+        };
+      });
+
+    if (toAdd.length === 0) return;
+    const nextStates = [...current, ...toAdd];
+    latestLocalStatesRef.current = nextStates;
+    setLocalPickerStates(nextStates);
+    scheduleCommit(nextStates);
+  };
+
+  const handleDeselectAllCurrentHookNode = (hookNode: BackendNode) => {
+    const current = latestLocalStatesRef.current ?? (section.stateObjects || []);
+    const nextStates = current.filter((s) => s.hookNodeId !== hookNode.id);
+    latestLocalStatesRef.current = nextStates;
     setLocalPickerStates(nextStates);
     scheduleCommit(nextStates);
   };
@@ -542,21 +864,50 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
     f.name.toLowerCase().includes(fieldSearch.toLowerCase().trim()),
   );
 
-  const renderStateHandle = (st: PageStateObject, isConnected: boolean) => (
-    <Handle
-      type="target"
-      position={Position.Left}
-      id={`section-state-in-${section.id}-${st.id}`}
-      className={cn(
-        CANVAS_ROW_HANDLE_CLASS,
-        CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
-        "!border-2 !border-background !bg-purple-500 transition-all",
-        isConnected && CANVAS_HANDLE_CONNECTED_CLASS,
-      )}
-      style={{ top: "50%" }}
-      title={`State subscription: ${st.name} from store ${st.storeName || ""}${isConnected ? " (connected)" : ""}`}
-    />
-  );
+  const currentHookItems: HookItem[] = Array.isArray(currentHookNode?.data?.reactHooks)
+    ? currentHookNode.data.reactHooks
+    : [];
+  const filteredHooks = currentHookItems.filter((h) => {
+    const q = fieldSearch.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      h.name.toLowerCase().includes(q) ||
+      (h.hookType || "").toLowerCase().includes(q) ||
+      (h.valueType || "").toLowerCase().includes(q)
+    );
+  });
+
+  const selectedStoreStateCount = configuredStates.filter((s) => !isHookStateObject(s)).length;
+  const selectedHookStateCount = configuredStates.filter((s) => isHookStateObject(s)).length;
+
+  const renderStateHandle = (st: PageStateObject, isConnected: boolean) => {
+    const isHook = isHookStateObject(st);
+    const title = isHook
+      ? `Hook state: ${st.name} from ${st.hookScope ? `${st.hookScope.toUpperCase()} ` : ""}${st.hookName || "Hooks"}${isConnected ? " (connected)" : ""}`
+      : `State subscription: ${st.name} from store ${st.storeName || ""}${isConnected ? " (connected)" : ""}`;
+    return (
+      <Handle
+        type="target"
+        position={Position.Left}
+        id={`section-state-in-${section.id}-${st.id}`}
+        className={cn(
+          CANVAS_ROW_HANDLE_CLASS,
+          CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+          "!border-2 !border-background transition-all",
+          isHook
+            ? st.hookScope === "app"
+              ? "!bg-amber-500"
+              : st.hookScope === "page"
+                ? "!bg-emerald-500"
+                : "!bg-sky-500"
+            : "!bg-purple-500",
+          isConnected && CANVAS_HANDLE_CONNECTED_CLASS,
+        )}
+        style={{ top: "50%" }}
+        title={title}
+      />
+    );
+  };
 
   return (
     <div className="flex flex-col border-b border-border/40 nodrag">
@@ -565,10 +916,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
         <div className="flex items-center gap-1.5 font-semibold text-foreground/80">
           <Database size={11} className="text-cyan-500 shrink-0" />
           <span className="uppercase tracking-wider text-[8px] font-bold">
-            Rendered Store State
-          </span>
-          <span className="text-[7px] font-mono px-1 py-0.2 rounded bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border border-cyan-500/25">
-            Zustand
+            Render State
           </span>
           {Boolean(configuredStates.length) && (
             <span className="text-[8px] font-mono text-muted-foreground">
@@ -581,7 +929,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
           type="button"
           onClick={handleOpenPicker}
           className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 text-[8px] font-semibold transition-colors cursor-pointer"
-          title="Select Zustand store fields to render in this section"
+          title="Select Zustand store fields or React Hook state to render in this section"
         >
           <Plus size={9} />
         </button>
@@ -591,13 +939,13 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
       <div className="flex flex-col gap-1 py-1.5 bg-background/20">
         {configuredStates.length === 0 ? (
           <div className="mx-2.5 py-1.5 px-2 flex items-center justify-between rounded bg-muted/10 border border-dashed border-border/50 text-[9px] text-muted-foreground/70">
-            <span>No Zustand state bound to this section.</span>
+            <span>No state bound to this section.</span>
             <button
               type="button"
               onClick={handleOpenPicker}
               className="text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer font-medium"
             >
-              + Select fields
+              + Add state
             </button>
           </div>
         ) : (
@@ -703,7 +1051,20 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                       title={hasRowError ? rowErrorTooltip : undefined}
                     >
                       <div className="flex items-center gap-1.5 min-w-0 flex-1 pl-1">
-                      <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", hasRowError ? "bg-destructive animate-pulse" : "bg-cyan-500")} />
+                      <span
+                        className={cn(
+                          "w-1.5 h-1.5 rounded-full shrink-0",
+                          hasRowError
+                            ? "bg-destructive animate-pulse"
+                            : isHookStateObject(st)
+                              ? st.hookScope === "app"
+                                ? "bg-amber-500"
+                                : st.hookScope === "page"
+                                  ? "bg-emerald-500"
+                                  : "bg-sky-500"
+                              : "bg-cyan-500",
+                        )}
+                      />
                       <span
                         className={cn(
                           "font-medium truncate cursor-pointer transition-colors",
@@ -738,10 +1099,22 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                           hidden
                         </span>
                       )}
-                      {st.storeName && (
-                        <span className="text-[7px] px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20 shrink-0 truncate max-w-[65px]">
-                          {st.storeName}
+                      {isHookStateObject(st) ? (
+                        <span
+                          className={cn(
+                            "text-[7px] px-1 py-0.2 rounded border shrink-0 uppercase font-semibold truncate max-w-[85px]",
+                            getHookScopeBadgeClass(st.hookScope),
+                          )}
+                          title={`${(st.hookScope || "zone").toUpperCase()} hook: ${st.hookName || "Hooks"}`}
+                        >
+                          {st.hookScope || "hook"}: {st.hookName || "Hooks"}
                         </span>
+                      ) : (
+                        st.storeName && (
+                          <span className="text-[7px] px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20 shrink-0 truncate max-w-[65px]">
+                            {st.storeName}
+                          </span>
+                        )
                       )}
                       {st.defaultValue !== undefined && st.defaultValue !== "" && (
                         <span
@@ -879,140 +1252,267 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
 
       {/* Field Picker / Configuration Dialog */}
       <Dialog open={isPickerOpen} onOpenChange={handleDialogChange}>
-        <DialogContent className="sm:max-w-[480px] p-5 font-sans">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base text-foreground">
-              <Database size={16} className="text-cyan-500" />
-              <span>Select Store State for &ldquo;{section.name || "Section"}&rdquo;</span>
+        <DialogContent
+          className="sm:max-w-[760px] w-[92vw] h-[540px] max-h-[82vh] p-0 gap-0 overflow-hidden flex flex-col font-sans bg-background border-border/70 pointer-events-auto"
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Compact Header */}
+          <DialogHeader className="px-5 py-3.5 pr-12 border-b border-border/60 space-y-0.5 shrink-0">
+            <DialogTitle className="flex items-center gap-2 text-sm font-medium text-foreground">
+              <span>Render State</span>
+              <span className="text-xs font-normal text-muted-foreground">
+                · {section.name || "Section"}
+              </span>
             </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
-              A section can render state fields from multiple stores. Switch between stores below to select fields from each.
+            <DialogDescription className="text-[11px] text-muted-foreground">
+              Choose Zustand store fields or React Hook state variables to render in this section.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-4 py-3 max-h-[60vh] overflow-y-auto">
-            {/* Step 1: Store Selector */}
-            {associatedStores.length > 0 ? (
-              <div className="flex flex-col gap-3">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-semibold text-foreground">
-                      1. Select App Store to Browse
-                    </Label>
-                    <span className="text-[10px] text-muted-foreground font-mono">
-                      {associatedStores.length} {associatedStores.length === 1 ? "store" : "stores"} available
-                    </span>
-                  </div>
-
-                  {/* Store Pills for quick 1-click switching */}
-                  {associatedStores.length > 1 && (
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-                      {associatedStores.map((store) => {
-                        const name = store.data?.label || store.data?.storeName || "Store";
-                        const selCount = configuredStates.filter(
-                          (s) => s.storeId === store.id || s.storeName === name,
-                        ).length;
-                        const isCurrent = store.id === activeStoreId;
-
-                        return (
-                          <button
-                            key={store.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedStoreId(store.id);
-                              setFieldSearch("");
-                            }}
-                            className={cn(
-                              "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-all shrink-0 cursor-pointer",
-                              isCurrent
-                                ? "bg-cyan-500/15 border-cyan-500/50 text-cyan-600 dark:text-cyan-300 font-semibold shadow-sm"
-                                : "bg-muted/30 border-border/60 hover:bg-muted/60 text-muted-foreground hover:text-foreground",
-                            )}
-                          >
-                            <Database size={11} className={isCurrent ? "text-cyan-500" : "text-muted-foreground"} />
-                            <span className="truncate max-w-[130px]">{name}</span>
-                            {selCount > 0 && (
-                              <span className="px-1.5 py-0.2 text-[9px] rounded-full bg-cyan-500 text-white font-bold leading-none">
-                                {selCount}
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
+          {/* Split Master-Detail Body */}
+          <div className="flex flex-1 min-h-0 overflow-hidden">
+            {/* Left Sidebar: Sources (Stores & Hooks) */}
+            <aside className="w-[250px] shrink-0 border-r border-border/60 bg-muted/15 flex flex-col min-h-0">
+              {/* Source Tabs */}
+              <div className="grid grid-cols-2 gap-1 p-2 border-b border-border/50 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceTab("hook");
+                    setFieldSearch("");
+                  }}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                    sourceTab === "hook"
+                      ? "bg-background text-foreground shadow-xs border border-border/70"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/40 border border-transparent",
                   )}
+                >
+                  <Anchor size={12} className={sourceTab === "hook" ? "text-sky-500" : "opacity-70"} />
+                  <span>Hooks</span>
+                  <span className="text-[10px] font-mono text-muted-foreground tabular-nums">
+                    {sortedHookNodes.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceTab("store");
+                    setFieldSearch("");
+                  }}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                    sourceTab === "store"
+                      ? "bg-background text-foreground shadow-xs border border-border/70"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/40 border border-transparent",
+                  )}
+                >
+                  <Database size={12} className={sourceTab === "store" ? "text-cyan-500" : "opacity-70"} />
+                  <span>Stores</span>
+                  <span className="text-[10px] font-mono text-muted-foreground tabular-nums">
+                    {associatedStores.length}
+                  </span>
+                </button>
+              </div>
 
-                  <Select
-                    value={activeStoreId}
-                    onValueChange={(val) => {
-                      setSelectedStoreId(val);
-                      setFieldSearch("");
-                    }}
-                  >
-                    <SelectTrigger className="h-9 text-xs bg-background">
-                      <SelectValue placeholder="Select a store..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {associatedStores.map((store) => {
-                        const name = store.data?.label || store.data?.storeName || "Store";
-                        const fCount = store.data?.fields?.length || 0;
-                        const scope = store.data?.scope || "global";
-                        const selCount = configuredStates.filter(
-                          (s) => s.storeId === store.id || s.storeName === name,
-                        ).length;
-
-                        return (
-                          <SelectItem key={store.id} value={store.id} className="text-xs font-medium">
-                            <div className="flex items-center gap-2">
-                              <span>{name}</span>
-                              <span className="text-[10px] text-muted-foreground uppercase font-mono">
-                                ({scope})
-                              </span>
-                              <span className="text-[10px] font-mono text-cyan-500">
-                                • {fCount} {fCount === 1 ? "field" : "fields"}
-                              </span>
-                              {selCount > 0 && (
-                                <span className="text-[9px] font-semibold px-1.5 py-0.2 rounded bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border border-cyan-500/25">
-                                  {selCount} selected
-                                </span>
-                              )}
-                            </div>
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectContent>
-                  </Select>
+              {/* Scope Filter (only in Hooks tab) */}
+              {sourceTab === "hook" && sortedHookNodes.length > 0 && (
+                <div className="flex items-center gap-1 px-2 py-1.5 border-b border-border/40 shrink-0">
+                  {(["all", "app", "zone", "page"] as const).map((sc) => {
+                    const isActive = hookScopeFilter === sc;
+                    const label =
+                      sc === "all"
+                        ? "All"
+                        : sc === "app"
+                          ? "App"
+                          : sc === "zone"
+                            ? "Zone"
+                            : "Page";
+                    return (
+                      <button
+                        key={sc}
+                        type="button"
+                        onClick={() => {
+                          setHookScopeFilter(sc);
+                          setFieldSearch("");
+                        }}
+                        className={cn(
+                          "flex-1 h-6 rounded text-[10px] font-medium transition-colors cursor-pointer",
+                          isActive
+                            ? "bg-foreground/10 text-foreground"
+                            : "text-muted-foreground hover:text-foreground hover:bg-muted/40",
+                        )}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
+              )}
 
-                {/* Step 2: Store Fields Checklist */}
-                {currentStore && (
-                  <div className="flex flex-col gap-2 pt-1 border-t border-border/50">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-xs font-semibold text-foreground">
-                        2. Select Fields to Render
-                      </Label>
+              {/* Source List */}
+              <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5">
+                {sourceTab === "store" ? (
+                  associatedStores.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">
+                      No State Store nodes yet.
+                    </div>
+                  ) : (
+                    associatedStores.map((store) => {
+                      const name = store.data?.label || store.data?.storeName || "Store";
+                      const fCount = store.data?.fields?.length || 0;
+                      const selCount = configuredStates.filter(
+                        (s) => !isHookStateObject(s) && (s.storeId === store.id || s.storeName === name),
+                      ).length;
+                      const isCurrent = store.id === activeStoreId;
 
-                      <div className="flex items-center gap-2">
+                      return (
+                        <button
+                          key={store.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedStoreId(store.id);
+                            setFieldSearch("");
+                          }}
+                          className={cn(
+                            "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md text-left transition-colors cursor-pointer",
+                            isCurrent
+                              ? "bg-accent text-accent-foreground"
+                              : "text-muted-foreground hover:text-foreground hover:bg-muted/40",
+                          )}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={cn(
+                                "w-1.5 h-1.5 rounded-full shrink-0",
+                                isCurrent ? "bg-cyan-500" : "bg-muted-foreground/40",
+                              )}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium truncate text-foreground">
+                                {name}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground font-mono">
+                                {store.data?.scope || "global"} · {fCount}
+                              </div>
+                            </div>
+                          </div>
+                          {selCount > 0 && (
+                            <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 font-mono font-medium leading-none tabular-nums shrink-0">
+                              {selCount}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )
+                ) : scopeFilteredHookNodes.length === 0 ? (
+                  <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">
+                    No {hookScopeFilter === "all" ? "" : `${hookScopeFilter} `}hook nodes found.
+                  </div>
+                ) : (
+                  scopeFilteredHookNodes.map((hn) => {
+                    const scope = getHookNodeScope(hn);
+                    const scopeLabel = getHookScopeLabel(hn, nodes);
+                    const hName =
+                      hn.data?.label ||
+                      (scope === "app"
+                        ? "App Hooks"
+                        : scope === "page"
+                          ? "Page Hooks"
+                          : "Zone Hooks");
+                    const hCount = Array.isArray(hn.data?.reactHooks)
+                      ? hn.data.reactHooks.length
+                      : 0;
+                    const selCount = configuredStates.filter(
+                      (s) => s.hookNodeId === hn.id,
+                    ).length;
+                    const isCurrent = hn.id === activeHookNodeId;
+
+                    return (
+                      <button
+                        key={hn.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedHookNodeId(hn.id);
+                          setFieldSearch("");
+                        }}
+                        className={cn(
+                          "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md text-left transition-colors cursor-pointer",
+                          isCurrent
+                            ? "bg-accent text-accent-foreground"
+                            : "text-muted-foreground hover:text-foreground hover:bg-muted/40",
+                        )}
+                      >
+                        <div className="flex items-start gap-2 min-w-0">
+                          <span
+                            className={cn(
+                              "w-1.5 h-1.5 rounded-full shrink-0 mt-1.5",
+                              scope === "app"
+                                ? "bg-amber-500"
+                                : scope === "page"
+                                  ? "bg-emerald-500"
+                                  : "bg-sky-500",
+                            )}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium truncate text-foreground">
+                              {hName}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground font-mono truncate">
+                              {scopeLabel} · {hCount}
+                            </div>
+                          </div>
+                        </div>
+                        {selCount > 0 && (
+                          <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-foreground/10 text-foreground font-mono font-medium leading-none tabular-nums shrink-0">
+                            {selCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </aside>
+
+            {/* Right Detail Pane: Variable Checklist */}
+            <div className="flex-1 min-w-0 flex flex-col min-h-0 bg-background">
+              {sourceTab === "store" ? (
+                currentStore ? (
+                  <>
+                    {/* Detail Top Bar */}
+                    <div className="px-4 py-2.5 border-b border-border/50 flex items-center justify-between gap-2 shrink-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-xs font-medium text-foreground truncate">
+                          {currentStore.data?.label || currentStore.data?.storeName || "Store"}
+                        </span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground uppercase shrink-0">
+                          {currentStore.data?.scope || "global"}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 text-[11px]">
                         {currentStoreFields.length > 0 && (
                           <>
                             <button
                               type="button"
                               onClick={() => handleSelectAllVisible(currentStore, filteredFields)}
-                              className="text-[10px] text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
+                              className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                             >
-                              Select All
+                              Select all
                             </button>
-                            <span className="text-muted-foreground/40">•</span>
+                            <span className="text-border">·</span>
                             <button
                               type="button"
                               onClick={() => handleDeselectAllCurrentStore(currentStore)}
-                              className="text-[10px] text-muted-foreground hover:text-foreground hover:underline cursor-pointer"
+                              className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                             >
-                              Deselect All
+                              Clear
                             </button>
                           </>
                         )}
-
                         <button
                           type="button"
                           onClick={() => {
@@ -1027,31 +1527,195 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                               selectedStoreId: currentStore.id,
                             });
                           }}
-                          className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors ml-1 cursor-pointer"
+                          className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
                           title="Configure this store in WebPage State tab"
                         >
-                          <Settings size={12} />
+                          <Settings size={13} />
                         </button>
                       </div>
                     </div>
 
-                    {/* Search input */}
-                    {currentStoreFields.length > 4 && (
-                      <div className="relative">
-                        <Search size={12} className="absolute left-2.5 top-2.5 text-muted-foreground" />
-                        <LocalInput
-                          value={fieldSearch}
-                          onChange={(e) => setFieldSearch(e.target.value)}
-                          placeholder={`Search ${currentStoreFields.length} fields in ${currentStore.data?.label || "store"}...`}
-                          className="h-8 pl-7 text-xs font-mono bg-background"
-                        />
+                    {/* Search */}
+                    {currentStoreFields.length > 0 && (
+                      <div className="px-4 py-2 border-b border-border/40 shrink-0">
+                        <div className="relative">
+                          <Search size={12} className="absolute left-2.5 top-2 text-muted-foreground" />
+                          <LocalInput
+                            value={fieldSearch}
+                            onChange={(e) => setFieldSearch(e.target.value)}
+                            placeholder="Filter fields..."
+                            className="h-7 pl-7 text-xs font-mono bg-muted/20 border-border/50"
+                          />
+                        </div>
                       </div>
                     )}
 
-                    {/* Field checklist */}
-                    {currentStoreFields.length === 0 ? (
-                      <div className="p-4 rounded-lg bg-muted/20 border border-dashed border-border text-center text-xs text-muted-foreground">
-                        No fields defined in this store yet.{" "}
+                    {/* List */}
+                    <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-border/40">
+                      {currentStoreFields.length === 0 ? (
+                        <div className="h-full flex flex-col items-center justify-center p-6 text-center text-xs text-muted-foreground gap-1.5">
+                          <span>No fields defined in this store yet.</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              flushCommit();
+                              setLocalPickerStates(null);
+                              setIsPickerOpen(false);
+                              setActiveConfigItem({
+                                id: currentStore.id,
+                                nodeId: currentStore.id,
+                                type: "state_store",
+                              });
+                            }}
+                            className="text-cyan-500 hover:underline font-medium cursor-pointer"
+                          >
+                            Add fields in store settings
+                          </button>
+                        </div>
+                      ) : filteredFields.length === 0 ? (
+                        <div className="p-6 text-center text-xs text-muted-foreground">
+                          No fields match &ldquo;{fieldSearch}&rdquo;
+                        </div>
+                      ) : (
+                        filteredFields.map((f) => {
+                          const isSelected = configuredStates.some(
+                            (s) =>
+                              !isHookStateObject(s) &&
+                              (s.fieldId === f.id ||
+                                (s.storeId === currentStore.id && s.name === f.name)),
+                          );
+
+                          return (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleStoreField(currentStore, f);
+                              }}
+                              className={cn(
+                                "w-full text-left flex items-center justify-between gap-3 px-4 py-2.5 cursor-pointer transition-colors select-none",
+                                isSelected ? "bg-cyan-500/[0.08]" : "hover:bg-muted/30",
+                              )}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div
+                                  className={cn(
+                                    "w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center transition-colors shrink-0",
+                                    isSelected
+                                      ? "bg-cyan-500 border-cyan-500 text-white"
+                                      : "border-muted-foreground/40 bg-transparent",
+                                  )}
+                                >
+                                  {isSelected && <Check size={10} strokeWidth={3} />}
+                                </div>
+                                <span className="font-mono text-xs text-foreground truncate">
+                                  {f.name}
+                                </span>
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted/70 text-muted-foreground shrink-0 leading-none">
+                                  {f.type}
+                                </span>
+                              </div>
+                              {f.defaultValue !== undefined && f.defaultValue !== "" && (
+                                <span className="text-[11px] font-mono text-muted-foreground/70 truncate max-w-[160px] shrink-0">
+                                  = {typeof f.defaultValue === "object" ? JSON.stringify(f.defaultValue) : String(f.defaultValue)}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="h-full flex items-center justify-center p-6 text-center text-xs text-muted-foreground">
+                    Add a StateStoreNode from the palette to define Zustand state.
+                  </div>
+                )
+              ) : currentHookNode ? (
+                <>
+                  {/* Detail Top Bar */}
+                  <div className="px-4 py-2.5 border-b border-border/50 flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xs font-medium text-foreground truncate">
+                        {currentHookNode.data?.label ||
+                          (getHookNodeScope(currentHookNode) === "app"
+                            ? "App Hooks"
+                            : getHookNodeScope(currentHookNode) === "page"
+                              ? "Page Hooks"
+                              : "Zone Hooks")}
+                      </span>
+                      <span
+                        className={cn(
+                          "text-[9px] font-mono px-1.5 py-0.5 rounded border uppercase shrink-0 leading-none",
+                          getHookScopeBadgeClass(getHookNodeScope(currentHookNode)),
+                        )}
+                      >
+                        {getHookScopeLabel(currentHookNode, nodes)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                      {currentHookItems.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSelectAllVisibleHooks(currentHookNode, filteredHooks)
+                            }
+                            className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                          >
+                            Select all
+                          </button>
+                          <span className="text-border">·</span>
+                          <button
+                            type="button"
+                            onClick={() => handleDeselectAllCurrentHookNode(currentHookNode)}
+                            className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          flushCommit();
+                          setLocalPickerStates(null);
+                          setIsPickerOpen(false);
+                          setActiveConfigItem({
+                            id: currentHookNode.id,
+                            nodeId: currentHookNode.id,
+                            type: "hook",
+                          });
+                        }}
+                        className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
+                        title="Configure this Hook node"
+                      >
+                        <Settings size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Search */}
+                  {currentHookItems.length > 0 && (
+                    <div className="px-4 py-2 border-b border-border/40 shrink-0">
+                      <div className="relative">
+                        <Search size={12} className="absolute left-2.5 top-2 text-muted-foreground" />
+                        <LocalInput
+                          value={fieldSearch}
+                          onChange={(e) => setFieldSearch(e.target.value)}
+                          placeholder="Filter hooks..."
+                          className="h-7 pl-7 text-xs font-mono bg-muted/20 border-border/50"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* List */}
+                  <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-border/40">
+                    {currentHookItems.length === 0 ? (
+                      <div className="h-full flex flex-col items-center justify-center p-6 text-center text-xs text-muted-foreground gap-1.5">
+                        <span>No hooks defined in this node yet.</span>
                         <button
                           type="button"
                           onClick={() => {
@@ -1059,101 +1723,109 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                             setLocalPickerStates(null);
                             setIsPickerOpen(false);
                             setActiveConfigItem({
-                              id: currentStore.id,
-                              nodeId: currentStore.id,
-                              type: "state_store",
+                              id: currentHookNode.id,
+                              nodeId: currentHookNode.id,
+                              type: "hook",
                             });
                           }}
-                          className="text-cyan-500 hover:underline font-medium inline"
+                          className="text-sky-500 hover:underline font-medium cursor-pointer"
                         >
-                          Add fields in store settings
+                          Add hooks in Hook node settings
                         </button>
                       </div>
-                    ) : filteredFields.length === 0 ? (
-                      <div className="p-3 text-center text-xs text-muted-foreground italic">
-                        No fields match &ldquo;{fieldSearch}&rdquo;
+                    ) : filteredHooks.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-muted-foreground">
+                        No hooks match &ldquo;{fieldSearch}&rdquo;
                       </div>
                     ) : (
-                      <div className="flex flex-col gap-1 max-h-[35vh] overflow-y-auto pr-1">
-                        {filteredFields.map((f) => {
-                          const isSelected = configuredStates.some(
-                            (s) =>
-                              s.fieldId === f.id ||
-                              (s.storeId === currentStore.id && s.name === f.name),
-                          );
+                      filteredHooks.map((hook) => {
+                        const entry = getHookCatalogEntry(hook.hookType);
+                        const isSelected = configuredStates.some(
+                          (s) => s.hookNodeId === currentHookNode.id && s.hookId === hook.id,
+                        );
+                        const scope = getHookNodeScope(currentHookNode);
 
-                          return (
-                            <div
-                              key={f.id}
-                              onClick={() => handleToggleStoreField(currentStore, f)}
-                              className={cn(
-                                "flex items-center justify-between px-2.5 py-1.5 rounded-md border text-xs cursor-pointer transition-all select-none",
-                                isSelected
-                                  ? "bg-cyan-500/15 border-cyan-500/40 text-cyan-700 dark:text-cyan-300 font-medium"
-                                  : "bg-background/80 border-border/60 hover:bg-muted/40 text-foreground",
-                              )}
-                            >
-                              <div className="flex items-center gap-2">
-                                <div
-                                  className={cn(
-                                    "w-3.5 h-3.5 rounded border flex items-center justify-center transition-colors shrink-0",
-                                    isSelected
-                                      ? "bg-cyan-500 border-cyan-500 text-white"
-                                      : "border-muted-foreground/40 bg-background",
-                                  )}
-                                >
-                                  {isSelected && <Check size={10} strokeWidth={3} />}
-                                </div>
-                                <span className="font-mono text-xs">{f.name}</span>
-                                <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-secondary text-muted-foreground border border-border/40 shrink-0">
-                                  {f.type}
-                                </span>
+                        return (
+                          <button
+                            key={hook.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleHookItem(currentHookNode, hook);
+                            }}
+                            className={cn(
+                              "w-full text-left flex items-center justify-between gap-3 px-4 py-2.5 cursor-pointer transition-colors select-none",
+                              isSelected
+                                ? scope === "app"
+                                  ? "bg-amber-500/[0.08]"
+                                  : scope === "page"
+                                    ? "bg-emerald-500/[0.08]"
+                                    : "bg-sky-500/[0.08]"
+                                : "hover:bg-muted/30",
+                            )}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div
+                                className={cn(
+                                  "w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center transition-colors shrink-0",
+                                  isSelected
+                                    ? scope === "app"
+                                      ? "bg-amber-500 border-amber-500 text-white"
+                                      : scope === "page"
+                                        ? "bg-emerald-500 border-emerald-500 text-white"
+                                        : "bg-sky-500 border-sky-500 text-white"
+                                    : "border-muted-foreground/40 bg-transparent",
+                                )}
+                              >
+                                {isSelected && <Check size={10} strokeWidth={3} />}
                               </div>
-
-                              {f.defaultValue !== undefined && f.defaultValue !== "" && (
-                                <span className="text-[10px] font-mono text-muted-foreground truncate max-w-[120px]">
-                                  = {typeof f.defaultValue === "object" ? JSON.stringify(f.defaultValue) : String(f.defaultValue)}
+                              <span className="font-mono text-xs text-foreground truncate">
+                                {hook.name}
+                              </span>
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted/70 text-muted-foreground shrink-0 leading-none">
+                                {entry.type === "custom" ? "custom" : entry.label}
+                              </span>
+                              {hook.valueType && (
+                                <span className="text-[10px] font-mono text-muted-foreground/80 shrink-0">
+                                  {hook.valueType}
                                 </span>
                               )}
                             </div>
-                          );
-                        })}
-                      </div>
+
+                            {hook.initialValue !== undefined && hook.initialValue !== "" && (
+                              <span className="text-[11px] font-mono text-muted-foreground/70 truncate max-w-[160px] shrink-0">
+                                = {String(hook.initialValue)}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })
                     )}
                   </div>
-                )}
-              </div>
-            ) : (
-              <div className="p-4 rounded-lg bg-muted/20 border border-dashed border-border text-center text-xs text-muted-foreground">
-                No State Store nodes exist yet. Add a StateStoreNode from the palette to define dynamic state.
-              </div>
-            )}
+                </>
+              ) : (
+                <div className="h-full flex items-center justify-center p-6 text-center text-xs text-muted-foreground">
+                  Add a HookNode (App, Zone, or Page scope) from the palette to expose React hook state.
+                </div>
+              )}
+            </div>
           </div>
 
-          <DialogFooter className="flex flex-col sm:flex-row items-center justify-between gap-2 w-full border-t border-border/40 pt-3">
-            <div className="flex flex-col gap-1 text-xs">
-              <span className="font-semibold text-foreground font-mono">
-                {configuredStates.length} {configuredStates.length === 1 ? "field" : "fields"} selected for this section
+          {/* Clean Footer */}
+          <DialogFooter className="px-5 py-3 border-t border-border/60 bg-muted/10 flex flex-row items-center justify-between sm:justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <span className="text-xs text-muted-foreground font-mono tabular-nums shrink-0">
+                {configuredStates.length} selected
               </span>
-              {configuredStates.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground font-mono">
-                  <span>Stores:</span>
-                  {Array.from(
-                    new Set(configuredStates.map((s) => s.storeName || "Store")),
-                  ).map((sName) => {
-                    const count = configuredStates.filter(
-                      (s) => (s.storeName || "Store") === sName,
-                    ).length;
-                    return (
-                      <span
-                        key={sName}
-                        className="px-1.5 py-0.2 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20 font-medium"
-                      >
-                        {sName}: {count}
-                      </span>
-                    );
-                  })}
-                </div>
+              {selectedStoreStateCount > 0 && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20">
+                  {selectedStoreStateCount} store
+                </span>
+              )}
+              {selectedHookStateCount > 0 && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20">
+                  {selectedHookStateCount} hook
+                </span>
               )}
             </div>
             <Button
@@ -1163,7 +1835,7 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                 setLocalPickerStates(null);
                 setIsPickerOpen(false);
               }}
-              className="h-8 text-xs px-4"
+              className="h-8 text-xs px-4 shrink-0"
             >
               Done
             </Button>

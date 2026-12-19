@@ -507,7 +507,7 @@ export const SectionBlock = ({
                 });
               }}
               className="text-[8px] font-mono px-1 py-0.2 rounded border bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 border-cyan-500/30 font-medium cursor-pointer transition-colors"
-              title={`${section.stateObjects!.length} Zustand store field${section.stateObjects!.length === 1 ? "" : "s"} rendered (Click to configure state)`}
+              title={`${section.stateObjects!.length} state variable${section.stateObjects!.length === 1 ? "" : "s"} rendered (Click to configure state)`}
             >
               {section.stateObjects!.length} {section.stateObjects!.length === 1 ? "state" : "states"}
             </button>
@@ -592,7 +592,7 @@ export const SectionBlock = ({
               ))}
             </div>
           )}
-          {/* Subsection 1: Rendered Store State (Zustand) */}
+          {/* Subsection 1: Render State (Zustand & Hooks) */}
           <SectionStateObjectsList
             nodeId={nodeId}
             section={section}
