@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { Handle, Position } from "@xyflow/react";
 import { Anchor, Check, Plus, X } from "lucide-react";
 import type {
   BackendNode,
@@ -11,8 +12,11 @@ import type {
   WebAppZone,
 } from "@workspace/canvas/types";
 import {
+  CANVAS_ROW_HANDLE_CLASS,
+  CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   generateCanvasId,
   getHookOutHandle,
+  getSectionHookInHandle,
   resolveEffectiveShareMode,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -132,32 +136,24 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
     );
 
     const sourceHandle = getHookOutHandle(hook.id);
+    const targetHandle = getSectionHookInHandle(section.id, hook.id);
     if (already) {
-      // Remove page edge only if no other section on this page still references this hook
-      const usedElsewhere = sections.some(
-        (s) =>
-          s.id !== section.id &&
-          (s.hookRefs || []).some(
-            (r) => r.hookNodeId === hookNode.id && r.hookId === hook.id,
-          ),
-      );
-      if (!usedElsewhere) {
-        edges
-          .filter(
-            (e) =>
-              e.source === hookNode.id &&
-              e.target === nodeId &&
-              e.sourceHandle === sourceHandle &&
-              e.type === "hook-reference",
-          )
-          .forEach((e) => deleteEdge(e.id));
-      }
+      edges
+        .filter(
+          (e) =>
+            e.source === hookNode.id &&
+            e.target === nodeId &&
+            e.sourceHandle === sourceHandle &&
+            (e.targetHandle === targetHandle || e.targetHandle === "page-in"),
+        )
+        .forEach((e) => deleteEdge(e.id));
     } else {
       const edgeExists = edges.some(
         (e) =>
           e.source === hookNode.id &&
           e.target === nodeId &&
-          e.sourceHandle === sourceHandle,
+          e.sourceHandle === sourceHandle &&
+          e.targetHandle === targetHandle,
       );
       if (!edgeExists) {
         addEdge({
@@ -165,13 +161,14 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
           source: hookNode.id,
           target: nodeId,
           sourceHandle,
-          targetHandle: "page-in",
+          targetHandle,
           type: "hook-reference",
           data: {
             hookId: hook.id,
             hookName: hook.name,
             hookType: hook.hookType,
             hookScope: scope,
+            sectionId: section.id,
           },
         });
       }
@@ -329,7 +326,26 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
           </button>
         </div>
       ) : (
-        <div className="px-2.5 py-1.5 flex flex-wrap gap-1">
+        <div className="relative px-2.5 py-1.5 flex flex-wrap gap-1">
+          {hookRefs.map((ref) => {
+            const targetHandle = getSectionHookInHandle(section.id, ref.hookId);
+            const scope: HookScope = ref.hookScope || "zone";
+            return (
+              <Handle
+                key={`handle-${targetHandle}`}
+                type="target"
+                position={Position.Left}
+                id={targetHandle}
+                className={cn(
+                  CANVAS_ROW_HANDLE_CLASS,
+                  CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                  "!border-2 !border-background transition-all",
+                  scope === "app" ? "!bg-amber-500" : "!bg-sky-500",
+                )}
+                style={{ top: "50%" }}
+              />
+            );
+          })}
           {hookRefs.map((ref) => {
             const hookNode = nodes.find((n) => n.id === ref.hookNodeId && n.type === "hook");
             const items: HookItem[] = Array.isArray(hookNode?.data?.reactHooks)

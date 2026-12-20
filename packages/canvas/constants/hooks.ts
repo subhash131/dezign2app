@@ -346,6 +346,12 @@ export function getHookInHandle(hookId: string): string {
   return `${HOOK_IN_HANDLE_PREFIX}${hookId}`;
 }
 
+export const SECTION_HOOK_IN_HANDLE_PREFIX = "section-hook-in-";
+
+export function getSectionHookInHandle(sectionId: string, hookId: string): string {
+  return `${SECTION_HOOK_IN_HANDLE_PREFIX}${sectionId}-${hookId}`;
+}
+
 export function parseHookHandleId(
   handleId?: string | null,
 ): { direction: "in" | "out"; hookId: string } | null {

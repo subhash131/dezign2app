@@ -8,6 +8,7 @@ import {
   CANVAS_ROW_HANDLE_CLASS,
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+  getSectionHookInHandle,
 } from "@workspace/canvas/constants";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { generateId } from "../../../common";
@@ -135,7 +136,7 @@ export const SectionBlock = ({
     if (typeof updateNodeInternals === "function") {
       updateNodeInternals(nodeId);
     }
-  }, [isOpen, section.actions, section.stateObjects, nodeId, updateNodeInternals]);
+  }, [isOpen, section.actions, section.stateObjects, section.hookRefs, nodeId, updateNodeInternals]);
 
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
 
@@ -284,6 +285,21 @@ export const SectionBlock = ({
         {/* Collapsed Handles: keep edges anchored to the section header when collapsed */}
         {!isOpen && (
           <>
+            {(section.hookRefs || []).map((ref) => (
+              <Handle
+                key={`collapsed-hook-${ref.hookId}`}
+                type="target"
+                position={Position.Left}
+                id={getSectionHookInHandle(section.id, ref.hookId)}
+                className={cn(
+                  CANVAS_ROW_HANDLE_CLASS,
+                  CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                  "!border-2 !border-background",
+                  ref.hookScope === "app" ? "!bg-amber-500" : "!bg-sky-500",
+                )}
+                style={{ top: "50%" }}
+              />
+            ))}
             {section.actions.map((act) => {
               const evtStr = act.event || "";
               const evtLower = evtStr.toLowerCase();

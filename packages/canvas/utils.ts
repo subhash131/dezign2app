@@ -450,6 +450,11 @@ export function classifyHandle(
     return handleDirection === "target" ? "store-in" : "store-out";
   }
 
+  // --- WebPage Section Hook Subscriptions ---
+  if (id.startsWith("section-hook-in-")) {
+    return handleDirection === "source" ? "hook-out" : "page-section-in";
+  }
+
   // --- WebPage Section State Subscriptions ---
   if (
     id.startsWith("section-state-in-") ||
