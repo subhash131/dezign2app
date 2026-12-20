@@ -1,6 +1,12 @@
 import { describe, it, expect } from "vitest";
+import ts from "typescript";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { compileMonorepo } from "../compileMonorepo";
+import {
+  compileFrontendNodes,
+  generateContextProviderFile,
+  generateHookFile,
+} from "../compileFrontendHelpers";
 
 describe("Frontend Hooks Compilation", () => {
   it("compiles app-scoped hooks to packages/ui/ and zone-scoped hooks to their owning apps", () => {
@@ -125,7 +131,9 @@ describe("Frontend Hooks Compilation", () => {
           {
             id: "h-admin-stats",
             name: "useAdminStats",
-            hookType: "useContext",
+            hookType: "useSyncExternalStore",
+            valueType: "number",
+            initialValue: "0",
           },
         ],
       },
@@ -145,7 +153,9 @@ describe("Frontend Hooks Compilation", () => {
           {
             id: "h-cart-sync",
             name: "useCartSync",
-            hookType: "useEffect",
+            hookType: "custom",
+            code: "useEffect(() => {\n  return () => {};\n}, []);\nreturn { synced: true };",
+            returnSchema: [{ id: "r1", name: "synced", type: "boolean", required: true }],
           },
         ],
       },
@@ -215,24 +225,19 @@ describe("Frontend Hooks Compilation", () => {
     expect(storeHomePage).toContain("useMemo");
     expect(storeHomePage).toContain("sortedItems");
 
-    // 2. Zone useContext emits Context Provider and mounts in ZoneProviders.tsx + layout.tsx
-    expect(fileMap.has("apps/admin-portal/context/AdminStatsContext.tsx")).toBe(true);
-    const adminCtx = fileMap.get("apps/admin-portal/context/AdminStatsContext.tsx")!;
-    expect(adminCtx).toContain("export function AdminStatsProvider");
-    expect(adminCtx).toContain("export function useAdminStats");
-    expect(fileMap.has("apps/admin-portal/hooks/useAdminStats.ts")).toBe(false);
+    // 2. Zone useSyncExternalStore emits standalone custom hook (never a Context Provider)
+    expect(fileMap.has("apps/admin-portal/hooks/useAdminStats.ts")).toBe(true);
+    const adminHook = fileMap.get("apps/admin-portal/hooks/useAdminStats.ts")!;
+    expect(adminHook).toContain("export function useAdminStats");
+    expect(adminHook).toContain("useSyncExternalStore");
+    expect(fileMap.has("apps/admin-portal/context/AdminStatsContext.tsx")).toBe(false);
 
-    const adminZoneProviders = fileMap.get("apps/admin-portal/app/(private)/_components/ZoneProviders.tsx") || "";
-    expect(adminZoneProviders).toContain("AdminStatsProvider");
-    const adminLayout = fileMap.get("apps/admin-portal/app/(private)/layout.tsx") || "";
-    expect(adminLayout).toContain("<ZoneProviders>");
-
-    // 3. Zone useEffect defaults to custom hook module
+    // 3. Zone custom hook with useEffect emits standalone custom hook module
     expect(fileMap.has("apps/storefront/hooks/useCartSync.ts")).toBe(true);
     expect(fileMap.get("apps/storefront/hooks/useCartSync.ts")!).toContain("useEffect");
 
     // 4. App isolation
-    expect(fileMap.has("apps/storefront/context/AdminStatsContext.tsx")).toBe(false);
+    expect(fileMap.has("apps/storefront/hooks/useAdminStats.ts")).toBe(false);
     expect(fileMap.has("apps/admin-portal/hooks/useCartSync.ts")).toBe(false);
 
     // 5. Section localHooks inlined (forcing client boundary on that section)
@@ -250,5 +255,287 @@ describe("Frontend Hooks Compilation", () => {
     expect(ctrlEntry).toBeDefined();
     expect(ctrlEntry![1]).toContain("derivedLabel");
     expect(ctrlEntry![1]).toContain("useMemo");
+  });
+
+  it("throws on invalid hook types (including useState) inside app/zone HookNodes", () => {
+    const badRefNode: BackendNode = {
+      id: "hooks-bad-ref",
+      type: "hook",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Bad App Hooks",
+        scope: "app",
+        reactHooks: [{ id: "h-ref", name: "myRef", hookType: "useRef" }],
+      },
+    };
+    const badStateNode: BackendNode = {
+      id: "hooks-bad-state",
+      type: "hook",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Bad App State",
+        scope: "zone",
+        reactHooks: [{ id: "h-state", name: "count", hookType: "useState" }],
+      },
+    };
+    expect(() => compileFrontendNodes([badRefNode])).toThrow(/not allowed at "app" scope/i);
+    expect(() => compileFrontendNodes([badStateNode])).toThrow(/not allowed at "zone" scope/i);
+  });
+
+  it("avoids filename collisions for same-named hooks across zones", () => {
+    const app: BackendNode = {
+      id: "app-1",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Main", appSlug: "main" },
+    };
+    const zoneA: BackendNode = {
+      id: "hooks-a",
+      type: "hook",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Zone A Hooks",
+        scope: "zone",
+        targetWebAppId: "app-1",
+        zoneId: "zone-public",
+        reactHooks: [{ id: "ha", name: "useFilter", hookType: "custom" }],
+      },
+    };
+    const zoneB: BackendNode = {
+      id: "hooks-b",
+      type: "hook",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: "Zone B Hooks",
+        scope: "zone",
+        targetWebAppId: "app-1",
+        zoneId: "zone-private",
+        reactHooks: [{ id: "hb", name: "useFilter", hookType: "custom" }],
+      },
+    };
+    const compiled = compileFrontendNodes([app, zoneA, zoneB]);
+    const files = (compiled.appLocalFiles.get("main") || []).map((f) => f.filename);
+    expect(new Set(files).size).toBe(2);
+  });
+
+  it("prevents duplicate section imports and excludes malformed section-hook-in page edges", () => {
+    const app: BackendNode = {
+      id: "app-1",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "App", appSlug: "app" },
+    };
+    const sharedHooks: BackendNode = {
+      id: "hooks-1",
+      type: "hook",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Shared App Hooks",
+        scope: "app",
+        targetWebAppId: "app-1",
+        reactHooks: [
+          {
+            id: "h-shared",
+            name: "useCount",
+            hookType: "custom",
+            returnSchema: [{ id: "r1", name: "count", type: "number", required: true }],
+          },
+        ],
+      },
+    };
+    const page: BackendNode = {
+      id: "page-1",
+      type: "webPage",
+      position: { x: 0, y: 100 },
+      fractionalIndex: "a2",
+      data: {
+        label: "/",
+        appSlug: "app",
+        isRoot: true,
+        zoneId: "zone-public",
+        sections: [
+          {
+            id: "sec-1",
+            name: "CounterSection",
+            renderMode: "client",
+            separateUiAndCode: true,
+            actions: [],
+            hookRefs: [{ hookNodeId: "hooks-1", hookId: "h-shared", hookName: "count", hookScope: "app" }],
+            stateObjects: [{ id: "st-1", name: "count", type: "number", hookId: "h-shared" }],
+            localHooks: [
+              { id: "lh-1", name: "localNum", hookType: "useState", valueType: "number", initialValue: "1" },
+              { id: "lh-2", name: "syncEffect", hookType: "useEffect", code: "return () => {};" },
+            ],
+          },
+        ],
+      },
+    };
+    const edges: BackendEdge[] = [
+      { id: "e-conn", source: "app-1", target: "page-1", type: "connection", fractionalIndex: "e0" },
+      {
+        id: "e-sec",
+        source: "hooks-1",
+        target: "page-1",
+        sourceHandle: "hook-out-h-shared",
+        targetHandle: "section-hook-in:sec-1:bad:extra",
+        type: "hook-reference",
+        fractionalIndex: "e1",
+        data: { hookId: "h-shared" },
+      },
+    ];
+
+    const result = compileMonorepo([app, sharedHooks, page], [], [], edges, [], "DedupeTest");
+    const fileMap = new Map(result.files.map((f) => [f.filename, f.content]));
+
+    const pageCode = fileMap.get("apps/app/app/(public)/page.tsx") || "";
+    expect(pageCode).not.toContain("useCount");
+
+    const secEntry = [...fileMap.entries()].find(
+      ([k]) => k.toLowerCase().includes("counter") && k.endsWith(".tsx"),
+    );
+    expect(
+      secEntry,
+      `Available app files: ${[...fileMap.keys()].filter((k) => k.startsWith("apps/app/")).join(", ")}`,
+    ).toBeDefined();
+    const importMatches = secEntry![1].match(/import \{ useCount \}/g) || [];
+    expect(importMatches).toHaveLength(1);
+    expect(secEntry![1]).toContain("const countResult = useCount();");
+
+    const ctrlEntry = [...fileMap.entries()].find(([k]) => k.endsWith("Controller.ts"));
+    expect(ctrlEntry).toBeDefined();
+    expect(ctrlEntry![1]).toContain("return { localNum, setLocalNum };");
+    expect(ctrlEntry![1]).not.toContain("syncEffect");
+  });
+
+  it("emits type-safe TypeScript for providers and hook files (real tsc diagnostics)", () => {
+    const samples: Array<{ filename: string; content: string }> = [
+      (() => {
+        const res = generateContextProviderFile(
+          { id: "p1", name: "count", hookType: "useState", valueType: "number", initialValue: "0" },
+          "app",
+        );
+        return { filename: res.file.filename, content: res.file.content };
+      })(),
+      (() => {
+        const res = generateContextProviderFile(
+          {
+            id: "p2",
+            name: "cart",
+            hookType: "useReducer",
+            valueType: "number",
+            initialValue: "0",
+            actions: [{ id: "a1", name: "INC" }],
+          },
+          "app",
+        );
+        return { filename: res.file.filename, content: res.file.content };
+      })(),
+      (() => {
+        const res = generateContextProviderFile(
+          { id: "p3", name: "untypedReducer", hookType: "useReducer" },
+          "app",
+        );
+        return { filename: res.file.filename, content: res.file.content };
+      })(),
+      generateHookFile({ id: "h1", name: "useCount", hookType: "useState", valueType: "number", initialValue: "0" }),
+      generateHookFile({ id: "h2", name: "useCart", hookType: "useReducer", valueType: "number", initialValue: "0", actions: [{ id: "a1", name: "INC" }] }),
+      generateHookFile({ id: "h3", name: "useStatus", hookType: "useFormStatus" }),
+      generateHookFile({ id: "h4", name: "useExternal", hookType: "useSyncExternalStore", valueType: "number", initialValue: "0" }),
+      generateHookFile({ id: "h5", name: "useTrans", hookType: "useTransition" }),
+      generateHookFile({ id: "h6", name: "useOpt", hookType: "useOptimistic", valueType: "string", initialValue: '""' }),
+      generateHookFile({ id: "h7", name: "useAct", hookType: "useActionState", valueType: "string", initialValue: '""' }),
+      generateHookFile({ id: "h8", name: "useEff", hookType: "useEffect", code: "return () => {};" }),
+      generateHookFile({
+        id: "h9",
+        name: "useCustomTyped",
+        hookType: "custom",
+        code: "const [open, setOpen] = useState(false);\nreturn { open, setOpen };",
+        returnSchema: [
+          { id: "r1", name: "open", type: "boolean", required: true },
+          { id: "r2", name: "setOpen", type: "(v: boolean) => void", required: true },
+        ],
+      }),
+    ];
+
+    const reactStub = `
+      declare module "react" {
+        export type ReactNode = string | number | boolean | null | undefined;
+        export type SetStateAction<S> = S | ((prevState: S) => S);
+        export type Dispatch<A> = (value: A) => void;
+        export type TransitionStartFunction = (callback: () => void) => void;
+        export interface Context<T> { Provider: (props: { value: T; children?: ReactNode }) => ReactNode; }
+        export function createContext<T>(defaultValue: T): Context<T>;
+        export function useContext<T>(context: Context<T>): T;
+        export function useState<S>(initialState: S | (() => S)): [S, Dispatch<SetStateAction<S>>];
+        export function useReducer<S, A>(reducer: (prev: S, action: A) => S, initialState: S): [S, Dispatch<A>];
+        export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T;
+        export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+        export function useTransition(): [boolean, TransitionStartFunction];
+        export function useOptimistic<State, Action = State>(passthrough: State, reducer: (state: State, action: Action) => State): [State, (action: Action) => void];
+        export function useActionState<State, Payload>(action: (state: State, payload: Payload) => State | Promise<State>, initialState: State): [State, (payload: Payload) => void, boolean];
+        export function useSyncExternalStore<Snapshot>(subscribe: (onStoreChange: () => void) => () => void, getSnapshot: () => Snapshot, getServerSnapshot?: () => Snapshot): Snapshot;
+        const React: {
+          ReactNode: ReactNode;
+          SetStateAction: SetStateAction<unknown>;
+          Dispatch: Dispatch<unknown>;
+          TransitionStartFunction: TransitionStartFunction;
+        };
+        export default React;
+        export namespace React {
+          export type ReactNode = string | number | boolean | null | undefined;
+          export type SetStateAction<S> = S | ((prevState: S) => S);
+          export type Dispatch<A> = (value: A) => void;
+          export type TransitionStartFunction = (callback: () => void) => void;
+        }
+      }
+      declare module "react-dom" {
+        export function useFormStatus(): { pending: boolean; data: FormData | null; method: string | null; action: string | null };
+      }
+    `;
+
+    const fileContents = new Map<string, string>();
+    fileContents.set("/virtual/stubs.d.ts", reactStub);
+    samples.forEach((s, idx) => {
+      fileContents.set(`/virtual/sample_${idx}_${s.filename.replace(/\//g, "_")}`, s.content);
+    });
+
+    const compilerOptions: ts.CompilerOptions = {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      jsx: ts.JsxEmit.ReactJSX,
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+    };
+
+    const defaultHost = ts.createCompilerHost(compilerOptions);
+    const host: ts.CompilerHost = {
+      ...defaultHost,
+      fileExists: (f) => fileContents.has(f) || defaultHost.fileExists(f),
+      readFile: (f) => fileContents.get(f) ?? defaultHost.readFile(f),
+      getSourceFile: (f, langVersion) => {
+        const text = fileContents.get(f);
+        if (text !== undefined) return ts.createSourceFile(f, text, langVersion);
+        return defaultHost.getSourceFile(f, langVersion);
+      },
+    };
+
+    const program = ts.createProgram(Array.from(fileContents.keys()), compilerOptions, host);
+    const diagnostics = ts
+      .getPreEmitDiagnostics(program)
+      .filter((d) => !d.file || d.file.fileName.startsWith("/virtual/sample_"))
+      .filter((d) => d.code !== 2875 && d.code !== 2307); // ignore missing react/jsx-runtime in virtual host
+    const formatted = diagnostics.map(
+      (d) => `${d.file?.fileName ?? ""}: TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`,
+    );
+    expect(formatted).toEqual([]);
   });
 });

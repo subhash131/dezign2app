@@ -1,7 +1,16 @@
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { CompiledFile, Endpoint, HookItem, HookScope } from "@workspace/canvas/types";
-import { resolveEffectiveShareMode } from "@workspace/canvas";
+import {
+  assertHookAllowedInScope,
+  getHookEmissionRank,
+  resolveEffectiveShareMode,
+} from "@workspace/canvas";
 import { toPascalCase, toVarName } from "./utils";
+
+export interface HookExportBinding {
+  name: string;
+  tsType: string;
+}
 
 export interface CompiledProviderMeta {
   scope: "app" | "zone";
@@ -12,6 +21,7 @@ export interface CompiledProviderMeta {
   hookSymbol: string;
   importPath: string;
   isGlobalPackage: boolean;
+  exports: HookExportBinding[];
 }
 
 export interface CompiledCustomHookMeta {
@@ -45,6 +55,117 @@ export interface HookDeclarationResult {
   reactImports: string[];
   reactDomImports: string[];
   symbolName: string;
+  /** Public bindings declared by this hook (empty for pure effects, useDebugValue, useImperativeHandle). */
+  exports: HookExportBinding[];
+  /** Reactive value identifiers safe to place in a useMemo dependency array when wrapping in a Provider. */
+  stateDeps: string[];
+}
+
+const KNOWN_REACT_IMPORTS = new Set([
+  "useState",
+  "useReducer",
+  "useActionState",
+  "useOptimistic",
+  "useContext",
+  "useRef",
+  "useImperativeHandle",
+  "useEffect",
+  "useLayoutEffect",
+  "useInsertionEffect",
+  "useMemo",
+  "useCallback",
+  "useTransition",
+  "useDeferredValue",
+  "useId",
+  "useSyncExternalStore",
+  "useDebugValue",
+  "use",
+  "createContext",
+]);
+
+const KNOWN_REACT_DOM_IMPORTS = new Set(["useFormStatus"]);
+
+/**
+ * Browser-safe lexer that scans user hook code for called React / react-dom hook identifiers,
+ * skipping comments, strings, template literals, and property accesses (e.g. `obj.useState(`).
+ */
+export function detectReactHookImportsFromCode(code: string): {
+  reactImports: string[];
+  reactDomImports: string[];
+} {
+  const reactFound = new Set<string>();
+  const domFound = new Set<string>();
+  const len = code.length;
+  let i = 0;
+
+  while (i < len) {
+    const ch = code[i]!;
+    const next = code[i + 1];
+
+    // Line comment
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < len && code[i] !== "\n") i += 1;
+      continue;
+    }
+    // Block comment
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < len && !(code[i] === "*" && code[i + 1] === "/")) i += 1;
+      i += 2;
+      continue;
+    }
+    // String or template literal
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      i += 1;
+      while (i < len) {
+        if (code[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (code[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    // Identifier
+    if (/[a-zA-Z_$]/.test(ch)) {
+      const start = i;
+      i += 1;
+      while (i < len && /[a-zA-Z0-9_$]/.test(code[i]!)) i += 1;
+      const ident = code.slice(start, i);
+
+      if (KNOWN_REACT_IMPORTS.has(ident) || KNOWN_REACT_DOM_IMPORTS.has(ident)) {
+        // Check preceding non-whitespace character is not '.'
+        let prevIdx = start - 1;
+        while (prevIdx >= 0 && /\s/.test(code[prevIdx]!)) prevIdx -= 1;
+        const isPropAccess = prevIdx >= 0 && code[prevIdx] === ".";
+
+        // Check following non-whitespace character is '(' or '<' (generic call)
+        let afterIdx = i;
+        while (afterIdx < len && /\s/.test(code[afterIdx]!)) afterIdx += 1;
+        const afterChar = code[afterIdx];
+        const isCall = afterChar === "(" || afterChar === "<";
+
+        if (!isPropAccess && isCall) {
+          if (KNOWN_REACT_IMPORTS.has(ident)) reactFound.add(ident);
+          if (KNOWN_REACT_DOM_IMPORTS.has(ident)) domFound.add(ident);
+        }
+      }
+      continue;
+    }
+
+    i += 1;
+  }
+
+  return {
+    reactImports: Array.from(reactFound),
+    reactDomImports: Array.from(domFound),
+  };
 }
 
 function mapTypeToTs(type?: string): string {
@@ -97,61 +218,47 @@ function defaultLiteralForType(type?: string, initialValue?: string): string {
   return '""';
 }
 
-function formatDepsArray(deps?: string[]): string {
-  const clean = (deps || []).map((d) => d.trim()).filter(Boolean);
+function formatDepsArray(deps?: string[]): string | null {
+  if (!deps || deps.length === 0) return null;
+  const clean = deps.map((d) => d.trim()).filter(Boolean);
+  if (clean.length === 0) return null;
   return `[${clean.join(", ")}]`;
 }
 
-/**
- * Deterministic ordering for inline React hooks inside a component or controller hook:
- * 1) Context consumers & custom hooks
- * 2) State / refs / IDs / transitions
- * 3) Derived values (useMemo / useCallback / useDeferredValue)
- * 4) Effects (useInsertionEffect / useLayoutEffect / useEffect)
- */
-export function sortHooksByEmissionOrder(hooks: HookItem[]): HookItem[] {
-  const rank = (hookType: HookItem["hookType"]): number => {
-    if (hookType === "useContext" || hookType === "custom" || hookType === "use") return 1;
-    if (
-      hookType === "useState" ||
-      hookType === "useReducer" ||
-      hookType === "useRef" ||
-      hookType === "useId" ||
-      hookType === "useTransition" ||
-      hookType === "useActionState" ||
-      hookType === "useOptimistic" ||
-      hookType === "useSyncExternalStore" ||
-      hookType === "useFormStatus"
-    ) {
-      return 2;
-    }
-    if (
-      hookType === "useMemo" ||
-      hookType === "useCallback" ||
-      hookType === "useDeferredValue" ||
-      hookType === "useImperativeHandle"
-    ) {
-      return 3;
-    }
-    return 4;
-  };
-  return [...hooks].sort((a, b) => rank(a.hookType) - rank(b.hookType));
+function sanitizeStateVarName(rawName?: string, fallback = "value"): string {
+  const stripped = (rawName || "").trim().replace(/^use(?=[A-Z_])/, "");
+  const clean = toVarName(stripped || fallback);
+  return clean || fallback;
 }
 
 /**
- * Generates real inline TypeScript/React hook declaration lines for a HookItem.
+ * Deterministic ordering for inline React hooks inside a component or controller hook,
+ * driven directly by `emissionRank` in `REACT_HOOK_CATALOG`.
+ */
+export function sortHooksByEmissionOrder(hooks: HookItem[]): HookItem[] {
+  return [...hooks].sort(
+    (a, b) => getHookEmissionRank(a.hookType) - getHookEmissionRank(b.hookType),
+  );
+}
+
+/**
+ * Single source of truth for generating TypeScript/React hook declarations and their
+ * exported bindings. Used by inline components, controller hooks, Context Providers,
+ * and standalone custom hook files.
  */
 export function generateHookDeclarationLines(
   hook: HookItem,
   endpoints: (Endpoint & { nodeId: string })[] = [],
-  options?: { indent?: string },
+  options?: { indent?: string; forProvider?: boolean },
 ): HookDeclarationResult {
   const indent = options?.indent ?? "  ";
-  const varName = toVarName(hook.name || "hookValue");
+  const varName = options?.forProvider
+    ? sanitizeStateVarName(hook.name, "value")
+    : toVarName(hook.name || "hookValue");
   const pascal = toPascalCase(varName);
   const tsType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
   const initVal = defaultLiteralForType(hook.valueType, hook.initialValue);
-  const deps = formatDepsArray(hook.deps);
+  const explicitDeps = formatDepsArray(hook.deps);
   const reactImports = new Set<string>();
   const reactDomImports = new Set<string>();
   const lines: string[] = [];
@@ -168,14 +275,21 @@ export function generateHookDeclarationLines(
       const setter = hook.setterName?.trim()
         ? toVarName(hook.setterName.trim())
         : `set${pascal}`;
-      const typeArg = hook.valueType ? `<${tsType}>` : "";
-      lines.push(`${indent}const [${varName}, ${setter}] = useState${typeArg}(${initVal});`);
+      const stateType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
+      const typeArg = hook.valueType ? `<${stateType}>` : "<unknown>";
+      const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "undefined";
+      lines.push(`${indent}const [${varName}, ${setter}] = useState${typeArg}(${initExpr});`);
       return {
         lines,
         helperLines,
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [
+          { name: varName, tsType: stateType },
+          { name: setter, tsType: `React.Dispatch<React.SetStateAction<${stateType}>>` },
+        ],
+        stateDeps: [varName],
       };
     }
 
@@ -184,6 +298,9 @@ export function generateHookDeclarationLines(
       const stateTypeName = `${pascal}State`;
       const actionTypeName = `${pascal}Action`;
       const reducerName = `${varName}Reducer`;
+      const dispatchVar = `dispatch${pascal}`;
+      const stateType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
+      const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "undefined";
       const actions = hook.actions || [];
       const unionArms =
         actions.length > 0
@@ -195,39 +312,63 @@ export function generateHookDeclarationLines(
               )
               .join(" | ")
           : `{ type: "RESET" }`;
-      const switchCases =
-        actions.length > 0
-          ? actions
-              .map((a) => `    case ${JSON.stringify(a.name)}:\n      return state;`)
+      const reducerBody =
+        hook.code && hook.code.trim()
+          ? hook.code
+              .split("\n")
+              .map((l) => `  ${l}`)
               .join("\n")
-          : `    case "RESET":\n      return state;`;
+          : `  switch (action.type) {\n${
+              actions.length > 0
+                ? actions
+                    .map((a) => `    case ${JSON.stringify(a.name)}:\n      return state;`)
+                    .join("\n")
+                : `    case "RESET":\n      return state;`
+            }\n    default:\n      return state;\n  }`;
 
-      helperLines.push(`type ${stateTypeName} = ${tsType};`);
-      helperLines.push(`type ${actionTypeName} = ${unionArms};`);
+      helperLines.push(`export type ${stateTypeName} = ${stateType};`);
+      helperLines.push(`export type ${actionTypeName} = ${unionArms};`);
       helperLines.push(
-        `function ${reducerName}(state: ${stateTypeName}, action: ${actionTypeName}): ${stateTypeName} {\n  switch (action.type) {\n${switchCases}\n    default:\n      return state;\n  }\n}`,
+        `function ${reducerName}(state: ${stateTypeName}, action: ${actionTypeName}): ${stateTypeName} {\n${reducerBody}\n}`,
       );
-      lines.push(`${indent}const [${varName}, dispatch${pascal}] = useReducer(${reducerName}, ${initVal});`);
+      lines.push(
+        `${indent}const [${varName}, ${dispatchVar}] = useReducer(${reducerName}, ${initExpr});`,
+      );
       return {
         lines,
         helperLines,
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [
+          { name: varName, tsType: stateTypeName },
+          { name: dispatchVar, tsType: `React.Dispatch<${actionTypeName}>` },
+        ],
+        stateDeps: [varName],
       };
     }
 
     case "useRef": {
       reactImports.add("useRef");
-      const typeArg = hook.valueType ? `<${tsType}>` : "";
-      const refInit = hook.initialValue !== undefined && hook.initialValue.trim() !== "" ? hook.initialValue.trim() : "null";
-      lines.push(`${indent}const ${varName} = useRef${typeArg}(${refInit});`);
+      const refType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
+      const refInit =
+        hook.initialValue !== undefined && hook.initialValue.trim() !== ""
+          ? hook.initialValue.trim()
+          : "null";
+      const refResultType =
+        refInit === "null" && !refType.includes("null")
+          ? `React.RefObject<${refType} | null>`
+          : `React.MutableRefObject<${refType}>`;
+      const refTypeArg = refInit === "null" && !refType.includes("null") ? `<${refType} | null>` : `<${refType}>`;
+      lines.push(`${indent}const ${varName} = useRef${refTypeArg}(${refInit});`);
       return {
         lines,
         helperLines,
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [{ name: varName, tsType: refResultType }],
+        stateDeps: [],
       };
     }
 
@@ -240,19 +381,23 @@ export function generateHookDeclarationLines(
               .map((l) => `${indent}  ${l}`)
               .join("\n")
           : `${indent}  return ${initVal};`;
-      lines.push(`${indent}const ${varName} = useMemo(() => {\n${body}\n${indent}}, ${deps});`);
+      const depsArg = explicitDeps ?? "[]";
+      lines.push(`${indent}const ${varName} = useMemo(() => {\n${body}\n${indent}}, ${depsArg});`);
       return {
         lines,
         helperLines,
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [{ name: varName, tsType }],
+        stateDeps: [varName],
       };
     }
 
     case "useCallback": {
       reactImports.add("useCallback");
-      const params = (hook.inputParams || [])
+      const paramList = hook.inputParams || [];
+      const params = paramList
         .map((p) => `${p.name}${p.required === false ? "?" : ""}: ${mapTypeToTs(p.type)}`)
         .join(", ");
       const body =
@@ -262,13 +407,18 @@ export function generateHookDeclarationLines(
               .map((l) => `${indent}  ${l}`)
               .join("\n")
           : `${indent}  // TODO: Implement ${varName} callback`;
-      lines.push(`${indent}const ${varName} = useCallback((${params}) => {\n${body}\n${indent}}, ${deps});`);
+      const depsArg = explicitDeps ?? "[]";
+      lines.push(
+        `${indent}const ${varName} = useCallback((${params}) => {\n${body}\n${indent}}, ${depsArg});`,
+      );
       return {
         lines,
         helperLines,
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [{ name: varName, tsType: `(${params}) => void` }],
+        stateDeps: [varName],
       };
     }
 
@@ -288,25 +438,35 @@ export function generateHookDeclarationLines(
           : boundEndpoint
             ? `${indent}  let isMounted = true;\n${indent}  fetch(${JSON.stringify(boundEndpoint.name || "/")}, { method: ${JSON.stringify((boundEndpoint.type || "GET").toUpperCase())} })\n${indent}    .then((res) => res.json())\n${indent}    .catch(() => { if (isMounted) { /* handle error */ } });\n${indent}  return () => { isMounted = false; };`
             : `${indent}  // TODO: Implement ${varName} (${hook.hookType})`;
-      lines.push(`${indent}${hook.hookType}(() => {\n${body}\n${indent}}, ${deps});`);
+      const depsSuffix = explicitDeps ? `, ${explicitDeps}` : "";
+      lines.push(`${indent}${hook.hookType}(() => {\n${body}\n${indent}}${depsSuffix});`);
       return {
         lines,
         helperLines,
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [],
+        stateDeps: [],
       };
     }
 
     case "useTransition": {
       reactImports.add("useTransition");
-      lines.push(`${indent}const [is${pascal}Pending, start${pascal}Transition] = useTransition();`);
+      const pendingName = `is${pascal}Pending`;
+      const startName = `start${pascal}Transition`;
+      lines.push(`${indent}const [${pendingName}, ${startName}] = useTransition();`);
       return {
         lines,
         helperLines,
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
-        symbolName: `start${pascal}Transition`,
+        symbolName: startName,
+        exports: [
+          { name: pendingName, tsType: "boolean" },
+          { name: startName, tsType: "React.TransitionStartFunction" },
+        ],
+        stateDeps: [pendingName],
       };
     }
 
@@ -320,6 +480,8 @@ export function generateHookDeclarationLines(
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [{ name: varName, tsType }],
+        stateDeps: [varName],
       };
     }
 
@@ -332,13 +494,18 @@ export function generateHookDeclarationLines(
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [{ name: varName, tsType: "string" }],
+        stateDeps: [varName],
       };
     }
 
     case "useOptimistic": {
       reactImports.add("useOptimistic");
+      const addName = `addOptimistic${pascal}`;
+      const optType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
+      const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "undefined";
       lines.push(
-        `${indent}const [${varName}, addOptimistic${pascal}] = useOptimistic<${tsType}, ${tsType}>(${initVal}, (_current, next) => next);`,
+        `${indent}const [${varName}, ${addName}] = useOptimistic<${optType}, ${optType}>(${initExpr}, (_current, next) => next);`,
       );
       return {
         lines,
@@ -346,11 +513,20 @@ export function generateHookDeclarationLines(
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [
+          { name: varName, tsType: optType },
+          { name: addName, tsType: `(action: ${optType}) => void` },
+        ],
+        stateDeps: [varName],
       };
     }
 
     case "useActionState": {
       reactImports.add("useActionState");
+      const actionName = `${varName}Action`;
+      const pendingName = `is${pascal}Pending`;
+      const stateType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
+      const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "undefined";
       const body =
         hook.code && hook.code.trim()
           ? hook.code
@@ -359,7 +535,7 @@ export function generateHookDeclarationLines(
               .join("\n")
           : `${indent}  return _prevState;`;
       lines.push(
-        `${indent}const [${varName}, ${varName}Action, is${pascal}Pending] = useActionState(async (_prevState: ${tsType}, _formData: FormData) => {\n${body}\n${indent}}, ${initVal});`,
+        `${indent}const [${varName}, ${actionName}, ${pendingName}] = useActionState(async (_prevState: ${stateType}, _formData: FormData) => {\n${body}\n${indent}}, ${initExpr});`,
       );
       return {
         lines,
@@ -367,6 +543,12 @@ export function generateHookDeclarationLines(
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [
+          { name: varName, tsType: stateType },
+          { name: actionName, tsType: "(payload: FormData) => void" },
+          { name: pendingName, tsType: "boolean" },
+        ],
+        stateDeps: [varName, pendingName],
       };
     }
 
@@ -379,13 +561,23 @@ export function generateHookDeclarationLines(
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [{ name: varName, tsType: "ReturnType<typeof useFormStatus>" }],
+        stateDeps: [varName],
       };
     }
 
     case "useSyncExternalStore": {
       reactImports.add("useSyncExternalStore");
+      const storeType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
+      const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "undefined";
+      const subscribeFn = `${varName}Subscribe`;
+      const fallbackConst = `${varName}FallbackSnapshot`;
+      const getSnapshotFn = `get${pascal}Snapshot`;
+      helperLines.push(`const ${fallbackConst}: ${storeType} = ${initExpr};`);
+      helperLines.push(`const ${subscribeFn} = (_onStoreChange: () => void) => () => {};`);
+      helperLines.push(`const ${getSnapshotFn} = (): ${storeType} => ${fallbackConst};`);
       lines.push(
-        `${indent}const ${varName} = useSyncExternalStore(() => () => {}, () => ${initVal}, () => ${initVal});`,
+        `${indent}const ${varName} = useSyncExternalStore(${subscribeFn}, ${getSnapshotFn}, ${getSnapshotFn});`,
       );
       return {
         lines,
@@ -393,6 +585,8 @@ export function generateHookDeclarationLines(
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [{ name: varName, tsType: storeType }],
+        stateDeps: [varName],
       };
     }
 
@@ -406,19 +600,30 @@ export function generateHookDeclarationLines(
               .map((l) => `${indent}  ${l}`)
               .join("\n")
           : `${indent}  return {};`;
-      lines.push(`${indent}useImperativeHandle(${refName}, () => {\n${body}\n${indent}}, ${deps});`);
+      const depsSuffix = explicitDeps ? `, ${explicitDeps}` : "";
+      lines.push(`${indent}useImperativeHandle(${refName}, () => {\n${body}\n${indent}}${depsSuffix});`);
       return {
         lines,
         helperLines,
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: refName,
+        exports: [],
+        stateDeps: [],
       };
     }
 
     case "use": {
       reactImports.add("use");
-      const sourceExpr = hook.initialValue?.trim() || "Promise.resolve(null)";
+      const rawSource = hook.initialValue?.trim();
+      let sourceExpr = rawSource || "";
+      if (!sourceExpr) {
+        const promiseConst = `${varName}DefaultPromise`;
+        helperLines.push(
+          `// Replace with a cached Promise or React Context.\nconst ${promiseConst}: Promise<${tsType}> = Promise.resolve(${hook.valueType ? initVal : "undefined"});`,
+        );
+        sourceExpr = promiseConst;
+      }
       lines.push(`${indent}const ${varName} = use(${sourceExpr});`);
       return {
         lines,
@@ -426,6 +631,8 @@ export function generateHookDeclarationLines(
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [{ name: varName, tsType }],
+        stateDeps: [varName],
       };
     }
 
@@ -438,6 +645,8 @@ export function generateHookDeclarationLines(
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [],
+        stateDeps: [],
       };
     }
 
@@ -450,6 +659,8 @@ export function generateHookDeclarationLines(
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: [{ name: varName, tsType }],
+        stateDeps: [varName],
       };
     }
 
@@ -457,6 +668,7 @@ export function generateHookDeclarationLines(
     default: {
       const { hookSymbol } = normalizeHookSymbol(hook.name);
       const args = (hook.inputParams || []).map((p) => p.name).join(", ");
+      const returnSchema = hook.returnSchema || [];
       lines.push(`${indent}const ${varName} = ${hookSymbol}(${args});`);
       return {
         lines,
@@ -464,109 +676,86 @@ export function generateHookDeclarationLines(
         reactImports: Array.from(reactImports),
         reactDomImports: Array.from(reactDomImports),
         symbolName: varName,
+        exports: returnSchema.map((r) => ({
+          name: r.name,
+          tsType: mapTypeToTs(r.type),
+        })),
+        stateDeps: returnSchema.length > 0 ? [varName] : [],
       };
     }
   }
 }
 
 /**
- * Generates a Context Provider module (`context/<Pascal>Context.tsx`) for hooks with shareMode === "provider".
+ * Generates a Context Provider module (`context/<Pascal>Context.tsx`) for hooks with
+ * shareMode === "provider", built directly from `generateHookDeclarationLines().exports`.
  */
 export function generateContextProviderFile(
   hook: HookItem,
   scope: "app" | "zone",
   endpoints: (Endpoint & { nodeId: string })[] = [],
+  options?: { fileBaseOverride?: string },
 ): {
   file: CompiledFile;
   providerSymbol: string;
   hookSymbol: string;
   contextSymbol: string;
   baseFilename: string;
+  exports: HookExportBinding[];
 } {
   const { hookSymbol, pascal, providerSymbol, contextSymbol } = normalizeProviderSymbols(hook);
   const valueInterfaceName = `${pascal}ContextValue`;
-  const returnSchema = hook.returnSchema || [];
+  const decl = generateHookDeclarationLines(hook, endpoints, { indent: "  ", forProvider: true });
 
-  const reactImports = new Set<string>(["createContext", "useContext", "useMemo"]);
-  const providerBodyLines: string[] = [];
-  let valueExpr = "{}";
-  let interfaceBody = "";
-
-  if (hook.hookType === "useState") {
-    reactImports.add("useState");
-    const tsType = mapTypeToTs(hook.valueType || "string");
-    const initVal = defaultLiteralForType(hook.valueType, hook.initialValue);
-    const setterName = hook.setterName?.trim()
-      ? toVarName(hook.setterName.trim())
-      : `set${pascal}`;
-    const valueField = toVarName(hook.name.replace(/^use/, "") || "value");
-    interfaceBody = `  ${valueField}: ${tsType};\n  ${setterName}: (next: ${tsType}) => void;`;
-    providerBodyLines.push(`  const [${valueField}, ${setterName}] = useState<${tsType}>(${initVal});`);
-    valueExpr = `useMemo(() => ({ ${valueField}, ${setterName} }), [${valueField}])`;
-  } else if (hook.hookType === "useReducer") {
-    const decl = generateHookDeclarationLines(hook, endpoints, { indent: "  " });
-    decl.reactImports.forEach((i) => reactImports.add(i));
-    const stateType = mapTypeToTs(hook.valueType);
-    const stateVar = toVarName(hook.name || "state");
-    const dispatchVar = `dispatch${toPascalCase(stateVar)}`;
-    interfaceBody = `  state: ${stateType};\n  dispatch: typeof ${dispatchVar};`;
-    providerBodyLines.push(...decl.lines);
-    valueExpr = `useMemo(() => ({ state: ${stateVar}, dispatch: ${dispatchVar} }), [${stateVar}])`;
-  } else {
-    const fields =
-      returnSchema.length > 0
-        ? returnSchema
-            .map((r) => `  ${r.name}${r.required === false ? "?" : ""}: ${mapTypeToTs(r.type)};`)
-            .join("\n")
-        : `  value: ${hook.valueType ? mapTypeToTs(hook.valueType) : "Record<string, unknown> | null"};\n  setValue: (next: ${hook.valueType ? mapTypeToTs(hook.valueType) : "Record<string, unknown> | null"}) => void;`;
-    interfaceBody = fields;
-
-    if (hook.code && hook.code.trim()) {
-      providerBodyLines.push(
-        ...hook.code.split("\n").map((l) => `  ${l}`),
-      );
-      valueExpr = "contextValue";
-    } else if (returnSchema.length > 0) {
-      reactImports.add("useState");
-      const defaults = returnSchema
-        .map((r) => `${r.name}: ${defaultLiteralForType(r.type)}`)
-        .join(", ");
-      providerBodyLines.push(`  const [state] = useState<${valueInterfaceName}>({ ${defaults} });`);
-      valueExpr = "state";
-    } else {
-      reactImports.add("useState");
-      const tsType = hook.valueType ? mapTypeToTs(hook.valueType) : "Record<string, unknown> | null";
-      const initVal = hook.valueType ? defaultLiteralForType(hook.valueType, hook.initialValue) : "null";
-      providerBodyLines.push(`  const [value, setValue] = useState<${tsType}>(${initVal});`);
-      valueExpr = `useMemo(() => ({ value, setValue }), [value])`;
-    }
+  const reactImports = new Set<string>(["createContext", "useContext", ...decl.reactImports]);
+  const reactDomImports = new Set<string>(decl.reactDomImports);
+  const needsReactTypeNamespace = decl.exports.some((e) => e.tsType.includes("React."));
+  if (needsReactTypeNamespace) {
+    reactImports.add("type ReactNode");
   }
 
-  const baseFilename = `context/${pascal}Context.tsx`;
+  const exports = decl.exports;
+  const interfaceBody =
+    exports.length > 0
+      ? exports.map((e) => `  ${e.name}: ${e.tsType};`).join("\n")
+      : `  // No exported context fields.`;
+
+  let providedValueLine = "  const providedValue: " + valueInterfaceName + " = {};";
+  if (exports.length > 0) {
+    reactImports.add("useMemo");
+    const fields = exports.map((e) => e.name).join(", ");
+    const deps = decl.stateDeps.length > 0 ? decl.stateDeps.join(", ") : "";
+    providedValueLine = `  const providedValue = useMemo<${valueInterfaceName}>(() => ({ ${fields} }), [${deps}]);`;
+  }
+
+  const baseFilename = options?.fileBaseOverride || `context/${pascal}Context.tsx`;
   const scopeComment = scope === "app" ? "App-scoped" : "Zone-scoped";
-  const reducerHelperBlock =
-    hook.hookType === "useReducer"
-      ? `${generateHookDeclarationLines(hook, endpoints).helperLines.join("\n\n")}\n\n`
+  const helperBlock = decl.helperLines.length > 0 ? `${decl.helperLines.join("\n\n")}\n\n` : "";
+  const reactDefault = needsReactTypeNamespace ? "React, " : "";
+  const childrenType = needsReactTypeNamespace ? "ReactNode" : "React.ReactNode";
+  const reactDomLine =
+    reactDomImports.size > 0
+      ? `import { ${Array.from(reactDomImports).join(", ")} } from "react-dom";\n`
       : "";
 
   const content = `"use client";
 
-import React, { ${Array.from(reactImports).join(", ")} } from "react";
-
-${reducerHelperBlock}export interface ${valueInterfaceName} {
+import ${reactDefault || "React, "}{ ${Array.from(reactImports).join(", ")} } from "react";
+${reactDomLine}
+${helperBlock}export interface ${valueInterfaceName} {
 ${interfaceBody}
 }
 
 export const ${contextSymbol} = createContext<${valueInterfaceName} | undefined>(undefined);
 
 export interface ${providerSymbol}Props {
-  children: React.ReactNode;
+  children: ${childrenType};
 }
 
 /** ${scopeComment} provider generated from Hook "${hook.name}". */
 export function ${providerSymbol}({ children }: ${providerSymbol}Props) {
-${providerBodyLines.join("\n")}
-  const providedValue = ${valueExpr};
+${decl.lines.join("\n")}
+${providedValueLine}
 
   return (
     <${contextSymbol}.Provider value={providedValue}>
@@ -594,18 +783,21 @@ export function ${hookSymbol}(): ${valueInterfaceName} {
     hookSymbol,
     contextSymbol,
     baseFilename,
+    exports,
   };
 }
 
 /**
  * Generates a standalone reusable TypeScript React Hook file from a HookItem.
+ * Single built-in hooks derive their Result interface and return object directly
+ * from `generateHookDeclarationLines().exports`.
  */
 export function generateHookFile(
   hook: HookItem,
   endpoints: (Endpoint & { nodeId: string })[] = [],
+  options?: { fileBaseOverride?: string },
 ): CompiledFile {
   const { hookSymbol: hookName, pascal: Pascal } = normalizeHookSymbol(hook.name);
-
   const inputParams = hook.inputParams || [];
   const returnSchema = hook.returnSchema || [];
 
@@ -621,66 +813,111 @@ export function generateHookFile(
       : "  [key: string]: string | number | boolean | null | undefined;";
 
   const returnInterfaceName = `${Pascal}Result`;
-  const returnFields =
-    returnSchema.length > 0
-      ? returnSchema
-          .map(
-            (r) =>
-              `  ${r.name}${r.required === false ? "?" : ""}: ${mapTypeToTs(r.type)};`,
-          )
-          .join("\n")
-      : `  data: Record<string, string | number | boolean | null> | null;\n  isLoading: boolean;\n  error: Error | null;`;
-
   const boundEndpoint = hook.targetEndpointId
     ? endpoints.find((e) => e.id === hook.targetEndpointId)
     : undefined;
 
   const reactImports = new Set<string>();
+  const reactDomImports = new Set<string>();
   const helperLines: string[] = [];
+  let returnFields = "";
   let body = "";
 
-  if (hook.code && hook.code.trim()) {
-    reactImports.add("useState");
-    reactImports.add("useEffect");
-    body = hook.code
-      .split("\n")
+  const isCustomFullBody =
+    (hook.hookType === "custom" || hook.hookType === "useSyncExternalStore") &&
+    Boolean(hook.code && hook.code.trim());
+
+  if (isCustomFullBody) {
+    const detected = detectReactHookImportsFromCode(hook.code!);
+    detected.reactImports.forEach((i) => reactImports.add(i));
+    detected.reactDomImports.forEach((i) => reactDomImports.add(i));
+    returnFields =
+      returnSchema.length > 0
+        ? returnSchema
+            .map(
+              (r) =>
+                `  ${r.name}${r.required === false ? "?" : ""}: ${mapTypeToTs(r.type)};`,
+            )
+            .join("\n")
+        : "  [key: string]: unknown;";
+    body = hook
+      .code!.split("\n")
       .map((l) => `  ${l}`)
       .join("\n");
-  } else if (boundEndpoint) {
+  } else if (boundEndpoint && returnSchema.length === 0) {
     reactImports.add("useState");
     reactImports.add("useEffect");
     const method = (boundEndpoint.type || "GET").toUpperCase();
     const route = boundEndpoint.name || "/";
-    body = `  const [data, setData] = useState<Record<string, string | number | boolean | null> | null>(null);\n  const [isLoading, setIsLoading] = useState<boolean>(false);\n  const [error, setError] = useState<Error | null>(null);\n\n  useEffect(() => {\n    let isMounted = true;\n    setIsLoading(true);\n    fetch("${route}", {\n      method: "${method}",\n      headers: { "Content-Type": "application/json" },\n    })\n      .then((res) => res.json())\n      .then((json: Record<string, string | number | boolean | null>) => { if (isMounted) { setData(json); setIsLoading(false); } })\n      .catch((err: Error) => { if (isMounted) { setError(err); setIsLoading(false); } });\n    return () => { isMounted = false; };\n  }, [JSON.stringify(args)]);\n\n  return { data, isLoading, error };`;
-  } else if (hook.hookType !== "custom" && hook.hookType !== "useContext") {
+    returnFields =
+      "  data: Record<string, string | number | boolean | null> | null;\n  isLoading: boolean;\n  error: Error | null;";
+    body = `  const [data, setData] = useState<Record<string, string | number | boolean | null> | null>(null);\n  const [isLoading, setIsLoading] = useState<boolean>(false);\n  const [error, setError] = useState<Error | null>(null);\n\n  useEffect(() => {\n    let isMounted = true;\n    setIsLoading(true);\n    fetch(${JSON.stringify(route)}, {\n      method: ${JSON.stringify(method)},\n      headers: { "Content-Type": "application/json" },\n    })\n      .then((res) => res.json())\n      .then((json: Record<string, string | number | boolean | null>) => { if (isMounted) { setData(json); setIsLoading(false); } })\n      .catch((err: Error) => { if (isMounted) { setError(err); setIsLoading(false); } });\n    return () => { isMounted = false; };\n  }, [JSON.stringify(args)]);\n\n  return { data, isLoading, error };`;
+  } else if (hook.hookType !== "custom") {
     const decl = generateHookDeclarationLines(hook, endpoints, { indent: "  " });
     decl.reactImports.forEach((i) => reactImports.add(i));
+    decl.reactDomImports.forEach((i) => reactDomImports.add(i));
     helperLines.push(...decl.helperLines);
-    const isEffectOnly =
-      hook.hookType === "useEffect" ||
-      hook.hookType === "useLayoutEffect" ||
-      hook.hookType === "useInsertionEffect" ||
-      hook.hookType === "useDebugValue" ||
-      hook.hookType === "useImperativeHandle";
-    body = isEffectOnly
-      ? `${decl.lines.join("\n")}\n  return { data: null, isLoading: false, error: null };`
-      : `${decl.lines.join("\n")}\n  return { data: null, isLoading: false, error: null, ${decl.symbolName} };`;
+    if (decl.exports.length > 0) {
+      returnFields = decl.exports.map((e) => `  ${e.name}: ${e.tsType};`).join("\n");
+      body = `${decl.lines.join("\n")}\n  return { ${decl.exports.map((e) => e.name).join(", ")} };`;
+    } else {
+      returnFields = "  // Effect-only hook.";
+      body = `${decl.lines.join("\n")}\n  return {};`;
+    }
   } else {
+    // Blank custom hook: typed returnSchema if provided, else standard async hook contract
     reactImports.add("useState");
-    reactImports.add("useEffect");
-    body = `  const [data, setData] = useState<Record<string, string | number | boolean | null> | null>(null);\n  const [isLoading, setIsLoading] = useState<boolean>(false);\n  const [error, setError] = useState<Error | null>(null);\n\n  // TODO: Implement ${hook.hookType} hook logic\n  return { data, isLoading, error };`;
+    if (returnSchema.length > 0) {
+      returnFields = returnSchema
+        .map(
+          (r) =>
+            `  ${r.name}${r.required === false ? "?" : ""}: ${mapTypeToTs(r.type)};`,
+        )
+        .join("\n");
+      const defaults = returnSchema
+        .map((r) => `    ${r.name}: ${defaultLiteralForType(r.type)},`)
+        .join("\n");
+      body = `  const [state] = useState<${returnInterfaceName}>({\n${defaults}\n  });\n  return state;`;
+    } else {
+      reactImports.add("useEffect");
+      returnFields =
+        "  data: Record<string, string | number | boolean | null> | null;\n  isLoading: boolean;\n  error: Error | null;";
+      body = `  const [data, setData] = useState<Record<string, string | number | boolean | null> | null>(null);\n  const [isLoading, setIsLoading] = useState<boolean>(false);\n  const [error, setError] = useState<Error | null>(null);\n\n  // TODO: Implement custom hook logic\n  return { data, isLoading, error };`;
+    }
   }
 
-  const reactImportLine =
-    reactImports.size > 0
-      ? `import { ${Array.from(reactImports).join(", ")} } from "react";\n\n`
-      : "";
+  const needsReactTypeNamespace = returnFields.includes("React.");
+  const reactImportParts: string[] = [];
+  if (reactImports.size > 0 || needsReactTypeNamespace) {
+    const named = Array.from(reactImports);
+    if (needsReactTypeNamespace) {
+      reactImportParts.push(
+        named.length > 0
+          ? `import type React from "react";\nimport { ${named.join(", ")} } from "react";`
+          : `import type React from "react";`,
+      );
+    } else if (named.length > 0) {
+      reactImportParts.push(`import { ${named.join(", ")} } from "react";`);
+    }
+  }
+  if (reactDomImports.size > 0) {
+    reactImportParts.push(`import { ${Array.from(reactDomImports).join(", ")} } from "react-dom";`);
+  }
+  const importsBlock = reactImportParts.length > 0 ? `${reactImportParts.join("\n")}\n\n` : "";
   const helperBlock = helperLines.length > 0 ? `${helperLines.join("\n\n")}\n\n` : "";
+  const argsParam =
+    inputParams.length > 0 ? `args: ${inputInterfaceName}` : `args?: ${inputInterfaceName}`;
+  const argsInterfaceBlock =
+    inputParams.length > 0 || boundEndpoint
+      ? `export interface ${inputInterfaceName} {\n${inputFields}\n}\n\n`
+      : "";
+  const signature =
+    inputParams.length > 0 || boundEndpoint ? `${hookName}(${argsParam})` : `${hookName}()`;
 
-  const content = `"use client";\n\n${reactImportLine}${helperBlock}export interface ${inputInterfaceName} {\n${inputFields}\n}\n\nexport interface ${returnInterfaceName} {\n${returnFields}\n}\n\nexport function ${hookName}(args?: ${inputInterfaceName}): ${returnInterfaceName} {\n${body}\n}\n`;
+  const content = `"use client";\n\n${importsBlock}${helperBlock}${argsInterfaceBlock}export interface ${returnInterfaceName} {\n${returnFields}\n}\n\nexport function ${signature}: ${returnInterfaceName} {\n${body}\n}\n`;
 
   return {
-    filename: `hooks/${hookName}.ts`,
+    filename: options?.fileBaseOverride || `hooks/${hookName}.ts`,
     language: "typescript",
     content,
   };
@@ -690,6 +927,8 @@ export function generateHookFile(
  * Compiles all app- and zone-scoped HooksNode items into:
  * - Context Providers (`context/<Name>Context.tsx`) when shareMode resolves to "provider"
  * - Reusable custom hooks (`hooks/use<Name>.ts`) when shareMode resolves to "custom-hook"
+ *
+ * Strict: throws if any hook inside an app/zone HooksNode uses a hookType disallowed at that scope.
  */
 export function compileFrontendNodes(
   allNodes: BackendNode[],
@@ -702,6 +941,8 @@ export function compileFrontendNodes(
   const providersByApp = new Map<string, CompiledProviderMeta[]>();
   const customHooksByHookId = new Map<string, CompiledCustomHookMeta>();
   const providersByHookId = new Map<string, CompiledProviderMeta>();
+  const usedGlobalFilenames = new Set<string>();
+  const usedAppFilenames = new Map<string, Set<string>>();
 
   const hookNodes = allNodes.filter((n) => n.type === "hook");
   const webAppNodes = allNodes.filter((n) => n.type === "webApp");
@@ -724,21 +965,56 @@ export function compileFrontendNodes(
     );
   };
 
+  const reserveFilename = (
+    bucket: Set<string>,
+    desired: string,
+    zoneId?: string,
+  ): string => {
+    if (!bucket.has(desired)) {
+      bucket.add(desired);
+      return desired;
+    }
+    const extIdx = desired.lastIndexOf(".");
+    const stem = extIdx === -1 ? desired : desired.slice(0, extIdx);
+    const ext = extIdx === -1 ? "" : desired.slice(extIdx);
+    const slashIdx = stem.lastIndexOf("/");
+    const dir = slashIdx === -1 ? "" : stem.slice(0, slashIdx + 1);
+    const base = slashIdx === -1 ? stem : stem.slice(slashIdx + 1);
+    const prefix = zoneId ? `${toPascalCase(zoneId.replace(/^zone-/, ""))}` : "Alt";
+    let candidate = `${dir}${prefix}${base}${ext}`;
+    let counter = 2;
+    while (bucket.has(candidate)) {
+      candidate = `${dir}${prefix}${counter}${base}${ext}`;
+      counter += 1;
+    }
+    bucket.add(candidate);
+    return candidate;
+  };
+
   hookNodes.forEach((hNode) => {
     const items: HookItem[] = Array.isArray(hNode.data?.reactHooks) ? hNode.data.reactHooks : [];
     const scope: HookScope = hNode.data?.scope === "app" ? "app" : "zone";
     const isSharedGlobal = scope === "app" && !hNode.data?.targetWebAppId;
     const zoneId = scope === "zone" ? hNode.data?.zoneId : undefined;
+    const appSlug = isSharedGlobal ? undefined : getAppSlugForNode(hNode);
+    const bucket = isSharedGlobal
+      ? usedGlobalFilenames
+      : (usedAppFilenames.get(appSlug!) ??
+        (() => {
+          const s = new Set<string>();
+          usedAppFilenames.set(appSlug!, s);
+          return s;
+        })());
 
     items.forEach((hook) => {
+      assertHookAllowedInScope(hook, scope, `HooksNode "${hNode.id}"`);
       const shareMode = resolveEffectiveShareMode(hook, scope);
 
       if (shareMode === "provider") {
-        const { file, providerSymbol, hookSymbol, baseFilename } = generateContextProviderFile(
-          hook,
-          scope,
-          endpoints,
-        );
+        const { pascal } = normalizeProviderSymbols(hook);
+        const fileBaseOverride = reserveFilename(bucket, `context/${pascal}Context.tsx`, zoneId);
+        const { file, providerSymbol, hookSymbol, baseFilename, exports } =
+          generateContextProviderFile(hook, scope, endpoints, { fileBaseOverride });
         const importPath = isSharedGlobal
           ? `@workspace/ui/${baseFilename.replace(/\.tsx$/, "")}`
           : `@/${baseFilename.replace(/\.tsx$/, "")}`;
@@ -751,6 +1027,7 @@ export function compileFrontendNodes(
           hookSymbol,
           importPath,
           isGlobalPackage: isSharedGlobal,
+          exports,
         };
         providersByHookId.set(hook.id, meta);
 
@@ -761,15 +1038,15 @@ export function compileFrontendNodes(
           });
           globalProviders.push(meta);
         } else {
-          const appSlug = getAppSlugForNode(hNode);
-          if (!appLocalFiles.has(appSlug)) appLocalFiles.set(appSlug, []);
-          appLocalFiles.get(appSlug)!.push(file);
-          if (!providersByApp.has(appSlug)) providersByApp.set(appSlug, []);
-          providersByApp.get(appSlug)!.push(meta);
+          if (!appLocalFiles.has(appSlug!)) appLocalFiles.set(appSlug!, []);
+          appLocalFiles.get(appSlug!)!.push(file);
+          if (!providersByApp.has(appSlug!)) providersByApp.set(appSlug!, []);
+          providersByApp.get(appSlug!)!.push(meta);
         }
       } else {
-        const file = generateHookFile(hook, endpoints);
         const { hookSymbol } = normalizeHookSymbol(hook.name);
+        const fileBaseOverride = reserveFilename(bucket, `hooks/${hookSymbol}.ts`, zoneId);
+        const file = generateHookFile(hook, endpoints, { fileBaseOverride });
         const importPath = isSharedGlobal
           ? `@workspace/ui/${file.filename.replace(/\.ts$/, "")}`
           : `@/${file.filename.replace(/\.ts$/, "")}`;
@@ -789,9 +1066,8 @@ export function compileFrontendNodes(
             filename: `packages/ui/src/${file.filename}`,
           });
         } else {
-          const appSlug = getAppSlugForNode(hNode);
-          if (!appLocalFiles.has(appSlug)) appLocalFiles.set(appSlug, []);
-          appLocalFiles.get(appSlug)!.push(file);
+          if (!appLocalFiles.has(appSlug!)) appLocalFiles.set(appSlug!, []);
+          appLocalFiles.get(appSlug!)!.push(file);
         }
       }
     });

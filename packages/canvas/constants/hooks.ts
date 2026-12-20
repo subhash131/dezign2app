@@ -1,4 +1,12 @@
-import type { HookItem, HookScope, HookShareMode, HookType, ReactHookCategory } from "../types/web-app";
+import type {
+  AnyHookScope,
+  HookItem,
+  HookRole,
+  HookScope,
+  HookShareMode,
+  HookType,
+  ReactHookCategory,
+} from "../types/web-app";
 
 export interface ReactHookCatalogEntry {
   type: HookType;
@@ -6,11 +14,23 @@ export interface ReactHookCatalogEntry {
   category: ReactHookCategory;
   shortLabel: string;
   description: string;
-  defaultScopeHint?: "app" | "zone" | "page" | "section";
+  /** Semantic role independent of scope and compilation mode. */
+  role: HookRole;
+  /** True only for helpers legal inside a custom hook body (e.g. useDebugValue). */
+  bodyOnly?: boolean;
+  /** Deterministic emission order inside a component/controller (1=consumers, 2=state/refs, 3=derived, 4=effects). */
+  emissionRank: 1 | 2 | 3 | 4;
+  /** Scopes where a hook of this type can be created or promoted. Empty only when bodyOnly is true. */
+  allowedScopes: readonly AnyHookScope[];
+  /** Valid compilation modes at app/zone scope. Empty for component-local or bodyOnly hooks. */
+  allowedSharedModes: readonly HookShareMode[];
+  defaultScopeHint?: AnyHookScope;
   /** Default compilation shape when placed inside an app/zone HooksNode. */
   defaultShareMode?: HookShareMode;
   /** Whether calling this hook requires a "use client" boundary in Next.js App Router. */
   requiresClientBoundary?: boolean;
+  /** Optional short UX note explaining why a hook is locked or restricted. */
+  scopeNote?: string;
   supportsValue?: boolean;
   supportsDeps?: boolean;
   supportsActions?: boolean;
@@ -54,7 +74,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "state",
     shortLabel: "STATE",
     description: "Local state — declares a state variable that you can update directly.",
+    role: "defines-state",
+    emissionRank: 2,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Local to a single component instance. useState can never be shared — use a State Store or a custom hook for reusable logic.",
     supportsValue: true,
   },
   {
@@ -63,7 +89,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "state",
     shortLabel: "REDUCER",
     description: "Complex state management — update logic lives inside a reducer function.",
+    role: "defines-state",
+    emissionRank: 2,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Local to a single component instance. useReducer can never be shared — use a State Store or a custom hook for reusable logic.",
     supportsValue: true,
     supportsActions: true,
   },
@@ -73,7 +105,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "state",
     shortLabel: "ACTION",
     description: "Manage action state — updates state based on the result of a form or server action.",
+    role: "defines-state",
+    emissionRank: 2,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Local to a single form component.",
     supportsValue: true,
     supportsActions: true,
     supportsParams: true,
@@ -84,7 +122,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "state",
     shortLabel: "OPTIMISTIC",
     description: "Optimistic UI updates — shows an expected state while an async action is pending.",
+    role: "defines-state",
+    emissionRank: 2,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Local to a single component.",
     supportsValue: true,
   },
 
@@ -95,7 +139,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "context",
     shortLabel: "CONTEXT",
     description: "Consume context — reads and subscribes to a React context provided by an ancestor.",
-    defaultScopeHint: "app",
+    role: "consumes",
+    emissionRank: 1,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
+    defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Consumes an ancestor Context Provider. For shared reactive state across pages, use a State Store or useSyncExternalStore.",
     supportsValue: true,
     supportsProvider: true,
   },
@@ -107,7 +157,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "ref",
     shortLabel: "REF",
     description: "Mutable references — holds a value or DOM node without triggering re-renders.",
+    role: "defines-state",
+    emissionRank: 2,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Local to a single component instance.",
     supportsValue: true,
   },
   {
@@ -116,7 +172,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "ref",
     shortLabel: "IMPERATIVE",
     description: "Customize exposed refs — controls the handle exposed to parent components.",
+    role: "side-effect",
+    emissionRank: 3,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Local to a single component ref.",
     supportsParams: true,
   },
 
@@ -127,7 +189,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "effect",
     shortLabel: "EFFECT",
     description: "Synchronize with external systems (network, browser APIs, subscriptions).",
+    role: "side-effect",
+    emissionRank: 4,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Local to a single component file. Put reusable effect logic inside a Custom Hook.",
     supportsDeps: true,
   },
   {
@@ -136,7 +204,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "effect",
     shortLabel: "LAYOUT",
     description: "Synchronous layout effects — fires before browser repaint for DOM measurements.",
+    role: "side-effect",
+    emissionRank: 4,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Local to a single component file. Put reusable layout logic inside a Custom Hook.",
     supportsDeps: true,
   },
   {
@@ -145,7 +219,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "effect",
     shortLabel: "INSERTION",
     description: "CSS-in-JS insertion — fires before any DOM mutations.",
-    defaultScopeHint: "app",
+    role: "side-effect",
+    emissionRank: 4,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
+    defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Library-author hook for CSS-in-JS style injection; local to one component or custom hook.",
     supportsDeps: true,
   },
 
@@ -156,7 +236,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "performance",
     shortLabel: "MEMO",
     description: "Cache calculations — memoizes the result of a computation between re-renders.",
+    role: "derived",
+    emissionRank: 3,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: false,
+    scopeNote: "Local to a single component file. Put reusable derived logic inside a Custom Hook.",
     supportsValue: true,
     supportsDeps: true,
   },
@@ -166,7 +252,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "performance",
     shortLabel: "CALLBACK",
     description: "Cache functions — memoizes a function definition between re-renders.",
+    role: "derived",
+    emissionRank: 3,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: false,
+    scopeNote: "Local to a single component file. Put reusable callback logic inside a Custom Hook.",
     supportsDeps: true,
     supportsParams: true,
   },
@@ -176,7 +268,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "performance",
     shortLabel: "TRANSITION",
     description: "Non-blocking state updates — keeps the UI responsive during heavy updates.",
+    role: "defines-state",
+    emissionRank: 2,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Local to a single component.",
   },
   {
     type: "useDeferredValue",
@@ -184,7 +282,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "performance",
     shortLabel: "DEFERRED",
     description: "Defer UI updates — delays updating a non-urgent part of the UI.",
+    role: "derived",
+    emissionRank: 3,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Local to a single component.",
     supportsValue: true,
   },
 
@@ -195,7 +299,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "other",
     shortLabel: "ID",
     description: "Generate unique IDs suitable for accessibility attributes.",
+    role: "defines-state",
+    emissionRank: 2,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: false,
+    scopeNote: "SSR-safe and local to a single component instance.",
   },
   {
     type: "useSyncExternalStore",
@@ -203,7 +313,14 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "other",
     shortLabel: "EXT-STORE",
     description: "Subscribe to external stores safely with concurrent rendering.",
+    role: "consumes",
+    emissionRank: 2,
+    allowedScopes: ["app", "zone", "page", "section"],
+    allowedSharedModes: ["custom-hook"],
     defaultScopeHint: "app",
+    defaultShareMode: "custom-hook",
+    requiresClientBoundary: true,
+    scopeNote: "Always compiles as a Custom Hook because the external store is already a singleton.",
     supportsValue: true,
   },
   {
@@ -212,7 +329,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "other",
     shortLabel: "DEBUG",
     description: "Custom hook debugging — adds a label in React DevTools.",
-    defaultScopeHint: "zone",
+    role: "body-only",
+    bodyOnly: true,
+    emissionRank: 4,
+    allowedScopes: [],
+    allowedSharedModes: [],
+    requiresClientBoundary: false,
+    scopeNote: "Only valid inside a custom hook body; not selectable standalone.",
   },
 
   // React DOM Hooks
@@ -222,7 +345,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "react-dom",
     shortLabel: "FORM-STATUS",
     description: "Access parent form submission status (pending, data, method, action) from react-dom.",
+    role: "consumes",
+    emissionRank: 2,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: true,
+    scopeNote: "Must be called inside a child component rendered within a <form> (otherwise pending is always false).",
   },
 
   // React 19 API (not technically a Hook)
@@ -232,7 +361,13 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "api",
     shortLabel: "API: USE",
     description: "React 19 API (not a Hook): read a Promise or Context with conditional usage allowed.",
+    role: "consumes",
+    emissionRank: 1,
+    allowedScopes: ["page", "section"],
+    allowedSharedModes: [],
     defaultScopeHint: "page",
+    requiresClientBoundary: false,
+    scopeNote: "SSR-safe React 19 API; local to a single component.",
     supportsValue: true,
   },
 
@@ -243,22 +378,30 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     category: "custom",
     shortLabel: "CUSTOM",
     description: "Reusable custom hook combining built-in React hooks and app logic.",
+    role: "defines-state",
+    emissionRank: 1,
+    allowedScopes: ["app", "zone", "page", "section"],
+    allowedSharedModes: ["custom-hook"],
     defaultScopeHint: "zone",
+    defaultShareMode: "custom-hook",
+    requiresClientBoundary: true,
+    scopeNote: "Always compiles as a standalone custom hook module — each caller gets its own instance.",
     supportsParams: true,
   },
-];
+] satisfies ReactHookCatalogEntry[];
 
-export const REACT_HOOK_CATALOG_BY_TYPE: Record<HookType, ReactHookCatalogEntry> =
-  REACT_HOOK_CATALOG.reduce(
-    (acc, entry) => {
-      acc[entry.type] = entry;
-      return acc;
-    },
-    {} as Record<HookType, ReactHookCatalogEntry>,
-  );
+export const REACT_HOOK_CATALOG_BY_TYPE = REACT_HOOK_CATALOG.reduce(
+  (acc, entry) => {
+    acc[entry.type] = entry;
+    return acc;
+  },
+  {} as Record<HookType, ReactHookCatalogEntry>,
+) satisfies Record<HookType, ReactHookCatalogEntry>;
 
 export function isHookType(value?: string | null): value is HookType {
-  return Boolean(value && value in REACT_HOOK_CATALOG_BY_TYPE);
+  return Boolean(
+    value && Object.prototype.hasOwnProperty.call(REACT_HOOK_CATALOG_BY_TYPE, value),
+  );
 }
 
 export function getHookCatalogEntry(hookType?: string): ReactHookCatalogEntry {
@@ -268,58 +411,83 @@ export function getHookCatalogEntry(hookType?: string): ReactHookCatalogEntry {
   return REACT_HOOK_CATALOG_BY_TYPE.custom;
 }
 
-const PROVIDER_DEFAULT_TYPES = new Set<HookType>([
-  "useContext",
-  "useState",
-  "useReducer",
-  "useSyncExternalStore",
-]);
-
-const AMBIGUOUS_SHARED_HOOK_TYPES = new Set<HookType>([
-  "useState",
-  "useReducer",
-  "useEffect",
-  "useLayoutEffect",
-  "useMemo",
-  "useCallback",
-]);
-
-const SERVER_SAFE_HOOK_TYPES = new Set<HookType>(["use", "useId"]);
+/** Deterministic emission rank inside a component/controller hook (1=consumers, 2=state/refs, 3=derived, 4=effects). */
+export function getHookEmissionRank(hookType?: string): 1 | 2 | 3 | 4 {
+  return getHookCatalogEntry(hookType).emissionRank;
+}
 
 /** Whether a hook type requires a "use client" boundary in Next.js App Router. */
 export function isClientOnlyHook(hookType?: string): boolean {
-  const entry = getHookCatalogEntry(hookType);
-  if (entry.requiresClientBoundary !== undefined) return entry.requiresClientBoundary;
-  return !SERVER_SAFE_HOOK_TYPES.has(entry.type);
+  return getHookCatalogEntry(hookType).requiresClientBoundary ?? true;
 }
 
-/** Whether a hook placed at app/zone scope benefits from choosing Shared Provider vs Custom Hook. */
+/** Catalog entries allowed to be created or placed inside the given container scope. */
+export function getAllowedHookTypesForScope(scope: AnyHookScope): ReactHookCatalogEntry[] {
+  return REACT_HOOK_CATALOG.filter((entry) =>
+    (entry.allowedScopes as readonly AnyHookScope[]).includes(scope),
+  );
+}
+
+/** Whether a hook type is allowed to live in the given container scope. */
+export function canUseHookInScope(hookType: string | undefined, scope: AnyHookScope): boolean {
+  if (!hookType || !isHookType(hookType)) return false;
+  const entry = REACT_HOOK_CATALOG_BY_TYPE[hookType];
+  return (entry.allowedScopes as readonly AnyHookScope[]).includes(scope);
+}
+
+/** Whether a hook type can be promoted to an app or zone HooksNode. */
+export function canPromoteHookToScope(hookType: string | undefined, targetScope: HookScope): boolean {
+  return canUseHookInScope(hookType, targetScope);
+}
+
+/** Throws a descriptive error if a hook type is not allowed in the given container scope. */
+export function assertHookAllowedInScope(
+  hook: Pick<HookItem, "name" | "hookType">,
+  scope: AnyHookScope,
+  context?: string,
+): void {
+  if (!canUseHookInScope(hook.hookType, scope)) {
+    const where = context ? ` (${context})` : "";
+    throw new Error(
+      `Hook "${hook.name}" of type "${hook.hookType}" is not allowed at "${scope}" scope${where}.`,
+    );
+  }
+}
+
+/** Whether a hook placed at app/zone scope lets the user choose between Shared Provider and Custom Hook. */
 export function isAmbiguousSharedHook(hookType?: string): boolean {
-  return Boolean(hookType && AMBIGUOUS_SHARED_HOOK_TYPES.has(getHookCatalogEntry(hookType).type));
+  if (!hookType || !isHookType(hookType)) return false;
+  return REACT_HOOK_CATALOG_BY_TYPE[hookType].allowedSharedModes.length > 1;
 }
 
 /** Default share mode when a hook is placed in an app/zone HooksNode (without explicit shareMode). */
-export function getDefaultShareModeForHook(hook: Pick<HookItem, "hookType" | "targetEndpointId">): HookShareMode {
+export function getDefaultShareModeForHook(
+  hook: Pick<HookItem, "hookType" | "targetEndpointId">,
+): HookShareMode {
   const entry = getHookCatalogEntry(hook.hookType);
+  if (hook.targetEndpointId && (entry.allowedSharedModes as readonly HookShareMode[]).includes("custom-hook")) {
+    return "custom-hook";
+  }
   if (entry.defaultShareMode) return entry.defaultShareMode;
-  if (hook.targetEndpointId) return "custom-hook";
-  if (PROVIDER_DEFAULT_TYPES.has(entry.type)) return "provider";
-  return "custom-hook";
+  if (entry.allowedSharedModes.length > 0) return entry.allowedSharedModes[0]!;
+  return "inline";
 }
 
-/** Resolves the effective compilation shape for a hook given its container scope. */
+/**
+ * Resolves the effective compilation shape for a hook given its container scope.
+ * Strict: page & section are always "inline"; app & zone throw if the hook type is disallowed.
+ */
 export function resolveEffectiveShareMode(
-  hook: Pick<HookItem, "hookType" | "shareMode" | "targetEndpointId">,
-  scope: HookScope | "page" | "section",
+  hook: Pick<HookItem, "hookType" | "shareMode" | "targetEndpointId"> & Partial<Pick<HookItem, "name">>,
+  scope: AnyHookScope,
 ): HookShareMode {
-  if (scope === "section") return "inline";
-  if (scope === "page") {
-    if (hook.shareMode === "provider" || hook.shareMode === "custom-hook") {
-      return hook.shareMode;
-    }
-    return "inline";
-  }
-  if (hook.shareMode === "provider" || hook.shareMode === "custom-hook") {
+  if (scope === "section" || scope === "page") return "inline";
+  assertHookAllowedInScope({ name: hook.name || hook.hookType, hookType: hook.hookType }, scope);
+  const entry = getHookCatalogEntry(hook.hookType);
+  if (
+    hook.shareMode &&
+    (entry.allowedSharedModes as readonly HookShareMode[]).includes(hook.shareMode)
+  ) {
     return hook.shareMode;
   }
   return getDefaultShareModeForHook(hook);
@@ -327,12 +495,15 @@ export function resolveEffectiveShareMode(
 
 /** Scope-appropriate preset hook types for progressive-disclosure UIs. */
 export function getRecommendedHookTypesForScope(
-  scope: HookScope | "page" | "section",
+  scope: AnyHookScope,
 ): readonly HookType[] {
   if (scope === "app" || scope === "zone") {
-    return ["useContext", "custom", "useState", "useEffect"];
+    return ["custom", "useSyncExternalStore"];
   }
-  return ["useMemo", "useCallback", "useRef", "useReducer"];
+  if (scope === "page") {
+    return ["useState", "useMemo", "useEffect", "useCallback"];
+  }
+  return ["useState", "useMemo", "useCallback", "useRef", "useReducer"];
 }
 
 export const HOOK_OUT_HANDLE_PREFIX = "hook-out-";

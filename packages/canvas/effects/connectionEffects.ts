@@ -78,7 +78,7 @@ import type {
   WebSocketNodeData,
 } from "../types";
 import { buildEmailTemplateSendStep } from "../constants/email";
-import { parseHookHandleId } from "../constants/hooks";
+import { canUseHookInScope, parseHookHandleId } from "../constants/hooks";
 import {
   WEBRTC_HANDLE_PREFIXES,
   WEBSOCKET_HANDLE_PREFIXES,
@@ -1771,10 +1771,25 @@ export function resolveConnectionSideEffects({
     if (parsed?.direction === "out") {
       const matchedHook = (hookNodeData.reactHooks || []).find((h) => h.id === parsed.hookId);
       if (matchedHook) {
+        const hookScope = hookNodeData.scope || "zone";
+        if (!canUseHookInScope(matchedHook.hookType, hookScope)) {
+          return {
+            valid: false,
+            reason: `Hook "${matchedHook.name}" (${matchedHook.hookType}) is not allowed at ${hookScope} scope.`,
+            edgeType: "hook-reference",
+            sourceHandle: effSourceHandle,
+            targetHandle: effTargetHandle,
+            nodePatches: [],
+            endpointPatches: [],
+            eventPatches: [],
+            createdNodes: [],
+            createdEdges: [],
+          };
+        }
         edgeData.hookId = matchedHook.id;
         edgeData.hookName = matchedHook.name;
         edgeData.hookType = matchedHook.hookType;
-        edgeData.hookScope = hookNodeData.scope || "zone";
+        edgeData.hookScope = hookScope;
       }
     }
     resolvedEdgeType = "hook-reference";

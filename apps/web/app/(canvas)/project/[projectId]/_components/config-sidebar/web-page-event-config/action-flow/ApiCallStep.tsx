@@ -891,6 +891,11 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
           list.push({ name: st.name, type: st.type });
         }
       });
+      (sec.localHooks || []).forEach((h) => {
+        if (h.hookType === "useState" && h.name && !list.some((existing) => existing.name === h.name)) {
+          list.push({ name: h.name, type: h.valueType });
+        }
+      });
     });
     return list;
   }, [allNodes, webPageNodeId]);

@@ -8,5 +8,6 @@ export * from "./SectionPresetConfirmDialog";
 export * from "./SectionTabsNav";
 export * from "./SectionNotFoundState";
 export * from "./SectionStateTab";
+export * from "./SectionHooksTab";
 export * from "./SectionComponentBindingsTab";
 export * from "./hooks";

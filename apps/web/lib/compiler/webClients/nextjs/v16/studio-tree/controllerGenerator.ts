@@ -300,6 +300,10 @@ export function generateStudioController(
 
   const unmountHooks = sectionUnmountOptions?.unmountHooks || [];
   const unmountInline = sectionUnmountOptions?.unmountInlineStatements || [];
+  const hookInjection = sectionUnmountOptions?.hookInjection;
+  const injectedImports = Array.from(new Set((hookInjection?.importStatements || []).filter(Boolean)));
+  const injectedHelperLines = hookInjection?.helperLines || [];
+  const injectedDeclLines = hookInjection?.declarationLines || [];
   const needsUseEffect = unmountHooks.length > 0 || unmountInline.length > 0;
   const needsUseState = stateLines.some((l) => l.includes("useState<"));
   const needsController =
@@ -307,16 +311,21 @@ export function generateStudioController(
     stateLines.length > 0 ||
     actionEntries.length > 0 ||
     visibilityEntries.length > 0 ||
+    injectedDeclLines.length > 0 ||
     needsUseEffect;
 
   if (!needsController) {
     return { file: null, needsController: false, controllerHookName };
   }
 
-  const controllerReactHooks = [
-    ...(needsUseState ? ["useState"] : []),
-    ...(needsUseEffect ? ["useEffect"] : []),
-  ];
+  const controllerReactHooks = Array.from(
+    new Set([
+      ...(needsUseState ? ["useState"] : []),
+      ...(needsUseEffect ? ["useEffect"] : []),
+      ...(hookInjection?.reactImports || []),
+    ]),
+  );
+  const controllerReactDomHooks = Array.from(new Set(hookInjection?.reactDomImports || []));
   const needsUnmountRouter = unmountHooks.some((h) => h.needsRouter);
   const needsUnmountParams = unmountHooks.some((h) => h.needsParams);
   const needsUnmountSearchParams = unmountHooks.some((h) => h.needsSearchParams);
@@ -355,10 +364,20 @@ export function generateStudioController(
   const valuesEntries = Array.from(declaredVars).map((v) => `      ${v},`);
   const settersEntries = Array.from(declaredSetters).map((s) => `      ${s},`);
 
+  const controllerHookImportsBlock = injectedImports.length > 0 ? `${injectedImports.join("\n")}\n` : "";
+  const controllerHookHelpersBlock =
+    injectedHelperLines.length > 0 ? `${injectedHelperLines.join("\n\n")}\n\n` : "";
+  const controllerHookDeclBlock =
+    injectedDeclLines.length > 0 ? `${injectedDeclLines.join("\n")}\n` : "";
+  const controllerDomImportLine =
+    controllerReactDomHooks.length > 0
+      ? `import { ${controllerReactDomHooks.join(", ")} } from "react-dom";\n`
+      : "";
+
   const controllerCode = `"use client";
 
-${controllerReactHooks.length > 0 ? `import { ${controllerReactHooks.join(", ")} } from "react";\n` : ""}${controllerNavImports.length > 0 ? `import { ${controllerNavImports.join(", ")} } from "next/navigation";\n` : ""}${controllerStoreImports ? `${controllerStoreImports}\n` : ""}${controllerActionImports ? `${controllerActionImports}\n` : ""}${controllerUnmountImports ? `${controllerUnmountImports}\n` : ""}
-export interface ${compName}TriggerFn {
+${controllerReactHooks.length > 0 ? `import { ${controllerReactHooks.join(", ")} } from "react";\n` : ""}${controllerDomImportLine}${controllerNavImports.length > 0 ? `import { ${controllerNavImports.join(", ")} } from "next/navigation";\n` : ""}${controllerStoreImports ? `${controllerStoreImports}\n` : ""}${controllerHookImportsBlock}${controllerActionImports ? `${controllerActionImports}\n` : ""}${controllerUnmountImports ? `${controllerUnmountImports}\n` : ""}
+${controllerHookHelpersBlock}export interface ${compName}TriggerFn {
   (
     eventName: string,
     eventType: string,
@@ -372,7 +391,7 @@ export interface ${compName}TriggerFn {
 }
 
 export function ${controllerHookName}({ onTrigger }: { onTrigger?: ${compName}TriggerFn }) {
-${stateLines.join("\n")}${needsUnmountRouter ? "\n  const router = useRouter();" : ""}${needsUnmountParams ? "\n  const routeParams = useParams();" : ""}${needsUnmountSearchParams ? "\n  const routeSearchParams = useSearchParams();" : ""}
+${controllerHookDeclBlock}${stateLines.join("\n")}${needsUnmountRouter ? "\n  const router = useRouter();" : ""}${needsUnmountParams ? "\n  const routeParams = useParams();" : ""}${needsUnmountSearchParams ? "\n  const routeSearchParams = useSearchParams();" : ""}
 ${needsUseEffect ? `\n  useEffect(() => {\n    return () => {\n${unmountBodyLines.join("\n")}\n    };\n  }, []);\n` : ""}
   return {
     values: {

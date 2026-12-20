@@ -14,6 +14,7 @@ import { generateKeyBetween } from "fractional-indexing";
 import { getLastIndex } from "../../utils";
 import { ConnectionContext } from "../types";
 import { isStorageRefNode } from "../utils";
+import { canUseHookInScope } from "@workspace/canvas";
 import { toast } from "sonner";
 import { getSupportedActionsForType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/nodes/frontend/StateStoreNode";
 import { getSuggestedReducerCodeForChannelType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
@@ -40,6 +41,14 @@ export function handleFrontendConnect({
       : "";
     const hooks = Array.isArray(sourceNode.data?.reactHooks) ? sourceNode.data.reactHooks : [];
     const matchedHook = hooks.find((h) => h.id === hookId);
+
+    const hookScope = sourceNode.data?.scope === "app" ? "app" : "zone";
+    if (matchedHook && !canUseHookInScope(matchedHook.hookType, hookScope)) {
+      toast.error(
+        `Hook "${matchedHook.name}" (${matchedHook.hookType}) is component-local and cannot be shared from a ${hookScope}-scoped Hooks node. Move it to Page or Section config.`,
+      );
+      return true;
+    }
 
     if (
       sourceNode.data?.scope === "zone" &&

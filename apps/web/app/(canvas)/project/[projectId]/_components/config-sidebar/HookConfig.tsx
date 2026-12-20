@@ -43,6 +43,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type {
+  AnyHookScope,
   CustomTypeItem,
   HookItem,
   HookReducerAction,
@@ -56,7 +57,9 @@ import {
   REACT_HOOK_CATALOG,
   REACT_HOOK_CATEGORY_LABELS,
   REACT_HOOK_CATEGORY_ORDER,
+  canUseHookInScope,
   generateCanvasId,
+  getAllowedHookTypesForScope,
   getDefaultShareModeForHook,
   getHookCatalogEntry,
   getHookInHandle,
@@ -72,25 +75,30 @@ import { TypeCombobox } from "./TypeCombobox";
 export interface HookTypeSelectProps {
   value: HookType;
   onChange: (value: HookType) => void;
+  scope?: AnyHookScope;
   className?: string;
 }
 
 /**
- * Grouped Hook Type dropdown exposing all 18 React 19 hooks, the `use` API
- * (separate category), and Custom Hook — all visible by default.
+ * Grouped Hook Type dropdown filtered strictly by `getAllowedHookTypesForScope(scope)`.
+ * `bodyOnly` hooks (e.g. `useDebugValue`) are never offered standalone.
  */
 export const HookTypeSelect: React.FC<HookTypeSelectProps> = ({
   value,
   onChange,
+  scope,
   className,
 }) => {
   const grouped = useMemo(() => {
+    const entries = scope
+      ? getAllowedHookTypesForScope(scope)
+      : REACT_HOOK_CATALOG.filter((entry) => !entry.bodyOnly);
     return REACT_HOOK_CATEGORY_ORDER.map((category) => ({
       category,
       label: REACT_HOOK_CATEGORY_LABELS[category],
-      items: REACT_HOOK_CATALOG.filter((entry) => entry.category === category),
+      items: entries.filter((entry) => entry.category === category),
     })).filter((g) => g.items.length > 0);
-  }, []);
+  }, [scope]);
 
   const currentEntry = getHookCatalogEntry(value);
 
@@ -132,6 +140,11 @@ export const HookTypeSelect: React.FC<HookTypeSelectProps> = ({
             ))}
           </SelectGroup>
         ))}
+        {(scope === "app" || scope === "zone") && (
+          <div className="border-t border-border/60 px-2 py-1.5 text-[10px] text-muted-foreground leading-snug">
+            Component-local hooks (useState, useReducer, useRef, useMemo, useEffect, useId, etc.) live in Page / Section config.
+          </div>
+        )}
       </SelectContent>
     </Select>
   );
@@ -410,8 +423,10 @@ export interface HookItemEditorProps {
   onChange: (next: HookItem) => void;
   onDelete?: () => void;
   scopeControl?: React.ReactNode;
-  /** When set ("app" | "zone"), shows the Shared Provider vs Custom Hook selector for ambiguous hooks. */
+  /** When set ("app" | "zone"), shows the Compilation Mode control driven by hook type. */
   nodeScope?: HookScope;
+  /** Full container scope ("app" | "zone" | "page" | "section") used to filter HookTypeSelect. */
+  editorScope?: AnyHookScope;
 }
 
 /**
@@ -423,7 +438,9 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
   onDelete,
   scopeControl,
   nodeScope,
+  editorScope,
 }) => {
+  const effectiveScope: AnyHookScope = editorScope ?? nodeScope ?? "page";
   const storeNodes = useBackendCanvasStore((s) => s.nodes);
   const customTypeMap = useMemo(() => {
     const map = new Map<string, CustomTypeItem>();
@@ -580,19 +597,23 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
           </div>
           <HookTypeSelect
             value={hook.hookType}
+            scope={effectiveScope}
             onChange={(nextType) => {
               const nextShareMode = nodeScope
                 ? getDefaultShareModeForHook({
-                  hookType: nextType,
-                  targetEndpointId: hook.targetEndpointId,
-                })
-                : hook.shareMode;
+                    hookType: nextType,
+                    targetEndpointId: hook.targetEndpointId,
+                  })
+                : undefined;
+              const basePatch: Partial<HookItem> = {
+                hookType: nextType,
+                ...(nodeScope ? { shareMode: nextShareMode } : { shareMode: undefined }),
+              };
               if (nextType === "useState") {
                 const nextValueType = hook.valueType || "string";
                 onChange({
                   ...hook,
-                  hookType: nextType,
-                  shareMode: nextShareMode,
+                  ...basePatch,
                   setterName: hook.setterName || deriveSetterName(hook.name),
                   valueType: nextValueType,
                   initialValue:
@@ -603,42 +624,69 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
               } else {
                 onChange({
                   ...hook,
-                  hookType: nextType,
-                  shareMode: nextShareMode,
+                  ...basePatch,
                 });
               }
             }}
           />
         </div>
 
-        {/* Share Mode selector for ambiguous app/zone hooks */}
-        {nodeScope && isAmbiguousSharedHook(hook.hookType) && (
-          <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/20 p-2.5">
-            <Label className="text-[11px] font-medium">Compilation Mode</Label>
-            <Tabs
-              value={resolveEffectiveShareMode(hook, nodeScope)}
-              onValueChange={(v) => {
-                if (v === "provider" || v === "custom-hook") {
-                  updateField("shareMode", v);
-                }
-              }}
-              className="w-full"
-            >
-              <TabsList className="flex w-full h-8 items-center gap-1 border border-border/60">
-                <TabsTrigger value="provider" className="text-[11px] flex-1">
-                  Shared Provider
-                </TabsTrigger>
-                <TabsTrigger value="custom-hook" className="text-[11px] flex-1">
-                  Custom Hook
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-            <p className="text-[10px] text-muted-foreground leading-snug">
-              {resolveEffectiveShareMode(hook, nodeScope) === "provider"
-                ? `Wraps ${nodeScope === "app" ? "app/providers.tsx" : "zone layout.tsx"} so every page shares one instance.`
-                : "Emits a standalone hook module — each caller gets its own instance."}
-            </p>
-          </div>
+        {/* useFormStatus caveat on page/section inline scope */}
+        {hook.hookType === "useFormStatus" && !nodeScope && (
+          <Alert className="py-2">
+            <AlertCircle className="size-3.5" />
+            <AlertDescription className="text-[11px]">
+              {entry.scopeNote}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {/* Compilation Mode (2 states: dual-mode toggle vs locked read-only indicator) */}
+        {nodeScope && canUseHookInScope(hook.hookType, nodeScope) && (
+          isAmbiguousSharedHook(hook.hookType) ? (
+            <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/20 p-2.5">
+              <Label className="text-[11px] font-medium">Compilation Mode</Label>
+              <Tabs
+                value={resolveEffectiveShareMode(hook, nodeScope)}
+                onValueChange={(v) => {
+                  if (v === "provider" || v === "custom-hook") {
+                    updateField("shareMode", v);
+                  }
+                }}
+                className="w-full"
+              >
+                <TabsList className="flex w-full h-8 items-center gap-1 border border-border/60">
+                  <TabsTrigger value="provider" className="text-[11px] flex-1">
+                    Shared Provider
+                  </TabsTrigger>
+                  <TabsTrigger value="custom-hook" className="text-[11px] flex-1">
+                    Custom Hook
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+              <p className="text-[10px] text-muted-foreground leading-snug">
+                {resolveEffectiveShareMode(hook, nodeScope) === "provider"
+                  ? `Wraps ${nodeScope === "app" ? "app/providers.tsx" : "zone layout.tsx"} so every page shares one instance.`
+                  : "Emits a standalone hook module — each caller gets its own instance."}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1 rounded-md border border-border/70 bg-muted/20 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-[11px] font-medium">Compilation Mode</Label>
+                <Badge variant="outline" className="font-mono text-[10px] uppercase">
+                  {resolveEffectiveShareMode(hook, nodeScope) === "provider"
+                    ? "Shared Provider"
+                    : "Custom Hook"}
+                </Badge>
+              </div>
+              {entry.scopeNote && (
+                <p className="text-[10px] text-muted-foreground leading-snug">
+                  {entry.scopeNote}
+                </p>
+              )}
+            </div>
+          )
         )}
 
         {/* Optional Scope Control (used inside WebPage / Section local hooks) */}
@@ -1169,7 +1217,7 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
 
   const handleAddHook = () => {
     const newId = generateCanvasId("hook");
-    const hookType: HookType = scope === "app" ? "useContext" : "custom";
+    const hookType: HookType = "custom";
     const newHook: HookItem = {
       id: newId,
       name: scope === "app" ? `useAppHook${hooks.length + 1}` : `useHook${hooks.length + 1}`,

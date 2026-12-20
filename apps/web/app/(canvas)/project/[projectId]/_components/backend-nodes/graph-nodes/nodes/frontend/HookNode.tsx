@@ -2,19 +2,19 @@
 
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import { NodeProps, Handle, Position } from "@xyflow/react";
-import { Anchor, Plus, Settings, Trash, Trash2 } from "lucide-react";
+import { AlertTriangle, Anchor, Plus, Settings, Trash, Trash2 } from "lucide-react";
 import { BackendNode } from "@/types/canvas";
 import type { HookItem, HookType, WebAppZone } from "@workspace/canvas/types";
 import {
   CANVAS_ROW_HANDLE_CLASS,
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+  canUseHookInScope,
   getDefaultShareModeForHook,
   getHookCatalogEntry,
   getHookInHandle,
   getHookOutHandle,
   getRecommendedHookTypesForScope,
-  resolveEffectiveShareMode,
   generateCanvasId,
 } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
@@ -86,22 +86,17 @@ export const HookNode = ({
     });
   };
 
-  const handleAddHook = (hookType: HookType = scope === "app" ? "useContext" : "custom") => {
+  const handleAddHook = (hookType: HookType = "custom") => {
     const newId = generateCanvasId("hook");
     const defaultName =
-      hookType === "useContext"
-        ? `use${scope === "app" ? "App" : "Zone"}Context`
-        : hookType === "custom"
-          ? `useHook${hooks.length + 1}`
-          : hookType;
+      hookType === "useSyncExternalStore"
+        ? `use${scope === "app" ? "App" : "Zone"}Store${hooks.length + 1}`
+        : `useHook${hooks.length + 1}`;
     const newHook: HookItem = {
       id: newId,
       name: defaultName,
       hookType,
       shareMode: getDefaultShareModeForHook({ hookType }),
-      ...(hookType === "useContext"
-        ? { providerName: `${defaultName.replace(/^use/, "")}Provider` }
-        : {}),
     };
     updateNode(id, {
       data: {
@@ -242,7 +237,7 @@ export const HookNode = ({
         {hooks.length === 0 ? (
           <div className="p-3 flex flex-col gap-2.5">
             <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Add shared React hooks or providers for this {scope === "app" ? "app" : "zone"}.
+              Add reusable custom hooks or external store subscriptions for this {scope === "app" ? "app" : "zone"}.
             </p>
             <div className="grid grid-cols-2 gap-1.5 nodrag">
               {emptyPresets.map((preset) => (
@@ -267,12 +262,22 @@ export const HookNode = ({
           <div className="divide-y divide-border/60">
             {hooks.map((hook) => {
               const entry = getHookCatalogEntry(hook.hookType);
-              const shareMode = resolveEffectiveShareMode(hook, scope);
+              const isInvalidForScope = !canUseHookInScope(hook.hookType, scope);
               const isEditing = editingHookId === hook.id;
               return (
                 <div
                   key={hook.id}
-                  className="group/row relative flex items-center justify-between gap-2 px-3 py-1 min-h-[28px] hover:bg-muted/40 transition-colors cursor-pointer"
+                  className={cn(
+                    "group/row relative flex items-center justify-between gap-2 px-3 py-1 min-h-[28px] transition-colors cursor-pointer",
+                    isInvalidForScope
+                      ? "bg-destructive/10 hover:bg-destructive/15"
+                      : "hover:bg-muted/40",
+                  )}
+                  title={
+                    isInvalidForScope
+                      ? `"${hook.hookType}" is component-local and cannot live at ${scope} scope. Move it to Page or Section config.`
+                      : undefined
+                  }
                   onClick={(e) => {
                     e.stopPropagation();
                     handleOpenNodeConfig(e, hook.id);
@@ -321,8 +326,14 @@ export const HookNode = ({
                       </div>
                     ) : (
                       <>
+                        {isInvalidForScope && (
+                          <AlertTriangle className="size-3 text-destructive shrink-0" />
+                        )}
                         <span
-                          className="text-xs font-mono font-medium text-foreground truncate leading-none"
+                          className={cn(
+                            "text-xs font-mono font-medium truncate leading-none",
+                            isInvalidForScope ? "text-destructive" : "text-foreground",
+                          )}
                           title={hook.name}
                           onDoubleClick={(e) => {
                             e.stopPropagation();
@@ -333,26 +344,10 @@ export const HookNode = ({
                           {hook.name}
                         </span>
                         <Badge
-                          variant="secondary"
+                          variant={isInvalidForScope ? "destructive" : "secondary"}
                           className="h-4 px-1.5 text-[9px] font-mono font-normal tracking-wide shrink-0"
                         >
                           {entry.type === "custom" ? "custom" : entry.label}
-                        </Badge>
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "h-4 px-1 text-[8px] font-mono uppercase tracking-wider shrink-0",
-                            shareMode === "provider"
-                              ? "border-amber-500/40 text-amber-600 dark:text-amber-400"
-                              : "border-sky-500/40 text-sky-600 dark:text-sky-400",
-                          )}
-                          title={
-                            shareMode === "provider"
-                              ? "Compiles to Context Provider"
-                              : "Compiles to reusable custom hook"
-                          }
-                        >
-                          {shareMode === "provider" ? "PROV" : "HOOK"}
                         </Badge>
                         {hook.valueType && (
                           <span className="text-[10px] font-mono text-muted-foreground truncate leading-none">
@@ -363,7 +358,12 @@ export const HookNode = ({
                     )}
                   </div>
 
-                  <div className="hidden group-hover/row:flex items-center gap-0.5 shrink-0">
+                  <div
+                    className={cn(
+                      "items-center gap-0.5 shrink-0",
+                      isInvalidForScope ? "flex" : "hidden group-hover/row:flex",
+                    )}
+                  >
                     <Button
                       type="button"
                       variant="ghost"

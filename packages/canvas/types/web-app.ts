@@ -601,6 +601,17 @@ export interface CanvasPageRefNodeData {
 /** Scope for a HooksNode container on the canvas graph (page/section hooks live in config sidebars). */
 export type HookScope = "app" | "zone";
 
+/** Any container scope where a HookItem can live (graph nodes + page/section sidebars). */
+export type AnyHookScope = HookScope | "page" | "section";
+
+/** Semantic role of a React hook, independent of scope and compilation mode. */
+export type HookRole =
+  | "defines-state"
+  | "derived"
+  | "consumes"
+  | "side-effect"
+  | "body-only";
+
 /** How a hook item compiles: inline in a component, wrapped in a Context Provider, or as a reusable custom hook file. */
 export type HookShareMode = "inline" | "provider" | "custom-hook";
 
@@ -661,7 +672,7 @@ export interface HookItem {
   id: string;
   name: string;
   hookType: HookType;
-  /** Compilation output mode. Ignored (always "inline") inside section.localHooks. */
+  /** Compilation output mode. Meaningful only at app/zone scope (page/section are always "inline"). */
   shareMode?: HookShareMode;
   description?: string;
   valueType?: string;

@@ -205,7 +205,7 @@ export const RealtimeSubscriptionMappingSection: React.FC<RealtimeSubscriptionMa
   const sectionStateVars = useMemo(() => {
     const sections = pageNode?.data?.sections || [];
     const list: Array<{ name: string; type?: string; storeName?: string; storeId?: string }> = [];
-    sections.forEach((sec: { stateObjects?: Array<{ name: string; type?: string; storeName?: string; storeId?: string }>; states?: Array<{ name: string; type?: string }> }) => {
+    sections.forEach((sec: { stateObjects?: Array<{ name: string; type?: string; storeName?: string; storeId?: string }>; states?: Array<{ name: string; type?: string }>; localHooks?: Array<{ name: string; hookType?: string; valueType?: string }> }) => {
       (sec.stateObjects || []).forEach((st) => {
         if (st.name && !list.some((e) => e.name === st.name)) {
           list.push(st);
@@ -214,6 +214,11 @@ export const RealtimeSubscriptionMappingSection: React.FC<RealtimeSubscriptionMa
       (sec.states || []).forEach((st) => {
         if (st.name && !list.some((e) => e.name === st.name)) {
           list.push({ name: st.name, type: st.type });
+        }
+      });
+      (sec.localHooks || []).forEach((h) => {
+        if (h.hookType === "useState" && h.name && !list.some((e) => e.name === h.name)) {
+          list.push({ name: h.name, type: h.valueType });
         }
       });
     });

@@ -15,9 +15,9 @@ import {
   CANVAS_ROW_HANDLE_CLASS,
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   generateCanvasId,
+  getHookCatalogEntry,
   getHookOutHandle,
   getSectionHookInHandle,
-  resolveEffectiveShareMode,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
@@ -239,7 +239,7 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
                       </div>
                       {items.map((hook) => {
                         const checked = isIncluded(hn.id, hook.id);
-                        const shareMode = resolveEffectiveShareMode(hook, scope);
+                        const entry = getHookCatalogEntry(hook.hookType);
                         return (
                           <button
                             key={hook.id}
@@ -267,15 +267,8 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
                                 {hook.name}
                               </span>
                             </div>
-                            <span
-                              className={cn(
-                                "text-[8px] font-mono px-1 rounded border uppercase shrink-0",
-                                shareMode === "provider"
-                                  ? "border-amber-500/40 text-amber-500"
-                                  : "border-sky-500/40 text-sky-400",
-                              )}
-                            >
-                              {shareMode === "provider" ? "PROV" : "HOOK"}
+                            <span className="text-[8px] font-mono px-1 rounded border border-border/70 text-muted-foreground shrink-0">
+                              {entry.type === "custom" ? "custom" : entry.label}
                             </span>
                           </button>
                         );
@@ -294,7 +287,7 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
                     type: "pageSection",
                     id: section.id,
                     nodeId,
-                    initialTab: "state",
+                    initialTab: "hooks",
                   });
                 }}
                 className="text-[10px] text-violet-500 hover:underline cursor-pointer"
@@ -353,7 +346,7 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
               : [];
             const hook = items.find((h) => h.id === ref.hookId);
             const scope: HookScope = hookNode ? getHookNodeScope(hookNode) : ref.hookScope || "zone";
-            const shareMode = hook ? resolveEffectiveShareMode(hook, scope) : "custom-hook";
+            const entry = getHookCatalogEntry(hook?.hookType ?? ref.hookType);
             const label = hook?.name || ref.hookName || ref.hookId;
 
             return (
@@ -376,11 +369,11 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
                     ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25 hover:bg-amber-500/20"
                     : "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/25 hover:bg-sky-500/20",
                 )}
-                title={`${scope.toUpperCase()} · ${shareMode === "provider" ? "Context Provider" : "Custom Hook"} (Click to edit)`}
+                title={`${scope.toUpperCase()} · ${entry.type === "custom" ? "custom" : entry.label} (Click to edit)`}
               >
                 <span>{label}</span>
-                <span className="text-[7.5px] opacity-70 uppercase">
-                  {shareMode === "provider" ? "prov" : "hook"}
+                <span className="text-[7.5px] opacity-70">
+                  {entry.type === "custom" ? "custom" : entry.label}
                 </span>
                 {hookNode && hook && (
                   <button
@@ -408,7 +401,7 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
                   type: "pageSection",
                   id: section.id,
                   nodeId,
-                  initialTab: "state",
+                  initialTab: "hooks",
                 });
               }}
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/25 font-mono text-[9px] cursor-pointer hover:bg-violet-500/20 transition-colors"
@@ -416,6 +409,27 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
             >
               <span>{hook.name}</span>
               <span className="text-[7.5px] opacity-70">local</span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateSections(
+                    sections.map((s) =>
+                      s.id === section.id
+                        ? {
+                            ...s,
+                            localHooks: (s.localHooks || []).filter((h) => h.id !== hook.id),
+                          }
+                        : s,
+                    ),
+                  );
+                }}
+                className="opacity-60 hover:opacity-100 hover:text-destructive cursor-pointer"
+                title={`Delete local hook "${hook.name}"`}
+                aria-label={`Delete local hook ${hook.name}`}
+              >
+                <X size={8.5} />
+              </button>
             </span>
           ))}
         </div>

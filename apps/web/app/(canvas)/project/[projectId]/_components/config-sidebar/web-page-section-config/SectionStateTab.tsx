@@ -22,7 +22,6 @@ import { StateStoreConfig } from "../StateStoreConfig";
 import { StateStoreCombobox } from "../StateStoreCombobox";
 import { cn } from "@workspace/ui/lib/utils";
 import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
-import { SectionLocalHooksSection } from "./SectionLocalHooksSection";
 
 export interface SectionStateTabProps {
   nodeId?: string;
@@ -628,15 +627,6 @@ export const SectionStateTab: React.FC<SectionStateTabProps> = ({
             <span>Create State Store</span>
           </Button>
         </div>
-      )}
-
-      {/* Section-scoped React-specific hooks (edited here to avoid bloating SectionBlock cards) */}
-      {nodeId && section && onUpdateSection && (
-        <SectionLocalHooksSection
-          nodeId={nodeId}
-          section={section}
-          onUpdateSection={onUpdateSection}
-        />
       )}
     </div>
   );

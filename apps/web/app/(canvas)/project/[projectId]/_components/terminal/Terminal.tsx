@@ -120,7 +120,7 @@ export function Terminal({
 
   // 2. Monorepo compilation & endpoints
   const { formattedProjectName, files, serviceEndpoints } =
-    useMonorepoEndpoints(projectName);
+    useMonorepoEndpoints(projectName, projectId);
 
   // 3. Dynamic User-Created Terminal Sessions (Persistent across drawers/nodes)
   const {

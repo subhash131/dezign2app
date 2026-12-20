@@ -564,7 +564,7 @@ export const SectionBlock = ({
                     type: "pageSection",
                     id: section.id,
                     nodeId,
-                    initialTab: "state",
+                    initialTab: "hooks",
                   });
                 }}
                 className="text-[8px] font-mono px-1 py-0.2 rounded border bg-violet-500/10 hover:bg-violet-500/20 text-violet-600 dark:text-violet-400 border-violet-500/30 font-medium cursor-pointer transition-colors"
