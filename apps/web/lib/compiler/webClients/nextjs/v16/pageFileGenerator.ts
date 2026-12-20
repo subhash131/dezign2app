@@ -1123,6 +1123,7 @@ export function generatePageAndComponentFiles({
         needsRouter: handlerResult.needsRouter,
         needsParams: handlerResult.needsParams,
         needsSearchParams: handlerResult.needsSearchParams,
+        hookCallbackKeys: handlerResult.hookCallbackKeys,
       };
     };
 
@@ -1560,6 +1561,7 @@ export function generatePageAndComponentFiles({
             needsRouter: compiledHandler.needsRouter,
             needsParams: compiledHandler.needsParams,
             needsSearchParams: compiledHandler.needsSearchParams,
+            hookCallbackKeys: compiledHandler.hookCallbackKeys,
           });
         } else {
           pageUnmountHandlers.push(compiledHandler);
@@ -1938,6 +1940,9 @@ export function generatePageAndComponentFiles({
           if (compiled.needsRouter) ctxArgs.push("router");
           if (compiled.needsParams) ctxArgs.push("routeParams");
           if (compiled.needsSearchParams) ctxArgs.push("routeSearchParams");
+          if (compiled.hookCallbackKeys && compiled.hookCallbackKeys.length > 0) {
+            ctxArgs.push(`hooks: { ${compiled.hookCallbackKeys.join(", ")} }`);
+          }
           const argStr = ctxArgs.length > 0 ? `{ ${ctxArgs.join(", ")} }` : "";
           return {
             action: act,

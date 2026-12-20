@@ -32,6 +32,22 @@ import type {
 import type { ComboboxOption } from "./ActionFlowCombobox";
 import { FrontendFieldSourceInput } from "./FrontendFieldSourceInput";
 
+const LOCAL_SECTION_HOOK_PREFIX = "local:section:";
+const LOCAL_PAGE_HOOK_PREFIX = "local:page:";
+
+type HookSourceKind = "app" | "zone" | "section" | "page";
+
+interface HookSourceOption {
+  id: string;
+  label: string;
+  scope: HookSourceKind;
+  scopeLabel: string;
+  hooks: HookItem[];
+  node?: BackendNode;
+  sectionId?: string;
+  pageNodeId?: string;
+}
+
 function getHookNodeScope(node: BackendNode): HookScope {
   if (node.data?.scope === "app") return "app";
   return "zone";
@@ -40,6 +56,12 @@ function getHookNodeScope(node: BackendNode): HookScope {
 function getHookScopeBadgeClass(scope?: string): string {
   if (scope === "app") {
     return "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400";
+  }
+  if (scope === "section") {
+    return "border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-400";
+  }
+  if (scope === "page") {
+    return "border-cyan-500/40 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400";
   }
   return "border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400";
 }
@@ -145,6 +167,7 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
   allNodes,
   endpoints = [],
   webPageNodeId,
+  actionId,
   incomingPaths = [],
   isItemScoped = false,
   itemKeyField,
@@ -155,11 +178,61 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
   const edges = useBackendCanvasStore((s) => s.edges);
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
 
-  // Strict scope filtering matching Render State (SectionStateObjectsList):
-  // - page hooks: only targetPageId === webPageNodeId
-  // - zone hooks: matching webApp + zoneId
-  // - app hooks: matching webApp
-  const accessibleHookNodes = useMemo(() => {
+  const currentPageNode = useMemo(
+    () => (webPageNodeId ? allNodes.find((n) => n.id === webPageNodeId) : undefined),
+    [allNodes, webPageNodeId],
+  );
+
+  // Build unified hook source list:
+  // 1. Section-local hooks (from the section owning this action, or all sections if no actionId)
+  // 2. Page-local hooks (from page.data.localHooks)
+  // 3. Accessible App/Zone HookNodes (strict scope filtering matching Render State)
+  const hookSources: HookSourceOption[] = useMemo(() => {
+    const sources: HookSourceOption[] = [];
+
+    if (currentPageNode && currentPageNode.type === "webPage") {
+      const sections = Array.isArray(currentPageNode.data?.sections)
+        ? currentPageNode.data.sections
+        : [];
+      const owningSections = actionId
+        ? sections.filter((s) => (s.actions || []).some((a) => a.id === actionId))
+        : sections;
+      const targetSections = owningSections.length > 0 ? owningSections : sections;
+
+      targetSections.forEach((sec) => {
+        const localHooks: HookItem[] = Array.isArray(sec.localHooks)
+          ? sec.localHooks
+          : [];
+        if (localHooks.length === 0) return;
+        sources.push({
+          id: `${LOCAL_SECTION_HOOK_PREFIX}${sec.id}`,
+          label:
+            targetSections.length === 1
+              ? `${sec.name || "Section"} Hooks`
+              : `${sec.name || "Section"} (Local)`,
+          scope: "section",
+          scopeLabel: "SECTION",
+          hooks: localHooks,
+          sectionId: sec.id,
+          pageNodeId: currentPageNode.id,
+        });
+      });
+
+      const pageLocalHooks: HookItem[] = Array.isArray(currentPageNode.data?.localHooks)
+        ? currentPageNode.data.localHooks
+        : [];
+      if (pageLocalHooks.length > 0) {
+        sources.push({
+          id: `${LOCAL_PAGE_HOOK_PREFIX}${currentPageNode.id}`,
+          label: "Page Hooks (Local)",
+          scope: "page",
+          scopeLabel: "PAGE",
+          hooks: pageLocalHooks,
+          pageNodeId: currentPageNode.id,
+        });
+      }
+    }
+
     const incomingWebAppEdge = webPageNodeId
       ? edges.find((e) => {
           const isSource = e.source === webPageNodeId;
@@ -188,10 +261,6 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
           : incomingWebAppEdge.targetHandle
         : null;
 
-    const currentPageNode = webPageNodeId
-      ? allNodes.find((n) => n.id === webPageNodeId)
-      : undefined;
-
     const connectedZoneId =
       connectedWebAppNode?.data?.zones?.find(
         (z: WebAppZone) => z.handleId === connectedZoneHandle,
@@ -202,7 +271,7 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
           ? "zone-private"
           : currentPageNode?.data?.zoneId ?? null);
 
-    return allNodes
+    const sharedNodes = allNodes
       .filter((n) => {
         if (n.type !== "hook") return false;
         if (!webPageNodeId) return true;
@@ -224,19 +293,30 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
           String(b.data?.label || ""),
         );
       });
-  }, [allNodes, edges, webPageNodeId]);
 
-  const selectedHookNode = useMemo(
-    () => accessibleHookNodes.find((n) => n.id === draft.hookNodeId),
-    [accessibleHookNodes, draft.hookNodeId],
+    sharedNodes.forEach((hn) => {
+      const scope = getHookNodeScope(hn);
+      sources.push({
+        id: hn.id,
+        label: hn.data?.label || (scope === "app" ? "App Hooks" : "Zone Hooks"),
+        scope,
+        scopeLabel: getHookScopeLabel(hn, allNodes),
+        hooks: Array.isArray(hn.data?.reactHooks) ? hn.data.reactHooks : [],
+        node: hn,
+      });
+    });
+
+    return sources;
+  }, [allNodes, edges, webPageNodeId, actionId, currentPageNode]);
+
+  const selectedHookSource = useMemo(
+    () => hookSources.find((s) => s.id === draft.hookNodeId),
+    [hookSources, draft.hookNodeId],
   );
 
   const hookItems: HookItem[] = useMemo(
-    () =>
-      Array.isArray(selectedHookNode?.data?.reactHooks)
-        ? selectedHookNode.data.reactHooks
-        : [],
-    [selectedHookNode],
+    () => selectedHookSource?.hooks ?? [],
+    [selectedHookSource],
   );
 
   const selectedHook = useMemo(
@@ -244,8 +324,12 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
     [hookItems, draft.hookId],
   );
 
+  const isLocalSource =
+    selectedHookSource?.scope === "section" ||
+    selectedHookSource?.scope === "page";
+
   // For useState / useReducer hooks, always enforce the canonical invocation mode
-  // and read the configured setterName straight from the HookNode.
+  // and read the configured setterName straight from the hook definition.
   const isUseState = selectedHook?.hookType === "useState";
   const isUseReducer = selectedHook?.hookType === "useReducer";
   const resolvedSetterName = selectedHook
@@ -259,24 +343,23 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
       ? getLiteralTypeWarning(draft.hookValueSource, selectedHook?.valueType)
       : null;
 
-  const handleSelectHookNode = (hookNodeId: string) => {
-    const node = accessibleHookNodes.find((n) => n.id === hookNodeId);
-    if (!node) return;
-    const scope = getHookNodeScope(node);
-    const items: HookItem[] = Array.isArray(node.data?.reactHooks)
-      ? node.data.reactHooks
-      : [];
-    const first = items[0];
+  const handleSelectHookSource = (sourceId: string) => {
+    const source = hookSources.find((s) => s.id === sourceId);
+    if (!source) return;
+    const first = source.hooks[0];
     if (first) {
-      handleSelectHookItem(node, first);
+      handleSelectHookItem(source, first);
       return;
     }
     onChange({
       ...draft,
-      hookNodeId: node.id,
+      hookNodeId: source.id,
       hookId: undefined,
       hookName: undefined,
-      hookScope: scope,
+      hookScope:
+        source.scope === "app" || source.scope === "zone"
+          ? source.scope
+          : undefined,
       hookType: undefined,
       hookCallMode: "call",
       hookSetterName: undefined,
@@ -285,8 +368,7 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
     });
   };
 
-  const handleSelectHookItem = (node: BackendNode, hook: HookItem) => {
-    const scope = getHookNodeScope(node);
+  const handleSelectHookItem = (source: HookSourceOption, hook: HookItem) => {
     const mode = getDefaultCallMode(hook);
     const bindings: FrontendTransformBinding[] =
       mode === "call" && Array.isArray(hook.inputParams)
@@ -302,10 +384,13 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
 
     onChange({
       ...draft,
-      hookNodeId: node.id,
+      hookNodeId: source.id,
       hookId: hook.id,
       hookName: hook.name,
-      hookScope: scope,
+      hookScope:
+        source.scope === "app" || source.scope === "zone"
+          ? source.scope
+          : undefined,
       hookType: hook.hookType,
       hookCallMode: mode,
       hookSetterName: mode === "setter" ? getDefaultSetterName(hook) : undefined,
@@ -344,90 +429,102 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Hook Node Picker */}
+      {/* Hook Source Picker */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <Label className="text-[11px] font-medium flex items-center gap-1.5">
             <Anchor size={11} className="text-sky-500" />
-            Hook Node
+            Hook Source
           </Label>
-          {selectedHookNode && (
+          {selectedHookSource && (
             <button
               type="button"
-              onClick={() =>
-                setActiveConfigItem({
-                  id: selectedHookNode.id,
-                  nodeId: selectedHookNode.id,
-                  type: "hook",
-                })
-              }
+              onClick={() => {
+                if (selectedHookSource.scope === "section" && selectedHookSource.sectionId && selectedHookSource.pageNodeId) {
+                  setActiveConfigItem({
+                    id: selectedHookSource.sectionId,
+                    nodeId: selectedHookSource.pageNodeId,
+                    type: "pageSection",
+                    initialTab: "hooks",
+                  });
+                } else if (selectedHookSource.scope === "page" && selectedHookSource.pageNodeId) {
+                  setActiveConfigItem({
+                    id: selectedHookSource.pageNodeId,
+                    nodeId: selectedHookSource.pageNodeId,
+                    type: "webPage",
+                  });
+                } else if (selectedHookSource.node) {
+                  setActiveConfigItem({
+                    id: selectedHookSource.node.id,
+                    nodeId: selectedHookSource.node.id,
+                    type: "hook",
+                  });
+                }
+              }}
               className="flex items-center gap-1 text-[10px] text-sky-500 hover:underline cursor-pointer"
             >
-              <span>Open Hook Node</span>
+              <span>
+                {selectedHookSource.scope === "section"
+                  ? "Open Section Hooks"
+                  : selectedHookSource.scope === "page"
+                    ? "Open Page Hooks"
+                    : "Open Hook Node"}
+              </span>
               <ExternalLink size={10} />
             </button>
           )}
         </div>
 
-        {accessibleHookNodes.length === 0 ? (
+        {hookSources.length === 0 ? (
           <div className="p-2.5 rounded-md border border-dashed border-border/60 bg-muted/20 text-[11px] text-muted-foreground">
-            No accessible Hook nodes for this page. Add an App, Zone, or Page-scoped HookNode to invoke hook functions here.
+            No accessible hooks for this page. Add a local hook in the section&apos;s Hooks tab, page config, or connect an App/Zone Hook node.
           </div>
         ) : (
           <Select
             value={draft.hookNodeId || ""}
-            onValueChange={handleSelectHookNode}
+            onValueChange={handleSelectHookSource}
           >
             <SelectTrigger className="h-8 text-xs">
-              <SelectValue placeholder="Select a Hook node..." />
+              <SelectValue placeholder="Select a hook source..." />
             </SelectTrigger>
             <SelectContent>
-              {accessibleHookNodes.map((hn) => {
-                const scope = getHookNodeScope(hn);
-                const scopeLabel = getHookScopeLabel(hn, allNodes);
-                const label =
-                  hn.data?.label || (scope === "app" ? "App Hooks" : "Zone Hooks");
-                const count = Array.isArray(hn.data?.reactHooks)
-                  ? hn.data.reactHooks.length
-                  : 0;
-                return (
-                  <SelectItem key={hn.id} value={hn.id} className="text-xs">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={cn(
-                          "px-1.5 py-0 rounded text-[9px] font-mono uppercase border",
-                          getHookScopeBadgeClass(scope),
-                        )}
-                      >
-                        {scopeLabel}
-                      </span>
-                      <span>{label}</span>
-                      <span className="text-[10px] font-mono text-muted-foreground">
-                        ({count})
-                      </span>
-                    </div>
-                  </SelectItem>
-                );
-              })}
+              {hookSources.map((src) => (
+                <SelectItem key={src.id} value={src.id} className="text-xs">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={cn(
+                        "px-1.5 py-0 rounded text-[9px] font-mono uppercase border",
+                        getHookScopeBadgeClass(src.scope),
+                      )}
+                    >
+                      {src.scopeLabel}
+                    </span>
+                    <span>{src.label}</span>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      ({src.hooks.length})
+                    </span>
+                  </div>
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         )}
       </div>
 
       {/* Hook Item Picker */}
-      {selectedHookNode && (
+      {selectedHookSource && (
         <div className="space-y-1.5">
           <Label className="text-[11px] font-medium">Hook / Function</Label>
           {hookItems.length === 0 ? (
             <div className="p-2 rounded-md border border-dashed border-border/60 bg-muted/20 text-[11px] text-muted-foreground">
-              No hooks defined on this node yet.
+              No hooks defined here yet.
             </div>
           ) : (
             <Select
               value={draft.hookId || ""}
               onValueChange={(hookId) => {
                 const hook = hookItems.find((h) => h.id === hookId);
-                if (hook) handleSelectHookItem(selectedHookNode, hook);
+                if (hook) handleSelectHookItem(selectedHookSource, hook);
               }}
             >
               <SelectTrigger className="h-8 text-xs font-mono">
@@ -468,7 +565,7 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <Label className="text-[10px] text-muted-foreground">
-                  Setter (from Hook Node)
+                  {isLocalSource ? "Setter (local useState)" : "Setter (from Hook Node)"}
                 </Label>
                 {selectedHook.valueType && (
                   <Badge
@@ -481,7 +578,11 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
               </div>
               <div
                 className="h-7 px-2.5 rounded-md border border-border/60 bg-muted/30 flex items-center justify-between text-xs font-mono text-foreground"
-                title="Configured on the Hook Node — edit the Hook Node to rename this setter"
+                title={
+                  isLocalSource
+                    ? "Configured in the local Hooks tab — edit it there to rename this setter"
+                    : "Configured on the Hook Node — edit the Hook Node to rename this setter"
+                }
               >
                 <span>{resolvedSetterName}(…)</span>
                 <span className="text-[9px] font-sans text-muted-foreground">

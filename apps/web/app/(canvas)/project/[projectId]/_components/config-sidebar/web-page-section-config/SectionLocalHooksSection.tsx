@@ -83,33 +83,6 @@ export const SectionLocalHooksSection: React.FC<SectionLocalHooksSectionProps> =
     if (expandedId === hookId) setExpandedId(null);
   };
 
-  const handlePromoteToPage = (hook: HookItem) => {
-    if (!pageNode) return;
-    const existingPageHooks: HookItem[] = Array.isArray(pageNode.data?.localHooks)
-      ? pageNode.data.localHooks
-      : [];
-    const { shareMode: _strip, ...cleanHook } = hook;
-    if (
-      existingPageHooks.some(
-        (h) => h.name.trim().toLowerCase() === cleanHook.name.trim().toLowerCase(),
-      )
-    ) {
-      toast.error(`A hook named "${cleanHook.name}" already exists on this page. Rename it first.`);
-      return;
-    }
-    updateNode(pageNode.id, {
-      data: {
-        ...pageNode.data,
-        localHooks: [...existingPageHooks, cleanHook],
-      },
-    });
-    onUpdateSection({
-      localHooks: localHooks.filter((h) => h.id !== hook.id),
-    });
-    setExpandedId(null);
-    toast.success(`Promoted "${hook.name}" to Page scope.`);
-  };
-
   const handlePromoteToNode = (
     hook: HookItem,
     targetScope: HookScope,
@@ -311,83 +284,69 @@ export const SectionLocalHooksSection: React.FC<SectionLocalHooksSectionProps> =
                     onChange={handleUpdateHook}
                     onDelete={() => handleDeleteHook(hook.id)}
                     scopeControl={
-                      <div className="space-y-1.5 pt-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-6 text-[10px] px-2 flex-1"
-                            onClick={() => handlePromoteToPage(hook)}
-                          >
-                            <ArrowUpRight size={11} className="mr-1" /> To Page
-                          </Button>
-                          {canPromoteHookToScope(hook.hookType, "zone") &&
-                            !isAmbiguousSharedHook(hook.hookType) && (
-                              <>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  className="h-6 text-[10px] px-2 flex-1"
-                                  onClick={() => handlePromoteToNode(hook, "zone")}
-                                >
-                                  <ArrowUpRight size={11} className="mr-1" /> To Zone
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  className="h-6 text-[10px] px-2 flex-1"
-                                  onClick={() => handlePromoteToNode(hook, "app")}
-                                >
-                                  <ArrowUpRight size={11} className="mr-1" /> To App
-                                </Button>
-                              </>
-                            )}
-                        </div>
-                        {canPromoteHookToScope(hook.hookType, "zone") &&
-                          isAmbiguousSharedHook(hook.hookType) && (
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="h-6 text-[10px] px-2"
-                                onClick={() => handlePromoteToNode(hook, "zone", "provider")}
-                              >
-                                <ArrowUpRight size={11} className="mr-1" /> Zone Provider
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="h-6 text-[10px] px-2"
-                                onClick={() => handlePromoteToNode(hook, "zone", "custom-hook")}
-                              >
-                                <ArrowUpRight size={11} className="mr-1" /> Zone Hook
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="h-6 text-[10px] px-2"
-                                onClick={() => handlePromoteToNode(hook, "app", "provider")}
-                              >
-                                <ArrowUpRight size={11} className="mr-1" /> App Provider
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="h-6 text-[10px] px-2"
-                                onClick={() => handlePromoteToNode(hook, "app", "custom-hook")}
-                              >
-                                <ArrowUpRight size={11} className="mr-1" /> App Hook
-                              </Button>
-                            </div>
-                          )}
-                      </div>
+                      canPromoteHookToScope(hook.hookType, "zone") ? (
+                        isAmbiguousSharedHook(hook.hookType) ? (
+                          <div className="grid grid-cols-2 gap-1.5 pt-1">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-6 text-[10px] px-2"
+                              onClick={() => handlePromoteToNode(hook, "zone", "provider")}
+                            >
+                              <ArrowUpRight size={11} className="mr-1" /> Zone Provider
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-6 text-[10px] px-2"
+                              onClick={() => handlePromoteToNode(hook, "zone", "custom-hook")}
+                            >
+                              <ArrowUpRight size={11} className="mr-1" /> Zone Hook
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-6 text-[10px] px-2"
+                              onClick={() => handlePromoteToNode(hook, "app", "provider")}
+                            >
+                              <ArrowUpRight size={11} className="mr-1" /> App Provider
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-6 text-[10px] px-2"
+                              onClick={() => handlePromoteToNode(hook, "app", "custom-hook")}
+                            >
+                              <ArrowUpRight size={11} className="mr-1" /> App Hook
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-6 text-[10px] px-2 flex-1"
+                              onClick={() => handlePromoteToNode(hook, "zone")}
+                            >
+                              <ArrowUpRight size={11} className="mr-1" /> To Zone
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-6 text-[10px] px-2 flex-1"
+                              onClick={() => handlePromoteToNode(hook, "app")}
+                            >
+                              <ArrowUpRight size={11} className="mr-1" /> To App
+                            </Button>
+                          </div>
+                        )
+                      ) : undefined
                     }
                   />
                 )}

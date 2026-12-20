@@ -392,46 +392,50 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
             );
           })}
 
-          {localHooks.map((hook) => (
-            <span
-              key={hook.id}
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveConfigItem({
-                  type: "pageSection",
-                  id: section.id,
-                  nodeId,
-                  initialTab: "hooks",
-                });
-              }}
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/25 font-mono text-[9px] cursor-pointer hover:bg-violet-500/20 transition-colors"
-              title={`Section-local ${hook.hookType} hook (Click to edit)`}
-            >
-              <span>{hook.name}</span>
-              <span className="text-[7.5px] opacity-70">local</span>
-              <button
-                type="button"
+          {localHooks.map((hook) => {
+            const entry = getHookCatalogEntry(hook.hookType);
+            const typeLabel = entry.type === "custom" ? "custom" : entry.label;
+            return (
+              <span
+                key={hook.id}
                 onClick={(e) => {
                   e.stopPropagation();
-                  updateSections(
-                    sections.map((s) =>
-                      s.id === section.id
-                        ? {
-                            ...s,
-                            localHooks: (s.localHooks || []).filter((h) => h.id !== hook.id),
-                          }
-                        : s,
-                    ),
-                  );
+                  setActiveConfigItem({
+                    type: "pageSection",
+                    id: section.id,
+                    nodeId,
+                    initialTab: "hooks",
+                  });
                 }}
-                className="opacity-60 hover:opacity-100 hover:text-destructive cursor-pointer"
-                title={`Delete local hook "${hook.name}"`}
-                aria-label={`Delete local hook ${hook.name}`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/25 font-mono text-[9px] cursor-pointer hover:bg-violet-500/20 transition-colors"
+                title={`Section-local ${typeLabel} hook (Click to edit)`}
               >
-                <X size={8.5} />
-              </button>
-            </span>
-          ))}
+                <span>{hook.name}</span>
+                <span className="text-[7.5px] opacity-70">{typeLabel}</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    updateSections(
+                      sections.map((s) =>
+                        s.id === section.id
+                          ? {
+                              ...s,
+                              localHooks: (s.localHooks || []).filter((h) => h.id !== hook.id),
+                            }
+                          : s,
+                      ),
+                    );
+                  }}
+                  className="opacity-60 hover:opacity-100 hover:text-destructive cursor-pointer"
+                  title={`Delete local hook "${hook.name}"`}
+                  aria-label={`Delete local hook ${hook.name}`}
+                >
+                  <X size={8.5} />
+                </button>
+              </span>
+            );
+          })}
         </div>
       )}
     </div>

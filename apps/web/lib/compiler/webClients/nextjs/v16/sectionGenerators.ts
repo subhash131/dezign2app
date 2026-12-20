@@ -9,6 +9,7 @@ export interface SectionUnmountHook {
   needsRouter?: boolean;
   needsParams?: boolean;
   needsSearchParams?: boolean;
+  hookCallbackKeys?: string[];
 }
 
 export interface SectionHookInjection {
@@ -798,6 +799,9 @@ export function generateSectionComponent(
       if (h.needsRouter) ctxArgs.push("router");
       if (h.needsParams) ctxArgs.push("routeParams");
       if (h.needsSearchParams) ctxArgs.push("routeSearchParams");
+      if (h.hookCallbackKeys && h.hookCallbackKeys.length > 0) {
+        ctxArgs.push(`hooks: { ${h.hookCallbackKeys.join(", ")} }`);
+      }
       const argStr = ctxArgs.length > 0 ? `{ ${ctxArgs.join(", ")} }` : "";
       return `      void ${h.handlerName}(${argStr});`;
     }),

@@ -357,6 +357,9 @@ export function generateStudioController(
       if (h.needsRouter) ctxArgs.push("router");
       if (h.needsParams) ctxArgs.push("routeParams");
       if (h.needsSearchParams) ctxArgs.push("routeSearchParams");
+      if (h.hookCallbackKeys && h.hookCallbackKeys.length > 0) {
+        ctxArgs.push(`hooks: { ${h.hookCallbackKeys.join(", ")} }`);
+      }
       return `      void ${h.handlerName}(${ctxArgs.length > 0 ? `{ ${ctxArgs.join(", ")} }` : ""});`;
     }),
   ];

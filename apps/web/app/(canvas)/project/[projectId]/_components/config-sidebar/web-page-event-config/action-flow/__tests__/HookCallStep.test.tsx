@@ -189,4 +189,72 @@ describe("HookCallStep", () => {
       ),
     ).toBe('const feedData = refreshFeed("10")');
   });
+
+  it("includes section-local and page-local hooks and selects local useState in setter mode", () => {
+    const localNodes: BackendNode[] = [
+      {
+        id: "page-local",
+        type: "webPage",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: {
+          label: "/demo",
+          localHooks: [
+            { id: "ph-1", name: "pageFlag", hookType: "useState", valueType: "boolean" },
+          ],
+          sections: [
+            {
+              id: "sec-1",
+              name: "Main Section",
+              renderMode: "client",
+              actions: [{ id: "act-1", name: "pageLoad", event: "onMount" }],
+              localHooks: [
+                { id: "sh-1", name: "state2", hookType: "useState", valueType: "string" },
+              ],
+            },
+          ],
+        },
+      },
+    ];
+    useBackendCanvasStore.setState({ nodes: localNodes, edges: [] });
+
+    const onChange = vi.fn();
+    const draft: FrontendActionStepDraft = {
+      id: "step-local",
+      order: 1,
+      type: "hook_call",
+      hookCallMode: "call",
+    };
+
+    const { getByText, getAllByTestId } = render(
+      <HookCallStep
+        draft={draft}
+        allSteps={[draft]}
+        stepIndex={0}
+        allNodes={localNodes}
+        webPageNodeId="page-local"
+        actionId="act-1"
+        onChange={onChange}
+      />,
+    );
+
+    expect(getByText("Main Section Hooks")).toBeTruthy();
+    expect(getByText("Page Hooks (Local)")).toBeTruthy();
+
+    fireEvent.change(getAllByTestId("mock-select")[0]!, {
+      target: { value: "local:section:sec-1" },
+    });
+
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        hookNodeId: "local:section:sec-1",
+        hookId: "sh-1",
+        hookName: "state2",
+        hookScope: undefined,
+        hookType: "useState",
+        hookCallMode: "setter",
+        hookSetterName: "setState2",
+      }),
+    );
+  });
 });

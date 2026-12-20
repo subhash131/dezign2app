@@ -160,6 +160,13 @@ export function getActionStepTypeMismatches(
     actionId?: string;
     actionName?: string;
     hasPriorProducerStep?: boolean;
+    localHooks?: ReadonlyArray<{
+      id?: string;
+      name?: string;
+      hookType?: string;
+      valueType?: string;
+      setterName?: string;
+    }>;
   },
 ): SectionTypeMismatch[] {
   const mismatches: SectionTypeMismatch[] = [];
@@ -310,22 +317,78 @@ export function getActionStepTypeMismatches(
     } else if (stepType === "hook_call") {
       const hookNodeId = typeof step.hookNodeId === "string" ? step.hookNodeId : undefined;
       const hookId = typeof step.hookId === "string" ? step.hookId : undefined;
-      const hookNode = hookNodeId
-        ? allNodes.find((n) => n.id === hookNodeId && n.type === "hook")
-        : undefined;
-      const reactHooks =
-        hookNode && Array.isArray(hookNode.data?.reactHooks)
-          ? (hookNode.data.reactHooks as Array<{
-              id?: string;
-              name?: string;
-              hookType?: string;
-              valueType?: string;
-              setterName?: string;
-            }>)
-          : [];
-      const hookItem = hookId
-        ? reactHooks.find((h) => h.id === hookId)
-        : undefined;
+      const isLocalSectionHook = Boolean(hookNodeId?.startsWith("local:section:"));
+      const isLocalPageHook = Boolean(hookNodeId?.startsWith("local:page:"));
+
+      let hookSourceExists = false;
+      let hookItem:
+        | {
+            id?: string;
+            name?: string;
+            hookType?: string;
+            valueType?: string;
+            setterName?: string;
+          }
+        | undefined;
+
+      if (isLocalSectionHook) {
+        const targetSecId = hookNodeId!.slice("local:section:".length);
+        if (options?.localHooks && (!sectionId || targetSecId === sectionId)) {
+          hookSourceExists = true;
+          hookItem = hookId
+            ? options.localHooks.find((h) => h.id === hookId)
+            : undefined;
+        } else {
+          for (const n of allNodes) {
+            if (n.type !== "webPage" || !Array.isArray(n.data?.sections)) continue;
+            const sec = (n.data.sections as PageSection[]).find(
+              (s) => s.id === targetSecId,
+            );
+            if (sec) {
+              hookSourceExists = true;
+              const secHooks = Array.isArray(sec.localHooks) ? sec.localHooks : [];
+              hookItem = hookId ? secHooks.find((h) => h.id === hookId) : undefined;
+              break;
+            }
+          }
+        }
+      } else if (isLocalPageHook) {
+        const targetPageId = hookNodeId!.slice("local:page:".length);
+        const pageNode = allNodes.find(
+          (n) => n.id === targetPageId && n.type === "webPage",
+        );
+        if (pageNode) {
+          hookSourceExists = true;
+          const pageHooks = Array.isArray(pageNode.data?.localHooks)
+            ? (pageNode.data.localHooks as Array<{
+                id?: string;
+                name?: string;
+                hookType?: string;
+                valueType?: string;
+                setterName?: string;
+              }>)
+            : [];
+          hookItem = hookId ? pageHooks.find((h) => h.id === hookId) : undefined;
+        }
+      } else {
+        const hookNode = hookNodeId
+          ? allNodes.find((n) => n.id === hookNodeId && n.type === "hook")
+          : undefined;
+        hookSourceExists = Boolean(hookNode);
+        const reactHooks =
+          hookNode && Array.isArray(hookNode.data?.reactHooks)
+            ? (hookNode.data.reactHooks as Array<{
+                id?: string;
+                name?: string;
+                hookType?: string;
+                valueType?: string;
+                setterName?: string;
+              }>)
+            : [];
+        hookItem = hookId
+          ? reactHooks.find((h) => h.id === hookId)
+          : undefined;
+      }
 
       const hookName = hookItem?.name || String(step.hookName || "hook");
       const mode =
@@ -337,7 +400,7 @@ export function getActionStepTypeMismatches(
               ? step.hookCallMode
               : "call";
 
-      if (hookNodeId && !hookNode) {
+      if (hookNodeId && !hookSourceExists) {
         mismatches.push({
           sectionId,
           sectionName,
@@ -347,9 +410,9 @@ export function getActionStepTypeMismatches(
           stepId,
           expected: "hook",
           actual: "missing",
-          message: `Action "${actionName}" hook call "${hookName}" references a missing Hook node.`,
+          message: `Action "${actionName}" hook call "${hookName}" references a missing ${isLocalSectionHook ? "section" : isLocalPageHook ? "page" : "Hook"} hook source.`,
         });
-      } else if (hookNode && hookId && !hookItem) {
+      } else if (hookSourceExists && hookId && !hookItem) {
         mismatches.push({
           sectionId,
           sectionName,
@@ -726,6 +789,7 @@ export function getWebPageSectionTypeMismatches(
           sectionName,
           actionId: act.id,
           actionName: act.name,
+          localHooks: section.localHooks,
         }),
       );
     }
