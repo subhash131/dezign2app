@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState, useRef } from "react";
 import {
+  Anchor,
   Database,
   Zap,
   Code2,
@@ -40,11 +41,12 @@ export interface StateStoreVariablePickerProps {
   storeId?: string;
   mode?: "store_var" | "inline" | "expression";
 
-  // State Store nodes
+  // State Store & Hook sources
   stateStores: Array<{
     id: string;
     name: string;
     scope?: string;
+    sourceKind?: "store" | "hook";
     fields: Array<{ id: string; name: string; type?: string }>;
   }>;
   expectedType?: "string" | "number" | "boolean" | "any";
@@ -126,24 +128,48 @@ export const StateStoreVariablePicker: React.FC<StateStoreVariablePickerProps> =
     return found?.type;
   }, [availableFields, valueBinding]);
 
-  // Collect all insertable variable tokens across all State Stores
+  const storeSources = useMemo(
+    () => stateStores.filter((s) => s.sourceKind !== "hook"),
+    [stateStores],
+  );
+  const hookSources = useMemo(
+    () => stateStores.filter((s) => s.sourceKind === "hook"),
+    [stateStores],
+  );
+
+  // Collect all insertable variable tokens across all State Stores & Hooks
   const allInsertableTokens = useMemo(() => {
-    const list: Array<{ label: string; token: string; storeName: string; type?: string }> = [];
-    const hasMultipleStores = stateStores.length > 1;
+    const list: Array<{
+      label: string;
+      token: string;
+      storeName: string;
+      type?: string;
+      sourceKind?: "store" | "hook";
+    }> = [];
+    const hasMultipleStores = storeSources.length > 1;
 
     for (const store of stateStores) {
+      const isHook = store.sourceKind === "hook";
+      const sourceLabel = isHook
+        ? `${store.name}${store.scope ? ` · ${store.scope}` : ""}`
+        : store.name;
       for (const field of store.fields || []) {
-        const token = hasMultipleStores ? `\${${store.name}.${field.name}}` : `\${${field.name}}`;
+        const token = isHook
+          ? `\${${field.name}}`
+          : hasMultipleStores
+            ? `\${${store.name}.${field.name}}`
+            : `\${${field.name}}`;
         list.push({
           label: field.name,
           token,
-          storeName: store.name,
+          storeName: sourceLabel,
           type: field.type,
+          sourceKind: isHook ? "hook" : "store",
         });
       }
     }
     return list;
-  }, [stateStores]);
+  }, [stateStores, storeSources.length]);
 
   // Handle source switch (Inline | Store | Expression)
   const handleSourceSelect = (selectedId: string) => {
@@ -293,12 +319,12 @@ export const StateStoreVariablePicker: React.FC<StateStoreVariablePickerProps> =
               </SelectItem>
             </SelectGroup>
 
-            {stateStores.length > 0 && (
+            {storeSources.length > 0 && (
               <SelectGroup>
                 <SelectLabel className="text-[10px] text-muted-foreground uppercase font-semibold">
                   State Stores
                 </SelectLabel>
-                {stateStores.map((st) => (
+                {storeSources.map((st) => (
                   <SelectItem key={st.id} value={`store:${st.id}`} className="text-xs">
                     <div className="flex items-center gap-1.5">
                       <Database size={12} className="text-sky-500" />
@@ -306,6 +332,45 @@ export const StateStoreVariablePicker: React.FC<StateStoreVariablePickerProps> =
                       {st.scope && (
                         <span className="text-[8px] uppercase px-1 py-0.2 rounded bg-muted text-muted-foreground">
                           {st.scope}
+                        </span>
+                      )}
+                    </div>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            )}
+
+            {hookSources.length > 0 && (
+              <SelectGroup>
+                <SelectLabel className="text-[10px] text-muted-foreground uppercase font-semibold">
+                  Hooks
+                </SelectLabel>
+                {hookSources.map((hk) => (
+                  <SelectItem key={hk.id} value={`store:${hk.id}`} className="text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <Anchor
+                        size={12}
+                        className={cn(
+                          hk.scope === "app"
+                            ? "text-amber-500"
+                            : hk.scope === "section"
+                              ? "text-violet-500"
+                              : "text-sky-500",
+                        )}
+                      />
+                      <span className="font-medium text-foreground">{hk.name}</span>
+                      {hk.scope && (
+                        <span
+                          className={cn(
+                            "text-[8px] uppercase px-1 py-0.2 rounded border",
+                            hk.scope === "app"
+                              ? "border-amber-500/30 bg-amber-500/10 text-amber-500"
+                              : hk.scope === "section"
+                                ? "border-violet-500/30 bg-violet-500/10 text-violet-500"
+                                : "border-sky-500/30 bg-sky-500/10 text-sky-500",
+                          )}
+                        >
+                          {hk.scope}
                         </span>
                       )}
                     </div>
@@ -344,18 +409,33 @@ export const StateStoreVariablePicker: React.FC<StateStoreVariablePickerProps> =
                     <SelectItem key={f.id} value={f.name} className="text-xs font-mono">
                       <div className="flex items-center justify-between gap-2 w-full">
                         <span className="font-semibold text-foreground flex items-center gap-1">
-                          <Zap size={11} className="text-amber-500" />
+                          {selectedStore?.sourceKind === "hook" ? (
+                            <Anchor
+                              size={11}
+                              className={cn(
+                                selectedStore.scope === "app"
+                                  ? "text-amber-500"
+                                  : selectedStore.scope === "section"
+                                    ? "text-violet-500"
+                                    : "text-sky-500",
+                              )}
+                            />
+                          ) : (
+                            <Zap size={11} className="text-amber-500" />
+                          )}
                           {f.name}
                         </span>
                         <span className="text-[9px] text-muted-foreground font-sans px-1 py-0.2 bg-muted rounded">
-                          {f.type || "state"}
+                          {f.type || (selectedStore?.sourceKind === "hook" ? "hook" : "state")}
                         </span>
                       </div>
                     </SelectItem>
                   ))
                 ) : (
                   <SelectItem value="__no_fields__" disabled className="text-xs text-muted-foreground italic">
-                    (No variables in store)
+                    {selectedStore?.sourceKind === "hook"
+                      ? "(No variables in hooks)"
+                      : "(No variables in store)"}
                   </SelectItem>
                 )}
               </SelectContent>
@@ -408,7 +488,7 @@ export const StateStoreVariablePicker: React.FC<StateStoreVariablePickerProps> =
 
                   {allInsertableTokens.length === 0 ? (
                     <div className="p-2.5 text-center text-[10px] text-muted-foreground italic">
-                      No State Store variables available. Add a State Store node to the canvas.
+                      No State Store or Hook variables available. Add a State Store or Hook node to the canvas.
                     </div>
                   ) : (
                     allInsertableTokens.map((item, idx) => (

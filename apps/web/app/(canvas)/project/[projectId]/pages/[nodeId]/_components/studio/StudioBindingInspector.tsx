@@ -378,6 +378,12 @@ export function StudioBindingInspector({
   const schema = getPrimitiveBindingSchema(selectedNode.componentType);
   const allStates = sections.flatMap((s) => s.states || []);
   const allStateObjects = sections.flatMap((s) => s.stateObjects || []);
+  const allLocalHooks = sections.flatMap((s) =>
+    (s.localHooks || []).map((h) => ({ hook: h, sectionName: s.name || "Section" })),
+  );
+  const allHookRefs = sections.flatMap((s) =>
+    (s.hookRefs || []).map((r) => ({ ref: r, sectionName: s.name || "Section" })),
+  );
   const allActions = sections.flatMap((s) => s.actions || []);
 
   const stateOptions: StateOptionItem[] = Array.from(
@@ -388,17 +394,47 @@ export function StudioBindingInspector({
           st.name,
           { name: st.name, label: `${st.name} (local)`, sourceType: "local" as const },
         ] as const),
-      ...allStateObjects
-        .filter((st) => st.name.trim() !== "")
-        .map((st) => [
-          st.name,
+      ...allLocalHooks
+        .filter(({ hook }) => hook.name.trim() !== "")
+        .map(({ hook, sectionName }) => [
+          hook.name,
           {
-            name: st.name,
-            label: `${st.name} (${st.storeName || "store"})`,
-            storeName: st.storeName,
-            sourceType: st.storeName ? ("store" as const) : ("local" as const),
+            name: hook.name,
+            label: `${hook.name} (section hook · ${sectionName})`,
+            sourceType: "local" as const,
           },
         ] as const),
+      ...allHookRefs
+        .filter(({ ref }) => Boolean(ref.hookName?.trim()))
+        .map(({ ref }) => {
+          const name = ref.hookName!.trim();
+          const scopeLabel = ref.hookScope ? `${ref.hookScope} hook` : "hook";
+          return [
+            name,
+            {
+              name,
+              label: `${name} (${scopeLabel})`,
+              sourceType: "local" as const,
+            },
+          ] as const;
+        }),
+      ...allStateObjects
+        .filter((st) => st.name.trim() !== "")
+        .map((st) => {
+          const isHook = st.sourceType === "hook" || Boolean(st.hookId);
+          const sourceLabel = isHook
+            ? `${st.hookScope ? `${st.hookScope} hook` : "hook"}${st.hookName ? ` · ${st.hookName}` : ""}`
+            : st.storeName || "store";
+          return [
+            st.name,
+            {
+              name: st.name,
+              label: `${st.name} (${sourceLabel})`,
+              storeName: isHook ? undefined : st.storeName,
+              sourceType: !isHook && st.storeName ? ("store" as const) : ("local" as const),
+            },
+          ] as const;
+        }),
     ]).values(),
   );
 

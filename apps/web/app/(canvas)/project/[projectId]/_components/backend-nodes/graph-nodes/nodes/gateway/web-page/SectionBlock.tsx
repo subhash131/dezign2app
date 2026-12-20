@@ -406,18 +406,20 @@ export const SectionBlock = ({
               );
             })}
 
-            {/* Collapsed State Handles: keep store state edges anchored when collapsed */}
-            {section.stateObjects?.map((st) => (
-              <Handle
-                key={`collapsed-state-${st.id}`}
-                type="target"
-                position={Position.Left}
-                id={`section-state-in-${section.id}-${st.id}`}
-                className={cn(CANVAS_ROW_HANDLE_CLASS, CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS, "!bg-purple-500")}
-                style={{ top: "50%" }}
-                title={`State subscription: ${st.name} from store ${st.storeName || ""}`}
-              />
-            ))}
+            {/* Collapsed State Handles: keep store & shared hook state edges anchored when collapsed */}
+            {section.stateObjects
+              ?.filter((st) => !st.hookNodeId?.startsWith("local:section:"))
+              .map((st) => (
+                <Handle
+                  key={`collapsed-state-${st.id}`}
+                  type="target"
+                  position={Position.Left}
+                  id={`section-state-in-${section.id}-${st.id}`}
+                  className={cn(CANVAS_ROW_HANDLE_CLASS, CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS, "!bg-purple-500")}
+                  style={{ top: "50%" }}
+                  title={`State subscription: ${st.name} from store ${st.storeName || ""}`}
+                />
+              ))}
           </>
         )}
 

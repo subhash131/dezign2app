@@ -538,4 +538,177 @@ describe("Frontend Hooks Compilation", () => {
     );
     expect(formatted).toEqual([]);
   });
+
+  it("does not emit bogus Zustand store imports or duplicate useState for section-local hook bindings", () => {
+    const app: BackendNode = {
+      id: "webapp-1",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Web", appSlug: "web" },
+    };
+
+    const page: BackendNode = {
+      id: "page-c",
+      type: "webPage",
+      position: { x: 0, y: 200 },
+      fractionalIndex: "a1",
+      data: {
+        label: "/c",
+        appSlug: "web",
+        zoneId: "zone-public",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Section",
+            renderMode: "client",
+            actions: [],
+            localHooks: [
+              {
+                id: "lh-reducer",
+                name: "state2",
+                hookType: "useReducer",
+                valueType: "string",
+                initialValue: '""',
+              },
+            ],
+            stateObjects: [
+              {
+                id: "st-hook",
+                name: "state2",
+                type: "string",
+                sourceType: "hook",
+                hookNodeId: "local:section:sec-main",
+                hookId: "lh-reducer",
+                hookName: "Main Section",
+                hookScope: "section",
+                hookType: "useReducer",
+              },
+            ],
+            componentBindings: [
+              {
+                id: "comp-input",
+                name: "SearchInput",
+                componentType: "input",
+                valueStateName: "state2",
+                valueStoreName: "Main Section Hooks",
+                valueSourceType: "local",
+                propMappings: {
+                  valueBinding: "state2",
+                  valueStoreName: "Main Section Hooks",
+                  valueStoreId: "local:section:sec-main",
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo([app, page], [], [], [], [], "TestProject");
+    const mainSectionFile = result.files.find((f) =>
+      f.filename.endsWith("/_components/main-section/MainSection.tsx"),
+    );
+    expect(mainSectionFile).toBeDefined();
+    const content = mainSectionFile!.content;
+    expect(content).not.toContain("Main Section HooksStore");
+    expect(content).not.toContain("useMain Section");
+    expect(content).not.toMatch(/const \[state2,\s*setState2\] = useState/);
+
+    const sf = ts.createSourceFile(
+      mainSectionFile!.filename,
+      content,
+      ts.ScriptTarget.ES2022,
+      true,
+      ts.ScriptKind.TSX,
+    );
+    const parseDiagnostics = (sf as unknown as { parseDiagnostics?: ts.Diagnostic[] }).parseDiagnostics ?? [];
+    expect(parseDiagnostics).toEqual([]);
+  });
+
+  it("wires hooks: { setDemo } at section call sites for hook_call action steps", () => {
+    const app: BackendNode = {
+      id: "webapp-1",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Web", appSlug: "web" },
+    };
+
+    const page: BackendNode = {
+      id: "page-c",
+      type: "webPage",
+      position: { x: 0, y: 200 },
+      fractionalIndex: "a1",
+      data: {
+        label: "/c",
+        appSlug: "web",
+        zoneId: "zone-public",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Section",
+            renderMode: "client",
+            localHooks: [
+              {
+                id: "lh-demo",
+                name: "demo",
+                hookType: "useState",
+                valueType: "string",
+                initialValue: '""',
+              },
+            ],
+            actions: [
+              {
+                id: "act-click",
+                name: "handleDemoClick",
+                event: "click",
+                actionSteps: [
+                  {
+                    id: "step-1",
+                    order: 1,
+                    type: "hook_call",
+                    hookNodeId: "local:section:sec-main",
+                    hookId: "lh-demo",
+                    hookName: "demo",
+                    hookType: "useState",
+                    hookCallMode: "setter",
+                    hookSetterName: "setDemo",
+                    hookValueSource: { kind: "literal", value: "clicked" },
+                  },
+                ],
+              },
+            ],
+            componentBindings: [
+              {
+                id: "comp-btn",
+                name: "ClickBtn",
+                label: "Click Me",
+                componentType: "button",
+                actionId: "act-click",
+                actionName: "handleDemoClick",
+                triggerEvent: "click",
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo([app, page], [], [], [], [], "TestProject");
+    const mainSectionFile = result.files.find((f) =>
+      f.filename.endsWith("/_components/main-section/MainSection.tsx"),
+    );
+    expect(mainSectionFile).toBeDefined();
+    expect(mainSectionFile!.content).toContain("hooks: { setDemo }");
+
+    const actionFile = result.files.find(
+      (f) =>
+        f.filename.includes("/_components/main-section/") &&
+        !f.filename.endsWith("MainSection.tsx") &&
+        f.content.includes("handleHandleDemoClick"),
+    );
+    expect(actionFile).toBeDefined();
+    expect(actionFile!.content).toContain('ctx.hooks?.setDemo?.("clicked");');
+  });
 });

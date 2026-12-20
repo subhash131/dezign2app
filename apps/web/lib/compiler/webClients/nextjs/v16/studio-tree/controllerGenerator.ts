@@ -6,6 +6,7 @@ import {
   StudioNode,
 } from "@workspace/canvas";
 import { EventComponentMeta } from "../eventGenerators";
+import { collectHookCallCallbacks } from "../event-generators/hookCallStepResolver";
 import { SectionUnmountOptions } from "../sectionGenerators";
 import {
   buildVisibilityExpr,
@@ -88,10 +89,49 @@ export function generateStudioController(
     }
   });
 
+  const hookVarNames = new Set<string>();
+  const hookSourceNames = new Set<string>(["section hooks", "app hooks", "zone hooks"]);
+  sections.forEach((sec) => {
+    if (sec.name) hookSourceNames.add(`${sec.name} hooks`.trim().toLowerCase());
+    (sec.localHooks || []).forEach((h) => {
+      if (h.name) hookVarNames.add(toCamelCase(h.name));
+      if (h.setterName) hookVarNames.add(toCamelCase(h.setterName));
+    });
+    (sec.hookRefs || []).forEach((r) => {
+      if (r.hookName) hookVarNames.add(toCamelCase(r.hookName));
+    });
+    (sec.stateObjects || []).forEach((st) => {
+      if (st.sourceType === "hook" || Boolean(st.hookId)) {
+        if (st.name) hookVarNames.add(toCamelCase(st.name));
+        if (st.hookName) {
+          const lower = st.hookName.trim().toLowerCase();
+          hookSourceNames.add(lower);
+          hookSourceNames.add(`${lower} hooks`);
+        }
+      }
+    });
+  });
+  const isHookBackedStore = (storeName?: string, stateName?: string): boolean => {
+    if (stateName && hookVarNames.has(toCamelCase(stateName))) return true;
+    if (!storeName) return false;
+    const trimmed = storeName.trim().toLowerCase();
+    if (!trimmed) return false;
+    return (
+      hookSourceNames.has(trimmed) ||
+      trimmed.startsWith("local:section:") ||
+      /\s+hooks?$/i.test(trimmed)
+    );
+  };
+
   allSectionStateObjects.forEach((st) => {
     const varName = toCamelCase(st.name || "state");
     const setterName = `set${toPascalCase(st.name || "state")}`;
-    if (st.storeName) {
+    if (st.sourceType === "hook" || Boolean(st.hookId) || hookVarNames.has(varName)) {
+      declaredVars.add(varName);
+      declaredSetters.add(setterName);
+      return;
+    }
+    if (st.storeName && !isHookBackedStore(st.storeName, st.name)) {
       storeNames.add(st.storeName);
       const cleanStore = st.storeName.replace(/Store$/i, "");
       const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
@@ -124,8 +164,13 @@ export function generateStudioController(
     if (!stateName) return;
     const varName = toCamelCase(stateName);
     const setterName = `set${toPascalCase(stateName)}`;
+    if (isHookBackedStore(storeName, stateName)) {
+      declaredVars.add(varName);
+      declaredSetters.add(setterName);
+      return;
+    }
     const resolvedStore = storeName || findStoreNameForState(stateName, stateId);
-    if (resolvedStore) {
+    if (resolvedStore && !isHookBackedStore(resolvedStore, stateName)) {
       storeNames.add(resolvedStore);
       const cleanStore = resolvedStore.replace(/Store$/i, "");
       const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
@@ -242,8 +287,10 @@ export function generateStudioController(
 
     if (matchedAct) {
       usedActionHandlers.add(matchedAct.componentName);
+      const hookKeys = collectHookCallCallbacks(matchedAct.eventItem?.actionSteps).map((c) => c.key);
+      const hookArg = hookKeys.length > 0 ? `, hooks: { ${hookKeys.join(", ")} }` : "";
       actionEntries.push(
-        `      ${handlerKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await handle${matchedAct.componentName}({ onTrigger, payload: ${payloadExpr} });\n      },`,
+        `      ${handlerKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await handle${matchedAct.componentName}({ onTrigger, payload: ${payloadExpr}${hookArg} });\n      },`,
       );
     } else {
       actionEntries.push(

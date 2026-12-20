@@ -491,7 +491,7 @@ export interface PageStateObject {
   hookNodeId?: string;
   hookId?: string;
   hookName?: string;
-  hookScope?: "app" | "zone";
+  hookScope?: "app" | "zone" | "section";
   hookType?: string;
   customTypeId?: string;
   customTypeGroupId?: string;
