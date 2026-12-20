@@ -704,11 +704,11 @@ describe("Frontend Hooks Compilation", () => {
 
     const actionFile = result.files.find(
       (f) =>
-        f.filename.includes("/_components/main-section/") &&
         !f.filename.endsWith("MainSection.tsx") &&
-        f.content.includes("handleHandleDemoClick"),
+        f.content.includes('ctx.hooks?.setDemo?.("clicked");'),
     );
     expect(actionFile).toBeDefined();
-    expect(actionFile!.content).toContain('ctx.hooks?.setDemo?.("clicked");');
+    expect(actionFile!.content).toContain("hooks?: {");
+    expect(actionFile!.content).toContain("setDemo?: (value: any) => void;");
   });
 });
