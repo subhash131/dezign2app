@@ -12,7 +12,12 @@ import type {
 } from "./types";
 import { isLangGraphInputTransition } from "./types";
 import { CONNECTION_RULES, EDGE_TYPE_MAP } from "./graph-rules";
-import { MESSAGING_RESOURCE_TYPES, MESSAGING_NODE_TYPES, BACKEND_EDGE_TYPES } from "./constants";
+import {
+  MESSAGING_RESOURCE_TYPES,
+  MESSAGING_NODE_TYPES,
+  BACKEND_EDGE_TYPES,
+  parseSectionHookInHandle,
+} from "./constants";
 
 const ALL_BACKEND_NODE_TYPES = [
   "service",
@@ -451,8 +456,12 @@ export function classifyHandle(
   }
 
   // --- WebPage Section Hook Subscriptions ---
-  if (id.startsWith("section-hook-in-")) {
-    return handleDirection === "source" ? "hook-out" : "page-section-in";
+  if (
+    nodeType === "webPage" &&
+    handleDirection === "target" &&
+    parseSectionHookInHandle(id) !== null
+  ) {
+    return "section-hook-in";
   }
 
   // --- WebPage Section State Subscriptions ---

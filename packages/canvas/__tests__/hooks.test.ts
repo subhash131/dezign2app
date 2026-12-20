@@ -4,7 +4,10 @@ import {
   getHookCatalogEntry,
   getHookInHandle,
   getHookOutHandle,
+  getSectionHookInHandle,
   parseHookHandleId,
+  parseSectionHookInHandle,
+  classifyHandle,
   buildHookData,
   buildHookItem,
   hookNodeDataSchema,
@@ -213,5 +216,33 @@ describe("Scoped React Hooks", () => {
       localHooks: [{ id: "h1", name: "filtered", hookType: "useMemo" }],
     });
     expect(parsedSection.success).toBe(true);
+  });
+
+  it("strictly parses and classifies section-hook-in handles with hyphenated IDs", () => {
+    const handle = getSectionHookInHandle(
+      "sec-nav-1797436276031",
+      "hook-c65a384c-3e1c-40cd-b5e8-0fa74f366ad2",
+    );
+    expect(handle).toBe(
+      "section-hook-in:sec-nav-1797436276031:hook-c65a384c-3e1c-40cd-b5e8-0fa74f366ad2",
+    );
+    expect(parseSectionHookInHandle(handle)).toEqual({
+      sectionId: "sec-nav-1797436276031",
+      hookId: "hook-c65a384c-3e1c-40cd-b5e8-0fa74f366ad2",
+    });
+
+    // Rejects malformed / ambiguous handles
+    expect(parseSectionHookInHandle("section-hook-in:")).toBeNull();
+    expect(parseSectionHookInHandle("section-hook-in:only-one-part")).toBeNull();
+    expect(parseSectionHookInHandle("section-hook-in:a:b:c")).toBeNull();
+    expect(parseSectionHookInHandle("section-hook-in::hook-1")).toBeNull();
+    expect(parseSectionHookInHandle("section-hook-in-sec-1-hook-1")).toBeNull();
+
+    // Classifies strictly only as a target on webPage
+    expect(classifyHandle("webPage", handle, "target")).toBe("section-hook-in");
+    expect(classifyHandle("webPage", handle, "source")).not.toBe("section-hook-in");
+    expect(classifyHandle("hook", handle, "target")).not.toBe("section-hook-in");
+    expect(classifyHandle("service", handle, "target")).not.toBe("section-hook-in");
+    expect(classifyHandle("webPage", "section-hook-in:bad", "target")).toBe("unknown");
   });
 });

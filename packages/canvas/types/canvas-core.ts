@@ -77,6 +77,7 @@ export type HandleKind =
   | "transformer-in"
   | "hook-out"
   | "hook-in"
+  | "section-hook-in"
   | "component-out"
   | "component-in"
   | "slot-in"

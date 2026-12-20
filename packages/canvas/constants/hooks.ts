@@ -346,10 +346,30 @@ export function getHookInHandle(hookId: string): string {
   return `${HOOK_IN_HANDLE_PREFIX}${hookId}`;
 }
 
-export const SECTION_HOOK_IN_HANDLE_PREFIX = "section-hook-in-";
+export const SECTION_HOOK_IN_HANDLE_PREFIX = "section-hook-in:" as const;
 
 export function getSectionHookInHandle(sectionId: string, hookId: string): string {
-  return `${SECTION_HOOK_IN_HANDLE_PREFIX}${sectionId}-${hookId}`;
+  return `${SECTION_HOOK_IN_HANDLE_PREFIX}${sectionId}:${hookId}`;
+}
+
+/**
+ * Strictly parses a section-level hook target handle ID (`section-hook-in:<sectionId>:<hookId>`).
+ * Uses `:` so IDs containing hyphens (e.g. `sec-nav-123`, `hook-uuid-...`) never collide or split ambiguously.
+ */
+export function parseSectionHookInHandle(
+  handleId?: string | null,
+): { sectionId: string; hookId: string } | null {
+  if (!handleId || !handleId.startsWith(SECTION_HOOK_IN_HANDLE_PREFIX)) return null;
+  const rest = handleId.slice(SECTION_HOOK_IN_HANDLE_PREFIX.length);
+  const parts = rest.split(":");
+  if (parts.length !== 2) return null;
+  const [sectionId, hookId] = parts;
+  if (!sectionId || !hookId) return null;
+  return { sectionId, hookId };
+}
+
+export function isSectionHookInHandle(handleId?: string | null): boolean {
+  return parseSectionHookInHandle(handleId) !== null;
 }
 
 export function parseHookHandleId(
