@@ -6,6 +6,7 @@ on:
       - main         # Build only (artifacts, no release) on every merge
     tags:
       - "v*.*.*"     # Build AND publish a GitHub Release on version tags
+      - "beta-v*.*.*"
   workflow_dispatch: # Manual trigger from the Actions UI
     inputs:
       publish:
@@ -56,6 +57,35 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # ── 4.5 Sync desktop version from release tag (if tagged/dispatched) ─
+      - name: Sync Desktop Package Version from Tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          RAW_TAG=""
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            RAW_TAG="$GITHUB_REF_NAME"
+          elif [[ -n "$INPUT_TAG" ]]; then
+            RAW_TAG="$INPUT_TAG"
+          fi
+          if [[ -n "$RAW_TAG" ]]; then
+            SEMVER="${RAW_TAG#beta-v}"
+            SEMVER="${SEMVER#v}"
+            if [[ "$SEMVER" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+              node -e '
+                const fs = require("fs");
+                const p = "apps/desktop/package.json";
+                const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+                pkg.version = process.argv[1];
+                fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+                console.log("Synced apps/desktop/package.json version to", pkg.version);
+              ' "$SEMVER"
+            else
+              echo "::warning::Tag $RAW_TAG did not parse as semver; keeping apps/desktop/package.json version."
+            fi
+          fi
+
       # ── 5. Build, Stage & Package Desktop App ──────────────────────────
       # Always build with --publish never. The dedicated release job below handles the publishing.
       - name: Build & Package Desktop App
@@ -72,6 +102,7 @@ jobs:
           BETTER_AUTH_TRUSTED_ORIGINS: ${{ secrets.BETTER_AUTH_TRUSTED_ORIGINS }}
           NEXT_PUBLIC_APP_URL: ${{ secrets.NEXT_PUBLIC_APP_URL }}
           NEXT_PUBLIC_DESKTOP_AUTH_URL: ${{ secrets.NEXT_PUBLIC_DESKTOP_AUTH_URL }}
+          NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL: ${{ secrets.NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
 
       # ── 6. List build output ───────────────────────────────────────────

@@ -14,7 +14,7 @@ WORKDIR /app
 COPY --from=pruner /app/out/json/ .
 RUN pnpm install --frozen-lockfile
 COPY --from=pruner /app/out/full/ .
-RUN pnpm --filter system-design-engine build
+RUN pnpm --filter system-design-engine build && pnpm --filter system-design-engine run build:desktop
 
 FROM base AS runner
 WORKDIR /app

@@ -2,6 +2,7 @@ import { app, dialog } from "electron";
 import { autoUpdater } from "electron-updater";
 import { getMainWindow } from "../window";
 import { log } from "../logger";
+import { checkLocalEngineUpdateNow } from "./engineRunner";
 
 let isInitialized = false;
 
@@ -84,6 +85,20 @@ export function initAutoUpdater(): void {
     sendUpdaterStatus("downloaded", { version: info.version, percent: 100 });
   });
 
+  // Check for lightweight local engine sidecar patches shortly after startup
+  setTimeout(() => {
+    checkLocalEngineUpdateNow().catch((e) => {
+      console.warn("[engine-updater] Initial check failed:", e?.message);
+    });
+  }, 4000);
+
+  // Periodically check for local engine patches every 30 minutes
+  setInterval(() => {
+    checkLocalEngineUpdateNow().catch((e) => {
+      console.warn("[engine-updater] Periodic check failed:", e?.message);
+    });
+  }, 30 * 60 * 1000);
+
   // Initial check after a short 10-second startup delay to keep app launch instant
   setTimeout(() => {
     autoUpdater.checkForUpdates().catch((e) => {
@@ -111,7 +126,10 @@ export async function checkForUpdatesManual(): Promise<{ success: boolean; messa
   }
 
   try {
-    const result = await autoUpdater.checkForUpdates();
+    const [result] = await Promise.all([
+      autoUpdater.checkForUpdates(),
+      checkLocalEngineUpdateNow().catch(() => null),
+    ]);
     return { success: true, message: result?.updateInfo?.version };
   } catch (err: any) {
     return { success: false, message: err?.message || String(err) };
