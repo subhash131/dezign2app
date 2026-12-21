@@ -8,14 +8,19 @@ import {
 
 export interface FrontendAddStepToolbarProps {
   onAddStep: (type: FrontendActionStepType) => void;
+  allowDefineHook?: boolean;
 }
 
 export const FrontendAddStepToolbar: React.FC<FrontendAddStepToolbarProps> = ({
   onAddStep,
+  allowDefineHook = false,
 }) => {
+  const stepTypes = FRONTEND_ADDABLE_STEP_TYPES.filter(
+    (type) => type !== "define_hook" || allowDefineHook,
+  );
   return (
     <div className="flex flex-wrap gap-1.5 pt-1 pb-1">
-      {FRONTEND_ADDABLE_STEP_TYPES.map((type) => {
+      {stepTypes.map((type) => {
         const meta = FRONTEND_STEP_TYPE_META[type];
         return (
           <button

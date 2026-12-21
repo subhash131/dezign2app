@@ -34,6 +34,14 @@ import {
   renderAuthStepList,
   filterAuthSteps,
 } from "../authStepResolver";
+import {
+  partitionHookCallSteps,
+  collectHookCallCallbacks,
+  buildHooksContextInterfaceField,
+  buildHooksContextType,
+  renderHookCallInvocationList,
+  resolveHookCallRequirements,
+} from "../hookCallStepResolver";
 
 function resolveActionLibImports(libraries?: string[]): string {
   if (!libraries || libraries.length === 0) return "";
@@ -116,6 +124,12 @@ export function generateSimpleButtonEventTemplate({
   const authImports = resolveAuthImports(actionSteps);
   const authReqs = resolveAuthStepRequirements(filterAuthSteps(actionSteps));
 
+  const { preHookSteps, postHookSteps } = partitionHookCallSteps(actionSteps, hasApiUrl);
+  const hookCallbacks = collectHookCallCallbacks(actionSteps);
+  const hookReqs = resolveHookCallRequirements(actionSteps);
+  const hooksContextField = buildHooksContextInterfaceField(hookCallbacks);
+  const hooksPropType = buildHooksContextType(hookCallbacks);
+
   const stepOutputMap = new Map<string, string>();
   const preAuthCode = renderAuthStepList(preAuthSteps, stepOutputMap, {
     hasTriggerResult: false,
@@ -131,6 +145,11 @@ export function generateSimpleButtonEventTemplate({
     payloadVar: "bodyFields",
   });
   const preRtcEmitCode = renderWebRtcEmitInvocationList(preRtcSteps, stepOutputMap, {
+    stepOutputMap,
+    hasTriggerResult: false,
+    payloadVar: "bodyFields",
+  });
+  const preHookCode = renderHookCallInvocationList(preHookSteps, stepOutputMap, {
     stepOutputMap,
     hasTriggerResult: false,
     payloadVar: "bodyFields",
@@ -157,12 +176,20 @@ export function generateSimpleButtonEventTemplate({
     resDataVar: hasApiUrl ? "resData" : undefined,
     payloadVar: "bodyFields",
   });
+  const postHookCode = renderHookCallInvocationList(postHookSteps, stepOutputMap, {
+    stepOutputMap,
+    hasTriggerResult: hasApiUrl,
+    resDataVar: hasApiUrl ? "resData" : undefined,
+    payloadVar: "bodyFields",
+  });
   const needsBodyFields =
     preAuthSteps.length > 0 ||
     postAuthSteps.length > 0 ||
     allTransformerSteps.length > 0 ||
     allWsEmitSteps.length > 0 ||
-    allRtcEmitSteps.length > 0;
+    allRtcEmitSteps.length > 0 ||
+    preHookSteps.length > 0 ||
+    postHookSteps.length > 0;
 
   const lastStep =
     postSteps.length > 0
@@ -217,6 +244,7 @@ export function generateSimpleButtonEventTemplate({
       ...authReqs.storeNames,
       ...navResult.storeNames,
       ...apiBindings.storeNames,
+      ...hookReqs.storeNames,
     ]),
   );
 
@@ -232,8 +260,8 @@ export function generateSimpleButtonEventTemplate({
 
   const navImports = new Set<string>();
   if (navResult.needsUseRouter || authReqs.needsUseRouter) navImports.add("useRouter");
-  if (transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams || wsEmitImports.needsUseParams || rtcEmitImports.needsUseParams) navImports.add("useParams");
-  if (transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || wsEmitImports.needsUseSearchParams || rtcEmitImports.needsUseSearchParams) navImports.add("useSearchParams");
+  if (transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams || wsEmitImports.needsUseParams || rtcEmitImports.needsUseParams || hookReqs.needsUseParams) navImports.add("useParams");
+  if (transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || wsEmitImports.needsUseSearchParams || rtcEmitImports.needsUseSearchParams || hookReqs.needsUseSearchParams) navImports.add("useSearchParams");
 
   const navImportLines =
     navImports.size > 0
@@ -269,24 +297,24 @@ ${fallbackResponseTypeDecl}export interface ${componentName}ActionContext {
   routeSearchParams?: Record<string, string | string[] | undefined> | URLSearchParams;
   payload?: Record<string, string | number | boolean | null | undefined>;
   bodyFields?: Record<string, string | number | boolean | null | undefined>;
-}
+${hooksContextField}}
 
 export async function handle${componentName}(ctx: ${componentName}ActionContext = {}) {
   const onTrigger = ctx.onTrigger;
-${needsBodyFieldsWithBindings ? `  const bodyFields: Record<string, string | number | boolean | null | undefined> = { ...(ctx.bodyFields || ctx.payload || {}) };\n` : ""}${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const routerContext = ctx.router;\n  const router = { push: (url: string) => { if (routerContext) { routerContext.push(url); } else if (typeof window !== "undefined") { window.location.href = url; } }, replace: (url: string) => { if (routerContext?.replace) { routerContext.replace(url); } else if (typeof window !== "undefined") { window.location.replace(url); } } };\n` : ""}${transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams ? `  const routeParams = ctx.routeParams;\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams ? `  const routeSearchParams = ctx.routeSearchParams;\n` : ""}
-${urlInfo.baseUrlDeclaration ? `  ${urlInfo.baseUrlDeclaration}\n` : ""}${preAuthCode}${preStepsCode}${preWsEmitCode}${preRtcEmitCode}${storeSnippet.preTrigger}${apiBindings.hasPathBindings ? `  const pathParams: Record<string, string> = {};\n${apiBindings.pathAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasQueryBindings ? `  const queryParams: Record<string, string> = {};\n${apiBindings.queryAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasHeaderBindings ? `  const customHeaders: Record<string, string> = {};\n${apiBindings.headerAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasBodyBindings ? `  const payloadBody: Record<string, string | number | boolean | null | undefined> = {};\n${apiBindings.bodyAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasPathBindings ? `  let resolvedUrl = ${urlInfo.urlExpression};\n  Object.entries(pathParams).forEach(([key, val]) => {\n    if (val !== undefined && val !== "") {\n      resolvedUrl = resolvedUrl.replace(new RegExp(":" + key + "\\\\b|\\\\{" + key + "\\\\}", "g"), encodeURIComponent(String(val)));\n    }\n  });\n` : ""}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: ${apiBindings.hasPathBindings ? "resolvedUrl" : urlInfo.urlExpression},\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n${apiBindings.hasHeaderBindings ? `    customHeaders: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,\n` : ""}${apiBindings.hasQueryBindings ? `    queryParams: Object.keys(queryParams).length > 0 ? queryParams : undefined,\n` : ""}${apiBindings.hasBodyBindings ? `    requestBody: Object.keys(payloadBody).length > 0 ? payloadBody : undefined,\n` : ""}  });\n  const resData = result.data;\n` : ""}
-${postAuthCode}${postStepsCode}${postWsEmitCode}${postRtcEmitCode}${storeSnippet.postTrigger}${navResult.navigationCode ? `${navResult.navigationCode}\n` : ""}${hasApiUrl ? "  return resData;\n" : ""}}
+${needsBodyFieldsWithBindings ? `  const bodyFields: Record<string, string | number | boolean | null | undefined> = { ...(ctx.bodyFields || ctx.payload || {}) };\n` : ""}${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const routerContext = ctx.router;\n  const router = { push: (url: string) => { if (routerContext) { routerContext.push(url); } else if (typeof window !== "undefined") { window.location.href = url; } }, replace: (url: string) => { if (routerContext?.replace) { routerContext.replace(url); } else if (typeof window !== "undefined") { window.location.replace(url); } } };\n` : ""}${transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams || hookReqs.needsUseParams ? `  const routeParams = ctx.routeParams;\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || hookReqs.needsUseSearchParams ? `  const routeSearchParams = ctx.routeSearchParams;\n` : ""}
+${urlInfo.baseUrlDeclaration ? `  ${urlInfo.baseUrlDeclaration}\n` : ""}${preAuthCode}${preStepsCode}${preWsEmitCode}${preRtcEmitCode}${storeSnippet.preTrigger}${preHookCode}${apiBindings.hasPathBindings ? `  const pathParams: Record<string, string> = {};\n${apiBindings.pathAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasQueryBindings ? `  const queryParams: Record<string, string> = {};\n${apiBindings.queryAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasHeaderBindings ? `  const customHeaders: Record<string, string> = {};\n${apiBindings.headerAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasBodyBindings ? `  const payloadBody: Record<string, string | number | boolean | null | undefined> = {};\n${apiBindings.bodyAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasPathBindings ? `  let resolvedUrl = ${urlInfo.urlExpression};\n  Object.entries(pathParams).forEach(([key, val]) => {\n    if (val !== undefined && val !== "") {\n      resolvedUrl = resolvedUrl.replace(new RegExp(":" + key + "\\\\b|\\\\{" + key + "\\\\}", "g"), encodeURIComponent(String(val)));\n    }\n  });\n` : ""}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: ${apiBindings.hasPathBindings ? "resolvedUrl" : urlInfo.urlExpression},\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n${apiBindings.hasHeaderBindings ? `    customHeaders: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,\n` : ""}${apiBindings.hasQueryBindings ? `    queryParams: Object.keys(queryParams).length > 0 ? queryParams : undefined,\n` : ""}${apiBindings.hasBodyBindings ? `    requestBody: Object.keys(payloadBody).length > 0 ? payloadBody : undefined,\n` : ""}  });\n  const resData = result.data;\n` : ""}
+${postAuthCode}${postStepsCode}${postWsEmitCode}${postRtcEmitCode}${storeSnippet.postTrigger}${postHookCode}${navResult.navigationCode ? `${navResult.navigationCode}\n` : ""}${hasApiUrl ? "  return resData;\n" : ""}}
 
-export function ${componentName}({ onTrigger }: ${componentName}Props) {
+export function ${componentName}({ onTrigger${hookCallbacks.length > 0 ? ", hooks" : ""} }: ${componentName}Props${hookCallbacks.length > 0 ? ` & { hooks?: ${hooksPropType} }` : ""}) {
   const [isSubmitting, setIsSubmitting] = useState(false);
-${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const router = useRouter();\n` : ""}${transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams ? `  const routeParams = useParams();\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams ? `  const routeSearchParams = useSearchParams();\n` : ""}
+${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const router = useRouter();\n` : ""}${transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams || hookReqs.needsUseParams ? `  const routeParams = useParams();\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || hookReqs.needsUseSearchParams ? `  const routeSearchParams = useSearchParams();\n` : ""}
   const handleClick = async (e: React.MouseEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
     try {
       await handle${componentName}({
         onTrigger,
-${navResult.needsUseRouter || authReqs.needsUseRouter ? `        router,\n` : ""}${transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams ? `        routeParams,\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams ? `        routeSearchParams,\n` : ""}      });
+${hookCallbacks.length > 0 ? `        hooks,\n` : ""}${navResult.needsUseRouter || authReqs.needsUseRouter ? `        router,\n` : ""}${transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams || hookReqs.needsUseParams ? `        routeParams,\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || hookReqs.needsUseSearchParams ? `        routeSearchParams,\n` : ""}      });
     } finally {
       setIsSubmitting(false);
     }

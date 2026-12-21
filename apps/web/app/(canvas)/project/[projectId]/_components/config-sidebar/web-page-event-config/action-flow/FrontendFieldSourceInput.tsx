@@ -21,6 +21,10 @@ import type {
 import { ActionFlowCombobox, type ComboboxOption } from "./ActionFlowCombobox";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
 import {
+  StepCombobox,
+  type StepComboboxOption,
+} from "../../pipeline-step-editor/StepCombobox";
+import {
   createDefaultFieldSourceForKind,
   extractPageMappingContext,
   normalizeFieldSourceForUi,
@@ -128,20 +132,95 @@ export const FrontendFieldSourceInput: React.FC<
 
   const inputHeightClass = compact ? "h-6 text-[11px]" : "h-7 text-xs";
 
-  const handleKindChange = (val: FrontendFieldSource["kind"]) => {
-    const next = createDefaultFieldSourceForKind(val, ctx, {
-      priorSteps,
-      incomingPaths,
-      itemKeyField,
-      defaultFieldName,
-    });
+  const handleSourceSelect = (selectedId: string) => {
+    if (selectedId.startsWith("step:")) {
+      const stepId = selectedId.slice("step:".length);
+      onChange({
+        kind: "prev_response",
+        stepId,
+        fieldPath:
+          effectiveSource.kind === "prev_response"
+            ? effectiveSource.fieldPath || ""
+            : "",
+      });
+      return;
+    }
+    const next = createDefaultFieldSourceForKind(
+      selectedId as FrontendFieldSource["kind"],
+      ctx,
+      {
+        priorSteps,
+        incomingPaths,
+        itemKeyField,
+        defaultFieldName,
+      },
+    );
     onChange(next);
   };
 
+  const sourceOptions = useMemo<StepComboboxOption[]>(() => {
+    const opts: StepComboboxOption[] = [];
+
+    if (effectiveKinds.includes("prev_response")) {
+      priorSteps.forEach((ps, pi) => {
+        opts.push({
+          value: `step:${ps.id}`,
+          label: `Step ${pi + 1}: ${ps.name || ps.type}`,
+          group: "Pipeline Steps",
+          keywords: `prev_response prior step ${ps.type} ${ps.outputVariable || ""}`,
+        });
+      });
+    }
+
+    const kindLabels: Partial<Record<FrontendFieldSource["kind"], string>> = {
+      realtime_payload: "Incoming Stream Data",
+      item_prop: `Current Item${!isItemScoped ? " (Array Item)" : ""}`,
+      auth_token: "Auth Session Token",
+      state_var: "State Variable",
+      literal: "Static Literal",
+      route_param: "Route Param",
+      query_param: "Query Param",
+      session_storage: "Session Storage",
+      local_storage: "Local Storage",
+      cookie: "Browser Cookie",
+    };
+
+    for (const kind of effectiveKinds) {
+      if (kind === "prev_response") continue;
+      const label = kindLabels[kind];
+      if (!label) continue;
+      opts.push({
+        value: kind,
+        label,
+        group: "Page / Context",
+        keywords: kind,
+      });
+    }
+
+    return opts;
+  }, [effectiveKinds, priorSteps, isItemScoped]);
+
+  const currentSourceOptionId = useMemo(() => {
+    if (effectiveSource.kind === "prev_response") {
+      const targetStepId = effectiveSource.stepId || priorSteps[0]?.id || "";
+      return targetStepId ? `step:${targetStepId}` : "prev_response";
+    }
+    return effectiveSource.kind;
+  }, [effectiveSource, priorSteps]);
+
   const isMultiRowDetail =
     effectiveSource.kind === "state_var" ||
-    effectiveSource.kind === "prev_response" ||
     (effectiveSource.kind === "item_prop" && !compact);
+
+  const activePrevStep =
+    effectiveSource.kind === "prev_response"
+      ? priorSteps.find(
+          (ps) => ps.id === (effectiveSource.stepId || priorSteps[0]?.id),
+        )
+      : undefined;
+  const activePrevEndpoint = activePrevStep?.endpointId
+    ? endpoints.find((ep) => ep.id === activePrevStep.endpointId)
+    : undefined;
 
   return (
     <div className="space-y-1.5">
@@ -149,114 +228,21 @@ export const FrontendFieldSourceInput: React.FC<
         className={
           isMultiRowDetail
             ? "space-y-1.5"
-            : "grid grid-cols-[minmax(125px,0.85fr)_1.2fr] gap-1.5 items-center"
+            : "flex gap-1.5 items-center w-full"
         }
       >
-        {/* Source Type Selector */}
-        <Select
-          value={effectiveSource.kind}
-          onValueChange={(val) =>
-            handleKindChange(val as FrontendFieldSource["kind"])
+        {/* Source Type Selector — unified grouped searchable shadcn Combobox */}
+        <StepCombobox
+          value={currentSourceOptionId}
+          onValueChange={handleSourceSelect}
+          options={sourceOptions}
+          placeholder="Source..."
+          wrapperClassName={
+            isMultiRowDetail ? "w-full min-w-0" : "w-[180px] shrink-0"
           }
-        >
-          <SelectTrigger className={`${inputHeightClass} bg-background w-full`}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {effectiveKinds.map((kind) => {
-              if (kind === "realtime_payload") {
-                return (
-                  <SelectItem
-                    key={kind}
-                    value={kind}
-                    className="text-violet-600 dark:text-violet-400 font-medium"
-                  >
-                    Incoming Stream Data
-                  </SelectItem>
-                );
-              }
-              if (kind === "item_prop") {
-                return (
-                  <SelectItem
-                    key={kind}
-                    value={kind}
-                    className="text-violet-500 font-medium"
-                  >
-                    Current Item {!isItemScoped && "(Array Item)"}
-                  </SelectItem>
-                );
-              }
-              if (kind === "auth_token") {
-                return (
-                  <SelectItem
-                    key={kind}
-                    value={kind}
-                    className="text-amber-500 font-medium"
-                  >
-                    Auth Session Token
-                  </SelectItem>
-                );
-              }
-              if (kind === "state_var") {
-                return (
-                  <SelectItem key={kind} value={kind}>
-                    State Variable
-                  </SelectItem>
-                );
-              }
-              if (kind === "literal") {
-                return (
-                  <SelectItem key={kind} value={kind}>
-                    Static Literal
-                  </SelectItem>
-                );
-              }
-              if (kind === "prev_response") {
-                return (
-                  <SelectItem key={kind} value={kind}>
-                    Prior Step Result
-                  </SelectItem>
-                );
-              }
-              if (kind === "route_param") {
-                return (
-                  <SelectItem key={kind} value={kind}>
-                    Route Param
-                  </SelectItem>
-                );
-              }
-              if (kind === "query_param") {
-                return (
-                  <SelectItem key={kind} value={kind}>
-                    Query Param
-                  </SelectItem>
-                );
-              }
-              if (kind === "session_storage") {
-                return (
-                  <SelectItem key={kind} value={kind}>
-                    Session Storage
-                  </SelectItem>
-                );
-              }
-              if (kind === "local_storage") {
-                return (
-                  <SelectItem key={kind} value={kind}>
-                    Local Storage
-                  </SelectItem>
-                );
-              }
-              if (kind === "cookie") {
-                return (
-                  <SelectItem key={kind} value={kind}>
-                    Browser Cookie
-                  </SelectItem>
-                );
-              }
-              return null;
-            })}
-          </SelectContent>
-        </Select>
+          className={`${inputHeightClass} bg-background/60 border-border/60`}
+          contentClassName="w-[240px]"
+        />
 
         {/* Single-line source value editors */}
         {effectiveSource.kind === "literal" && (
@@ -362,6 +348,25 @@ export const FrontendFieldSourceInput: React.FC<
           />
         )}
 
+        {effectiveSource.kind === "prev_response" && (
+          <ResponseFieldPicker
+            value={effectiveSource.fieldPath || ""}
+            onChange={(val) =>
+              onChange({
+                kind: "prev_response",
+                stepId: effectiveSource.stepId || priorSteps[0]?.id || "",
+                fieldPath: val,
+              })
+            }
+            step={activePrevStep}
+            allNodes={allNodes}
+            endpoints={endpoints}
+            endpoint={activePrevEndpoint}
+            placeholder="e.g. data.id, email"
+            className={compact ? "h-6 text-[11px]" : undefined}
+          />
+        )}
+
         {effectiveSource.kind === "auth_token" && (
           <Select
             value={effectiveSource.tokenType || "session"}
@@ -411,55 +416,6 @@ export const FrontendFieldSourceInput: React.FC<
           />
         </div>
       )}
-
-      {effectiveSource.kind === "prev_response" &&
-        (() => {
-          const selStep = priorSteps.find((ps) => ps.id === effectiveSource.stepId);
-          const selEndpoint = selStep?.endpointId
-            ? endpoints.find((ep) => ep.id === selStep.endpointId)
-            : undefined;
-          return (
-            <div className="grid grid-cols-2 gap-1.5 items-center">
-              <Select
-                value={effectiveSource.stepId || ""}
-                onValueChange={(sid) =>
-                  onChange({
-                    kind: "prev_response",
-                    stepId: sid,
-                    fieldPath: effectiveSource.fieldPath || "",
-                  })
-                }
-              >
-                <SelectTrigger className={`${inputHeightClass} bg-background`}>
-                  <SelectValue placeholder="Source step..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {priorSteps.map((ps, pi) => (
-                    <SelectItem key={ps.id} value={ps.id} className="text-xs">
-                      Step {pi + 1}: {ps.name || ps.type}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <ResponseFieldPicker
-                value={effectiveSource.fieldPath || ""}
-                onChange={(val) =>
-                  onChange({
-                    kind: "prev_response",
-                    stepId: effectiveSource.stepId || priorSteps[0]?.id || "",
-                    fieldPath: val,
-                  })
-                }
-                step={selStep}
-                allNodes={allNodes}
-                endpoints={endpoints}
-                endpoint={selEndpoint}
-                placeholder="e.g. data.id, email"
-                className={compact ? "h-6 text-[11px]" : undefined}
-              />
-            </div>
-          );
-        })()}
 
       {effectiveSource.kind === "state_var" &&
         (() => {

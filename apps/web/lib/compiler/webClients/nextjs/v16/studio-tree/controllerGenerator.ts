@@ -6,6 +6,7 @@ import {
   StudioNode,
 } from "@workspace/canvas";
 import { EventComponentMeta } from "../eventGenerators";
+import { collectHookCallCallbacks } from "../event-generators/hookCallStepResolver";
 import { SectionUnmountOptions } from "../sectionGenerators";
 import {
   buildVisibilityExpr,
@@ -88,10 +89,49 @@ export function generateStudioController(
     }
   });
 
+  const hookVarNames = new Set<string>();
+  const hookSourceNames = new Set<string>(["section hooks", "app hooks", "zone hooks"]);
+  sections.forEach((sec) => {
+    if (sec.name) hookSourceNames.add(`${sec.name} hooks`.trim().toLowerCase());
+    (sec.localHooks || []).forEach((h) => {
+      if (h.name) hookVarNames.add(toCamelCase(h.name));
+      if (h.setterName) hookVarNames.add(toCamelCase(h.setterName));
+    });
+    (sec.hookRefs || []).forEach((r) => {
+      if (r.hookName) hookVarNames.add(toCamelCase(r.hookName));
+    });
+    (sec.stateObjects || []).forEach((st) => {
+      if (st.sourceType === "hook" || Boolean(st.hookId)) {
+        if (st.name) hookVarNames.add(toCamelCase(st.name));
+        if (st.hookName) {
+          const lower = st.hookName.trim().toLowerCase();
+          hookSourceNames.add(lower);
+          hookSourceNames.add(`${lower} hooks`);
+        }
+      }
+    });
+  });
+  const isHookBackedStore = (storeName?: string, stateName?: string): boolean => {
+    if (stateName && hookVarNames.has(toCamelCase(stateName))) return true;
+    if (!storeName) return false;
+    const trimmed = storeName.trim().toLowerCase();
+    if (!trimmed) return false;
+    return (
+      hookSourceNames.has(trimmed) ||
+      trimmed.startsWith("local:section:") ||
+      /\s+hooks?$/i.test(trimmed)
+    );
+  };
+
   allSectionStateObjects.forEach((st) => {
     const varName = toCamelCase(st.name || "state");
     const setterName = `set${toPascalCase(st.name || "state")}`;
-    if (st.storeName) {
+    if (st.sourceType === "hook" || Boolean(st.hookId) || hookVarNames.has(varName)) {
+      declaredVars.add(varName);
+      declaredSetters.add(setterName);
+      return;
+    }
+    if (st.storeName && !isHookBackedStore(st.storeName, st.name)) {
       storeNames.add(st.storeName);
       const cleanStore = st.storeName.replace(/Store$/i, "");
       const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
@@ -124,8 +164,13 @@ export function generateStudioController(
     if (!stateName) return;
     const varName = toCamelCase(stateName);
     const setterName = `set${toPascalCase(stateName)}`;
+    if (isHookBackedStore(storeName, stateName)) {
+      declaredVars.add(varName);
+      declaredSetters.add(setterName);
+      return;
+    }
     const resolvedStore = storeName || findStoreNameForState(stateName, stateId);
-    if (resolvedStore) {
+    if (resolvedStore && !isHookBackedStore(resolvedStore, stateName)) {
       storeNames.add(resolvedStore);
       const cleanStore = resolvedStore.replace(/Store$/i, "");
       const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
@@ -242,8 +287,10 @@ export function generateStudioController(
 
     if (matchedAct) {
       usedActionHandlers.add(matchedAct.componentName);
+      const hookKeys = collectHookCallCallbacks(matchedAct.eventItem?.actionSteps).map((c) => c.key);
+      const hookArg = hookKeys.length > 0 ? `, hooks: { ${hookKeys.join(", ")} }` : "";
       actionEntries.push(
-        `      ${handlerKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await handle${matchedAct.componentName}({ onTrigger, payload: ${payloadExpr} });\n      },`,
+        `      ${handlerKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await handle${matchedAct.componentName}({ onTrigger, payload: ${payloadExpr}${hookArg} });\n      },`,
       );
     } else {
       actionEntries.push(
@@ -300,6 +347,10 @@ export function generateStudioController(
 
   const unmountHooks = sectionUnmountOptions?.unmountHooks || [];
   const unmountInline = sectionUnmountOptions?.unmountInlineStatements || [];
+  const hookInjection = sectionUnmountOptions?.hookInjection;
+  const injectedImports = Array.from(new Set((hookInjection?.importStatements || []).filter(Boolean)));
+  const injectedHelperLines = hookInjection?.helperLines || [];
+  const injectedDeclLines = hookInjection?.declarationLines || [];
   const needsUseEffect = unmountHooks.length > 0 || unmountInline.length > 0;
   const needsUseState = stateLines.some((l) => l.includes("useState<"));
   const needsController =
@@ -307,16 +358,21 @@ export function generateStudioController(
     stateLines.length > 0 ||
     actionEntries.length > 0 ||
     visibilityEntries.length > 0 ||
+    injectedDeclLines.length > 0 ||
     needsUseEffect;
 
   if (!needsController) {
     return { file: null, needsController: false, controllerHookName };
   }
 
-  const controllerReactHooks = [
-    ...(needsUseState ? ["useState"] : []),
-    ...(needsUseEffect ? ["useEffect"] : []),
-  ];
+  const controllerReactHooks = Array.from(
+    new Set([
+      ...(needsUseState ? ["useState"] : []),
+      ...(needsUseEffect ? ["useEffect"] : []),
+      ...(hookInjection?.reactImports || []),
+    ]),
+  );
+  const controllerReactDomHooks = Array.from(new Set(hookInjection?.reactDomImports || []));
   const needsUnmountRouter = unmountHooks.some((h) => h.needsRouter);
   const needsUnmountParams = unmountHooks.some((h) => h.needsParams);
   const needsUnmountSearchParams = unmountHooks.some((h) => h.needsSearchParams);
@@ -348,6 +404,9 @@ export function generateStudioController(
       if (h.needsRouter) ctxArgs.push("router");
       if (h.needsParams) ctxArgs.push("routeParams");
       if (h.needsSearchParams) ctxArgs.push("routeSearchParams");
+      if (h.hookCallbackKeys && h.hookCallbackKeys.length > 0) {
+        ctxArgs.push(`hooks: { ${h.hookCallbackKeys.join(", ")} }`);
+      }
       return `      void ${h.handlerName}(${ctxArgs.length > 0 ? `{ ${ctxArgs.join(", ")} }` : ""});`;
     }),
   ];
@@ -355,10 +414,20 @@ export function generateStudioController(
   const valuesEntries = Array.from(declaredVars).map((v) => `      ${v},`);
   const settersEntries = Array.from(declaredSetters).map((s) => `      ${s},`);
 
+  const controllerHookImportsBlock = injectedImports.length > 0 ? `${injectedImports.join("\n")}\n` : "";
+  const controllerHookHelpersBlock =
+    injectedHelperLines.length > 0 ? `${injectedHelperLines.join("\n\n")}\n\n` : "";
+  const controllerHookDeclBlock =
+    injectedDeclLines.length > 0 ? `${injectedDeclLines.join("\n")}\n` : "";
+  const controllerDomImportLine =
+    controllerReactDomHooks.length > 0
+      ? `import { ${controllerReactDomHooks.join(", ")} } from "react-dom";\n`
+      : "";
+
   const controllerCode = `"use client";
 
-${controllerReactHooks.length > 0 ? `import { ${controllerReactHooks.join(", ")} } from "react";\n` : ""}${controllerNavImports.length > 0 ? `import { ${controllerNavImports.join(", ")} } from "next/navigation";\n` : ""}${controllerStoreImports ? `${controllerStoreImports}\n` : ""}${controllerActionImports ? `${controllerActionImports}\n` : ""}${controllerUnmountImports ? `${controllerUnmountImports}\n` : ""}
-export interface ${compName}TriggerFn {
+${controllerReactHooks.length > 0 ? `import { ${controllerReactHooks.join(", ")} } from "react";\n` : ""}${controllerDomImportLine}${controllerNavImports.length > 0 ? `import { ${controllerNavImports.join(", ")} } from "next/navigation";\n` : ""}${controllerStoreImports ? `${controllerStoreImports}\n` : ""}${controllerHookImportsBlock}${controllerActionImports ? `${controllerActionImports}\n` : ""}${controllerUnmountImports ? `${controllerUnmountImports}\n` : ""}
+${controllerHookHelpersBlock}export interface ${compName}TriggerFn {
   (
     eventName: string,
     eventType: string,
@@ -372,7 +441,7 @@ export interface ${compName}TriggerFn {
 }
 
 export function ${controllerHookName}({ onTrigger }: { onTrigger?: ${compName}TriggerFn }) {
-${stateLines.join("\n")}${needsUnmountRouter ? "\n  const router = useRouter();" : ""}${needsUnmountParams ? "\n  const routeParams = useParams();" : ""}${needsUnmountSearchParams ? "\n  const routeSearchParams = useSearchParams();" : ""}
+${controllerHookDeclBlock}${stateLines.join("\n")}${needsUnmountRouter ? "\n  const router = useRouter();" : ""}${needsUnmountParams ? "\n  const routeParams = useParams();" : ""}${needsUnmountSearchParams ? "\n  const routeSearchParams = useSearchParams();" : ""}
 ${needsUseEffect ? `\n  useEffect(() => {\n    return () => {\n${unmountBodyLines.join("\n")}\n    };\n  }, []);\n` : ""}
   return {
     values: {

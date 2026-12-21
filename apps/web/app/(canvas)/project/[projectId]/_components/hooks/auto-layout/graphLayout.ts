@@ -267,11 +267,9 @@ export function performGraphLayout({
       sourceNode.type === "transformer_ref" ||
       sourceNode.type === "transformer" ||
       sourceNode.type === "hook" ||
-      sourceNode.type === "hook_ref" ||
       targetNode.type === "transformer_ref" ||
       targetNode.type === "transformer" ||
-      targetNode.type === "hook" ||
-      targetNode.type === "hook_ref";
+      targetNode.type === "hook";
     return isTransType;
   };
 
@@ -368,10 +366,10 @@ export function performGraphLayout({
   hangingEdges.forEach((e: LayoutEdge) => {
     const src = graphNodes.find((n) => n.id === e.source);
     const tgt = graphNodes.find((n) => n.id === e.target);
-    if (src && (src.type === "transformer_ref" || (src.type === "transformer" && src.data?.scope === "local") || src.type === "hook" || src.type === "hook_ref")) {
+    if (src && (src.type === "transformer_ref" || (src.type === "transformer" && src.data?.scope === "local") || src.type === "hook")) {
       hangingTransformerNodeIdSet.add(src.id);
     }
-    if (tgt && (tgt.type === "transformer_ref" || (tgt.type === "transformer" && tgt.data?.scope === "local") || tgt.type === "hook" || tgt.type === "hook_ref")) {
+    if (tgt && (tgt.type === "transformer_ref" || (tgt.type === "transformer" && tgt.data?.scope === "local") || tgt.type === "hook")) {
       hangingTransformerNodeIdSet.add(tgt.id);
     }
   });

@@ -39,6 +39,7 @@ import type {
 } from "./types";
 import type { PageSection } from "@/types/canvas";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
+import { StepCombobox } from "../../pipeline-step-editor/StepCombobox";
 import { ActionFlowCombobox, ComboboxOption } from "./ActionFlowCombobox";
 import { ensureActionServiceConnection, cleanupActionStepEdge } from "./actionStepCanvasSync";
 import { isAuthHeaderName, buildInitialBindingsFromEndpoint, resolveItemPropsFromState } from "./utils";
@@ -699,7 +700,7 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
                 <Label className="text-[10px] text-muted-foreground">
                   From Step
                 </Label>
-                <Select
+                <StepCombobox
                   value={source.stepId}
                   onValueChange={(val) => {
                     onUpdate((prev) => ({
@@ -714,18 +715,15 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
                       },
                     }));
                   }}
-                >
-                  <SelectTrigger className="h-7 text-xs bg-background">
-                    <SelectValue placeholder="Select step" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {priorSteps.map((pStep, pIdx) => (
-                      <SelectItem key={pStep.id} value={pStep.id}>
-                        Step {pIdx + 1}: {pStep.name || pStep.type}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  options={priorSteps.map((pStep, pIdx) => ({
+                    value: pStep.id,
+                    label: `Step ${pIdx + 1}: ${pStep.name || pStep.type}`,
+                    group: "Pipeline Steps",
+                    keywords: `${pStep.type} ${pStep.outputVariable || ""}`,
+                  }))}
+                  placeholder="Select step"
+                  className="h-7 text-xs bg-background"
+                />
               </div>
 
               <div className="space-y-1">
@@ -891,6 +889,11 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
       (sec.states || []).forEach((st) => {
         if (st.name && !list.some((existing) => existing.name === st.name)) {
           list.push({ name: st.name, type: st.type });
+        }
+      });
+      (sec.localHooks || []).forEach((h) => {
+        if (h.hookType === "useState" && h.name && !list.some((existing) => existing.name === h.name)) {
+          list.push({ name: h.name, type: h.valueType });
         }
       });
     });

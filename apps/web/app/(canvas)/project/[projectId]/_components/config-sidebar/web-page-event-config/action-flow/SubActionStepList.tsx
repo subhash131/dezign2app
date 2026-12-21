@@ -29,6 +29,7 @@ import { createDefaultFrontendStep } from "./frontendStepFactory";
 import { ApiCallStep } from "./ApiCallStep";
 import { StoragePutStep } from "./StoragePutStep";
 import { StateMutationStep } from "./StateMutationStep";
+import { HookCallStep } from "./HookCallStep";
 import { NavigationStep } from "./NavigationStep";
 import { QueryParamsStep } from "./QueryParamsStep";
 import { TransformerStep } from "./TransformerStep";
@@ -328,6 +329,25 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         incomingPaths={incomingPaths}
                         isItemScoped={isItemScoped}
                         itemKeyField={itemKeyField}
+                        itemPropSuggestions={itemPropSuggestions}
+                        onChange={(updated) => handleUpdateStep(i, updated)}
+                      />
+                    )}
+
+                    {childStep.type === "hook_call" && (
+                      <HookCallStep
+                        draft={childStep}
+                        allSteps={steps}
+                        stepIndex={i}
+                        allNodes={allNodes}
+                        endpoints={endpoints}
+                        webPageNodeId={webPageNodeId}
+                        actionId={actionId}
+                        actionItem={actionItem}
+                        incomingPaths={incomingPaths}
+                        isItemScoped={isItemScoped}
+                        itemKeyField={itemKeyField}
+                        itemSourceStateName={itemSourceStateName}
                         itemPropSuggestions={itemPropSuggestions}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />

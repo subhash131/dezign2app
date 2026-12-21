@@ -551,8 +551,7 @@ export const WebAppNode = React.memo(({
           n.type === "state_store" ||
           n.type === "transformer_ref" ||
           n.type === "transformer" ||
-          n.type === "hook" ||
-          n.type === "hook_ref",
+          n.type === "hook",
       ),
     ),
   );

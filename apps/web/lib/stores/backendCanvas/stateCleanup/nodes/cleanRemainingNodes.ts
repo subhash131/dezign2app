@@ -546,6 +546,26 @@ export function cleanRemainingNodes(
         }
       }
 
+      // 7. Package node deletion -> remove package from target node's customDependencies
+      // (keep packageImports intact so missing-package errors surface on the node & imports UI)
+      const deletedPkgsForNode = meta.deletedPackageNamesByTarget.get(node.id);
+      if (deletedPkgsForNode && deletedPkgsForNode.size > 0 && node.data) {
+        if (Array.isArray(node.data.customDependencies)) {
+          const filteredDeps = node.data.customDependencies.filter(
+            (d) => !deletedPkgsForNode.has(d.name),
+          );
+          if (filteredDeps.length !== node.data.customDependencies.length) {
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                customDependencies: filteredDeps,
+              },
+            };
+          }
+        }
+      }
+
       return node;
     });
 }

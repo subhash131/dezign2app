@@ -3,7 +3,9 @@
 import React, { useMemo } from "react";
 import type { ResponseFieldPickerProps } from "./types";
 import { extractResponseFieldSuggestions, extractStepFieldOptions, KNOWN_FIELD_TYPES } from "./utils";
-import { ActionFlowCombobox, ComboboxOption } from "./ActionFlowCombobox";
+import type { ComboboxOption } from "./ActionFlowCombobox";
+import { SmartPathInput } from "../../pipeline-step-editor/SmartPathInput";
+import type { AvailablePath } from "../../pipeline-step-editor/types";
 
 export const ResponseFieldPicker: React.FC<ResponseFieldPickerProps> = ({
   value,
@@ -18,7 +20,7 @@ export const ResponseFieldPicker: React.FC<ResponseFieldPickerProps> = ({
   isStorage = false,
   className,
 }) => {
-  const suggestions = useMemo(() => {
+  const suggestedPaths = useMemo<AvailablePath[]>(() => {
     const stepOptions = step
       ? extractStepFieldOptions(step, { isStorage, allNodes, endpoints })
       : [];
@@ -50,28 +52,38 @@ export const ResponseFieldPicker: React.FC<ResponseFieldPickerProps> = ({
     }
 
     const seen = new Set<string>();
-    const merged: ComboboxOption[] = [];
+    const merged: AvailablePath[] = [];
 
     [...stepOptions, ...endpointOptions, ...customSuggestions].forEach((opt) => {
       if (opt.value && !seen.has(opt.value)) {
         seen.add(opt.value);
-        merged.push(opt);
+        merged.push({
+          path: opt.value,
+          type: opt.type,
+        });
       }
     });
 
     return merged;
   }, [step, endpoint, allNodes, endpoints, customSuggestions, isStorage]);
 
+  const rootVariableName = step?.outputVariable || step?.name || "response";
+  const sourceKindLabel = step?.name
+    ? step.name
+    : endpoint?.name
+      ? endpoint.name
+      : "Suggested Response Fields";
+
   return (
-    <ActionFlowCombobox
+    <SmartPathInput
       value={value}
       onChange={onChange}
-      options={suggestions}
+      suggestedPaths={suggestedPaths}
       placeholder={placeholder}
-      headerLabel="Suggested Response Fields"
+      sourceKindLabel={sourceKindLabel}
+      rootVariableName={rootVariableName}
       disabled={disabled}
       className={className}
-      rootOptionLabel="(whole response)"
     />
   );
 };

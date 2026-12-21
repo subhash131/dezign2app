@@ -252,7 +252,7 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
       paymentsNodes.push(node);
     } else if (node.type === "email") {
       emailNodes.push(node);
-    } else if (node.type === "state_store" || node.type === "hook" || node.type === "hook_ref") {
+    } else if (node.type === "state_store" || node.type === "hook") {
       stateStoreNodes.push(node);
     } else if (
       node.type === "db_ref" ||

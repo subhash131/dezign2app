@@ -56,6 +56,7 @@ import { generateZustandStores, toPascalCase } from "./storeGenerators";
 import { resolveStoresEntityTypeRefs } from "./resolveStoreTypeRefs";
 import { generateBrowserStorageHelper } from "./browserStorageGenerator";
 import { resolveAppProviders } from "./providerGenerators";
+import { compileFrontendNodes, type CompiledFrontendResult } from "../../../compileFrontendHelpers";
 import { isServiceAssociatedWithWebApp } from "./serviceResolver";
 import { generateNextjsRoutes } from "../../../services/nextjs/v16/routeGenerator";
 import { CustomTypeItem, GlobalStoreDefinition, NodeDependencyItem } from "@workspace/canvas/types";
@@ -97,6 +98,7 @@ export function compileNextjsV16WebClient(
   appSlug?: string,
   webAppNode?: BackendNode,
   webSocketPackages: WebSocketPackageMeta[] = [],
+  compiledFrontendArg?: CompiledFrontendResult,
 ): CompiledWebPageResult {
   const files: CompiledFile[] = [];
 
@@ -137,6 +139,26 @@ export function compileNextjsV16WebClient(
     events,
   );
 
+  // 1.5 Resolve compiled HooksNode providers & custom hooks for this app
+  const compiledFrontend =
+    compiledFrontendArg || compileFrontendNodes(enrichedAllNodes, allEdges, endpoints);
+  const rawAppSlug =
+    webAppNode?.data?.appSlug ||
+    (webAppNode?.data?.label
+      ? webAppNode.data.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+      : undefined) ||
+    effectiveAppSlug;
+  const appHookProviders = [
+    ...compiledFrontend.globalProviders,
+    ...(
+      compiledFrontend.providersByApp.get(effectiveAppSlug) ||
+      compiledFrontend.providersByApp.get(rawAppSlug) ||
+      []
+    ),
+  ];
+  const rootAppProviders = appHookProviders.filter((p) => p.scope === "app");
+  const zoneHookProviders = appHookProviders.filter((p) => p.scope === "zone");
+
   // 2. Generate Route Group Layouts
   files.push(
     ...generateRouteGroupLayouts(
@@ -147,6 +169,11 @@ export function compileNextjsV16WebClient(
       allEdges,
       authNode,
       endpoints,
+      zoneHookProviders.map((p) => ({
+        zoneId: p.zoneId,
+        providerSymbol: p.providerSymbol,
+        importPath: p.importPath,
+      })),
     ),
   );
 
@@ -580,11 +607,18 @@ export function compileNextjsV16WebClient(
     ? [{ name: "zustand", version: "^5.0.0", isDev: false, source: "manual" as const }]
     : [];
 
-  const resolvedProviders = resolveAppProviders([
-    ...sectionAndActionLibs,
-    ...(webAppNode?.data?.customDependencies || []).map((d: NodeDependencyItem) => d.name),
-    ...enrichedWebClientNodes.flatMap((p) => (p.data?.customDependencies || []).map((d: NodeDependencyItem) => d.name)),
-  ]);
+  const resolvedProviders = resolveAppProviders(
+    [
+      ...sectionAndActionLibs,
+      ...(webAppNode?.data?.customDependencies || []).map((d: NodeDependencyItem) => d.name),
+      ...enrichedWebClientNodes.flatMap((p) => (p.data?.customDependencies || []).map((d: NodeDependencyItem) => d.name)),
+    ],
+    false,
+    rootAppProviders.map((p) => ({
+      providerSymbol: p.providerSymbol,
+      importPath: p.importPath,
+    })),
+  );
 
   if (resolvedProviders.hasProviders && resolvedProviders.file) {
     files.push(resolvedProviders.file);
@@ -939,6 +973,7 @@ export function compileNextjsV16WebClient(
     allEdges,
     authNode,
     files,
+    compiledFrontend,
   });
   files.push(...pageFiles);
 

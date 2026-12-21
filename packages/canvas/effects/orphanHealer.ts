@@ -12,6 +12,7 @@ export interface OrphanHealNodeData {
   fields?: Array<{ id: string }>;
   actions?: Array<{ id: string; targetFieldId?: string }>;
   types?: Array<{ id: string; name?: string }>;
+  reactHooks?: Array<{ id: string }>;
 }
 
 export interface OrphanHealNodeLike {
@@ -152,6 +153,24 @@ export function findAndRemoveOrphanedGraphEdges<
       const typeId = edge.sourceHandle.replace("type-out-", "");
       const typesList = sourceNode.data?.types || [];
       if (!typesList.some((t) => t.id === typeId || t.name === typeId)) {
+        orphanedSet.add(edge.id);
+        orphanedEdgeIds.push(edge.id);
+        continue;
+      }
+    }
+
+    // 6. Per-row hook-out-* / hook-in-* (HooksNode)
+    if (edge.sourceHandle?.startsWith("hook-out-")) {
+      const hookId = edge.sourceHandle.slice("hook-out-".length);
+      if (sourceNode.type !== "hook" || !(sourceNode.data?.reactHooks || []).some((h) => h.id === hookId)) {
+        orphanedSet.add(edge.id);
+        orphanedEdgeIds.push(edge.id);
+        continue;
+      }
+    }
+    if (edge.targetHandle?.startsWith("hook-in-")) {
+      const hookId = edge.targetHandle.slice("hook-in-".length);
+      if (targetNode.type !== "hook" || !(targetNode.data?.reactHooks || []).some((h) => h.id === hookId)) {
         orphanedSet.add(edge.id);
         orphanedEdgeIds.push(edge.id);
         continue;

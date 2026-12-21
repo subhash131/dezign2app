@@ -105,6 +105,19 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
     useShallow((s) => s.nodes.filter((n) => n.type === "state_store")),
   );
 
+  // All accessible hook nodes (and nodes referenced by this page) for hook variable bindings
+  const hookNodes = useBackendCanvasStore(
+    useShallow((s) => s.nodes.filter((n) => n.type === "hook")),
+  );
+  const webAppNodesForHooks = useBackendCanvasStore(
+    useShallow((s) => s.nodes.filter((n) => n.type === "webApp")),
+  );
+  const edgesForHooks = useBackendCanvasStore(
+    useShallow((s) =>
+      s.edges.filter((e) => e.source === nodeId || e.target === nodeId),
+    ),
+  );
+
   // Find connected AuthNode info for Better-Auth built-in actions
   const { isAuthConnected, authNodeLabel, connectedAuthNode } = useBackendCanvasStore(
     useShallow((s) => {
@@ -269,28 +282,133 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
     });
   }, [stateStores]);
 
+  // Available hook sources (section-local hooks + accessible App/Zone HookNodes + explicit hookRefs)
+  const hookSources = useMemo(() => {
+    const list: Array<{
+      id: string;
+      name: string;
+      scope: string;
+      sourceKind: "hook";
+      fields: Array<{ id: string; name: string; type?: string }>;
+    }> = [];
+
+    // 1. Section-local hooks
+    const secLocalHooks = Array.isArray(targetSection?.localHooks)
+      ? targetSection.localHooks
+      : [];
+    if (targetSection && secLocalHooks.length > 0) {
+      list.push({
+        id: `local:section:${targetSection.id}`,
+        name: `${targetSection.name || "Section"} Hooks`,
+        scope: "section",
+        sourceKind: "hook",
+        fields: secLocalHooks.map((h) => ({
+          id: h.id,
+          name: h.name,
+          type: h.valueType || h.hookType,
+        })),
+      });
+    }
+
+    // 2. Resolve connected WebApp & Zone for strict App/Zone HookNode scoping
+    const incomingWebAppEdge = edgesForHooks.find((e) => {
+      const otherId = e.source === nodeId ? e.target : e.source;
+      return webAppNodesForHooks.some((n) => n.id === otherId);
+    });
+    const connectedWebAppId = incomingWebAppEdge
+      ? incomingWebAppEdge.source === nodeId
+        ? incomingWebAppEdge.target
+        : incomingWebAppEdge.source
+      : null;
+    const connectedWebAppNode = connectedWebAppId
+      ? webAppNodesForHooks.find((n) => n.id === connectedWebAppId)
+      : null;
+    const connectedZoneHandle =
+      connectedWebAppNode && incomingWebAppEdge
+        ? incomingWebAppEdge.source === connectedWebAppNode.id
+          ? incomingWebAppEdge.sourceHandle
+          : incomingWebAppEdge.targetHandle
+        : null;
+    const connectedZoneId =
+      connectedWebAppNode?.data?.zones?.find(
+        (z: { handleId?: string; id?: string }) => z.handleId === connectedZoneHandle,
+      )?.id ??
+      (connectedZoneHandle === "public-in"
+        ? "zone-public"
+        : connectedZoneHandle === "private-in"
+          ? "zone-private"
+          : parentNode?.data?.zoneId ?? null);
+
+    const refNodeIds = new Set(
+      (targetSection?.hookRefs || []).map((r) => r.hookNodeId).filter(Boolean),
+    );
+
+    hookNodes.forEach((hn) => {
+      const scope = hn.data?.scope === "app" ? "app" : "zone";
+      const matchesWebApp =
+        !hn.data?.targetWebAppId ||
+        !connectedWebAppId ||
+        hn.data.targetWebAppId === connectedWebAppId;
+      const isAccessible =
+        refNodeIds.has(hn.id) ||
+        (scope === "app"
+          ? matchesWebApp
+          : matchesWebApp &&
+            Boolean(hn.data?.zoneId && connectedZoneId && hn.data.zoneId === connectedZoneId));
+      if (!isAccessible) return;
+
+      const reactHooks = Array.isArray(hn.data?.reactHooks) ? hn.data.reactHooks : [];
+      if (reactHooks.length === 0) return;
+
+      list.push({
+        id: hn.id,
+        name: hn.data?.label || (scope === "app" ? "App Hooks" : "Zone Hooks"),
+        scope,
+        sourceKind: "hook",
+        fields: reactHooks.map((h: { id: string; name: string; valueType?: string; hookType?: string }) => ({
+          id: h.id,
+          name: h.name,
+          type: h.valueType || h.hookType,
+        })),
+      });
+    });
+
+    return list;
+  }, [targetSection, hookNodes, webAppNodesForHooks, edgesForHooks, parentNode?.data?.zoneId, nodeId]);
+
   const localStates = useMemo(() => {
-    const list: Array<{ name: string; type?: string }> = [];
+    const list: Array<{ name: string; type?: string; source?: "local" | "hook" }> = [];
     (targetSection?.stateObjects || []).forEach((st) => {
       if (st.name && !st.storeName) {
-        list.push({ name: st.name, type: st.type });
+        list.push({
+          name: st.name,
+          type: st.type,
+          source: st.sourceType === "hook" || st.hookId ? "hook" : "local",
+        });
       }
     });
     (targetSection?.states || []).forEach((st) => {
       if (st.name && !list.some((existing) => existing.name === st.name)) {
-        list.push({ name: st.name, type: st.type });
+        list.push({ name: st.name, type: st.type, source: "local" });
       }
     });
+    hookSources.forEach((hs) => {
+      hs.fields.forEach((f) => {
+        if (f.name && !list.some((existing) => existing.name === f.name)) {
+          list.push({ name: f.name, type: f.type, source: "hook" });
+        }
+      });
+    });
     return list;
-  }, [targetSection]);
+  }, [targetSection, hookSources]);
 
   const availableStateVars = useMemo(() => {
-    const list: Array<{ name: string; type?: string; source: "store" | "local" }> = [];
+    const list: Array<{ name: string; type?: string; source: "store" | "local" | "hook" }> = [];
     storeFields.forEach((f) => {
       list.push({ name: f.label, type: f.type, source: "store" });
     });
     localStates.forEach((s) => {
-      list.push({ name: s.name, type: s.type, source: "local" });
+      list.push({ name: s.name, type: s.type, source: s.source === "hook" ? "hook" : "local" });
     });
     return list;
   }, [storeFields, localStates]);
@@ -443,9 +561,16 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
       if (changes.valueBinding !== undefined) {
         topLevelUpdates.valueStateName = changes.valueBinding;
       }
-      if (changes.valueStoreName !== undefined) {
-        topLevelUpdates.valueStoreName = changes.valueStoreName;
-        topLevelUpdates.valueSourceType = changes.valueStoreName ? "store" : undefined;
+      if (changes.valueStoreName !== undefined || changes.valueStoreId !== undefined) {
+        const isHookSource = hookSources.some(
+          (hs) => hs.id === changes.valueStoreId || hs.name === changes.valueStoreName,
+        );
+        topLevelUpdates.valueStoreName = isHookSource ? undefined : changes.valueStoreName;
+        topLevelUpdates.valueSourceType = isHookSource
+          ? "local"
+          : changes.valueStoreName
+            ? "store"
+            : undefined;
       }
       if (changes.onChangeActionId) {
         topLevelUpdates.actionId = changes.onChangeActionId;
@@ -457,13 +582,18 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
       if (changes.disabledBinding) {
         topLevelUpdates.disabledStateName = changes.disabledBinding;
       }
-      if (changes.disabledStoreName) {
-        topLevelUpdates.disabledStoreName = changes.disabledStoreName;
+      if (changes.disabledStoreName !== undefined || changes.disabledStoreId !== undefined) {
+        const isDisabledHook = hookSources.some(
+          (hs) => hs.id === changes.disabledStoreId || hs.name === changes.disabledStoreName,
+        );
+        topLevelUpdates.disabledStoreName = isDisabledHook
+          ? undefined
+          : changes.disabledStoreName;
       }
 
       handleUpdate(topLevelUpdates);
     },
-    [componentBinding, availableActions, handleUpdate],
+    [componentBinding, availableActions, handleUpdate, hookSources],
   );
 
   // Normalized multiple Shadcn UI elements within this component
@@ -721,9 +851,16 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
       if (changes.valueBinding !== undefined) {
         elementChanges.valueStateName = changes.valueBinding;
       }
-      if (changes.valueStoreName !== undefined) {
-        elementChanges.valueStoreName = changes.valueStoreName;
-        elementChanges.valueSourceType = changes.valueStoreName ? "store" : undefined;
+      if (changes.valueStoreName !== undefined || changes.valueStoreId !== undefined) {
+        const isHookSource = hookSources.some(
+          (hs) => hs.id === changes.valueStoreId || hs.name === changes.valueStoreName,
+        );
+        elementChanges.valueStoreName = isHookSource ? undefined : changes.valueStoreName;
+        elementChanges.valueSourceType = isHookSource
+          ? "local"
+          : changes.valueStoreName
+            ? "store"
+            : undefined;
       }
       if (changes.onChangeActionId !== undefined) {
         elementChanges.actionId = changes.onChangeActionId;
@@ -735,13 +872,18 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
       if (changes.disabledBinding !== undefined) {
         elementChanges.disabledStateName = changes.disabledBinding;
       }
-      if (changes.disabledStoreName !== undefined) {
-        elementChanges.disabledStoreName = changes.disabledStoreName;
+      if (changes.disabledStoreName !== undefined || changes.disabledStoreId !== undefined) {
+        const isDisabledHook = hookSources.some(
+          (hs) => hs.id === changes.disabledStoreId || hs.name === changes.disabledStoreName,
+        );
+        elementChanges.disabledStoreName = isDisabledHook
+          ? undefined
+          : changes.disabledStoreName;
       }
 
       handleUpdateElement(activeElement.id, elementChanges);
     },
-    [activeElement, componentBinding?.propMappings, availableActions, handleUpdateElement],
+    [activeElement, componentBinding?.propMappings, availableActions, handleUpdateElement, hookSources],
   );
 
   const handleCreateActionForElement = useCallback(
@@ -1860,6 +2002,7 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         availableActions={availableActions}
         availableStateVars={availableStateVars}
         stateStoreNodes={stateStores}
+        hookSources={hookSources}
         propMappings={activePropMappings}
         onUpdatePropMapping={handleUpdateActivePropMapping}
         onOpenEventConfig={handleOpenActionFlow}

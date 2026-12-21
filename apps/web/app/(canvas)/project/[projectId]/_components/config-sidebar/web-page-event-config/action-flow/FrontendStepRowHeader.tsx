@@ -61,6 +61,55 @@ export function formatStepCodePreview(
       return `setState({ ${key}: ... })`;
     }
 
+    case "hook_call": {
+      const hookNode = step.hookNodeId
+        ? allNodes.find((n) => n.id === step.hookNodeId && n.type === "hook")
+        : undefined;
+      const hookItem =
+        hookNode && Array.isArray(hookNode.data?.reactHooks)
+          ? hookNode.data.reactHooks.find((h) => h.id === step.hookId)
+          : undefined;
+      const hookName = hookItem?.name || step.hookName || "hook";
+      const mode =
+        hookItem?.hookType === "useState"
+          ? "setter"
+          : hookItem?.hookType === "useReducer"
+            ? "dispatch"
+            : step.hookCallMode || "call";
+      if (mode === "setter") {
+        const setter =
+          hookItem?.setterName?.trim() ||
+          step.hookSetterName ||
+          `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`;
+        return `${setter}(${formatFieldSourceSummary(step.hookValueSource)})`;
+      }
+      if (mode === "dispatch") {
+        const actionType = step.hookActionName || "ACTION";
+        return `dispatch({ type: "${actionType}" })`;
+      }
+      const out = step.outputVariable?.trim();
+      const args = (step.hookBindings || [])
+        .map((b) => formatFieldSourceSummary(b.source))
+        .join(", ");
+      return out ? `const ${out} = ${hookName}(${args})` : `${hookName}(${args})`;
+    }
+
+    case "define_hook": {
+      const hookType = step.defineHookType || "useState";
+      const varName = step.defineHookVarName || "value";
+      if (hookType === "useState") {
+        const setter =
+          step.defineHookSetterName?.trim() ||
+          `set${varName.charAt(0).toUpperCase()}${varName.slice(1)}`;
+        return `const [${varName}, ${setter}] = useState(...)`;
+      }
+      if (hookType === "useEffect" || hookType === "useLayoutEffect" || hookType === "useInsertionEffect") {
+        const deps = (step.defineHookDeps || []).join(", ");
+        return `${hookType}(() => { ... }, [${deps}])`;
+      }
+      return `const ${varName} = ${hookType}(...)`;
+    }
+
     case "navigation": {
       const route = step.targetRoute || "/";
       const bindings = step.pathParamBindings || [];

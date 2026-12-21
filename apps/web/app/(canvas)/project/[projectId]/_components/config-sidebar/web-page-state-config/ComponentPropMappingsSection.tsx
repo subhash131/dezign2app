@@ -41,8 +41,9 @@ export interface ComponentPropMappingsSectionProps {
   storeName?: string;
   storeId?: string;
   availableActions?: UIEventItem[];
-  availableStateVars?: Array<{ name: string; type?: string; source: "store" | "local" }>;
+  availableStateVars?: Array<{ name: string; type?: string; source: "store" | "local" | "hook" }>;
   stateStoreNodes?: BackendNode[];
+  hookSources?: StateStoreInfo[];
   propMappings: ComponentPropMappings;
   onUpdatePropMapping: (changes: Partial<ComponentPropMappings>) => void;
   onOpenEventConfig?: (actionId: string) => void;
@@ -63,6 +64,7 @@ export const ComponentPropMappingsSection: React.FC<ComponentPropMappingsSection
   availableActions = [],
   availableStateVars = [],
   stateStoreNodes,
+  hookSources = [],
   propMappings: rawPropMappings,
   onUpdatePropMapping: rawOnUpdatePropMapping,
   onOpenEventConfig,
@@ -133,6 +135,15 @@ export const ComponentPropMappingsSection: React.FC<ComponentPropMappingsSection
       });
     });
 
+    (hookSources || []).forEach((hs) => {
+      if (!list.some((s) => s.id === hs.id)) {
+        list.push({
+          ...hs,
+          sourceKind: "hook",
+        });
+      }
+    });
+
     if (storeId && storeName && !list.some((s) => s.id === storeId)) {
       list.push({
         id: storeId,
@@ -142,7 +153,7 @@ export const ComponentPropMappingsSection: React.FC<ComponentPropMappingsSection
     }
 
     return list;
-  }, [actualStoreNodes, storeId, storeName]);
+  }, [actualStoreNodes, hookSources, storeId, storeName]);
 
   const baseConfigProps = {
     propMappings,

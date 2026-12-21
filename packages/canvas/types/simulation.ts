@@ -2,6 +2,7 @@ import type { JSONValue } from "./canvas-core";
 import type { BackendNodeType, BackendNode } from "./nodes";
 import type { BackendEdgeType, BackendEdge } from "./edges";
 import type { StudioFrameNode } from "./studio";
+import type { HookItem } from "./web-app";
 import type {
   BindingSlot,
   FrontendActionStepDraft,
@@ -481,11 +482,17 @@ export interface PageStateObject {
   type: string;
   isArray?: boolean;
   defaultValue?: JSONValue;
+  sourceType?: "store" | "hook";
   storeId?: string;
   storeNodeId?: string;
   storeName?: string;
   fieldId?: string;
   storeFieldId?: string;
+  hookNodeId?: string;
+  hookId?: string;
+  hookName?: string;
+  hookScope?: "app" | "zone" | "section";
+  hookType?: string;
   customTypeId?: string;
   customTypeGroupId?: string;
   description?: string;
@@ -878,6 +885,14 @@ export interface SectionComponentBinding {
   customComponentId?: string;
 }
 
+export interface SectionHookRef {
+  hookNodeId: string;
+  hookId: string;
+  hookName?: string;
+  hookType?: string;
+  hookScope?: "app" | "zone";
+}
+
 export type PageSection = {
   id: string;
   name: string;
@@ -886,6 +901,10 @@ export type PageSection = {
   actions: UIEventItem[];
   states?: SectionStateVariable[];
   stateObjects?: PageStateObject[];
+  /** Shared App/Zone HookNode items explicitly included in this section/component. */
+  hookRefs?: SectionHookRef[];
+  /** Section-scoped React-specific hooks (useMemo, useCallback, useRef, useReducer, etc.). Edited in Section Config sidebar. */
+  localHooks?: HookItem[];
   componentBindings?: SectionComponentBinding[];
   description?: string;
   uiPrompt?: string;

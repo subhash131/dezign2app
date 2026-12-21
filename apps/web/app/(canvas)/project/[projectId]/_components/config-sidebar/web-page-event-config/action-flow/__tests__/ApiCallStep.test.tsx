@@ -7,6 +7,82 @@ import { buildInitialBindingsFromEndpoint } from "../utils";
 import type { FrontendActionStepDraft } from "../types";
 
 
+vi.mock("@workspace/ui/components/combobox", () => {
+  const Ctx = React.createContext<any>(null);
+  const GroupCtx = React.createContext<any[]>([]);
+  return {
+    Combobox: ({ items = [], value, onValueChange, inputValue = "", onInputValueChange, children }: any) => (
+      <Ctx.Provider value={{ items, value, onValueChange, inputValue, onInputValueChange }}>
+        <div>{children}</div>
+      </Ctx.Provider>
+    ),
+    ComboboxInput: ({ placeholder, onKeyDown, onBlur, disabled }: any) => {
+      const ctx = React.useContext(Ctx);
+      return (
+        <input
+          role="combobox"
+          disabled={disabled}
+          placeholder={placeholder}
+          value={ctx.inputValue}
+          onChange={(e) => ctx.onInputValueChange?.(e.target.value)}
+          onKeyDown={onKeyDown}
+          onBlur={onBlur}
+        />
+      );
+    },
+    ComboboxContent: ({ children }: any) => <div>{children}</div>,
+    ComboboxEmpty: ({ children }: any) => {
+      const ctx = React.useContext(Ctx);
+      return ctx.items.length === 0 ? <div>{children}</div> : null;
+    },
+    ComboboxGroup: ({ items = [], children }: any) => (
+      <GroupCtx.Provider value={items}><div>{children}</div></GroupCtx.Provider>
+    ),
+    ComboboxLabel: ({ children }: any) => <div>{children}</div>,
+    ComboboxCollection: ({ children }: any) => {
+      const items = React.useContext(GroupCtx);
+      return (
+        <>
+          {typeof children === "function"
+            ? items.map((item: any, idx: number) => (
+                <React.Fragment key={item?.value ?? idx}>{children(item)}</React.Fragment>
+              ))
+            : children}
+        </>
+      );
+    },
+    ComboboxList: ({ children }: any) => {
+      const ctx = React.useContext(Ctx);
+      return (
+        <div role="listbox">
+          {typeof children === "function"
+            ? ctx.items.map((item: any, idx: number) => (
+                <React.Fragment key={item?.value ?? idx}>{children(item)}</React.Fragment>
+              ))
+            : children}
+        </div>
+      );
+    },
+    ComboboxItem: ({ value, children }: any) => {
+      const ctx = React.useContext(Ctx);
+      const id = typeof value === "object" && value !== null ? value.value : value;
+      return (
+        <button
+          type="button"
+          role="option"
+          data-testid={`combobox-item-${id}`}
+          onClick={() => {
+            ctx.onValueChange?.(value);
+            if (typeof value === "string") ctx.onInputValueChange?.(value);
+          }}
+        >
+          {children}
+        </button>
+      );
+    },
+  };
+});
+
 // Mock @workspace/ui components
 vi.mock("@workspace/ui/components/popover", () => ({
   Popover: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
@@ -499,6 +575,6 @@ describe("ApiCallStep UI component", () => {
     );
 
     expect(screen.getByText("Step 1: generateChatIdResult")).toBeDefined();
-    expect(screen.getByTestId("option-id")).toBeDefined();
+    expect(screen.getByTestId("combobox-item-id")).toBeDefined();
   });
 });

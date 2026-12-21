@@ -160,6 +160,13 @@ export function getActionStepTypeMismatches(
     actionId?: string;
     actionName?: string;
     hasPriorProducerStep?: boolean;
+    localHooks?: ReadonlyArray<{
+      id?: string;
+      name?: string;
+      hookType?: string;
+      valueType?: string;
+      setterName?: string;
+    }>;
   },
 ): SectionTypeMismatch[] {
   const mismatches: SectionTypeMismatch[] = [];
@@ -306,6 +313,314 @@ export function getActionStepTypeMismatches(
           actual: "undefined",
           message: `Action "${actionName}" state mutation "${String(step.stateKey || "state")}" uses prev_response with no preceding step (passes undefined).`,
         });
+      }
+    } else if (stepType === "hook_call") {
+      const hookNodeId = typeof step.hookNodeId === "string" ? step.hookNodeId : undefined;
+      const hookId = typeof step.hookId === "string" ? step.hookId : undefined;
+      const isLocalSectionHook = Boolean(hookNodeId?.startsWith("local:section:"));
+      const isLocalPageHook = Boolean(hookNodeId?.startsWith("local:page:"));
+
+      let hookSourceExists = false;
+      let hookItem:
+        | {
+            id?: string;
+            name?: string;
+            hookType?: string;
+            valueType?: string;
+            setterName?: string;
+          }
+        | undefined;
+
+      if (isLocalSectionHook) {
+        const targetSecId = hookNodeId!.slice("local:section:".length);
+        if (options?.localHooks && (!sectionId || targetSecId === sectionId)) {
+          hookSourceExists = true;
+          hookItem = hookId
+            ? options.localHooks.find((h) => h.id === hookId)
+            : undefined;
+        } else {
+          for (const n of allNodes) {
+            if (n.type !== "webPage" || !Array.isArray(n.data?.sections)) continue;
+            const sec = (n.data.sections as PageSection[]).find(
+              (s) => s.id === targetSecId,
+            );
+            if (sec) {
+              hookSourceExists = true;
+              const secHooks = Array.isArray(sec.localHooks) ? sec.localHooks : [];
+              hookItem = hookId ? secHooks.find((h) => h.id === hookId) : undefined;
+              break;
+            }
+          }
+        }
+      } else if (isLocalPageHook) {
+        const targetPageId = hookNodeId!.slice("local:page:".length);
+        const pageNode = allNodes.find(
+          (n) => n.id === targetPageId && n.type === "webPage",
+        );
+        if (pageNode) {
+          hookSourceExists = true;
+          const pageHooks = Array.isArray(pageNode.data?.localHooks)
+            ? (pageNode.data.localHooks as Array<{
+                id?: string;
+                name?: string;
+                hookType?: string;
+                valueType?: string;
+                setterName?: string;
+              }>)
+            : [];
+          hookItem = hookId ? pageHooks.find((h) => h.id === hookId) : undefined;
+        }
+      } else {
+        const hookNode = hookNodeId
+          ? allNodes.find((n) => n.id === hookNodeId && n.type === "hook")
+          : undefined;
+        hookSourceExists = Boolean(hookNode);
+        const reactHooks =
+          hookNode && Array.isArray(hookNode.data?.reactHooks)
+            ? (hookNode.data.reactHooks as Array<{
+                id?: string;
+                name?: string;
+                hookType?: string;
+                valueType?: string;
+                setterName?: string;
+              }>)
+            : [];
+        hookItem = hookId
+          ? reactHooks.find((h) => h.id === hookId)
+          : undefined;
+      }
+
+      const hookName = hookItem?.name || String(step.hookName || "hook");
+      const mode =
+        hookItem?.hookType === "useState"
+          ? "setter"
+          : hookItem?.hookType === "useReducer"
+            ? "dispatch"
+            : typeof step.hookCallMode === "string"
+              ? step.hookCallMode
+              : "call";
+
+      if (hookNodeId && !hookSourceExists) {
+        mismatches.push({
+          sectionId,
+          sectionName,
+          kind: "action",
+          itemId: actionId,
+          itemName: actionName,
+          stepId,
+          expected: "hook",
+          actual: "missing",
+          message: `Action "${actionName}" hook call "${hookName}" references a missing ${isLocalSectionHook ? "section" : isLocalPageHook ? "page" : "Hook"} hook source.`,
+        });
+      } else if (hookSourceExists && hookId && !hookItem) {
+        mismatches.push({
+          sectionId,
+          sectionName,
+          kind: "action",
+          itemId: actionId,
+          itemName: actionName,
+          stepId,
+          expected: "hook",
+          actual: "missing",
+          message: `Action "${actionName}" hook call "${hookName}" references a missing hook variable.`,
+        });
+      } else if (mode === "setter") {
+        const expectedType = (hookItem?.valueType || "").trim();
+        const setterLabel =
+          hookItem?.setterName?.trim() ||
+          String(
+            step.hookSetterName ||
+              `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`,
+          );
+        const src = step.hookValueSource as Record<string, unknown> | undefined;
+
+        if (!hasAnySourceConfigured(src)) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: expectedType || "value",
+            actual: "undefined",
+            message: `Action "${actionName}" ${setterLabel}() has no value source configured.`,
+          });
+        } else if (src?.kind === "literal") {
+          const rawVal =
+            src.value === undefined || src.value === null
+              ? ""
+              : String(src.value).trim();
+          if (!rawVal) {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: expectedType || "value",
+              actual: "empty",
+              message: `Action "${actionName}" ${setterLabel}() has an empty literal value${expectedType ? ` (expected ${expectedType})` : ""}.`,
+            });
+          } else if (expectedType) {
+            const lower = expectedType.toLowerCase();
+            let literalError: string | null = null;
+            if (lower === "number" && Number.isNaN(Number(rawVal))) {
+              literalError = `expected number, got literal "${rawVal}"`;
+            } else if (lower === "boolean" && rawVal !== "true" && rawVal !== "false") {
+              literalError = `expected boolean, got literal "${rawVal}"`;
+            } else if (
+              expectedType.endsWith("[]") ||
+              lower === "array" ||
+              lower.startsWith("array<")
+            ) {
+              try {
+                const parsed = JSON.parse(rawVal);
+                if (!Array.isArray(parsed)) {
+                  literalError = `expected ${expectedType} (JSON array), got non-array`;
+                }
+              } catch {
+                literalError = `expected ${expectedType} (valid JSON array), got literal "${rawVal}"`;
+              }
+            } else if (lower === "object" || lower.startsWith("record<")) {
+              try {
+                const parsed = JSON.parse(rawVal);
+                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                  literalError = `expected ${expectedType} (JSON object), got non-object`;
+                }
+              } catch {
+                literalError = `expected ${expectedType} (valid JSON object), got literal "${rawVal}"`;
+              }
+            }
+
+            if (literalError) {
+              mismatches.push({
+                sectionId,
+                sectionName,
+                kind: "action",
+                itemId: actionId,
+                itemName: actionName,
+                stepId,
+                expected: expectedType,
+                actual: "literal",
+                message: `Action "${actionName}" ${setterLabel}() type mismatch: ${literalError}.`,
+              });
+            }
+          }
+        } else if (src?.kind === "prev_response" && !sawProducerStep) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: expectedType || "value",
+            actual: "undefined",
+            message: `Action "${actionName}" ${setterLabel}() uses prev_response with no preceding step.`,
+          });
+        } else if (src?.kind === "state_var" && expectedType) {
+          const stateKey = typeof src.stateKey === "string" ? src.stateKey : "";
+          const storeNodeId =
+            typeof src.storeNodeId === "string" ? src.storeNodeId : undefined;
+          let actualType: string | undefined;
+
+          if (storeNodeId) {
+            const storeNode = allNodes.find(
+              (n) => n.id === storeNodeId && n.type === "state_store",
+            );
+            const field = (
+              (storeNode?.data?.fields || []) as Array<{ name?: string; type?: string }>
+            ).find((f) => f.name === stateKey);
+            actualType = field?.type;
+          } else {
+            for (const n of allNodes) {
+              if (n.type === "state_store") {
+                const field = (
+                  (n.data?.fields || []) as Array<{ name?: string; type?: string }>
+                ).find((f) => f.name === stateKey);
+                if (field?.type) {
+                  actualType = field.type;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (actualType) {
+            const normExp = expectedType.replace(/\s+/g, "").toLowerCase();
+            const normAct = actualType.replace(/\s+/g, "").toLowerCase();
+            const compatible =
+              normExp === normAct ||
+              normExp === "any" ||
+              normAct === "any" ||
+              normExp === "unknown" ||
+              (normExp === "array" && normAct.endsWith("[]")) ||
+              (normAct === "array" && normExp.endsWith("[]"));
+            if (!compatible) {
+              mismatches.push({
+                sectionId,
+                sectionName,
+                kind: "action",
+                itemId: actionId,
+                itemName: actionName,
+                stepId,
+                expected: expectedType,
+                actual: actualType,
+                message: `Action "${actionName}" ${setterLabel}() type mismatch: expected ${expectedType}, got ${actualType} from "${stateKey}".`,
+              });
+            }
+          }
+        }
+      } else if (mode === "dispatch") {
+        const src = step.hookValueSource as Record<string, unknown> | undefined;
+        if (src?.kind === "prev_response" && !sawProducerStep) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: "payload",
+            actual: "undefined",
+            message: `Action "${actionName}" dispatch payload uses prev_response with no preceding step.`,
+          });
+        }
+      } else {
+        const hBindings = Array.isArray(step.hookBindings)
+          ? (step.hookBindings as Array<{ paramName?: string; argName?: string; source?: Record<string, unknown> }>)
+          : [];
+        for (const b of hBindings) {
+          const argLabel = b.paramName || b.argName || "arg";
+          if (!hasAnySourceConfigured(b.source)) {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: "string",
+              actual: "undefined",
+              message: `Action "${actionName}" hook "${hookName}" arg "${argLabel}" has no source configured.`,
+            });
+          } else if (b.source?.kind === "prev_response" && !sawProducerStep) {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: "string",
+              actual: "undefined",
+              message: `Action "${actionName}" hook "${hookName}" arg "${argLabel}" uses prev_response with no preceding step.`,
+            });
+          }
+        }
+        sawProducerStep = true;
       }
     }
 
@@ -474,6 +789,7 @@ export function getWebPageSectionTypeMismatches(
           sectionName,
           actionId: act.id,
           actionName: act.name,
+          localHooks: section.localHooks,
         }),
       );
     }

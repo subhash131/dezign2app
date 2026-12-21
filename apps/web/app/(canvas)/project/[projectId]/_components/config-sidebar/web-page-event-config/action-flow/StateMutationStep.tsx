@@ -17,6 +17,7 @@ import type {
   AvailablePath,
 } from "./types";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
+import { StepCombobox } from "../../pipeline-step-editor/StepCombobox";
 import { ActionFlowCombobox, type ComboboxOption } from "./ActionFlowCombobox";
 import {
   buildStateVarSource,
@@ -610,7 +611,7 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
                   <Label className="text-[10px] text-muted-foreground">
                     From Step
                   </Label>
-                  <Select
+                  <StepCombobox
                     value={valueSource.stepId}
                     onValueChange={(val) =>
                       onChange({
@@ -622,18 +623,15 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
                         },
                       })
                     }
-                  >
-                    <SelectTrigger className="h-7 text-xs bg-background">
-                      <SelectValue placeholder="Select step" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {priorSteps.map((pStep, pIdx) => (
-                        <SelectItem key={pStep.id} value={pStep.id}>
-                          Step {pIdx + 1}: {pStep.name || pStep.type}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    options={priorSteps.map((pStep, pIdx) => ({
+                      value: pStep.id,
+                      label: `Step ${pIdx + 1}: ${pStep.name || pStep.type}`,
+                      group: "Pipeline Steps",
+                      keywords: `${pStep.type} ${pStep.outputVariable || ""}`,
+                    }))}
+                    placeholder="Select step"
+                    className="h-7 text-xs bg-background"
+                  />
                 </div>
 
                 <div className="space-y-1">

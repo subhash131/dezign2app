@@ -227,6 +227,39 @@ export function resolveSidebarItemHref(sItem: {
   return link;
 }
 
+export interface ZoneProviderEntry {
+  zoneId?: string;
+  providerSymbol: string;
+  importPath: string;
+}
+
+function generateZoneProvidersFile(
+  folderPath: string,
+  providers: ZoneProviderEntry[],
+): CompiledFile {
+  const imports = providers
+    .map((p) => `import { ${p.providerSymbol} } from "${p.importPath}";`)
+    .join("\n");
+  let wrapped = "{children}";
+  for (let i = providers.length - 1; i >= 0; i--) {
+    const p = providers[i]!;
+    wrapped = `<${p.providerSymbol}>${wrapped}</${p.providerSymbol}>`;
+  }
+  return {
+    filename: `app/${folderPath}/_components/ZoneProviders.tsx`,
+    language: "typescript",
+    content: `"use client";
+
+import React from "react";
+${imports}
+
+export function ZoneProviders({ children }: { children: React.ReactNode }) {
+  return ${wrapped};
+}
+`,
+  };
+}
+
 export function generateSectionLayout(
   groupName: string,
   isAuthConnected: boolean = true,
@@ -237,6 +270,7 @@ export function generateSectionLayout(
   hasEventsDrawer: boolean = false,
   allNodes: BackendNode[] = [],
   studioShellName?: string,
+  hasZoneProviders: boolean = false,
 ): string {
   const isPublic = groupName === "public";
   const componentName = slugToComponentName(groupName).replace(/Page$/, "") + "Layout";
@@ -601,16 +635,23 @@ ${sectionsJsx ? `${sectionsJsx}\n` : ""}      <div className="flex-1 flex flex-c
   const isBetterAuth =
     (authNode?.data?.framework || DEFAULT_AUTH_FRAMEWORK) === AUTH_FRAMEWORK_BETTER_AUTH;
 
+  const zoneProvidersImportLine = hasZoneProviders
+    ? `import { ZoneProviders } from "./_components/ZoneProviders";\n`
+    : "";
+  const wrappedLayoutBodyJsx = hasZoneProviders
+    ? `    <ZoneProviders>\n${layoutBodyJsx}\n    </ZoneProviders>`
+    : layoutBodyJsx;
+
   if (isPublic || !isAuthConnected || !isBetterAuth) {
     return `import React from "react";
-${headerImports}${descriptionDoc}
+${zoneProvidersImportLine}${headerImports}${descriptionDoc}
 export default function ${componentName}({
   children,
 }: {
   children: React.ReactNode;
 }) {
   return (
-${layoutBodyJsx}
+${wrappedLayoutBodyJsx}
   );
 }
 `;
@@ -692,7 +733,7 @@ ${layoutBodyJsx}
   });
 
   return `import React from "react";
-${headerImports}${descriptionDoc}
+${zoneProvidersImportLine}${headerImports}${descriptionDoc}
 /**
  * Next.js Protected Section Layout
  * Tier 2 Validation: Deep session & role verification via requireSession() / role guards
@@ -705,7 +746,7 @@ export default async function ${componentName}({
 ${guardBlock}
 
   return (
-${layoutBodyJsx}
+${wrappedLayoutBodyJsx}
   );
 }
 `;
@@ -721,6 +762,7 @@ export function generateServerGuardLayout(
   layoutDescription?: string,
   authNode?: BackendNode,
   hasEventsDrawer: boolean = false,
+  hasZoneProviders: boolean = false,
 ): string {
   const componentName = slugToComponentName(groupName).replace(/Page$/, "") + "Layout";
   const entityLabel = guard.entityLabel || "Entity";
@@ -767,11 +809,21 @@ export function generateServerGuardLayout(
   if (record?.${fieldName} !== ${expected}) redirect("${failRedirect}");\n`;
   }
 
+  const zoneProvidersImport = hasZoneProviders
+    ? `import { ZoneProviders } from "./_components/ZoneProviders";\n`
+    : "";
+  const serverGuardBody = `<div className="min-h-screen flex flex-col bg-background text-foreground">
+      <div className="flex-1 flex flex-col min-h-0">{children}</div>${hasEventsDrawer ? `\n      <LayoutEventsDrawer />` : ""}
+    </div>`;
+  const wrappedServerGuardBody = hasZoneProviders
+    ? `<ZoneProviders>\n      ${serverGuardBody}\n    </ZoneProviders>`
+    : serverGuardBody;
+
   return `import React from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@workspace/db";
-${sessionImport}${descriptionDoc}${drawerImport}
+${zoneProvidersImport}${sessionImport}${descriptionDoc}${drawerImport}
 /**
  * Next.js Server Guard Layout — ${groupName}
  * Runs a real DB check on every request (Node.js runtime, not Edge).
@@ -784,9 +836,7 @@ export default async function ${componentName}({
 }) {
 ${sessionBlock}${guardBlock}
   return (
-    <div className="min-h-screen flex flex-col bg-background text-foreground">
-      <div className="flex-1 flex flex-col min-h-0">{children}</div>${hasEventsDrawer ? `\n      <LayoutEventsDrawer />` : ""}
-    </div>
+    ${wrappedServerGuardBody}
   );
 }
 `;
@@ -803,6 +853,7 @@ export function generateRouteGroupLayouts(
   allEdges: BackendEdge[] = [],
   authNode?: BackendNode,
   endpoints: (Endpoint & { nodeId: string })[] = [],
+  zoneProviders: ZoneProviderEntry[] = [],
 ): CompiledFile[] {
   const files: CompiledFile[] = [];
   const zones: WebAppZone[] = Array.isArray(webAppNode?.data?.zones)
@@ -1064,6 +1115,18 @@ export function generateRouteGroupLayouts(
       studioShellName = baseShellName;
     }
 
+    // Resolve zone-scoped Context Providers matching this zone
+    const matchedZoneProviders = zoneProviders.filter((zp) => {
+      if (!zp.zoneId) return false;
+      if (matchedZone?.id && zp.zoneId === matchedZone.id) return true;
+      const normalizedZp = zp.zoneId.toLowerCase().replace(/^zone-/, "");
+      return normalizedZp === leafGroup.toLowerCase();
+    });
+    const hasZoneProviders = matchedZoneProviders.length > 0;
+    if (hasZoneProviders) {
+      files.push(generateZoneProvidersFile(folderPath, matchedZoneProviders));
+    }
+
     // Server-guard zones get a DB-check layout instead of the JWT requireSession() layout
     if (
       matchedZone?.protectionMode === "server-guard" &&
@@ -1078,6 +1141,7 @@ export function generateRouteGroupLayouts(
           connectedLayoutNode?.data?.description || matchedZone.layoutDescription,
           authNode,
           hasEventsDrawer,
+          hasZoneProviders,
         ),
       });
       return; // don't fall through to generateSectionLayout
@@ -1096,6 +1160,7 @@ export function generateRouteGroupLayouts(
         hasEventsDrawer,
         allNodes,
         studioShellName,
+        hasZoneProviders,
       ),
     });
   });

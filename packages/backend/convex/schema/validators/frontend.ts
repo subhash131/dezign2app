@@ -1,4 +1,6 @@
 import { v } from "convex/values";
+import { zodToConvex } from "convex-helpers/server/zod";
+import { hookItemSchema } from "@workspace/canvas/schemas";
 import {
   backendParameterValidator,
   backendRequestBodyValidator,
@@ -258,11 +260,19 @@ export const pageStateObjectConvexValidator = v.object({
   name: v.string(),
   type: v.string(),
   defaultValue: v.optional(v.any()),
+  sourceType: v.optional(v.union(v.literal("store"), v.literal("hook"))),
   storeId: v.optional(v.string()),
   storeNodeId: v.optional(v.string()),
   storeName: v.optional(v.string()),
   fieldId: v.optional(v.string()),
   storeFieldId: v.optional(v.string()),
+  hookNodeId: v.optional(v.string()),
+  hookId: v.optional(v.string()),
+  hookName: v.optional(v.string()),
+  hookScope: v.optional(
+    v.union(v.literal("app"), v.literal("zone")),
+  ),
+  hookType: v.optional(v.string()),
   customTypeId: v.optional(v.string()),
   customTypeGroupId: v.optional(v.string()),
   description: v.optional(v.string()),
@@ -387,6 +397,18 @@ export const pageSectionConvexValidator = v.object({
   actions: v.array(webPageEventConvexValidator),
   states: v.optional(v.array(v.any())),
   stateObjects: v.optional(v.array(pageStateObjectConvexValidator)),
+  hookRefs: v.optional(
+    v.array(
+      v.object({
+        hookNodeId: v.string(),
+        hookId: v.string(),
+        hookName: v.optional(v.string()),
+        hookType: v.optional(v.string()),
+        hookScope: v.optional(v.union(v.literal("app"), v.literal("zone"))),
+      }),
+    ),
+  ),
+  localHooks: v.optional(v.array(zodToConvex(hookItemSchema))),
   componentBindings: v.optional(
     v.array(sectionComponentBindingConvexValidator),
   ),
@@ -577,6 +599,7 @@ export const webPageConvexDataValidator = v.object({
   events: v.optional(v.array(webPageEventConvexValidator)),
   sections: v.optional(v.array(pageSectionConvexValidator)),
   stateObjects: v.optional(v.array(pageStateObjectConvexValidator)),
+  localHooks: v.optional(v.array(zodToConvex(hookItemSchema))),
   pageStores: v.optional(v.array(v.any())),
   realtimeConnections: v.optional(v.array(realtimeConnectionConvexValidator)),
   websocketEnabled: v.optional(v.boolean()),

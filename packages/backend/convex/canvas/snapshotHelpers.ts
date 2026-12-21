@@ -304,7 +304,6 @@ function readNodeDisplayLabel(node: { nodeId: string; type: string; data?: unkno
     data.label,
     data.tableName,
     data.storeName,
-    data.hookName,
     data.functionName,
     data.route,
   ];

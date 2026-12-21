@@ -87,6 +87,7 @@ export function generateEventComponent(
         s.type === "api_call" ||
         s.type === "storage_put" ||
         s.type === "state_mutation" ||
+        s.type === "hook_call" ||
         s.type === "browser_storage" ||
         s.type === "websocket_emit" ||
         s.type === "webrtc_emit" ||

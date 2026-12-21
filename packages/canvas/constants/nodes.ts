@@ -44,7 +44,6 @@ export const BACKEND_NODE_REDIS_SCHEMA = "redis_schema" as const;
 export const BACKEND_NODE_TRANSFORMER = "transformer" as const;
 export const BACKEND_NODE_TRANSFORMER_REF = "transformer_ref" as const;
 export const BACKEND_NODE_HOOK = "hook" as const;
-export const BACKEND_NODE_HOOK_REF = "hook_ref" as const;
 export const BACKEND_NODE_CUSTOM_TYPES = "types" as const;
 
 export const NODE_TYPE_TO_RESOURCE_KIND: Record<string, string | undefined> = {
@@ -74,7 +73,6 @@ export const NODE_TYPE_TO_RESOURCE_KIND: Record<string, string | undefined> = {
   langgraph: "langgraph",
   langgraph_step: "langgraph_step",
   hook: "hook",
-  hook_ref: "hook_ref",
 };
 
 export const BACKEND_NODE_TYPES = {
@@ -123,7 +121,6 @@ export const BACKEND_NODE_TYPES = {
   TRANSFORMER: BACKEND_NODE_TRANSFORMER,
   TRANSFORMER_REF: BACKEND_NODE_TRANSFORMER_REF,
   HOOK: BACKEND_NODE_HOOK,
-  HOOK_REF: BACKEND_NODE_HOOK_REF,
   CUSTOM_TYPES: BACKEND_NODE_CUSTOM_TYPES,
 } as const;
 
@@ -138,6 +135,7 @@ export const BACKEND_EDGE_STORAGE_REFERENCE = "storage-reference" as const;
 export const BACKEND_EDGE_REFERENCE = "reference" as const;
 export const BACKEND_EDGE_TYPE_REFERENCE = "type-reference" as const;
 export const BACKEND_EDGE_PAGE_REFERENCE = "page-reference" as const;
+export const BACKEND_EDGE_HOOK_REFERENCE = "hook-reference" as const;
 
 export const BACKEND_EDGE_TYPES = {
   FOREIGN_KEY: BACKEND_EDGE_FOREIGN_KEY,
@@ -150,4 +148,5 @@ export const BACKEND_EDGE_TYPES = {
   REFERENCE: BACKEND_EDGE_REFERENCE,
   TYPE_REFERENCE: BACKEND_EDGE_TYPE_REFERENCE,
   PAGE_REFERENCE: BACKEND_EDGE_PAGE_REFERENCE,
+  HOOK_REFERENCE: BACKEND_EDGE_HOOK_REFERENCE,
 } as const;

@@ -2648,13 +2648,13 @@ describe("system-design-engine modern canvas AI tools", () => {
 
     const hook1 = parseToolResult(
       await upsertCustomHookTool.invoke(
-        { hookName: "useChatStream", scope: "global" },
+        { hookName: "useChatStream", scope: "app" },
         RUN_CONFIG,
       ),
     );
     const hook2 = parseToolResult(
       await upsertCustomHookTool.invoke(
-        { hookName: "useChatStream", scope: "global", description: "Updated hook" },
+        { hookName: "useChatStream", scope: "app", description: "Updated hook" },
         RUN_CONFIG,
       ),
     );

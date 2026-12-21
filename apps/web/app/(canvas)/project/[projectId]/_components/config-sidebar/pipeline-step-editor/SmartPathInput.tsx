@@ -19,6 +19,8 @@ export interface SmartPathInputProps {
   placeholder?: string;
   sourceKindLabel?: string;
   rootVariableName?: string;
+  disabled?: boolean;
+  className?: string;
 }
 
 function getPathMatchRank(path: AvailablePath, query: string): number {
@@ -37,6 +39,8 @@ export const SmartPathInput: React.FC<SmartPathInputProps> = ({
   placeholder,
   sourceKindLabel,
   rootVariableName,
+  disabled = false,
+  className,
 }) => {
   const [inputValue, setInputValue] = useState<string>(value || "");
 
@@ -136,8 +140,12 @@ export const SmartPathInput: React.FC<SmartPathInputProps> = ({
         }}
       >
         <ComboboxInput
+          disabled={disabled}
           placeholder={displayPlaceholder}
-          className="h-7 w-full bg-background/70 border-border/60 text-xs font-mono nodrag"
+          className={cn(
+            "h-7 w-full bg-background/70 border-border/60 text-xs font-mono nodrag",
+            className,
+          )}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               handleCommit(inputValue);

@@ -76,7 +76,6 @@ function buildNodeChildren(
     case "transformer_ref":
       return buildTransformerChildren(node);
     case "hook":
-    case "hook_ref":
       return buildHookChildren(node);
     case "entity":
       return buildEntityChildren(node);

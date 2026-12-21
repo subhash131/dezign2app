@@ -2,22 +2,107 @@ import { z } from "zod";
 import { baseNodeDataSchema } from "./base";
 import { parameterSchema, parameterInputSchema } from "../shared";
 
+export const reactHookTypeSchema = z.enum([
+  // State Hooks
+  "useState",
+  "useReducer",
+  "useActionState",
+  "useOptimistic",
+  // Context Hooks
+  "useContext",
+  // Ref Hooks
+  "useRef",
+  "useImperativeHandle",
+  // Effect Hooks
+  "useEffect",
+  "useLayoutEffect",
+  "useInsertionEffect",
+  // Performance Hooks
+  "useMemo",
+  "useCallback",
+  "useTransition",
+  "useDeferredValue",
+  // Other Hooks
+  "useId",
+  "useSyncExternalStore",
+  "useDebugValue",
+  // React DOM Hooks
+  "useFormStatus",
+  // React 19 API (not a Hook)
+  "use",
+  // Custom Hook
+  "custom",
+]);
+
+export const hookReducerActionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  payloadType: z.string().optional(),
+  description: z.string().optional(),
+});
+
+export const hookShareModeSchema = z.enum(["inline", "provider", "custom-hook"]);
+
+export const hookImportItemSchema = z.object({
+  id: z.string(),
+  source: z.string(),
+  specifiers: z.array(z.string()),
+  isDefault: z.boolean().optional(),
+});
+
+export const hookPackageImportSchema = z.object({
+  id: z.string(),
+  packageName: z.string(),
+  namedImports: z.array(z.string()).optional(),
+  defaultImport: z.string().optional(),
+  namespaceImport: z.string().optional(),
+  isTypeOnly: z.boolean().optional(),
+});
+
+export const hookItemSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  hookType: reactHookTypeSchema.default("custom"),
+  shareMode: hookShareModeSchema.optional(),
+  description: z.string().optional(),
+  valueType: z.string().optional(),
+  setterName: z.string().optional(),
+  initialValue: z.string().optional(),
+  deps: z.array(z.string()).optional(),
+  effectTrigger: z.enum(["mount", "deps", "render"]).optional(),
+  providerName: z.string().optional(),
+  actions: z.array(hookReducerActionSchema).optional(),
+  inputParams: z.array(parameterSchema).optional(),
+  returnSchema: z.array(parameterSchema).optional(),
+  logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
+  prompt: z.string().optional(),
+  code: z.string().optional(),
+  actionSteps: z.array(z.any()).optional(),
+  hasCleanup: z.boolean().optional(),
+  cleanupMode: z.enum(["natural_language", "code", "steps"]).optional(),
+  cleanupPrompt: z.string().optional(),
+  cleanupCode: z.string().optional(),
+  cleanupSteps: z.array(z.any()).optional(),
+  imports: z.array(hookImportItemSchema).optional(),
+  packageImports: z.array(hookPackageImportSchema).optional(),
+  targetEndpointId: z.string().optional(),
+  targetEventId: z.string().optional(),
+});
+
+export const hookItemInputSchema = hookItemSchema.extend({
+  inputParams: z.array(parameterInputSchema).optional(),
+  returnSchema: z.array(parameterInputSchema).optional(),
+});
+
+export type HookItemSchemaType = z.infer<typeof hookItemSchema>;
+
 export const hookNodeDataSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
-    hookName: z.string().optional(),
-    scope: z.enum(["global", "local"]).optional().default("global"),
+    scope: z.enum(["app", "zone"]).optional().default("zone"),
     targetWebAppId: z.string().optional(),
-    targetPageId: z.string().optional(),
-    targetEndpointId: z.string().optional(),
-    targetEventId: z.string().optional(),
-    hookRef: z.string().optional(),
-    hookType: z.enum(["query", "mutation", "subscription", "custom"]).optional().default("query"),
-    inputParams: z.array(parameterSchema).optional(),
-    returnSchema: z.array(parameterSchema).optional(),
-    logicMode: z.enum(["natural_language", "code"]).optional().default("code"),
-    prompt: z.string().optional(),
-    code: z.string().optional(),
+    zoneId: z.string().optional(),
+    reactHooks: z.array(hookItemSchema).optional().default([]),
   })
   .passthrough();
 
@@ -26,32 +111,12 @@ export type HookNodeData = z.infer<typeof hookNodeDataSchema>;
 export const hookNodeDataInputSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
-    hookName: z.string().optional(),
-    scope: z.enum(["global", "local"]).optional().default("global"),
+    scope: z.enum(["app", "zone"]).optional().default("zone"),
     targetWebAppId: z.string().optional(),
-    targetPageId: z.string().optional(),
-    targetEndpointId: z.string().optional(),
-    targetEventId: z.string().optional(),
-    hookRef: z.string().optional(),
-    hookType: z.enum(["query", "mutation", "subscription", "custom"]).optional(),
-    inputParams: z.array(parameterInputSchema).optional(),
-    returnSchema: z.array(parameterInputSchema).optional(),
-    logicMode: z.enum(["natural_language", "code"]).optional(),
-    prompt: z.string().optional(),
-    code: z.string().optional(),
+    zoneId: z.string().optional(),
+    reactHooks: z.array(hookItemInputSchema).optional(),
   })
   .passthrough();
-
-export const hookRefDataSchema = baseNodeDataSchema
-  .extend({
-    hookRef: z.string().optional(),
-    targetWebAppId: z.string().optional(),
-    targetPageId: z.string().optional(),
-    targetPageIds: z.array(z.string()).optional(),
-  })
-  .passthrough();
-
-export type HookRefData = z.infer<typeof hookRefDataSchema>;
 
 export const globalStoreFieldSchema = z.object({
   id: z.string(),

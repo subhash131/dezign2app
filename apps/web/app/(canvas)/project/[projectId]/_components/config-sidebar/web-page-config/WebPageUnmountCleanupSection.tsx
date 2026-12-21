@@ -107,6 +107,15 @@ export function WebPageUnmountCleanupSection({
           });
         }
       });
+      (sec.localHooks || []).forEach((h) => {
+        if (h.hookType === "useState" && h.name && !vars.has(h.name)) {
+          vars.set(h.name, {
+            name: h.name,
+            type: h.valueType || "string",
+            sectionName: secLabel,
+          });
+        }
+      });
       (sec.componentBindings || []).forEach((comp) => {
         if (
           comp.valueStateName &&

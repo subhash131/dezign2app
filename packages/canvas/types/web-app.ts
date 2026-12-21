@@ -27,7 +27,7 @@ import type {
 import type { WebAppZone, ProtectionRule, PaymentsPlanConfig } from "./auth";
 import type { ClientDeliveryProtocol } from "./messaging";
 import type { RealtimeProtocol, JsonValue } from "./realtime";
-import type { NodeDependencyItem } from "./services";
+import type { NodeDependencyItem, TransformerPackageImport } from "./services";
 import type { CustomTypeItem } from "./custom-types";
 import type { PipelineStep } from "./pipeline";
 import type { SocketIoStepConfig } from "../schemas";
@@ -390,6 +390,8 @@ export interface CanvasWebPageNodeData {
   events?: UIEventItem[];
   sections?: PageSection[];
   stateObjects?: PageStateObject[];
+  /** Page-scoped React hooks (useState, useMemo, useEffect, etc.). */
+  localHooks?: HookItem[];
   uiPrompt?: string;
   renderMode?: "server" | "client";
   headers?: Parameter[];
@@ -596,29 +598,122 @@ export interface CanvasPageRefNodeData {
   targetPageType?: string;
 }
 
-/** Hook node fields for canvas graph view. */
-export interface CanvasHookNodeData {
-  hookName?: string;
-  scope?: "global" | "local";
-  targetWebAppId?: string;
-  targetPageId?: string;
-  targetEndpointId?: string;
-  targetEventId?: string;
-  hookRef?: string;
-  hookType?: "query" | "mutation" | "subscription" | "custom";
-  inputParams?: Parameter[];
-  returnSchema?: Parameter[];
-  logicMode?: "natural_language" | "code";
-  prompt?: string;
-  code?: string;
+/** Scope for a HooksNode container on the canvas graph (page/section hooks live in config sidebars). */
+export type HookScope = "app" | "zone";
+
+/** Any container scope where a HookItem can live (graph nodes + page/section sidebars). */
+export type AnyHookScope = HookScope | "page" | "section";
+
+/** Semantic role of a React hook, independent of scope and compilation mode. */
+export type HookRole =
+  | "defines-state"
+  | "derived"
+  | "consumes"
+  | "side-effect"
+  | "body-only";
+
+/** How a hook item compiles: inline in a component, wrapped in a Context Provider, or as a reusable custom hook file. */
+export type HookShareMode = "inline" | "provider" | "custom-hook";
+
+/** Official React 19 hook & API categories. */
+export type ReactHookCategory =
+  | "state"
+  | "context"
+  | "ref"
+  | "effect"
+  | "performance"
+  | "other"
+  | "react-dom"
+  | "api"
+  | "custom";
+
+/** Official React 19 built-in hooks + React DOM hook (useFormStatus). */
+export type ReactHookKind =
+  // State Hooks
+  | "useState"
+  | "useReducer"
+  | "useActionState"
+  | "useOptimistic"
+  // Context Hooks
+  | "useContext"
+  // Ref Hooks
+  | "useRef"
+  | "useImperativeHandle"
+  // Effect Hooks
+  | "useEffect"
+  | "useLayoutEffect"
+  | "useInsertionEffect"
+  // Performance Hooks
+  | "useMemo"
+  | "useCallback"
+  | "useTransition"
+  | "useDeferredValue"
+  // Other Hooks
+  | "useId"
+  | "useSyncExternalStore"
+  | "useDebugValue"
+  // React DOM Hooks
+  | "useFormStatus";
+
+/** React 19 APIs that are not traditional hooks (different usage rules). */
+export type ReactApiKind = "use";
+
+export type HookType = ReactHookKind | ReactApiKind | "custom";
+
+export interface HookReducerAction {
+  id: string;
+  name: string;
+  payloadType?: string;
+  description?: string;
 }
 
-/** Hook reference node fields (canvas type). */
-export interface CanvasHookRefNodeData {
-  hookRef?: string;
+export interface HookImportItem {
+  id: string;
+  source: string;
+  specifiers: string[];
+  isDefault?: boolean;
+}
+
+/** Single React hook definition inside an app/zone HooksNode, page localHooks, or section localHooks. */
+export interface HookItem {
+  id: string;
+  name: string;
+  hookType: HookType;
+  /** Compilation output mode. Meaningful only at app/zone scope (page/section are always "inline"). */
+  shareMode?: HookShareMode;
+  description?: string;
+  valueType?: string;
+  setterName?: string;
+  initialValue?: string;
+  deps?: string[];
+  /** Explicit trigger mode for effect hooks: "mount" ([]), "deps" ([...]), or "render" (no deps array). */
+  effectTrigger?: "mount" | "deps" | "render";
+  providerName?: string;
+  actions?: HookReducerAction[];
+  inputParams?: Parameter[];
+  returnSchema?: Parameter[];
+  logicMode?: "natural_language" | "code" | "steps";
+  prompt?: string;
+  code?: string;
+  actionSteps?: FrontendActionStepDraft[];
+  hasCleanup?: boolean;
+  cleanupMode?: "natural_language" | "code" | "steps";
+  cleanupPrompt?: string;
+  cleanupCode?: string;
+  cleanupSteps?: FrontendActionStepDraft[];
+  imports?: HookImportItem[];
+  packageImports?: TransformerPackageImport[];
+  targetEndpointId?: string;
+  targetEventId?: string;
+}
+
+/** Scoped Hooks container node fields for canvas graph view (1 per webApp root or zone). */
+export interface CanvasHookNodeData {
+  scope?: HookScope;
   targetWebAppId?: string;
-  targetPageId?: string;
-  targetPageIds?: string[];
+  zoneId?: string;
+  /** Distinct from AuthNode's `hooks` (AuthHookConfig[]) to avoid BackendNodeData union collision. */
+  reactHooks?: HookItem[];
 }
 
 /** State Store node fields for canvas graph view (modeled after TransformerNode). */

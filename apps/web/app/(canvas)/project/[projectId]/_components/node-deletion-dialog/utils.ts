@@ -14,7 +14,6 @@ export function getNodeLabel(node: BackendNode): string {
     node.data.appName ||
     node.data.pageSlug ||
     node.data.tableName ||
-    node.data.hookName ||
     node.data.functionName ||
     "Untitled"
   );

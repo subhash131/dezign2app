@@ -3,16 +3,18 @@ import { z } from "zod";
 import {
   buildBrowserStorageData,
   buildHookData,
-  buildHookRefData,
+  buildHookItem,
   buildStateStoreData,
   generateCanvasId,
   getBrowserStorageKeyInHandle,
   getBrowserStorageKeyOutHandle,
+  getHookOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
-  HOOK_IN_HANDLE,
-  HOOK_OUT_HANDLE,
+  hookItemSchema,
+  reactHookTypeSchema,
+  type HookItem,
   type NodeLike,
   WEB_PAGE_IN_HANDLE,
 } from "@workspace/canvas";
@@ -338,7 +340,7 @@ export const upsertBrowserStorageTool = tool(
   },
 );
 
-// ─── 3. Hook & HookRef Tools ──────────────────────────────────────────────────
+// ─── 3. Scoped Hooks Tools ────────────────────────────────────────────────────
 
 export const upsertCustomHookTool = tool(
   async (input, config) => {
@@ -346,35 +348,57 @@ export const upsertCustomHookTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
-    const existing = findExistingFrontendNode(nodes, "hook", input.nodeId, [
-      input.hookName,
-      input.label,
-    ]);
+    const existing = nodes.find(
+      (n) =>
+        n.type === "hook" &&
+        ((input.nodeId && n.id === input.nodeId) ||
+          (n.data?.scope === input.scope &&
+            (!input.targetWebAppId || n.data?.targetWebAppId === input.targetWebAppId) &&
+            (input.scope === "app" || n.data?.zoneId === input.zoneId))),
+    );
     const nodeId = existing?.id || generateCanvasId("hook");
+    const parsedExistingHooks = z.array(hookItemSchema).safeParse(existing?.data?.reactHooks);
+    const existingHooks: HookItem[] = parsedExistingHooks.success ? parsedExistingHooks.data : [];
+    const existingHook = existingHooks.find((h) => h.name === input.hookName);
 
-    const existingParams = Array.isArray(existing?.data?.inputParams)
-      ? existing.data.inputParams
-      : [];
-    const existingReturns = Array.isArray(existing?.data?.returnSchema)
-      ? existing.data.returnSchema
-      : [];
+    const hookItem = buildHookItem({
+      id: existingHook?.id,
+      name: input.hookName,
+      hookType: input.hookType,
+      description: input.description ?? existingHook?.description,
+      valueType: input.valueType ?? existingHook?.valueType,
+      initialValue: input.initialValue ?? existingHook?.initialValue,
+      deps: input.deps ?? existingHook?.deps,
+      providerName: input.providerName ?? existingHook?.providerName,
+      inputParams: input.inputParams
+        ? mergeNamedItemsByIdOrName(existingHook?.inputParams || [], input.inputParams)
+        : existingHook?.inputParams,
+      returnSchema: input.returnSchema
+        ? mergeNamedItemsByIdOrName(existingHook?.returnSchema || [], input.returnSchema)
+        : existingHook?.returnSchema,
+      logicMode: input.logicMode ?? existingHook?.logicMode,
+      prompt: input.prompt ?? existingHook?.prompt,
+      code: input.code ?? existingHook?.code,
+    });
+
+    const nextHooks: HookItem[] = existingHook
+      ? existingHooks.map((h) => (h.id === existingHook.id ? hookItem : h))
+      : [...existingHooks, hookItem];
 
     const built = buildHookData({
-      label: input.label ?? (typeof existing?.data?.label === "string" ? existing.data.label : undefined),
-      hookName: input.hookName,
+      label:
+        input.label ??
+        (typeof existing?.data?.label === "string" ? existing.data.label : undefined),
       scope: input.scope,
-      hookType: input.hookType,
       targetWebAppId:
         input.targetWebAppId ??
-        (typeof existing?.data?.targetWebAppId === "string" ? existing.data.targetWebAppId : undefined),
-      description:
-        input.description ??
-        (typeof existing?.data?.description === "string" ? existing.data.description : undefined),
-      inputParams: input.inputParams ? mergeNamedItemsByIdOrName(existingParams, input.inputParams) : existingParams,
-      returnSchema: input.returnSchema ? mergeNamedItemsByIdOrName(existingReturns, input.returnSchema) : existingReturns,
-      logicMode: input.logicMode,
-      prompt: input.prompt,
-      code: input.code,
+        (typeof existing?.data?.targetWebAppId === "string"
+          ? existing.data.targetWebAppId
+          : undefined),
+      zoneId:
+        input.zoneId ??
+        (typeof existing?.data?.zoneId === "string" ? existing.data.zoneId : undefined),
+      hooks: nextHooks,
     });
 
     const position = existing?.position || computeNextTierPosition(nodes, "hook");
@@ -383,86 +407,45 @@ export const upsertCustomHookTool = tool(
       ...built,
     });
 
-    const createdRefs: string[] = [];
     if (input.attachToWebPageIds?.length) {
+      const sourceHandle = getHookOutHandle(hookItem.id);
       for (const pageId of input.attachToWebPageIds) {
-        if (built.scope === "global") {
-          const existingRef = nodes.find(
-            (n) =>
-              n.type === "hook_ref" &&
-              n.data?.hookRef === nodeId &&
-              n.data?.targetPageId === pageId,
-          );
-          const refId = existingRef?.id || generateCanvasId("hookref");
-          const pageNode = nodes.find((n) => n.id === pageId);
-          const refPos =
-            existingRef?.position ||
-            computeNextTierPosition(nodes, "hook_ref", {
-              anchorNodeId: pageNode?.id,
-              offsetX: -280,
-            });
-          await convexUpsertNode(
-            convex,
-            projectId,
-            refId,
-            "hook_ref",
-            refPos,
-            buildHookRefData({
-              label: `${built.hookName} (Ref)`,
-              hookRef: nodeId,
-              targetWebAppId: input.targetWebAppId,
-              targetPageId: pageId,
-            }),
-          );
-          await applyConnectionWithEffects({
-            convex,
-            projectId,
-            sourceNodeId: nodeId,
-            targetNodeId: refId,
-            sourceHandle: HOOK_OUT_HANDLE,
-            targetHandle: HOOK_IN_HANDLE,
-          });
-          await applyConnectionWithEffects({
-            convex,
-            projectId,
-            sourceNodeId: refId,
-            targetNodeId: pageId,
-            sourceHandle: HOOK_OUT_HANDLE,
-            targetHandle: WEB_PAGE_IN_HANDLE,
-          });
-          createdRefs.push(refId);
-        } else {
-          await applyConnectionWithEffects({
-            convex,
-            projectId,
-            sourceNodeId: nodeId,
-            targetNodeId: pageId,
-            sourceHandle: HOOK_OUT_HANDLE,
-            targetHandle: WEB_PAGE_IN_HANDLE,
-          });
-        }
+        await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: nodeId,
+          targetNodeId: pageId,
+          sourceHandle,
+          targetHandle: WEB_PAGE_IN_HANDLE,
+        });
       }
     }
 
     return JSON.stringify({
       ok: true,
       nodeId,
-      hookName: built.hookName,
-      createdHookRefIds: createdRefs,
+      hookId: hookItem.id,
+      hookName: hookItem.name,
+      scope: built.scope,
     });
   },
   {
     name: "upsert_custom_hook",
     description:
-      "Create or update a React Custom Hook node (`hook`) and optionally create/wire `hook_ref` nodes into target WebPage nodes.",
+      "Add or update a React hook item inside an app-scoped or zone-scoped HooksNode (`hook`) and optionally wire it directly to target WebPage nodes via hook-reference edges.",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z.string().optional(),
-      hookName: z.string().describe("CamelCase hook starting with 'use', e.g. 'useDebounce'"),
-      scope: z.enum(["global", "local"]).default("global"),
-      hookType: z.enum(["query", "mutation", "subscription", "custom"]).optional(),
+      hookName: z.string().describe("Hook name, e.g. 'useTheme', 'useAuth', 'useDebounce'"),
+      scope: z.enum(["app", "zone"]).default("zone"),
+      zoneId: z.string().optional().describe("Required when scope is 'zone'"),
+      hookType: reactHookTypeSchema.optional(),
       targetWebAppId: z.string().optional(),
       description: z.string().optional(),
+      valueType: z.string().optional(),
+      initialValue: z.string().optional(),
+      deps: z.array(z.string()).optional(),
+      providerName: z.string().optional(),
       inputParams: z
         .array(
           z.object({

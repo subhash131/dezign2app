@@ -41,4 +41,5 @@ export interface DeletedNodesMeta {
   deletedDbRefNodes: BackendNode[];
   deletedDbRefIds: Set<string>;
   deletedDbRefStepIds: Set<string>;
+  deletedPackageNamesByTarget: Map<string, Set<string>>;
 }

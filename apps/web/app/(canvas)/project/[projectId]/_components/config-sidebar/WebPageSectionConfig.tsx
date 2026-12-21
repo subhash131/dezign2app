@@ -11,6 +11,7 @@ import {
   SectionDependenciesTab,
   SectionActionsTab,
   SectionStateTab,
+  SectionHooksTab,
   SectionComponentBindingsTab,
   SectionUiDesignTab,
   useSectionState,
@@ -109,6 +110,7 @@ export const WebPageSectionConfig: React.FC<WebPageSectionConfigProps> = ({ id, 
           packagesCount={libraries.length}
           actionsCount={currentActions.length}
           statesCount={section.stateObjects?.length || 0}
+          hooksCount={(section.localHooks?.length || 0) + (section.hookRefs?.length || 0)}
           componentsCount={section.componentBindings?.length || 0}
         />
 
@@ -186,12 +188,21 @@ export const WebPageSectionConfig: React.FC<WebPageSectionConfigProps> = ({ id, 
           />
         </TabsContent>
 
-        {/* 4. State Tab */}
+        {/* 4. State (Render) Tab */}
         <TabsContent value="state" className="flex-1 overflow-hidden p-0 m-0 outline-none flex flex-col">
           <SectionStateTab
             nodeId={nodeId}
             section={section}
             sections={parentNode.data?.sections || []}
+            onUpdateSection={handleUpdate}
+          />
+        </TabsContent>
+
+        {/* 5. Hooks Tab */}
+        <TabsContent value="hooks" className="flex-1 overflow-hidden p-0 m-0 outline-none flex flex-col">
+          <SectionHooksTab
+            nodeId={nodeId}
+            section={section}
             onUpdateSection={handleUpdate}
           />
         </TabsContent>

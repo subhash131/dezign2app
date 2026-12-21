@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hookItemSchema } from "./frontend";
 import {
   schemaModelSchema,
   schemaModelInputSchema,
@@ -390,6 +391,12 @@ export const pageStateObjectSchema = z.object({
   storeName: z.string().optional().describe("Source Zustand StateStore name"),
   fieldId: z.string().optional().describe("Source field ID within store"),
   storeFieldId: z.string().optional().describe("Alias for source field ID within store"),
+  sourceType: z.enum(["store", "hook"]).optional().describe("Origin of this state object (Zustand store or React hook)"),
+  hookNodeId: z.string().optional().describe("Source HookNode ID or local:section:<sectionId> for section-local hooks"),
+  hookId: z.string().optional().describe("Source hook item ID"),
+  hookName: z.string().optional().describe("Display name of the source hook node or section"),
+  hookScope: z.enum(["app", "zone", "section"]).optional().describe("Scope of the source hook"),
+  hookType: z.string().optional().describe("React hook type (e.g. useState, useMemo, useRef)"),
   customTypeId: z.string().optional().describe("Linked TypesNode item ID or type-entity-<entityId>"),
   customTypeGroupId: z.string().optional().describe("Linked TypesNode group ID"),
   description: z.string().optional().describe("Description of state object"),
@@ -491,6 +498,22 @@ export const pageSectionSchema = z.object({
     .array(pageStateObjectSchema)
     .optional()
     .describe("Dynamic Zustand store state objects rendered in this section"),
+  hookRefs: z
+    .array(
+      z.object({
+        hookNodeId: z.string(),
+        hookId: z.string(),
+        hookName: z.string().optional(),
+        hookType: z.string().optional(),
+        hookScope: z.enum(["app", "zone"]).optional(),
+      }),
+    )
+    .optional()
+    .describe("Shared App/Zone HookNode items included in this section/component"),
+  localHooks: z
+    .array(hookItemSchema)
+    .optional()
+    .describe("Section-scoped React-specific hooks (useMemo, useCallback, useRef, useReducer, etc.)"),
   componentBindings: z
     .array(sectionComponentBindingSchema)
     .optional()
@@ -611,6 +634,7 @@ export const webPageDataSchema = simpleDataSchema.extend({
   events: z.array(clientEventInputSchema).optional(),
   sections: z.array(pageSectionSchema).optional().describe("Sections hierarchy containing actions"),
   stateObjects: z.array(pageStateObjectSchema).optional().describe("Dynamic state objects configured on this page"),
+  localHooks: z.array(hookItemSchema).optional().describe("Page-scoped React hooks (useState, useMemo, useEffect, etc.)"),
   realtimeConnections: z.array(realtimeConnectionSchema).optional().describe("Real-time push streams"),
   websocketEnabled: z.boolean().optional().describe("Whether WebSocket client listeners/emitters are enabled on this WebPage"),
   websocketListeners: z

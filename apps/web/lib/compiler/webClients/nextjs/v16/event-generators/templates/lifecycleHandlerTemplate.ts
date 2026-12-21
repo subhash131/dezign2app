@@ -35,6 +35,13 @@ import {
   filterAuthSteps,
   renderChildActionStepList,
 } from "../authStepResolver";
+import {
+  partitionHookCallSteps,
+  collectHookCallCallbacks,
+  buildHooksContextInterfaceField,
+  renderHookCallInvocationList,
+  resolveHookCallRequirements,
+} from "../hookCallStepResolver";
 
 export interface LifecycleHandlerTemplateInput {
   componentName: string;
@@ -61,6 +68,7 @@ export interface LifecycleHandlerTemplateResult {
   needsRouter: boolean;
   needsParams: boolean;
   needsSearchParams: boolean;
+  hookCallbackKeys: string[];
 }
 
 const SIDE_EFFECT_STEP_TYPES = new Set([
@@ -173,6 +181,14 @@ export function generateLifecycleHandlerTemplate({
   );
   const allSideSteps = [...preSideSteps, ...postSideSteps];
 
+  const { preHookSteps, postHookSteps } = partitionHookCallSteps(
+    actionSteps,
+    hasApiUrl,
+  );
+  const hookCallbacks = collectHookCallCallbacks(actionSteps);
+  const hookReqs = resolveHookCallRequirements(actionSteps);
+  const hooksContextField = buildHooksContextInterfaceField(hookCallbacks);
+
   const stepOutputMap = new Map<string, string>();
   const preAuthCode = renderAuthStepList(preAuthSteps, stepOutputMap, {
     hasTriggerResult: false,
@@ -211,6 +227,16 @@ export function generateLifecycleHandlerTemplate({
     "  ",
     preLastOutputVar,
     false,
+  );
+  const preHookCode = renderHookCallInvocationList(
+    preHookSteps,
+    stepOutputMap,
+    {
+      stepOutputMap,
+      hasTriggerResult: false,
+      payloadVar: "bodyFields",
+    },
+    "  ",
   );
 
   const apiStep = Array.isArray(actionSteps)
@@ -282,6 +308,17 @@ export function generateLifecycleHandlerTemplate({
     postParentVar,
     false,
   );
+  const postHookCode = renderHookCallInvocationList(
+    postHookSteps,
+    stepOutputMap,
+    {
+      stepOutputMap,
+      hasTriggerResult: hasApiUrl,
+      payloadVar: "bodyFields",
+      resDataVar: hasApiUrl ? "resData" : undefined,
+    },
+    "  ",
+  );
 
   const navResult = renderActionStepNavigation(navStep, targetRoute, stepOutputMap, {
     hasTriggerResult: hasApiUrl,
@@ -324,6 +361,7 @@ export function generateLifecycleHandlerTemplate({
       ...navResult.storeNames,
       ...apiBindings.storeNames,
       ...sideStoreNames.filter(Boolean),
+      ...hookReqs.storeNames,
     ]),
   );
 
@@ -345,7 +383,8 @@ export function generateLifecycleHandlerTemplate({
     navResult.needsUseParams ||
     authReqs.needsUseParams ||
     apiBindings.needsUseParams ||
-    sideNeedsParams;
+    sideNeedsParams ||
+    hookReqs.needsUseParams;
   const needsSearchParams =
     transImports.needsUseSearchParams ||
     wsEmitImports.needsUseSearchParams ||
@@ -353,7 +392,8 @@ export function generateLifecycleHandlerTemplate({
     navResult.needsUseSearchParams ||
     authReqs.needsUseSearchParams ||
     apiBindings.needsUseSearchParams ||
-    sideNeedsSearchParams;
+    sideNeedsSearchParams ||
+    hookReqs.needsUseSearchParams;
 
   const needsBodyFields =
     preAuthSteps.length > 0 ||
@@ -362,6 +402,8 @@ export function generateLifecycleHandlerTemplate({
     allWsEmitSteps.length > 0 ||
     allRtcEmitSteps.length > 0 ||
     allSideSteps.length > 0 ||
+    preHookSteps.length > 0 ||
+    postHookSteps.length > 0 ||
     apiBindings.needsBodyFields;
 
   const transformerImportLines =
@@ -395,10 +437,10 @@ ${typeDefs.join("\n\n")}${typeDefs.length > 0 ? "\n\n" : ""}${fallbackResponseTy
   routeSearchParams?: Record<string, string | string[] | undefined> | URLSearchParams;
   payload?: Record<string, string | number | boolean | null | undefined>;
   bodyFields?: Record<string, string | number | boolean | null | undefined>;
-}
+${hooksContextField}}
 
 export async function handle${componentName}(ctx: ${componentName}ActionContext = {}) {
-${needsBodyFields ? `  const bodyFields: Record<string, string | number | boolean | null | undefined> = { ...(ctx.bodyFields || ctx.payload || {}) };\n` : ""}${needsRouter ? `  const routerContext = ctx.router;\n  const router = { push: (targetUrl: string) => { if (routerContext) { routerContext.push(targetUrl); } else if (typeof window !== "undefined") { window.location.href = targetUrl; } }, replace: (targetUrl: string) => { if (routerContext?.replace) { routerContext.replace(targetUrl); } else if (typeof window !== "undefined") { window.location.replace(targetUrl); } } };\n` : ""}${needsParams ? `  const routeParams = ctx.routeParams;\n` : ""}${needsSearchParams ? `  const routeSearchParams = ctx.routeSearchParams;\n` : ""}${urlInfo.baseUrlDeclaration ? `  ${urlInfo.baseUrlDeclaration}\n` : ""}${preAuthCode}${preStepsCode}${preWsEmitCode}${preRtcEmitCode}${storeSnippet.preTrigger}${preSideCode}${apiBindings.hasPathBindings ? `  const pathParams: Record<string, string> = {};\n${apiBindings.pathAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasQueryBindings ? `  const queryParams: Record<string, string> = {};\n${apiBindings.queryAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasHeaderBindings ? `  const customHeaders: Record<string, string> = {};\n${apiBindings.headerAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasBodyBindings ? `  const payloadBody: Record<string, string | number | boolean | null | undefined> = {};\n${apiBindings.bodyAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasPathBindings ? `  let resolvedUrl = ${urlInfo.urlExpression};\n  Object.entries(pathParams).forEach(([key, val]) => {\n    if (val !== undefined && val !== "") {\n      resolvedUrl = resolvedUrl.replace(new RegExp(":" + key + "\\\\b|\\\\{" + key + "\\\\}", "g"), encodeURIComponent(String(val)));\n    }\n  });\n` : ""}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: ${apiBindings.hasPathBindings ? "resolvedUrl" : urlInfo.urlExpression},\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n    keepalive: ${keepalive !== false},\n${apiBindings.hasHeaderBindings ? `    customHeaders: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,\n` : ""}${apiBindings.hasQueryBindings ? `    queryParams: Object.keys(queryParams).length > 0 ? queryParams : undefined,\n` : ""}${apiBindings.hasBodyBindings ? `    requestBody: Object.keys(payloadBody).length > 0 ? payloadBody : undefined,\n` : ""}  });\n  const resData = result.data;\n` : ""}${postAuthCode}${postStepsCode}${postWsEmitCode}${postRtcEmitCode}${storeSnippet.postTrigger}${postSideCode}${navResult.navigationCode ? `${navResult.navigationCode}\n` : ""}${hasApiUrl ? "  return resData;\n" : ""}}
+${needsBodyFields ? `  const bodyFields: Record<string, string | number | boolean | null | undefined> = { ...(ctx.bodyFields || ctx.payload || {}) };\n` : ""}${needsRouter ? `  const routerContext = ctx.router;\n  const router = { push: (targetUrl: string) => { if (routerContext) { routerContext.push(targetUrl); } else if (typeof window !== "undefined") { window.location.href = targetUrl; } }, replace: (targetUrl: string) => { if (routerContext?.replace) { routerContext.replace(targetUrl); } else if (typeof window !== "undefined") { window.location.replace(targetUrl); } } };\n` : ""}${needsParams ? `  const routeParams = ctx.routeParams;\n` : ""}${needsSearchParams ? `  const routeSearchParams = ctx.routeSearchParams;\n` : ""}${urlInfo.baseUrlDeclaration ? `  ${urlInfo.baseUrlDeclaration}\n` : ""}${preAuthCode}${preStepsCode}${preWsEmitCode}${preRtcEmitCode}${storeSnippet.preTrigger}${preSideCode}${preHookCode}${apiBindings.hasPathBindings ? `  const pathParams: Record<string, string> = {};\n${apiBindings.pathAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasQueryBindings ? `  const queryParams: Record<string, string> = {};\n${apiBindings.queryAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasHeaderBindings ? `  const customHeaders: Record<string, string> = {};\n${apiBindings.headerAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasBodyBindings ? `  const payloadBody: Record<string, string | number | boolean | null | undefined> = {};\n${apiBindings.bodyAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasPathBindings ? `  let resolvedUrl = ${urlInfo.urlExpression};\n  Object.entries(pathParams).forEach(([key, val]) => {\n    if (val !== undefined && val !== "") {\n      resolvedUrl = resolvedUrl.replace(new RegExp(":" + key + "\\\\b|\\\\{" + key + "\\\\}", "g"), encodeURIComponent(String(val)));\n    }\n  });\n` : ""}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: ${apiBindings.hasPathBindings ? "resolvedUrl" : urlInfo.urlExpression},\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n    keepalive: ${keepalive !== false},\n${apiBindings.hasHeaderBindings ? `    customHeaders: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,\n` : ""}${apiBindings.hasQueryBindings ? `    queryParams: Object.keys(queryParams).length > 0 ? queryParams : undefined,\n` : ""}${apiBindings.hasBodyBindings ? `    requestBody: Object.keys(payloadBody).length > 0 ? payloadBody : undefined,\n` : ""}  });\n  const resData = result.data;\n` : ""}${postAuthCode}${postStepsCode}${postWsEmitCode}${postRtcEmitCode}${storeSnippet.postTrigger}${postSideCode}${postHookCode}${navResult.navigationCode ? `${navResult.navigationCode}\n` : ""}${hasApiUrl ? "  return resData;\n" : ""}}
 `;
 
   return {
@@ -406,5 +448,6 @@ ${needsBodyFields ? `  const bodyFields: Record<string, string | number | boolea
     needsRouter,
     needsParams,
     needsSearchParams,
+    hookCallbackKeys: hookCallbacks.map((c) => c.key),
   };
 }

@@ -79,7 +79,6 @@ export const MCP_NODE_TYPE_ENUM = z.enum([
   "auth",
   "payments",
   "hook",
-  "hook_ref",
   "state_store",
   "browser_storage",
   "transformer",
@@ -516,7 +515,11 @@ export async function fetchMcpCanvasElements(
     const method =
       "method" in rawData && typeof rawData.method === "string" ? rawData.method : undefined;
     const scope =
-      "scope" in rawData && (rawData.scope === "global" || rawData.scope === "local")
+      "scope" in rawData &&
+      (rawData.scope === "global" ||
+        rawData.scope === "local" ||
+        rawData.scope === "app" ||
+        rawData.scope === "zone")
         ? rawData.scope
         : undefined;
     const functionName =

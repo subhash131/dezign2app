@@ -1,7 +1,18 @@
 import { PageSection, ComponentPropMappings } from "@workspace/canvas/types";
 import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
 import { EventComponentMeta } from "./eventGenerators";
+import { collectHookCallCallbacks } from "./event-generators/hookCallStepResolver";
 import { resolveSidebarItemHref } from "./layoutGenerators";
+
+const getHookCtxProp = (actionSteps?: Parameters<typeof collectHookCallCallbacks>[0]): string => {
+  const keys = collectHookCallCallbacks(actionSteps).map((c) => c.key);
+  return keys.length > 0 ? `, hooks: { ${keys.join(", ")} }` : "";
+};
+
+const getHookJsxAttr = (actionSteps?: Parameters<typeof collectHookCallCallbacks>[0]): string => {
+  const keys = collectHookCallCallbacks(actionSteps).map((c) => c.key);
+  return keys.length > 0 ? ` hooks={{ ${keys.join(", ")} }}` : "";
+};
 
 export interface SectionUnmountHook {
   handlerName: string;
@@ -9,11 +20,27 @@ export interface SectionUnmountHook {
   needsRouter?: boolean;
   needsParams?: boolean;
   needsSearchParams?: boolean;
+  hookCallbackKeys?: string[];
+}
+
+export interface SectionHookInjection {
+  importStatements?: string[];
+  declarationLines?: string[];
+  helperLines?: string[];
+  reactImports?: string[];
+  reactDomImports?: string[];
+  requiresClient?: boolean;
+  /** When section.separateUiAndCode is true, points to generated use<Section>Controller.ts */
+  controllerHook?: {
+    symbolName: string;
+    importPath: string;
+  };
 }
 
 export interface SectionUnmountOptions {
   unmountHooks?: SectionUnmountHook[];
   unmountInlineStatements?: string[];
+  hookInjection?: SectionHookInjection;
 }
 
 export interface SectionMeta {
@@ -197,6 +224,7 @@ export function generateSectionComponent(
 ): string {
   const sectionUnmountHooks = sectionUnmountOptions?.unmountHooks || [];
   const sectionUnmountStatements = sectionUnmountOptions?.unmountInlineStatements || [];
+  const hookInjection = sectionUnmountOptions?.hookInjection;
   const hasSectionUnmount =
     sectionUnmountHooks.length > 0 || sectionUnmountStatements.length > 0;
   const { libraryImports, requiresClient: libRequiresClient } = resolveLibraryImports(section.libraries);
@@ -320,30 +348,85 @@ export function generateSectionComponent(
     hasStateObjects ||
     hasStoreBindings ||
     hasComponentBindings ||
-    hasSectionUnmount;
+    hasSectionUnmount ||
+    Boolean(hookInjection?.requiresClient);
 
   // Only import action components that are actually rendered as unmapped fallbacks
   const actionImports = unmappedEventComponents
     .map((c) => `import { ${c.componentName} } from "./${c.componentName}";`)
     .join("\n");
 
+  // Collect declared React hook variable names and synthetic hook source names
+  // so hook-backed bindings are never treated as Zustand stores (avoids bogus
+  // `import { use... HooksStore } from "@/lib/stores"` and duplicate useState).
+  const hookVarNames = new Set<string>();
+  const hookSourceNames = new Set<string>(["section hooks", "app hooks", "zone hooks"]);
+  if (section.name) {
+    hookSourceNames.add(`${section.name} hooks`.trim().toLowerCase());
+  }
+  (section.localHooks || []).forEach((h) => {
+    if (h.name) hookVarNames.add(toCamelCase(h.name));
+    if (h.setterName) hookVarNames.add(toCamelCase(h.setterName));
+  });
+  (section.hookRefs || []).forEach((r) => {
+    if (r.hookName) hookVarNames.add(toCamelCase(r.hookName));
+  });
+  (section.stateObjects || []).forEach((st) => {
+    if (st.sourceType === "hook" || Boolean(st.hookId)) {
+      if (st.name) hookVarNames.add(toCamelCase(st.name));
+      if (st.hookName) {
+        const lower = st.hookName.trim().toLowerCase();
+        hookSourceNames.add(lower);
+        hookSourceNames.add(`${lower} hooks`);
+      }
+    }
+  });
+  const isHookBackedStore = (
+    storeName?: string,
+    stateName?: string,
+    storeId?: string,
+  ): boolean => {
+    if (storeId && storeId.startsWith("local:section:")) return true;
+    if (stateName && hookVarNames.has(toCamelCase(stateName))) return true;
+    if (!storeName) return false;
+    const trimmed = storeName.trim().toLowerCase();
+    if (!trimmed) return false;
+    if (hookSourceNames.has(trimmed)) return true;
+    if (trimmed.startsWith("local:section:")) return true;
+    if (/\s+hooks?$/i.test(trimmed)) return true;
+    return false;
+  };
+
   const actionStoreNames = boundStores.map((b) => b.storeName!);
   const stateStoreNames = (section.stateObjects || [])
+    .filter((s) => s.sourceType !== "hook" && !s.hookId && !isHookBackedStore(s.storeName, s.name, s.hookNodeId))
     .map((s) => s.storeName)
     .filter((n): n is string => Boolean(n));
   const guardStoreNames = (section.stateObjects || []).flatMap((s) => {
     const pm = s.renderConfig?.propMappings;
-    return [pm?.readOnlyStoreName, pm?.disabledStoreName].filter((n): n is string => Boolean(n));
+    return [
+      !isHookBackedStore(pm?.readOnlyStoreName, pm?.readOnlyBinding, pm?.readOnlyStoreId)
+        ? pm?.readOnlyStoreName
+        : undefined,
+      !isHookBackedStore(pm?.disabledStoreName, pm?.disabledBinding, pm?.disabledStoreId)
+        ? pm?.disabledStoreName
+        : undefined,
+    ].filter((n): n is string => Boolean(n));
   });
   const copyStoreNames = (section.stateObjects || []).flatMap((s) => {
     const cfg = s.renderConfig;
-    return cfg?.clickAction === "copy_to_clipboard" && cfg.copySourceMode === "store_var" && cfg.copyStoreName
+    return cfg?.clickAction === "copy_to_clipboard" &&
+      cfg.copySourceMode === "store_var" &&
+      cfg.copyStoreName &&
+      !isHookBackedStore(cfg.copyStoreName, cfg.copyStoreVar)
       ? [cfg.copyStoreName]
       : [];
   });
   const labelStoreNames = (section.stateObjects || []).flatMap((s) => {
     const cfg = s.renderConfig;
-    return cfg?.labelMode === "store_var" && cfg.labelStoreName
+    return cfg?.labelMode === "store_var" &&
+      cfg.labelStoreName &&
+      !isHookBackedStore(cfg.labelStoreName, cfg.labelStoreVar)
       ? [cfg.labelStoreName]
       : [];
   });
@@ -353,30 +436,57 @@ export function generateSectionComponent(
     const found = (section.stateObjects || []).find(
       (s) => (stateId && s.id === stateId) || (stateName && s.name === stateName),
     );
-    return found?.storeName;
+    if (!found || found.sourceType === "hook" || Boolean(found.hookId)) return undefined;
+    return isHookBackedStore(found.storeName, found.name) ? undefined : found.storeName;
   };
 
   const componentStoreNames = (section.componentBindings || []).flatMap((comp) => {
     const list: string[] = [];
+    const valState =
+      comp.propMappings?.chatMessagesBinding ||
+      comp.propMappings?.sidebarNavBinding ||
+      comp.valueStateName;
     const valStore =
       comp.propMappings?.chatMessagesStoreName ||
       comp.propMappings?.sidebarNavStoreName ||
       comp.valueStoreName ||
       findStoreNameForState(comp.valueStateName, comp.valueStateId);
-    if (valStore) list.push(valStore);
+    if (valStore && !isHookBackedStore(valStore, valState, comp.propMappings?.valueStoreId)) {
+      list.push(valStore);
+    }
     const disStore = comp.disabledStoreName || findStoreNameForState(comp.disabledStateName);
-    if (disStore) list.push(disStore);
+    if (disStore && !isHookBackedStore(disStore, comp.disabledStateName, comp.propMappings?.disabledStoreId)) {
+      list.push(disStore);
+    }
     const loadStore = comp.loadingStoreName || findStoreNameForState(comp.loadingStateName);
-    if (loadStore) list.push(loadStore);
+    if (loadStore && !isHookBackedStore(loadStore, comp.loadingStateName)) {
+      list.push(loadStore);
+    }
 
     if (comp.elements) {
       comp.elements.forEach((el) => {
-        const elValStore = el.propMappings?.chatMessagesStoreName || comp.propMappings?.chatMessagesStoreName || el.valueStoreName || findStoreNameForState(el.valueStateName, el.valueStateId);
-        if (elValStore) list.push(elValStore);
+        const elValState =
+          el.propMappings?.chatMessagesBinding ||
+          comp.propMappings?.chatMessagesBinding ||
+          el.valueStateName;
+        const elValStore =
+          el.propMappings?.chatMessagesStoreName ||
+          comp.propMappings?.chatMessagesStoreName ||
+          el.valueStoreName ||
+          findStoreNameForState(el.valueStateName, el.valueStateId);
+        const elValStoreId =
+          el.propMappings?.valueStoreId || comp.propMappings?.valueStoreId;
+        if (elValStore && !isHookBackedStore(elValStore, elValState, elValStoreId)) {
+          list.push(elValStore);
+        }
         const elDisStore = el.disabledStoreName || findStoreNameForState(el.disabledStateName);
-        if (elDisStore) list.push(elDisStore);
+        if (elDisStore && !isHookBackedStore(elDisStore, el.disabledStateName, el.propMappings?.disabledStoreId)) {
+          list.push(elDisStore);
+        }
         const elLoadStore = el.loadingStoreName || findStoreNameForState(el.loadingStateName);
-        if (elLoadStore) list.push(elLoadStore);
+        if (elLoadStore && !isHookBackedStore(elLoadStore, el.loadingStateName)) {
+          list.push(elLoadStore);
+        }
       });
     }
     return list;
@@ -414,7 +524,11 @@ export function generateSectionComponent(
     const props = st.renderConfig?.propMappings;
     if (props?.disabledMode === "state_binding" && props.disabledBinding) {
       const cleanVar = toCamelCase(props.disabledBinding.replace(/^!/, ""));
-      if (props.disabledStoreName && !declaredVars.has(cleanVar)) {
+      if (
+        props.disabledStoreName &&
+        !isHookBackedStore(props.disabledStoreName, props.disabledBinding, props.disabledStoreId) &&
+        !declaredVars.has(cleanVar)
+      ) {
         declaredVars.add(cleanVar);
         const cleanStore = props.disabledStoreName.replace(/Store$/i, "");
         const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
@@ -423,7 +537,11 @@ export function generateSectionComponent(
     }
     if (props?.readOnlyMode === "state_binding" && props.readOnlyBinding) {
       const cleanVar = toCamelCase(props.readOnlyBinding.replace(/^!/, ""));
-      if (props.readOnlyStoreName && !declaredVars.has(cleanVar)) {
+      if (
+        props.readOnlyStoreName &&
+        !isHookBackedStore(props.readOnlyStoreName, props.readOnlyBinding, props.readOnlyStoreId) &&
+        !declaredVars.has(cleanVar)
+      ) {
         declaredVars.add(cleanVar);
         const cleanStore = props.readOnlyStoreName.replace(/Store$/i, "");
         const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
@@ -492,6 +610,18 @@ export function generateSectionComponent(
     });
 
     const needsSetter = isInteractiveInput || isBoundToInteractiveComponent;
+
+    // Hook-backed state objects are already declared by hookInjection — never emit
+    // a bogus Zustand store selector or duplicate useState declaration.
+    if (
+      st.sourceType === "hook" ||
+      Boolean(st.hookId) ||
+      isHookBackedStore(st.storeName, st.name, st.hookNodeId)
+    ) {
+      declaredVars.add(varName);
+      if (needsSetter) declaredSetters.add(setterName);
+      return "";
+    }
 
     if (st.storeName) {
       const clean = st.storeName.replace(/Store$/i, "");
@@ -607,8 +737,10 @@ export function generateSectionComponent(
     valueStateName?: string;
     valueStateId?: string;
     valueStoreName?: string;
+    valueStoreId?: string;
     disabledStateName?: string;
     disabledStoreName?: string;
+    disabledStoreId?: string;
     loadingStateName?: string;
     loadingStoreName?: string;
     type?: string;
@@ -617,10 +749,20 @@ export function generateSectionComponent(
     if (item.valueStateName) {
       const cleanVar = toCamelCase(item.valueStateName);
       const setterName = `set${toPascalCase(item.valueStateName)}`;
-      const storeName = item.valueStoreName || findStoreNameForState(item.valueStateName, item.valueStateId);
+      const isHookVar = isHookBackedStore(
+        item.valueStoreName,
+        item.valueStateName,
+        item.valueStoreId,
+      );
+      const storeName = isHookVar
+        ? undefined
+        : item.valueStoreName || findStoreNameForState(item.valueStateName, item.valueStateId);
       const isInteractive = ["input", "switch", "checkbox", "textarea", "select"].includes(item.type || "");
 
-      if (storeName) {
+      if (isHookVar) {
+        declaredVars.add(cleanVar);
+        if (isInteractive) declaredSetters.add(setterName);
+      } else if (storeName) {
         const cleanStore = storeName.replace(/Store$/i, "");
         const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
         if (!declaredVars.has(cleanVar)) {
@@ -651,8 +793,17 @@ export function generateSectionComponent(
     // 2. Disabled state
     if (item.disabledStateName) {
       const cleanVar = toCamelCase(item.disabledStateName);
-      const storeName = item.disabledStoreName || findStoreNameForState(item.disabledStateName);
-      if (!declaredVars.has(cleanVar)) {
+      const isHookDisabled = isHookBackedStore(
+        item.disabledStoreName,
+        item.disabledStateName,
+        item.disabledStoreId,
+      );
+      const storeName = isHookDisabled
+        ? undefined
+        : item.disabledStoreName || findStoreNameForState(item.disabledStateName);
+      if (isHookDisabled) {
+        declaredVars.add(cleanVar);
+      } else if (!declaredVars.has(cleanVar)) {
         declaredVars.add(cleanVar);
         if (storeName) {
           const cleanStore = storeName.replace(/Store$/i, "");
@@ -668,8 +819,16 @@ export function generateSectionComponent(
     // 3. Loading state
     if (item.loadingStateName) {
       const cleanVar = toCamelCase(item.loadingStateName);
-      const storeName = item.loadingStoreName || findStoreNameForState(item.loadingStateName);
-      if (!declaredVars.has(cleanVar)) {
+      const isHookLoading = isHookBackedStore(
+        item.loadingStoreName,
+        item.loadingStateName,
+      );
+      const storeName = isHookLoading
+        ? undefined
+        : item.loadingStoreName || findStoreNameForState(item.loadingStateName);
+      if (isHookLoading) {
+        declaredVars.add(cleanVar);
+      } else if (!declaredVars.has(cleanVar)) {
         declaredVars.add(cleanVar);
         if (storeName) {
           const cleanStore = storeName.replace(/Store$/i, "");
@@ -690,8 +849,10 @@ export function generateSectionComponent(
       valueStateName: valState,
       valueStateId: comp.valueStateId,
       valueStoreName: valStore,
+      valueStoreId: comp.propMappings?.valueStoreId,
       disabledStateName: comp.disabledStateName,
       disabledStoreName: comp.disabledStoreName,
+      disabledStoreId: comp.propMappings?.disabledStoreId,
       loadingStateName: comp.loadingStateName,
       loadingStoreName: comp.loadingStoreName,
       type: comp.componentType,
@@ -702,8 +863,10 @@ export function generateSectionComponent(
           valueStateName: el.propMappings?.chatMessagesBinding || comp.propMappings?.chatMessagesBinding || el.valueStateName,
           valueStateId: el.valueStateId,
           valueStoreName: el.propMappings?.chatMessagesStoreName || comp.propMappings?.chatMessagesStoreName || el.valueStoreName,
+          valueStoreId: el.propMappings?.valueStoreId || comp.propMappings?.valueStoreId,
           disabledStateName: el.disabledStateName,
           disabledStoreName: el.disabledStoreName,
+          disabledStoreId: el.propMappings?.disabledStoreId,
           loadingStateName: el.loadingStateName,
           loadingStoreName: el.loadingStoreName,
           type: el.elementType,
@@ -723,11 +886,37 @@ export function generateSectionComponent(
   const reactHookNames: string[] = [];
   if (needsUseState) reactHookNames.push("useState");
   if (needsUseEffect) reactHookNames.push("useEffect");
+  (hookInjection?.reactImports || []).forEach((name) => {
+    if (!reactHookNames.includes(name)) reactHookNames.push(name);
+  });
 
   const reactImport =
     reactHookNames.length > 0
       ? `import React, { ${reactHookNames.join(", ")} } from "react";`
       : `import React from "react";`;
+  const reactDomHookImports = Array.from(new Set(hookInjection?.reactDomImports || []));
+  const reactDomImportLine =
+    reactDomHookImports.length > 0
+      ? `import { ${reactDomHookImports.join(", ")} } from "react-dom";\n`
+      : "";
+  const injectedHookImports = [
+    ...(hookInjection?.controllerHook
+      ? [`import { ${hookInjection.controllerHook.symbolName} } from "${hookInjection.controllerHook.importPath}";`]
+      : []),
+    ...(hookInjection?.importStatements || []),
+  ];
+  const injectedHookImportBlock =
+    injectedHookImports.length > 0 ? `${Array.from(new Set(injectedHookImports)).join("\n")}\n` : "";
+  const injectedHookHelperBlock =
+    (hookInjection?.helperLines || []).length > 0
+      ? `${hookInjection!.helperLines!.join("\n\n")}\n\n`
+      : "";
+  const injectedHookDeclLines = [
+    ...(hookInjection?.controllerHook
+      ? [`  const _controller = ${hookInjection.controllerHook.symbolName}();`]
+      : []),
+    ...(hookInjection?.declarationLines || []),
+  ];
 
   const needsUnmountRouter = sectionUnmountHooks.some((h) => h.needsRouter);
   const needsUnmountParams = sectionUnmountHooks.some((h) => h.needsParams);
@@ -755,6 +944,9 @@ export function generateSectionComponent(
       if (h.needsRouter) ctxArgs.push("router");
       if (h.needsParams) ctxArgs.push("routeParams");
       if (h.needsSearchParams) ctxArgs.push("routeSearchParams");
+      if (h.hookCallbackKeys && h.hookCallbackKeys.length > 0) {
+        ctxArgs.push(`hooks: { ${h.hookCallbackKeys.join(", ")} }`);
+      }
       const argStr = ctxArgs.length > 0 ? `{ ${ctxArgs.join(", ")} }` : "";
       return `      void ${h.handlerName}(${argStr});`;
     }),
@@ -767,6 +959,7 @@ export function generateSectionComponent(
   const combinedSetupLines = [
     debugStateSetup,
     stateDeclarations,
+    ...injectedHookDeclLines,
     ...stateObjectHookCalls,
     ...guardHookCalls,
     ...componentHookCalls,
@@ -802,7 +995,7 @@ export function ${sectionCompName}({ onTrigger }: ${sectionCompName}Props) {
 ${combinedSetupLines ? `${combinedSetupLines}\n\n` : ""}  return (
     <div className="flex flex-wrap items-center justify-center gap-3">
 ${eventComponents
-  .map((c) => `      <${c.componentName} onTrigger={onTrigger} />`)
+  .map((c) => `      <${c.componentName} onTrigger={onTrigger}${getHookJsxAttr(c.eventItem?.actionSteps)} />`)
   .join("\n")}
     </div>
   );
@@ -861,7 +1054,7 @@ export default ${sectionCompName};
             const matchedTriggerAct = findMatchingEventComponent(cfg.targetActionId, actName);
             if (matchedTriggerAct && (matchedTriggerAct.eventItem?.actionSteps || []).length > 0) {
               usedHandleActionComponents.add(matchedTriggerAct.componentName);
-              clickAttr = ` onClick={async () => { await handle${matchedTriggerAct.componentName}({ onTrigger }); }}`;
+              clickAttr = ` onClick={async () => { await handle${matchedTriggerAct.componentName}({ onTrigger${getHookCtxProp(matchedTriggerAct.eventItem?.actionSteps)} }); }}`;
             } else {
               clickAttr = ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")}`;
             }
@@ -895,7 +1088,7 @@ export default ${sectionCompName};
               matchedItemAct && (matchedItemAct.eventItem?.actionSteps || []).length > 0
                 ? (() => {
                     usedHandleActionComponents.add(matchedItemAct.componentName);
-                    return ` onClick={async () => { await handle${matchedItemAct.componentName}({ onTrigger, payload: { ${keyField}: item?.${keyField} ?? item } }); }}`;
+                    return ` onClick={async () => { await handle${matchedItemAct.componentName}({ onTrigger, payload: { ${keyField}: item?.${keyField} ?? item }${getHookCtxProp(matchedItemAct.eventItem?.actionSteps)} }); }}`;
                   })()
                 : ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { ${keyField}: item?.${keyField} ?? item })}`;
 
@@ -1024,7 +1217,7 @@ export default ${sectionCompName};
               const matchedInputAct = findMatchingEventComponent(props.onChangeActionId, actName);
               if (matchedInputAct && (matchedInputAct.eventItem?.actionSteps || []).length > 0) {
                 usedHandleActionComponents.add(matchedInputAct.componentName);
-                return `          <Input key="${st.id}" type="${inType}" value={${valExpr}} onChange={async (e) => { await handle${matchedInputAct.componentName}({ onTrigger, payload: { value: e.target.value } }); }}${ph}${readOnlyAttr}${dis}${uxAttrs} className="h-8 text-xs max-w-xs" />`;
+                return `          <Input key="${st.id}" type="${inType}" value={${valExpr}} onChange={async (e) => { await handle${matchedInputAct.componentName}({ onTrigger, payload: { value: e.target.value }${getHookCtxProp(matchedInputAct.eventItem?.actionSteps)} }); }}${ph}${readOnlyAttr}${dis}${uxAttrs} className="h-8 text-xs max-w-xs" />`;
               }
               return `          <Input key="${st.id}" type="${inType}" value={${valExpr}} onChange={(e) => onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { value: e.target.value })}${ph}${readOnlyAttr}${dis}${uxAttrs} className="h-8 text-xs max-w-xs" />`;
             }
@@ -1111,7 +1304,7 @@ export default ${sectionCompName};
     let clickAttr = "";
     if (matchedAct) {
       usedHandleActionComponents.add(matchedAct.componentName);
-      clickAttr = ` onClick={async () => { await handle${matchedAct.componentName}({ onTrigger${localStatePayloadExpr} }); }}`;
+      clickAttr = ` onClick={async () => { await handle${matchedAct.componentName}({ onTrigger${localStatePayloadExpr}${getHookCtxProp(matchedAct.eventItem?.actionSteps)} }); }}`;
     } else if (hasAction && isClickableType) {
       clickAttr = ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")}`;
     }
@@ -1148,7 +1341,7 @@ export default ${sectionCompName};
           const inputAct = findMatchingEventComponent(item.actionId, item.actionName || item.name);
           if (inputAct) {
             usedHandleActionComponents.add(inputAct.componentName);
-            changeAttr = ` onChange={async (e) => { ${setterVar}(e.target.value); await handle${inputAct.componentName}({ onTrigger }); }}`;
+            changeAttr = ` onChange={async (e) => { ${setterVar}(e.target.value); await handle${inputAct.componentName}({ onTrigger${getHookCtxProp(inputAct.eventItem?.actionSteps)} }); }}`;
           } else {
             changeAttr = ` onChange={(e) => { ${setterVar}(e.target.value); onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { value: e.target.value }); }}`;
           }
@@ -1175,7 +1368,7 @@ export default ${sectionCompName};
           const switchAct = findMatchingEventComponent(item.actionId, item.actionName || item.name);
           if (switchAct) {
             usedHandleActionComponents.add(switchAct.componentName);
-            changeAttr = ` onCheckedChange={async (checked) => { ${setterVar}(checked); await handle${switchAct.componentName}({ onTrigger }); }}`;
+            changeAttr = ` onCheckedChange={async (checked) => { ${setterVar}(checked); await handle${switchAct.componentName}({ onTrigger${getHookCtxProp(switchAct.eventItem?.actionSteps)} }); }}`;
           } else {
             changeAttr = ` onCheckedChange={(checked) => { ${setterVar}(checked); onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { checked }); }}`;
           }
@@ -1358,7 +1551,7 @@ export default ${sectionCompName};
                   let clickAttr = "";
                   if (matchedAct) {
                     usedHandleActionComponents.add(matchedAct.componentName);
-                    clickAttr = ` onClick={async () => { await handle${matchedAct.componentName}({ onTrigger }); }}`;
+                    clickAttr = ` onClick={async () => { await handle${matchedAct.componentName}({ onTrigger${getHookCtxProp(matchedAct.eventItem?.actionSteps)} }); }}`;
                   } else {
                     clickAttr = ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")}`;
                   }
@@ -1474,7 +1667,7 @@ ${groupsJsx}
               let clickAttr = "";
               if (matchedAct) {
                 usedHandleActionComponents.add(matchedAct.componentName);
-                clickAttr = ` onClick={async () => { await handle${matchedAct.componentName}({ onTrigger }); }}`;
+                clickAttr = ` onClick={async () => { await handle${matchedAct.componentName}({ onTrigger${getHookCtxProp(matchedAct.eventItem?.actionSteps)} }); }}`;
               } else {
                 clickAttr = ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")}`;
               }
@@ -1856,7 +2049,7 @@ ${authButtonsJsx}
         matchedSendAct && (matchedSendAct.eventItem?.actionSteps || []).length > 0
           ? (() => {
               usedHandleActionComponents.add(matchedSendAct.componentName);
-              return `\n          onSendMessage={async (text) => {\n            await handle${matchedSendAct.componentName}({ onTrigger, payload: { message: text } });\n          }}`;
+              return `\n          onSendMessage={async (text) => {\n            await handle${matchedSendAct.componentName}({ onTrigger, payload: { message: text }${getHookCtxProp(matchedSendAct.eventItem?.actionSteps)} });\n          }}`;
             })()
           : sendActionName
           ? `\n          onSendMessage={async (text) => {\n            if (typeof onTrigger === "function") {\n              await onTrigger("${sendActionName}", "submit", "", "POST", false, {}, {}, { message: text });\n            }\n          }}`
@@ -2010,7 +2203,7 @@ ${authButtonsJsx}
                   declaredLocalStateVars.size > 0
                     ? `, payload: { ${Array.from(declaredLocalStateVars).join(", ")} }`
                     : "";
-                formSubmitAttr = ` onSubmit={async (e) => { e.preventDefault(); await handle${formAction.componentName}({ onTrigger${payloadPart} }); }}`;
+                formSubmitAttr = ` onSubmit={async (e) => { e.preventDefault(); await handle${formAction.componentName}({ onTrigger${payloadPart}${getHookCtxProp(formAction.eventItem?.actionSteps)} }); }}`;
               } else if (comp.actionId || comp.actionName) {
                 const actObj = (section.actions || []).find(
                   (a) => a.id === comp.actionId || a.name === comp.actionName,
@@ -2076,7 +2269,7 @@ ${childElements.map((el) => `              ${el}`).join("\n")}
   if (hasUnmappedActions) {
     contentParts.push(
       `        <div className="flex flex-wrap gap-3">\n${unmappedEventComponents
-        .map((c) => `          <${c.componentName} onTrigger={onTrigger} />`)
+        .map((c) => `          <${c.componentName} onTrigger={onTrigger}${getHookJsxAttr(c.eventItem?.actionSteps)} />`)
         .join("\n")}\n        </div>`,
     );
   }
@@ -2092,7 +2285,7 @@ ${childElements.map((el) => `              ${el}`).join("\n")}
     .join("\n");
 
   return `${isClient ? `"use client";\n\n` : ""}${reactImport}
-${sectionNavImportLine}${extraComponentImports ? `${extraComponentImports}\n` : ""}${toastImport}${libraryImports}${storeImports ? `${storeImports}\n` : ""}${actionImports ? `${actionImports}\n` : ""}${mappedActionImports ? `${mappedActionImports}\n` : ""}${sectionUnmountHandlerImports ? `${sectionUnmountHandlerImports}\n` : ""}export interface ${sectionCompName}Props {
+${reactDomImportLine}${sectionNavImportLine}${injectedHookImportBlock}${extraComponentImports ? `${extraComponentImports}\n` : ""}${toastImport}${libraryImports}${storeImports ? `${storeImports}\n` : ""}${actionImports ? `${actionImports}\n` : ""}${mappedActionImports ? `${mappedActionImports}\n` : ""}${sectionUnmountHandlerImports ? `${sectionUnmountHandlerImports}\n` : ""}${injectedHookHelperBlock}export interface ${sectionCompName}Props {
   onTrigger?: (
     eventName: string,
     eventType: string,

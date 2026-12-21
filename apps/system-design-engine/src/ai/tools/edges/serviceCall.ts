@@ -20,7 +20,6 @@ const SERVICE_CALL_PARTICIPANT_TYPES = [
   "transformer",
   "transformer_ref",
   "hook",
-  "hook_ref",
 ] as const;
 
 export const serviceCallEdgeEntry = defineEdgeTool({

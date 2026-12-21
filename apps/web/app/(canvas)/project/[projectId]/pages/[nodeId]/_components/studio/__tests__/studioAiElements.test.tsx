@@ -18,9 +18,9 @@ describe("AI Elements (Chat & Model Selector) Studio primitive & compiler", () =
     vi.stubGlobal(
       "ResizeObserver",
       class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
+        observe() { }
+        unobserve() { }
+        disconnect() { }
       },
     );
   });
@@ -118,7 +118,7 @@ describe("AI Elements (Chat & Model Selector) Studio primitive & compiler", () =
         {
           id: "sec-ms",
           name: "Main",
-          layout: "stack",
+          actions: [],
           componentBindings: [
             {
               id: "ms-legacy",

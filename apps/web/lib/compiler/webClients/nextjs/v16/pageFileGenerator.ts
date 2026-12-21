@@ -1,10 +1,17 @@
 import {
   AUTH_FRAMEWORK_BETTER_AUTH,
   DEFAULT_AUTH_FRAMEWORK,
+  SECTION_HOOK_IN_HANDLE_PREFIX,
+  isClientOnlyHook,
 } from "@workspace/canvas";
 import { BackendNode, BackendEdge, Parameter } from "@/types/canvas";
 import { buildNextjsServerGuardBlock } from "./layoutGenerators";
-import { Endpoint, FrontendActionStepDraft, UIEventItem, PageSection, CompiledFile, JSONValue } from "@workspace/canvas/types";
+import { Endpoint, FrontendActionStepDraft, HookItem, UIEventItem, PageSection, CompiledFile, JSONValue } from "@workspace/canvas/types";
+import {
+  type CompiledFrontendResult,
+  generateHookDeclarationLines,
+  sortHooksByEmissionOrder,
+} from "../../../compileFrontendHelpers";
 import { PageInfo } from "./types";
 import { resolveLinkedEndpoint, resolveActionStepEndpointLink, resolveEndpointById, resolvePageRefLink } from "./endpointResolver";
 import { labelToSlug, slugToComponentName } from "./slugUtils";
@@ -65,6 +72,7 @@ export interface GeneratePageAndComponentFilesParams {
   allEdges?: BackendEdge[];
   authNode?: BackendNode;
   files?: CompiledFile[];
+  compiledFrontend?: CompiledFrontendResult;
 }
 
 export interface PageAndComponentFilesResult {
@@ -162,6 +170,7 @@ export function generatePageAndComponentFiles({
   allEdges = [],
   authNode,
   files: parentFiles,
+  compiledFrontend,
 }: GeneratePageAndComponentFilesParams): PageAndComponentFilesResult {
   const pageFiles: CompiledFile[] = [];
   let hasExplicitRoot = false;
@@ -806,6 +815,7 @@ export function generatePageAndComponentFiles({
       "transform",
       "storage_put",
       "state_mutation",
+      "hook_call",
       "browser_storage",
       "websocket_emit",
       "webrtc_emit",
@@ -1113,6 +1123,7 @@ export function generatePageAndComponentFiles({
         needsRouter: handlerResult.needsRouter,
         needsParams: handlerResult.needsParams,
         needsSearchParams: handlerResult.needsSearchParams,
+        hookCallbackKeys: handlerResult.hookCallbackKeys,
       };
     };
 
@@ -1167,6 +1178,13 @@ export function generatePageAndComponentFiles({
     const unifiedActionMetas: EventComponentMeta[] = [];
     const unifiedUnmountHooks: SectionUnmountHook[] = [];
     const unifiedUnmountInlineStatements: string[] = [];
+    const unifiedHookImports: string[] = [];
+    const unifiedHookDeclLines: string[] = [];
+    const unifiedHookHelperLines: string[] = [];
+    const unifiedHookReactImports = new Set<string>();
+    const unifiedHookReactDomImports = new Set<string>();
+    const unifiedEmittedHookSymbols = new Set<string>();
+    let unifiedHookRequiresClient = false;
 
     normalizedSections.forEach((sec, secIdx) => {
       const secName = sec.name || `Section ${secIdx + 1}`;
@@ -1543,6 +1561,7 @@ export function generatePageAndComponentFiles({
             needsRouter: compiledHandler.needsRouter,
             needsParams: compiledHandler.needsParams,
             needsSearchParams: compiledHandler.needsSearchParams,
+            hookCallbackKeys: compiledHandler.hookCallbackKeys,
           });
         } else {
           pageUnmountHandlers.push(compiledHandler);
@@ -1554,7 +1573,175 @@ export function generatePageAndComponentFiles({
         unifiedActionMetas.push(...secActionMetas);
         unifiedUnmountHooks.push(...sectionUnmountHooks);
         unifiedUnmountInlineStatements.push(...sectionUnmountInlineStatements);
+
+        const secLocal: HookItem[] = Array.isArray(sec.localHooks)
+          ? sortHooksByEmissionOrder(sec.localHooks)
+          : [];
+        const registerUnifiedShared = (hookId?: string) => {
+          if (!hookId || !compiledFrontend) return;
+          const providerMeta = compiledFrontend.providersByHookId.get(hookId);
+          if (providerMeta) {
+            if (!unifiedEmittedHookSymbols.has(providerMeta.hookSymbol)) {
+              unifiedEmittedHookSymbols.add(providerMeta.hookSymbol);
+              unifiedHookImports.push(
+                `import { ${providerMeta.hookSymbol} } from "${providerMeta.importPath}";`,
+              );
+              if (providerMeta.exports.length > 0) {
+                const fields = providerMeta.exports.map((e) => e.name).join(", ");
+                unifiedHookDeclLines.push(`  const { ${fields} } = ${providerMeta.hookSymbol}();`);
+              } else {
+                const fallbackVar =
+                  providerMeta.hookSymbol
+                    .replace(/^use/, "")
+                    .replace(/^[A-Z]/, (c) => c.toLowerCase()) || "contextValue";
+                unifiedHookDeclLines.push(`  const ${fallbackVar} = ${providerMeta.hookSymbol}();`);
+              }
+            }
+            unifiedHookRequiresClient = true;
+            return;
+          }
+          const customMeta = compiledFrontend.customHooksByHookId.get(hookId);
+          if (customMeta && !unifiedEmittedHookSymbols.has(customMeta.hookSymbol)) {
+            unifiedEmittedHookSymbols.add(customMeta.hookSymbol);
+            unifiedHookImports.push(
+              `import { ${customMeta.hookSymbol} } from "${customMeta.importPath}";`,
+            );
+            const varName =
+              `${customMeta.hookSymbol.replace(/^use/, "").replace(/^[A-Z]/, (c) => c.toLowerCase()) || "hook"}Result`;
+            unifiedHookDeclLines.push(`  const ${varName} = ${customMeta.hookSymbol}();`);
+            unifiedHookRequiresClient = true;
+          }
+        };
+        (sec.hookRefs || []).forEach((ref) => registerUnifiedShared(ref.hookId));
+        (sec.stateObjects || []).forEach((st) => registerUnifiedShared(st.hookId));
+        (sec.actions || []).forEach((act) => {
+          (act.actionSteps || []).forEach((step) => {
+            if (step.type === "hook_call" && typeof step.hookId === "string") {
+              registerUnifiedShared(step.hookId);
+            }
+          });
+        });
+        secLocal.forEach((h) => {
+          const decl = generateHookDeclarationLines(h, endpoints, { indent: "  " });
+          decl.reactImports.forEach((i) => unifiedHookReactImports.add(i));
+          decl.reactDomImports.forEach((i) => unifiedHookReactDomImports.add(i));
+          unifiedHookHelperLines.push(...decl.helperLines);
+          unifiedHookDeclLines.push(...decl.lines);
+          if (isClientOnlyHook(h.hookType)) unifiedHookRequiresClient = true;
+        });
         return;
+      }
+
+      // Resolve section.localHooks + any shared HookNode hooks referenced by stateObjects / hook_call steps
+      const sectionLocalHooks: HookItem[] = Array.isArray(sec.localHooks)
+        ? sortHooksByEmissionOrder(sec.localHooks)
+        : [];
+      const hookImportStatements: string[] = [];
+      const hookDeclLines: string[] = [];
+      const hookHelperLines: string[] = [];
+      const hookReactImports = new Set<string>();
+      const hookReactDomImports = new Set<string>();
+      let hookRequiresClient = false;
+      const emittedHookSymbols = new Set<string>();
+
+      const registerSharedHookRef = (hookId?: string, localVarHint?: string) => {
+        if (!hookId || !compiledFrontend) return;
+        const providerMeta = compiledFrontend.providersByHookId.get(hookId);
+        if (providerMeta) {
+          if (!emittedHookSymbols.has(providerMeta.hookSymbol)) {
+            emittedHookSymbols.add(providerMeta.hookSymbol);
+            hookImportStatements.push(
+              `import { ${providerMeta.hookSymbol} } from "${providerMeta.importPath}";`,
+            );
+            const fallbackVar =
+              localVarHint ||
+              providerMeta.hookSymbol
+                .replace(/^use/, "")
+                .replace(/^[A-Z]/, (c) => c.toLowerCase()) ||
+              "contextValue";
+            if (providerMeta.exports.length > 0 && !localVarHint) {
+              const fields = providerMeta.exports.map((e) => e.name).join(", ");
+              hookDeclLines.push(`  const { ${fields} } = ${providerMeta.hookSymbol}();`);
+            } else {
+              hookDeclLines.push(`  const ${fallbackVar} = ${providerMeta.hookSymbol}();`);
+            }
+          }
+          hookRequiresClient = true;
+          return;
+        }
+        const customMeta = compiledFrontend.customHooksByHookId.get(hookId);
+        if (customMeta) {
+          if (!emittedHookSymbols.has(customMeta.hookSymbol)) {
+            emittedHookSymbols.add(customMeta.hookSymbol);
+            hookImportStatements.push(
+              `import { ${customMeta.hookSymbol} } from "${customMeta.importPath}";`,
+            );
+            const varName =
+              localVarHint ||
+              `${customMeta.hookSymbol.replace(/^use/, "").replace(/^[A-Z]/, (c) => c.toLowerCase()) || "hook"}Result`;
+            hookDeclLines.push(`  const ${varName} = ${customMeta.hookSymbol}();`);
+          }
+          hookRequiresClient = true;
+        }
+      };
+
+      (sec.hookRefs || []).forEach((ref) => {
+        if (ref.hookId) registerSharedHookRef(ref.hookId);
+      });
+      (sec.stateObjects || []).forEach((st) => {
+        if (st.hookId) registerSharedHookRef(st.hookId);
+      });
+      (sec.actions || []).forEach((act) => {
+        (act.actionSteps || []).forEach((step) => {
+          if (step.type === "hook_call" && typeof step.hookId === "string") {
+            registerSharedHookRef(step.hookId);
+          }
+        });
+      });
+
+      const localHookLines: string[] = [];
+      const localHookHelpers: string[] = [];
+      const localHookReactImports = new Set<string>();
+      const localHookReactDomImports = new Set<string>();
+      const localHookReturnNames: string[] = [];
+
+      sectionLocalHooks.forEach((h) => {
+        const decl = generateHookDeclarationLines(h, endpoints, { indent: "  " });
+        decl.reactImports.forEach((i) => localHookReactImports.add(i));
+        decl.reactDomImports.forEach((i) => localHookReactDomImports.add(i));
+        localHookHelpers.push(...decl.helperLines);
+        localHookLines.push(...decl.lines);
+        decl.exports.forEach((exp) => localHookReturnNames.push(exp.name));
+        if (isClientOnlyHook(h.hookType)) hookRequiresClient = true;
+      });
+
+      let controllerHookMeta: { symbolName: string; importPath: string } | undefined;
+      if (sec.separateUiAndCode && sectionLocalHooks.length > 0) {
+        const ctrlSymbol = `use${secCompName}Controller`;
+        const ctrlReactLine =
+          localHookReactImports.size > 0
+            ? `import { ${Array.from(localHookReactImports).join(", ")} } from "react";\n`
+            : "";
+        const ctrlDomLine =
+          localHookReactDomImports.size > 0
+            ? `import { ${Array.from(localHookReactDomImports).join(", ")} } from "react-dom";\n`
+            : "";
+        const ctrlHelpers =
+          localHookHelpers.length > 0 ? `${localHookHelpers.join("\n\n")}\n\n` : "";
+        const uniqueReturn = Array.from(new Set(localHookReturnNames));
+        const returnStmt =
+          uniqueReturn.length > 0 ? `  return { ${uniqueReturn.join(", ")} };` : "  return {};";
+        pageFiles.push({
+          filename: `${sectionDir}/${ctrlSymbol}.ts`,
+          language: "typescript",
+          content: `"use client";\n\n${ctrlReactLine}${ctrlDomLine}${ctrlHelpers}export function ${ctrlSymbol}() {\n${localHookLines.join("\n")}\n${returnStmt}\n}\n`,
+        });
+        controllerHookMeta = { symbolName: ctrlSymbol, importPath: `./${ctrlSymbol}` };
+      } else {
+        localHookReactImports.forEach((i) => hookReactImports.add(i));
+        localHookReactDomImports.forEach((i) => hookReactDomImports.add(i));
+        hookHelperLines.push(...localHookHelpers);
+        hookDeclLines.push(...localHookLines);
       }
 
       // Section component file INSIDE section folder under _components
@@ -1565,6 +1752,15 @@ export function generatePageAndComponentFiles({
         content: generateSectionComponent(sec, secCompName, secActionMetas, {
           unmountHooks: sectionUnmountHooks,
           unmountInlineStatements: sectionUnmountInlineStatements,
+          hookInjection: {
+            importStatements: hookImportStatements,
+            declarationLines: hookDeclLines,
+            helperLines: hookHelperLines,
+            reactImports: Array.from(hookReactImports),
+            reactDomImports: Array.from(hookReactDomImports),
+            requiresClient: hookRequiresClient,
+            ...(controllerHookMeta ? { controllerHook: controllerHookMeta } : {}),
+          },
         }),
       });
 
@@ -1615,6 +1811,20 @@ export function generatePageAndComponentFiles({
         sectionUnmountOptions: {
           unmountHooks: unifiedUnmountHooks,
           unmountInlineStatements: unifiedUnmountInlineStatements,
+          ...(unifiedHookImports.length > 0 ||
+          unifiedHookDeclLines.length > 0 ||
+          unifiedHookHelperLines.length > 0
+            ? {
+                hookInjection: {
+                  importStatements: unifiedHookImports,
+                  declarationLines: unifiedHookDeclLines,
+                  helperLines: unifiedHookHelperLines,
+                  reactImports: Array.from(unifiedHookReactImports),
+                  reactDomImports: Array.from(unifiedHookReactDomImports),
+                  requiresClient: unifiedHookRequiresClient,
+                },
+              }
+            : {}),
         },
         customComponents: webAppCustomComponents,
       });
@@ -1730,6 +1940,9 @@ export function generatePageAndComponentFiles({
           if (compiled.needsRouter) ctxArgs.push("router");
           if (compiled.needsParams) ctxArgs.push("routeParams");
           if (compiled.needsSearchParams) ctxArgs.push("routeSearchParams");
+          if (compiled.hookCallbackKeys && compiled.hookCallbackKeys.length > 0) {
+            ctxArgs.push(`hooks: { ${compiled.hookCallbackKeys.join(", ")} }`);
+          }
           const argStr = ctxArgs.length > 0 ? `{ ${ctxArgs.join(", ")} }` : "";
           return {
             action: act,
@@ -1762,8 +1975,75 @@ export function generatePageAndComponentFiles({
 
     const hasParamWatcher = paramChangeActions.length > 0;
 
+    // Page-level localHooks + hook-reference edges targeting this page
+    const pageLocalHooks: HookItem[] = Array.isArray(node.data?.localHooks)
+      ? sortHooksByEmissionOrder(node.data.localHooks)
+      : [];
+    const pageHookImports: string[] = [];
+    const pageHookReactImports: string[] = [];
+    const pageHookReactDomImports: string[] = [];
+    const pageHookHelperLines: string[] = [];
+    const pageHookDeclLines: string[] = [];
+    const emittedPageHookSymbols = new Set<string>();
+
+    // Import shared custom/provider hooks connected directly to this page (exclude section-hook-in: handles)
+    allEdges
+      .filter(
+        (e) =>
+          e.target === node.id &&
+          e.type === "hook-reference" &&
+          !(typeof e.targetHandle === "string" && e.targetHandle.startsWith(SECTION_HOOK_IN_HANDLE_PREFIX)),
+      )
+      .forEach((edge) => {
+        const hookId = typeof edge.data?.hookId === "string" ? edge.data.hookId : undefined;
+        if (!hookId || !compiledFrontend) return;
+        const providerMeta = compiledFrontend.providersByHookId.get(hookId);
+        if (providerMeta && !emittedPageHookSymbols.has(providerMeta.hookSymbol)) {
+          emittedPageHookSymbols.add(providerMeta.hookSymbol);
+          pageHookImports.push(
+            `import { ${providerMeta.hookSymbol} } from "${providerMeta.importPath}";`,
+          );
+          if (providerMeta.exports.length > 0) {
+            const fields = providerMeta.exports.map((e) => e.name).join(", ");
+            pageHookDeclLines.push(`  const { ${fields} } = ${providerMeta.hookSymbol}();`);
+          } else {
+            const varName =
+              providerMeta.hookSymbol.replace(/^use/, "").replace(/^[A-Z]/, (c) => c.toLowerCase()) ||
+              "contextValue";
+            pageHookDeclLines.push(`  const ${varName} = ${providerMeta.hookSymbol}();`);
+          }
+          return;
+        }
+        const customMeta = compiledFrontend.customHooksByHookId.get(hookId);
+        if (customMeta && !emittedPageHookSymbols.has(customMeta.hookSymbol)) {
+          emittedPageHookSymbols.add(customMeta.hookSymbol);
+          pageHookImports.push(
+            `import { ${customMeta.hookSymbol} } from "${customMeta.importPath}";`,
+          );
+          const varName =
+            `${customMeta.hookSymbol.replace(/^use/, "").replace(/^[A-Z]/, (c) => c.toLowerCase()) || "hook"}Result`;
+          pageHookDeclLines.push(`  const ${varName} = ${customMeta.hookSymbol}();`);
+        }
+      });
+
+    pageLocalHooks.forEach((h) => {
+      const decl = generateHookDeclarationLines(h, endpoints, { indent: "  " });
+      pageHookReactImports.push(...decl.reactImports);
+      pageHookReactDomImports.push(...decl.reactDomImports);
+      pageHookHelperLines.push(...decl.helperLines);
+      pageHookDeclLines.push(...decl.lines);
+    });
+
     const extraPageCodeOptions = {
-      importStatements: [...pageLoadImportStatements, ...lifecycleHandlerImportStatements],
+      importStatements: [
+        ...pageLoadImportStatements,
+        ...lifecycleHandlerImportStatements,
+        ...pageHookImports,
+      ],
+      reactImports: pageHookReactImports,
+      reactDomImports: pageHookReactDomImports,
+      helperLines: pageHookHelperLines,
+      hookDeclarationLines: pageHookDeclLines,
       needsRouter: lifecycleNeedsRouter,
       needsParams: lifecycleNeedsParams,
       needsSearchParams: lifecycleNeedsSearchParams,

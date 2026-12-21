@@ -93,6 +93,27 @@ function collectDeletedNodesMeta(
     }
   });
 
+  const deletedPackageNamesByTarget = new Map<string, Set<string>>();
+  currentState.nodes.forEach((n) => {
+    if (n && n.type === "types" && allIdsSet.has(n.id) && n.data?.isPackageNode && n.data?.packageName) {
+      const pkgName = n.data.packageName;
+      const targetIds = new Set<string>();
+      if (n.data.targetWebAppId) targetIds.add(n.data.targetWebAppId);
+      if (n.data.targetServiceId) targetIds.add(n.data.targetServiceId);
+      if (n.data.targetTransformerId) targetIds.add(n.data.targetTransformerId);
+      currentState.edges.forEach((e) => {
+        if (e && e.source === n.id && e.type === "type-reference" && e.target) {
+          targetIds.add(e.target);
+        }
+      });
+      targetIds.forEach((targetId) => {
+        const set = deletedPackageNamesByTarget.get(targetId) ?? new Set<string>();
+        set.add(pkgName);
+        deletedPackageNamesByTarget.set(targetId, set);
+      });
+    }
+  });
+
   return {
     allIdsSet,
     deletedBrokerNodes,
@@ -109,6 +130,7 @@ function collectDeletedNodesMeta(
     deletedDbRefNodes,
     deletedDbRefIds,
     deletedDbRefStepIds,
+    deletedPackageNamesByTarget,
   };
 }
 
