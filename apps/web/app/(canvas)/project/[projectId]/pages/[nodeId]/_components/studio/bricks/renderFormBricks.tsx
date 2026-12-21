@@ -1051,15 +1051,29 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       }
       const sizeVal = resolvePreviewBinding(source, "buttonSize", binding.propMappings?.buttonSize || "default").text;
       const isLoading = resolvePreviewBool(source, "loading", false);
+      const isDisabled = resolvePreviewBool(source, "disabled", Boolean(binding.propMappings?.disabled));
       const isIconOnly = sizeVal === "icon" && Boolean(iconName);
       const linkTo = studioNode?.linkTo;
+      const variantPrev = resolvePreviewBinding(source, "variant", binding.variant || "default");
       const btnVariant =
-        (binding.variant as "default" | "secondary" | "outline" | "destructive" | "ghost" | "link") || "default";
+        (!variantPrev.isBound ? variantPrev.text : binding.variant) as
+          | "default"
+          | "secondary"
+          | "outline"
+          | "destructive"
+          | "ghost"
+          | "link" || "default";
       const btnSize = (sizeVal as "default" | "sm" | "lg" | "icon") || "default";
+      const extraBtnClass =
+        binding.propMappings?.extraProps?.className?.mode === "inline"
+          ? binding.propMappings.extraProps.className.value
+          : "";
       const btnClassName = cn(
         "w-full h-full gap-1.5",
         !devicePreview && "pointer-events-none",
+        isDisabled && "opacity-50",
         buttonJustifyClass,
+        extraBtnClass,
       );
       const btnContent = (
         <>

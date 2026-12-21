@@ -2104,8 +2104,76 @@ export function resolveNodeBinding(
     case "hasLabel":
       return { kind: "static", value: pm.hasLabel ?? false };
 
-    case "buttonSize":
+    case "buttonSize": {
+      const extraSize = pm.extraProps?.size;
+      if (extraSize) {
+        if (extraSize.mode === "store_var" && extraSize.value) {
+          return {
+            kind: "state",
+            stateName: extraSize.value,
+            storeName: extraSize.storeName,
+            sourceType: extraSize.storeName ? "store" : "local",
+          };
+        }
+        if (extraSize.mode === "expression" && extraSize.value) {
+          return { kind: "expression", expr: extraSize.value };
+        }
+        if (extraSize.mode === "inline" && extraSize.value) {
+          return { kind: "static", value: extraSize.value };
+        }
+      }
       return { kind: "static", value: pm.buttonSize || "default" };
+    }
+
+    case "variant": {
+      const extraVar = pm.extraProps?.variant;
+      if (extraVar) {
+        if (extraVar.mode === "store_var" && extraVar.value) {
+          return {
+            kind: "state",
+            stateName: extraVar.value,
+            storeName: extraVar.storeName,
+            sourceType: extraVar.storeName ? "store" : "local",
+          };
+        }
+        if (extraVar.mode === "expression" && extraVar.value) {
+          return { kind: "expression", expr: extraVar.value };
+        }
+        if (extraVar.mode === "inline" && extraVar.value) {
+          return { kind: "static", value: extraVar.value };
+        }
+      }
+      return node.variant ? { kind: "static", value: node.variant } : undefined;
+    }
+
+    case "icon": {
+      const extraIcon = pm.extraProps?.icon;
+      if (extraIcon) {
+        if (extraIcon.mode === "store_var" && extraIcon.value) {
+          return {
+            kind: "state",
+            stateName: extraIcon.value,
+            storeName: extraIcon.storeName,
+            sourceType: extraIcon.storeName ? "store" : "local",
+          };
+        }
+        if (extraIcon.mode === "expression" && extraIcon.value) {
+          return { kind: "expression", expr: extraIcon.value };
+        }
+        if (extraIcon.mode === "inline" && extraIcon.value) {
+          return { kind: "static", value: extraIcon.value };
+        }
+      }
+      return pm.icon ? { kind: "static", value: pm.icon } : undefined;
+    }
+
+    case "iconPosition": {
+      const extraPos = pm.extraProps?.iconPosition;
+      if (extraPos?.mode === "inline" && extraPos.value) {
+        return { kind: "static", value: extraPos.value };
+      }
+      return pm.iconPosition ? { kind: "static", value: pm.iconPosition } : undefined;
+    }
 
     case "cardSize":
       return { kind: "static", value: pm.cardSize || "default" };
@@ -2169,6 +2237,23 @@ export function resolveNodeBinding(
           storeName: node.disabledStoreName || pm.disabledStoreName,
         };
       }
+      if (pm.extraProps?.disabled) {
+        const extraDis = pm.extraProps.disabled;
+        if (extraDis.mode === "store_var" && extraDis.value) {
+          return {
+            kind: "state",
+            stateName: extraDis.value,
+            storeName: extraDis.storeName,
+            sourceType: extraDis.storeName ? "store" : "local",
+          };
+        }
+        if (extraDis.mode === "expression" && extraDis.value) {
+          return { kind: "expression", expr: extraDis.value };
+        }
+        if (extraDis.mode === "inline") {
+          return { kind: "static", value: extraDis.value !== "false" };
+        }
+      }
       if (pm.disabled !== undefined) {
         return { kind: "static", value: pm.disabled };
       }
@@ -2194,6 +2279,23 @@ export function resolveNodeBinding(
           stateName: node.loadingStateName,
           storeName: node.loadingStoreName,
         };
+      }
+      if (pm.extraProps?.loading) {
+        const extraLoad = pm.extraProps.loading;
+        if (extraLoad.mode === "store_var" && extraLoad.value) {
+          return {
+            kind: "state",
+            stateName: extraLoad.value,
+            storeName: extraLoad.storeName,
+            sourceType: extraLoad.storeName ? "store" : "local",
+          };
+        }
+        if (extraLoad.mode === "expression" && extraLoad.value) {
+          return { kind: "expression", expr: extraLoad.value };
+        }
+        if (extraLoad.mode === "inline") {
+          return { kind: "static", value: extraLoad.value !== "false" };
+        }
       }
       return undefined;
 
