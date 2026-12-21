@@ -23,8 +23,9 @@
     "@types/node": "^20.19.30",
     "@types/react": "^19.2.10",
     "@types/react-dom": "^19.2.3",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "@workspace/typescript-config": "workspace:*",
     "tailwindcss": "^4.1.11",
-    "typescript": "^5.9.3"
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
   }
 }

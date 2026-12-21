@@ -89,6 +89,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.2.10",
     "@types/react-dom": "^19.2.3",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "@vitejs/plugin-react": "^4.3.4",
     "@vitest/ui": "^3.0.7",
     "@workspace/eslint-config": "workspace:^",
@@ -99,7 +100,7 @@
     "jsdom": "^26.0.0",
     "sass": "^1.97.3",
     "tailwindcss": "^4.1.11",
-    "typescript": "^5.9.3",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vitest": "^3.0.7",
     "wrangler": "^4.157.0"
   }
