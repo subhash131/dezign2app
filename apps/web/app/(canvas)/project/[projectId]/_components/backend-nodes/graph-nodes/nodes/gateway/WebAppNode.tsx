@@ -12,12 +12,14 @@ import {
   CreditCard,
   Layers,
   KeyRound,
+  Palette,
 } from "lucide-react";
 import { BackendNode } from "@/types/canvas";
 import { toast } from "sonner";
 import { WebAppZone } from "@workspace/canvas/types";
 import {
   findPaymentsNodesForWebApp,
+  getThemePresetById,
   normalizePageRoute,
   parseRouteWithQueryParams,
 } from "@workspace/canvas";
@@ -716,6 +718,31 @@ export const WebAppNode = React.memo(({
         }}
         rightElement={
           <div className="flex items-center gap-1">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                selectThisNode();
+                setActiveConfigItem({
+                  type: "webApp",
+                  id,
+                  nodeId: id,
+                  initialTab: "theme",
+                });
+              }}
+              className="px-1.5 py-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 text-muted-foreground hover:text-foreground transition-all cursor-pointer flex items-center gap-1 text-[10px]"
+              title="Configure App Theme & Tailwind Tokens"
+            >
+              <span
+                className="w-2 h-2 rounded-full border border-white/25 shrink-0"
+                style={{
+                  backgroundColor:
+                    data.themeTokens?.primaryColor ||
+                    data.themeTokens?.light?.primary ||
+                    getThemePresetById(data.themeTokens?.presetId).swatchColor,
+                }}
+              />
+              <Palette size={12} />
+            </button>
             <button
               onClick={(e) => {
                 e.stopPropagation();

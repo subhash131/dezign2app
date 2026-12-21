@@ -1,4 +1,8 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
+import { useParams } from "next/navigation";
+import { useMutation, useQuery } from "convex/react";
+import { api } from "@workspace/backend/_generated/api";
+import { Id } from "@workspace/backend/_generated/dataModel";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
@@ -18,11 +22,13 @@ import {
   Plus,
   Trash,
   Package,
+  Palette,
   Settings,
   Database,
   KeyRound,
 } from "lucide-react";
 import { WebAppGlobalStoresTab } from "./WebAppGlobalStoresTab";
+import { StudioThemeSidebar } from "../../pages/[nodeId]/_components/studio/StudioThemeSidebar";
 import {
   BackendNode,
   WEB_CLIENT_TECH_OPTIONS,
@@ -50,7 +56,7 @@ import {
 } from "@workspace/ui/components/tabs";
 import { NodePackageManager } from "./NodePackageManager";
 import { NodeEnvVarsSection } from "./NodeEnvVarsSection";
-import { NodeDependencyItem, getDefaultNodeEnvVars } from "@workspace/canvas";
+import { NodeDependencyItem, ThemeDesignTokens, getDefaultNodeEnvVars } from "@workspace/canvas";
 import { saveLocalEnvVariable } from "@/lib/utils/localEnvSync";
 
 function isWebClientTechStack(val: string): val is WebClientTechStack {
@@ -74,11 +80,31 @@ export const WebAppConfig = ({
   const allNodes = useBackendCanvasStore((s) => s.nodes);
   const allEdges = useBackendCanvasStore((s) => s.edges);
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
+  const activeConfigItem = useBackendCanvasStore(
+    (s) => s.activeConfigItem,
+  );
   const setActiveConfigItem = useBackendCanvasStore(
     (s) => s.setActiveConfigItem,
   );
-  const [activeTab, setActiveTab] = useState<string>("settings");
+  const params = useParams<{ projectId?: string }>();
+  const projectId = typeof params?.projectId === "string" ? params.projectId : undefined;
+  const dbStudioDocs = useQuery(
+    api.canvas.getStudioDocumentsByProject,
+    projectId ? { projectId: projectId as Id<"projects"> } : "skip",
+  );
+  const upsertStudioDocument = useMutation(api.canvas.upsertStudioDocument);
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    activeConfigItem?.nodeId === nodeId && activeConfigItem?.initialTab === "theme"
+      ? "theme"
+      : "settings",
+  );
   const [zoneToDelete, setZoneToDelete] = useState<{ id: string; name: string } | null>(null);
+
+  useEffect(() => {
+    if (activeConfigItem?.nodeId === nodeId && activeConfigItem?.initialTab === "theme") {
+      setActiveTab("theme");
+    }
+  }, [activeConfigItem?.nodeId, activeConfigItem?.initialTab, nodeId]);
 
   // Auto-seed default env vars if missing
   useEffect(() => {
@@ -94,6 +120,27 @@ export const WebAppConfig = ({
 
   const updateData = (changes: Partial<typeof data>) => {
     updateNode(nodeId, { data: { ...data, ...changes } });
+  };
+
+  const studioDocForNode = useMemo(
+    () => dbStudioDocs?.find((d) => d.nodeId === nodeId),
+    [dbStudioDocs, nodeId],
+  );
+  const effectiveThemeTokens: ThemeDesignTokens =
+    studioDocForNode?.themeTokens ?? data.themeTokens ?? {};
+
+  const handleUpdateThemeTokens = (patch: Partial<ThemeDesignTokens>) => {
+    const nextTokens: ThemeDesignTokens = { ...effectiveThemeTokens, ...patch };
+    updateData({ themeTokens: nextTokens });
+    if (projectId) {
+      void upsertStudioDocument({
+        projectId: projectId as Id<"projects">,
+        nodeId,
+        docType: "webapp",
+        studioSchemaVersion: 2,
+        themeTokens: nextTokens,
+      }).catch(() => {});
+    }
   };
 
   const appSlug =
@@ -231,14 +278,18 @@ export const WebAppConfig = ({
         </p>
       </div>
 
-      {/* Tabs: Settings vs Packages vs Global Stores */}
+      {/* Tabs: Settings vs Theme vs Packages vs Global Stores vs Env Vars */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="w-full grid grid-cols-4 p-1 bg-muted/50 rounded-lg mb-4">
-          <TabsTrigger value="settings" className="text-xs flex items-center gap-1.5 data-[state=active]:bg-background">
+        <TabsList className="w-full grid grid-cols-5 p-1 bg-muted/50 rounded-lg mb-4">
+          <TabsTrigger value="settings" className="text-xs flex items-center gap-1 data-[state=active]:bg-background">
             <Settings className="w-3.5 h-3.5" />
             Overview
           </TabsTrigger>
-          <TabsTrigger value="packages" className="text-xs flex items-center gap-1.5 data-[state=active]:bg-background">
+          <TabsTrigger value="theme" className="text-xs flex items-center gap-1 data-[state=active]:bg-background">
+            <Palette className="w-3.5 h-3.5 text-primary" />
+            Theme
+          </TabsTrigger>
+          <TabsTrigger value="packages" className="text-xs flex items-center gap-1 data-[state=active]:bg-background">
             <Package className="w-3.5 h-3.5 text-primary" />
             Packages
             {customDependencies.length > 0 && (
@@ -247,7 +298,7 @@ export const WebAppConfig = ({
               </span>
             )}
           </TabsTrigger>
-          <TabsTrigger value="stores" className="text-xs flex items-center gap-1.5 data-[state=active]:bg-background">
+          <TabsTrigger value="stores" className="text-xs flex items-center gap-1 data-[state=active]:bg-background">
             <Database className="w-3.5 h-3.5 text-indigo-500" />
             Stores
             {(data.globalStores?.length || 0) > 0 && (
@@ -256,7 +307,7 @@ export const WebAppConfig = ({
               </span>
             )}
           </TabsTrigger>
-          <TabsTrigger value="envvars" className="text-xs flex items-center gap-1.5 data-[state=active]:bg-background">
+          <TabsTrigger value="envvars" className="text-xs flex items-center gap-1 data-[state=active]:bg-background">
             <KeyRound className="w-3.5 h-3.5 text-amber-500" />
             Env Vars
             {(data.envVars?.length || 0) > 0 && (
@@ -523,7 +574,18 @@ export const WebAppConfig = ({
       </div>
     </TabsContent>
 
-    {/* Tab 2: Packages & Libraries */}
+    {/* Tab 2: App Theme */}
+    <TabsContent value="theme" className="pt-2">
+      <StudioThemeSidebar
+        embedded
+        appName={data.label || "Web Application"}
+        appSlug={appSlug}
+        themeTokens={effectiveThemeTokens}
+        onUpdateThemeTokens={handleUpdateThemeTokens}
+      />
+    </TabsContent>
+
+    {/* Tab 3: Packages & Libraries */}
     <TabsContent value="packages" className="pt-2">
           <NodePackageManager
             nodeId={nodeId}

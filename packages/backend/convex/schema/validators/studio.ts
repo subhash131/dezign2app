@@ -751,7 +751,38 @@ export const componentPropMappingsValidator = v.object({
   customProps: v.optional(v.record(v.string(), v.string())),
 });
 
+export const themeModeTokensValidator = v.object({
+  background: v.optional(v.string()),
+  foreground: v.optional(v.string()),
+  card: v.optional(v.string()),
+  cardForeground: v.optional(v.string()),
+  popover: v.optional(v.string()),
+  popoverForeground: v.optional(v.string()),
+  primary: v.optional(v.string()),
+  primaryForeground: v.optional(v.string()),
+  secondary: v.optional(v.string()),
+  secondaryForeground: v.optional(v.string()),
+  muted: v.optional(v.string()),
+  mutedForeground: v.optional(v.string()),
+  accent: v.optional(v.string()),
+  accentForeground: v.optional(v.string()),
+  destructive: v.optional(v.string()),
+  destructiveForeground: v.optional(v.string()),
+  border: v.optional(v.string()),
+  input: v.optional(v.string()),
+  ring: v.optional(v.string()),
+  sidebar: v.optional(v.string()),
+  sidebarForeground: v.optional(v.string()),
+  sidebarPrimary: v.optional(v.string()),
+  sidebarPrimaryForeground: v.optional(v.string()),
+  sidebarAccent: v.optional(v.string()),
+  sidebarAccentForeground: v.optional(v.string()),
+  sidebarBorder: v.optional(v.string()),
+  sidebarRing: v.optional(v.string()),
+});
+
 export const themeDesignTokensValidator = v.object({
+  presetId: v.optional(v.string()),
   primaryColor: v.optional(v.string()),
   primaryForeground: v.optional(v.string()),
   backgroundColor: v.optional(v.string()),
@@ -759,7 +790,10 @@ export const themeDesignTokensValidator = v.object({
   borderColor: v.optional(v.string()),
   radiusRem: v.optional(v.number()),
   fontSans: v.optional(v.string()),
+  fontMono: v.optional(v.string()),
   darkModeDefault: v.optional(v.boolean()),
+  light: v.optional(themeModeTokensValidator),
+  dark: v.optional(themeModeTokensValidator),
 });
 
 export const customStudioComponentPropValidator = v.object({
