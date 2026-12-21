@@ -238,3 +238,36 @@ export function injectExtraPropsIntoRootTag(
 
   return `${openTag}${extraAttrStr}${tail}`;
 }
+
+/**
+ * Injects `extraProps` onto the first matching inner tag (e.g., `<Button ` inside a Dialog/Tooltip trigger
+ * or `<Sidebar ` inside `<SidebarProvider>`) for Provider/Context-wrapped components.
+ */
+export function injectExtraPropsIntoSubTag(
+  jsx: string,
+  targetTagName: string,
+  extraProps?: Record<string, ComponentExtraPropBinding>,
+  skipKeys: Set<string> = new Set(),
+  customStyleClass?: string,
+  varPrefix: string = "",
+): string {
+  const hasExtra = Boolean(extraProps && Object.keys(extraProps).length > 0);
+  const hasCustomClass = Boolean(customStyleClass?.trim());
+  if (!hasExtra && !hasCustomClass) return jsx;
+
+  const pattern = new RegExp(`<${targetTagName}(?=[\\s>/])`);
+  const match = pattern.exec(jsx);
+  if (!match) {
+    return injectExtraPropsIntoRootTag(jsx, extraProps, skipKeys, customStyleClass, varPrefix);
+  }
+  const idx = match.index;
+  const prefix = jsx.slice(0, idx);
+  const injectedSubtree = injectExtraPropsIntoRootTag(
+    jsx.slice(idx),
+    extraProps,
+    skipKeys,
+    customStyleClass,
+    varPrefix,
+  );
+  return `${prefix}${injectedSubtree}`;
+}

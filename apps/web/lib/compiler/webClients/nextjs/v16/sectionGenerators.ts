@@ -8,6 +8,7 @@ import {
   buildMergedClassNameAttr,
   buildExtraPropsAttrString,
   injectExtraPropsIntoRootTag,
+  injectExtraPropsIntoSubTag,
 } from "./extraPropsHelper";
 
 const getHookCtxProp = (actionSteps?: Parameters<typeof collectHookCallCallbacks>[0]): string => {
@@ -2088,7 +2089,7 @@ ${authButtonsJsx}
       const descText = item.description || "Popover details and context";
       return `<Popover key="${item.id}">
           <PopoverTrigger asChild>
-            <Button variant="outline" size="sm"${disabledAttr}>${labelText}</Button>
+            <Button variant="${item.variant || "outline"}" size="sm"${disabledAttr}>${labelText}</Button>
           </PopoverTrigger>
           <PopoverContent className="text-xs p-3">
             <PopoverHeader>
@@ -2105,7 +2106,7 @@ ${authButtonsJsx}
       return `<TooltipProvider key="${item.id}">
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="sm"${disabledAttr}${clickAttr}>${labelText}</Button>
+              <Button variant="${item.variant || "ghost"}" size="sm"${disabledAttr}${clickAttr}>${labelText}</Button>
             </TooltipTrigger>
             <TooltipContent className="text-xs">
               <span>{valVar ? (typeof ${valVar} === "object" ? JSON.stringify(${valVar}) : String(${valVar})) : "${labelText}"}</span>
@@ -2119,7 +2120,7 @@ ${authButtonsJsx}
       neededShadcnImports.add('import { Button } from "@workspace/ui/components/button";');
       return `<DropdownMenu key="${item.id}">
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm"${disabledAttr}>${labelText} ▾</Button>
+            <Button variant="${item.variant || "outline"}" size="sm"${disabledAttr}>${labelText} ▾</Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent className="text-xs">
             <DropdownMenuItem className="text-xs"${clickAttr}>${labelText} Action</DropdownMenuItem>
@@ -2182,7 +2183,7 @@ ${authButtonsJsx}
       const descText = item.description || "Collapsible content and options";
       return `<Collapsible key="${item.id}" className="w-full">
           <CollapsibleTrigger asChild>
-            <Button variant="ghost" size="sm" className="text-xs justify-between w-full">${labelText} ▾</Button>
+            <Button variant="${item.variant || "ghost"}" size="sm" className="text-xs justify-between w-full">${labelText} ▾</Button>
           </CollapsibleTrigger>
           <CollapsibleContent className="text-xs text-muted-foreground pt-1 px-2">
             {valVar ? (typeof ${valVar} === "object" ? JSON.stringify(${valVar}) : String(${valVar})) : "${descText}"}
@@ -2328,10 +2329,30 @@ ${authButtonsJsx}
       return `<div key="${item.id}" className="text-xs px-2.5 py-1 rounded bg-secondary/50 border border-border text-foreground font-mono${clickAttr ? " cursor-pointer" : ""}"${clickAttr}>${labelText}</div>`;
     };
 
+    const renderedOther = renderRemainingComponentJsx();
+    const skip = new Set(["disabled", "variant", "size"]);
+
+    if (item.type === "sidebar") {
+      return injectExtraPropsIntoSubTag(renderedOther, "Sidebar", extraProps, skip, customStyleClass);
+    }
+
+    if (
+      item.type === "dialog" ||
+      item.type === "alert-dialog" ||
+      item.type === "sheet" ||
+      item.type === "drawer" ||
+      item.type === "popover" ||
+      item.type === "tooltip" ||
+      item.type === "dropdown-menu" ||
+      item.type === "collapsible"
+    ) {
+      return injectExtraPropsIntoSubTag(renderedOther, "Button", extraProps, skip, customStyleClass);
+    }
+
     return injectExtraPropsIntoRootTag(
-      renderRemainingComponentJsx(),
+      renderedOther,
       extraProps,
-      new Set(["disabled", "variant", "size"]),
+      skip,
       customStyleClass,
     );
   };

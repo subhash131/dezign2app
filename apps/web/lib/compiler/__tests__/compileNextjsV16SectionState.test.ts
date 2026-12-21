@@ -2017,6 +2017,63 @@ describe("compileNextjsV16SectionState", () => {
     expect(code).toContain('data-slot="warning-alert"');
     expect(code).toContain('aria-live="polite"');
   });
+
+  it("routes extraProps onto inner trigger Button for dialog and inner Sidebar for sidebar", () => {
+    const webPageNode: BackendNode = {
+      id: "page-provider-extra-props",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/provider-props",
+        appSlug: "provider-props-app",
+        sections: [
+          {
+            id: "sec-prov",
+            name: "Provider",
+            actions: [],
+            states: [],
+            stateObjects: [],
+            componentBindings: [
+              {
+                id: "comp-dlg",
+                name: "ConfirmDlg",
+                componentType: "dialog",
+                label: "Open Modal",
+                propMappings: {
+                  extraProps: {
+                    "data-testid": { mode: "inline", value: "open-modal-btn", valueType: "string" },
+                    className: { mode: "inline", value: "px-6", valueType: "string" },
+                  },
+                },
+              },
+              {
+                id: "comp-sb",
+                name: "AppNav",
+                componentType: "sidebar",
+                label: "App Nav",
+                propMappings: {
+                  sidebarNavMode: "static",
+                  extraProps: {
+                    "data-testid": { mode: "inline", value: "main-sidebar", valueType: "string" },
+                    className: { mode: "inline", value: "border-r-2", valueType: "string" },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileNextjsV16WebClient([webPageNode]);
+    const secFile = result.files.find((f) => f.filename.includes("ProviderSection.tsx"));
+    expect(secFile).toBeDefined();
+    const code = secFile!.content;
+
+    expect(code).toContain('<Button variant="outline" size="sm" className="px-6" data-testid="open-modal-btn">Open Modal</Button>');
+    expect(code).toContain('<Sidebar collapsible="offcanvas" variant="sidebar" className="border-r-2" data-testid="main-sidebar">');
+  });
 });
 
 
