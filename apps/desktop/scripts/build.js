@@ -51,8 +51,13 @@ if (process.env.CONVEX_URL && !process.env.CONVEX_SITE_URL) {
   process.env.CONVEX_SITE_URL = process.env.CONVEX_URL.replace(".convex.cloud", ".convex.site");
 }
 
-process.env.CONVEX_URL = process.env.CONVEX_URL || process.env.NEXT_PUBLIC_CONVEX_URL;
-process.env.CONVEX_SITE_URL = process.env.CONVEX_SITE_URL || process.env.NEXT_PUBLIC_CONVEX_SITE_URL;
+if (process.env.CONVEX_URL || process.env.NEXT_PUBLIC_CONVEX_URL) {
+  process.env.CONVEX_URL = process.env.CONVEX_URL || process.env.NEXT_PUBLIC_CONVEX_URL;
+}
+if (process.env.CONVEX_SITE_URL || process.env.NEXT_PUBLIC_CONVEX_SITE_URL) {
+  process.env.CONVEX_SITE_URL =
+    process.env.CONVEX_SITE_URL || process.env.NEXT_PUBLIC_CONVEX_SITE_URL;
+}
 
 process.env.BUILD_ENV = targetEnv;
 process.env.APP_ENV = targetEnv;
@@ -263,6 +268,7 @@ function stageEngineResources() {
   const buildEngineDir = path.join(desktopDir, "build-engine");
   const engineDir = path.join(desktopDir, "../system-design-engine");
   const desktopBundle = path.join(engineDir, "dist", "desktop.cjs");
+  const desktopManifest = path.join(engineDir, "dist", "desktop-manifest.json");
 
   console.log(`\n==> Staging Local System Design Engine sidecar [${targetEnv.toUpperCase()}]...`);
 
@@ -281,6 +287,9 @@ function stageEngineResources() {
   }
 
   fs.copyFileSync(desktopBundle, path.join(buildEngineDir, "index.cjs"));
+  if (fs.existsSync(desktopManifest)) {
+    fs.copyFileSync(desktopManifest, path.join(buildEngineDir, "manifest.json"));
+  }
 
   const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL || process.env.CONVEX_URL || "";
   const convexSiteUrl =
@@ -288,9 +297,39 @@ function stageEngineResources() {
     process.env.CONVEX_SITE_URL ||
     (convexUrl ? convexUrl.replace(".convex.cloud", ".convex.site") : "");
 
+  const rawEngineBase = (
+    process.env.ENGINE_UPDATE_URL ||
+    process.env.NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL ||
+    (targetEnv === "production" ? "https://engine.dezign2app.com" : "")
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const engineUpdateUrl = rawEngineBase
+    ? rawEngineBase.endsWith("/desktop-engine")
+      ? rawEngineBase
+      : `${rawEngineBase}/desktop-engine`
+    : "";
+
+  let githubReleaseBase = "";
+  try {
+    const desktopPkg = JSON.parse(
+      fs.readFileSync(path.join(desktopDir, "package.json"), "utf8"),
+    );
+    const ghPublish = Array.isArray(desktopPkg?.build?.publish)
+      ? desktopPkg.build.publish.find((p) => p?.provider === "github" && p?.owner && p?.repo)
+      : null;
+    if (ghPublish) {
+      githubReleaseBase = `https://github.com/${ghPublish.owner}/${ghPublish.repo}/releases/download/engine-latest`;
+    }
+  } catch {
+    // Non-fatal
+  }
+
   const engineSafeEnv = [
     convexUrl ? `CONVEX_URL=${convexUrl}` : null,
     convexSiteUrl ? `CONVEX_SITE_URL=${convexSiteUrl}` : null,
+    engineUpdateUrl ? `ENGINE_UPDATE_URL=${engineUpdateUrl}` : null,
+    githubReleaseBase ? `ENGINE_GITHUB_RELEASE_URL=${githubReleaseBase}` : null,
     "HOST=127.0.0.1",
     "NODE_ENV=production",
   ]

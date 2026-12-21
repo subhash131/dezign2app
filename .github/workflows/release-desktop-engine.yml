@@ -1,0 +1,74 @@
+name: Release Desktop Engine Sidecar Patch
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/system-design-engine/**"
+      - "packages/canvas/**"
+      - "packages/types/**"
+      - "packages/backend/**"
+      - "packages/logger/**"
+      - ".github/workflows/release-desktop-engine.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-desktop-engine
+  cancel-in-progress: true
+
+jobs:
+  publish-sidecar:
+    name: Build & Publish Local Engine Sidecar
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build desktop engine sidecar bundle
+        run: pnpm --filter system-design-engine run build:desktop
+
+      - name: Show built manifest
+        shell: bash
+        run: cat apps/system-design-engine/dist/desktop-manifest.json
+
+      - name: Move rolling engine-latest tag to current commit
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f engine-latest HEAD
+          git push -f origin refs/tags/engine-latest
+
+      - name: Publish sidecar patch to engine-latest prerelease
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: engine-latest
+          target_commitish: ${{ github.sha }}
+          name: Desktop Engine Sidecar (Latest Patch)
+          body: Rolling lightweight sidecar bundle for local-mode Electron updates. Marked prerelease so full desktop version updates remain on /releases/latest.
+          draft: false
+          prerelease: true
+          make_latest: "false"
+          fail_on_unmatched_files: true
+          files: |
+            apps/system-design-engine/dist/desktop.cjs
+            apps/system-design-engine/dist/desktop-manifest.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
