@@ -2,24 +2,37 @@ import { tool } from "@langchain/core/tools";
 import { z } from "zod";
 import {
   buildBrowserStorageData,
-  buildHookData,
-  buildHookItem,
   buildStateStoreData,
   generateCanvasId,
   getBrowserStorageKeyInHandle,
   getBrowserStorageKeyOutHandle,
+  getHookInHandle,
   getHookOutHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
   hookItemSchema,
+  hookPackageImportSchema,
+  hookReducerActionSchema,
   reactHookTypeSchema,
   type HookItem,
   type NodeLike,
   WEB_PAGE_IN_HANDLE,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
-import { convexUpsertNode, fetchCanvasElements } from "../utils";
+import {
+  convexPatchNodeData,
+  convexRemoveEdge,
+  convexUpsertNode,
+  fetchCanvasElements,
+} from "../utils";
+import {
+  buildHookNodeDataPayload,
+  buildNormalizedHookItem,
+  findMissingHookPackages,
+  syncHookRefToPageSection,
+  type HookItemDraftInput,
+} from "./hookHelpers";
 import {
   applyConnectionWithEffects,
   mergeNamedItemsByIdOrName,
@@ -342,11 +355,79 @@ export const upsertBrowserStorageTool = tool(
 
 // ─── 3. Scoped Hooks Tools ────────────────────────────────────────────────────
 
+const hookDraftInputSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().describe("Hook name, e.g. 'useTheme', 'useAuth', 'useDebounce'"),
+  hookType: reactHookTypeSchema
+    .optional()
+    .describe("Allowed at app/zone HookNode scope: 'custom', 'useSyncExternalStore', or 'useContext'"),
+  shareMode: z
+    .enum(["provider", "custom-hook"])
+    .optional()
+    .describe("'provider' for useContext, 'custom-hook' for custom/useSyncExternalStore"),
+  description: z.string().optional(),
+  valueType: z.string().optional(),
+  setterName: z.string().optional(),
+  initialValue: z.string().optional(),
+  deps: z.array(z.string()).optional(),
+  providerName: z.string().optional(),
+  actions: z
+    .array(hookReducerActionSchema.extend({ id: z.string().optional() }))
+    .optional(),
+  inputParams: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        name: z.string(),
+        type: z.string(),
+        required: z.boolean().optional(),
+        defaultValue: z.string().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
+  returnSchema: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        name: z.string(),
+        type: z.string(),
+        required: z.boolean().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
+  logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
+  prompt: z.string().optional(),
+  code: z.string().optional(),
+  actionSteps: z.array(z.any()).optional(),
+  hasCleanup: z.boolean().optional(),
+  cleanupMode: z.enum(["natural_language", "code", "steps"]).optional(),
+  cleanupPrompt: z.string().optional(),
+  cleanupCode: z.string().optional(),
+  cleanupSteps: z.array(z.any()).optional(),
+  imports: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        source: z.string(),
+        specifiers: z.array(z.string()),
+        isDefault: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  packageImports: z
+    .array(hookPackageImportSchema.extend({ id: z.string().optional() }))
+    .optional(),
+  targetEndpointId: z.string().optional(),
+  targetEventId: z.string().optional(),
+});
+
 export const upsertCustomHookTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes } = snapshotToCanvasRecords(snapshot);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
     const existing = nodes.find(
       (n) =>
@@ -359,58 +440,173 @@ export const upsertCustomHookTool = tool(
     const nodeId = existing?.id || generateCanvasId("hook");
     const parsedExistingHooks = z.array(hookItemSchema).safeParse(existing?.data?.reactHooks);
     const existingHooks: HookItem[] = parsedExistingHooks.success ? parsedExistingHooks.data : [];
-    const existingHook = existingHooks.find((h) => h.name === input.hookName);
 
-    const hookItem = buildHookItem({
-      id: existingHook?.id,
-      name: input.hookName,
-      hookType: input.hookType,
-      description: input.description ?? existingHook?.description,
-      valueType: input.valueType ?? existingHook?.valueType,
-      initialValue: input.initialValue ?? existingHook?.initialValue,
-      deps: input.deps ?? existingHook?.deps,
-      providerName: input.providerName ?? existingHook?.providerName,
-      inputParams: input.inputParams
-        ? mergeNamedItemsByIdOrName(existingHook?.inputParams || [], input.inputParams)
-        : existingHook?.inputParams,
-      returnSchema: input.returnSchema
-        ? mergeNamedItemsByIdOrName(existingHook?.returnSchema || [], input.returnSchema)
-        : existingHook?.returnSchema,
-      logicMode: input.logicMode ?? existingHook?.logicMode,
-      prompt: input.prompt ?? existingHook?.prompt,
-      code: input.code ?? existingHook?.code,
+    const scope = input.scope;
+    const requestedDrafts: HookItemDraftInput[] = [];
+    if (input.hookName) {
+      requestedDrafts.push({
+        name: input.hookName,
+        hookType: input.hookType,
+        shareMode: input.shareMode,
+        description: input.description,
+        valueType: input.valueType,
+        setterName: input.setterName,
+        initialValue: input.initialValue,
+        deps: input.deps,
+        providerName: input.providerName,
+        actions: input.actions,
+        inputParams: input.inputParams,
+        returnSchema: input.returnSchema,
+        logicMode: input.logicMode,
+        prompt: input.prompt,
+        code: input.code,
+        actionSteps: input.actionSteps,
+        hasCleanup: input.hasCleanup,
+        cleanupMode: input.cleanupMode,
+        cleanupPrompt: input.cleanupPrompt,
+        cleanupCode: input.cleanupCode,
+        cleanupSteps: input.cleanupSteps,
+        imports: input.imports,
+        packageImports: input.packageImports,
+        targetEndpointId: input.targetEndpointId,
+        targetEventId: input.targetEventId,
+      });
+    }
+    if (Array.isArray(input.hooks)) {
+      for (const h of input.hooks) {
+        requestedDrafts.push(h);
+      }
+    }
+
+    const removeIds = new Set(input.removeHookIds ?? []);
+    const removeNames = new Set(
+      (input.removeHookNames ?? []).map((n) => n.trim().toLowerCase()).filter(Boolean),
+    );
+
+    if (requestedDrafts.length === 0 && removeIds.size === 0 && removeNames.size === 0) {
+      return JSON.stringify({
+        ok: false,
+        error: "missing_hook_input",
+        message: "Provide `hookName`, `hooks[]`, or `removeHookNames`/`removeHookIds`.",
+      });
+    }
+
+    const upsertedHooks: HookItem[] = [];
+    let workingHooks: HookItem[] = existingHooks.filter((h) => {
+      if (removeIds.has(h.id)) return false;
+      if (removeNames.has(h.name.trim().toLowerCase())) return false;
+      return true;
     });
+    const removedHooks = existingHooks.filter((h) => !workingHooks.some((w) => w.id === h.id));
 
-    const nextHooks: HookItem[] = existingHook
-      ? existingHooks.map((h) => (h.id === existingHook.id ? hookItem : h))
-      : [...existingHooks, hookItem];
+    for (const draft of requestedDrafts) {
+      const existingHook = workingHooks.find(
+        (h) =>
+          (draft.id && h.id === draft.id) ||
+          h.name.trim().toLowerCase() === draft.name.trim().toLowerCase(),
+      );
+      const builtItemRes = buildNormalizedHookItem(draft, scope, existingHook);
+      if (!builtItemRes.ok) {
+        return JSON.stringify({
+          ok: false,
+          error: "invalid_hook_scope",
+          message: builtItemRes.error,
+        });
+      }
+      const nextItem = builtItemRes.hook;
+      upsertedHooks.push(nextItem);
+      workingHooks = existingHook
+        ? workingHooks.map((h) => (h.id === existingHook.id ? nextItem : h))
+        : [...workingHooks, nextItem];
+    }
 
-    const built = buildHookData({
+    const resolvedWebAppId =
+      input.targetWebAppId ??
+      (typeof existing?.data?.targetWebAppId === "string"
+        ? existing.data.targetWebAppId
+        : undefined) ??
+      nodes.find((n) => n.type === "webApp")?.id;
+
+    const resolvedZoneId =
+      scope === "zone"
+        ? input.zoneId ??
+          (typeof existing?.data?.zoneId === "string" ? existing.data.zoneId : undefined)
+        : undefined;
+
+    const built = buildHookNodeDataPayload({
       label:
         input.label ??
         (typeof existing?.data?.label === "string" ? existing.data.label : undefined),
-      scope: input.scope,
-      targetWebAppId:
-        input.targetWebAppId ??
-        (typeof existing?.data?.targetWebAppId === "string"
-          ? existing.data.targetWebAppId
-          : undefined),
-      zoneId:
-        input.zoneId ??
-        (typeof existing?.data?.zoneId === "string" ? existing.data.zoneId : undefined),
-      hooks: nextHooks,
+      scope,
+      targetWebAppId: resolvedWebAppId,
+      zoneId: resolvedZoneId,
+      description:
+        typeof existing?.data?.description === "string"
+          ? existing.data.description
+          : undefined,
+      hooks: workingHooks,
     });
 
     const position = existing?.position || computeNextTierPosition(nodes, "hook");
-    await convexUpsertNode(convex, projectId, nodeId, "hook", position, {
+    const nextData = {
       ...(existing?.data || {}),
       ...built,
-    });
+    };
+    await convexUpsertNode(convex, projectId, nodeId, "hook", position, nextData);
 
-    if (input.attachToWebPageIds?.length) {
-      const sourceHandle = getHookOutHandle(hookItem.id);
+    const updatedHookNode: CanvasNodeRecord = {
+      id: nodeId,
+      type: "hook",
+      position,
+      data: nextData as CanvasNodeRecord["data"],
+    };
+    const existingIdx = nodes.findIndex((n) => n.id === nodeId);
+    if (existingIdx >= 0) nodes[existingIdx] = updatedHookNode;
+    else nodes.push(updatedHookNode);
+
+    // Clean up edges and section.hookRefs for any removed hooks
+    if (removedHooks.length > 0) {
+      const removedHookIds = new Set(removedHooks.map((h) => h.id));
+      for (const edge of edges) {
+        if (
+          (edge.source === nodeId &&
+            removedHooks.some((h) => edge.sourceHandle === getHookOutHandle(h.id))) ||
+          (edge.target === nodeId &&
+            removedHooks.some((h) => edge.targetHandle === getHookInHandle(h.id)))
+        ) {
+          await convexRemoveEdge(convex, projectId, edge.id);
+        }
+      }
+      for (const pageNode of nodes) {
+        if (pageNode.type !== "webPage" || !Array.isArray(pageNode.data?.sections)) continue;
+        let pageChanged = false;
+        const nextSections = pageNode.data.sections.map((sec) => {
+          const refs = Array.isArray(sec.hookRefs) ? sec.hookRefs : [];
+          const filtered = refs.filter(
+            (r) => !(r.hookNodeId === nodeId && removedHookIds.has(r.hookId)),
+          );
+          if (filtered.length !== refs.length) {
+            pageChanged = true;
+            return { ...sec, hookRefs: filtered };
+          }
+          return sec;
+        });
+        if (pageChanged) {
+          await convexPatchNodeData(convex, projectId, pageNode.id, {
+            sections: nextSections,
+          });
+        }
+      }
+    }
+
+    const primaryHook = upsertedHooks[0] ?? workingHooks[0];
+    const wiredTargets: Array<{ pageId: string; sectionId?: string; edgeId?: string }> = [];
+    const warnings: string[] = [];
+
+    if (primaryHook && input.attachToWebPageIds?.length) {
+      const sourceHandle = getHookOutHandle(primaryHook.id);
       for (const pageId of input.attachToWebPageIds) {
-        await applyConnectionWithEffects({
+        const res = await applyConnectionWithEffects({
           convex,
           projectId,
           sourceNodeId: nodeId,
@@ -418,40 +614,142 @@ export const upsertCustomHookTool = tool(
           sourceHandle,
           targetHandle: WEB_PAGE_IN_HANDLE,
         });
+        if (res.ok) {
+          wiredTargets.push({ pageId, edgeId: res.edgeId });
+        } else {
+          warnings.push(res.message);
+        }
       }
+    }
+
+    if (primaryHook && input.attachToSections?.length) {
+      for (const target of input.attachToSections) {
+        const pageNode = nodes.find(
+          (n) => n.id === target.webPageNodeId && n.type === "webPage",
+        );
+        if (!pageNode) {
+          warnings.push(`WebPage "${target.webPageNodeId}" not found for hook attachment.`);
+          continue;
+        }
+        const sections = Array.isArray(pageNode.data?.sections)
+          ? pageNode.data.sections
+          : [];
+        const matchedSec =
+          (target.sectionId
+            ? sections.find((s) => s.id === target.sectionId)
+            : undefined) ??
+          (target.sectionName
+            ? sections.find(
+                (s) =>
+                  typeof s.name === "string" &&
+                  s.name.trim().toLowerCase() === target.sectionName!.trim().toLowerCase(),
+              )
+            : undefined) ??
+          sections[0];
+        if (!matchedSec?.id) {
+          warnings.push(`No section found on WebPage "${pageNode.id}" for hook attachment.`);
+          continue;
+        }
+        const hookToAttach =
+          (target.hookName
+            ? workingHooks.find(
+                (h) => h.name.trim().toLowerCase() === target.hookName!.trim().toLowerCase(),
+              )
+            : undefined) ?? primaryHook;
+        const syncRes = await syncHookRefToPageSection({
+          convex,
+          projectId,
+          pageNode,
+          sectionId: matchedSec.id,
+          hookNode: updatedHookNode,
+          hookItem: hookToAttach,
+          nodes,
+          edges,
+        });
+        if (syncRes.ok) {
+          wiredTargets.push({
+            pageId: pageNode.id,
+            sectionId: matchedSec.id,
+            edgeId: syncRes.edgeId,
+          });
+        } else {
+          warnings.push(syncRes.message);
+        }
+      }
+    }
+
+    const missingPkgs = findMissingHookPackages(workingHooks, nodes, resolvedWebAppId);
+    for (const mp of missingPkgs) {
+      warnings.push(
+        `Hook "${mp.hookName}" references package(s) [${mp.missingPackages.join(", ")}] not installed on target WebApp customDependencies.`,
+      );
     }
 
     return JSON.stringify({
       ok: true,
       nodeId,
-      hookId: hookItem.id,
-      hookName: hookItem.name,
+      ...(primaryHook
+        ? {
+            hookId: primaryHook.id,
+            hookName: primaryHook.name,
+            hookType: primaryHook.hookType,
+            shareMode: primaryHook.shareMode,
+            outHandle: getHookOutHandle(primaryHook.id),
+            inHandle: getHookInHandle(primaryHook.id),
+          }
+        : {}),
       scope: built.scope,
+      ...(built.zoneId ? { zoneId: built.zoneId } : {}),
+      hooks: workingHooks.map((h) => ({
+        id: h.id,
+        name: h.name,
+        hookType: h.hookType,
+        shareMode: h.shareMode,
+        outHandle: getHookOutHandle(h.id),
+        inHandle: getHookInHandle(h.id),
+      })),
+      ...(removedHooks.length > 0
+        ? { removedHookIds: removedHooks.map((h) => h.id) }
+        : {}),
+      ...(wiredTargets.length > 0 ? { wiredTargets } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
   },
   {
     name: "upsert_custom_hook",
     description:
-      "Add or update a React hook item inside an app-scoped or zone-scoped HooksNode (`hook`) and optionally wire it directly to target WebPage nodes via hook-reference edges.",
+      "Add, update, or remove React hook items inside an app-scoped or zone-scoped HookNode (`hook`, supporting 'custom', 'useSyncExternalStore', and 'useContext' only — component-local hooks like useState/useEffect belong in WebPage or PageSection localHooks) and optionally attach them to WebPage sections (`section.hookRefs` + `hook-reference` edges).",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z.string().optional(),
-      hookName: z.string().describe("Hook name, e.g. 'useTheme', 'useAuth', 'useDebounce'"),
+      hookName: z
+        .string()
+        .optional()
+        .describe("Hook name, e.g. 'useTheme', 'useAuth', 'useDebounce'"),
       scope: z.enum(["app", "zone"]).default("zone"),
       zoneId: z.string().optional().describe("Required when scope is 'zone'"),
-      hookType: reactHookTypeSchema.optional(),
+      hookType: reactHookTypeSchema
+        .optional()
+        .describe("Allowed at app/zone HookNode scope: 'custom', 'useSyncExternalStore', or 'useContext'"),
+      shareMode: z.enum(["provider", "custom-hook"]).optional(),
       targetWebAppId: z.string().optional(),
       description: z.string().optional(),
       valueType: z.string().optional(),
+      setterName: z.string().optional(),
       initialValue: z.string().optional(),
       deps: z.array(z.string()).optional(),
       providerName: z.string().optional(),
+      actions: z
+        .array(hookReducerActionSchema.extend({ id: z.string().optional() }))
+        .optional(),
       inputParams: z
         .array(
           z.object({
+            id: z.string().optional(),
             name: z.string(),
             type: z.string(),
             required: z.boolean().optional(),
+            defaultValue: z.string().optional(),
             description: z.string().optional(),
           }),
         )
@@ -459,16 +757,56 @@ export const upsertCustomHookTool = tool(
       returnSchema: z
         .array(
           z.object({
+            id: z.string().optional(),
             name: z.string(),
             type: z.string(),
+            required: z.boolean().optional(),
             description: z.string().optional(),
           }),
         )
         .optional(),
-      logicMode: z.enum(["natural_language", "code"]).optional(),
+      logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
       prompt: z.string().optional(),
       code: z.string().optional(),
+      actionSteps: z.array(z.any()).optional(),
+      hasCleanup: z.boolean().optional(),
+      cleanupMode: z.enum(["natural_language", "code", "steps"]).optional(),
+      cleanupPrompt: z.string().optional(),
+      cleanupCode: z.string().optional(),
+      cleanupSteps: z.array(z.any()).optional(),
+      imports: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            source: z.string(),
+            specifiers: z.array(z.string()),
+            isDefault: z.boolean().optional(),
+          }),
+        )
+        .optional(),
+      packageImports: z
+        .array(hookPackageImportSchema.extend({ id: z.string().optional() }))
+        .optional(),
+      targetEndpointId: z.string().optional(),
+      targetEventId: z.string().optional(),
+      hooks: z
+        .array(hookDraftInputSchema)
+        .optional()
+        .describe("Optional batch of hooks to upsert on this HookNode"),
+      removeHookNames: z.array(z.string()).optional(),
+      removeHookIds: z.array(z.string()).optional(),
       attachToWebPageIds: z.array(z.string()).optional(),
+      attachToSections: z
+        .array(
+          z.object({
+            webPageNodeId: z.string(),
+            sectionId: z.string().optional(),
+            sectionName: z.string().optional(),
+            hookName: z.string().optional(),
+          }),
+        )
+        .optional()
+        .describe("Attach the hook into specific WebPage sections (syncs section.hookRefs + hook-reference edge)"),
     }),
   },
 );

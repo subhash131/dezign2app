@@ -238,6 +238,56 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
     expect(thenSteps[1]?.navType).toBe("page");
     expect(thenSteps[1]?.targetPageId).toBe("page-dash");
   });
+
+  it("configures hook_call steps across section localHooks, page localHooks, and shared HookNodes", () => {
+    const steps = enrichActionSteps(
+      [
+        { type: "hook_call", hookName: "query" },
+        { type: "hook_call", hookName: "formState" },
+        { type: "hook_call", hookName: "useRefresh" },
+      ],
+      {
+        nodes: [
+          ...mockNodes,
+          {
+            id: "hook-app",
+            type: "hook",
+            data: {
+              scope: "app",
+              reactHooks: [{ id: "h-shared", name: "useRefresh", hookType: "custom" }],
+            },
+          },
+        ],
+        endpoints: [],
+        sectionStates: [],
+        pageNodeId: "page-dash",
+        sectionId: "sec-1",
+        sectionLocalHooks: [{ id: "h-sec", name: "query", hookType: "useState" }],
+        pageLocalHooks: [{ id: "h-page", name: "formState", hookType: "useReducer" }],
+      },
+    );
+
+    expect(steps[0]).toMatchObject({
+      type: "hook_call",
+      hookNodeId: "local:section:sec-1",
+      hookId: "h-sec",
+      hookCallMode: "setter",
+      hookSetterName: "setQuery",
+    });
+    expect(steps[1]).toMatchObject({
+      type: "hook_call",
+      hookNodeId: "local:page:page-dash",
+      hookId: "h-page",
+      hookCallMode: "dispatch",
+    });
+    expect(steps[2]).toMatchObject({
+      type: "hook_call",
+      hookNodeId: "hook-app",
+      hookId: "h-shared",
+      hookScope: "app",
+      hookCallMode: "call",
+    });
+  });
 });
 
 describe("PipelineStep input normalization (PipelineStepEditor schema alignment)", () => {

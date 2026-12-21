@@ -4,6 +4,7 @@ import { connectDatabaseEdgeTool, databaseEdgeEntry } from "./database";
 import { connectEmailEdgeTool, emailEdgeEntry } from "./email";
 import { connectGraphNodesTool, deleteEdgeTool } from "./fallback";
 import { connectForeignKeyEdgeTool, foreignKeyEdgeEntry } from "./foreignKey";
+import { connectHookEdgeTool, hookReferenceEdgeEntry } from "./hookReference";
 import { connectIdentityEdgeTool, identityEdgeEntry } from "./identity";
 import { connectLangGraphEdgeTool, langGraphEdgeEntry } from "./langgraph";
 import { connectMessagingEdgeTool, messagingEdgeEntry } from "./messaging";
@@ -28,6 +29,7 @@ export {
   connectWebSocketEdgeTool,
   connectWebRtcEdgeTool,
   connectStateStoreEdgeTool,
+  connectHookEdgeTool,
   connectTypeReferenceEdgeTool,
   connectStorageEdgeTool,
   connectPaymentsEdgeTool,
@@ -53,6 +55,7 @@ export const EDGE_TOOL_ENTRIES: readonly RegisteredEdgeTool[] = [
   websocketEdgeEntry,
   webrtcEdgeEntry,
   stateStoreEdgeEntry,
+  hookReferenceEdgeEntry,
   typeReferenceEdgeEntry,
   storageEdgeEntry,
   paymentsEdgeEntry,

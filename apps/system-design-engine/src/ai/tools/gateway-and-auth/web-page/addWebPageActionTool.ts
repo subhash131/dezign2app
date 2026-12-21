@@ -4,6 +4,9 @@ import {
   generateCanvasId,
   getWebPageActionInHandle,
   getWebPageActionOutHandle,
+  hookItemSchema,
+  type HookItem,
+  type SectionHookRef,
 } from "@workspace/canvas";
 import type { FrontendActionStepLike } from "@workspace/types";
 import { z } from "zod";
@@ -219,6 +222,19 @@ export const addWebPageActionTool = tool(
       });
     }
 
+    const parsedSectionHooks = z
+      .array(hookItemSchema)
+      .safeParse(existingIdx >= 0 ? prevSections[existingIdx]?.localHooks : undefined);
+    const sectionLocalHooks: HookItem[] = parsedSectionHooks.success
+      ? parsedSectionHooks.data
+      : [];
+    const parsedPageHooks = z.array(hookItemSchema).safeParse(page.data?.localHooks);
+    const pageLocalHooks: HookItem[] = parsedPageHooks.success ? parsedPageHooks.data : [];
+    const sectionHookRefs: SectionHookRef[] =
+      existingIdx >= 0 && Array.isArray(prevSections[existingIdx]?.hookRefs)
+        ? (prevSections[existingIdx]!.hookRefs as SectionHookRef[])
+        : [];
+
     const builtSteps = enrichActionSteps(rawSteps, {
       nodes,
       endpoints,
@@ -226,6 +242,11 @@ export const addWebPageActionTool = tool(
         id: typeof st.id === "string" ? st.id : undefined,
         name: typeof st.name === "string" ? st.name : undefined,
       })),
+      pageNodeId: page.id,
+      sectionId,
+      sectionLocalHooks,
+      pageLocalHooks,
+      sectionHookRefs,
     });
 
     const actionScope: "section" | "item" = "section";

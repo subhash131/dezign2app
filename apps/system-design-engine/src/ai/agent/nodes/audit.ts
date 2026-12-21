@@ -1,9 +1,14 @@
 import {
+  canUseHookInScope,
   flattenAllPipelineSteps,
   getEndpointInHandle,
+  getHookOutHandle,
+  getSectionHookInHandle,
   getStepValidationIssues,
   getWebPageActionOutHandle,
+  isClientOnlyHook,
   WEBSOCKET_HANDLE_PREFIXES,
+  type HookItem,
   type PipelineStepDraft,
   type WebSocketEmitterItem,
   type WebSocketListenerItem,
@@ -12,6 +17,7 @@ import {
   findMatchingServiceEndpointForApiCall,
   snapshotToCanvasRecords,
 } from "../../tools";
+import { findMissingHookPackages, isHookNodeAccessibleToPage } from "../../tools/hookHelpers";
 import { findUnmappedDbOperationArgs } from "../../tools/dbOperationBindings";
 import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
@@ -584,6 +590,40 @@ export function auditCanvasInvariants(
         }
         for (const act of sec.actions || []) {
           for (const step of act.actionSteps || []) {
+            if (step.type === "hook_call") {
+              const hookNodeId = typeof step.hookNodeId === "string" ? step.hookNodeId : "";
+              const hookId = typeof step.hookId === "string" ? step.hookId : "";
+              if (hookNodeId.startsWith("local:section:")) {
+                const targetSecId = hookNodeId.slice("local:section:".length);
+                const targetSec = (n.data.sections || []).find((s) => s.id === targetSecId);
+                const localHooks = Array.isArray(targetSec?.localHooks) ? targetSec.localHooks : [];
+                if (!targetSec || (hookId && !localHooks.some((h) => h.id === hookId))) {
+                  warnings.push(
+                    `WebPage "${n.id}" action "${act.name || "action"}" \`hook_call\` references missing section local hook "${step.hookName || hookId || hookNodeId}".`,
+                  );
+                }
+              } else if (hookNodeId.startsWith("local:page:")) {
+                const targetPageId = hookNodeId.slice("local:page:".length);
+                const targetPage = nodes.find((pn) => pn.id === targetPageId && pn.type === "webPage");
+                const pageHooks = Array.isArray(targetPage?.data?.localHooks)
+                  ? targetPage.data.localHooks
+                  : [];
+                if (!targetPage || (hookId && !pageHooks.some((h) => h.id === hookId))) {
+                  warnings.push(
+                    `WebPage "${n.id}" action "${act.name || "action"}" \`hook_call\` references missing page local hook "${step.hookName || hookId || hookNodeId}".`,
+                  );
+                }
+              } else if (hookNodeId) {
+                const hookNode = nodes.find((hn) => hn.id === hookNodeId && hn.type === "hook");
+                const hooks = Array.isArray(hookNode?.data?.reactHooks) ? hookNode.data.reactHooks : [];
+                if (!hookNode || (hookId && !hooks.some((h) => h.id === hookId))) {
+                  warnings.push(
+                    `WebPage "${n.id}" action "${act.name || "action"}" \`hook_call\` references missing HookNode "${hookNodeId}" / hook "${step.hookName || hookId}".`,
+                  );
+                }
+              }
+              continue;
+            }
             if (step.type !== "state_mutation") continue;
             if (step.stateTargetKind === "store" || step.stateStoreNodeId) {
               const store = step.stateStoreNodeId
@@ -607,6 +647,103 @@ export function auditCanvasInvariants(
             }
           }
         }
+
+        // Validate section hookRefs (shared App/Zone HookNodes) and section localHooks
+        for (const ref of sec.hookRefs || []) {
+          const hookNode = nodes.find((hn) => hn.id === ref.hookNodeId && hn.type === "hook");
+          if (!hookNode) {
+            warnings.push(
+              `WebPage "${n.id}" section "${sec.name || sec.id}" \`hookRefs\` references missing HookNode "${ref.hookNodeId}".`,
+            );
+            continue;
+          }
+          const access = isHookNodeAccessibleToPage(hookNode, n, nodes, edges);
+          if (!access.allowed) {
+            warnings.push(
+              `WebPage "${n.id}" section "${sec.name || sec.id}" \`hookRefs\` "${ref.hookName || ref.hookId}" violates scope: ${access.reason}`,
+            );
+            continue;
+          }
+          const reactHooks = Array.isArray(hookNode.data?.reactHooks)
+            ? (hookNode.data.reactHooks as HookItem[])
+            : [];
+          const matchedHook = reactHooks.find((h) => h.id === ref.hookId);
+          if (!matchedHook) {
+            warnings.push(
+              `WebPage "${n.id}" section "${sec.name || sec.id}" \`hookRefs\` references missing hook "${ref.hookName || ref.hookId}" on HookNode "${hookNode.id}".`,
+            );
+            continue;
+          }
+          if (sec.id) {
+            const expectedSource = getHookOutHandle(matchedHook.id);
+            const expectedTarget = getSectionHookInHandle(sec.id, matchedHook.id);
+            const hasEdge = edges.some(
+              (e) =>
+                e.source === hookNode.id &&
+                e.target === n.id &&
+                e.sourceHandle === expectedSource &&
+                (e.targetHandle === expectedTarget || e.targetHandle === "page-in"),
+            );
+            if (!hasEdge) {
+              warnings.push(
+                `WebPage "${n.id}" section "${sec.name || sec.id}" hookRef "${matchedHook.name}" is missing \`hook-reference\` edge from HookNode "${hookNode.id}" (\`${expectedSource}\` -> \`${expectedTarget}\`).`,
+              );
+            }
+          }
+        }
+
+        const secLocalHooks = Array.isArray(sec.localHooks) ? sec.localHooks : [];
+        for (const lh of secLocalHooks) {
+          if (!canUseHookInScope(lh.hookType, "section")) {
+            warnings.push(
+              `WebPage "${n.id}" section "${sec.name || sec.id}" localHook "${lh.name}" (${lh.hookType}) is not allowed at section scope.`,
+            );
+          }
+        }
+        if (
+          sec.renderMode === "server" &&
+          secLocalHooks.some((lh) => isClientOnlyHook(lh.hookType))
+        ) {
+          warnings.push(
+            `WebPage "${n.id}" section "${sec.name || sec.id}" uses client-only localHooks while \`renderMode\` is "server" (set \`renderMode: "client"\`).`,
+          );
+        }
+      }
+
+      for (const ph of Array.isArray(n.data?.localHooks) ? n.data.localHooks : []) {
+        if (!canUseHookInScope(ph.hookType, "page")) {
+          warnings.push(
+            `WebPage "${n.id}" page-level localHook "${ph.name}" (${ph.hookType}) is not allowed at page scope.`,
+          );
+        }
+      }
+    }
+    if (n.type === "hook") {
+      const hookScope = n.data?.scope === "app" ? "app" : "zone";
+      if (hookScope === "zone" && !n.data?.zoneId) {
+        warnings.push(
+          `HookNode "${n.id}" has \`scope: "zone"\` without a \`zoneId\`; set \`zoneId\` or switch to \`scope: "app"\`.`,
+        );
+      }
+      const reactHooks = Array.isArray(n.data?.reactHooks)
+        ? (n.data.reactHooks as HookItem[])
+        : [];
+      for (const h of reactHooks) {
+        if (!canUseHookInScope(h.hookType, hookScope)) {
+          warnings.push(
+            `HookNode "${n.id}" (${hookScope} scope) contains component-local hook "${h.name}" (${h.hookType}) which is disallowed at ${hookScope} scope; move it to WebPage or PageSection \`localHooks\`.`,
+          );
+        }
+      }
+      const missingPkgs = findMissingHookPackages(
+        reactHooks,
+        nodes,
+        typeof n.data?.targetWebAppId === "string" ? n.data.targetWebAppId : undefined,
+      );
+      for (const mp of missingPkgs) {
+        warnings.push(
+          `HookNode "${n.id}" hook "${mp.hookName}" references package(s) [${mp.missingPackages.join(", ")}] missing from target WebApp \`customDependencies\`.`,
+        );
       }
     }
   }
@@ -916,7 +1053,7 @@ export function auditCanvasInvariants(
 }
 
 const WEBPAGE_OR_AUTH_TOOL_RE =
-  /^(?:upsert_web_page|design_web_app_and_pages|upsert_web_app|manage_web_app_zone|connect_web_page_to_zone|configure_auth|upsert_auth_node|upsert_payments_node|upsert_email_node)$/;
+  /^(?:upsert_web_page|upsert_web_page_section|add_web_page_action|upsert_custom_hook|connect_hook_edge|design_web_app_and_pages|upsert_web_app|manage_web_app_zone|connect_web_page_to_zone|configure_auth|upsert_auth_node|upsert_payments_node|upsert_email_node)$/;
 
 export function filterAuditWarningsForDirectEdit(
   warnings: string[],
@@ -939,7 +1076,11 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("WebRtcNode") ||
       w.includes("webrtcEnabled") ||
       w.includes("webrtc_emit") ||
-      w.includes("WebRTC listener")
+      w.includes("WebRTC listener") ||
+      w.includes("HookNode") ||
+      w.includes("`hookRefs`") ||
+      w.includes("`hook_call`") ||
+      w.includes("localHooks")
     ) {
       return true;
     }

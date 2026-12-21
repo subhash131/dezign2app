@@ -24,6 +24,7 @@ import {
   WEB_CLIENT_TECH_OPTIONS,
   consumedEventSchema,
   endpointSchema,
+  hookItemSchema,
   pageSectionSchema,
   parameterSchema,
   publishedEventSchema,
@@ -42,6 +43,7 @@ import {
   type GlobalStoreAction,
   type GlobalStoreField,
   type GraphNode,
+  type HookItem,
   type NodeDependencyItem,
   type PageSection,
   type Parameter,
@@ -341,13 +343,29 @@ export async function fetchMcpCanvasElements(
                   storeNodeId: so.storeNodeId,
                 }))
               : undefined;
+            const parsedSecLocalHooks =
+              "localHooks" in sec && Array.isArray(sec.localHooks)
+                ? z.array(hookItemSchema).safeParse(sec.localHooks)
+                : undefined;
+            const secLocalHooks: HookItem[] | undefined = parsedSecLocalHooks?.success
+              ? parsedSecLocalHooks.data
+              : undefined;
+            const secHookRefs =
+              "hookRefs" in sec && Array.isArray(sec.hookRefs) ? sec.hookRefs : undefined;
             const parsedSec = pageSectionSchema.safeParse({
               ...sec,
               actions: normalizedActions,
               stateObjects: normalizedStateObjects,
+              ...(secLocalHooks ? { localHooks: secLocalHooks } : {}),
+              ...(secHookRefs ? { hookRefs: secHookRefs } : {}),
             });
             if (parsedSec.success) {
-              return { ...parsedSec.data, actions: normalizedActions, stateObjects: normalizedStateObjects };
+              return {
+                ...parsedSec.data,
+                actions: normalizedActions,
+                stateObjects: normalizedStateObjects,
+                ...(secLocalHooks ? { localHooks: secLocalHooks } : {}),
+              };
             }
             return {
               id: sec.id ?? "section",
@@ -357,6 +375,7 @@ export async function fetchMcpCanvasElements(
               description: sec.description,
               actions: normalizedActions,
               stateObjects: normalizedStateObjects,
+              ...(secLocalHooks ? { localHooks: secLocalHooks } : {}),
             };
           })
         : undefined;
@@ -542,6 +561,26 @@ export async function fetchMcpCanvasElements(
         : undefined;
     const framework =
       "framework" in rawData && rawData.framework === "better_auth" ? "better_auth" : undefined;
+    const parsedReactHooks =
+      "reactHooks" in rawData && Array.isArray(rawData.reactHooks)
+        ? z.array(hookItemSchema).safeParse(rawData.reactHooks)
+        : undefined;
+    const reactHooks: HookItem[] | undefined = parsedReactHooks?.success
+      ? parsedReactHooks.data
+      : undefined;
+    const parsedLocalHooks =
+      "localHooks" in rawData && Array.isArray(rawData.localHooks)
+        ? z.array(hookItemSchema).safeParse(rawData.localHooks)
+        : undefined;
+    const localHooks: HookItem[] | undefined = parsedLocalHooks?.success
+      ? parsedLocalHooks.data
+      : undefined;
+    const zoneId =
+      "zoneId" in rawData && typeof rawData.zoneId === "string" ? rawData.zoneId : undefined;
+    const targetWebAppId =
+      "targetWebAppId" in rawData && typeof rawData.targetWebAppId === "string"
+        ? rawData.targetWebAppId
+        : undefined;
 
     const normalized: NonNullable<RawNodeRecord["data"]> = {
       label: rawData.label ?? n.nodeId,
@@ -587,6 +626,10 @@ export async function fetchMcpCanvasElements(
       customDependencies,
       transformerHelpers,
       framework,
+      ...(reactHooks ? { reactHooks } : {}),
+      ...(localHooks ? { localHooks } : {}),
+      ...(zoneId ? { zoneId } : {}),
+      ...(targetWebAppId ? { targetWebAppId } : {}),
     };
 
     return {

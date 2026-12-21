@@ -3,6 +3,8 @@ import {
   buildTypesNodeData,
   generateCanvasId,
   getWebAppZoneHandleId,
+  parseHookHandleId,
+  parseSectionHookInHandle,
   resolveConnectionSideEffects,
   type BackendEdgeType,
   type BackendNodeType,
@@ -186,6 +188,36 @@ function resolveEndpointOwnerNode(
   };
 }
 
+function resolveHookItemOwnerNode(
+  candidateId: string,
+  nodes: readonly CanvasNodeRecord[],
+): { nodeId: string; handleId: string } | undefined {
+  const parsed = parseHookHandleId(candidateId);
+  if (!parsed) return undefined;
+  for (const node of nodes) {
+    if (node.type !== "hook" || !Array.isArray(node.data?.reactHooks)) continue;
+    if (node.data.reactHooks.some((h) => h?.id === parsed.hookId)) {
+      return { nodeId: node.id, handleId: candidateId };
+    }
+  }
+  return undefined;
+}
+
+function resolveSectionHookOwnerNode(
+  candidateId: string,
+  nodes: readonly CanvasNodeRecord[],
+): { nodeId: string; handleId: string } | undefined {
+  const parsed = parseSectionHookInHandle(candidateId);
+  if (!parsed) return undefined;
+  for (const node of nodes) {
+    if (node.type !== "webPage" || !Array.isArray(node.data?.sections)) continue;
+    if (node.data.sections.some((s) => s?.id === parsed.sectionId)) {
+      return { nodeId: node.id, handleId: candidateId };
+    }
+  }
+  return undefined;
+}
+
 function resolveWebPageActionOwnerNode(
   candidateId: string,
   nodes: readonly CanvasNodeRecord[],
@@ -323,6 +355,7 @@ export async function applyConnectionWithEffects({
       resolveWebPageActionOwnerNode(sourceNodeId, nodes) ??
       resolveEndpointOwnerNode(sourceNodeId, endpoints) ??
       resolveStateStoreFieldOwnerNode(sourceNodeId, nodes) ??
+      resolveHookItemOwnerNode(sourceNodeId, nodes) ??
       resolveWebAppZoneOwnerNode(sourceNodeId, nodes) ??
       resolveWebSocketItemOwnerNode(sourceNodeId, nodes);
     if (resolved) {
@@ -339,7 +372,9 @@ export async function applyConnectionWithEffects({
     const resolved =
       resolveEndpointOwnerNode(targetNodeId, endpoints) ??
       resolveWebPageActionOwnerNode(targetNodeId, nodes) ??
+      resolveSectionHookOwnerNode(targetNodeId, nodes) ??
       resolveStateStoreFieldOwnerNode(targetNodeId, nodes) ??
+      resolveHookItemOwnerNode(targetNodeId, nodes) ??
       resolveWebAppZoneOwnerNode(targetNodeId, nodes) ??
       resolveWebSocketItemOwnerNode(targetNodeId, nodes);
     if (resolved) {
