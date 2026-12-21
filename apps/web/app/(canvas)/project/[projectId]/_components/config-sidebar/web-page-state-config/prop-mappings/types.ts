@@ -18,7 +18,6 @@ export interface BasePropsConfigProps {
   displayLabel: string;
   effectiveStoreName?: string;
   effectiveStoreId?: string;
-  boundValueStateName?: string;
   capitalizedState?: string;
   defaultSetterName?: string;
 }

@@ -699,7 +699,7 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                     )}
 
                     {/* Bound State Variable */}
-                    {comp.valueStateName && comp.componentType !== "sidebar" && comp.componentType !== "topbar" ? (
+                    {comp.valueStateName && comp.componentType !== "button" && comp.componentType !== "sidebar" && comp.componentType !== "topbar" ? (
                       <span
                         title={`Bound to state: ${comp.valueStateName}`}
                         className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 max-w-[130px] truncate"

@@ -748,6 +748,13 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
           elementType: type,
           variant: type === "button" ? "default" : type === "badge" ? "secondary" : undefined,
           triggerEvent: type === "button" ? "click" : "change",
+          ...(type === "button"
+            ? {
+                valueStateName: undefined,
+                valueStoreName: undefined,
+                valueSourceType: undefined,
+              }
+            : {}),
         });
       }
       toast.success(`Changed to ${typeLabel}`);
@@ -2049,7 +2056,6 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         stateType={activeBindingStateType}
         storeName={activeElement.valueStoreName}
         storeId={activeSelectedStore?.id}
-        boundValueStateName={activeElement.valueStateName}
         availableActions={availableActions}
         availableStateVars={availableStateVars}
         stateStoreNodes={stateStores}

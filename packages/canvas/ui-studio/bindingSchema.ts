@@ -136,7 +136,6 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
         ],
       },
       { key: "loading", label: "Loading", kind: "boolean", category: "guard", defaultValue: false },
-      { key: "value", label: "Bound State Variable", kind: "text", category: "input" },
       ...COMMON_GUARD_PROPS,
     ],
     events: [{ event: "click", label: "On Click" }],
