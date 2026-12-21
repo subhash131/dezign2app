@@ -25,6 +25,7 @@ import {
   LIGHT_PREVIEW_CSS_VARS,
   LIGHT_PREVIEW_POPOVER_STYLE,
   StudioOverlayKindContext,
+  StudioPreviewThemeContext,
 } from "./StudioBrickRenderer";
 import { StudioNodeRenderer } from "./StudioNodeRenderer";
 import { StudioDropTarget } from "./studioInteractions";
@@ -114,6 +115,12 @@ export function StudioOverlaySubArtboard({
   const overlayDescription = overlayNode.overlayConfig?.description || "";
   const overlaySlot = overlayNode.slots?.overlay;
   const hasSlotChildren = Boolean(overlaySlot && overlaySlot.children.length > 0);
+  const previewTheme = React.useContext(StudioPreviewThemeContext);
+  const resolvedCssVars =
+    previewTheme?.themeStyle ?? (!darkPreview ? LIGHT_PREVIEW_CSS_VARS : undefined);
+  const resolvedPopoverStyle =
+    (previewTheme?.themeStyle as typeof LIGHT_PREVIEW_POPOVER_STYLE | undefined) ??
+    (!darkPreview ? LIGHT_PREVIEW_POPOVER_STYLE : undefined);
 
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   const virtualTriggerRef = useRef<HTMLElement | null>(null);
@@ -307,7 +314,7 @@ export function StudioOverlaySubArtboard({
         <div
           ref={setPortalContainer}
           className={cn(darkPreview ? "dark" : "")}
-          style={!darkPreview ? LIGHT_PREVIEW_CSS_VARS : undefined}
+          style={resolvedCssVars}
         />
         <Popover open={true} modal={false}>
           {hasAnchoredTrigger ? (
@@ -331,7 +338,7 @@ export function StudioOverlaySubArtboard({
             }}
             onClick={stopProp}
             className={cn("z-[10051]", themeSurface)}
-            style={!darkPreview ? LIGHT_PREVIEW_POPOVER_STYLE : undefined}
+            style={resolvedPopoverStyle}
           >
             {!hasCustomPopoverContent &&
               !hasCustomPopoverHeader &&
@@ -361,7 +368,7 @@ export function StudioOverlaySubArtboard({
         <div
           ref={setPortalContainer}
           className={cn(darkPreview ? "dark" : "")}
-          style={!darkPreview ? LIGHT_PREVIEW_CSS_VARS : undefined}
+          style={resolvedCssVars}
         />
         <Popover open={true} modal={false}>
           {hasAnchoredTrigger ? (
@@ -388,7 +395,7 @@ export function StudioOverlaySubArtboard({
               "z-[10051] w-44 min-w-36 rounded-lg p-1 text-xs shadow-md ring-1 ring-foreground/10 gap-0",
               themeSurface,
             )}
-            style={!darkPreview ? LIGHT_PREVIEW_POPOVER_STYLE : undefined}
+            style={resolvedPopoverStyle}
           >
             <StudioOverlayKindContext.Provider value={{ kind: "dropdown-menu", inPortal: false }}>
               {hasSlotChildren ? (
@@ -439,6 +446,7 @@ export function StudioOverlaySubArtboard({
       >
         <div
           onClick={stopProp}
+          style={resolvedCssVars}
           className={cn(
             "w-80 rounded-xl p-3.5 text-xs shadow-xl ring-1 ring-foreground/10 border border-border space-y-2",
             themeSurface,
@@ -471,7 +479,7 @@ export function StudioOverlaySubArtboard({
       >
         <div
           onClick={stopProp}
-          style={!darkPreview ? (LIGHT_PREVIEW_POPOVER_STYLE as React.CSSProperties) : undefined}
+          style={resolvedCssVars}
           className={cn(
             "w-full rounded-xl p-4 shadow-2xl ring-1 ring-foreground/10 grid gap-3",
             isSmall ? "max-w-64" : "max-w-xs sm:max-w-sm",
@@ -519,6 +527,7 @@ export function StudioOverlaySubArtboard({
     >
       <div
         onClick={stopProp}
+        style={resolvedCssVars}
         className={cn(
           "w-full max-w-md rounded-xl p-5 shadow-2xl ring-1 ring-foreground/10 border border-border space-y-4 relative",
           themeSurface,

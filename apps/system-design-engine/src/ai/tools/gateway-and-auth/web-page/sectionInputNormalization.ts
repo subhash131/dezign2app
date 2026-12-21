@@ -1,3 +1,7 @@
+import {
+  hookReducerActionSchema,
+  reactHookTypeSchema,
+} from "@workspace/canvas";
 import { z } from "zod";
 import { isPlainObject, pickNonEmptyString, stripNullishFields } from "../helpers";
 
@@ -84,6 +88,13 @@ const STEP_TYPE_ALIAS_MAP: Record<string, string> = {
   clear_form: "reset_form",
   set_query_params: "update_query_params",
   query_params: "update_query_params",
+  hook: "hook_call",
+  call_hook: "hook_call",
+  invoke_hook: "hook_call",
+  set_hook: "hook_call",
+  dispatch_hook: "hook_call",
+  use_hook: "hook_call",
+  hook_invoke: "hook_call",
   branch: "condition",
   if: "condition",
   check: "condition",
@@ -159,6 +170,17 @@ function normalizeActionStepType(rawStep: Record<string, unknown>): string | und
   }
   if (rawStep.storageNodeId !== undefined || rawStep.bucketId !== undefined) {
     return "storage_put";
+  }
+  if (
+    rawStep.hookId !== undefined ||
+    rawStep.hookNodeId !== undefined ||
+    rawStep.hookCallMode !== undefined ||
+    rawStep.hookSetterName !== undefined ||
+    rawStep.hookActionName !== undefined ||
+    rawStep.hookBindings !== undefined ||
+    rawStep.hookValueSource !== undefined
+  ) {
+    return "hook_call";
   }
   if (rawStep.conditionExpr !== undefined) return "condition";
   return undefined;
@@ -251,6 +273,32 @@ function normalizeActionStepItem(raw: unknown): unknown {
     const normalized = normalizeFieldSource(next.stateValueSource);
     if (normalized) next.stateValueSource = normalized;
     else delete next.stateValueSource;
+  }
+
+  if (next.hookValueSource !== undefined) {
+    const normalized = normalizeFieldSource(next.hookValueSource);
+    if (normalized) next.hookValueSource = normalized;
+    else delete next.hookValueSource;
+  }
+
+  const parsedHookBindings = parseJsonIfString(next.hookBindings);
+  if (Array.isArray(parsedHookBindings)) {
+    next.hookBindings = parsedHookBindings.map((b) => {
+      if (!isPlainObject(b)) return b;
+      const nb = stripNullishFields(b);
+      const argName = pickNonEmptyString(nb.argName, nb.paramName, nb.name, nb.targetField);
+      if (argName) nb.argName = argName;
+      const normalizedSource = normalizeFieldSource(nb.source);
+      if (normalizedSource) {
+        nb.source = normalizedSource;
+      } else {
+        const stateKey = pickNonEmptyString(nb.stateKey, nb.stateName);
+        nb.source = stateKey
+          ? { kind: "state_var", stateKey }
+          : { kind: "literal", value: String(nb.value ?? "") };
+      }
+      return nb;
+    });
   }
 
   if (typeof next.stateTargetKind === "string") {
@@ -433,6 +481,33 @@ export function normalizeUpsertWebPageSectionInput(raw: unknown): unknown {
     });
   }
 
+  const parsedHookRefs = parseJsonIfString(next.hookRefs ?? next.includedHooks);
+  if (Array.isArray(parsedHookRefs)) {
+    next.hookRefs = parsedHookRefs.map((ref) => {
+      if (typeof ref === "string") {
+        return { hookName: ref.trim() };
+      }
+      if (!isPlainObject(ref)) return ref;
+      const nr = stripNullishFields(ref);
+      const hookName = pickNonEmptyString(nr.hookName, nr.name);
+      if (hookName) nr.hookName = hookName;
+      return nr;
+    });
+  }
+
+  const parsedLocalHooks = parseJsonIfString(next.localHooks ?? next.hooks);
+  if (Array.isArray(parsedLocalHooks)) {
+    next.localHooks = parsedLocalHooks.map((h) => {
+      if (!isPlainObject(h)) return h;
+      const nh = stripNullishFields(h);
+      const name = pickNonEmptyString(nh.name, nh.hookName, nh.label);
+      if (name) nh.name = name;
+      const hookType = pickNonEmptyString(nh.hookType, nh.type);
+      if (hookType) nh.hookType = hookType;
+      return nh;
+    });
+  }
+
   return next;
 }
 
@@ -454,6 +529,90 @@ export const upsertWebPageSectionBaseSchema = z.object({
     .boolean()
     .optional()
     .describe("Set true to remove all existing stateObjects from this section"),
+  hookRefs: z
+    .array(
+      z.object({
+        hookNodeId: z.string().optional().describe("Shared App/Zone HookNode ID"),
+        hookId: z.string().optional().describe("Hook item ID inside the HookNode"),
+        hookName: z.string().optional().describe("Hook name to resolve against accessible HookNodes"),
+        hookType: z.string().optional(),
+        hookScope: z.enum(["app", "zone"]).optional(),
+      }),
+    )
+    .optional()
+    .describe("Shared App/Zone HookNode items to include in this section (wires hook-out -> section-hook-in)"),
+  removeHookRefNames: z
+    .array(z.string())
+    .optional()
+    .describe("Optional hookRefs[].hookName values to remove from this section"),
+  removeHookRefIds: z
+    .array(z.string())
+    .optional()
+    .describe("Optional hookRefs[].hookId values to remove from this section"),
+  clearHookRefs: z
+    .boolean()
+    .optional()
+    .describe("Set true to remove all existing hookRefs from this section"),
+  localHooks: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        name: z.string().describe("Variable or hook name, e.g. 'filterText', 'filteredItems', 'inputRef'"),
+        hookType: reactHookTypeSchema.default("useState"),
+        description: z.string().optional(),
+        valueType: z.string().optional(),
+        setterName: z.string().optional(),
+        initialValue: z.string().optional(),
+        deps: z.array(z.string()).optional(),
+        effectTrigger: z.enum(["mount", "deps", "render"]).optional(),
+        providerName: z.string().optional(),
+        actions: z
+          .array(hookReducerActionSchema.extend({ id: z.string().optional() }))
+          .optional(),
+        inputParams: z
+          .array(
+            z.object({
+              id: z.string().optional(),
+              name: z.string(),
+              type: z.string(),
+              required: z.boolean().optional(),
+              defaultValue: z.string().optional(),
+              description: z.string().optional(),
+            }),
+          )
+          .optional(),
+        returnSchema: z
+          .array(
+            z.object({
+              id: z.string().optional(),
+              name: z.string(),
+              type: z.string(),
+              required: z.boolean().optional(),
+              description: z.string().optional(),
+            }),
+          )
+          .optional(),
+        logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
+        prompt: z.string().optional(),
+        code: z.string().optional(),
+        actionSteps: z.array(z.any()).optional(),
+        hasCleanup: z.boolean().optional(),
+        cleanupMode: z.enum(["natural_language", "code", "steps"]).optional(),
+        cleanupPrompt: z.string().optional(),
+        cleanupCode: z.string().optional(),
+        cleanupSteps: z.array(z.any()).optional(),
+      }),
+    )
+    .optional()
+    .describe("Section-scoped React hooks (useState, useMemo, useCallback, useRef, useReducer, useEffect, useContext, etc.)"),
+  removeLocalHookNames: z
+    .array(z.string())
+    .optional()
+    .describe("Optional localHooks[].name values to remove from this section"),
+  clearLocalHooks: z
+    .boolean()
+    .optional()
+    .describe("Set true to remove all existing localHooks from this section"),
   stateObjects: z
     .array(
       z.object({
@@ -519,6 +678,7 @@ export const upsertWebPageSectionBaseSchema = z.object({
                     "api_call",
                     "auth",
                     "state_mutation",
+                    "hook_call",
                     "navigation",
                     "notification",
                     "reset_form",
@@ -552,6 +712,27 @@ export const upsertWebPageSectionBaseSchema = z.object({
                 stateKey: z.string().optional(),
                 stateUpdateType: z.string().optional(),
                 stateValueSource: z.object({ kind: z.string() }).passthrough().optional(),
+                hookNodeId: z
+                  .string()
+                  .optional()
+                  .describe("Source HookNode ID, 'local:section:<sectionId>', or 'local:page:<pageId>'"),
+                hookId: z.string().optional(),
+                hookName: z.string().optional(),
+                hookScope: z.enum(["app", "zone"]).optional(),
+                hookType: z.string().optional(),
+                hookCallMode: z.enum(["setter", "dispatch", "call"]).optional(),
+                hookSetterName: z.string().optional(),
+                hookActionName: z.string().optional(),
+                hookValueSource: z.object({ kind: z.string() }).passthrough().optional(),
+                hookBindings: z
+                  .array(
+                    z.object({
+                      argName: z.string(),
+                      source: z.object({ kind: z.string() }).passthrough(),
+                    }),
+                  )
+                  .optional(),
+                outputVariable: z.string().optional(),
                 navType: z.enum(["route", "page"]).optional(),
                 targetRoute: z.string().optional(),
                 targetPageId: z.string().optional(),

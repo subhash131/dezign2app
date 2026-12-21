@@ -1239,9 +1239,12 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
                     : undefined,
               )}
               style={
-                previewTheme && !previewTheme.darkPreview
+                (previewTheme?.themeStyle as
+                  | typeof LIGHT_PREVIEW_POPOVER_STYLE
+                  | undefined) ??
+                (previewTheme && !previewTheme.darkPreview
                   ? LIGHT_PREVIEW_POPOVER_STYLE
-                  : undefined
+                  : undefined)
               }
             >
               <StudioPopoverContext.Provider value={true}>
@@ -1277,7 +1280,12 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             ? "bg-white text-zinc-900"
             : undefined;
         const dropdownThemeStyle =
-          previewTheme && !previewTheme.darkPreview ? LIGHT_PREVIEW_POPOVER_STYLE : undefined;
+          (previewTheme?.themeStyle as
+            | typeof LIGHT_PREVIEW_POPOVER_STYLE
+            | undefined) ??
+          (previewTheme && !previewTheme.darkPreview
+            ? LIGHT_PREVIEW_POPOVER_STYLE
+            : undefined);
         const overlayChildren = slots?.overlay?.children || [];
         const canMapAsMenuItems =
           hasOverlayChildren &&
@@ -1425,9 +1433,12 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
                     : undefined,
               )}
               style={
-                previewTheme && !previewTheme.darkPreview
+                (previewTheme?.themeStyle as
+                  | typeof LIGHT_PREVIEW_POPOVER_STYLE
+                  | undefined) ??
+                (previewTheme && !previewTheme.darkPreview
                   ? LIGHT_PREVIEW_POPOVER_STYLE
-                  : undefined
+                  : undefined)
               }
             >
               {hasOverlayChildren ? (

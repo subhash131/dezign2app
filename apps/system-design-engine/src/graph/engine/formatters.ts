@@ -1,4 +1,5 @@
 import {
+  parseSectionHookInHandle,
   WEBSOCKET_HANDLE_PREFIXES,
   WEBSOCKET_SECTION_METADATA,
   type BackendNodeData,
@@ -62,6 +63,17 @@ export function resolveHandleLabel(
     const keys = data?.keys || [];
     const key = keys.find((k) => k.id === kId);
     return key?.name ? `storageKey: ${key.name}` : handleId;
+  }
+
+  // WebPage section hook handles (section-hook-in:<sectionId>:<hookId>)
+  const parsedSectionHook = parseSectionHookInHandle(handleId);
+  if (parsedSectionHook) {
+    const sections = data?.sections || [];
+    const sec = sections.find((s) => s.id === parsedSectionHook.sectionId);
+    const secLabel = sec?.name || parsedSectionHook.sectionId;
+    const ref = sec?.hookRefs?.find((r) => r.hookId === parsedSectionHook.hookId);
+    const hookLabel = ref?.hookName || parsedSectionHook.hookId;
+    return `section(${secLabel}): hook ${hookLabel}`;
   }
 
   // WebPage section state handles

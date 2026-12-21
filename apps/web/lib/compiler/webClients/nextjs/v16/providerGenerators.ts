@@ -1,4 +1,4 @@
-import { CompiledFile } from "@workspace/canvas/types";
+import { CompiledFile, ThemeDesignTokens } from "@workspace/canvas/types";
 
 export interface CustomProviderEntry {
   providerSymbol: string;
@@ -15,6 +15,7 @@ export function resolveAppProviders(
   libraries: string[] = [],
   forceProviders: boolean = false,
   customProviders: CustomProviderEntry[] = [],
+  themeTokens?: ThemeDesignTokens,
 ): ResolvedProvidersResult {
   const libSet = new Set(libraries.map((l) => l.trim().toLowerCase()));
 
@@ -88,7 +89,13 @@ export function resolveAppProviders(
   }
 
   if (hasNextThemes) {
-    wrappedJsx = `    <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+    const defaultThemeAttr =
+      themeTokens?.darkModeDefault !== undefined
+        ? themeTokens.darkModeDefault
+          ? "dark"
+          : "light"
+        : "system";
+    wrappedJsx = `    <ThemeProvider attribute="class" defaultTheme="${defaultThemeAttr}" enableSystem>
       ${wrappedJsx}
     </ThemeProvider>`;
   }

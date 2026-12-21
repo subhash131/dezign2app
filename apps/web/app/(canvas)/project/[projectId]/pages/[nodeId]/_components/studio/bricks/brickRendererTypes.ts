@@ -50,6 +50,7 @@ export const LIGHT_PREVIEW_POPOVER_STYLE =
 
 export const StudioPreviewThemeContext = React.createContext<{
   darkPreview: boolean;
+  themeStyle?: React.CSSProperties;
 } | null>(null);
 
 export const StudioOverlayPortalContext = React.createContext<HTMLElement | null>(null);
@@ -264,7 +265,7 @@ export interface StudioBrickRenderContext {
   customComponents: CustomStudioComponent[];
   fillSidebarWidth?: boolean;
   disableSidebarWidthTransition: boolean;
-  previewTheme: { darkPreview: boolean } | null;
+  previewTheme: { darkPreview: boolean; themeStyle?: React.CSSProperties } | null;
   inPopoverContext: boolean;
   tabsContext: StudioTabsContextValue | null;
   accordionContext: StudioAccordionContextValue | null;

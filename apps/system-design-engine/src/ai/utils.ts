@@ -5,10 +5,14 @@ import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   DEFAULT_AUTH_FRAMEWORK,
   DEFAULT_BETTER_AUTH_VERSION,
+  canUseHookInScope,
   endpointSchema,
   flattenAllPipelineSteps,
   generateCanvasId,
   getEmailTemplateOutHandle,
+  getHookInHandle,
+  getHookOutHandle,
+  getSectionHookInHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
@@ -16,6 +20,7 @@ import {
   getWebPageActionInHandle,
   getWebPageActionOutHandle,
   isBackendNode,
+  resolveEffectiveShareMode,
   toPascalCase,
   toVarName,
   WEBSOCKET_HANDLE_PREFIXES,
@@ -1317,6 +1322,17 @@ export function formatCanvasState(
         `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}, ${isDisconnected ? "connected=false (DISCONNECTED: not connected to any WebApp node)" : `connectedWebAppId=${connectedWebAppId}`}`,
       );
       lines.push(`  handles: target=\`page-in\``);
+      const pageLocalHooks = Array.isArray(data.localHooks) ? data.localHooks : [];
+      if (pageLocalHooks.length > 0) {
+        lines.push(
+          `  localHooks: ${pageLocalHooks
+            .map(
+              (h) =>
+                `${h.name}:${h.hookType || "useState"}(id="${h.id}"${h.valueType ? `, valueType="${h.valueType}"` : ""}${h.setterName ? `, setter="${h.setterName}"` : ""})`,
+            )
+            .join(", ")}`,
+        );
+      }
       const sections = data.sections || [];
       for (const sec of sections) {
         lines.push(`  section "${sec.name}" [secId: \`${sec.id}\`]`);
@@ -1326,6 +1342,26 @@ export function formatCanvasState(
               .map(
                 (st) =>
                   `${st.name}:${st.type || "any"}(id="${st.id}", inHandle="${getSectionStateInHandle(sec.id, st.id)}")`,
+              )
+              .join(", ")}`,
+          );
+        }
+        if (Array.isArray(sec.hookRefs) && sec.hookRefs.length > 0) {
+          lines.push(
+            `    hookRefs: ${sec.hookRefs
+              .map(
+                (ref) =>
+                  `${ref.hookName || ref.hookId}[hookNodeId="${ref.hookNodeId}", hookId="${ref.hookId}", scope=${ref.hookScope || "zone"}, inHandle="${getSectionHookInHandle(sec.id, ref.hookId)}"]`,
+              )
+              .join(", ")}`,
+          );
+        }
+        if (Array.isArray(sec.localHooks) && sec.localHooks.length > 0) {
+          lines.push(
+            `    localHooks: ${sec.localHooks
+              .map(
+                (h) =>
+                  `${h.name}:${h.hookType || "useState"}(id="${h.id}"${h.valueType ? `, valueType="${h.valueType}"` : ""}${h.setterName ? `, setter="${h.setterName}"` : ""}${h.effectTrigger ? `, trigger=${h.effectTrigger}` : ""})`,
               )
               .join(", ")}`,
           );
@@ -1349,6 +1385,16 @@ export function formatCanvasState(
                             ? legacy.url
                             : "";
                       return [stType, m, r].filter(Boolean).join(" ");
+                    }
+                    if (stType === "hook_call") {
+                      const hStep = st as {
+                        hookName?: string;
+                        hookCallMode?: string;
+                        hookSetterName?: string;
+                      };
+                      const hTarget = hStep.hookSetterName || hStep.hookName || "hook";
+                      const hMode = hStep.hookCallMode ? `(${hStep.hookCallMode})` : "";
+                      return `hook_call ${hTarget}${hMode}`;
                     }
                     if (stType === "navigation" && typeof st.targetRoute === "string") {
                       return `navigation ${st.targetRoute}`;
@@ -1435,13 +1481,42 @@ export function formatCanvasState(
         `  engine=${data.storageEngine || "localStorage"}, keys=[${keys.map((k) => `${k.name}:${k.type}(id="${k.id}")`).join(", ")}]`,
       );
     } else if (type === "hook") {
-      const hooks = Array.isArray(data.reactHooks)
-        ? data.reactHooks
-            .map((h: { id?: string; name?: string; hookType?: string }) => `${h.name ?? h.id}:${h.hookType ?? "custom"}`)
-            .join(", ")
-        : "";
+      const hookScope = data.scope === "app" ? "app" : "zone";
+      const hookItems = Array.isArray(data.reactHooks) ? data.reactHooks : [];
+      const hooks = hookItems
+        .map((h) => {
+          const hId = h.id ?? "";
+          const hName = h.name ?? hId;
+          const hType = h.hookType ?? "custom";
+          const isValidScope = canUseHookInScope(hType, hookScope);
+          if (!isValidScope) {
+            detectedErrors.push(
+              `HookNode "${label}" [id: \`${nid}\`] contains component-local hook "${hName}" (${hType}) which is disallowed at ${hookScope} scope (move to WebPage/Section localHooks).`,
+            );
+          }
+          const shareMode = isValidScope
+            ? resolveEffectiveShareMode(
+                { hookType: hType, shareMode: h.shareMode, targetEndpointId: h.targetEndpointId, name: hName },
+                hookScope,
+              )
+            : h.shareMode || "inline";
+          const handles = hId
+            ? `, out="${getHookOutHandle(hId)}", in="${getHookInHandle(hId)}"`
+            : "";
+          const stepFlow = Array.isArray(h.actionSteps) && h.actionSteps.length > 0
+            ? `, steps=[${h.actionSteps
+                .map((st: { type?: string; defineHookType?: string; defineHookVarName?: string }) =>
+                  st.type === "define_hook"
+                    ? `define_hook ${st.defineHookType || "useState"}(${st.defineHookVarName || "value"})`
+                    : st.type || "step",
+                )
+                .join(" -> ")}]`
+            : "";
+          return `${hName}:${hType}(id="${hId}", mode=${shareMode}${h.valueType ? `, valueType="${h.valueType}"` : ""}${stepFlow}${handles})`;
+        })
+        .join(", ");
       lines.push(
-        `  scope=${data.scope ?? "zone"}, zoneId=${data.zoneId ?? ""}, reactHooks=[${hooks}]`,
+        `  scope=${hookScope}, zoneId=${data.zoneId ?? ""}${data.targetWebAppId ? `, targetWebAppId=${data.targetWebAppId}` : ""}, reactHooks=[${hooks}]`,
       );
     } else if (type === "service" || type === "serverless" || type === "api_gateway") {
       const roleLabel =

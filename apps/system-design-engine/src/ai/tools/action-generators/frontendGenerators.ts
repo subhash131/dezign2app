@@ -19,6 +19,7 @@ import {
 } from "../gateway-and-auth/helpers";
 import { upsertWebPageSectionBaseSchema } from "../gateway-and-auth/web-page/sectionInputNormalization";
 import { sliceAuthAndWebAppContext, sliceFrontendContext } from "./canvasSlice";
+import { hookActionStepSchema } from "../frontendState";
 import {
   extractAnchorDetails,
   findEndpointOnCanvas,
@@ -759,6 +760,8 @@ export const upsertWebPageSectionGenerator = defineActionGenerator({
     hasNonEmptyStringProp(raw, "name") &&
     (hasNonEmptyArrayProp(raw, "actions") ||
       hasNonEmptyArrayProp(raw, "stateObjects") ||
+      hasNonEmptyArrayProp(raw, "hookRefs") ||
+      hasNonEmptyArrayProp(raw, "localHooks") ||
       hasNonEmptyArrayProp(raw, "componentBindings")),
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
@@ -787,7 +790,7 @@ export const upsertWebPageSectionGenerator = defineActionGenerator({
       toolName: "upsert_web_page_section",
       semanticSchema: upsertWebPageSectionBaseSchema.omit({ webPageNodeId: true, sectionId: true }),
       systemPrompt:
-        "Design this WebPage section's `stateObjects[]` (bind shared slices via `storeId`+`fieldId` and non-primitives via `customTypeId`), declarative `actions[]` (`onMount`, `submit`, `click`, `sse`, `websocket` with `actionSteps[]`: `api_call`, `websocket_emit`, `state_mutation`, `navigation`, `notification`, `auth`, `browser_storage`, `storage_put`, `condition`), and `componentBindings[]`. NEVER emit `custom_code`.",
+        "Design this WebPage section's `stateObjects[]` (bind shared slices via `storeId`+`fieldId` and non-primitives via `customTypeId`), `hookRefs[]` (include shared App/Zone HookNode items by `hookNodeId`+`hookId`/`hookName`), `localHooks[]` (section-scoped React hooks like `useState`, `useMemo`, `useCallback`, `useRef`, `useReducer`, `useEffect`, `useContext`), declarative `actions[]` (`onMount`, `submit`, `click`, `sse`, `websocket` with `actionSteps[]`: `api_call`, `websocket_emit`, `state_mutation`, `hook_call`, `navigation`, `notification`, `auth`, `browser_storage`, `storage_put`, `condition`), and `componentBindings[]`. NEVER emit `custom_code`.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
       config,
     });
@@ -1050,12 +1053,16 @@ export const upsertBrowserStorageGenerator = defineActionGenerator({
 const customHookOutputSchema = z.object({
   nodeId: z.string().optional(),
   label: z.string().optional(),
-  hookName: z.string(),
+  hookName: z.string().optional(),
   scope: z.enum(["app", "zone"]).default("zone"),
   zoneId: z.string().optional(),
-  hookType: reactHookTypeSchema.optional(),
+  hookType: z.enum(["custom", "useSyncExternalStore", "useContext"]).optional(),
+  shareMode: z.enum(["provider", "custom-hook"]).optional(),
   targetWebAppId: z.string().optional(),
   description: z.string().optional(),
+  valueType: z.string().optional(),
+  initialValue: z.string().optional(),
+  providerName: z.string().optional(),
   inputParams: z
     .array(
       parameterInputSchema
@@ -1070,10 +1077,23 @@ const customHookOutputSchema = z.object({
         .extend({ name: z.string(), type: z.string() }),
     )
     .optional(),
-  logicMode: z.enum(["natural_language", "code"]).optional(),
+  logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
   prompt: z.string().optional(),
   code: z.string().optional(),
+  actionSteps: z.array(hookActionStepSchema).optional(),
+  hasCleanup: z.boolean().optional(),
+  cleanupSteps: z.array(hookActionStepSchema).optional(),
   attachToWebPageIds: z.array(z.string()).optional(),
+  attachToSections: z
+    .array(
+      z.object({
+        webPageNodeId: z.string(),
+        sectionId: z.string().optional(),
+        sectionName: z.string().optional(),
+        hookName: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
 
 const customHookIntentSchema = z
@@ -1100,7 +1120,7 @@ export const upsertCustomHookGenerator = defineActionGenerator({
       toolName: "upsert_custom_hook",
       semanticSchema: customHookOutputSchema.omit({ nodeId: true, targetWebAppId: true }),
       systemPrompt:
-        "Design the React custom hook (`hookName` starting with 'use', `inputParams`, `returnSchema`, `logicMode`, `prompt`, `attachToWebPageIds`).",
+        "Design a shared App/Zone HookNode item (`hookName` starting with 'use', `scope`: 'app'|'zone', `zoneId` if zone, `hookType`: ONLY 'custom' | 'useSyncExternalStore' | 'useContext', `shareMode`: 'provider'|'custom-hook', `inputParams`, `returnSchema`, `logicMode`: 'steps'|'natural_language'|'code', `actionSteps` [for `hookType: 'custom'`, use `{ type: 'define_hook', defineHookType, defineHookVarName, defineHookSetterName, defineHookValueType, defineHookInitialValue, defineHookDeps, defineHookCode }` to declare internal useState/useReducer/useRef/useMemo/useCallback/useEffect hooks, plus `api_call`, `transform`, `state_mutation`, etc.], and `attachToSections` / `attachToWebPageIds`). Component-local hooks (useState, useMemo, useRef, useEffect) at page/section level belong in `upsert_web_page_section` `localHooks`, NOT as top-level items on HookNode.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints)}`,
       config,
     });
