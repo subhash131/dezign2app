@@ -7,4 +7,5 @@ export * from "./edges";
 export * from "./identityProviders";
 export * from "./simulation";
 export * from "./page-editor";
+export * from "./studio";
 export * from "./aiContext";

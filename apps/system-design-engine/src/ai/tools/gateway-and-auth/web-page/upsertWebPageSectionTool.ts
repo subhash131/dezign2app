@@ -63,6 +63,7 @@ import {
   wireActionWebRtcEmits,
   wireActionWebSocketEmits,
 } from "./sectionHelpers";
+import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import {
   normalizeUpsertWebPageSectionInput,
   upsertWebPageSectionBaseSchema,
@@ -1302,10 +1303,15 @@ export const upsertWebPageSectionTool = tool(
     );
 
     try {
-      await convexPatchNodeData(convex, projectId, page.id, {
-        sections: nextSections,
-        ...(hasWebSocketEmitStep ? { websocketEnabled: true } : {}),
-        ...(hasWebRtcEmitStep ? { webrtcEnabled: true } : {}),
+      await patchWebPageSectionsWithStudioSync({
+        convex,
+        projectId,
+        page,
+        nextSections,
+        extraPatch: {
+          ...(hasWebSocketEmitStep ? { websocketEnabled: true } : {}),
+          ...(hasWebRtcEmitStep ? { webrtcEnabled: true } : {}),
+        },
       });
     } catch (err) {
       logger.error(

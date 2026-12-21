@@ -754,7 +754,7 @@ export interface ToolCallLogArgs {
   storageProvider?: string;
   entityNodeId?: string;
   tableName?: string;
-  operation?: { name?: string };
+  operation?: string | { name?: string };
   operations?: Array<{ name?: string }>;
   redisSchemaNodeId?: string;
   collectionEntityId?: string;
@@ -766,6 +766,9 @@ export interface ToolCallLogArgs {
   componentName?: string;
   componentType?: string;
   webPageNodeId?: string;
+  webAppNodeId?: string;
+  mode?: string;
+  parentFrameId?: string;
   zone?: string;
   topics?: Array<{ name?: string }>;
   intent?: string;
@@ -893,7 +896,9 @@ export function formatToolCallLog(
     }
     case "upsert_entity_db_operation": {
       const opName =
-        safeArgs.operation?.name ||
+        (typeof safeArgs.operation === "object"
+          ? safeArgs.operation?.name
+          : undefined) ||
         (Array.isArray(safeArgs.operations)
           ? safeArgs.operations
               .map((o) => o?.name)
@@ -939,6 +944,19 @@ export function formatToolCallLog(
     }
     case "upsert_web_page_section":
       return `Page Section: ${safeArgs.name || safeArgs.label || "Section"}`;
+    case "inspect_studio_tree":
+      return `Inspect Studio: ${safeArgs.webPageNodeId || safeArgs.route || safeArgs.webAppNodeId || "Page"}`;
+    case "upsert_studio_tree":
+      return `Studio Tree: ${safeArgs.webPageNodeId || safeArgs.route || "Page"} (${safeArgs.mode || "replace_root"})`;
+    case "mutate_studio_node": {
+      const opLabel =
+        typeof safeArgs.operation === "string"
+          ? safeArgs.operation
+          : safeArgs.operation?.name || "mutate";
+      return `Studio ${opLabel}: ${safeArgs.targetNodeId || safeArgs.parentFrameId || "node"}`;
+    }
+    case "upsert_studio_theme_and_components":
+      return `Studio Theme/Components: ${safeArgs.webAppNodeId || "WebApp"}`;
     case "configure_auth":
     case "upsert_auth_node":
       return `Auth Server: ${safeArgs.label || "BetterAuth"}`;

@@ -63,6 +63,7 @@ interface PageAiPanelProps {
   onUnlock?: () => void;
   onClearHistory?: () => void;
   hasCustomCode?: boolean;
+  viewMode?: "design" | "code" | "preview" | "split";
   projectId?: string;
   nodeId?: string;
   activeConversationId?: string | null;
@@ -118,6 +119,7 @@ export function PageAiPanel({
   onUnlock,
   onClearHistory,
   hasCustomCode,
+  viewMode,
   projectId,
   nodeId,
   activeConversationId,
@@ -537,7 +539,9 @@ export function PageAiPanel({
                       AI Assistant for <span className="text-primary">{pageName}</span>
                     </p>
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
-                      Instruct the AI agent to edit TSX code, build responsive UI components, or fix styling. Changes will update the code editor and write to disk in real time.
+                      {viewMode === "design"
+                        ? "Instruct the AI agent to design Studio v2 layouts, Flexbox/Grid frames, Shadcn components, responsive overrides, or theme tokens in real time."
+                        : "Instruct the AI agent to edit TSX code, build responsive UI components, or fix styling. Changes will update the code editor and write to disk in real time."}
                     </p>
                   </div>
 
@@ -657,8 +661,10 @@ export function PageAiPanel({
                   disabled={isAiEditing || streaming}
                   placeholder={
                     isAiEditing
-                      ? "AI agent is editing code... Click Stop to cancel."
-                      : `Describe code changes for ${pageName}... (Enter to send)`
+                      ? "AI agent is editing... Click Stop to cancel."
+                      : viewMode === "design"
+                        ? `Describe Studio layout or theme changes for ${pageName}... (Enter to send)`
+                        : `Describe code changes for ${pageName}... (Enter to send)`
                   }
                   rows={3}
                   className="w-full text-xs bg-sidebar-accent border border-sidebar-border rounded-lg px-3 py-2 resize-none focus:outline-none focus:ring-1 focus:ring-primary text-sidebar-foreground placeholder:text-muted-foreground disabled:opacity-50 disabled:cursor-not-allowed font-sans"
@@ -709,7 +715,7 @@ export function PageAiPanel({
                       size="sm"
                       className="h-7 text-xs bg-primary hover:bg-primary/90 text-primary-foreground ml-auto flex items-center gap-1.5 shadow-sm font-medium"
                     >
-                      <Send className="w-3 h-3" /> Update Code
+                      <Send className="w-3 h-3" /> {viewMode === "design" ? "Update Studio" : "Update Code"}
                     </Button>
                   )}
                 </div>

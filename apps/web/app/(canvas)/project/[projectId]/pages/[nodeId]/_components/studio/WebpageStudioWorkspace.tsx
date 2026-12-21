@@ -357,6 +357,13 @@ interface WebpageStudioWorkspaceProps {
   allEdges: BackendEdge[];
   outputDir: string;
   onFilesSynced?: () => void;
+  externalStudioSyncVersion?: number;
+  onActiveTargetChange?: (target: {
+    nodeId: string;
+    pageName: string;
+    pageRoute: string;
+  }) => void;
+  onViewportChange?: (viewport: StudioBreakpoint) => void;
 }
 
 export function WebpageStudioWorkspace({
@@ -368,6 +375,9 @@ export function WebpageStudioWorkspace({
   allEdges,
   outputDir,
   onFilesSynced,
+  externalStudioSyncVersion,
+  onActiveTargetChange,
+  onViewportChange,
 }: WebpageStudioWorkspaceProps) {
   // Dedicated webpage_studio_documents + webpage_studio_nodes tables (never mutates canvas_backend_nodes)
   const dbStudioDocs = useQuery(api.canvas.getStudioDocumentsByProject, {
@@ -617,6 +627,34 @@ export function WebpageStudioWorkspace({
   const pageTitle = parsePageRoute(rawPageLabel) || rawPageLabel || "Page";
   const appPort = webAppNode?.data?.port || "3000";
   const pageUrl = `http://localhost:${appPort}${pageRoute}`;
+
+  useEffect(() => {
+    onActiveTargetChange?.({
+      nodeId: activeTargetNode.id,
+      pageName: pageTitle,
+      pageRoute,
+    });
+  }, [activeTargetNode.id, pageTitle, pageRoute, onActiveTargetChange]);
+
+  useEffect(() => {
+    onViewportChange?.(viewport);
+  }, [viewport, onViewportChange]);
+
+  const prevExternalSyncVersionRef = useRef(externalStudioSyncVersion ?? 0);
+  useEffect(() => {
+    const version = externalStudioSyncVersion ?? 0;
+    if (version !== prevExternalSyncVersionRef.current) {
+      prevExternalSyncVersionRef.current = version;
+      setLocalStudioDocs((prev) => {
+        const next = { ...prev };
+        delete next[activeTargetNode.id];
+        if (effectiveWebAppNode?.id) {
+          delete next[effectiveWebAppNode.id];
+        }
+        return next;
+      });
+    }
+  }, [externalStudioSyncVersion, activeTargetNode.id, effectiveWebAppNode?.id]);
 
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customSourceBinding, setCustomSourceBinding] =

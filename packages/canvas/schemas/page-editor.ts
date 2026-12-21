@@ -20,6 +20,9 @@ export const pageEditorDoneEventSchema = z.object({
   code: z.string(),
   plan: z.string().optional(),
   conversationId: z.string().optional(),
+  mode: z.enum(["code", "design"]).optional(),
+  targetNodeId: z.string().optional(),
+  studioUpdated: z.boolean().optional(),
 });
 
 export const pageEditorErrorEventSchema = z.object({
@@ -52,6 +55,9 @@ export type PageEditorChatMessage = z.infer<typeof pageEditorChatMessageSchema>;
 export const pageEditorRequestBodySchema = z.object({
   nodeId: z.string(),
   projectId: z.string(),
+  mode: z.enum(["code", "design"]).optional(),
+  targetNodeId: z.string().optional(),
+  viewport: z.enum(["desktop", "tablet", "mobile"]).optional(),
   currentCode: z.string().optional(),
   prompt: z.string(),
   pageName: z.string().optional(),

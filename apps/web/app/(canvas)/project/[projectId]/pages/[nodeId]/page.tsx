@@ -33,6 +33,7 @@ import {
   pageRouteToFolderPath,
   pageRouteToUrl,
   parsePageRoute,
+  type StudioBreakpoint,
 } from "@workspace/canvas";
 
 export default function PageEditorPage({
@@ -356,7 +357,24 @@ export default function PageEditorPage({
     }
   };
 
-  // 6. Hook: Conversation thread history & messages
+  // 6. Active Studio target (when switching in-place between Layouts & Pages) & sync version
+  const [studioTarget, setStudioTarget] = useState<{
+    nodeId: string;
+    pageName: string;
+    pageRoute: string;
+  }>({
+    nodeId,
+    pageName,
+    pageRoute,
+  });
+  const [studioViewport, setStudioViewport] = useState<StudioBreakpoint>("desktop");
+  const [externalStudioSyncVersion, setExternalStudioSyncVersion] = useState(0);
+
+  const effectiveAiNodeId = viewMode === "design" ? studioTarget.nodeId : nodeId;
+  const effectiveAiPageName = viewMode === "design" ? studioTarget.pageName : pageName;
+  const effectiveAiPageRoute = viewMode === "design" ? studioTarget.pageRoute : pageRoute;
+
+  // 7. Hook: Conversation thread history & messages
   const {
     activeConversationId,
     setActiveConversationId,
@@ -370,11 +388,11 @@ export default function PageEditorPage({
     updateTitleOnFirstMessage,
   } = usePageConversations({
     projectId,
-    nodeId,
-    pageName,
+    nodeId: effectiveAiNodeId,
+    pageName: effectiveAiPageName,
   });
 
-  // 7. Hook: AI generation stream, stopping, reset & unlock
+  // 8. Hook: AI generation stream, stopping, reset & unlock
   const {
     prompt,
     setPrompt,
@@ -389,8 +407,11 @@ export default function PageEditorPage({
   } = usePageAiEditor({
     projectId,
     nodeId,
-    pageName,
-    pageRoute,
+    pageName: effectiveAiPageName,
+    pageRoute: effectiveAiPageRoute,
+    mode: viewMode === "design" ? "design" : "code",
+    activeTargetNodeId: studioTarget.nodeId,
+    viewport: studioViewport,
     node,
     convexUrl,
     activeConversationId,
@@ -404,6 +425,9 @@ export default function PageEditorPage({
       reloadPreview();
       setIsDirty(false);
       refreshFiles();
+    },
+    onStudioUpdated: () => {
+      setExternalStudioSyncVersion((v) => v + 1);
     },
   });
 
@@ -493,6 +517,9 @@ export default function PageEditorPage({
                   allNodes={nodes}
                   allEdges={edges}
                   outputDir={outputDir}
+                  externalStudioSyncVersion={externalStudioSyncVersion}
+                  onActiveTargetChange={setStudioTarget}
+                  onViewportChange={setStudioViewport}
                   onFilesSynced={() => {
                     refreshFiles();
                     reloadPreview();
@@ -600,7 +627,7 @@ export default function PageEditorPage({
           streamingStatus={streamingStatus}
           isAiEditing={isAiEditing}
           outputDir={outputDir}
-          pageName={pageName}
+          pageName={effectiveAiPageName}
           activeFilePath={activeFilePath}
           onSend={handleSend}
           onStop={handleStop}
@@ -608,8 +635,9 @@ export default function PageEditorPage({
           onUnlock={handleUnlock}
           onClearHistory={activeConversationId ? handleClearHistory : undefined}
           hasCustomCode={Boolean(currentCustomCode)}
+          viewMode={viewMode}
           projectId={projectId}
-          nodeId={nodeId}
+          nodeId={effectiveAiNodeId}
           activeConversationId={activeConversationId}
           onSelectConversation={handleSelectConversation}
           onNewConversation={handleNewConversation}

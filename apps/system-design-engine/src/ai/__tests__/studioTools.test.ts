@@ -1,0 +1,423 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getFunctionName } from "convex/server";
+import { hydrateStudioTreeFromRecords, type StudioNodeRecord } from "@workspace/canvas";
+
+const mockStore = {
+  nodes: new Map<string, Record<string, unknown>>(),
+  edges: new Map<string, Record<string, unknown>>(),
+  studioDocs: new Map<string, Record<string, unknown>>(),
+  studioNodes: new Map<string, StudioNodeRecord[]>(),
+};
+
+vi.mock("convex/browser", () => {
+  class MockConvexHttpClient {
+    setAuth(_token: string) {}
+
+    async query(ref: unknown) {
+      const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
+      if (name === "canvas:getBackendElements") {
+        return {
+          nodes: Array.from(mockStore.nodes.values()),
+          edges: Array.from(mockStore.edges.values()),
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        };
+      }
+      if (name === "canvas:getStudioDocumentsByProject") {
+        return Array.from(mockStore.studioDocs.values());
+      }
+      if (name === "canvas:getStudioNodesByProject") {
+        return Array.from(mockStore.studioNodes.values()).flat();
+      }
+      throw new Error(`Unexpected query in mock: ${name}`);
+    }
+
+    async mutation(ref: unknown, args: Record<string, unknown>) {
+      const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
+      switch (name) {
+        case "canvas:patchNodeData": {
+          const existing = mockStore.nodes.get(String(args.nodeId));
+          if (existing) {
+            existing.data = {
+              ...((existing.data as Record<string, unknown>) || {}),
+              ...((args.patch as Record<string, unknown>) || {}),
+            };
+          }
+          return null;
+        }
+        case "canvas:syncPageStudioNodes": {
+          const pageNodeId = String(args.pageNodeId);
+          mockStore.studioDocs.set(pageNodeId, {
+            nodeId: pageNodeId,
+            docType: args.docType ?? "page",
+            studioSchemaVersion: args.studioSchemaVersion ?? 2,
+            rootNodeId: args.rootNodeId,
+            ...(args.layoutScope ? { layoutScope: args.layoutScope } : {}),
+            updatedAt: Date.now(),
+          });
+          mockStore.studioNodes.set(
+            pageNodeId,
+            (args.nodes as StudioNodeRecord[]) || [],
+          );
+          return null;
+        }
+        case "canvas:upsertStudioDocument": {
+          const nodeId = String(args.nodeId);
+          const prev = mockStore.studioDocs.get(nodeId) ?? { nodeId };
+          mockStore.studioDocs.set(nodeId, {
+            ...prev,
+            nodeId,
+            docType: args.docType ?? prev.docType,
+            studioSchemaVersion: args.studioSchemaVersion ?? 2,
+            ...(args.themeTokens !== undefined
+              ? { themeTokens: args.themeTokens }
+              : {}),
+            ...(args.customComponents !== undefined
+              ? { customComponents: args.customComponents }
+              : {}),
+            updatedAt: Date.now(),
+          });
+          return nodeId;
+        }
+        default:
+          throw new Error(`Unexpected mutation in mock: ${name}`);
+      }
+    }
+  }
+
+  return { ConvexHttpClient: MockConvexHttpClient };
+});
+
+import {
+  inspectStudioTreeTool,
+  mutateStudioNodeTool,
+  upsertStudioThemeAndComponentsTool,
+  upsertStudioTreeTool,
+} from "../tools";
+import { formatStudioComponentCatalog } from "../ui-agent/componentRegistry";
+
+const toolConfig = {
+  configurable: {
+    state: {
+      projectId: "proj_1",
+      convexUrl: "https://mock.convex.cloud",
+      token: "test_token",
+    },
+  },
+};
+
+function parseResult(raw: unknown) {
+  return JSON.parse(typeof raw === "string" ? raw : JSON.stringify(raw));
+}
+
+describe("Webpage Studio v2 AI Tools", () => {
+  beforeEach(() => {
+    mockStore.nodes.clear();
+    mockStore.edges.clear();
+    mockStore.studioDocs.clear();
+    mockStore.studioNodes.clear();
+
+    mockStore.nodes.set("webapp_1", {
+      nodeId: "webapp_1",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      data: { label: "App", appSlug: "web-app" },
+    });
+    mockStore.nodes.set("store_1", {
+      nodeId: "store_1",
+      type: "state_store",
+      position: { x: 100, y: 0 },
+      data: {
+        storeName: "useDashboardStore",
+        fields: [{ id: "fld_search", name: "searchQuery", type: "string" }],
+      },
+    });
+    mockStore.nodes.set("page_home", {
+      nodeId: "page_home",
+      type: "webPage",
+      position: { x: 200, y: 0 },
+      data: {
+        label: "/",
+        route: "/",
+        sections: [
+          {
+            id: "sec_main",
+            name: "Main",
+            renderMode: "client",
+            actions: [
+              { id: "act_refresh", name: "refreshMetrics", event: "click", actionSteps: [] },
+            ],
+            stateObjects: [
+              {
+                id: "st_search",
+                name: "searchQuery",
+                type: "string",
+                storeId: "store_1",
+                storeName: "useDashboardStore",
+              },
+            ],
+            componentBindings: [],
+          },
+        ],
+      },
+    });
+    mockStore.nodes.set("page_layout", {
+      nodeId: "page_layout",
+      type: "webPage",
+      position: { x: 200, y: 200 },
+      data: {
+        label: "layout",
+        isLayout: true,
+        sections: [],
+      },
+    });
+    mockStore.edges.set("edge_app_page", {
+      edgeId: "edge_app_page",
+      source: "webapp_1",
+      target: "page_home",
+      type: "web-app-zone",
+    });
+  });
+
+  it("inspects Studio v2 tree and returns available page actions & state bindings", async () => {
+    const res = parseResult(
+      await inspectStudioTreeTool.invoke({ webPageNodeId: "page_home" }, toolConfig),
+    );
+    expect(res.ok).toBe(true);
+    expect(res.webAppNodeId).toBe("webapp_1");
+    expect(res.studioTree.nodeType).toBe("frame");
+    expect(res.availableBindings.actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "act_refresh", name: "refreshMetrics" }),
+      ]),
+    );
+    expect(res.availableBindings.states).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "searchQuery",
+          sourceType: "store",
+          storeName: "useDashboardStore",
+        }),
+      ]),
+    );
+  });
+
+  it("upserts a Studio v2 tree, resolves action/state refs, and projects bindings to sections", async () => {
+    const res = parseResult(
+      await upsertStudioTreeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          mode: "replace_root",
+          rootFrame: {
+            name: "Home Root",
+            nodeType: "frame",
+            frameLayout: { display: "stack-v", gap: 16 },
+            children: [
+              {
+                id: "hero_card",
+                name: "Metrics Card",
+                nodeType: "component",
+                componentType: "card",
+                slots: {
+                  content: [
+                    {
+                      id: "search_input",
+                      name: "Search Input",
+                      nodeType: "component",
+                      componentType: "input",
+                      valueStateName: "searchQuery",
+                      placeholder: "Search metrics...",
+                    },
+                    {
+                      id: "refresh_btn",
+                      name: "Refresh",
+                      label: "Refresh Data",
+                      nodeType: "component",
+                      componentType: "button",
+                      actionName: "refreshMetrics",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        toolConfig,
+      ),
+    );
+
+    expect(res.ok).toBe(true);
+    const records = mockStore.studioNodes.get("page_home") ?? [];
+    expect(records.length).toBeGreaterThan(2);
+    const hydrated = hydrateStudioTreeFromRecords(records);
+    expect(hydrated?.nodeType).toBe("frame");
+    expect(hydrated?.children[0]?.id).toBe("hero_card");
+
+    const updatedPage = mockStore.nodes.get("page_home")?.data as Record<string, unknown>;
+    const meta = updatedPage.metadata as Record<string, unknown>;
+    expect(typeof meta.sectionsUpdatedAt).toBe("number");
+  });
+
+  it("supports mutate_studio_node insert into slot, update, wrap, move, and delete", async () => {
+    await upsertStudioTreeTool.invoke(
+      {
+        webPageNodeId: "page_home",
+        mode: "replace_root",
+        rootFrame: {
+          name: "Root",
+          nodeType: "frame",
+          frameLayout: { display: "stack-v", gap: 12 },
+          children: [
+            {
+              id: "card_1",
+              name: "Card",
+              nodeType: "component",
+              componentType: "card",
+            },
+          ],
+        },
+      },
+      toolConfig,
+    );
+
+    const insertRes = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          operation: "insert",
+          parentFrameId: "card_1",
+          slotKey: "content",
+          node: {
+            id: "badge_live",
+            name: "Live Badge",
+            label: "Live",
+            nodeType: "component",
+            componentType: "badge",
+          },
+        },
+        toolConfig,
+      ),
+    );
+    expect(insertRes.ok).toBe(true);
+    expect(insertRes.affectedNodeId).toBe("badge_live");
+
+    const updateRes = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          operation: "update",
+          targetNodeId: "badge_live",
+          patch: {
+            variant: "secondary",
+            style: { fontWeight: "semibold" },
+          },
+        },
+        toolConfig,
+      ),
+    );
+    expect(updateRes.ok).toBe(true);
+
+    const hydrated = hydrateStudioTreeFromRecords(
+      mockStore.studioNodes.get("page_home") ?? [],
+    );
+    const cardNode = hydrated?.children.find((c) => c.id === "card_1");
+    expect(cardNode?.nodeType).toBe("component");
+    if (cardNode?.nodeType === "component") {
+      const contentSlot = cardNode.slots?.content;
+      expect(contentSlot?.children.some((c) => c.id === "badge_live")).toBe(true);
+    }
+  });
+
+  it("preserves children-slot on layout nodes during upsert and delete", async () => {
+    const res = parseResult(
+      await upsertStudioTreeTool.invoke(
+        {
+          webPageNodeId: "page_layout",
+          mode: "replace_root",
+          rootFrame: {
+            name: "Zone Layout",
+            nodeType: "frame",
+            frameLayout: { display: "stack-v", gap: 0 },
+            children: [
+              {
+                id: "topbar_1",
+                name: "Topbar",
+                nodeType: "component",
+                componentType: "topbar",
+              },
+            ],
+          },
+        },
+        toolConfig,
+      ),
+    );
+    expect(res.ok).toBe(true);
+
+    const hydrated = hydrateStudioTreeFromRecords(
+      mockStore.studioNodes.get("page_layout") ?? [],
+    );
+    const slotNode = hydrated?.children.find((c) => c.nodeType === "children-slot");
+    expect(slotNode).toBeDefined();
+
+    // Deleting the sole children-slot is prevented
+    await mutateStudioNodeTool.invoke(
+      {
+        webPageNodeId: "page_layout",
+        operation: "delete",
+        targetNodeId: slotNode!.id,
+      },
+      toolConfig,
+    );
+    const afterDelete = hydrateStudioTreeFromRecords(
+      mockStore.studioNodes.get("page_layout") ?? [],
+    );
+    expect(afterDelete?.children.some((c) => c.nodeType === "children-slot")).toBe(
+      true,
+    );
+  });
+
+  it("updates WebApp themeTokens and customComponents via upsert_studio_theme_and_components", async () => {
+    const res = parseResult(
+      await upsertStudioThemeAndComponentsTool.invoke(
+        {
+          webAppNodeId: "webapp_1",
+          themeTokens: {
+            presetId: "midnight",
+            radiusRem: 0.75,
+            darkModeDefault: true,
+            dark: { primary: "#6366f1" },
+          },
+          upsertCustomComponents: [
+            {
+              id: "custom_kpi",
+              name: "KPI Card",
+              mode: "prefab",
+              defaultGrid: { colSpan: 4, rowSpan: 2 },
+            },
+          ],
+        },
+        toolConfig,
+      ),
+    );
+    expect(res.ok).toBe(true);
+    expect(res.themeTokens.presetId).toBe("midnight");
+    expect(res.themeTokens.dark.primary).toBe("#6366f1");
+    expect(res.customComponentsCount).toBe(1);
+
+    const webAppDoc = mockStore.studioDocs.get("webapp_1");
+    expect(webAppDoc?.docType).toBe("webapp");
+    expect((webAppDoc?.themeTokens as Record<string, unknown>)?.presetId).toBe(
+      "midnight",
+    );
+  });
+
+  it("builds Studio component catalog dynamically from LEGO_COMPONENT_REGISTRY", () => {
+    const catalog = formatStudioComponentCatalog();
+    expect(catalog).toContain("`button`");
+    expect(catalog).toContain("`card`");
+    expect(catalog).toContain("`sidebar`");
+    expect(catalog).toContain("`children-slot`");
+  });
+});

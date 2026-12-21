@@ -5,3 +5,9 @@ export { renameWebPageActionTool } from "./renameWebPageActionTool";
 export { upsertWebPageTool } from "./upsertWebPageTool";
 export { upsertWebPageSectionTool } from "./upsertWebPageSectionTool";
 export { upsertPageRefTool } from "./upsertPageRefTool";
+export {
+  inspectStudioTreeTool,
+  mutateStudioNodeTool,
+  upsertStudioThemeAndComponentsTool,
+  upsertStudioTreeTool,
+} from "./studioTools";

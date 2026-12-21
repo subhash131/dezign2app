@@ -22,6 +22,9 @@ interface UsePageAiEditorOptions {
   nodeId: string;
   pageName: string;
   pageRoute: string;
+  mode?: "design" | "code";
+  activeTargetNodeId?: string;
+  viewport?: "desktop" | "tablet" | "mobile";
   node: BackendNode | null | undefined;
   convexUrl: string;
   activeConversationId: Id<"conversations"> | null;
@@ -32,6 +35,7 @@ interface UsePageAiEditorOptions {
   resolveCurrentPageCode: () => Promise<ResolvedCodeResult>;
   writeCodeToDisk: (code: string, targetPath?: string) => Promise<void>;
   onCodeUpdated?: () => void;
+  onStudioUpdated?: () => void;
 }
 
 export function usePageAiEditor({
@@ -39,6 +43,9 @@ export function usePageAiEditor({
   nodeId,
   pageName,
   pageRoute,
+  mode = "code",
+  activeTargetNodeId,
+  viewport = "desktop",
   node,
   convexUrl,
   activeConversationId,
@@ -49,6 +56,7 @@ export function usePageAiEditor({
   resolveCurrentPageCode,
   writeCodeToDisk,
   onCodeUpdated,
+  onStudioUpdated,
 }: UsePageAiEditorOptions) {
   const [prompt, setPrompt] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -134,11 +142,17 @@ export function usePageAiEditor({
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
 
+    const effectiveTargetId =
+      mode === "design" && activeTargetNodeId ? activeTargetNodeId : nodeId;
     const userPromptText = prompt.trim();
     setPrompt("");
     setStreaming(true);
     setStreamingContent("");
-    setStreamingStatus("Analyzing existing code & planning UI...");
+    setStreamingStatus(
+      mode === "design"
+        ? "Inspecting Studio v2 tree & planning layout..."
+        : "Analyzing existing code & planning UI...",
+    );
 
     // Persist user message to Convex immediately for instant UI feedback
     if (activeConversationId) {
@@ -168,9 +182,18 @@ export function usePageAiEditor({
     });
 
     try {
-      // 1. Resolve live code from disk or Convex
-      const resolved = await resolveCurrentPageCode();
-      const codeToSend = resolved.code || (typeof node?.data?.pageSourceCode === "string" ? node.data.pageSourceCode : "");
+      // 1. Resolve live code from disk or Convex (code mode only)
+      const resolved =
+        mode === "design"
+          ? { code: "", source: "studio" as const, filePath: undefined }
+          : await resolveCurrentPageCode();
+      const codeToSend =
+        mode === "design"
+          ? ""
+          : resolved.code ||
+            (typeof node?.data?.pageSourceCode === "string"
+              ? node.data.pageSourceCode
+              : "");
 
       // 2. Fetch Better Auth token for authenticated Convex operations in engine
       let token: string | undefined = undefined;
@@ -199,6 +222,9 @@ export function usePageAiEditor({
       const engineUrl = `${engineBaseUrl}/page-editor`;
       log("[PageEditor] Sending request to engine:", {
         nodeId,
+        targetNodeId: effectiveTargetId,
+        mode,
+        viewport,
         projectId,
         pageName,
         pageRoute,
@@ -216,6 +242,9 @@ export function usePageAiEditor({
         signal: abortController.signal,
         body: JSON.stringify({
           nodeId,
+          targetNodeId: effectiveTargetId,
+          mode,
+          viewport,
           projectId,
           currentCode: codeToSend,
           prompt: userPromptText,
@@ -236,6 +265,8 @@ export function usePageAiEditor({
       const decoder = new TextDecoder();
       let finalCode = "";
       let finalPlan = "";
+      let doneMode: "design" | "code" = mode;
+      let doneStudioUpdated = false;
       let buffer = "";
 
       while (true) {
@@ -271,6 +302,10 @@ export function usePageAiEditor({
           } else if (event.type === "done") {
             finalCode = event.code;
             if (event.plan) finalPlan = event.plan;
+            if (event.mode) doneMode = event.mode;
+            if (event.studioUpdated !== undefined) {
+              doneStudioUpdated = event.studioUpdated;
+            }
             if (event.conversationId && !activeConversationId) {
               setActiveConversationId(event.conversationId as Id<"conversations">);
             }
@@ -282,6 +317,18 @@ export function usePageAiEditor({
 
       if (abortController.signal.aborted) {
         log("[PageEditor] Aborted stream read.");
+        return;
+      }
+
+      if (doneMode === "design") {
+        log(`[PageEditor] Studio v2 design update completed (studioUpdated=${doneStudioUpdated})`);
+        if (node) {
+          updateNode(nodeId, { data: { ...node.data, aiEditing: false } });
+        }
+        onStudioUpdated?.();
+        if (onCodeUpdated) {
+          setTimeout(onCodeUpdated, 500);
+        }
         return;
       }
 
@@ -367,6 +414,9 @@ export function usePageAiEditor({
     updateTitleOnFirstMessage,
     node,
     nodeId,
+    mode,
+    activeTargetNodeId,
+    viewport,
     updateNode,
     patchNodeData,
     projectId,
@@ -379,6 +429,7 @@ export function usePageAiEditor({
     setActiveConversationId,
     writeCodeToDisk,
     onCodeUpdated,
+    onStudioUpdated,
     setTransientMessages,
   ]);
 

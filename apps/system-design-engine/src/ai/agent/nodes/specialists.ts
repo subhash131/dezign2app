@@ -66,7 +66,9 @@ import {
   connectHookEdgeTool,
   designWebAppAndPagesTool,
   inspectCanvasGraphTool,
+  inspectStudioTreeTool,
   manageWebAppZoneTool,
+  mutateStudioNodeTool,
   patchNodeDataTool,
   removeGraphElementTool,
   removeWebPageActionTool,
@@ -100,6 +102,8 @@ import {
   upsertServiceWebRtcListenerTool,
   upsertStateStoreTool,
   upsertStorageAndOpRefTool,
+  upsertStudioThemeAndComponentsTool,
+  upsertStudioTreeTool,
   upsertTransformerTool,
   upsertTypesNodeTool,
   upsertVectorDbRefTool,
@@ -363,33 +367,40 @@ RULES:
   },
   webApp: {
     nodeName: "webAppAgent",
-    architectSummary: `webApp (Next.js WebAppNode, port 3000, security zones public/private/protected, zone creation).`,
-    fallbackPattern: /\b(webapp|web\s*app|zone|protected\s*zone|public\s*zone)\b/i,
+    architectSummary: `webApp (Next.js WebAppNode, port 3000, security zones public/private/protected, zone creation, Studio themeTokens & customComponents).`,
+    fallbackPattern: /\b(webapp|web\s*app|zone|protected\s*zone|public\s*zone|theme|palette|custom\s*component)\b/i,
     tools: [
       inspectCanvasGraphTool,
+      inspectStudioTreeTool,
       designWebAppAndPagesTool,
       upsertWebAppTool,
       manageWebAppZoneTool,
+      upsertStudioThemeAndComponentsTool,
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **WebAppNode Specialist Agent**.
-You own ONLY \`webApp\` (\`WebAppNode\`, port 3000) and its security \`zones[]\`.
+You own ONLY \`webApp\` (\`WebAppNode\`, port 3000), its security \`zones[]\`, and WebApp-level Webpage Studio \`themeTokens\` / \`customComponents\`.
 STRICT RULES:
 1. To create or update the \`webApp\` node, ALWAYS call \`upsert_web_app\` (or \`design_web_app_and_pages\` when creating a WebApp together with pages/zones) — NEVER call \`patch_node_data\` to create a node or with a guessed \`nodeId\`.
-2. Add, update, or nest security zones (\`public\`, \`private\`, \`roles\`, \`org\`, \`billing\`) via \`manage_web_app_zone\` or \`upsert_web_app\`.`,
+2. Add, update, or nest security zones (\`public\`, \`private\`, \`roles\`, \`org\`, \`billing\`) via \`manage_web_app_zone\` or \`upsert_web_app\`.
+3. To configure Studio theme tokens (\`presetId\`, \`light\`/\`dark\` colors, \`radiusRem\`, \`fontSans\`, \`fontMono\`, \`darkModeDefault\`) or reusable Studio \`customComponents\`, use \`upsert_studio_theme_and_components\`.`,
   },
   webPage: {
     nodeName: "webPageAgent",
-    architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (routes, zone layouts, page sections, hookRefs & localHooks, UI actions/components, rendered stateObjects[]).`,
-    fallbackPattern: /\b(webpage|web\s*page|page|layout|section|button|action|ui|click|submit|form)\b/i,
+    architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (routes, zone layouts, page sections, hookRefs & localHooks, UI actions/components, rendered stateObjects[], and Webpage Studio v2 node trees).`,
+    fallbackPattern: /\b(webpage|web\s*page|page|layout|section|button|action|ui|click|submit|form|studio|frame|responsive|sidebar|topbar)\b/i,
     tools: [
       inspectCanvasGraphTool,
+      inspectStudioTreeTool,
       upsertWebPageTool,
       addWebPageActionTool,
       removeWebPageActionTool,
       removeWebPageComponentTool,
       renameWebPageActionTool,
       upsertWebPageSectionTool,
+      upsertStudioTreeTool,
+      mutateStudioNodeTool,
+      upsertStudioThemeAndComponentsTool,
       upsertStateStoreTool,
       upsertCustomHookTool,
       connectHookEdgeTool,
@@ -397,7 +408,7 @@ STRICT RULES:
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **WebPageNode Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_WEB_PAGE}\`, \`${BACKEND_NODE_PAGE_REF}\`, page \`sections[]\`, \`actions[]\`, section \`hookRefs[]\` / \`localHooks[]\`, page \`localHooks[]\`, and WebPage \`websocketEnabled\` / \`websocketListeners[]\` / \`webrtcEnabled\` / \`webrtcListeners[]\`.
+You own ONLY \`${BACKEND_NODE_WEB_PAGE}\`, \`${BACKEND_NODE_PAGE_REF}\`, page \`sections[]\`, \`actions[]\`, section \`hookRefs[]\` / \`localHooks[]\`, page \`localHooks[]\`, Webpage Studio v2 trees (\`StudioFrameNode\`/\`StudioComponentNode\`/\`StudioChildrenSlotNode\`), and WebPage \`websocketEnabled\` / \`websocketListeners[]\` / \`webrtcEnabled\` / \`webrtcListeners[]\`.
 STRICT RULES:
 1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`.
 2. For single button/action additions on an existing section, prefer \`add_web_page_action\`. For WebSocket or WebRTC emit actions, pass \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (\`type: "websocket_emit"\`) or \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (\`type: "webrtc_emit"\`).
@@ -406,7 +417,8 @@ STRICT RULES:
 5. For WebPage inbound WebSocket subscriptions, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
 6. \`section.stateObjects[]\` ("Rendered Store State (Zustand)") is ONLY for **which \`StateStoreNode\` variables to render on the UI** (wired \`store-field-out-<fieldId>\` -> \`section-state-in-<secId>-<stId>\`). Background state management variables remain on \`StateStoreNode\` (\`upsert_state_store\`) and are manipulated in \`actions[]\` (\`state_mutation\` -> \`store-field-in-<fieldId>\`). Whenever adding rendered state variables to \`section.stateObjects[]\`, ensure the backing \`StateStoreNode\` exists (via \`upsert_state_store\` or \`storeName\`/\`storeId\` — \`upsert_web_page_section\` also auto-creates/updates it). To remove or clear \`section.stateObjects[]\`, call \`upsert_web_page_section\` with \`removeStateNames: [...]\` or \`clearStateObjects: true\`.
 7. **Section & Page Hooks**: Put component-local React hooks (\`useState\`, \`useMemo\`, \`useCallback\`, \`useRef\`, \`useReducer\`, \`useEffect\`, \`useContext\`) in \`section.localHooks[]\` (via \`upsert_web_page_section\`) or page \`localHooks[]\` (via \`upsert_web_page\`). To include a shared App/Zone \`HookNode\` item inside a section, pass \`hookRefs: [{ hookNodeId, hookId | hookName }]\` to \`upsert_web_page_section\` (or call \`connect_hook_edge\` / \`upsert_custom_hook\` with \`attachToSections\`), which wires \`hook-out-<hookId>\` -> \`section-hook-in:<sectionId>:<hookId>\`. Use \`type: "hook_call"\` in \`actionSteps[]\` to call \`useState\` setters, \`useReducer\` dispatch, or custom hook functions.
-8. **Component Props**: Set \`propMappings.labelBinding\` for button/element text and \`propMappings.extraProps\` for \`disabled\`, \`loading\`, \`variant\`, \`className\`, \`data-*\`, \`aria-*\`, or custom attrs (never bind \`stateName\`/\`valueStateName\` on \`button\`).`,
+8. **Component Props**: Set \`propMappings.labelBinding\` for button/element text and \`propMappings.extraProps\` for \`disabled\`, \`loading\`, \`variant\`, \`className\`, \`data-*\`, \`aria-*\`, or custom attrs (never bind \`stateName\`/\`valueStateName\` on \`button\`).
+9. **Webpage Studio v2 Layout & Design**: When the user asks for visual layout structure, Flexbox/Grid frames, responsive tablet/mobile overrides, styling, theme tokens, or editing the Studio canvas, use \`inspect_studio_tree\` first, then \`upsert_studio_tree\` (full tree/subtree) or \`mutate_studio_node\` (insert/update/move/wrap/unwrap/group/duplicate/delete, including \`slotKey\` for composite components). Define actions/state via \`upsert_web_page_section\` / \`upsert_state_store\` before binding them in Studio, and always preserve \`children-slot\` on \`isLayout: true\` nodes.`,
   },
   stateStore: {
     nodeName: "stateStoreAgent",

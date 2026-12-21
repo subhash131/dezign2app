@@ -10,7 +10,7 @@ import {
 } from "@workspace/canvas";
 import type { FrontendActionStepLike } from "@workspace/types";
 import { z } from "zod";
-import { convexPatchNodeData, fetchCanvasElements } from "../../../utils";
+import { fetchCanvasElements } from "../../../utils";
 import { enrichActionSteps } from "../../frontendStepConfig";
 import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
 import {
@@ -25,6 +25,7 @@ import {
   wireActionWebRtcEmits,
   wireActionWebSocketEmits,
 } from "./sectionHelpers";
+import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import {
   COMPONENT_TYPE_ALIASES,
   pickNonEmptyString,
@@ -328,10 +329,15 @@ export const addWebPageActionTool = tool(
     const hasWsEmitStep = builtSteps.some((s) => s.type === "websocket_emit");
     const hasRtcEmitStep = builtSteps.some((s) => s.type === "webrtc_emit");
     try {
-      await convexPatchNodeData(convex, projectId, page.id, {
-        sections: nextSections,
-        ...(hasWsEmitStep ? { websocketEnabled: true } : {}),
-        ...(hasRtcEmitStep ? { webrtcEnabled: true } : {}),
+      await patchWebPageSectionsWithStudioSync({
+        convex,
+        projectId,
+        page,
+        nextSections,
+        extraPatch: {
+          ...(hasWsEmitStep ? { websocketEnabled: true } : {}),
+          ...(hasRtcEmitStep ? { webrtcEnabled: true } : {}),
+        },
       });
     } catch (err) {
       logger.error(

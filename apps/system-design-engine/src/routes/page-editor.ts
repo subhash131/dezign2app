@@ -1,7 +1,7 @@
 import { Router, type Router as ExpressRouter } from "express";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
-import { createUiEditorGraph } from "../ai/ui-agent";
+import { createUiEditorGraph, runStudioDesignPipeline } from "../ai/ui-agent";
 import { getConfiguredModelInfo } from "../ai/llmFactory";
 import { createRequestUsageCollector } from "../ai/usageTracker";
 import {
@@ -183,6 +183,9 @@ pageEditorRouter.post("/", async (req, res) => {
     const {
       nodeId,
       projectId,
+      mode = "code",
+      targetNodeId: requestedTargetNodeId,
+      viewport,
       currentCode,
       prompt,
       pageName,
@@ -193,7 +196,8 @@ pageEditorRouter.post("/", async (req, res) => {
       chatHistory: bodyChatHistory,
     } = parseResult.data;
 
-    targetNodeId = nodeId;
+    const effectiveNodeId = requestedTargetNodeId || nodeId;
+    targetNodeId = effectiveNodeId;
 
     const convexUrl = bodyConvexUrl || process.env.CONVEX_URL;
     if (!convexUrl) {
@@ -281,35 +285,124 @@ pageEditorRouter.post("/", async (req, res) => {
     res.setHeader("Connection", "keep-alive");
 
     // Initialize LangGraph UI Editor with AbortSignal
-    console.log("[page-editor] Creating UI Editor LangGraph pipeline...");
-    const graph = createUiEditorGraph();
     abortController = new AbortController();
 
     const currentSession: ActiveEditorSession = {
       abortController,
-      nodeId,
+      nodeId: effectiveNodeId,
       projectId,
       pageRoute,
       markDisconnected: () => {
         isClientDisconnected = true;
       },
     };
-    activeSessions.set(nodeId, currentSession);
+    activeSessions.set(effectiveNodeId, currentSession);
 
     const cleanupSession = () => {
-      if (activeSessions.get(nodeId) === currentSession) {
-        activeSessions.delete(nodeId);
+      if (activeSessions.get(effectiveNodeId) === currentSession) {
+        activeSessions.delete(effectiveNodeId);
       }
     };
 
+    const handleAbort = () => {
+      if (!res.writableEnded) {
+        isClientDisconnected = true;
+        console.log(`\n🛑 [page-editor] Client connection closed -> ABORTING generation for node: "${effectiveNodeId}" (${pageRoute || "/"})`);
+        abortController?.abort();
+        cleanupSession();
+      }
+    };
+
+    res.on("close", handleAbort);
+    req.on("close", handleAbort);
+    req.socket.on("close", handleAbort);
+
+    if (mode === "design") {
+      console.log(`[page-editor] Running Webpage Studio v2 Design pipeline for node: ${effectiveNodeId}...`);
+      const studioResult = await runStudioDesignPipeline({
+        projectId,
+        nodeId: effectiveNodeId,
+        pageName: pageName || effectiveNodeId,
+        pageRoute: pageRoute || "/",
+        prompt,
+        convexUrl,
+        token: token || "",
+        viewport,
+        chatHistory,
+        signal: abortController.signal,
+        onStatus: (message) => {
+          if (!res.writableEnded && !isClientDisconnected) {
+            res.write(JSON.stringify({ type: "status", message }) + "\n");
+          }
+        },
+        onPlan: (chunk) => {
+          if (!res.writableEnded && !isClientDisconnected) {
+            res.write(JSON.stringify({ type: "plan", content: chunk }) + "\n");
+          }
+        },
+      });
+
+      cleanupSession();
+
+      if (isClientDisconnected || abortController.signal.aborted) {
+        try {
+          await convexClient.mutation(api.canvas.patchNodeData, {
+            projectId: projectId as Id<"projects">,
+            nodeId: effectiveNodeId,
+            patch: { aiEditing: false },
+          });
+        } catch (e) { /* best effort */ }
+        return;
+      }
+
+      try {
+        await convexClient.mutation(api.canvas.patchNodeData, {
+          projectId: projectId as Id<"projects">,
+          nodeId: effectiveNodeId,
+          patch: { aiEditing: false },
+        });
+      } catch (e) { /* best effort */ }
+
+      if (activeConversationId) {
+        try {
+          await convexClient.mutation(api.ai.messages.insertMessage, {
+            conversationId: activeConversationId as Id<"conversations">,
+            content: studioResult.summary,
+            role: "assistant",
+            plan: studioResult.plan || undefined,
+            createdAt: Date.now(),
+          });
+        } catch (msgPersistErr) {
+          console.warn("[page-editor] Could not persist Studio assistant message:", msgPersistErr);
+        }
+      }
+
+      res.write(
+        JSON.stringify({
+          type: "done",
+          code: "",
+          plan: studioResult.plan,
+          conversationId: activeConversationId || undefined,
+          mode: "design",
+          targetNodeId: studioResult.targetNodeId,
+          studioUpdated: studioResult.studioUpdated,
+        }) + "\n",
+      );
+      res.end();
+      return;
+    }
+
+    console.log("[page-editor] Creating UI Editor LangGraph pipeline...");
+    const graph = createUiEditorGraph();
+
     const initialState = {
-      nodeId,
+      nodeId: effectiveNodeId,
       projectId,
       convexUrl,
       token: token || "",
       conversationId: activeConversationId,
       chatHistory,
-      pageName: pageName || nodeId,
+      pageName: pageName || effectiveNodeId,
       pageRoute: pageRoute || "/",
       currentCode: currentCode || "",
       prompt,
@@ -319,19 +412,6 @@ pageEditorRouter.post("/", async (req, res) => {
     let generatedCode = "";
     let currentPlan = "";
     let activeNode = "";
-
-    const handleAbort = () => {
-      if (!res.writableEnded) {
-        isClientDisconnected = true;
-        console.log(`\n🛑 [page-editor] Client connection closed -> ABORTING generation for node: "${nodeId}" (${pageRoute || "/"})`);
-        abortController?.abort();
-        cleanupSession();
-      }
-    };
-
-    res.on("close", handleAbort);
-    req.on("close", handleAbort);
-    req.socket.on("close", handleAbort);
 
     res.write(JSON.stringify({ type: "status", message: "Planning UI architecture & components..." }) + "\n");
 

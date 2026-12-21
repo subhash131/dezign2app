@@ -2,6 +2,7 @@ import {
   browserStorageKeySchema,
   browserStorageNodeDataSchema,
   conditionNodeSchema,
+  customStudioComponentSchema,
   globalStoreActionSchema,
   globalStoreFieldSchema,
   hookNodeDataSchema,
@@ -9,6 +10,8 @@ import {
   parameterInputSchema,
   reactHookTypeSchema,
   stateStoreNodeDataSchema,
+  studioFrameDisplaySchema,
+  themeDesignTokensSchema,
   webAppDataSchema,
   webPageDataSchema,
 } from "@workspace/canvas";
@@ -18,6 +21,10 @@ import {
   webAppZoneInputSchema,
 } from "../gateway-and-auth/helpers";
 import { upsertWebPageSectionBaseSchema } from "../gateway-and-auth/web-page/sectionInputNormalization";
+import {
+  studioDraftNodePatchSchema,
+  studioDraftNodeSchema,
+} from "../gateway-and-auth/web-page/studioTools";
 import { sliceAuthAndWebAppContext, sliceFrontendContext } from "./canvasSlice";
 import { hookActionStepSchema } from "../frontendState";
 import {
@@ -1141,6 +1148,239 @@ export const upsertCustomHookGenerator = defineActionGenerator({
   },
 });
 
+// ─── 11. inspect_studio_tree ──────────────────────────────────────────────────
+
+const inspectStudioTreeOutputSchema = z.object({
+  webPageNodeId: z.string().optional(),
+  route: z.string().optional(),
+  webAppNodeId: z.string().optional(),
+  includeAvailableBindings: z.boolean().optional(),
+  maxDepth: z.number().int().min(1).max(16).optional(),
+});
+
+const inspectStudioTreeIntentSchema = z
+  .object({
+    webPageNodeId: z.string().optional(),
+    route: z.string().optional(),
+    webAppNodeId: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const inspectStudioTreeGenerator = defineActionGenerator({
+  toolName: "inspect_studio_tree",
+  intentSchema: inspectStudioTreeIntentSchema,
+  outputSchema: inspectStudioTreeOutputSchema,
+  hasRequiredStructure: () => true,
+  generate: async ({ intentArgs, nodes }) => {
+    const page = findNodeByIdOrName(
+      nodes,
+      "webPage",
+      intentArgs.webPageNodeId,
+      intentArgs.route,
+    );
+    const webApp =
+      findNodeByIdOrName(nodes, "webApp", intentArgs.webAppNodeId) ??
+      nodes.find((n) => n.type === "webApp");
+    return {
+      ...(page ? { webPageNodeId: page.id } : intentArgs.webPageNodeId ? { webPageNodeId: intentArgs.webPageNodeId } : {}),
+      ...(intentArgs.route ? { route: intentArgs.route } : {}),
+      ...(webApp ? { webAppNodeId: webApp.id } : {}),
+    };
+  },
+});
+
+// ─── 12. upsert_studio_tree ───────────────────────────────────────────────────
+
+const upsertStudioTreeOutputSchema = z.object({
+  webPageNodeId: z.string().optional(),
+  route: z.string().optional(),
+  mode: z.enum(["replace_root", "append_children"]).optional(),
+  targetFrameId: z.string().optional(),
+  rootFrame: studioDraftNodeSchema,
+});
+
+const upsertStudioTreeIntentSchema = z
+  .object({
+    webPageNodeId: z.string().optional(),
+    route: z.string().optional(),
+    mode: z.enum(["replace_root", "append_children"]).optional(),
+    targetFrameId: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertStudioTreeGenerator = defineActionGenerator({
+  toolName: "upsert_studio_tree",
+  intentSchema: upsertStudioTreeIntentSchema,
+  outputSchema: upsertStudioTreeOutputSchema,
+  hasRequiredStructure: (raw) =>
+    Boolean(raw && typeof raw === "object" && "rootFrame" in raw && (raw as Record<string, unknown>).rootFrame),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const page = findNodeByIdOrName(
+      nodes,
+      "webPage",
+      intentArgs.webPageNodeId,
+      intentArgs.route,
+    );
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_studio_tree",
+      semanticSchema: upsertStudioTreeOutputSchema.omit({ webPageNodeId: true }),
+      systemPrompt:
+        "Design a Webpage Studio v2 `rootFrame` (`nodeType: 'frame'`, `frameLayout: { display: 'stack-v'|'stack-h'|'grid', gap, padding }`, `children: [...]`) using Shadcn/Studio componentTypes (`card`, `button`, `input`, `table`, `tabs`, `sidebar`, `topbar`, `text`, `badge`, `children-slot` on layouts) and valid `actionName`/`valueStateName` bindings.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+      config,
+    });
+    return {
+      ...(page ? { webPageNodeId: page.id } : intentArgs.webPageNodeId ? { webPageNodeId: intentArgs.webPageNodeId } : {}),
+      ...(intentArgs.route ? { route: intentArgs.route } : {}),
+      ...(intentArgs.mode ? { mode: intentArgs.mode } : {}),
+      ...(intentArgs.targetFrameId ? { targetFrameId: intentArgs.targetFrameId } : {}),
+      ...semantic,
+      rootFrame: semantic?.rootFrame ?? {
+        name: "Page Root",
+        nodeType: "frame",
+        frameLayout: { display: "stack-v", gap: 16 },
+        children: [],
+      },
+    };
+  },
+});
+
+// ─── 13. mutate_studio_node ───────────────────────────────────────────────────
+
+const mutateStudioNodeOutputSchema = z.object({
+  webPageNodeId: z.string().optional(),
+  route: z.string().optional(),
+  operation: z.enum([
+    "insert",
+    "update",
+    "move",
+    "wrap",
+    "unwrap",
+    "group",
+    "duplicate",
+    "delete",
+  ]),
+  targetNodeId: z.string().optional(),
+  targetNodeIds: z.array(z.string()).optional(),
+  parentFrameId: z.string().optional(),
+  slotKey: z.string().optional(),
+  index: z.number().int().min(0).optional(),
+  wrapDisplay: studioFrameDisplaySchema.optional(),
+  node: studioDraftNodeSchema.optional(),
+  patch: studioDraftNodePatchSchema.optional(),
+});
+
+const mutateStudioNodeIntentSchema = z
+  .object({
+    webPageNodeId: z.string().optional(),
+    route: z.string().optional(),
+    operation: z
+      .enum([
+        "insert",
+        "update",
+        "move",
+        "wrap",
+        "unwrap",
+        "group",
+        "duplicate",
+        "delete",
+      ])
+      .optional(),
+    targetNodeId: z.string().optional(),
+    parentFrameId: z.string().optional(),
+    slotKey: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const mutateStudioNodeGenerator = defineActionGenerator({
+  toolName: "mutate_studio_node",
+  intentSchema: mutateStudioNodeIntentSchema,
+  outputSchema: mutateStudioNodeOutputSchema,
+  hasRequiredStructure: (raw) => hasNonEmptyStringProp(raw, "operation"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const page = findNodeByIdOrName(
+      nodes,
+      "webPage",
+      intentArgs.webPageNodeId,
+      intentArgs.route,
+    );
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "mutate_studio_node",
+      semanticSchema: mutateStudioNodeOutputSchema.omit({ webPageNodeId: true }),
+      systemPrompt:
+        "Specify the exact `operation` ('insert'|'update'|'move'|'wrap'|'unwrap'|'group'|'duplicate'|'delete') and target Studio node IDs/patch/node fields.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+      config,
+    });
+    return {
+      ...(page ? { webPageNodeId: page.id } : intentArgs.webPageNodeId ? { webPageNodeId: intentArgs.webPageNodeId } : {}),
+      ...(intentArgs.route ? { route: intentArgs.route } : {}),
+      ...(intentArgs.targetNodeId ? { targetNodeId: intentArgs.targetNodeId } : {}),
+      ...(intentArgs.parentFrameId ? { parentFrameId: intentArgs.parentFrameId } : {}),
+      ...(intentArgs.slotKey ? { slotKey: intentArgs.slotKey } : {}),
+      ...semantic,
+      operation: semantic?.operation ?? intentArgs.operation ?? "update",
+    };
+  },
+});
+
+// ─── 14. upsert_studio_theme_and_components ───────────────────────────────────
+
+const upsertStudioThemeOutputSchema = z.object({
+  webAppNodeId: z.string().optional(),
+  themeTokens: themeDesignTokensSchema.optional(),
+  upsertCustomComponents: z.array(customStudioComponentSchema).optional(),
+  removeCustomComponentIds: z.array(z.string()).optional(),
+});
+
+const upsertStudioThemeIntentSchema = z
+  .object({
+    webAppNodeId: z.string().optional(),
+    presetId: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertStudioThemeAndComponentsGenerator = defineActionGenerator({
+  toolName: "upsert_studio_theme_and_components",
+  intentSchema: upsertStudioThemeIntentSchema,
+  outputSchema: upsertStudioThemeOutputSchema,
+  hasRequiredStructure: (raw) =>
+    Boolean(
+      raw &&
+        typeof raw === "object" &&
+        ("themeTokens" in raw ||
+          "upsertCustomComponents" in raw ||
+          "removeCustomComponentIds" in raw),
+    ),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, llm, config } = ctx;
+    const webApp =
+      findNodeByIdOrName(nodes, "webApp", intentArgs.webAppNodeId) ??
+      nodes.find((n) => n.type === "webApp");
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_studio_theme_and_components",
+      semanticSchema: upsertStudioThemeOutputSchema.omit({ webAppNodeId: true }),
+      systemPrompt:
+        "Configure WebApp Webpage Studio `themeTokens` (`presetId`, `light`/`dark` palette tokens, `radiusRem`, `fontSans`, `fontMono`, `darkModeDefault`) and/or `upsertCustomComponents`.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
+      config,
+    });
+    return {
+      ...(webApp ? { webAppNodeId: webApp.id } : {}),
+      ...semantic,
+    };
+  },
+});
+
 export const FRONTEND_GENERATORS: ActionBodyGenerator[] = [
   designWebAppAndPagesGenerator,
   upsertWebAppGenerator,
@@ -1154,4 +1394,8 @@ export const FRONTEND_GENERATORS: ActionBodyGenerator[] = [
   upsertStateStoreGenerator,
   upsertBrowserStorageGenerator,
   upsertCustomHookGenerator,
+  inspectStudioTreeGenerator,
+  upsertStudioTreeGenerator,
+  mutateStudioNodeGenerator,
+  upsertStudioThemeAndComponentsGenerator,
 ];
