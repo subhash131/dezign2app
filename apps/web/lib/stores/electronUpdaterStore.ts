@@ -1,12 +1,17 @@
 import { create } from "zustand";
 import { getElectronAPI, isElectron } from "@/lib/electron";
-import type { ElectronUpdaterState } from "@/types/electron";
+import type {
+  ElectronEngineUpdateState,
+  ElectronUpdaterState,
+} from "@/types/electron";
 
 export interface ElectronUpdaterStore {
   status: ElectronUpdaterState["status"];
   version?: string;
   percent: number;
   error?: string;
+  engineUpdate: ElectronEngineUpdateState | null;
+  isReloadingEngine: boolean;
   isMinimized: boolean;
   isDismissed: boolean;
   isChecking: boolean;
@@ -16,6 +21,7 @@ export interface ElectronUpdaterStore {
   init: () => () => void;
   checkForUpdates: () => Promise<void>;
   quitAndInstall: () => void;
+  reloadEngine: () => Promise<void>;
   setMinimized: (minimized: boolean) => void;
   setDismissed: (dismissed: boolean) => void;
   simulateStatus: (mock: Partial<ElectronUpdaterState>) => void;
@@ -29,6 +35,8 @@ export const useElectronUpdaterStore = create<ElectronUpdaterStore>((set, get) =
   version: undefined,
   percent: 0,
   error: undefined,
+  engineUpdate: null,
+  isReloadingEngine: false,
   isMinimized: false,
   isDismissed: false,
   isChecking: false,
@@ -70,6 +78,18 @@ export const useElectronUpdaterStore = create<ElectronUpdaterStore>((set, get) =
         console.warn("[electronUpdaterStore] Failed to fetch initial updater status:", err);
       });
 
+    api.engine
+      ?.getUpdateStatus?.()
+      .then((engineState) => {
+        if (engineState) {
+          set({
+            engineUpdate: engineState,
+            isDismissed: engineState.pendingReload ? false : get().isDismissed,
+          });
+        }
+      })
+      .catch(() => {});
+
     // Listen to real-time status broadcasts
     const unsubscribe = api.updater.onStatus((newState) => {
       set((prev) => ({
@@ -91,8 +111,19 @@ export const useElectronUpdaterStore = create<ElectronUpdaterStore>((set, get) =
       }));
     });
 
+    const unsubscribeEngine = api.engine?.onUpdateStatus?.((engineState) => {
+      set((prev) => ({
+        engineUpdate: engineState,
+        isDismissed:
+          engineState.status === "ready" || engineState.pendingReload
+            ? false
+            : prev.isDismissed,
+      }));
+    });
+
     activeSubscriptionCleanup = () => {
       unsubscribe();
+      unsubscribeEngine?.();
       activeSubscriptionCleanup = null;
       initialized = false;
     };
@@ -106,7 +137,10 @@ export const useElectronUpdaterStore = create<ElectronUpdaterStore>((set, get) =
 
     set({ isChecking: true, isDismissed: false });
     try {
-      const res = await api.updater.checkForUpdates();
+      const [res] = await Promise.all([
+        api.updater.checkForUpdates(),
+        api.engine?.checkForUpdates?.().catch(() => null),
+      ]);
       if (!res.success && res.message) {
         set({ error: res.message });
       }
@@ -123,6 +157,22 @@ export const useElectronUpdaterStore = create<ElectronUpdaterStore>((set, get) =
 
     set({ isRestarting: true });
     api.updater.quitAndInstall();
+  },
+
+  reloadEngine: async () => {
+    const api = getElectronAPI();
+    if (!api?.engine?.restart) return;
+
+    set({ isReloadingEngine: true });
+    try {
+      await api.engine.restart(process.env.NEXT_PUBLIC_CONVEX_URL);
+      const latest = await api.engine.getUpdateStatus?.().catch(() => null);
+      set({
+        engineUpdate: latest ?? { status: "up-to-date", pendingReload: false },
+      });
+    } finally {
+      set({ isReloadingEngine: false });
+    }
   },
 
   setMinimized: (minimized) => set({ isMinimized: minimized }),

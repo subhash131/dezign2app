@@ -16,6 +16,7 @@ import type {
   RenameDbColumnResult,
 } from "./services/dbRunner";
 import type { UpdaterState } from "./services/updater";
+import type { EngineUpdateState } from "./services/engineUpdater";
 
 // ─────────────────────────────────────────────
 //  Types
@@ -148,9 +149,19 @@ export interface ElectronAPI {
 
   /** Local System Design Engine sidecar (for local LLM models) */
   engine: {
-    getStatus(): Promise<{ running: boolean; url: string | null; port: number | null }>;
+    getStatus(): Promise<{
+      running: boolean;
+      url: string | null;
+      port: number | null;
+      sha256?: string | null;
+      isPatched?: boolean;
+    }>;
     ensureRunning(convexUrlHint?: string): Promise<{ url: string; port: number }>;
+    restart(convexUrlHint?: string): Promise<{ url: string; port: number }>;
     stop(): Promise<{ success: boolean }>;
+    getUpdateStatus(): Promise<EngineUpdateState>;
+    checkForUpdates(): Promise<EngineUpdateState>;
+    onUpdateStatus(cb: (state: EngineUpdateState) => void): () => void;
   };
 }
 
@@ -290,6 +301,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     getStatus: () => ipcRenderer.invoke("engine:get-status"),
     ensureRunning: (convexUrlHint?: string) =>
       ipcRenderer.invoke("engine:ensure-running", convexUrlHint),
+    restart: (convexUrlHint?: string) =>
+      ipcRenderer.invoke("engine:restart", convexUrlHint),
     stop: () => ipcRenderer.invoke("engine:stop"),
+    getUpdateStatus: () => ipcRenderer.invoke("engine:get-update-status"),
+    checkForUpdates: () => ipcRenderer.invoke("engine:check-updates"),
+    onUpdateStatus: (cb: (state: EngineUpdateState) => void) =>
+      on("engine:update-status", cb),
   },
 } satisfies ElectronAPI);

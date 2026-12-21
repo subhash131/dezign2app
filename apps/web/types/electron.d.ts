@@ -23,6 +23,17 @@ export interface ElectronUpdaterState {
   error?: string;
 }
 
+export interface ElectronEngineUpdateState {
+  status: "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error";
+  activeSha256?: string;
+  activeCommit?: string;
+  availableSha256?: string;
+  availableCommit?: string;
+  pendingReload?: boolean;
+  source?: string;
+  error?: string;
+}
+
 export interface ElectronDirectoryNode {
   name: string;
   path: string;
@@ -165,9 +176,19 @@ export interface ElectronAPI {
   };
 
   engine?: {
-    getStatus(): Promise<{ running: boolean; url: string | null; port: number | null }>;
+    getStatus(): Promise<{
+      running: boolean;
+      url: string | null;
+      port: number | null;
+      sha256?: string | null;
+      isPatched?: boolean;
+    }>;
     ensureRunning(convexUrlHint?: string): Promise<{ url: string; port: number }>;
+    restart?(convexUrlHint?: string): Promise<{ url: string; port: number }>;
     stop(): Promise<{ success: boolean }>;
+    getUpdateStatus?(): Promise<ElectronEngineUpdateState>;
+    checkForUpdates?(): Promise<ElectronEngineUpdateState>;
+    onUpdateStatus?(cb: (state: ElectronEngineUpdateState) => void): () => void;
   };
 }
 

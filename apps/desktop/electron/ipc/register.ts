@@ -58,10 +58,13 @@ import {
   UpdaterState,
 } from "../services/updater";
 import {
+  checkLocalEngineUpdateNow,
   ensureLocalEngineRunning,
   getLocalEngineStatus,
+  restartLocalEngine,
   stopLocalEngine,
 } from "../services/engineRunner";
+import { getEngineUpdateState } from "../services/engineUpdater";
 
 /**
  * Registers all IPC handlers for the Electron main process.
@@ -325,8 +328,17 @@ export function registerIpcHandlers(): void {
   ipcMain.handle("engine:ensure-running", async (_event, convexUrlHint?: string) => {
     return ensureLocalEngineRunning(convexUrlHint);
   });
+  ipcMain.handle("engine:restart", async (_event, convexUrlHint?: string) => {
+    return restartLocalEngine(convexUrlHint);
+  });
   ipcMain.handle("engine:stop", () => {
     stopLocalEngine();
     return { success: true };
+  });
+  ipcMain.handle("engine:get-update-status", () => {
+    return getEngineUpdateState();
+  });
+  ipcMain.handle("engine:check-updates", async () => {
+    return checkLocalEngineUpdateNow();
   });
 }

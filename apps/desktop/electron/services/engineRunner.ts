@@ -3,37 +3,34 @@ import fs from "node:fs";
 import path from "node:path";
 import { getAvailablePort } from "../constants";
 import { log } from "../logger";
+import {
+  checkForEngineUpdates,
+  getLastEngineCheckTimestamp,
+  markEngineReloadApplied,
+  resolveActiveEngineEntry,
+  type EngineUpdateState,
+} from "./engineUpdater";
 
 export interface LocalEngineStatus {
   running: boolean;
   url: string | null;
   port: number | null;
+  sha256?: string | null;
+  isPatched?: boolean;
 }
 
 let engineProcess: UtilityProcess | null = null;
 let enginePort: number | null = null;
 let engineUrl: string | null = null;
+let runningEngineSha256: string | null = null;
+let runningEngineIsPatched = false;
+let lastConvexUrlHint: string | undefined;
 let startupPromise: Promise<{ url: string; port: number }> | null = null;
 
 const ENGINE_DEFAULT_PORT = 47500;
 const HEALTH_TIMEOUT_MS = 15_000;
 const HEALTH_POLL_INTERVAL_MS = 200;
-
-function resolveEnginePaths(): { engineDir: string; entryPath: string } {
-  if (app.isPackaged) {
-    const engineDir = path.join(process.resourcesPath, "engine");
-    return {
-      engineDir,
-      entryPath: path.join(engineDir, "index.cjs"),
-    };
-  }
-
-  const engineDir = path.resolve(__dirname, "../../../system-design-engine");
-  return {
-    engineDir,
-    entryPath: path.join(engineDir, "dist", "desktop.cjs"),
-  };
-}
+const BACKGROUND_CHECK_COOLDOWN_MS = 5 * 60 * 1000;
 
 function readEnvFileInto(envPath: string, target: Record<string, string | undefined>): void {
   if (!fs.existsSync(envPath)) return;
@@ -119,12 +116,26 @@ export function getLocalEngineStatus(): LocalEngineStatus {
     running,
     url: running ? engineUrl : null,
     port: running ? enginePort : null,
+    sha256: running ? runningEngineSha256 : null,
+    isPatched: running ? runningEngineIsPatched : false,
   };
+}
+
+export async function checkLocalEngineUpdateNow(): Promise<EngineUpdateState> {
+  const running = Boolean(engineProcess && engineUrl && enginePort !== null);
+  return checkForEngineUpdates({
+    isRunning: running,
+    runningSha256: runningEngineSha256,
+  });
 }
 
 export async function ensureLocalEngineRunning(
   convexUrlHint?: string,
 ): Promise<{ url: string; port: number }> {
+  if (convexUrlHint?.trim()) {
+    lastConvexUrlHint = convexUrlHint.trim();
+  }
+
   if (engineProcess && engineUrl && enginePort !== null) {
     if (await isEngineHealthy(engineUrl)) {
       return { url: engineUrl, port: enginePort };
@@ -137,7 +148,8 @@ export async function ensureLocalEngineRunning(
   }
 
   startupPromise = (async () => {
-    const { engineDir, entryPath } = resolveEnginePaths();
+    const resolved = resolveActiveEngineEntry();
+    const { engineDir, entryPath, manifest, isPatched } = resolved;
     if (!fs.existsSync(entryPath)) {
       throw new Error(
         `Local system-design-engine bundle not found at ${entryPath}. Run "pnpm --filter system-design-engine run build:desktop" first.`,
@@ -160,14 +172,16 @@ export async function ensureLocalEngineRunning(
     delete env.GROQ_API_KEY;
 
     readEnvFileInto(path.join(engineDir, ".env"), env);
-    if (!env.CONVEX_URL && convexUrlHint?.trim()) {
-      env.CONVEX_URL = convexUrlHint.trim();
+    if (!env.CONVEX_URL && (convexUrlHint?.trim() || lastConvexUrlHint)) {
+      env.CONVEX_URL = convexUrlHint?.trim() || lastConvexUrlHint;
     }
     if (env.CONVEX_URL && !env.CONVEX_SITE_URL) {
       env.CONVEX_SITE_URL = env.CONVEX_URL.replace(".convex.cloud", ".convex.site");
     }
 
-    log(`[engine-runner] Starting local system-design-engine on ${url} (${entryPath})`);
+    log(
+      `[engine-runner] Starting local system-design-engine on ${url} (${entryPath}${isPatched ? " [patched]" : ""})`,
+    );
 
     let stderrBuffer = "";
     const child = utilityProcess.fork(entryPath, [], {
@@ -191,16 +205,33 @@ export async function ensureLocalEngineRunning(
         engineProcess = null;
         enginePort = null;
         engineUrl = null;
+        runningEngineSha256 = null;
+        runningEngineIsPatched = false;
       }
     });
 
     engineProcess = child;
     enginePort = port;
     engineUrl = url;
+    runningEngineSha256 = manifest?.sha256 ?? null;
+    runningEngineIsPatched = isPatched;
 
     try {
       await waitForEngineReady(url, child, () => stderrBuffer);
+      markEngineReloadApplied(manifest?.sha256 ?? null, manifest?.commit);
       log(`[engine-runner] Local system-design-engine ready at ${url}`);
+
+      if (
+        app.isPackaged &&
+        !process.windowsStore &&
+        Date.now() - getLastEngineCheckTimestamp() > BACKGROUND_CHECK_COOLDOWN_MS
+      ) {
+        void checkForEngineUpdates({
+          isRunning: true,
+          runningSha256: manifest?.sha256 ?? null,
+        });
+      }
+
       return { url, port };
     } catch (err) {
       stopLocalEngine();
@@ -211,6 +242,13 @@ export async function ensureLocalEngineRunning(
   });
 
   return startupPromise;
+}
+
+export async function restartLocalEngine(
+  convexUrlHint?: string,
+): Promise<{ url: string; port: number }> {
+  stopLocalEngine();
+  return ensureLocalEngineRunning(convexUrlHint || lastConvexUrlHint);
 }
 
 export function stopLocalEngine(): void {
@@ -224,4 +262,6 @@ export function stopLocalEngine(): void {
   }
   enginePort = null;
   engineUrl = null;
+  runningEngineSha256 = null;
+  runningEngineIsPatched = false;
 }
