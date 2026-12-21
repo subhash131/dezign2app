@@ -40,6 +40,7 @@ export interface ComponentPropMappingsSectionProps {
   stateType?: string;
   storeName?: string;
   storeId?: string;
+  boundValueStateName?: string;
   availableActions?: UIEventItem[];
   availableStateVars?: Array<{ name: string; type?: string; source: "store" | "local" | "hook" }>;
   stateStoreNodes?: BackendNode[];
@@ -61,6 +62,7 @@ export const ComponentPropMappingsSection: React.FC<ComponentPropMappingsSection
   stateType,
   storeName,
   storeId,
+  boundValueStateName,
   availableActions = [],
   availableStateVars = [],
   stateStoreNodes,
@@ -163,6 +165,7 @@ export const ComponentPropMappingsSection: React.FC<ComponentPropMappingsSection
     displayLabel,
     effectiveStoreName,
     effectiveStoreId,
+    boundValueStateName,
     capitalizedState,
     defaultSetterName,
   };
@@ -195,10 +198,7 @@ export const ComponentPropMappingsSection: React.FC<ComponentPropMappingsSection
 
       {/* Button Component Props */}
       {currentComponent === "button" && (
-        <ButtonPropsConfig
-          propMappings={propMappings}
-          onUpdatePropMapping={onUpdatePropMapping}
-        />
+        <ButtonPropsConfig {...baseConfigProps} />
       )}
 
       {/* Card Component Props */}

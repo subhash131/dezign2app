@@ -462,6 +462,11 @@ export function generateSectionComponent(
     if (loadStore && !isHookBackedStore(loadStore, comp.loadingStateName)) {
       list.push(loadStore);
     }
+    if (comp.propMappings?.labelMode === "store_var" && comp.propMappings?.labelStoreName) {
+      if (!isHookBackedStore(comp.propMappings.labelStoreName, comp.propMappings.labelBinding, comp.propMappings.labelStoreId)) {
+        list.push(comp.propMappings.labelStoreName);
+      }
+    }
 
     if (comp.elements) {
       comp.elements.forEach((el) => {
@@ -486,6 +491,11 @@ export function generateSectionComponent(
         const elLoadStore = el.loadingStoreName || findStoreNameForState(el.loadingStateName);
         if (elLoadStore && !isHookBackedStore(elLoadStore, el.loadingStateName)) {
           list.push(elLoadStore);
+        }
+        if (el.propMappings?.labelMode === "store_var" && el.propMappings?.labelStoreName) {
+          if (!isHookBackedStore(el.propMappings.labelStoreName, el.propMappings.labelBinding, el.propMappings.labelStoreId)) {
+            list.push(el.propMappings.labelStoreName);
+          }
         }
       });
     }
@@ -857,6 +867,14 @@ export function generateSectionComponent(
       loadingStoreName: comp.loadingStoreName,
       type: comp.componentType,
     });
+    if (comp.propMappings?.labelMode === "store_var" && comp.propMappings?.labelBinding) {
+      processComponentBindingState({
+        valueStateName: comp.propMappings.labelBinding,
+        valueStoreName: comp.propMappings.labelStoreName,
+        valueStoreId: comp.propMappings.labelStoreId,
+        type: "text",
+      });
+    }
     if (comp.elements) {
       comp.elements.forEach((el) => {
         processComponentBindingState({
@@ -871,6 +889,14 @@ export function generateSectionComponent(
           loadingStoreName: el.loadingStoreName,
           type: el.elementType,
         });
+        if (el.propMappings?.labelMode === "store_var" && el.propMappings?.labelBinding) {
+          processComponentBindingState({
+            valueStateName: el.propMappings.labelBinding,
+            valueStoreName: el.propMappings.labelStoreName,
+            valueStoreId: el.propMappings.labelStoreId,
+            type: "text",
+          });
+        }
       });
     }
   });
@@ -1322,10 +1348,19 @@ export default ${sectionCompName};
 
     if (item.type === "button") {
       neededShadcnImports.add('import { Button } from "@workspace/ui/components/button";');
+      const btnSize = item.propMappings?.buttonSize || "sm";
+      const labelBinding = item.propMappings?.labelBinding;
+      const labelMode = item.propMappings?.labelMode;
+      const buttonLabelJsx =
+        labelBinding && (labelMode === "store_var" || (!labelMode && item.propMappings?.labelStoreName))
+          ? `{String(${toCamelCase(labelBinding)} ?? ${JSON.stringify(labelText)})}`
+          : labelBinding && labelMode === "expression"
+            ? `{${labelBinding}}`
+            : labelBinding || labelText;
       if (inFormCard) {
-        return `<Button key="${item.id}" type="submit" variant="${item.variant || "default"}"${disabledAttr} className="w-full h-9 text-xs font-semibold cursor-pointer">${labelText}</Button>`;
+        return `<Button key="${item.id}" type="submit" variant="${item.variant || "default"}"${disabledAttr} className="w-full h-9 text-xs font-semibold cursor-pointer">${buttonLabelJsx}</Button>`;
       }
-      return `<Button key="${item.id}" variant="${item.variant || "default"}" size="sm"${disabledAttr}${clickAttr}>${labelText}</Button>`;
+      return `<Button key="${item.id}" variant="${item.variant || "default"}" size="${btnSize}"${disabledAttr}${clickAttr}>${buttonLabelJsx}</Button>`;
     }
 
     if (item.type === "input") {

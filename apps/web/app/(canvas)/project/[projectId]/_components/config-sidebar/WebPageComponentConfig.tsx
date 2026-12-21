@@ -578,8 +578,17 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
       if (changes.labelBinding !== undefined) {
         topLevelUpdates.label = changes.labelBinding;
       }
-      if (changes.valueBinding !== undefined) {
-        topLevelUpdates.valueStateName = changes.valueBinding;
+      if ("valueBinding" in changes) {
+        const trimmed = (changes.valueBinding || "").trim();
+        topLevelUpdates.valueStateName = trimmed || undefined;
+        if (!trimmed) {
+          updatedProps.valueBinding = undefined;
+          updatedProps.valueStoreId = undefined;
+          updatedProps.valueStoreName = undefined;
+          updatedProps.valueMode = undefined;
+          topLevelUpdates.valueStoreName = undefined;
+          topLevelUpdates.valueSourceType = undefined;
+        }
       }
       if (changes.valueStoreName !== undefined || changes.valueStoreId !== undefined) {
         const isHookSource = hookSources.some(
@@ -868,8 +877,17 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         propMappings: updatedProps,
       };
 
-      if (changes.valueBinding !== undefined) {
-        elementChanges.valueStateName = changes.valueBinding;
+      if ("valueBinding" in changes) {
+        const trimmed = (changes.valueBinding || "").trim();
+        elementChanges.valueStateName = trimmed || undefined;
+        if (!trimmed) {
+          updatedProps.valueBinding = undefined;
+          updatedProps.valueStoreId = undefined;
+          updatedProps.valueStoreName = undefined;
+          updatedProps.valueMode = undefined;
+          elementChanges.valueStoreName = undefined;
+          elementChanges.valueSourceType = undefined;
+        }
       }
       if (changes.valueStoreName !== undefined || changes.valueStoreId !== undefined) {
         const isHookSource = hookSources.some(
@@ -2031,6 +2049,7 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         stateType={activeBindingStateType}
         storeName={activeElement.valueStoreName}
         storeId={activeSelectedStore?.id}
+        boundValueStateName={activeElement.valueStateName}
         availableActions={availableActions}
         availableStateVars={availableStateVars}
         stateStoreNodes={stateStores}

@@ -2040,6 +2040,12 @@ export function resolveNodeBinding(
         };
       }
       if (pm.labelBinding) {
+        if (pm.labelMode === "inline") {
+          return { kind: "static", value: pm.labelBinding };
+        }
+        if (pm.labelMode === "expression") {
+          return { kind: "expression", expr: pm.labelBinding };
+        }
         return {
           kind: "state",
           stateName: pm.labelBinding,

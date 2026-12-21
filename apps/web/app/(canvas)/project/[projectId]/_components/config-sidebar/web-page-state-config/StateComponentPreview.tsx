@@ -202,7 +202,7 @@ export const StateComponentPreview: React.FC<StateComponentPreviewProps> = React
                         }}
                         className="w-full text-xs font-medium cursor-pointer"
                       >
-                        {el.label || el.name || "Button"}
+                        {elProps.labelBinding || el.label || el.name || "Button"}
                       </Button>
                     )}
 
@@ -348,7 +348,7 @@ export const StateComponentPreview: React.FC<StateComponentPreviewProps> = React
               }
             }}
           >
-            <span>{labelToRender || formattedPreviewValue || "Button"}</span>
+            <span>{propMappings.labelBinding || labelToRender || formattedPreviewValue || "Button"}</span>
           </Button>
         )}
 
