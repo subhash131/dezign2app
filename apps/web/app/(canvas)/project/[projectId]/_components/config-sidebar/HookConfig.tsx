@@ -75,6 +75,7 @@ import {
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "sonner";
 import { TypeCombobox } from "./TypeCombobox";
+import { RequestBodyEditor, type RequestBodyMode } from "./RequestBodyEditor";
 
 export interface HookTypeSelectProps {
   value: HookType;
@@ -589,6 +590,7 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
   }
 
   const isUseState = hook.hookType === "useState";
+  const [inputParamMode, setInputParamMode] = useState<RequestBodyMode>("field_builder");
   const isEffectHook =
     hook.hookType === "useEffect" ||
     hook.hookType === "useLayoutEffect" ||
@@ -1015,6 +1017,23 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
               />
             </div>
 
+            {/* Input Params */}
+            {entry.supportsParams && (
+              <RequestBodyEditor
+                title="Input Parameters"
+                subtitle="Parameters passed into the hook"
+                mode={inputParamMode}
+                onModeChange={setInputParamMode}
+                schema={{
+                  id: `hook-in-${hook.id}`,
+                  fields: inputParams,
+                  rawJson: "",
+                }}
+                onSchemaChange={(s) => updateField("inputParams", s.fields || [])}
+                allNodes={storeNodes}
+              />
+            )}
+
             {/* Provider Name (useContext) */}
             {entry.supportsProvider && (
               <div className="space-y-1.5">
@@ -1207,49 +1226,6 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
                       actions.filter((a) => a.id !== action.id),
                     )
                   }
-                >
-                  <Trash className="size-3" />
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Input Params */}
-        {entry.supportsParams && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs">Input Parameters</Label>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-6 text-[10px] px-2"
-                onClick={() => addParam("inputParams")}
-              >
-                <Plus className="size-3 mr-1" /> Add
-              </Button>
-            </div>
-            {inputParams.map((p) => (
-              <div key={p.id} className="flex items-center gap-1.5">
-                <Input
-                  value={p.name}
-                  onChange={(e) => updateParam("inputParams", p.id, { name: e.target.value })}
-                  placeholder="name"
-                  className="h-7 text-xs font-mono flex-1"
-                />
-                <Input
-                  value={p.type}
-                  onChange={(e) => updateParam("inputParams", p.id, { type: e.target.value })}
-                  placeholder="type"
-                  className="h-7 text-xs font-mono w-24"
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-7 text-muted-foreground hover:text-destructive shrink-0"
-                  onClick={() => removeParam("inputParams", p.id)}
                 >
                   <Trash className="size-3" />
                 </Button>
