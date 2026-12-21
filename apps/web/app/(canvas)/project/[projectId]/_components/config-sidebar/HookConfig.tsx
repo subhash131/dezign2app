@@ -1526,11 +1526,15 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
   const [draftScope, setDraftScope] = useState<HookScope>(scope);
   const [draftAppId, setDraftAppId] = useState<string>(resolvedWebAppId);
   const [draftZoneId, setDraftZoneId] = useState<string>(data.zoneId || "");
+  const lastZoneByAppRef = React.useRef<Record<string, string>>({});
 
   React.useEffect(() => {
     setDraftScope(scope);
     setDraftAppId(resolvedWebAppId);
     setDraftZoneId(data.zoneId || "");
+    if (resolvedWebAppId && data.zoneId) {
+      lastZoneByAppRef.current[resolvedWebAppId] = data.zoneId;
+    }
   }, [node.id, scope, resolvedWebAppId, data.zoneId]);
 
   const activeHook = hooks.find((h) => h.id === activeHookId) || null;
@@ -1639,10 +1643,13 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
         label: nextLabel,
         scope: nextScope,
         targetWebAppId: nextAppId || undefined,
-        zoneId: nextScope === "zone" ? nextZoneId : undefined,
+        zoneId: nextScope === "zone" ? nextZoneId : data.zoneId,
       },
     });
-    toast.success(`Updated scope to ${scopeLabel}.`);
+    if (nextScope === "zone" && nextAppId && nextZoneId) {
+      lastZoneByAppRef.current[nextAppId] = nextZoneId;
+    }
+    toast.success(`Updated scope to ${scopeLabel}.`, { id: "hook-scope-update" });
   };
 
   const handleSelectScopeStep = (nextScope: HookScope) => {
@@ -1652,13 +1659,31 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
     setDraftAppId(appId);
 
     if (nextScope === "app") {
-      setDraftZoneId("");
+      if (appId && draftZoneId) {
+        lastZoneByAppRef.current[appId] = draftZoneId;
+      }
       if (appId) commitNodeScope("app", appId);
     } else {
-      const appZones = getZonesForApp(webAppNodes.find((n) => n.id === appId));
-      const zoneId = appZones.some((z) => z.id === draftZoneId) ? draftZoneId : "";
+      const destAppNode = webAppNodes.find((n) => n.id === appId);
+      const appZones = getZonesForApp(destAppNode);
+      const candidateZoneId =
+        draftZoneId || lastZoneByAppRef.current[appId] || data.zoneId || "";
+      const zoneId = appZones.some((z) => z.id === candidateZoneId) ? candidateZoneId : "";
       setDraftZoneId(zoneId);
-      if (appId && zoneId) commitNodeScope("zone", appId, zoneId);
+      if (appId && zoneId) {
+        commitNodeScope("zone", appId, zoneId);
+      } else {
+        const destAppName = destAppNode ? getWebAppName(destAppNode) : undefined;
+        updateNode(node.id, {
+          data: {
+            ...data,
+            label: destAppName ? `${destAppName} — Zone Hooks` : "Zone Hooks",
+            scope: "zone",
+            targetWebAppId: appId || undefined,
+            zoneId: undefined,
+          },
+        });
+      }
     }
   };
 
@@ -1669,6 +1694,17 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
       commitNodeScope("app", nextAppId);
     } else {
       setDraftZoneId("");
+      const destAppNode = webAppNodes.find((n) => n.id === nextAppId);
+      const destAppName = destAppNode ? getWebAppName(destAppNode) : undefined;
+      updateNode(node.id, {
+        data: {
+          ...data,
+          label: destAppName ? `${destAppName} — Zone Hooks` : "Zone Hooks",
+          scope: "zone",
+          targetWebAppId: nextAppId || undefined,
+          zoneId: undefined,
+        },
+      });
     }
   };
 
@@ -1781,7 +1817,12 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
               <div className="space-y-1.5">
                 <Label className="text-xs">3. Zone</Label>
                 <Select value={draftZoneId || undefined} onValueChange={handleSelectZoneStep}>
-                  <SelectTrigger className="h-8 w-full text-xs">
+                  <SelectTrigger
+                    className={cn(
+                      "h-8 w-full text-xs",
+                      !draftZoneId && "border-destructive text-destructive focus:ring-destructive/30",
+                    )}
+                  >
                     <SelectValue placeholder="Select a zone..." />
                   </SelectTrigger>
                   <SelectContent className="max-h-64">
@@ -1799,6 +1840,16 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
               </div>
             )}
           </div>
+
+          {!scopeConflict && draftScope === "zone" && draftAppId && !draftZoneId && (
+            <Alert variant="destructive" className="py-2.5">
+              <AlertCircle className="size-4" />
+              <AlertTitle className="text-xs font-medium">Zone not selected</AlertTitle>
+              <AlertDescription className="mt-0.5 text-xs">
+                Select a zone in <span className="font-medium">3. Zone</span> so these hooks are scoped to a valid zone.
+              </AlertDescription>
+            </Alert>
+          )}
 
           {scopeConflict && (
             <Alert variant="destructive" className="py-2.5">
