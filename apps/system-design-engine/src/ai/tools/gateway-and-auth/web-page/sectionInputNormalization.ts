@@ -475,6 +475,39 @@ export function normalizeUpsertWebPageSectionInput(raw: unknown): unknown {
       }
       const parsedProps = parseJsonIfString(nc.propMappings ?? nc.props);
       if (isPlainObject(parsedProps)) {
+        const rawExtra = parseJsonIfString(parsedProps.extraProps);
+        if (isPlainObject(rawExtra)) {
+          const normalizedExtra: Record<string, unknown> = {};
+          for (const [k, rawVal] of Object.entries(rawExtra)) {
+            const key = k.trim();
+            if (!key) continue;
+            if (isPlainObject(rawVal) && typeof rawVal.mode === "string") {
+              normalizedExtra[key] = {
+                ...rawVal,
+                value: rawVal.value !== undefined ? String(rawVal.value) : "",
+              };
+            } else if (typeof rawVal === "boolean") {
+              normalizedExtra[key] = {
+                mode: "inline",
+                value: rawVal ? "true" : "false",
+                valueType: "boolean",
+              };
+            } else if (typeof rawVal === "number") {
+              normalizedExtra[key] = {
+                mode: "inline",
+                value: String(rawVal),
+                valueType: "number",
+              };
+            } else if (typeof rawVal === "string") {
+              normalizedExtra[key] = {
+                mode: "inline",
+                value: rawVal,
+                valueType: "string",
+              };
+            }
+          }
+          parsedProps.extraProps = normalizedExtra;
+        }
         nc.propMappings = parsedProps;
       }
       return nc;
@@ -802,13 +835,15 @@ export const upsertWebPageSectionBaseSchema = z.object({
             "Shadcn component type: 'badge', 'card', 'button', 'switch', 'checkbox', 'progress', 'input', 'alert', 'avatar', 'skeleton', 'table', 'code', 'text', 'sidebar', 'topbar', 'chat', 'spinner', 'textarea', 'select', 'tabs', 'label'",
           ),
         variant: z.string().optional(),
-        stateName: z.string().optional().describe("Matches stateObjects[].name in this section"),
+        stateName: z.string().optional().describe("Matches stateObjects[].name (not for buttons)"),
+        disabledStateName: z.string().optional().describe("Boolean state for disabled prop"),
+        loadingStateName: z.string().optional().describe("Boolean state for loading spinner"),
         actionName: z.string().optional().describe("Matches actions[].name in this section"),
         description: z.string().optional(),
         propMappings: z
           .record(z.string(), z.unknown())
           .optional()
-          .describe("Component props (e.g. sidebarTitle, sidebarStaticItems/sidebarGroups with itemType:'action' + actionName + actionId, topbarTitle, topbarStaticItems, showAuthButtons)"),
+          .describe("Props: labelBinding, buttonSize, extraProps ({ variant, className, disabled, loading, 'data-*', 'aria-*' }), sidebarTitle/sidebarGroups, topbarTitle"),
       }),
     )
     .optional(),

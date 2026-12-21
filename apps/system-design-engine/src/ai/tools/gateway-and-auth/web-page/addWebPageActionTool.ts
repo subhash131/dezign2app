@@ -279,18 +279,25 @@ export const addWebPageActionTool = tool(
       : undefined;
     const builtComponent = shouldAddComponent
       ? {
+          ...(matchedPrevComp || {}),
           id:
             (typeof matchedPrevComp?.id === "string" ? matchedPrevComp.id : undefined) ||
             generateCanvasId("comp"),
           name: compLabel,
           label: compLabel,
           componentType: compType,
-          variant: "default",
+          variant:
+            typeof matchedPrevComp?.variant === "string" ? matchedPrevComp.variant : "default",
           actionId,
           actionName: input.actionName,
           triggerEvent: builtAction.event,
         }
       : undefined;
+    if (builtComponent && compType === "button" && "valueStateName" in builtComponent) {
+      delete (builtComponent as Record<string, unknown>).valueStateName;
+      delete (builtComponent as Record<string, unknown>).valueStateId;
+      delete (builtComponent as Record<string, unknown>).valueStoreName;
+    }
 
     const mergedComponents = builtComponent
       ? [...prevComponents.filter((pc) => pc.id !== builtComponent.id), builtComponent]

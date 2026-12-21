@@ -5791,4 +5791,108 @@ describe("system-design-engine modern canvas AI tools", () => {
     });
     expect(orphanAudit.some((w) => w.includes("missing a backing `StateStoreNode`"))).toBe(true);
   });
+
+  it("normalizes button extraProps, skips valueStateName on button, and syncs disabledStateName/loadingStateName", async () => {
+    const appRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "Props App",
+          securityPosture: "public",
+          pages: [{ route: "/props-demo", label: "props-demo", accessType: "public" }],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    const pageId = ((appRes.pages as Array<{ nodeId: string }>)[0]!).nodeId;
+
+    const secRes = parseToolResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          name: "Actions",
+          stateObjects: [{ name: "isSaving", type: "boolean", defaultValue: false }],
+          actions: [{ name: "saveItem", event: "click", actionSteps: [] }],
+          componentBindings: [
+            {
+              component: "button",
+              name: "SaveBtn",
+              label: "SaveBtn",
+              stateName: "isSaving",
+              actionName: "saveItem",
+              propMappings: {
+                labelBinding: "Save Now",
+                buttonSize: "lg",
+                extraProps: {
+                  "data-testid": "save-btn",
+                  className: "w-full",
+                  disabled: {
+                    mode: "store_var",
+                    value: "isSaving",
+                    storeName: "PropsStore",
+                    valueType: "boolean",
+                  },
+                  loading: {
+                    mode: "store_var",
+                    value: "isSaving",
+                    storeName: "PropsStore",
+                    valueType: "boolean",
+                  },
+                },
+              },
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secRes.ok).toBe(true);
+
+    const savedPage = mockStore.nodes.get(pageId) as {
+      data?: { sections?: Array<{ name?: string; componentBindings?: Array<Record<string, unknown>> }> };
+    };
+    const sec = savedPage.data?.sections?.find((s) => s.name === "Actions");
+    const btn = sec?.componentBindings?.[0];
+    expect(btn).toBeDefined();
+    expect(btn?.valueStateName).toBeUndefined();
+    expect(btn?.disabledStateName).toBe("isSaving");
+    expect(btn?.disabledStoreName).toBe("PropsStore");
+    expect(btn?.loadingStateName).toBe("isSaving");
+    expect(btn?.loadingStoreName).toBe("PropsStore");
+    const pm = btn?.propMappings as { extraProps?: Record<string, Record<string, unknown>> } | undefined;
+    expect(pm?.extraProps?.["data-testid"]).toEqual({
+      mode: "inline",
+      value: "save-btn",
+      valueType: "string",
+    });
+    expect(() =>
+      z.array(sectionComponentBindingSchema.strict()).parse(sec?.componentBindings),
+    ).not.toThrow();
+
+    // Updating the action via add_web_page_action preserves existing propMappings & guard bindings
+    const updRes = parseToolResult(
+      await addWebPageActionTool.invoke(
+        {
+          webPageNodeId: pageId,
+          sectionId: String(secRes.sectionId),
+          actionName: "saveItem",
+          buttonLabel: "Save Now",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(updRes.ok).toBe(true);
+    const updatedPage = mockStore.nodes.get(pageId) as {
+      data?: { sections?: Array<{ name?: string; componentBindings?: Array<Record<string, unknown>> }> };
+    };
+    const updatedBtn = updatedPage.data?.sections
+      ?.find((s) => s.name === "Actions")
+      ?.componentBindings?.[0];
+    expect(updatedBtn?.disabledStateName).toBe("isSaving");
+    expect(updatedBtn?.loadingStateName).toBe("isSaving");
+    expect(
+      (updatedBtn?.propMappings as { extraProps?: Record<string, unknown> } | undefined)?.extraProps?.[
+        "data-testid"
+      ],
+    ).toBeDefined();
+  });
 });

@@ -1428,10 +1428,18 @@ export function formatCanvasState(
         if (sec.componentBindings?.length) {
           lines.push(
             `    components: ${sec.componentBindings
-              .map(
-                (c) =>
-                  `${c.componentType || c.name || "component"}(id="${c.id}"${c.name && c.name !== c.componentType ? `, name="${c.name}"` : ""}${c.valueStateName ? `, value=${c.valueStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""})`,
-              )
+              .map((c) => {
+                const pm = c.propMappings as Record<string, unknown> | undefined;
+                const extraKeys =
+                  pm?.extraProps && typeof pm.extraProps === "object"
+                    ? Object.keys(pm.extraProps as Record<string, unknown>)
+                    : [];
+                const labelBind =
+                  typeof pm?.labelBinding === "string" && pm.labelBinding.trim()
+                    ? pm.labelBinding.trim()
+                    : "";
+                return `${c.componentType || c.name || "component"}(id="${c.id}"${c.name && c.name !== c.componentType ? `, name="${c.name}"` : ""}${labelBind ? `, label=${labelBind}` : ""}${c.valueStateName && c.componentType !== "button" ? `, value=${c.valueStateName}` : ""}${c.disabledStateName ? `, disabled=${c.disabledStateName}` : ""}${c.loadingStateName ? `, loading=${c.loadingStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""}${extraKeys.length > 0 ? `, props=[${extraKeys.join(",")}]` : ""})`;
+              })
               .join(", ")}`,
           );
         }

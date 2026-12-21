@@ -725,19 +725,55 @@ function buildSectionComponents(
   builtActions: ReturnType<typeof buildSectionActions>,
 ) {
   return (inputComponents || []).map((comp) => {
-    const matchedState = comp.stateName
-      ? builtStates.find((s) => s.name === comp.stateName)
-      : undefined;
+    const isButton = comp.component === "button";
+    const matchedState =
+      !isButton && comp.stateName
+        ? builtStates.find((s) => s.name === comp.stateName)
+        : undefined;
     const matchedAction = comp.actionName
       ? builtActions.find((a) => a.name === comp.actionName)
       : undefined;
+    const pm = isPlainObject(comp.propMappings) ? comp.propMappings : undefined;
+    const extraProps = pm && isPlainObject(pm.extraProps) ? pm.extraProps : undefined;
+    const extraDisabled = extraProps && isPlainObject(extraProps.disabled) ? extraProps.disabled : undefined;
+    const extraLoading = extraProps && isPlainObject(extraProps.loading) ? extraProps.loading : undefined;
+    const extraVariant = extraProps && isPlainObject(extraProps.variant) ? extraProps.variant : undefined;
+
+    const disabledStateName =
+      comp.disabledStateName ||
+      (extraDisabled?.mode === "store_var" && typeof extraDisabled.value === "string"
+        ? extraDisabled.value
+        : undefined);
+    const disabledStoreName =
+      extraDisabled?.mode === "store_var" && typeof extraDisabled.storeName === "string"
+        ? extraDisabled.storeName
+        : undefined;
+    const loadingStateName =
+      comp.loadingStateName ||
+      (extraLoading?.mode === "store_var" && typeof extraLoading.value === "string"
+        ? extraLoading.value
+        : undefined);
+    const loadingStoreName =
+      extraLoading?.mode === "store_var" && typeof extraLoading.storeName === "string"
+        ? extraLoading.storeName
+        : undefined;
+    const resolvedVariant =
+      comp.variant ||
+      (extraVariant?.mode === "inline" && typeof extraVariant.value === "string"
+        ? extraVariant.value
+        : undefined);
+
     return {
       id: comp.id || generateCanvasId("comp"),
       name: comp.name || comp.component,
       label: comp.label || comp.name || comp.component,
       componentType: comp.component,
-      ...(comp.variant ? { variant: comp.variant } : {}),
+      ...(resolvedVariant ? { variant: resolvedVariant } : {}),
       ...(matchedState ? { valueStateId: matchedState.id, valueStateName: matchedState.name } : {}),
+      ...(disabledStateName ? { disabledStateName } : {}),
+      ...(disabledStoreName ? { disabledStoreName } : {}),
+      ...(loadingStateName ? { loadingStateName } : {}),
+      ...(loadingStoreName ? { loadingStoreName } : {}),
       ...(matchedAction
         ? {
             actionId: matchedAction.id,
@@ -746,7 +782,7 @@ function buildSectionComponents(
           }
         : {}),
       ...(comp.description ? { description: comp.description } : {}),
-      ...(comp.propMappings ? { propMappings: comp.propMappings } : {}),
+      ...(pm ? { propMappings: pm } : {}),
     };
   });
 }
