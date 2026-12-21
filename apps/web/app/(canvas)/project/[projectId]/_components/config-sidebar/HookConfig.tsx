@@ -51,7 +51,9 @@ import type {
   HookReducerAction,
   HookScope,
   HookType,
+  NodeDependencyItem,
   Parameter,
+  TransformerPackageImport,
   UIEventItem,
   WebAppZone,
 } from "@workspace/canvas/types";
@@ -76,6 +78,7 @@ import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "sonner";
 import { TypeCombobox } from "./TypeCombobox";
 import { RequestBodyEditor, type RequestBodyMode } from "./RequestBodyEditor";
+import { TransformerPackageImportsSection } from "./transformer-config/TransformerPackageImportsSection";
 
 export interface HookTypeSelectProps {
   value: HookType;
@@ -472,6 +475,10 @@ export interface HookItemEditorProps {
   suggestedDeps?: string[];
   /** Whether the host page/zone is protected. */
   isProtected?: boolean;
+  /** Installed npm packages on the parent node (used for package import suggestions). */
+  customDependencies?: NodeDependencyItem[];
+  /** Callback to switch to the Packages tab when no packages are installed yet. */
+  onNavigateToPackagesTab?: () => void;
 }
 
 const HOOK_SERVER_NODE_TYPES = [
@@ -498,6 +505,8 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
   webPageNodeId,
   suggestedDeps = [],
   isProtected = false,
+  customDependencies,
+  onNavigateToPackagesTab,
 }) => {
   const effectiveScope: AnyHookScope = editorScope ?? nodeScope ?? "page";
   const storeNodes = useBackendCanvasStore((s) => s.nodes);
@@ -523,6 +532,13 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
     });
     return map;
   }, [storeNodes]);
+  const resolvedDependencies = useMemo<NodeDependencyItem[]>(() => {
+    if (customDependencies && customDependencies.length > 0) {
+      return customDependencies;
+    }
+    const fallbackApp = storeNodes.find((n) => n.type === "webApp");
+    return (fallbackApp?.data?.customDependencies as NodeDependencyItem[] | undefined) || [];
+  }, [customDependencies, storeNodes]);
 
   const entry = getHookCatalogEntry(hook.hookType);
   const inputParams: Parameter[] = hook.inputParams || [];
@@ -757,9 +773,10 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
           </Alert>
         )}
 
-        {/* Compilation Mode (2 states: dual-mode toggle vs locked read-only indicator) */}
-        {nodeScope && canUseHookInScope(hook.hookType, nodeScope) && (
-          isAmbiguousSharedHook(hook.hookType) ? (
+        {/* Compilation Mode (interactive toggle only for ambiguous shared hooks) */}
+        {nodeScope &&
+          canUseHookInScope(hook.hookType, nodeScope) &&
+          isAmbiguousSharedHook(hook.hookType) && (
             <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/20 p-2.5">
               <Label className="text-[11px] font-medium">Compilation Mode</Label>
               <Tabs
@@ -786,24 +803,7 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
                   : "Emits a standalone hook module — each caller gets its own instance."}
               </p>
             </div>
-          ) : (
-            <div className="space-y-1 rounded-md border border-border/70 bg-muted/20 p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <Label className="text-[11px] font-medium">Compilation Mode</Label>
-                <Badge variant="outline" className="font-mono text-[10px] uppercase">
-                  {resolveEffectiveShareMode(hook, nodeScope) === "provider"
-                    ? "Shared Provider"
-                    : "Custom Hook"}
-                </Badge>
-              </div>
-              {entry.scopeNote && (
-                <p className="text-[10px] text-muted-foreground leading-snug">
-                  {entry.scopeNote}
-                </p>
-              )}
-            </div>
-          )
-        )}
+          )}
 
         {/* Optional Scope Control (used inside WebPage / Section local hooks) */}
         {scopeControl}
@@ -1031,6 +1031,43 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
                 }}
                 onSchemaChange={(s) => updateField("inputParams", s.fields || [])}
                 allNodes={storeNodes}
+              />
+            )}
+
+            {/* Package Imports (useEffect & custom hooks) */}
+            {(isEffectHook || hook.hookType === "custom") && (
+              <TransformerPackageImportsSection
+                currentNodeId={hook.id}
+                customDependencies={resolvedDependencies}
+                packageImports={hook.packageImports || []}
+                onChangePackageImports={(nextPkgImports) => {
+                  const syncedImports: HookImportItem[] = nextPkgImports.flatMap((imp) => {
+                    const entries: HookImportItem[] = [];
+                    if (imp.defaultImport) {
+                      entries.push({
+                        id: `${imp.id}-def`,
+                        source: imp.packageName,
+                        specifiers: [imp.defaultImport],
+                        isDefault: true,
+                      });
+                    }
+                    if (imp.namedImports && imp.namedImports.length > 0) {
+                      entries.push({
+                        id: `${imp.id}-named`,
+                        source: imp.packageName,
+                        specifiers: imp.namedImports,
+                        isDefault: false,
+                      });
+                    }
+                    return entries;
+                  });
+                  onChange({
+                    ...hook,
+                    packageImports: nextPkgImports,
+                    imports: syncedImports,
+                  });
+                }}
+                onNavigateToPackagesTab={onNavigateToPackagesTab}
               />
             )}
 
@@ -1277,66 +1314,6 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
           </div>
         )}
 
-        {/* Explicit Module / Package Imports (useEffect & custom hooks) */}
-        {(isEffectHook || hook.hookType === "custom") && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs">Imports</Label>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-6 text-[10px] px-2"
-                onClick={addHookImport}
-              >
-                <Plus className="size-3 mr-1" /> Add Import
-              </Button>
-            </div>
-            {hookImports.map((imp) => (
-              <div key={imp.id} className="flex items-center gap-1.5">
-                <Input
-                  value={imp.specifiers.join(", ")}
-                  onChange={(e) =>
-                    updateHookImport(imp.id, {
-                      specifiers: e.target.value
-                        .split(",")
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                  placeholder={imp.isDefault ? "defaultExport" : "debounce, throttle"}
-                  className="h-7 text-xs font-mono flex-1"
-                />
-                <Input
-                  value={imp.source}
-                  onChange={(e) => updateHookImport(imp.id, { source: e.target.value })}
-                  placeholder="lodash-es or @/lib/..."
-                  className="h-7 text-xs font-mono flex-1"
-                />
-                <Button
-                  type="button"
-                  variant={imp.isDefault ? "secondary" : "outline"}
-                  size="sm"
-                  className="h-7 px-1.5 text-[10px] font-mono shrink-0"
-                  title="Toggle default import vs named { ... } import"
-                  onClick={() => updateHookImport(imp.id, { isDefault: !imp.isDefault })}
-                >
-                  {imp.isDefault ? "def" : "{}"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-7 text-muted-foreground hover:text-destructive shrink-0"
-                  onClick={() => removeHookImport(imp.id)}
-                >
-                  <Trash className="size-3" />
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-
         {!isUseState && (
           <>
             <Separator />
@@ -1503,6 +1480,7 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
   const [draftAppId, setDraftAppId] = useState<string>(resolvedWebAppId);
   const [draftZoneId, setDraftZoneId] = useState<string>(data.zoneId || "");
   const lastZoneByAppRef = React.useRef<Record<string, string>>({});
+  const webAppDependencies: NodeDependencyItem[] = webAppNode?.data?.customDependencies || [];
 
   React.useEffect(() => {
     setDraftScope(scope);
@@ -1883,6 +1861,19 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
             <HookItemEditor
               hook={activeHook}
               nodeScope={scope}
+              customDependencies={webAppDependencies}
+              onNavigateToPackagesTab={
+                webAppNode
+                  ? () => {
+                      setActiveConfigItem({
+                        id: webAppNode.id,
+                        nodeId: webAppNode.id,
+                        type: "webApp",
+                      });
+                      focusNodeOnCanvas(webAppNode.id);
+                    }
+                  : undefined
+              }
               onChange={handleUpdateHook}
               onDelete={() => handleDeleteHook(activeHook.id)}
             />

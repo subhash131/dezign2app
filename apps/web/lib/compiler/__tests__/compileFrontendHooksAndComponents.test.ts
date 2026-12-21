@@ -741,11 +741,9 @@ describe("Frontend Hooks Compilation", () => {
           {
             id: "s1",
             order: 1,
-            type: "api",
+            type: "api_call",
             endpointId: "ep-1",
-            endpointPath: "/api/items",
-            endpointMethod: "GET",
-            outputVar: "itemsRes",
+            outputVariable: "itemsRes",
           },
           {
             id: "s2",

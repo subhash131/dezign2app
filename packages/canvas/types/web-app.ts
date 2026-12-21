@@ -27,7 +27,7 @@ import type {
 import type { WebAppZone, ProtectionRule, PaymentsPlanConfig } from "./auth";
 import type { ClientDeliveryProtocol } from "./messaging";
 import type { RealtimeProtocol, JsonValue } from "./realtime";
-import type { NodeDependencyItem } from "./services";
+import type { NodeDependencyItem, TransformerPackageImport } from "./services";
 import type { CustomTypeItem } from "./custom-types";
 import type { PipelineStep } from "./pipeline";
 import type { SocketIoStepConfig } from "../schemas";
@@ -702,6 +702,7 @@ export interface HookItem {
   cleanupCode?: string;
   cleanupSteps?: FrontendActionStepDraft[];
   imports?: HookImportItem[];
+  packageImports?: TransformerPackageImport[];
   targetEndpointId?: string;
   targetEventId?: string;
 }

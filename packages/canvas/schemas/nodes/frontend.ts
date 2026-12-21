@@ -50,6 +50,15 @@ export const hookImportItemSchema = z.object({
   isDefault: z.boolean().optional(),
 });
 
+export const hookPackageImportSchema = z.object({
+  id: z.string(),
+  packageName: z.string(),
+  namedImports: z.array(z.string()).optional(),
+  defaultImport: z.string().optional(),
+  namespaceImport: z.string().optional(),
+  isTypeOnly: z.boolean().optional(),
+});
+
 export const hookItemSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -75,6 +84,7 @@ export const hookItemSchema = z.object({
   cleanupCode: z.string().optional(),
   cleanupSteps: z.array(z.any()).optional(),
   imports: z.array(hookImportItemSchema).optional(),
+  packageImports: z.array(hookPackageImportSchema).optional(),
   targetEndpointId: z.string().optional(),
   targetEventId: z.string().optional(),
 });

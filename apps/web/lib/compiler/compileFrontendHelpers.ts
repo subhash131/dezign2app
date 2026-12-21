@@ -1,5 +1,13 @@
 import { BackendNode, BackendEdge } from "@/types/canvas";
-import { CompiledFile, Endpoint, FrontendActionStepDraft, HookImportItem, HookItem, HookScope } from "@workspace/canvas/types";
+import {
+  CompiledFile,
+  Endpoint,
+  FrontendActionStepDraft,
+  HookImportItem,
+  HookItem,
+  HookScope,
+  TransformerPackageImport,
+} from "@workspace/canvas/types";
 import {
   assertHookAllowedInScope,
   getHookEmissionRank,
@@ -218,9 +226,33 @@ function defaultLiteralForType(type?: string, initialValue?: string): string {
   return '""';
 }
 
-function formatHookImports(imports?: HookImportItem[]): string[] {
-  if (!Array.isArray(imports) || imports.length === 0) return [];
+function formatHookImports(
+  imports?: HookImportItem[],
+  packageImports?: TransformerPackageImport[],
+): string[] {
   const lines: string[] = [];
+  if (Array.isArray(packageImports) && packageImports.length > 0) {
+    for (const imp of packageImports) {
+      const pkg = (imp.packageName || "").trim();
+      if (!pkg) continue;
+      const prefix = imp.isTypeOnly ? "import type" : "import";
+      if (imp.namespaceImport) {
+        const ns = imp.namespaceImport.replace(/^\*\s+as\s+/, "").trim();
+        if (ns) lines.push(`${prefix} * as ${ns} from ${JSON.stringify(pkg)};`);
+      } else {
+        const parts: string[] = [];
+        if (imp.defaultImport) parts.push(imp.defaultImport.trim());
+        if (imp.namedImports && imp.namedImports.length > 0) {
+          parts.push(`{ ${imp.namedImports.join(", ")} }`);
+        }
+        if (parts.length > 0) {
+          lines.push(`${prefix} ${parts.join(", ")} from ${JSON.stringify(pkg)};`);
+        }
+      }
+    }
+    if (lines.length > 0) return lines;
+  }
+  if (!Array.isArray(imports) || imports.length === 0) return [];
   for (const imp of imports) {
     const source = (imp.source || "").trim();
     const specs = (imp.specifiers || []).map((s) => s.trim()).filter(Boolean);
@@ -272,12 +304,12 @@ function compileEffectStepsToLines(
         lines.push(...decl.lines);
         break;
       }
-      case "api": {
+      case "api_call": {
         isAsync = true;
         const ep = step.endpointId ? endpoints.find((e) => e.id === step.endpointId) : undefined;
-        const route = ep?.name || step.endpointPath || "/";
-        const method = (ep?.type || step.endpointMethod || "GET").toUpperCase();
-        const resVar = step.outputVar || step.name || "resData";
+        const route = ep?.name || "/";
+        const method = (ep?.type || "GET").toUpperCase();
+        const resVar = step.outputVariable || step.name || "resData";
         lines.push(
           `${indent}const ${toVarName(resVar)} = await fetch(${JSON.stringify(route)}, { method: ${JSON.stringify(method)} }).then((r) => r.json());`,
         );
@@ -285,7 +317,7 @@ function compileEffectStepsToLines(
       }
       case "transform": {
         const fnName = toVarName(step.transformerName || step.name || "transformData");
-        const outVar = step.outputVar ? toVarName(step.outputVar) : null;
+        const outVar = step.outputVariable ? toVarName(step.outputVariable) : null;
         if (outVar) {
           lines.push(`${indent}const ${outVar} = ${fnName}();`);
         } else {
@@ -293,9 +325,9 @@ function compileEffectStepsToLines(
         }
         break;
       }
-      case "store_action": {
-        const storeName = toVarName(step.storeName || "store");
-        const actionName = toVarName(step.actionName || step.name || "update");
+      case "state_mutation": {
+        const storeName = toVarName(step.stateReducerName || step.stateKey || "store");
+        const actionName = toVarName(step.stateActionName || step.name || "update");
         lines.push(`${indent}${storeName}.${actionName}();`);
         break;
       }
@@ -304,25 +336,29 @@ function compileEffectStepsToLines(
         lines.push(`${indent}${fnName}();`);
         break;
       }
-      case "storage": {
+      case "browser_storage": {
         const key = step.storageKey || "key";
         const engine = step.storageEngine === "sessionStorage" ? "sessionStorage" : "localStorage";
         if (step.storageOperation === "remove") {
           lines.push(`${indent}${engine}.removeItem(${JSON.stringify(key)});`);
         } else if (step.storageOperation === "set") {
-          lines.push(`${indent}${engine}.setItem(${JSON.stringify(key)}, JSON.stringify(${step.storageValue || "null"}));`);
+          const val =
+            step.storageValueSource?.kind === "literal"
+              ? step.storageValueSource.value
+              : "null";
+          lines.push(`${indent}${engine}.setItem(${JSON.stringify(key)}, JSON.stringify(${val}));`);
         } else {
           lines.push(`${indent}${engine}.getItem(${JSON.stringify(key)});`);
         }
         break;
       }
-      case "navigate": {
-        const path = step.targetRoute || step.route || "/";
+      case "navigation": {
+        const path = step.targetRoute || "/";
         lines.push(`${indent}router.push(${JSON.stringify(path)});`);
         break;
       }
-      case "toast": {
-        const msg = step.toastMessage || step.message || "Done";
+      case "notification": {
+        const msg = step.notifyMessage || "Done";
         lines.push(`${indent}// toast: ${msg}`);
         break;
       }
@@ -1130,7 +1166,7 @@ export function generateHookFile(
   if (reactDomImports.size > 0) {
     reactImportParts.push(`import { ${Array.from(reactDomImports).join(", ")} } from "react-dom";`);
   }
-  const customHookImports = formatHookImports(hook.imports);
+  const customHookImports = formatHookImports(hook.imports, hook.packageImports);
   customHookImports.forEach((line) => reactImportParts.push(line));
   const importsBlock = reactImportParts.length > 0 ? `${reactImportParts.join("\n")}\n\n` : "";
   const helperBlock = helperLines.length > 0 ? `${helperLines.join("\n\n")}\n\n` : "";
