@@ -73,10 +73,21 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
     customComponents,
   } = params;
 
+  const controlledOverlayIds = new Set<string>();
+  for (const comp of allComponents) {
+    if (!comp.eventBindings) continue;
+    for (const ev of Object.values(comp.eventBindings)) {
+      if (ev.targetKind === "overlay" && ev.overlayNodeId) {
+        controlledOverlayIds.add(ev.overlayNodeId);
+      }
+    }
+  }
+
   const ctx = createStudioJsxContext(
     needsController,
     customComponents,
     (node, depth) => renderNodeJsx(node, depth),
+    controlledOverlayIds,
   );
 
   function renderNodeJsx(node: StudioNode, depth: number): string {

@@ -1,16 +1,33 @@
 "use client";
 
 import React from "react";
-import type {
-  PageSection,
-  StackTier,
-  StudioFrameNode,
-  StudioNode,
-  VisibilityRule,
+import {
+  formatVisibilityRuleBadge,
+  type PageSection,
+  type SectionTypeMismatch,
+  type StackTier,
+  type StudioFrameNode,
+  type StudioNode,
+  type UIEventItem,
+  type VisibilityRule,
 } from "@workspace/canvas";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
+import { Badge } from "@workspace/ui/components/badge";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
 import type { AppRouterTreeEntry } from "../studioLayoutUtils";
+import type {
+  StudioCatalogDataOption,
+  StudioDataAndFunctionCatalog,
+} from "../studioCatalog";
 import { StudioBindingInspector } from "../StudioBindingInspector";
 import { InspectorSelect } from "./InspectorSelect";
 
@@ -19,19 +36,52 @@ interface InspectorDataTabProps {
   studioRoot?: StudioFrameNode;
   sections: PageSection[];
   appRouterEntries: AppRouterTreeEntry[];
+  catalog?: StudioDataAndFunctionCatalog;
+  typeMismatches?: SectionTypeMismatch[];
+  previewStateValues?: Record<string, unknown>;
+  onChangePreviewStateValue?: (stateName: string, value: unknown) => void;
+  onEnsureStateSubscribed?: (opt: StudioCatalogDataOption) => void;
+  onCreateSectionAction?: (name: string, event: string) => UIEventItem | null;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
   onSelectNode?: (nodeId: string, options?: { toggle?: boolean }) => void;
 }
+
+const CUSTOM_VAR_VALUE = "__custom__";
 
 export function InspectorDataTab({
   selectedNode,
   studioRoot,
   sections,
   appRouterEntries,
+  catalog,
+  typeMismatches = [],
+  previewStateValues,
+  onChangePreviewStateValue,
+  onEnsureStateSubscribed,
+  onCreateSectionAction,
   onUpdateNode,
   onSelectNode,
 }: InspectorDataTabProps) {
   const vis: VisibilityRule = selectedNode.visibilityRule || { mode: "always" };
+  const visBadge = formatVisibilityRuleBadge(vis);
+  const dataOptions = catalog?.dataOptions || [];
+
+  const matchedDataOpt = vis.stateName
+    ? dataOptions.find(
+        (d) =>
+          d.stateName === vis.stateName &&
+          (!vis.storeName || d.storeName === vis.storeName),
+      )
+    : undefined;
+
+  const updateVisibility = (patch: Partial<VisibilityRule>) => {
+    onUpdateNode(selectedNode.id, {
+      visibilityRule: {
+        ...vis,
+        ...patch,
+      },
+    });
+  };
 
   return (
     <div className="space-y-3">
@@ -64,22 +114,33 @@ export function InspectorDataTab({
           studioRoot={studioRoot}
           sections={sections}
           appRouterEntries={appRouterEntries}
+          catalog={catalog}
+          typeMismatches={typeMismatches}
+          onEnsureStateSubscribed={onEnsureStateSubscribed}
+          onCreateSectionAction={onCreateSectionAction}
           onUpdateNode={onUpdateNode}
           onSelectNode={onSelectNode}
         />
       )}
 
-      {/* Conditional Visibility */}
+      {/* Conditional Rendering */}
       <div className="space-y-2 pt-2 border-t border-border/50">
-        <Label className="text-[11px] font-semibold">Conditional Visibility</Label>
+        <div className="flex items-center justify-between gap-1">
+          <Label className="text-[11px] font-semibold">Conditional Rendering</Label>
+          {visBadge && (
+            <Badge
+              variant="outline"
+              className="text-[9px] font-mono px-1.5 py-0 border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400 truncate max-w-[130px]"
+            >
+              {visBadge}
+            </Badge>
+          )}
+        </div>
         <InspectorSelect
           value={vis.mode}
           onValueChange={(val) =>
-            onUpdateNode(selectedNode.id, {
-              visibilityRule: {
-                ...vis,
-                mode: val as VisibilityRule["mode"],
-              },
+            updateVisibility({
+              mode: val as VisibilityRule["mode"],
             })
           }
           options={[
@@ -87,49 +148,155 @@ export function InspectorDataTab({
             { value: "state_truthy", label: "When State is Truthy" },
             { value: "state_falsy", label: "When State is Falsy" },
             { value: "equals", label: "When State Equals" },
+            { value: "not_equals", label: "When State Not Equals" },
             { value: "expression", label: "Custom Expression" },
           ]}
         />
 
         {(vis.mode === "state_truthy" ||
           vis.mode === "state_falsy" ||
-          vis.mode === "equals") && (
-          <Input
-            value={vis.stateName || ""}
-            onChange={(e) =>
-              onUpdateNode(selectedNode.id, {
-                visibilityRule: { ...vis, stateName: e.target.value },
-              })
-            }
-            placeholder="State variable name"
-            className="h-7 text-xs font-mono"
-          />
+          vis.mode === "equals" ||
+          vis.mode === "not_equals") && (
+          <div className="space-y-1.5">
+            {dataOptions.length > 0 && (
+              <Select
+                value={matchedDataOpt?.id || CUSTOM_VAR_VALUE}
+                onValueChange={(key) => {
+                  if (key === CUSTOM_VAR_VALUE) return;
+                  const opt = dataOptions.find((d) => d.id === key);
+                  if (!opt) return;
+                  if (!opt.alreadySubscribed) {
+                    onEnsureStateSubscribed?.(opt);
+                  }
+                  updateVisibility({
+                    stateName: opt.stateName,
+                    storeName: opt.storeName,
+                  });
+                }}
+              >
+                <SelectTrigger className="h-7 text-xs bg-background">
+                  <SelectValue placeholder="Pick state, store, or hook..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={CUSTOM_VAR_VALUE} className="text-xs text-muted-foreground">
+                    Custom variable name...
+                  </SelectItem>
+                  {(() => {
+                    const groups = new Map<string, StudioCatalogDataOption[]>();
+                    for (const opt of dataOptions) {
+                      const arr = groups.get(opt.group) || [];
+                      arr.push(opt);
+                      groups.set(opt.group, arr);
+                    }
+                    return Array.from(groups.entries()).map(([grpName, items]) => (
+                      <SelectGroup key={grpName}>
+                        <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                          {grpName}
+                        </SelectLabel>
+                        {items.map((opt) => (
+                          <SelectItem key={opt.id} value={opt.id} className="text-xs">
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    ));
+                  })()}
+                </SelectContent>
+              </Select>
+            )}
+
+            <Input
+              value={vis.stateName || ""}
+              onChange={(e) =>
+                updateVisibility({
+                  stateName: e.target.value,
+                  storeName: matchedDataOpt?.stateName === e.target.value ? vis.storeName : undefined,
+                })
+              }
+              placeholder="State variable name"
+              className="h-7 text-xs font-mono"
+            />
+
+            {vis.stateName && onChangePreviewStateValue && (
+              <div className="flex items-center justify-between gap-2 rounded border border-border/50 bg-background/40 px-2 py-1">
+                <span className="text-[10px] text-muted-foreground truncate">
+                  Preview <code className="font-mono">{vis.stateName}</code>:
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  {vis.mode === "state_truthy" || vis.mode === "state_falsy" ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cur = previewStateValues?.[vis.stateName!];
+                        onChangePreviewStateValue(vis.stateName!, cur === undefined ? false : !Boolean(cur));
+                      }}
+                      className="px-1.5 py-0.5 rounded text-[9px] font-mono border border-border/70 bg-background hover:bg-muted cursor-pointer"
+                    >
+                      {previewStateValues && vis.stateName in previewStateValues
+                        ? String(Boolean(previewStateValues[vis.stateName]))
+                        : "auto"}
+                    </button>
+                  ) : (
+                    <Input
+                      value={
+                        previewStateValues && vis.stateName in previewStateValues
+                          ? String(previewStateValues[vis.stateName] ?? "")
+                          : ""
+                      }
+                      onChange={(e) =>
+                        onChangePreviewStateValue(
+                          vis.stateName!,
+                          e.target.value === "" ? undefined : e.target.value,
+                        )
+                      }
+                      placeholder="mock val"
+                      className="h-5 w-20 text-[10px] font-mono px-1"
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
-        {vis.mode === "equals" && (
+        {(vis.mode === "equals" || vis.mode === "not_equals") && (
           <Input
             value={vis.compareValue || ""}
-            onChange={(e) =>
-              onUpdateNode(selectedNode.id, {
-                visibilityRule: { ...vis, compareValue: e.target.value },
-              })
-            }
-            placeholder="Expected value"
+            onChange={(e) => updateVisibility({ compareValue: e.target.value })}
+            placeholder="Expected value (e.g. admin or true)"
             className="h-7 text-xs"
           />
         )}
 
         {vis.mode === "expression" && (
-          <Input
-            value={vis.expression || ""}
-            onChange={(e) =>
-              onUpdateNode(selectedNode.id, {
-                visibilityRule: { ...vis, expression: e.target.value },
-              })
-            }
-            placeholder="e.g. count > 0"
-            className="h-7 text-xs font-mono"
-          />
+          <div className="space-y-1.5">
+            <Input
+              value={vis.expression || ""}
+              onChange={(e) => updateVisibility({ expression: e.target.value })}
+              placeholder="e.g. count > 0"
+              className="h-7 text-xs font-mono"
+            />
+            {catalog && catalog.routeParams.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {catalog.routeParams.map((rp) => {
+                  const snippet =
+                    rp.source === "query"
+                      ? `routeSearchParams?.get("${rp.key}")`
+                      : `routeParams?.${rp.key}`;
+                  return (
+                    <button
+                      key={`${rp.source}:${rp.key}`}
+                      type="button"
+                      onClick={() => updateVisibility({ expression: snippet })}
+                      className="px-1.5 py-0.5 rounded text-[9px] font-mono border border-border/60 bg-background/60 text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      {rp.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         )}
       </div>
 

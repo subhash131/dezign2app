@@ -31,7 +31,11 @@ export function renderOverlayComponentJsx(
   attrs: ComponentSharedAttrs,
   ctx: StudioJsxContext,
 ): string | null {
-  const { labelText, labelJsx, valExpr, disabledAttr, clickAttr } = attrs;
+  const { safeId, labelText, labelJsx, valExpr, disabledAttr, clickAttr } = attrs;
+  const controlledOpenAttr =
+    ctx.needsController && ctx.controlledOverlayIds.has(item.id)
+      ? ` open={Boolean(ctrl.values.overlayOpen_${safeId})} onOpenChange={ctrl.setters.setOverlayOpen_${safeId}}`
+      : "";
 
   switch (item.componentType) {
     case "tooltip": {
@@ -72,7 +76,7 @@ export function renderOverlayComponentJsx(
             : ["Dialog", "DialogContent", "DialogTitle", "DialogTrigger"],
         );
         const srTitle = hasHdr ? "" : `<DialogTitle className="sr-only">${titleBody}</DialogTitle>`;
-        return `<Dialog><DialogTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DialogTrigger><DialogContent>${srTitle}${overlaySlot}</DialogContent></Dialog>`;
+        return `<Dialog${controlledOpenAttr}><DialogTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DialogTrigger><DialogContent>${srTitle}${overlaySlot}</DialogContent></Dialog>`;
       }
       ctx.addShadcnImport("@workspace/ui/components/dialog", [
         "Dialog",
@@ -82,7 +86,7 @@ export function renderOverlayComponentJsx(
         "DialogTitle",
         "DialogTrigger",
       ]);
-      return `<Dialog><DialogTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>${titleBody}</DialogTitle>${descBody ? `<DialogDescription>${descBody}</DialogDescription>` : ""}</DialogHeader></DialogContent></Dialog>`;
+      return `<Dialog${controlledOpenAttr}><DialogTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>${titleBody}</DialogTitle>${descBody ? `<DialogDescription>${descBody}</DialogDescription>` : ""}</DialogHeader></DialogContent></Dialog>`;
     }
     case "alert-dialog": {
       ctx.addShadcnImport("@workspace/ui/components/button", ["Button"]);
@@ -113,7 +117,7 @@ export function renderOverlayComponentJsx(
         const srTitle = hasHdr
           ? ""
           : `<AlertDialogTitle className="sr-only">${titleBody}</AlertDialogTitle>`;
-        return `<AlertDialog><AlertDialogTrigger asChild><Button variant="${item.variant || "destructive"}">${trigBody}</Button></AlertDialogTrigger><AlertDialogContent>${srTitle}${overlaySlot}</AlertDialogContent></AlertDialog>`;
+        return `<AlertDialog${controlledOpenAttr}><AlertDialogTrigger asChild><Button variant="${item.variant || "destructive"}">${trigBody}</Button></AlertDialogTrigger><AlertDialogContent>${srTitle}${overlaySlot}</AlertDialogContent></AlertDialog>`;
       }
       ctx.addShadcnImport("@workspace/ui/components/alert-dialog", [
         "AlertDialog",
@@ -126,7 +130,7 @@ export function renderOverlayComponentJsx(
         "AlertDialogTitle",
         "AlertDialogTrigger",
       ]);
-      return `<AlertDialog><AlertDialogTrigger asChild><Button variant="${item.variant || "destructive"}">${trigBody}</Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>${titleBody}</AlertDialogTitle><AlertDialogDescription>${descBody}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction${clickAttr}>Continue</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>`;
+      return `<AlertDialog${controlledOpenAttr}><AlertDialogTrigger asChild><Button variant="${item.variant || "destructive"}">${trigBody}</Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>${titleBody}</AlertDialogTitle><AlertDialogDescription>${descBody}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction${clickAttr}>Continue</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>`;
     }
     case "sheet": {
       ctx.addShadcnImport("@workspace/ui/components/button", ["Button"]);
@@ -160,7 +164,7 @@ export function renderOverlayComponentJsx(
             : ["Sheet", "SheetContent", "SheetTitle", "SheetTrigger"],
         );
         const srTitle = hasHdr ? "" : `<SheetTitle className="sr-only">${titleBody}</SheetTitle>`;
-        return `<Sheet><SheetTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></SheetTrigger><SheetContent side="${side}"${showCloseAttr}>${srTitle}<div className="p-4">${overlaySlot}</div></SheetContent></Sheet>`;
+        return `<Sheet${controlledOpenAttr}><SheetTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></SheetTrigger><SheetContent side="${side}"${showCloseAttr}>${srTitle}<div className="p-4">${overlaySlot}</div></SheetContent></Sheet>`;
       }
       ctx.addShadcnImport("@workspace/ui/components/sheet", [
         "Sheet",
@@ -170,7 +174,7 @@ export function renderOverlayComponentJsx(
         "SheetTitle",
         "SheetTrigger",
       ]);
-      return `<Sheet><SheetTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></SheetTrigger><SheetContent side="${side}"${showCloseAttr}><SheetHeader><SheetTitle>${titleBody}</SheetTitle>${descBody ? `<SheetDescription>${descBody}</SheetDescription>` : ""}</SheetHeader></SheetContent></Sheet>`;
+      return `<Sheet${controlledOpenAttr}><SheetTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></SheetTrigger><SheetContent side="${side}"${showCloseAttr}><SheetHeader><SheetTitle>${titleBody}</SheetTitle>${descBody ? `<SheetDescription>${descBody}</SheetDescription>` : ""}</SheetHeader></SheetContent></Sheet>`;
     }
     case "drawer": {
       ctx.addShadcnImport("@workspace/ui/components/button", ["Button"]);
@@ -199,7 +203,7 @@ export function renderOverlayComponentJsx(
             : ["Drawer", "DrawerContent", "DrawerTitle", "DrawerTrigger"],
         );
         const srTitle = hasHdr ? "" : `<DrawerTitle className="sr-only">${titleBody}</DrawerTitle>`;
-        return `<Drawer><DrawerTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DrawerTrigger><DrawerContent>${srTitle}<div className="p-4">${overlaySlot}</div></DrawerContent></Drawer>`;
+        return `<Drawer${controlledOpenAttr}><DrawerTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DrawerTrigger><DrawerContent>${srTitle}<div className="p-4">${overlaySlot}</div></DrawerContent></Drawer>`;
       }
       ctx.addShadcnImport("@workspace/ui/components/drawer", [
         "Drawer",
@@ -209,7 +213,7 @@ export function renderOverlayComponentJsx(
         "DrawerTitle",
         "DrawerTrigger",
       ]);
-      return `<Drawer><DrawerTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DrawerTrigger><DrawerContent><DrawerHeader><DrawerTitle>${titleBody}</DrawerTitle>${descBody ? `<DrawerDescription>${descBody}</DrawerDescription>` : ""}</DrawerHeader></DrawerContent></Drawer>`;
+      return `<Drawer${controlledOpenAttr}><DrawerTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></DrawerTrigger><DrawerContent><DrawerHeader><DrawerTitle>${titleBody}</DrawerTitle>${descBody ? `<DrawerDescription>${descBody}</DrawerDescription>` : ""}</DrawerHeader></DrawerContent></Drawer>`;
     }
     case "popover": {
       ctx.addShadcnImport("@workspace/ui/components/button", ["Button"]);
@@ -245,7 +249,7 @@ export function renderOverlayComponentJsx(
           "Popover",
           "PopoverTrigger",
         ]);
-        return `<Popover><PopoverTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></PopoverTrigger>${overlaySlot}</Popover>`;
+        return `<Popover${controlledOpenAttr}><PopoverTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></PopoverTrigger>${overlaySlot}</Popover>`;
       }
       const popoverImports = ["Popover", "PopoverContent", "PopoverTrigger"];
       let headerJsx = "";
@@ -257,7 +261,7 @@ export function renderOverlayComponentJsx(
       }
       ctx.addShadcnImport("@workspace/ui/components/popover", popoverImports);
       const bodyJsx = `${headerJsx}${overlaySlot}`;
-      return `<Popover><PopoverTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></PopoverTrigger><PopoverContent>${bodyJsx || labelText}</PopoverContent></Popover>`;
+      return `<Popover${controlledOpenAttr}><PopoverTrigger asChild><Button variant="${item.variant || "outline"}">${trigBody}</Button></PopoverTrigger><PopoverContent>${bodyJsx || labelText}</PopoverContent></Popover>`;
     }
     case "popover-trigger": {
       ctx.addShadcnImport("@workspace/ui/components/popover", ["PopoverTrigger"]);

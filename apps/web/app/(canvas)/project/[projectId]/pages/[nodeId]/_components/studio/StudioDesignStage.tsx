@@ -104,6 +104,7 @@ export interface StudioDesignStageProps {
   pageTitle?: string;
   pageUrl?: string;
   showInlineSelection?: boolean;
+  previewStateValues?: Record<string, unknown>;
   activeDrag?: ActiveStudioDrag | null;
   onActiveDragChange?: (drag: ActiveStudioDrag | null) => void;
   onReplayMotion?: () => void;
@@ -179,6 +180,7 @@ export function StudioDesignStage({
   pageTitle = "Page",
   pageUrl = "http://localhost:3000/",
   showInlineSelection: showInlineSelectionProp,
+  previewStateValues,
   activeDrag: activeDragProp,
   onActiveDragChange,
   onReplayMotion,
@@ -1330,6 +1332,7 @@ export function StudioDesignStage({
             motionReplayKey={motionReplayKey}
             activeLiveBox={activeLiveBox}
             dropTarget={dropTarget}
+            previewStateValues={previewStateValues}
             renderChildrenSlot={
               previewChildRoot
                 ? () => (
