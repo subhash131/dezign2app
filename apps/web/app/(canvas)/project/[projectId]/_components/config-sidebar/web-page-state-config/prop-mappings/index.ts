@@ -13,3 +13,5 @@ export * from "./AvatarPropsConfig";
 export * from "./SkeletonPropsConfig";
 export * from "./BadgePropsConfig";
 export * from "./CodeTextPropsConfig";
+export * from "./propCatalog";
+export * from "./AdditionalPropsMappingSection";

@@ -14,7 +14,7 @@ describe("Studio shadcn Select controls", () => {
       name: "SubmitBtn",
       componentType: "button",
     }) as StudioComponentNode),
-    valueStateName: "isSubmitting",
+    disabledStateName: "isSubmitting",
     actionId: "act-1",
   };
 

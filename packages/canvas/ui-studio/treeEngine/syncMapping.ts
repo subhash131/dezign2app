@@ -219,6 +219,35 @@ function collectSlotElements(node: StudioComponentNode): ComponentElementBinding
         ? String(n.bindings.placeholder.value ?? "")
         : n.placeholder ?? n.propMappings?.placeholder;
 
+    const labelBindingPatch = (() => {
+      const lb = n.bindings?.label;
+      if (!lb) return undefined;
+      if (lb.kind === "state") {
+        return {
+          labelBinding: lb.stateName,
+          labelMode: "store_var" as const,
+          ...(lb.storeName ? { labelStoreName: lb.storeName } : {}),
+        };
+      }
+      if (lb.kind === "expression") {
+        return {
+          labelBinding: lb.expr,
+          labelMode: "expression" as const,
+        };
+      }
+      if (lb.kind === "static" && (n.propMappings?.labelBinding !== undefined || String(lb.value ?? "") !== n.name)) {
+        return {
+          labelBinding: String(lb.value ?? ""),
+          labelMode: "inline" as const,
+        };
+      }
+      return undefined;
+    })();
+    const elPropMappings =
+      labelBindingPatch || n.propMappings
+        ? { ...(n.propMappings || {}), ...(labelBindingPatch || {}) }
+        : undefined;
+
     collected.push({
       id: n.id,
       name: n.name,
@@ -237,7 +266,7 @@ function collectSlotElements(node: StudioComponentNode): ComponentElementBinding
       ...(ev.triggerEvent ? { triggerEvent: ev.triggerEvent } : {}),
       ...(ev.actionId ? { actionId: ev.actionId } : {}),
       ...(ev.actionName ? { actionName: ev.actionName } : {}),
-      ...(n.propMappings ? { propMappings: n.propMappings } : {}),
+      ...(elPropMappings ? { propMappings: elPropMappings } : {}),
       ...(n.visibilityRule ? { visibilityRule: n.visibilityRule } : {}),
       ...(n.motionPreset ? { motionPreset: n.motionPreset } : {}),
       ...(n.locked !== undefined ? { locked: n.locked } : {}),
@@ -269,11 +298,41 @@ function projectComponentNodeToBinding(
       ? String(node.bindings.placeholder.value ?? "")
       : node.placeholder ?? node.propMappings?.placeholder;
 
+  const labelBindingPatch = (() => {
+    const lb = node.bindings?.label;
+    if (!lb) return undefined;
+    if (lb.kind === "state") {
+      return {
+        labelBinding: lb.stateName,
+        labelMode: "store_var" as const,
+        ...(lb.storeName ? { labelStoreName: lb.storeName } : {}),
+      };
+    }
+    if (lb.kind === "expression") {
+      return {
+        labelBinding: lb.expr,
+        labelMode: "expression" as const,
+      };
+    }
+    if (
+      lb.kind === "static" &&
+      (prevBinding?.propMappings?.labelBinding !== undefined ||
+        node.propMappings?.labelBinding !== undefined)
+    ) {
+      return {
+        labelBinding: String(lb.value ?? ""),
+        labelMode: "inline" as const,
+      };
+    }
+    return undefined;
+  })();
+
   const nextPropMappings =
-    staticPlaceholder !== undefined || node.propMappings
+    staticPlaceholder !== undefined || labelBindingPatch !== undefined || node.propMappings
       ? {
           ...(node.propMappings || {}),
           ...(staticPlaceholder !== undefined ? { placeholder: staticPlaceholder } : {}),
+          ...(labelBindingPatch || {}),
         }
       : undefined;
 
@@ -455,7 +514,21 @@ function patchStudioNodeFromBinding(
   b: SectionComponentBinding,
 ): StudioComponentNode {
   const nextBindings = { ...(existing.bindings || {}) };
-  if (b.label) {
+  const pm = b.propMappings;
+  if (pm?.labelBinding) {
+    if (pm.labelMode === "store_var") {
+      nextBindings.label = {
+        kind: "state",
+        stateName: pm.labelBinding,
+        ...(pm.labelStoreName ? { storeName: pm.labelStoreName } : {}),
+        sourceType: pm.labelStoreName ? "store" : "local",
+      };
+    } else if (pm.labelMode === "expression") {
+      nextBindings.label = { kind: "expression", expr: pm.labelBinding };
+    } else {
+      nextBindings.label = { kind: "static", value: pm.labelBinding };
+    }
+  } else if (b.label) {
     nextBindings.label = { kind: "static", value: b.label };
   }
   if (b.valueStateName) {
@@ -481,7 +554,19 @@ function patchStudioNodeFromBinding(
       ...(b.disabledStoreName ? { storeName: b.disabledStoreName } : {}),
       sourceType: b.disabledStoreName ? "store" : "local",
     };
+  } else if (pm?.extraProps?.disabled) {
+    const epDis = pm.extraProps.disabled;
+    if (epDis.mode === "expression" && epDis.value) {
+      nextBindings.disabled = { kind: "expression", expr: epDis.value };
+    } else if (epDis.mode === "inline") {
+      nextBindings.disabled = { kind: "static", value: epDis.value !== "false" };
+    }
+  } else if (pm?.disabled !== undefined) {
+    nextBindings.disabled = { kind: "static", value: pm.disabled };
+  } else {
+    delete nextBindings.disabled;
   }
+
   if (b.loadingStateName) {
     nextBindings.loading = {
       kind: "state",
@@ -489,6 +574,15 @@ function patchStudioNodeFromBinding(
       ...(b.loadingStoreName ? { storeName: b.loadingStoreName } : {}),
       sourceType: b.loadingStoreName ? "store" : "local",
     };
+  } else if (pm?.extraProps?.loading) {
+    const epLoad = pm.extraProps.loading;
+    if (epLoad.mode === "expression" && epLoad.value) {
+      nextBindings.loading = { kind: "expression", expr: epLoad.value };
+    } else if (epLoad.mode === "inline") {
+      nextBindings.loading = { kind: "static", value: epLoad.value !== "false" };
+    }
+  } else {
+    delete nextBindings.loading;
   }
 
   const nextEventBindings: Record<string, StudioEventBinding> = {

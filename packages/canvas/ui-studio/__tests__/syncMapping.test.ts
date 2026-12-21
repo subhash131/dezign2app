@@ -303,4 +303,92 @@ describe("Studio <-> WebPageNode syncMapping", () => {
       formatVisibilityRuleBadge({ mode: "state_falsy", stateName: "isLoading" }),
     ).toBe("if: !isLoading");
   });
+
+  it("preserves and reconciles labelBinding and extraProps two-way between WebPageNode and Studio", () => {
+    const sections: PageSection[] = [
+      {
+        id: "sec-1",
+        name: "Main",
+        renderMode: "client",
+        actions: [],
+        componentBindings: [
+          {
+            id: "btn-cta",
+            name: "SubmitBtn",
+            label: "SubmitBtn",
+            componentType: "button",
+            variant: "destructive",
+            disabledStateName: "isSaving",
+            disabledStoreName: "UiStore",
+            propMappings: {
+              labelBinding: "ctaText",
+              labelMode: "store_var",
+              labelStoreName: "UiStore",
+              extraProps: {
+                className: { mode: "inline", value: "w-full", valueType: "string" },
+                "data-testid": { mode: "inline", value: "submit-btn", valueType: "string" },
+                disabled: {
+                  mode: "store_var",
+                  value: "isSaving",
+                  storeName: "UiStore",
+                  valueType: "boolean",
+                },
+              },
+            },
+          },
+        ],
+      },
+    ];
+
+    const root = migrateSectionsGridToStudioTree(sections, {
+      isLayout: false,
+      pageName: "Form",
+    });
+
+    const btnNode = findStudioNodeById(root, "btn-cta") as StudioComponentNode;
+    expect(btnNode.bindings?.label).toEqual({
+      kind: "state",
+      stateName: "ctaText",
+      storeName: "UiStore",
+      sourceType: "store",
+    });
+    expect(btnNode.propMappings?.extraProps?.["data-testid"]?.value).toBe("submit-btn");
+
+    const updatedSections: PageSection[] = [
+      {
+        ...sections[0]!,
+        componentBindings: [
+          {
+            ...sections[0]!.componentBindings![0]!,
+            propMappings: {
+              labelBinding: "nextCta",
+              labelMode: "store_var",
+              labelStoreName: "UiStore",
+              extraProps: {
+                className: { mode: "inline", value: "px-8", valueType: "string" },
+                "data-testid": { mode: "inline", value: "updated-btn", valueType: "string" },
+              },
+            },
+          },
+        ],
+      },
+    ];
+
+    const reconciled = reconcileSectionsWithStudioTree(root, updatedSections);
+    const reconciledBtn = findStudioNodeById(reconciled, "btn-cta") as StudioComponentNode;
+    expect(reconciledBtn.bindings?.label).toEqual({
+      kind: "state",
+      stateName: "nextCta",
+      storeName: "UiStore",
+      sourceType: "store",
+    });
+    expect(reconciledBtn.propMappings?.extraProps?.className?.value).toBe("px-8");
+    expect(reconciledBtn.propMappings?.extraProps?.["data-testid"]?.value).toBe("updated-btn");
+
+    const projected = projectStudioTreeToSectionBindings(reconciled, updatedSections);
+    const projectedBtn = projected[0]!.componentBindings![0]!;
+    expect(projectedBtn.propMappings?.labelBinding).toBe("nextCta");
+    expect(projectedBtn.propMappings?.labelMode).toBe("store_var");
+    expect(projectedBtn.propMappings?.extraProps?.["data-testid"]?.value).toBe("updated-btn");
+  });
 });

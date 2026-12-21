@@ -749,6 +749,26 @@ export const componentPropMappingsValidator = v.object({
   chatStreamEventName: v.optional(v.string()),
 
   customProps: v.optional(v.record(v.string(), v.string())),
+  extraProps: v.optional(
+    v.record(
+      v.string(),
+      v.object({
+        mode: v.union(v.literal("inline"), v.literal("store_var"), v.literal("expression")),
+        value: v.string(),
+        storeId: v.optional(v.string()),
+        storeName: v.optional(v.string()),
+        inverted: v.optional(v.boolean()),
+        valueType: v.optional(
+          v.union(
+            v.literal("string"),
+            v.literal("boolean"),
+            v.literal("number"),
+            v.literal("json"),
+          ),
+        ),
+      }),
+    ),
+  ),
 });
 
 export const themeModeTokensValidator = v.object({

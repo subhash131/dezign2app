@@ -135,13 +135,6 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
     );
     const chosenAction = realActions[0];
 
-    const firstStateObj = section.stateObjects?.[0];
-    const firstVar = section.states?.[0];
-    const firstLocalUseState = section.localHooks?.find((h) => h.hookType === "useState");
-    const defaultStateName = firstStateObj?.name || firstVar?.name || firstLocalUseState?.name;
-    const defaultStoreName = firstStateObj?.storeName;
-    const isStore = typeof defaultStoreName === "string" && defaultStoreName.length > 0;
-
     const defaultSpec = getLegoComponentSpec("button");
     const defaultGrid = findNextOpenSlot(
       componentBindings,
@@ -159,9 +152,6 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
       actionId: chosenAction?.id,
       actionName: chosenAction?.name,
       triggerEvent: "click",
-      valueStateName: defaultStateName,
-      valueSourceType: isStore ? "store" : "local",
-      valueStoreName: defaultStoreName,
       grid: defaultGrid,
       interactionKind: defaultSpec.defaultInteractionKind,
       stackTier: defaultSpec.defaultStackTier,
@@ -709,7 +699,7 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                     )}
 
                     {/* Bound State Variable */}
-                    {comp.valueStateName && comp.componentType !== "sidebar" && comp.componentType !== "topbar" ? (
+                    {comp.valueStateName && comp.componentType !== "button" && comp.componentType !== "sidebar" && comp.componentType !== "topbar" ? (
                       <span
                         title={`Bound to state: ${comp.valueStateName}`}
                         className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 max-w-[130px] truncate"

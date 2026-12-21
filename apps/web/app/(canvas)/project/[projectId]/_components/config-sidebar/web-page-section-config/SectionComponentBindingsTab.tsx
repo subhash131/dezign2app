@@ -137,13 +137,6 @@ export const SectionComponentBindingsTab: React.FC<SectionComponentBindingsTabPr
     );
     const chosenAction = realActions[0];
 
-    const firstStateObj = section.stateObjects?.[0];
-    const firstVar = section.states?.[0];
-    const firstLocalUseState = section.localHooks?.find((h) => h.hookType === "useState");
-    const defaultStateName = firstStateObj?.name || firstVar?.name || firstLocalUseState?.name;
-    const defaultStoreName = firstStateObj?.storeName;
-    const isStore = typeof defaultStoreName === "string" && defaultStoreName.length > 0;
-
     const newBinding: SectionComponentBinding = {
       id: newId,
       name: "",
@@ -153,9 +146,6 @@ export const SectionComponentBindingsTab: React.FC<SectionComponentBindingsTabPr
       actionId: chosenAction?.id,
       actionName: chosenAction?.name,
       triggerEvent: "click",
-      valueStateName: defaultStateName,
-      valueSourceType: isStore ? "store" : "local",
-      valueStoreName: defaultStoreName,
     };
 
     onUpdateSection({

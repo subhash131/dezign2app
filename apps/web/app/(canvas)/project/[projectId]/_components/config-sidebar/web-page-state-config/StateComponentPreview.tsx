@@ -188,23 +188,46 @@ export const StateComponentPreview: React.FC<StateComponentPreviewProps> = React
                         : "hover:bg-muted/30 border border-transparent",
                     )}
                   >
-                    {elType === "button" && (
-                      <Button
-                        variant={toValidButtonVariant(el.variant)}
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (el.actionName || el.actionId) {
-                            toast.info(`Simulated: Trigger action "${el.actionName || el.actionId}"`);
-                          } else {
-                            toast.info(`Button "${el.name || el.label}" clicked`);
-                          }
-                        }}
-                        className="w-full text-xs font-medium cursor-pointer"
-                      >
-                        {el.label || el.name || "Button"}
-                      </Button>
-                    )}
+                    {elType === "button" && (() => {
+                      const extra = elProps.extraProps || {};
+                      const previewVariant =
+                        extra.variant?.mode === "inline" && extra.variant.value
+                          ? extra.variant.value
+                          : el.variant;
+                      const previewDisabled = Boolean(
+                        elProps.disabled ||
+                          (extra.disabled?.mode === "inline" && extra.disabled.value === "true") ||
+                          (extra.disabled?.mode === "store_var" && extra.disabled.value),
+                      );
+                      const previewLoading = Boolean(
+                        (extra.loading?.mode === "inline" && extra.loading.value === "true") ||
+                          (extra.loading?.mode === "store_var" && extra.loading.value),
+                      );
+                      const extraClass =
+                        extra.className?.mode === "inline" ? extra.className.value : "";
+
+                      return (
+                        <Button
+                          variant={toValidButtonVariant(previewVariant)}
+                          size="sm"
+                          disabled={previewDisabled}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (el.actionName || el.actionId) {
+                              toast.info(`Simulated: Trigger action "${el.actionName || el.actionId}"`);
+                            } else {
+                              toast.info(`Button "${el.name || el.label}" clicked`);
+                            }
+                          }}
+                          className={cn("w-full text-xs font-medium cursor-pointer gap-1.5", extraClass)}
+                        >
+                          {previewLoading && (
+                            <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                          )}
+                          <span>{elProps.labelBinding || el.label || el.name || "Button"}</span>
+                        </Button>
+                      );
+                    })()}
 
                     {elType === "input" && (
                       <div className="space-y-1">
@@ -333,24 +356,50 @@ export const StateComponentPreview: React.FC<StateComponentPreviewProps> = React
           </div>
         )}
 
-        {currentComponent === "button" && (
-          <Button
-            variant={currentVariant}
-            size={propMappings.buttonSize || "sm"}
-            disabled={Boolean(propMappings.disabled)}
-            className="gap-1.5 shadow-xs"
-            onClick={() => {
-              if (currentClickAction === "copy_to_clipboard") {
-                navigator.clipboard?.writeText(String(sampleValue));
-                toast.success(copyToastMessage || `Copied ${stateName} to clipboard!`);
-              } else if (currentClickAction === "trigger_event") {
-                toast.info(`Simulated: Trigger action "${targetActionId || "action"}"`);
-              }
-            }}
-          >
-            <span>{labelToRender || formattedPreviewValue || "Button"}</span>
-          </Button>
-        )}
+        {currentComponent === "button" && (() => {
+          const extra = propMappings.extraProps || {};
+          const previewVariant =
+            extra.variant?.mode === "inline" && extra.variant.value
+              ? toValidButtonVariant(extra.variant.value)
+              : currentVariant;
+          const previewSize =
+            extra.size?.mode === "inline" && extra.size.value
+              ? (extra.size.value as "default" | "sm" | "lg" | "icon")
+              : propMappings.buttonSize || "sm";
+          const previewDisabled = Boolean(
+            propMappings.disabled ||
+              (extra.disabled?.mode === "inline" && extra.disabled.value === "true") ||
+              (extra.disabled?.mode === "store_var" && extra.disabled.value),
+          );
+          const previewLoading = Boolean(
+            (extra.loading?.mode === "inline" && extra.loading.value === "true") ||
+              (extra.loading?.mode === "store_var" && extra.loading.value),
+          );
+          const extraClass =
+            extra.className?.mode === "inline" ? extra.className.value : "";
+
+          return (
+            <Button
+              variant={previewVariant}
+              size={previewSize}
+              disabled={previewDisabled}
+              className={cn("gap-1.5 shadow-xs", extraClass)}
+              onClick={() => {
+                if (currentClickAction === "copy_to_clipboard") {
+                  navigator.clipboard?.writeText(String(sampleValue));
+                  toast.success(copyToastMessage || `Copied ${stateName} to clipboard!`);
+                } else if (currentClickAction === "trigger_event") {
+                  toast.info(`Simulated: Trigger action "${targetActionId || "action"}"`);
+                }
+              }}
+            >
+              {previewLoading && (
+                <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
+              )}
+              <span>{propMappings.labelBinding || labelToRender || formattedPreviewValue || "Button"}</span>
+            </Button>
+          );
+        })()}
 
         {currentComponent === "switch" && (
           <div className="flex items-center gap-2.5 p-2 rounded-lg bg-muted/20 border border-border/40">

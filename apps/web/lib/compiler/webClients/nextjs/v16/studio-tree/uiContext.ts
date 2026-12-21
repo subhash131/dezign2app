@@ -6,6 +6,7 @@ import {
   resolveNodeBinding,
 } from "@workspace/canvas";
 import { toCamelCase, toPascalCase, toSafeCssIdent } from "./utils";
+import { buildExtraPropsAttrString } from "../extraPropsHelper";
 
 export type OverlayKind = "dialog" | "alert-dialog" | "sheet" | "drawer" | "popover";
 
@@ -26,6 +27,7 @@ export interface ComponentSharedAttrs {
   readOnlyAttr: string;
   hasAction: boolean;
   clickAttr: string;
+  extraAttrs: string;
 }
 
 export interface StudioJsxContext {
@@ -258,6 +260,10 @@ export function buildComponentSharedAttrs(
       ? ` onClick={() => void ctrl.actions.on_${safeId}()}`
       : "";
 
+  const extraProps = item.propMappings?.extraProps || {};
+  const studioHandledKeys = new Set(["label", "variant", "size", "buttonSize", "disabled", "loading", "icon", "iconPosition", "className"]);
+  const extraAttrs = buildExtraPropsAttrString(extraProps, studioHandledKeys, "ctrl.values.");
+
   return {
     safeId,
     labelText,
@@ -268,5 +274,6 @@ export function buildComponentSharedAttrs(
     readOnlyAttr,
     hasAction,
     clickAttr,
+    extraAttrs,
   };
 }
