@@ -2336,10 +2336,6 @@ export function resolveNodeBinding(
       return { kind: "static", value: pm.sidebarItemActive ?? false };
     case "showPercent":
       return { kind: "static", value: pm.showPercent ?? true };
-    case "icon":
-      return pm.icon !== undefined ? { kind: "static", value: pm.icon } : undefined;
-    case "iconPosition":
-      return pm.iconPosition !== undefined ? { kind: "static", value: pm.iconPosition } : undefined;
     case "iconSize":
       return pm.iconSize !== undefined ? { kind: "static", value: pm.iconSize } : undefined;
     case "iconStrokeWidth":

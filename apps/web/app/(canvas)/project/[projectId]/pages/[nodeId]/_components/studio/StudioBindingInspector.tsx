@@ -22,10 +22,8 @@ import {
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useShallow } from "zustand/react/shallow";
-import {
-  AdditionalPropsMappingSection,
-  type StateStoreInfo,
-} from "../../_components/config-sidebar/web-page-state-config/prop-mappings";
+import { AdditionalPropsMappingSection } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/web-page-state-config/prop-mappings/AdditionalPropsMappingSection";
+import type { StateStoreInfo } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/web-page-state-config/prop-mappings/types";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
