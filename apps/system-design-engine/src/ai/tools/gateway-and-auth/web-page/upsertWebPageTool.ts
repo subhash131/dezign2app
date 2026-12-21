@@ -7,7 +7,6 @@ import {
   generateCanvasId,
   getWebAppZoneHandleId,
   hookItemSchema,
-  hookPackageImportSchema,
   hookReducerActionSchema,
   normalizePageRoute,
   reactHookTypeSchema,
@@ -773,9 +772,6 @@ export const upsertWebPageTool = tool(
             prompt: z.string().optional(),
             code: z.string().optional(),
             actionSteps: z.array(z.any()).optional(),
-            packageImports: z
-              .array(hookPackageImportSchema.extend({ id: z.string().optional() }))
-              .optional(),
           }),
         )
         .optional()

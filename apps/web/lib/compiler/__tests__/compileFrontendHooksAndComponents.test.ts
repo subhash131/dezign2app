@@ -729,7 +729,7 @@ describe("Frontend Hooks Compilation", () => {
     expect(actionFile!.content).toContain("setDemo?: (value: any) => void;");
   });
 
-  it("compiles useEffect effectTrigger, actionSteps, cleanup, and custom imports", () => {
+  it("compiles useEffect effectTrigger, actionSteps, and cleanup", () => {
     const mountEffect = generateHookDeclarationLines(
       {
         id: "eff-mount",
@@ -777,19 +777,15 @@ describe("Frontend Hooks Compilation", () => {
     });
     expect(renderEffect.lines.join("\n")).toContain("console.log('rendered');\n  });");
 
-    const customHookWithImports = generateHookFile({
+    const customHookWithEffect = generateHookFile({
       id: "hk-imp",
       name: "useDebouncedSync",
       hookType: "custom",
       shareMode: "custom-hook",
-      imports: [
-        { id: "imp-1", source: "lodash-es", specifiers: ["debounce"] },
-      ],
-      code: "useEffect(() => { const fn = debounce(() => {}, 200); return () => fn.cancel(); }, []);\nreturn { ready: true };",
+      code: "useEffect(() => { const id = setTimeout(() => {}, 200); return () => clearTimeout(id); }, []);\nreturn { ready: true };",
       returnSchema: [{ id: "r1", name: "ready", type: "boolean", required: true }],
     });
-    expect(customHookWithImports.content).toContain('import { debounce } from "lodash-es";');
-    expect(customHookWithImports.content).toContain('import { useEffect } from "react";');
+    expect(customHookWithEffect.content).toContain('import { useEffect } from "react";');
 
     const customHookWithSteps = generateHookFile({
       id: "hk-steps",

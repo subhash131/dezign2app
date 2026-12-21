@@ -3,10 +3,8 @@ import {
   CompiledFile,
   Endpoint,
   FrontendActionStepDraft,
-  HookImportItem,
   HookItem,
   HookScope,
-  TransformerPackageImport,
 } from "@workspace/canvas/types";
 import {
   assertHookAllowedInScope,
@@ -224,46 +222,6 @@ function defaultLiteralForType(type?: string, initialValue?: string): string {
   if (lower === "object" || lower === "record") return "{}";
   if (lower.includes("null")) return "null";
   return '""';
-}
-
-function formatHookImports(
-  imports?: HookImportItem[],
-  packageImports?: TransformerPackageImport[],
-): string[] {
-  const lines: string[] = [];
-  if (Array.isArray(packageImports) && packageImports.length > 0) {
-    for (const imp of packageImports) {
-      const pkg = (imp.packageName || "").trim();
-      if (!pkg) continue;
-      const prefix = imp.isTypeOnly ? "import type" : "import";
-      if (imp.namespaceImport) {
-        const ns = imp.namespaceImport.replace(/^\*\s+as\s+/, "").trim();
-        if (ns) lines.push(`${prefix} * as ${ns} from ${JSON.stringify(pkg)};`);
-      } else {
-        const parts: string[] = [];
-        if (imp.defaultImport) parts.push(imp.defaultImport.trim());
-        if (imp.namedImports && imp.namedImports.length > 0) {
-          parts.push(`{ ${imp.namedImports.join(", ")} }`);
-        }
-        if (parts.length > 0) {
-          lines.push(`${prefix} ${parts.join(", ")} from ${JSON.stringify(pkg)};`);
-        }
-      }
-    }
-    if (lines.length > 0) return lines;
-  }
-  if (!Array.isArray(imports) || imports.length === 0) return [];
-  for (const imp of imports) {
-    const source = (imp.source || "").trim();
-    const specs = (imp.specifiers || []).map((s) => s.trim()).filter(Boolean);
-    if (!source || specs.length === 0) continue;
-    if (imp.isDefault) {
-      lines.push(`import ${specs[0]} from ${JSON.stringify(source)};`);
-    } else {
-      lines.push(`import { ${specs.join(", ")} } from ${JSON.stringify(source)};`);
-    }
-  }
-  return lines;
 }
 
 function compileEffectStepsToLines(
@@ -1166,8 +1124,6 @@ export function generateHookFile(
   if (reactDomImports.size > 0) {
     reactImportParts.push(`import { ${Array.from(reactDomImports).join(", ")} } from "react-dom";`);
   }
-  const customHookImports = formatHookImports(hook.imports, hook.packageImports);
-  customHookImports.forEach((line) => reactImportParts.push(line));
   const importsBlock = reactImportParts.length > 0 ? `${reactImportParts.join("\n")}\n\n` : "";
   const helperBlock = helperLines.length > 0 ? `${helperLines.join("\n\n")}\n\n` : "";
   const argsParam =

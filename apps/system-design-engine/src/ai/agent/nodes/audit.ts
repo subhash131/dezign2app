@@ -18,7 +18,6 @@ import {
   snapshotToCanvasRecords,
 } from "../../tools";
 import {
-  findMissingHookPackages,
   isHookNodeAccessibleToPage,
   validateHookActionSteps,
 } from "../../tools/hookHelpers";
@@ -753,16 +752,6 @@ export function auditCanvasInvariants(
             warnings.push(`HookNode "${n.id}" hook "${h.name}": ${stepRes.error}`);
           }
         }
-      }
-      const missingPkgs = findMissingHookPackages(
-        reactHooks,
-        nodes,
-        typeof n.data?.targetWebAppId === "string" ? n.data.targetWebAppId : undefined,
-      );
-      for (const mp of missingPkgs) {
-        warnings.push(
-          `HookNode "${n.id}" hook "${mp.hookName}" references package(s) [${mp.missingPackages.join(", ")}] missing from target WebApp \`customDependencies\`.`,
-        );
       }
     }
   }

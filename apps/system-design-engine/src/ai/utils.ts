@@ -1483,18 +1483,6 @@ export function formatCanvasState(
     } else if (type === "hook") {
       const hookScope = data.scope === "app" ? "app" : "zone";
       const hookItems = Array.isArray(data.reactHooks) ? data.reactHooks : [];
-      const webAppNode =
-        (data.targetWebAppId
-          ? rawNodes.find((n) => n.nodeId === data.targetWebAppId && n.type === "webApp")
-          : undefined) || rawNodes.find((n) => n.type === "webApp");
-      const installedPkgs = new Set(
-        (Array.isArray(webAppNode?.data?.customDependencies)
-          ? webAppNode.data.customDependencies
-          : []
-        )
-          .map((d) => (d && typeof d === "object" && "name" in d ? String(d.name || "") : ""))
-          .filter(Boolean),
-      );
       const hooks = hookItems
         .map((h) => {
           const hId = h.id ?? "";
@@ -1512,16 +1500,6 @@ export function formatCanvasState(
                 hookScope,
               )
             : h.shareMode || "inline";
-          const missingPkgs = (Array.isArray(h.packageImports) ? h.packageImports : [])
-            .map((p) => p?.packageName)
-            .filter((pkg): pkg is string =>
-              Boolean(pkg && !pkg.startsWith("@workspace/") && !installedPkgs.has(pkg)),
-            );
-          if (missingPkgs.length > 0) {
-            detectedErrors.push(
-              `HookNode "${label}" [id: \`${nid}\`] hook "${hName}" is missing package(s) [${missingPkgs.join(", ")}] on WebApp customDependencies.`,
-            );
-          }
           const handles = hId
             ? `, out="${getHookOutHandle(hId)}", in="${getHookInHandle(hId)}"`
             : "";

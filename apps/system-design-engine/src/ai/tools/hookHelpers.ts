@@ -62,27 +62,13 @@ export interface HookItemDraftInput {
   cleanupPrompt?: string;
   cleanupCode?: string;
   cleanupSteps?: HookItem["cleanupSteps"];
-  imports?: Array<{
-    id?: string;
-    source: string;
-    specifiers: string[];
-    isDefault?: boolean;
-  }>;
-  packageImports?: Array<{
-    id?: string;
-    packageName: string;
-    namedImports?: string[];
-    defaultImport?: string;
-    namespaceImport?: string;
-    isTypeOnly?: boolean;
-  }>;
   targetEndpointId?: string;
   targetEventId?: string;
 }
 
 /**
  * Normalizes and builds a `HookItem` while enforcing `@workspace/canvas` scope rules
- * and preserving extended fields (`logicMode: "steps"`, `effectTrigger`, `packageImports`, cleanup).
+ * and preserving extended fields (`logicMode: "steps"`, `effectTrigger`, cleanup).
  */
 export function buildNormalizedHookItem(
   input: HookItemDraftInput,
@@ -173,26 +159,6 @@ export function buildNormalizedHookItem(
     }
   }
 
-  const imports = input.imports
-    ? input.imports.map((imp) => ({
-        id: imp.id || generateCanvasId("himp"),
-        source: imp.source,
-        specifiers: imp.specifiers,
-        ...(imp.isDefault !== undefined ? { isDefault: imp.isDefault } : {}),
-      }))
-    : existingHook?.imports;
-
-  const packageImports = input.packageImports
-    ? input.packageImports.map((pkg) => ({
-        id: pkg.id || generateCanvasId("hpkg"),
-        packageName: pkg.packageName,
-        ...(pkg.namedImports ? { namedImports: pkg.namedImports } : {}),
-        ...(pkg.defaultImport ? { defaultImport: pkg.defaultImport } : {}),
-        ...(pkg.namespaceImport ? { namespaceImport: pkg.namespaceImport } : {}),
-        ...(pkg.isTypeOnly !== undefined ? { isTypeOnly: pkg.isTypeOnly } : {}),
-      }))
-    : existingHook?.packageImports;
-
   const hook: HookItem = {
     ...base,
     ...(effectiveLogicMode ? { logicMode: effectiveLogicMode } : {}),
@@ -203,8 +169,6 @@ export function buildNormalizedHookItem(
     ...(cleanupPrompt !== undefined ? { cleanupPrompt } : {}),
     ...(cleanupCode !== undefined ? { cleanupCode } : {}),
     ...(cleanupSteps ? { cleanupSteps } : {}),
-    ...(imports ? { imports } : {}),
-    ...(packageImports ? { packageImports } : {}),
   };
 
   if (scope === "section" || scope === "page") {
@@ -281,42 +245,6 @@ export function buildHookNodeDataPayload(input: {
     ...base,
     reactHooks: input.hooks,
   };
-}
-
-/**
- * Checks whether any `packageImports` on a `HookNode` are missing from the target
- * `WebAppNode`'s `customDependencies` (mirroring `HookNode.tsx` "Missing Pkg" badge).
- */
-export function findMissingHookPackages(
-  hooks: readonly HookItem[],
-  nodes: readonly NodeLike[],
-  targetWebAppId?: string,
-): Array<{ hookId: string; hookName: string; missingPackages: string[] }> {
-  const webApp =
-    (targetWebAppId
-      ? nodes.find((n) => n.id === targetWebAppId && n.type === "webApp")
-      : undefined) || nodes.find((n) => n.type === "webApp");
-  const installed = new Set(
-    (Array.isArray(webApp?.data?.customDependencies)
-      ? webApp.data.customDependencies
-      : []
-    )
-      .map((d) => (d && typeof d === "object" && "name" in d ? String(d.name || "") : ""))
-      .filter(Boolean),
-  );
-
-  const issues: Array<{ hookId: string; hookName: string; missingPackages: string[] }> = [];
-  for (const h of hooks) {
-    const missing = (h.packageImports || [])
-      .map((imp) => imp.packageName)
-      .filter(
-        (pkg) => pkg && !pkg.startsWith("@workspace/") && !installed.has(pkg),
-      );
-    if (missing.length > 0) {
-      issues.push({ hookId: h.id, hookName: h.name, missingPackages: missing });
-    }
-  }
-  return issues;
 }
 
 export function resolveConnectedWebAppIdForPage(

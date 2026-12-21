@@ -1,5 +1,4 @@
 import {
-  hookPackageImportSchema,
   hookReducerActionSchema,
   reactHookTypeSchema,
 } from "@workspace/canvas";
@@ -602,9 +601,6 @@ export const upsertWebPageSectionBaseSchema = z.object({
         cleanupPrompt: z.string().optional(),
         cleanupCode: z.string().optional(),
         cleanupSteps: z.array(z.any()).optional(),
-        packageImports: z
-          .array(hookPackageImportSchema.extend({ id: z.string().optional() }))
-          .optional(),
       }),
     )
     .optional()

@@ -701,13 +701,6 @@ export interface HookReducerAction {
   description?: string;
 }
 
-export interface HookImportItem {
-  id: string;
-  source: string;
-  specifiers: string[];
-  isDefault?: boolean;
-}
-
 /** Single React hook definition inside an app/zone HooksNode, page localHooks, or section localHooks. */
 export interface HookItem {
   id: string;
@@ -735,8 +728,6 @@ export interface HookItem {
   cleanupPrompt?: string;
   cleanupCode?: string;
   cleanupSteps?: FrontendActionStepDraft[];
-  imports?: HookImportItem[];
-  packageImports?: TransformerPackageImport[];
   targetEndpointId?: string;
   targetEventId?: string;
 }

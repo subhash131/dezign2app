@@ -194,7 +194,7 @@ describe("HookNode and WebPageNode hooks section support", () => {
     });
   });
 
-  it("enforces HookNode scope rules, supports extended HookItem fields, and flags missing WebApp packages", async () => {
+  it("enforces HookNode scope rules and supports extended HookItem fields", async () => {
     const invalid = parseResult(
       await upsertCustomHookTool.invoke(
         {
@@ -219,7 +219,6 @@ describe("HookNode and WebPageNode hooks section support", () => {
           valueType: "ThemeState",
           providerName: "ThemeProvider",
           logicMode: "steps",
-          packageImports: [{ packageName: "lucide-react", namedImports: ["Sun"] }],
         },
         RUN_CONFIG,
       ),
@@ -227,9 +226,6 @@ describe("HookNode and WebPageNode hooks section support", () => {
     expect(ctxRes.ok).toBe(true);
     expect(ctxRes.shareMode).toBe("provider");
     expect(ctxRes.outHandle).toBe(getHookOutHandle(String(ctxRes.hookId)));
-    expect(
-      (ctxRes.warnings as string[]).some((w) => w.includes("lucide-react")),
-    ).toBe(true);
   });
 
   it("wires section.hookRefs, manages section localHooks, and enriches hook_call action steps", async () => {

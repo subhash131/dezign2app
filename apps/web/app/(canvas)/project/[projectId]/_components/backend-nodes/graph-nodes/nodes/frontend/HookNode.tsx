@@ -55,28 +55,6 @@ export const HookNode = ({
     return zone ? `ZONE: ${zone.name.toUpperCase()}` : "ZONE";
   }, [scope, nodes, data.targetWebAppId, data.zoneId]);
 
-  const installedWebAppPackages = useMemo(() => {
-    const webApp =
-      nodes.find((n) => n.id === data.targetWebAppId && n.type === "webApp") ||
-      nodes.find((n) => n.type === "webApp");
-    return new Set(
-      (webApp?.data?.customDependencies || []).map((d) => d.name).filter(Boolean),
-    );
-  }, [nodes, data.targetWebAppId]);
-
-  const missingPackagesByHookId = useMemo(() => {
-    const map = new Map<string, string[]>();
-    hooks.forEach((h) => {
-      const missing = (h.packageImports || [])
-        .map((imp) => imp.packageName)
-        .filter((pkg) => pkg && !pkg.startsWith("@workspace/") && !installedWebAppPackages.has(pkg));
-      if (missing.length > 0) map.set(h.id, missing);
-    });
-    return map;
-  }, [hooks, installedWebAppPackages]);
-
-  const hasAnyMissingPackage = missingPackagesByHookId.size > 0;
-
   const [editingHookId, setEditingHookId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -180,7 +158,6 @@ export const HookNode = ({
         selected
           ? "border-primary/70 ring-2 ring-primary/15 shadow-md"
           : "border-border hover:border-primary/40 hover:shadow-md",
-        hasAnyMissingPackage && "border-destructive ring-1 ring-destructive/20",
         borderClass,
       )}
       onDoubleClick={(e) => handleOpenNodeConfig(e)}
@@ -208,11 +185,6 @@ export const HookNode = ({
               <Badge variant="secondary" className="h-4 px-1.5 text-[9px] font-mono tabular-nums shrink-0">
                 {hooks.length}
               </Badge>
-              {hasAnyMissingPackage && (
-                <Badge variant="destructive" className="h-4 px-1 text-[9px] font-mono shrink-0">
-                  Missing Pkg
-                </Badge>
-              )}
             </div>
             <span className="text-xs font-medium text-foreground truncate leading-tight" title={title}>
               {title}
@@ -297,24 +269,20 @@ export const HookNode = ({
             {hooks.map((hook) => {
               const entry = getHookCatalogEntry(hook.hookType);
               const isInvalidForScope = !canUseHookInScope(hook.hookType, scope);
-              const missingPkgs = missingPackagesByHookId.get(hook.id) || [];
-              const hasRowError = isInvalidForScope || missingPkgs.length > 0;
               const isEditing = editingHookId === hook.id;
               return (
                 <div
                   key={hook.id}
                   className={cn(
                     "group/row relative flex items-center justify-between gap-2 px-3 py-1 min-h-[28px] transition-colors cursor-pointer",
-                    hasRowError
+                    isInvalidForScope
                       ? "bg-destructive/10 hover:bg-destructive/15"
                       : "hover:bg-muted/40",
                   )}
                   title={
                     isInvalidForScope
                       ? `"${hook.hookType}" is component-local and cannot live at ${scope} scope. Move it to Page or Section config.`
-                      : missingPkgs.length > 0
-                        ? `Missing package(s): ${missingPkgs.join(", ")}`
-                        : undefined
+                      : undefined
                   }
                   onClick={(e) => {
                     e.stopPropagation();
@@ -364,13 +332,13 @@ export const HookNode = ({
                       </div>
                     ) : (
                       <>
-                        {hasRowError && (
+                        {isInvalidForScope && (
                           <AlertTriangle className="size-3 text-destructive shrink-0" />
                         )}
                         <span
                           className={cn(
                             "text-xs font-mono font-medium truncate leading-none",
-                            hasRowError ? "text-destructive" : "text-foreground",
+                            isInvalidForScope ? "text-destructive" : "text-foreground",
                           )}
                           title={hook.name}
                           onDoubleClick={(e) => {

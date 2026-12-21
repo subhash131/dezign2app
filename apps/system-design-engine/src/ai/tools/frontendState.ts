@@ -12,7 +12,6 @@ import {
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
   hookItemSchema,
-  hookPackageImportSchema,
   hookReducerActionSchema,
   reactHookTypeSchema,
   type HookItem,
@@ -31,7 +30,6 @@ import { enrichActionSteps } from "./frontendStepConfig";
 import {
   buildHookNodeDataPayload,
   buildNormalizedHookItem,
-  findMissingHookPackages,
   syncHookRefToPageSection,
   type HookItemDraftInput,
 } from "./hookHelpers";
@@ -455,19 +453,6 @@ const hookDraftInputSchema = z.object({
   cleanupPrompt: z.string().optional(),
   cleanupCode: z.string().optional(),
   cleanupSteps: z.array(hookActionStepSchema).optional(),
-  imports: z
-    .array(
-      z.object({
-        id: z.string().optional(),
-        source: z.string(),
-        specifiers: z.array(z.string()),
-        isDefault: z.boolean().optional(),
-      }),
-    )
-    .optional(),
-  packageImports: z
-    .array(hookPackageImportSchema.extend({ id: z.string().optional() }))
-    .optional(),
   targetEndpointId: z.string().optional(),
   targetEventId: z.string().optional(),
 });
@@ -515,8 +500,6 @@ export const upsertCustomHookTool = tool(
         cleanupPrompt: input.cleanupPrompt,
         cleanupCode: input.cleanupCode,
         cleanupSteps: input.cleanupSteps as unknown as HookItem["cleanupSteps"],
-        imports: input.imports,
-        packageImports: input.packageImports,
         targetEndpointId: input.targetEndpointId,
         targetEventId: input.targetEventId,
       });
@@ -751,13 +734,6 @@ export const upsertCustomHookTool = tool(
       }
     }
 
-    const missingPkgs = findMissingHookPackages(workingHooks, nodes, resolvedWebAppId);
-    for (const mp of missingPkgs) {
-      warnings.push(
-        `Hook "${mp.hookName}" references package(s) [${mp.missingPackages.join(", ")}] not installed on target WebApp customDependencies.`,
-      );
-    }
-
     return JSON.stringify({
       ok: true,
       nodeId,
@@ -850,19 +826,6 @@ export const upsertCustomHookTool = tool(
       cleanupPrompt: z.string().optional(),
       cleanupCode: z.string().optional(),
       cleanupSteps: z.array(hookActionStepSchema).optional(),
-      imports: z
-        .array(
-          z.object({
-            id: z.string().optional(),
-            source: z.string(),
-            specifiers: z.array(z.string()),
-            isDefault: z.boolean().optional(),
-          }),
-        )
-        .optional(),
-      packageImports: z
-        .array(hookPackageImportSchema.extend({ id: z.string().optional() }))
-        .optional(),
       targetEndpointId: z.string().optional(),
       targetEventId: z.string().optional(),
       hooks: z

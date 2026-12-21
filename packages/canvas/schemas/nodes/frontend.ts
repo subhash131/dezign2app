@@ -43,22 +43,6 @@ export const hookReducerActionSchema = z.object({
 
 export const hookShareModeSchema = z.enum(["inline", "provider", "custom-hook"]);
 
-export const hookImportItemSchema = z.object({
-  id: z.string(),
-  source: z.string(),
-  specifiers: z.array(z.string()),
-  isDefault: z.boolean().optional(),
-});
-
-export const hookPackageImportSchema = z.object({
-  id: z.string(),
-  packageName: z.string(),
-  namedImports: z.array(z.string()).optional(),
-  defaultImport: z.string().optional(),
-  namespaceImport: z.string().optional(),
-  isTypeOnly: z.boolean().optional(),
-});
-
 export const hookItemSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -83,8 +67,6 @@ export const hookItemSchema = z.object({
   cleanupPrompt: z.string().optional(),
   cleanupCode: z.string().optional(),
   cleanupSteps: z.array(z.any()).optional(),
-  imports: z.array(hookImportItemSchema).optional(),
-  packageImports: z.array(hookPackageImportSchema).optional(),
   targetEndpointId: z.string().optional(),
   targetEventId: z.string().optional(),
 });
