@@ -115,7 +115,7 @@ export function renderFormComponentJsx(
           : valExpr
             ? ` defaultValue={String(${valExpr} ?? "")}`
             : "";
-      return `<Input type="${inType}"${phAttr}${valProps}${disabledAttr}${readOnlyAttr}${extraAttrs} className="w-full" />`;
+      return `<Input type="${inType}"${phAttr}${valProps}${disabledAttr}${readOnlyAttr} className="w-full" />`;
     }
     case "input-group": {
       if (item.slots?.content?.children.length) {

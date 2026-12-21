@@ -6,6 +6,7 @@ import { renderNavigationComponentJsx } from "./components/navigationComponents"
 import { renderContainerComponentJsx } from "./components/containerComponents";
 import { renderDisplayComponentJsx } from "./components/displayComponents";
 import { renderOverlayComponentJsx } from "./components/overlayComponents";
+import { injectExtraPropsIntoRootTag } from "../extraPropsHelper";
 
 export function renderComponentInnerJsx(
   item: StudioComponentNode,
@@ -29,12 +30,23 @@ export function renderComponentInnerJsx(
     }
   }
 
-  return (
+  const rendered =
     renderFormComponentJsx(item, depth, attrs, ctx) ??
     renderNavigationComponentJsx(item, depth, attrs, ctx) ??
     renderContainerComponentJsx(item, depth, attrs, ctx) ??
     renderDisplayComponentJsx(item, depth, attrs, ctx) ??
     renderOverlayComponentJsx(item, depth, attrs, ctx) ??
-    `<div className="p-2 border rounded text-xs"${clickAttr}>${labelJsx}</div>`
+    `<div className="p-2 border rounded text-xs"${clickAttr}>${labelJsx}</div>`;
+
+  if (item.componentType === "button") {
+    return rendered;
+  }
+
+  return injectExtraPropsIntoRootTag(
+    rendered,
+    item.propMappings?.extraProps,
+    new Set(["label", "variant", "size", "buttonSize", "disabled", "loading", "icon", "iconPosition"]),
+    undefined,
+    "ctrl.values.",
   );
 }

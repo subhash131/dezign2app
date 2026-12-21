@@ -154,7 +154,7 @@ const DATA_ATTR_PRESETS: PropCatalogEntry[] = [
   },
 ];
 
-const COMPONENT_SPECIFIC_PROPS: Partial<Record<StateRenderComponent, PropCatalogEntry[]>> = {
+const COMPONENT_SPECIFIC_PROPS: Record<string, PropCatalogEntry[]> = {
   button: [
     {
       key: "variant",
@@ -355,6 +355,108 @@ const COMPONENT_SPECIFIC_PROPS: Partial<Record<StateRenderComponent, PropCatalog
         { value: "default", label: "Default" },
         { value: "destructive", label: "Destructive" },
       ],
+    },
+  ],
+  textarea: [
+    {
+      key: "name",
+      label: "Textarea Name",
+      category: "component",
+      valueType: "string",
+      placeholder: "e.g. description",
+    },
+    {
+      key: "rows",
+      label: "Rows",
+      category: "component",
+      valueType: "number",
+      defaultValue: "4",
+    },
+    {
+      key: "required",
+      label: "Required",
+      category: "component",
+      valueType: "boolean",
+      defaultValue: "true",
+    },
+    {
+      key: "maxLength",
+      label: "Max Length",
+      category: "component",
+      valueType: "number",
+      defaultValue: "500",
+    },
+    {
+      key: "disabled",
+      label: "Disabled",
+      category: "component",
+      valueType: "boolean",
+      defaultValue: "true",
+    },
+  ],
+  select: [
+    {
+      key: "name",
+      label: "Field Name",
+      category: "component",
+      valueType: "string",
+      placeholder: "e.g. country",
+    },
+    {
+      key: "required",
+      label: "Required",
+      category: "component",
+      valueType: "boolean",
+      defaultValue: "true",
+    },
+    {
+      key: "disabled",
+      label: "Disabled",
+      category: "component",
+      valueType: "boolean",
+      defaultValue: "true",
+    },
+  ],
+  toggle: [
+    {
+      key: "variant",
+      label: "Toggle Variant",
+      category: "component",
+      valueType: "enum",
+      defaultValue: "outline",
+      enumOptions: [
+        { value: "default", label: "Default" },
+        { value: "outline", label: "Outline" },
+      ],
+    },
+    {
+      key: "disabled",
+      label: "Disabled",
+      category: "component",
+      valueType: "boolean",
+      defaultValue: "true",
+    },
+  ],
+  card: [
+    {
+      key: "cardSize",
+      label: "Card Size",
+      category: "component",
+      valueType: "enum",
+      defaultValue: "default",
+      enumOptions: [
+        { value: "default", label: "Default" },
+        { value: "sm", label: "Small (sm)" },
+      ],
+    },
+  ],
+  progress: [
+    {
+      key: "max",
+      label: "Max Value",
+      category: "component",
+      valueType: "number",
+      defaultValue: "100",
     },
   ],
 };

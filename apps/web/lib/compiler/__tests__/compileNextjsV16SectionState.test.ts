@@ -1954,6 +1954,69 @@ describe("compileNextjsV16SectionState", () => {
     expect(code).toContain('{Boolean(isSaving) && <Spinner className="size-3 mr-1" />}');
     expect(code).toContain('{String(ctaText ?? "SaveBtn")}');
   });
+
+  it("injects extraProps (className, data-*, aria-*, custom attrs) onto other components uniformly", () => {
+    const webPageNode: BackendNode = {
+      id: "page-other-extra-props",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/other-props",
+        appSlug: "other-props-app",
+        sections: [
+          {
+            id: "sec-other",
+            name: "Other",
+            actions: [],
+            states: [],
+            stateObjects: [],
+            componentBindings: [
+              {
+                id: "comp-ta",
+                name: "BioField",
+                componentType: "textarea",
+                label: "Bio",
+                propMappings: {
+                  extraProps: {
+                    className: { mode: "inline", value: "min-h-[120px]", valueType: "string" },
+                    "data-testid": { mode: "inline", value: "bio-textarea", valueType: "string" },
+                    rows: { mode: "inline", value: "5", valueType: "number" },
+                    required: { mode: "inline", value: "true", valueType: "boolean" },
+                  },
+                },
+              },
+              {
+                id: "comp-alert",
+                name: "WarnBanner",
+                componentType: "alert",
+                label: "Notice",
+                description: "Check fields",
+                propMappings: {
+                  extraProps: {
+                    "data-slot": { mode: "inline", value: "warning-alert", valueType: "string" },
+                    "aria-live": { mode: "inline", value: "polite", valueType: "string" },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileNextjsV16WebClient([webPageNode]);
+    const secFile = result.files.find((f) => f.filename.includes("OtherSection.tsx"));
+    expect(secFile).toBeDefined();
+    const code = secFile!.content;
+
+    expect(code).toContain('className="text-xs max-w-sm min-h-[120px]"');
+    expect(code).toContain('data-testid="bio-textarea"');
+    expect(code).toContain("rows={5}");
+    expect(code).toContain("required");
+    expect(code).toContain('data-slot="warning-alert"');
+    expect(code).toContain('aria-live="polite"');
+  });
 });
 
 

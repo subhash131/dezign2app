@@ -6,6 +6,7 @@ import {
   resolveNodeBinding,
 } from "@workspace/canvas";
 import { toCamelCase, toPascalCase, toSafeCssIdent } from "./utils";
+import { buildExtraPropsAttrString } from "../extraPropsHelper";
 
 export type OverlayKind = "dialog" | "alert-dialog" | "sheet" | "drawer" | "popover";
 
@@ -261,39 +262,7 @@ export function buildComponentSharedAttrs(
 
   const extraProps = item.propMappings?.extraProps || {};
   const studioHandledKeys = new Set(["label", "variant", "size", "buttonSize", "disabled", "loading", "icon", "iconPosition", "className"]);
-  const extraAttrParts: string[] = [];
-  for (const [key, ep] of Object.entries(extraProps)) {
-    if (studioHandledKeys.has(key)) continue;
-    if (!/^[A-Za-z_:$][A-Za-z0-9_.:-]*$/.test(key)) continue;
-    if (ep.mode === "store_var" && ep.value) {
-      const base = `ctrl.values.${toCamelCase(ep.value.replace(/^!/, ""))}`;
-      const isInv = Boolean(ep.inverted || ep.value.trim().startsWith("!"));
-      const expr =
-        ep.valueType === "boolean"
-          ? (isInv ? `!${base}` : `Boolean(${base})`)
-          : base;
-      extraAttrParts.push(` ${key}={${expr}}`);
-    } else if (ep.mode === "expression" && ep.value.trim()) {
-      extraAttrParts.push(` ${key}={${ep.value.trim()}}`);
-    } else if (ep.mode === "inline") {
-      if (ep.value.includes("${")) {
-        const tpl = ep.value.replace(
-          /\$\{([^}]+)\}/g,
-          (_m, v) => "${ctrl.values." + toCamelCase(String(v).trim()) + "}",
-        );
-        extraAttrParts.push(` ${key}={\`${tpl}\`}`);
-      } else if (ep.valueType === "boolean") {
-        extraAttrParts.push(ep.value === "false" ? ` ${key}={false}` : ` ${key}`);
-      } else if (ep.valueType === "number" && ep.value.trim() !== "" && Number.isFinite(Number(ep.value))) {
-        extraAttrParts.push(` ${key}={${Number(ep.value)}}`);
-      } else if (ep.valueType === "json") {
-        extraAttrParts.push(` ${key}={${ep.value.trim() || "{}"}}`);
-      } else {
-        extraAttrParts.push(` ${key}=${JSON.stringify(ep.value ?? "")}`);
-      }
-    }
-  }
-  const extraAttrs = extraAttrParts.join("");
+  const extraAttrs = buildExtraPropsAttrString(extraProps, studioHandledKeys, "ctrl.values.");
 
   return {
     safeId,
