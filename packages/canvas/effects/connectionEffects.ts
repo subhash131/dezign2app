@@ -56,6 +56,7 @@ import type {
   CanvasBrowserStorageNodeData,
   CanvasEmailNodeData,
   CanvasEntityNodeData,
+  CanvasHookNodeData,
   CanvasLangGraphNodeData,
   CanvasPageRefNodeData,
   CanvasPaymentsNodeData,
@@ -77,6 +78,7 @@ import type {
   WebSocketNodeData,
 } from "../types";
 import { buildEmailTemplateSendStep } from "../constants/email";
+import { canUseHookInScope, parseHookHandleId } from "../constants/hooks";
 import {
   WEBRTC_HANDLE_PREFIXES,
   WEBSOCKET_HANDLE_PREFIXES,
@@ -221,12 +223,11 @@ export function resolveConnectionSideEffects({
     } else if (sType === "email" && tType === "auth") {
       effSourceHandle = EMAIL_PLUGIN_OUT_HANDLE;
       effTargetHandle = EMAIL_PLUGIN_IN_HANDLE;
-    } else if (sType === "hook" && tType === "hook_ref") {
-      effSourceHandle = "hook-out";
-      effTargetHandle = "hook-in";
-    } else if ((sType === "hook" || sType === "hook_ref") && tType === "webPage") {
-      effSourceHandle = "hook-out";
-      effTargetHandle = WEB_PAGE_IN_HANDLE;
+    } else if (sType === "hook" && tType === "webPage") {
+      if (!parseHookHandleId(effSourceHandle)) {
+        effSourceHandle = effSourceHandle || "hook-out";
+      }
+      effTargetHandle = effTargetHandle || WEB_PAGE_IN_HANDLE;
     } else if (sType === "langgraph" && tType === "service") {
       effSourceHandle = LANGGRAPH_OUT_HANDLE;
     }
@@ -1740,9 +1741,63 @@ export function resolveConnectionSideEffects({
     effTargetHandle = PAGE_REF_IN_HANDLE;
   }
 
+  let resolvedEdgeType = validation.edgeType || "connection";
+
+  // Enforce scope rules and attach hook metadata for HooksNode -> WebPage edges
+  if (sType === "hook" && tType === "webPage") {
+    const hookNodeData = readNodeData<CanvasHookNodeData>(sourceNode);
+    const pageData = readNodeData<CanvasWebPageNodeData>(targetNode);
+    if (
+      hookNodeData.scope === "zone" &&
+      hookNodeData.zoneId &&
+      pageData.zoneId &&
+      hookNodeData.zoneId !== pageData.zoneId
+    ) {
+      return {
+        valid: false,
+        reason: "Zone-scoped hooks can only connect to pages in the same zone. Promote this hook to App scope to share it across zones.",
+        edgeType: "hook-reference",
+        sourceHandle: effSourceHandle,
+        targetHandle: effTargetHandle,
+        nodePatches: [],
+        endpointPatches: [],
+        eventPatches: [],
+        createdNodes: [],
+        createdEdges: [],
+      };
+    }
+
+    const parsed = parseHookHandleId(effSourceHandle);
+    if (parsed?.direction === "out") {
+      const matchedHook = (hookNodeData.reactHooks || []).find((h) => h.id === parsed.hookId);
+      if (matchedHook) {
+        const hookScope = hookNodeData.scope || "zone";
+        if (!canUseHookInScope(matchedHook.hookType, hookScope)) {
+          return {
+            valid: false,
+            reason: `Hook "${matchedHook.name}" (${matchedHook.hookType}) is not allowed at ${hookScope} scope.`,
+            edgeType: "hook-reference",
+            sourceHandle: effSourceHandle,
+            targetHandle: effTargetHandle,
+            nodePatches: [],
+            endpointPatches: [],
+            eventPatches: [],
+            createdNodes: [],
+            createdEdges: [],
+          };
+        }
+        edgeData.hookId = matchedHook.id;
+        edgeData.hookName = matchedHook.name;
+        edgeData.hookType = matchedHook.hookType;
+        edgeData.hookScope = hookScope;
+      }
+    }
+    resolvedEdgeType = "hook-reference";
+  }
+
   return {
     valid: true,
-    edgeType: validation.edgeType || "connection",
+    edgeType: resolvedEdgeType,
     resourceKind: validation.resourceKind,
     sourceHandle: effSourceHandle,
     targetHandle: effTargetHandle,

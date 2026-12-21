@@ -169,6 +169,7 @@ export function compileAllApps(params: {
       folderName,
       webAppNode,
       webSocketPackages,
+      compiledFrontend,
     );
 
     webClientResult.files.forEach((f) => {

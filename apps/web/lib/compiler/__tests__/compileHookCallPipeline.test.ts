@@ -1,0 +1,126 @@
+import { describe, it, expect } from "vitest";
+import { generateLifecycleHandlerTemplate } from "../webClients/nextjs/v16/event-generators/templates/lifecycleHandlerTemplate";
+import { generateSimpleButtonEventTemplate } from "../webClients/nextjs/v16/event-generators/templates/simpleButtonEventTemplate";
+import { generateInteractiveFormEventTemplate } from "../webClients/nextjs/v16/event-generators/templates/interactiveFormEventTemplate";
+import type { FrontendActionStepDraft } from "@workspace/canvas/types";
+
+describe("hook_call pipeline compilation", () => {
+  const hookSetterStep: FrontendActionStepDraft = {
+    id: "step-hook-1",
+    order: 2,
+    type: "hook_call",
+    hookNodeId: "local:section:sec-1",
+    hookId: "h-1",
+    hookName: "state2",
+    hookType: "useState",
+    hookCallMode: "setter",
+    hookSetterName: "setState2",
+    hookValueSource: { kind: "literal", value: "ready" },
+  };
+
+  it("emits hook_call setter callbacks in lifecycle handlers and returns hookCallbackKeys", () => {
+    const result = generateLifecycleHandlerTemplate({
+      componentName: "LoadSectionAction",
+      eventName: "pageLoad",
+      eventType: "onMount",
+      url: "#",
+      upperMethod: "GET",
+      typeDefs: [],
+      actionSteps: [hookSetterStep],
+    });
+
+    expect(result.hookCallbackKeys).toEqual(["setState2"]);
+    expect(result.code).toContain("hooks?: {");
+    expect(result.code).toContain("setState2?: (value: any) => void;");
+    expect(result.code).toContain('ctx.hooks?.setState2?.("ready");');
+  });
+
+  it("emits hook_call callbacks and threads hooks prop in simple button handlers", () => {
+    const code = generateSimpleButtonEventTemplate({
+      componentName: "SaveButton",
+      eventName: "Save",
+      eventType: "click",
+      url: "https://api.example.com/save",
+      upperMethod: "POST",
+      typeDefs: [
+        "export interface SaveButtonProps { onTrigger?: (...args: unknown[]) => unknown; }",
+      ],
+      actionSteps: [
+        { id: "api-1", order: 1, type: "api_call" },
+        hookSetterStep,
+        {
+          id: "step-hook-fn",
+          order: 3,
+          type: "hook_call",
+          hookNodeId: "hook-1",
+          hookId: "h-2",
+          hookName: "refreshFeed",
+          hookCallMode: "call",
+          outputVariable: "feedRes",
+          hookBindings: [{ argName: "limit", source: { kind: "literal", value: "10" } }],
+        },
+      ],
+    });
+
+    expect(code).toContain("hooks?: {");
+    expect(code).toContain("setState2?: (value: any) => void;");
+    expect(code).toContain("refreshFeed?: (...args: unknown[]) => unknown;");
+    expect(code).toContain('ctx.hooks?.setState2?.("ready");');
+    expect(code).toContain('const feedRes = ctx.hooks?.refreshFeed?.("10");');
+    expect(code).toContain("{ onTrigger, hooks }");
+  });
+
+  it("emits pre-API hook_call dispatch and post-API setter in interactive form handlers", () => {
+    const code = generateInteractiveFormEventTemplate({
+      componentName: "SubmitForm",
+      eventName: "Submit",
+      eventType: "submit",
+      url: "https://api.example.com/items",
+      upperMethod: "POST",
+      typeDefs: [
+        "export interface SubmitFormProps { onTrigger?: (...args: unknown[]) => unknown; }",
+      ],
+      params: {
+        methodBadgeClass: "",
+        mergedPathParams: [],
+        mergedQueryParams: [],
+        mergedHeaders: [],
+        bodyFields: [{ id: "field-1", name: "title", type: "string", required: true }],
+        rawJsonTemplate: "",
+        inferredJsonFields: [],
+        isBodyAllowedMethod: true,
+        hasPathParams: false,
+        hasQueryParams: false,
+        hasHeaders: false,
+        hasBodyFields: true,
+        hasRawJson: false,
+        hasFields: true,
+        upperMethod: "POST",
+        pathParamsDefault: "{}",
+        queryParamsDefault: "{}",
+        headersDefault: "{}",
+        bodyFieldsDefault: '{ title: "" }',
+        defaultRawJsonString: '""',
+      },
+      actionSteps: [
+        {
+          id: "step-dispatch",
+          order: 0,
+          type: "hook_call",
+          hookNodeId: "local:section:sec-1",
+          hookId: "h-red",
+          hookName: "formState",
+          hookType: "useReducer",
+          hookCallMode: "dispatch",
+          hookActionName: "SUBMIT_START",
+        },
+        { id: "api-1", order: 1, type: "api_call" },
+        hookSetterStep,
+      ],
+    });
+
+    expect(code).toContain('ctx.hooks?.dispatch?.({ type: "SUBMIT_START" });');
+    expect(code).toContain('ctx.hooks?.setState2?.("ready");');
+    expect(code).toContain("{ onTrigger, hooks }");
+  });
+});

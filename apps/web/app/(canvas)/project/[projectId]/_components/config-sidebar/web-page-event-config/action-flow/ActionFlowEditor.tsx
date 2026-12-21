@@ -61,6 +61,7 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
   isLangGraph,
   langGraphStreamModes,
   payloadTypeName,
+  allowDefineHook = false,
   onSave,
   onDeleteStep,
 }) => {
@@ -549,7 +550,7 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
 
       {/* Add Step Toolbar matching PipelineStepEditor */}
       <div className="pt-1">
-        <FrontendAddStepToolbar onAddStep={handleAddStep} />
+        <FrontendAddStepToolbar onAddStep={handleAddStep} allowDefineHook={allowDefineHook} />
       </div>
 
       {/* Collapsible Runtime Execution Preview */}

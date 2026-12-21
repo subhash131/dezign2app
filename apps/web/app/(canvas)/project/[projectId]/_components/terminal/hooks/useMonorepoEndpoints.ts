@@ -45,15 +45,20 @@ function areCompilerEdgesStructurallyEqual(a: BackendEdge[], b: BackendEdge[]): 
   return true;
 }
 
-export function useMonorepoEndpoints(projectName: string = "Dezign2App") {
+export function useMonorepoEndpoints(
+  projectName: string = "Dezign2App",
+  projectId?: string,
+) {
   // Structural selectors: ignore transient UI fields (position, dragging, selected, measured, zIndex)
   // so 1px node drags and selection changes never trigger full monorepo recompilation.
+  const storeProjectId = useBackendCanvasStore((s) => s.projectId);
   const rawNodes = useBackendCanvasStore((s) => s.nodes);
   const rawEdges = useBackendCanvasStore((s) => s.edges);
   const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const events = useBackendCanvasStore((s) => s.events);
   const testCases = useSimulationStore((s) => s.testCases);
   const personas = useTestUsersStore((s) => s.personas);
+  const isProjectMismatch = Boolean(projectId && storeProjectId !== projectId);
 
   const stableNodesRef = useRef<BackendNode[]>(rawNodes);
   const nodes = useMemo(() => {
@@ -79,10 +84,39 @@ export function useMonorepoEndpoints(projectName: string = "Dezign2App") {
     return raw.toLowerCase().endsWith("monorepo") ? raw : `${raw} Monorepo`;
   }, [projectName]);
 
-  // Compile Monorepo result on demand
-  const monorepoResult: CompiledMonorepoResult = useMemo(() => {
-    return compileMonorepo(nodes, endpoints, events, edges, testCases, formattedProjectName, personas);
-  }, [nodes, endpoints, events, edges, testCases, formattedProjectName, personas]);
+  // Compile Monorepo result on demand — never crash the canvas UI on stale/invalid nodes
+  const { monorepoResult, compileError } = useMemo((): {
+    monorepoResult: CompiledMonorepoResult;
+    compileError: string | null;
+  } => {
+    const emptyResult: CompiledMonorepoResult = {
+      projectName: formattedProjectName,
+      files: [],
+      services: [],
+      webClients: [],
+    };
+    if (isProjectMismatch) {
+      return { monorepoResult: emptyResult, compileError: null };
+    }
+    try {
+      return {
+        monorepoResult: compileMonorepo(
+          nodes,
+          endpoints,
+          events,
+          edges,
+          testCases,
+          formattedProjectName,
+          personas,
+        ),
+        compileError: null,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn("[useMonorepoEndpoints] Background compilation failed:", message);
+      return { monorepoResult: emptyResult, compileError: message };
+    }
+  }, [isProjectMismatch, nodes, endpoints, events, edges, testCases, formattedProjectName, personas]);
 
   const files = monorepoResult.files;
 
@@ -180,5 +214,6 @@ export function useMonorepoEndpoints(projectName: string = "Dezign2App") {
     monorepoResult,
     files,
     serviceEndpoints,
+    compileError,
   };
 }

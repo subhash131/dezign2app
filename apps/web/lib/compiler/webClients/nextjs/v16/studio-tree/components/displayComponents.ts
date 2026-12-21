@@ -1,6 +1,15 @@
 import { StudioComponentNode } from "@workspace/canvas";
 import { ComponentSharedAttrs, StudioJsxContext } from "../uiContext";
 
+function escapeJsxText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\{/g, "&#123;")
+    .replace(/\}/g, "&#125;");
+}
+
 export function renderDisplayComponentJsx(
   item: StudioComponentNode,
   depth: number,

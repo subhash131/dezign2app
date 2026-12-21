@@ -23,9 +23,14 @@ export function resolveHandleLabel(
   if (handleId === "page-in" || handleId === "page-ref-in" || handleId === "ref-in" || handleId === "ref-out") {
     return handleId;
   }
+  if (handleId.startsWith("hook-in-") || handleId.startsWith("hook-out-")) {
+    const hookId = handleId.replace(/^hook-(in|out)-/, "");
+    const hooks = Array.isArray(data?.reactHooks) ? data.reactHooks : [];
+    const matched = hooks.find((h) => h.id === hookId);
+    return matched?.name ? `hook: ${matched.name}` : handleId;
+  }
   if (handleId === "hook-in" || handleId === "hook-out") {
-    const hName = data?.hookName || node.label;
-    return `hook: ${hName}`;
+    return `hook: ${node.label}`;
   }
   if (handleId === "types-in" || handleId === "types-out") return handleId;
   if (handleId.startsWith("type-in-") || handleId.startsWith("type-out-")) {

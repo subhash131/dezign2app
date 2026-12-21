@@ -19,7 +19,6 @@ import {
   BACKEND_NODE_EVENTSTREAM,
   BACKEND_NODE_EXTERNAL,
   BACKEND_NODE_HOOK,
-  BACKEND_NODE_HOOK_REF,
   BACKEND_NODE_IDENTITY_PROVIDER,
   BACKEND_NODE_KAFKA,
   BACKEND_NODE_LANGGRAPH,
@@ -449,7 +448,7 @@ RULES:
   },
   customHook: {
     nodeName: "customHookAgent",
-    architectSummary: `${BACKEND_NODE_HOOK}, ${BACKEND_NODE_HOOK_REF} (Custom React hooks).`,
+    architectSummary: `${BACKEND_NODE_HOOK} (Scoped App/Zone React hooks container).`,
     fallbackPattern: /\b(custom\s*hook|hook)\b/i,
     tools: [
       inspectCanvasGraphTool,
@@ -457,7 +456,7 @@ RULES:
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **CustomHookNode Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_HOOK}\` and \`${BACKEND_NODE_HOOK_REF}\`.
+You own ONLY \`${BACKEND_NODE_HOOK}\`.
 RULES:
 1. Create or update reusable React hooks via \`upsert_custom_hook\`.`,
   },

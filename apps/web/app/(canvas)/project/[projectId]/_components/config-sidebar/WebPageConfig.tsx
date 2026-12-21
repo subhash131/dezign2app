@@ -11,6 +11,7 @@ import {
   useWebPageApiParameters,
   useWebPageRename,
 } from "./web-page-config";
+import { WebPageLocalHooksSection } from "./web-page-config/WebPageLocalHooksSection";
 
 const WebPageConfigContent = ({
   id,
@@ -166,6 +167,11 @@ const WebPageConfigContent = ({
         connectedEndpoint={connectedEndpoint}
         connectedWebApp={connectedWebApp}
       />
+
+      {/* Page-scoped React Hooks */}
+      <div className="p-4 pt-2">
+        <WebPageLocalHooksSection pageNode={node} />
+      </div>
 
       {/* Page Rename Confirmation Dialog */}
       {pendingRename && (

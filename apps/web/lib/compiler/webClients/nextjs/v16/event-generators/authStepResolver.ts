@@ -267,6 +267,45 @@ export function renderChildActionStep(
       return renderWebRtcEmitInvocation(child, stepOutputMap, ctx, indent);
     }
 
+    case "hook_call": {
+      const hookName = toVarName(child.hookName?.trim() || "hook");
+      const mode = child.hookCallMode || "call";
+      if (mode === "setter") {
+        const setter = toVarName(
+          child.hookSetterName?.trim() ||
+            `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`,
+        );
+        const valExpr = child.hookValueSource
+          ? resolveFieldSourceExpression(child.hookValueSource, ctx)
+          : "undefined";
+        return `${indent}${setter}(${valExpr});\n`;
+      }
+      if (mode === "dispatch") {
+        const actionType = JSON.stringify(child.hookActionName?.trim() || "ACTION");
+        const payloadExpr = child.hookValueSource
+          ? resolveFieldSourceExpression(child.hookValueSource, ctx)
+          : "";
+        return payloadExpr && payloadExpr !== '""'
+          ? `${indent}dispatch({ type: ${actionType}, payload: ${payloadExpr} });\n`
+          : `${indent}dispatch({ type: ${actionType} });\n`;
+      }
+      const args = (child.hookBindings || [])
+        .map((b) =>
+          b.source
+            ? resolveFieldSourceExpression(b.source, ctx)
+            : "undefined",
+        )
+        .join(", ");
+      const outVar = child.outputVariable?.trim()
+        ? toVarName(child.outputVariable.trim())
+        : "";
+      if (outVar) {
+        stepOutputMap.set(child.id, outVar);
+        return `${indent}const ${outVar} = ${hookName}(${args});\n`;
+      }
+      return `${indent}${hookName}(${args});\n`;
+    }
+
     default:
       return "";
   }

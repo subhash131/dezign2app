@@ -43,7 +43,6 @@ function getNodeTypeIcon(type: string) {
     case "webPage":
     case "page_ref":
     case "hook":
-    case "hook_ref":
       return <Globe className={iconClass} />;
     case "kafka":
     case "queue":

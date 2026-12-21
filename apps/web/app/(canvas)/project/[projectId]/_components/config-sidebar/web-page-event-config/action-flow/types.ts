@@ -62,6 +62,8 @@ export interface ActionFlowEditorProps {
   isLangGraph?: boolean;
   langGraphStreamModes?: string[];
   payloadTypeName?: string;
+  /** Only true inside HookConfig body steps so React hooks can be declared at top level. */
+  allowDefineHook?: boolean;
   onSave: (drafts: FrontendActionStepDraft[]) => void;
   onDeleteStep?: (edgeId: string) => void;
 }

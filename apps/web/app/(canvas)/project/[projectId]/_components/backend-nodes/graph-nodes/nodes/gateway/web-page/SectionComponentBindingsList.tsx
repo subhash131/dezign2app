@@ -126,7 +126,8 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
 
     const firstStateObj = section.stateObjects?.[0];
     const firstVar = section.states?.[0];
-    const defaultStateName = firstStateObj?.name || firstVar?.name;
+    const firstLocalUseState = section.localHooks?.find((h) => h.hookType === "useState");
+    const defaultStateName = firstStateObj?.name || firstVar?.name || firstLocalUseState?.name;
     const defaultStoreName = firstStateObj?.storeName;
     const isStore = typeof defaultStoreName === "string" && defaultStoreName.length > 0;
 

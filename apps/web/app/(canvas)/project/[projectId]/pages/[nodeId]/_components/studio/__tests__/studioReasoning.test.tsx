@@ -104,7 +104,7 @@ describe("Reasoning (Trace) Studio primitive & compiler", () => {
         {
           id: "sec-rs",
           name: "Main",
-          layout: "stack",
+          actions: [],
           componentBindings: [
             {
               id: "rs-legacy",

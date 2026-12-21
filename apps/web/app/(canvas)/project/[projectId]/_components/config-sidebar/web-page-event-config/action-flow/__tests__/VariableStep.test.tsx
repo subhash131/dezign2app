@@ -8,6 +8,68 @@ import {
   renderTransformerInvocationList,
 } from "@/lib/compiler/webClients/nextjs/v16/event-generators/transformerStepResolver";
 
+vi.mock("@workspace/ui/components/combobox", () => {
+  const Ctx = React.createContext<any>(null);
+  return {
+    Combobox: ({ items = [], value, onValueChange, inputValue = "", onInputValueChange, children }: any) => (
+      <Ctx.Provider value={{ items, value, onValueChange, inputValue, onInputValueChange }}>
+        <div>{children}</div>
+      </Ctx.Provider>
+    ),
+    ComboboxInput: ({ placeholder, onKeyDown, onBlur, disabled }: any) => {
+      const ctx = React.useContext(Ctx);
+      return (
+        <input
+          role="combobox"
+          disabled={disabled}
+          placeholder={placeholder}
+          value={ctx.inputValue}
+          onChange={(e) => ctx.onInputValueChange?.(e.target.value)}
+          onKeyDown={onKeyDown}
+          onBlur={onBlur}
+        />
+      );
+    },
+    ComboboxContent: ({ children }: any) => <div>{children}</div>,
+    ComboboxEmpty: ({ children }: any) => {
+      const ctx = React.useContext(Ctx);
+      return ctx.items.length === 0 ? <div>{children}</div> : null;
+    },
+    ComboboxGroup: ({ children }: any) => <div>{children}</div>,
+    ComboboxLabel: ({ children }: any) => <div>{children}</div>,
+    ComboboxCollection: ({ children }: any) => <>{children}</>,
+    ComboboxList: ({ children }: any) => {
+      const ctx = React.useContext(Ctx);
+      return (
+        <div role="listbox">
+          {typeof children === "function"
+            ? ctx.items.map((item: any, idx: number) => (
+                <React.Fragment key={item?.value ?? idx}>{children(item)}</React.Fragment>
+              ))
+            : children}
+        </div>
+      );
+    },
+    ComboboxItem: ({ value, children }: any) => {
+      const ctx = React.useContext(Ctx);
+      const id = typeof value === "object" && value !== null ? value.value : value;
+      return (
+        <button
+          type="button"
+          role="option"
+          data-testid={`combobox-item-${id}`}
+          onClick={() => {
+            ctx.onValueChange?.(value);
+            if (typeof value === "string") ctx.onInputValueChange?.(value);
+          }}
+        >
+          {children}
+        </button>
+      );
+    },
+  };
+});
+
 vi.mock("@workspace/ui/components/popover", () => ({
   Popover: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   PopoverTrigger: ({ children }: { children?: React.ReactNode }) => <>{children}</>,

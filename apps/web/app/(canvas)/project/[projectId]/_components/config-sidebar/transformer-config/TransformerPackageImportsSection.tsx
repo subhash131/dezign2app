@@ -11,6 +11,7 @@ import {
   Code2,
   X,
   Library,
+  AlertTriangle,
 } from "lucide-react";
 import { Label } from "@workspace/ui/components/label";
 import { Badge } from "@workspace/ui/components/badge";
@@ -88,6 +89,21 @@ export const TransformerPackageImportsSection: React.FC<
         !imp.packageName.startsWith("@workspace/"),
     );
   }, [packageImports]);
+
+  const availablePackageNames = useMemo(
+    () => new Set(availablePackages.map((p) => p.name)),
+    [availablePackages],
+  );
+
+  const missingImportPackages = useMemo(() => {
+    const missing = new Set<string>();
+    activePackageImports.forEach((imp) => {
+      if (imp.packageName && !availablePackageNames.has(imp.packageName)) {
+        missing.add(imp.packageName);
+      }
+    });
+    return Array.from(missing);
+  }, [activePackageImports, availablePackageNames]);
 
   // Total count of imported functions across all configured package imports
   const totalImportedFunctionsCount = useMemo(() => {
@@ -321,8 +337,8 @@ export const TransformerPackageImportsSection: React.FC<
         </div>
       </div>
 
-      {/* ── STATE 1: No packages installed on this transformer yet ── */}
-      {availablePackages.length === 0 ? (
+      {/* ── STATE 1: No packages installed and no imports configured ── */}
+      {availablePackages.length === 0 && activePackageImports.length === 0 ? (
         <div className="p-3 rounded-lg border border-dashed border-border/70 bg-secondary/10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Package size={14} className="shrink-0 text-muted-foreground" />
@@ -375,7 +391,35 @@ export const TransformerPackageImportsSection: React.FC<
       ) : (
         /* ── STATE 3: Active Package Imports Display ── */
         <div className="flex flex-col gap-2 pt-0.5">
+          {missingImportPackages.length > 0 && (
+            <div className="flex items-start justify-between gap-2 p-2.5 rounded-lg border border-destructive/50 bg-destructive/10 text-destructive text-[11px]">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-medium">
+                    Missing package{missingImportPackages.length > 1 ? "s" : ""}:{" "}
+                    <span className="font-mono">{missingImportPackages.join(", ")}</span>
+                  </p>
+                  <p className="text-[10px] opacity-90">
+                    Re-install the package in Packages or remove the import below.
+                  </p>
+                </div>
+              </div>
+              {onNavigateToPackagesTab && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onNavigateToPackagesTab}
+                  className="h-6 px-2 text-[10px] border-destructive/40 hover:bg-destructive/15 shrink-0"
+                >
+                  Open Packages
+                </Button>
+              )}
+            </div>
+          )}
           {activePackageImports.map((imp) => {
+            const isMissingPkg = !availablePackageNames.has(imp.packageName);
             const statement = formatPackageImportStatement(imp);
             const isCopied = copiedImportId === imp.id;
             const functionPills = [
@@ -391,17 +435,37 @@ export const TransformerPackageImportsSection: React.FC<
             return (
               <div
                 key={imp.id}
-                className="flex flex-col gap-2 p-2.5 rounded-lg bg-card/60 hover:bg-card/90 border border-border/60 hover:border-indigo-500/30 transition-all duration-150 shadow-2xs"
+                className={cn(
+                  "flex flex-col gap-2 p-2.5 rounded-lg transition-all duration-150 shadow-2xs border",
+                  isMissingPkg
+                    ? "bg-destructive/5 border-destructive/60 hover:border-destructive"
+                    : "bg-card/60 hover:bg-card/90 border-border/60 hover:border-indigo-500/30",
+                )}
               >
                 {/* Header row: Package name + statement preview + actions */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <div className="p-1 rounded bg-indigo-500/15 text-indigo-400 border border-indigo-500/25 shrink-0">
-                      <Package size={12} />
+                    <div
+                      className={cn(
+                        "p-1 rounded border shrink-0",
+                        isMissingPkg
+                          ? "bg-destructive/15 text-destructive border-destructive/30"
+                          : "bg-indigo-500/15 text-indigo-400 border-indigo-500/25",
+                      )}
+                    >
+                      {isMissingPkg ? <AlertTriangle size={12} /> : <Package size={12} />}
                     </div>
                     <span className="font-mono text-xs font-semibold text-foreground truncate">
                       {imp.packageName}
                     </span>
+                    {isMissingPkg && (
+                      <Badge
+                        variant="destructive"
+                        className="text-[9px] px-1.5 py-0 h-4 font-mono"
+                      >
+                        Missing package
+                      </Badge>
+                    )}
                     {imp.isTypeOnly && (
                       <Badge
                         variant="outline"

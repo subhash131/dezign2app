@@ -181,6 +181,11 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
       (sec.states || []).forEach((st) => {
         ctx.localState[st.name] = st.defaultValue ?? "";
       });
+      (sec.localHooks || []).forEach((h) => {
+        if (h.hookType === "useState" && h.name && !(h.name in ctx.localState)) {
+          ctx.localState[h.name] = h.initialValue ?? "";
+        }
+      });
     });
 
     // Initialize route and query params

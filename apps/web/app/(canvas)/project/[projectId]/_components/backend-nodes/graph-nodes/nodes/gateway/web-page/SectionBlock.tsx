@@ -8,6 +8,7 @@ import {
   CANVAS_ROW_HANDLE_CLASS,
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+  getSectionHookInHandle,
 } from "@workspace/canvas/constants";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { generateId } from "../../../common";
@@ -15,6 +16,7 @@ import { Input } from "@workspace/ui/components/input";
 import { SectionActionRow } from "./SectionActionRow";
 import { SectionStateObjectsList } from "./SectionStateObjectsList";
 import { SectionComponentBindingsList } from "./SectionComponentBindingsList";
+import { SectionHooksStrip } from "./SectionHooksStrip";
 
 import { useSectionCollapseStore } from "@/lib/stores/sectionCollapseStore";
 import { NodeDeletionDialog } from "../../../../../node-deletion-dialog";
@@ -134,7 +136,7 @@ export const SectionBlock = ({
     if (typeof updateNodeInternals === "function") {
       updateNodeInternals(nodeId);
     }
-  }, [isOpen, section.actions, section.stateObjects, nodeId, updateNodeInternals]);
+  }, [isOpen, section.actions, section.stateObjects, section.hookRefs, nodeId, updateNodeInternals]);
 
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
 
@@ -283,6 +285,21 @@ export const SectionBlock = ({
         {/* Collapsed Handles: keep edges anchored to the section header when collapsed */}
         {!isOpen && (
           <>
+            {(section.hookRefs || []).map((ref) => (
+              <Handle
+                key={`collapsed-hook-${ref.hookId}`}
+                type="target"
+                position={Position.Left}
+                id={getSectionHookInHandle(section.id, ref.hookId)}
+                className={cn(
+                  CANVAS_ROW_HANDLE_CLASS,
+                  CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                  "!border-2 !border-background",
+                  ref.hookScope === "app" ? "!bg-amber-500" : "!bg-sky-500",
+                )}
+                style={{ top: "50%" }}
+              />
+            ))}
             {section.actions.map((act) => {
               const evtStr = act.event || "";
               const evtLower = evtStr.toLowerCase();
@@ -389,18 +406,20 @@ export const SectionBlock = ({
               );
             })}
 
-            {/* Collapsed State Handles: keep store state edges anchored when collapsed */}
-            {section.stateObjects?.map((st) => (
-              <Handle
-                key={`collapsed-state-${st.id}`}
-                type="target"
-                position={Position.Left}
-                id={`section-state-in-${section.id}-${st.id}`}
-                className={cn(CANVAS_ROW_HANDLE_CLASS, CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS, "!bg-purple-500")}
-                style={{ top: "50%" }}
-                title={`State subscription: ${st.name} from store ${st.storeName || ""}`}
-              />
-            ))}
+            {/* Collapsed State Handles: keep store & shared hook state edges anchored when collapsed */}
+            {section.stateObjects
+              ?.filter((st) => !st.hookNodeId?.startsWith("local:section:"))
+              .map((st) => (
+                <Handle
+                  key={`collapsed-state-${st.id}`}
+                  type="target"
+                  position={Position.Left}
+                  id={`section-state-in-${section.id}-${st.id}`}
+                  className={cn(CANVAS_ROW_HANDLE_CLASS, CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS, "!bg-purple-500")}
+                  style={{ top: "50%" }}
+                  title={`State subscription: ${st.name} from store ${st.storeName || ""}`}
+                />
+              ))}
           </>
         )}
 
@@ -507,7 +526,7 @@ export const SectionBlock = ({
                 });
               }}
               className="text-[8px] font-mono px-1 py-0.2 rounded border bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 border-cyan-500/30 font-medium cursor-pointer transition-colors"
-              title={`${section.stateObjects!.length} Zustand store field${section.stateObjects!.length === 1 ? "" : "s"} rendered (Click to configure state)`}
+              title={`${section.stateObjects!.length} state variable${section.stateObjects!.length === 1 ? "" : "s"} rendered (Click to configure state)`}
             >
               {section.stateObjects!.length} {section.stateObjects!.length === 1 ? "state" : "states"}
             </button>
@@ -532,6 +551,31 @@ export const SectionBlock = ({
               {section.states!.length} {section.states!.length === 1 ? "local state" : "local states"}
             </button>
           )}
+
+          {/* Local Section Hooks Count Badge (shared hookRefs + localHooks) */}
+          {(() => {
+            const totalHooks =
+              (section.localHooks?.length || 0) + (section.hookRefs?.length || 0);
+            if (totalHooks === 0) return null;
+            return (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveConfigItem({
+                    type: "pageSection",
+                    id: section.id,
+                    nodeId,
+                    initialTab: "hooks",
+                  });
+                }}
+                className="text-[8px] font-mono px-1 py-0.2 rounded border bg-violet-500/10 hover:bg-violet-500/20 text-violet-600 dark:text-violet-400 border-violet-500/30 font-medium cursor-pointer transition-colors"
+                title={`${totalHooks} hook${totalHooks === 1 ? "" : "s"} in this section (Click to configure)`}
+              >
+                {totalHooks} {totalHooks === 1 ? "hook" : "hooks"}
+              </button>
+            );
+          })()}
 
           {/* Add Action to section */}
           <button
@@ -592,13 +636,21 @@ export const SectionBlock = ({
               ))}
             </div>
           )}
-          {/* Subsection 1: Rendered Store State (Zustand) */}
+          {/* Subsection 1: Render State (Zustand & Hooks) */}
           <SectionStateObjectsList
             nodeId={nodeId}
             section={section}
             sections={sections}
             updateSections={updateSections}
             typeMismatches={typeMismatches.filter((m) => m.kind === "state")}
+          />
+
+          {/* Compact Hook Mapping Strip (shared App/Zone hookRefs + section-local hooks) */}
+          <SectionHooksStrip
+            nodeId={nodeId}
+            section={section}
+            sections={sections}
+            updateSections={updateSections}
           />
 
           {/* Subsection 2: Actions & Triggers */}

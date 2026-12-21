@@ -117,6 +117,11 @@ export function extractPageMappingContext(
       (sec.states || []).forEach((st) => {
         pushSectionState(st.name, st.type);
       });
+      (sec.localHooks || []).forEach((h) => {
+        if (h.hookType === "useState") {
+          pushSectionState(h.name, h.valueType);
+        }
+      });
       (sec.stateObjects || []).forEach((st) => {
         pushSectionState(st.name, st.type, st.storeName, st.storeId);
       });

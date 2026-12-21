@@ -7,6 +7,7 @@ export { FrontendAddStepToolbar } from "./FrontendAddStepToolbar";
 export { ApiCallStep } from "./ApiCallStep";
 export { StoragePutStep } from "./StoragePutStep";
 export { StateMutationStep } from "./StateMutationStep";
+export { HookCallStep } from "./HookCallStep";
 export { NavigationStep } from "./NavigationStep";
 export { QueryParamsStep } from "./QueryParamsStep";
 export { TransformerStep } from "./TransformerStep";

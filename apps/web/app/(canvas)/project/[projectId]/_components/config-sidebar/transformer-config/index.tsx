@@ -1115,7 +1115,7 @@ const TransformerConfigContent: React.FC<
         allNodes={allNodes}
         importedTransformerIds={importedTransformerIds}
         onChangeImportedTransformerIds={(ids) => updateData({ importedTransformerIds: ids })}
-        currentScope={scope}
+        currentScope={scope === "local" ? "local" : "global"}
       />
 
       {/* 2.5 IMPORTED PACKAGE FUNCTIONS & UTILITIES SECTION */}

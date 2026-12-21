@@ -7,6 +7,7 @@ import {
   hookNodeDataSchema,
   pageSectionSchema,
   parameterInputSchema,
+  reactHookTypeSchema,
   stateStoreNodeDataSchema,
   webAppDataSchema,
   webPageDataSchema,
@@ -1050,8 +1051,9 @@ const customHookOutputSchema = z.object({
   nodeId: z.string().optional(),
   label: z.string().optional(),
   hookName: z.string(),
-  scope: z.enum(["global", "local"]).default("global"),
-  hookType: z.enum(["query", "mutation", "subscription", "custom"]).optional(),
+  scope: z.enum(["app", "zone"]).default("zone"),
+  zoneId: z.string().optional(),
+  hookType: reactHookTypeSchema.optional(),
   targetWebAppId: z.string().optional(),
   description: z.string().optional(),
   inputParams: z
@@ -1103,17 +1105,18 @@ export const upsertCustomHookGenerator = defineActionGenerator({
       config,
     });
 
-    const hookName =
-      semantic?.hookName ??
-      intentArgs.hookName ??
-      ((parsedExisting?.success ? parsedExisting.data.hookName : undefined) || "useCustomHook");
+    const existingHooks = parsedExisting?.success ? parsedExisting.data.reactHooks || [] : [];
+    const matchedHookName = existingHooks.find((h) => h.name === intentArgs.hookName)?.name;
+    const hookName = String(
+      semantic?.hookName ?? intentArgs.hookName ?? matchedHookName ?? "useCustomHook",
+    );
 
     return {
       ...(existing ? { nodeId: existing.id } : {}),
       ...(webApp ? { targetWebAppId: webApp.id } : {}),
       ...semantic,
       hookName,
-      scope: semantic?.scope ?? "global",
+      scope: semantic?.scope ?? "zone",
     };
   },
 });

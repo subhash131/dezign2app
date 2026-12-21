@@ -14,13 +14,14 @@ import { generateKeyBetween } from "fractional-indexing";
 import { getLastIndex } from "../../utils";
 import { ConnectionContext } from "../types";
 import { isStorageRefNode } from "../utils";
+import { canUseHookInScope } from "@workspace/canvas";
 import { toast } from "sonner";
 import { getSupportedActionsForType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/nodes/frontend/StateStoreNode";
 import { getSuggestedReducerCodeForChannelType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
 
 /**
- * Handles frontend Hook and Component connections to WebPages, Endpoints, or each other.
- * For global hooks/components: ensures 1 ref node per target page, links edges, and prevents tangles.
+ * Handles frontend Hook and StateStore connections to WebPages, Endpoints, or each other.
+ * HooksNodes connect directly to WebPages via per-row `hook-out-<hookId>` handles with scope checks.
  *
  * @returns boolean `true` if direct edge was intercepted and handled, `false` otherwise.
  */
@@ -32,114 +33,84 @@ export function handleFrontendConnect({
   targetNode,
   newEdge,
 }: ConnectionContext): boolean {
-  const isGlobalHookSource =
-    sourceNode.type === "hook" && sourceNode.data?.scope === "global";
-  const isTargetWebPage = targetNode.type === "webPage";
+  // Case 1: HooksNode -> WebPage (direct per-row hook-reference edge with scope enforcement)
+  if (sourceNode.type === "hook" && targetNode.type === "webPage") {
+    const sourceHandle = connection.sourceHandle ?? "";
+    const hookId = sourceHandle.startsWith("hook-out-")
+      ? sourceHandle.slice("hook-out-".length)
+      : "";
+    const hooks = Array.isArray(sourceNode.data?.reactHooks) ? sourceNode.data.reactHooks : [];
+    const matchedHook = hooks.find((h) => h.id === hookId);
 
-  // Case 1: Global Hook -> WebPage
-  if (isGlobalHookSource && isTargetWebPage) {
-    const pageId = targetNode.id;
-    const currentNodes = get().nodes;
-    const currentEdges = get().edges;
-    const hookName =
-      sourceNode.data?.hookName || sourceNode.data?.label || "useCustomHook";
-
-    const existingRefNode = currentNodes.find(
-      (n) =>
-        n.type === "hook_ref" &&
-        (n.data?.targetPageId === pageId ||
-          currentEdges.some(
-            (e) => e.source === n.id && e.target === pageId,
-          )),
-    );
-
-    let refNodeId = existingRefNode?.id;
-
-    if (!refNodeId) {
-      refNodeId = crypto.randomUUID();
-      const pageX = targetNode.position?.x ?? 0;
-      const pageY = targetNode.position?.y ?? 0;
-
-      const newRefNode: BackendNode = {
-        id: refNodeId,
-        type: "hook_ref",
-        position: {
-          x: Math.max(0, pageX - 300),
-          y: pageY + 30,
-        },
-        data: {
-          label: `${hookName} (Ref)`,
-          hookRef: sourceNode.id,
-          targetPageId: pageId,
-          targetPageIds: [pageId],
-          targetWebAppId: targetNode.data?.targetWebAppId,
-        },
-        fractionalIndex: generateKeyBetween(getLastIndex(currentNodes), null),
-      };
-      get().addNode(newRefNode);
-    } else {
-      const currentLiveRef = currentNodes.find((n) => n.id === refNodeId);
-      if (currentLiveRef?.data) {
-        get().updateNode(refNodeId, {
-          data: {
-            ...currentLiveRef.data,
-            hookRef: sourceNode.id,
-            label: `${hookName} (Ref)`,
-            targetPageId: pageId,
-          },
-        });
-      }
+    const hookScope = sourceNode.data?.scope === "app" ? "app" : "zone";
+    if (matchedHook && !canUseHookInScope(matchedHook.hookType, hookScope)) {
+      toast.error(
+        `Hook "${matchedHook.name}" (${matchedHook.hookType}) is component-local and cannot be shared from a ${hookScope}-scoped Hooks node. Move it to Page or Section config.`,
+      );
+      return true;
     }
 
-    // Connect master hook -> ref node (reference edge)
-    const masterToRefExists = currentEdges.some(
+    if (
+      sourceNode.data?.scope === "zone" &&
+      sourceNode.data?.zoneId &&
+      targetNode.data?.zoneId &&
+      sourceNode.data.zoneId !== targetNode.data.zoneId
+    ) {
+      toast.error(
+        "Zone-scoped hooks can only connect to pages in the same zone. Promote this hook to App scope to share it across zones.",
+      );
+      return true;
+    }
+
+    const exists = get().edges.some(
       (e) =>
-        (e.type === "reference" || e.type === "connection") &&
         e.source === sourceNode.id &&
-        e.target === refNodeId,
+        e.target === targetNode.id &&
+        e.sourceHandle === sourceHandle,
     );
-    if (!masterToRefExists) {
-      get().addEdge({
-        id: `edge-hook-ref-${sourceNode.id}-${refNodeId}`,
-        source: sourceNode.id,
-        target: refNodeId,
-        sourceHandle: "hook-out",
-        targetHandle: "hook-in",
-        type: "reference",
-      });
-    }
+    if (exists) return true;
 
-    // Connect ref node -> webPage (connection edge)
-    const refToPageExists = currentEdges.some(
-      (e) => e.source === refNodeId && e.target === pageId,
-    );
-    if (!refToPageExists) {
-      get().addEdge({
-        id: `edge-hook-page-${refNodeId}-${pageId}`,
-        source: refNodeId,
-        target: pageId,
-        sourceHandle: "hook-out",
-        targetHandle: "page-in",
-        type: "connection",
-      });
-    }
-
-    return true; // Intercepted direct global edge
+    get().addEdge({
+      ...newEdge,
+      id: newEdge.id || crypto.randomUUID(),
+      type: "hook-reference",
+      sourceHandle: sourceHandle || undefined,
+      targetHandle: connection.targetHandle || "page-in",
+      data: {
+        ...newEdge.data,
+        ...(matchedHook
+          ? {
+              hookId: matchedHook.id,
+              hookName: matchedHook.name,
+              hookType: matchedHook.hookType,
+              hookScope: sourceNode.data?.scope === "app" ? "app" : "zone",
+            }
+          : {}),
+      },
+    });
+    return true;
   }
 
-  // Case 2: Endpoint -> Hook (binds endpoint to hook query)
-  if (sourceNode.type === "service" && (targetNode.type === "hook" || targetNode.type === "hook_ref")) {
+  // Case 2: Endpoint -> Hook row (binds endpoint to specific HookItem)
+  if (sourceNode.type === "service" && targetNode.type === "hook") {
     const targetHandle = connection.targetHandle ?? "";
     const sourceHandle = connection.sourceHandle ?? "";
     const endpointId = sourceHandle.replace(/^endpoint-(in|out)-/, "");
+    const hookId = targetHandle.startsWith("hook-in-")
+      ? targetHandle.slice("hook-in-".length)
+      : "";
+    const hooks = Array.isArray(targetNode.data?.reactHooks) ? targetNode.data.reactHooks : [];
 
-    get().updateNode(targetNode.id, {
-      data: {
-        ...targetNode.data,
-        targetEndpointId: endpointId,
-        targetServiceId: sourceNode.id,
-      },
-    });
+    if (hookId && hooks.some((h) => h.id === hookId)) {
+      get().updateNode(targetNode.id, {
+        data: {
+          ...targetNode.data,
+          reactHooks: hooks.map((h) =>
+            h.id === hookId ? { ...h, targetEndpointId: endpointId } : h,
+          ),
+        },
+      });
+    }
   }
 
   // Case 3: StateStore -> WebPage (binds store field to rendered state in section)

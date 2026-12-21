@@ -610,19 +610,15 @@ export function buildTransformerChildren(node: BackendNode): MentionPartItem[] {
 
 export function buildHookChildren(node: BackendNode): MentionPartItem[] {
   const data = node.data;
+  const hooks = Array.isArray(data.reactHooks) ? data.reactHooks : [];
   return [
-    makePart(`${node.id}-in`, "Input Params", "section", {
-      detail: data.inputParams?.length ? `${data.inputParams.length}` : "empty",
-      children: buildSchemaFieldParts(`${node.id}-hin`, data.inputParams),
+    makePart(`${node.id}-scope`, "Scope", "config", {
+      detail: data.scope === "app" ? "app" : `zone${data.zoneId ? ` (${data.zoneId})` : ""}`,
     }),
-    makePart(`${node.id}-logic`, "Logic", "config", {
-      detail: data.hookType ?? "custom",
-    }),
-    makePart(`${node.id}-out`, "Return Schema", "section", {
-      detail: data.returnSchema?.length
-        ? `${data.returnSchema.length}`
-        : "empty",
-      children: buildSchemaFieldParts(`${node.id}-hout`, data.returnSchema),
-    }),
+    ...hooks.map((h) =>
+      makePart(`${node.id}-hook-${h.id}`, h.name, "config", {
+        detail: h.hookType,
+      }),
+    ),
   ];
 }

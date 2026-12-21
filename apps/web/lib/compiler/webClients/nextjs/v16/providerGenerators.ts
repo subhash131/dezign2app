@@ -1,5 +1,10 @@
 import { CompiledFile } from "@workspace/canvas/types";
 
+export interface CustomProviderEntry {
+  providerSymbol: string;
+  importPath: string;
+}
+
 export interface ResolvedProvidersResult {
   file: CompiledFile | null;
   hasProviders: boolean;
@@ -9,14 +14,17 @@ export interface ResolvedProvidersResult {
 export function resolveAppProviders(
   libraries: string[] = [],
   forceProviders: boolean = false,
+  customProviders: CustomProviderEntry[] = [],
 ): ResolvedProvidersResult {
   const libSet = new Set(libraries.map((l) => l.trim().toLowerCase()));
 
   const hasReactQuery = libSet.has("@tanstack/react-query");
   const hasNextThemes = libSet.has("next-themes");
   const hasSonner = libSet.has("sonner");
+  const hasCustomProviders = customProviders.length > 0;
 
-  const hasProviders = forceProviders || hasReactQuery || hasNextThemes || hasSonner;
+  const hasProviders =
+    forceProviders || hasReactQuery || hasNextThemes || hasSonner || hasCustomProviders;
 
   if (!hasProviders) {
     return {
@@ -46,6 +54,10 @@ export function resolveAppProviders(
     requiredPackages.push({ name: "sonner", version: "^1.4.0" });
   }
 
+  customProviders.forEach((p) => {
+    imports.push(`import { ${p.providerSymbol} } from "${p.importPath}";`);
+  });
+
   const reactImport = hooks.length > 0
     ? `import React, { ${hooks.join(", ")} } from "react";`
     : 'import React from "react";';
@@ -67,6 +79,14 @@ export function resolveAppProviders(
       <Toaster richColors position="top-right" />`;
   }
 
+  // Wrap innermost with app-scoped custom hook providers
+  for (let i = customProviders.length - 1; i >= 0; i--) {
+    const p = customProviders[i]!;
+    wrappedJsx = `    <${p.providerSymbol}>
+      ${wrappedJsx}
+    </${p.providerSymbol}>`;
+  }
+
   if (hasNextThemes) {
     wrappedJsx = `    <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
       ${wrappedJsx}
@@ -79,7 +99,7 @@ export function resolveAppProviders(
     </QueryClientProvider>`;
   }
 
-  if (!hasReactQuery && !hasNextThemes && !hasSonner) {
+  if (!hasReactQuery && !hasNextThemes && !hasSonner && !hasCustomProviders) {
     wrappedJsx = "    <>{children}</>";
   }
 

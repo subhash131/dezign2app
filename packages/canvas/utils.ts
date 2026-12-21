@@ -12,7 +12,12 @@ import type {
 } from "./types";
 import { isLangGraphInputTransition } from "./types";
 import { CONNECTION_RULES, EDGE_TYPE_MAP } from "./graph-rules";
-import { MESSAGING_RESOURCE_TYPES, MESSAGING_NODE_TYPES, BACKEND_EDGE_TYPES } from "./constants";
+import {
+  MESSAGING_RESOURCE_TYPES,
+  MESSAGING_NODE_TYPES,
+  BACKEND_EDGE_TYPES,
+  parseSectionHookInHandle,
+} from "./constants";
 
 const ALL_BACKEND_NODE_TYPES = [
   "service",
@@ -62,7 +67,6 @@ const ALL_BACKEND_NODE_TYPES = [
   "transformer",
   "transformer_ref",
   "hook",
-  "hook_ref",
   "types",
   "state_store",
   "browser_storage",
@@ -370,14 +374,14 @@ export function classifyHandle(
     return handleDirection === "target" ? "transformer-in" : "transformer-out";
   }
 
-  // --- Hooks and Hook Refs ---
+  // --- Hooks ---
   if (id === "hook-in" || id.startsWith("hook-in") || id.startsWith("hooks-in")) {
     return "hook-in";
   }
   if (id === "hook-out" || id.startsWith("hook-out") || id.startsWith("hooks-out")) {
     return "hook-out";
   }
-  if (nodeType === "hook" || nodeType === "hook_ref") {
+  if (nodeType === "hook") {
     return handleDirection === "target" ? "hook-in" : "hook-out";
   }
 
@@ -449,6 +453,15 @@ export function classifyHandle(
   }
   if (nodeType === "state_store" || nodeType === "browser_storage") {
     return handleDirection === "target" ? "store-in" : "store-out";
+  }
+
+  // --- WebPage Section Hook Subscriptions ---
+  if (
+    nodeType === "webPage" &&
+    handleDirection === "target" &&
+    parseSectionHookInHandle(id) !== null
+  ) {
+    return "section-hook-in";
   }
 
   // --- WebPage Section State Subscriptions ---

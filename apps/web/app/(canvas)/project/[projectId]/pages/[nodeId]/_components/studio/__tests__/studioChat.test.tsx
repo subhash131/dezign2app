@@ -110,7 +110,7 @@ describe("Chat Studio primitive & compiler", () => {
         {
           id: "sec-chat",
           name: "Main",
-          layout: "stack",
+          actions: [],
           componentBindings: [
             {
               id: "chat-legacy",

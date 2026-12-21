@@ -19,7 +19,6 @@ const TIER_X: Record<string, number> = {
   identity_provider: 420,
   state_store: 420,
   browser_storage: 420,
-  hook_ref: 760,
   // WebApp & Pages
   webApp: 820,
   webPage: 1260,

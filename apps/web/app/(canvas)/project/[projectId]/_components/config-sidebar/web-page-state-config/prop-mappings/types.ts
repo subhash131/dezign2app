@@ -6,6 +6,7 @@ export interface StateStoreInfo {
   id: string;
   name: string;
   scope?: string;
+  sourceKind?: "store" | "hook";
   fields: Array<{ id: string; name: string; type?: string }>;
 }
 

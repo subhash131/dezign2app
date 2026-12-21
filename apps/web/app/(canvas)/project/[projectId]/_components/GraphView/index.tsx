@@ -294,6 +294,18 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
     return keys;
   }, [nodes]);
 
+  const validHookKeys = React.useMemo(() => {
+    const keys = new Set<string>();
+    nodes.forEach((n) => {
+      if (n.type === "hook" && Array.isArray(n.data?.reactHooks)) {
+        n.data.reactHooks.forEach((h: { id?: string }) => {
+          if (h?.id) keys.add(`${n.id}::${h.id}`);
+        });
+      }
+    });
+    return keys;
+  }, [nodes]);
+
   const validWebPageWsListenerKeys = React.useMemo(() => {
     const keys = new Set<string>();
     nodes.forEach((n) => {
@@ -416,9 +428,22 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         }
       }
 
+      if (e.sourceHandle?.startsWith("hook-out-")) {
+        const hookId = e.sourceHandle.slice("hook-out-".length);
+        if (!validHookKeys.has(`${e.source}::${hookId}`)) {
+          return false;
+        }
+      }
+      if (e.targetHandle?.startsWith("hook-in-")) {
+        const hookId = e.targetHandle.slice("hook-in-".length);
+        if (!validHookKeys.has(`${e.target}::${hookId}`)) {
+          return false;
+        }
+      }
+
       return true;
     });
-  }, [edges, graphNodeIds, validEndpointKeys, validEventKeys, validWebPageActionKeys, validWebPageRealtimeKeys, validWebPageWsListenerKeys, webPageNodeIdsSet]);
+  }, [edges, graphNodeIds, validEndpointKeys, validEventKeys, validWebPageActionKeys, validWebPageRealtimeKeys, validWebPageWsListenerKeys, validHookKeys, webPageNodeIdsSet]);
 
   const selectedCanvasNodeIdSet = React.useMemo(() => {
     const set = new Set<string>();
@@ -488,7 +513,8 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         edge.type === "reference" ||
         edge.type === "storage-reference" ||
         edge.type === "page-reference" ||
-        edge.type === "type-reference";
+        edge.type === "type-reference" ||
+        edge.type === "hook-reference";
 
       const isExtension = edge.type === "type-reference" && Boolean(edge.data?.isExtensionEdge);
 

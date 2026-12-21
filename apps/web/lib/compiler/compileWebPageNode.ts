@@ -1,6 +1,7 @@
 import { BackendNode, BackendEdge, SimulationTestCase } from "@/types/canvas";
 import { Endpoint, AnyMessagingResource, CompiledWebPageResult } from "@workspace/canvas/types";
 import type { WebSocketPackageMeta } from "./compileWebSocketNodes";
+import type { CompiledFrontendResult } from "./compileFrontendHelpers";
 import {
   compileNextjsV16WebClient,
   resolveLinkedEndpoint,
@@ -75,6 +76,7 @@ export function compileWebPageNodes(
   appSlug?: string,
   webAppNode?: BackendNode,
   webSocketPackages?: WebSocketPackageMeta[],
+  compiledFrontend?: CompiledFrontendResult,
 ): CompiledWebPageResult {
   return compileNextjsV16WebClient(
     webPageNodes,
@@ -87,5 +89,6 @@ export function compileWebPageNodes(
     appSlug,
     webAppNode,
     webSocketPackages,
+    compiledFrontend,
   );
 }
