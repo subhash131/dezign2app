@@ -5,11 +5,13 @@ import {
   DesignStyleConfig,
   PageSection,
   SectionComponentBinding,
+  SectionTypeMismatch,
   StudioBreakpoint,
   StudioFrameDisplay,
   StudioFrameNode,
   StudioNode,
   StudioNodeLayoutPatch,
+  UIEventItem,
   findStudioNodeById,
   groupStudioNodesInFrame,
   isSidebarStudioNode,
@@ -18,6 +20,10 @@ import {
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import { cn } from "@workspace/ui/lib/utils";
 import type { AppRouterTreeEntry } from "./studioLayoutUtils";
+import type {
+  StudioCatalogDataOption,
+  StudioDataAndFunctionCatalog,
+} from "./studioCatalog";
 import {
   patchLayoutForViewport,
   resetViewportOverrides,
@@ -37,6 +43,12 @@ export interface StudioRightInspectorProps {
   viewport: StudioBreakpoint;
   sections: PageSection[];
   appRouterEntries?: AppRouterTreeEntry[];
+  catalog?: StudioDataAndFunctionCatalog;
+  typeMismatches?: SectionTypeMismatch[];
+  previewStateValues?: Record<string, unknown>;
+  onChangePreviewStateValue?: (stateName: string, value: unknown) => void;
+  onEnsureStateSubscribed?: (opt: StudioCatalogDataOption) => void;
+  onCreateSectionAction?: (name: string, event: string) => UIEventItem | null;
   onSelectNode?: (nodeId: string, options?: { toggle?: boolean }) => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
   onDeleteNode: (nodeId: string) => void;
@@ -58,6 +70,12 @@ export function StudioRightInspector({
   viewport,
   sections,
   appRouterEntries = [],
+  catalog,
+  typeMismatches = [],
+  previewStateValues,
+  onChangePreviewStateValue,
+  onEnsureStateSubscribed,
+  onCreateSectionAction,
   onSelectNode,
   onUpdateNode,
   onDeleteNode,
@@ -218,6 +236,12 @@ export function StudioRightInspector({
               studioRoot={studioRoot}
               sections={sections}
               appRouterEntries={appRouterEntries}
+              catalog={catalog}
+              typeMismatches={typeMismatches}
+              previewStateValues={previewStateValues}
+              onChangePreviewStateValue={onChangePreviewStateValue}
+              onEnsureStateSubscribed={onEnsureStateSubscribed}
+              onCreateSectionAction={onCreateSectionAction}
               onUpdateNode={onUpdateNode}
               onSelectNode={onSelectNode}
             />

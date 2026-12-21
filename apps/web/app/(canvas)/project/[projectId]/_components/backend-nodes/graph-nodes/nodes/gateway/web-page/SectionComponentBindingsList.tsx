@@ -25,12 +25,17 @@ import {
   MessageSquare,
   Radio,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useMutation } from "convex/react";
+import { api } from "@workspace/backend/_generated/api";
+import { Id } from "@workspace/backend/_generated/dataModel";
 import {
   PageSection,
   SectionComponentBinding,
   ComponentBindingType,
   type SectionTypeMismatch,
   findNextOpenSlot,
+  formatVisibilityRuleBadge,
   getLegoComponentSpec,
 } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
@@ -70,6 +75,12 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
   isLastSubsection,
 }) => {
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
+  const router = useRouter();
+  const deleteStudioNodeRow = useMutation(api.canvas.deleteStudioNodeRow);
+  const projectId =
+    typeof window !== "undefined"
+      ? window.location.pathname.split("/project/")[1]?.split("/")[0] ?? ""
+      : "";
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -278,6 +289,13 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
         : sec,
     );
     updateSections(updatedSections);
+    if (projectId) {
+      void deleteStudioNodeRow({
+        projectId: projectId as Id<"projects">,
+        pageNodeId: nodeId,
+        nodeId: compId,
+      }).catch(() => {});
+    }
   };
 
   const handleOpenConfig = (compId: string, e: React.MouseEvent) => {
@@ -521,6 +539,20 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                     className="flex items-center gap-0.5 opacity-80 group-hover:opacity-100 transition-opacity shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    {projectId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          router.push(
+                            `/project/${projectId}/pages/${nodeId}?mode=design&selected=${encodeURIComponent(comp.id)}`,
+                          )
+                        }
+                        title="Edit in Webpage Studio"
+                        className="p-1 rounded text-muted-foreground hover:text-indigo-500 hover:bg-indigo-500/10 transition-colors cursor-pointer"
+                      >
+                        <Layout size={10} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={(e) => handleStartRename(comp, e)}
@@ -559,8 +591,20 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                 </div>
 
                 {/* Bottom Row: State & Action Mapping Badges (wrapping cleanly without overflowing) */}
-                {(comp.actionId || comp.propMappings?.chatOnFetchActionId || comp.propMappings?.chatStreamConnectionId || comp.componentType === "chat" || comp.valueStateName || comp.disabledStateName || comp.propMappings?.sidebarNavBinding || comp.propMappings?.topbarNavBinding || comp.propMappings?.sidebarNavMode || comp.propMappings?.topbarNavMode) && (
+                {(comp.actionId || comp.propMappings?.chatOnFetchActionId || comp.propMappings?.chatStreamConnectionId || comp.componentType === "chat" || comp.valueStateName || comp.disabledStateName || comp.propMappings?.sidebarNavBinding || comp.propMappings?.topbarNavBinding || comp.propMappings?.sidebarNavMode || comp.propMappings?.topbarNavMode || formatVisibilityRuleBadge(comp.visibilityRule)) && (
                   <div className="flex items-center gap-1 text-[8.5px] font-mono flex-wrap pl-4 w-full">
+                    {(() => {
+                      const visBadge = formatVisibilityRuleBadge(comp.visibilityRule);
+                      if (!visBadge) return null;
+                      return (
+                        <span
+                          title={`Conditional rendering: ${visBadge}`}
+                          className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/30 max-w-[140px] truncate"
+                        >
+                          <span className="font-semibold truncate">{visBadge}</span>
+                        </span>
+                      );
+                    })()}
                     {/* Chat Alignment Preset Pill */}
                     {comp.componentType === "chat" && (
                       <span

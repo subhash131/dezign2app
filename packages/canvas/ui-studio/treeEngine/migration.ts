@@ -4,8 +4,10 @@ import type {
   SectionComponentBinding,
 } from "../../types/simulation";
 import type {
+  StudioBindingSource,
   StudioChildrenSlotNode,
   StudioComponentNode,
+  StudioEventBinding,
   StudioFrameDisplay,
   StudioFrameNode,
   StudioNode,
@@ -22,9 +24,118 @@ import {
 } from "./slots";
 import { createStudioSlotFrame } from "./treeOps";
 
-function convertElementBindingToStudioNode(
+function buildInitialBindingsFromLegacy(
+  b: Pick<
+    SectionComponentBinding,
+    | "label"
+    | "valueStateName"
+    | "valueSourceType"
+    | "valueStoreName"
+    | "disabledStateName"
+    | "disabledStoreName"
+    | "loadingStateName"
+    | "loadingStoreName"
+    | "propMappings"
+  > & {
+    componentType?: SectionComponentBinding["componentType"];
+    elementType?: ComponentElementBinding["elementType"];
+    placeholder?: string;
+  },
+): Record<string, StudioBindingSource> | undefined {
+  const bindings: Record<string, StudioBindingSource> = {};
+  const pm = b.propMappings || {};
+  const resolvedType = b.componentType ?? b.elementType;
+
+  if (b.label) {
+    bindings.label = { kind: "static", value: b.label };
+  }
+  const placeholder = b.placeholder || pm.placeholder;
+  if (placeholder) {
+    bindings.placeholder = { kind: "static", value: placeholder };
+  }
+
+  const valState =
+    b.valueStateName ||
+    pm.valueBinding ||
+    pm.checkedBinding ||
+    pm.progressValueBinding ||
+    pm.chatMessagesBinding;
+  const valStore =
+    b.valueStoreName ||
+    pm.valueStoreName ||
+    pm.checkedStoreName ||
+    pm.progressValueStoreName ||
+    pm.chatMessagesStoreName;
+  if (valState) {
+    const valKey =
+      resolvedType === "switch" || resolvedType === "checkbox"
+        ? "checked"
+        : resolvedType === "table"
+          ? "rows"
+          : resolvedType === "chat"
+            ? "messages"
+            : "value";
+    bindings[valKey] = {
+      kind: "state",
+      stateName: valState,
+      ...(valStore ? { storeName: valStore } : {}),
+      sourceType: valStore ? "store" : b.valueSourceType || "local",
+    };
+  }
+
+  const disState = b.disabledStateName || pm.disabledBinding;
+  if (disState) {
+    bindings.disabled = {
+      kind: "state",
+      stateName: disState,
+      ...(b.disabledStoreName || pm.disabledStoreName
+        ? { storeName: b.disabledStoreName || pm.disabledStoreName }
+        : {}),
+      sourceType:
+        b.disabledStoreName || pm.disabledStoreName ? "store" : "local",
+    };
+  } else if (pm.disabled !== undefined) {
+    bindings.disabled = { kind: "static", value: pm.disabled };
+  }
+
+  if (b.loadingStateName) {
+    bindings.loading = {
+      kind: "state",
+      stateName: b.loadingStateName,
+      ...(b.loadingStoreName ? { storeName: b.loadingStoreName } : {}),
+      sourceType: b.loadingStoreName ? "store" : "local",
+    };
+  }
+
+  return Object.keys(bindings).length > 0 ? bindings : undefined;
+}
+
+function buildInitialEventBindingsFromLegacy(
+  triggerEvent?: string,
+  actionId?: string,
+  actionName?: string,
+): Record<string, StudioEventBinding> | undefined {
+  if (!actionId && !actionName) return undefined;
+  const ev = triggerEvent || "click";
+  return {
+    [ev]: {
+      event: ev,
+      targetKind: "action",
+      ...(actionId ? { actionId } : {}),
+      ...(actionName ? { actionName } : {}),
+    },
+  };
+}
+
+export function convertElementBindingToStudioNode(
   el: ComponentElementBinding,
 ): StudioComponentNode {
+  const bindings = buildInitialBindingsFromLegacy(el);
+  const eventBindings = buildInitialEventBindingsFromLegacy(
+    el.triggerEvent,
+    el.actionId,
+    el.actionName,
+  );
   return {
     id: el.id,
     nodeType: "component",
@@ -45,6 +156,8 @@ function convertElementBindingToStudioNode(
     actionId: el.actionId,
     actionName: el.actionName,
     propMappings: el.propMappings,
+    ...(bindings ? { bindings } : {}),
+    ...(eventBindings ? { eventBindings } : {}),
     interactionKind: el.interactionKind,
     visibilityRule: el.visibilityRule,
     motionPreset: el.motionPreset,
@@ -58,7 +171,7 @@ function convertElementBindingToStudioNode(
   };
 }
 
-function convertSectionBindingToStudioNode(
+export function convertSectionBindingToStudioNode(
   b: SectionComponentBinding,
 ): StudioNode {
   // Container bindings with nested elements become real Framer Stack Frames
@@ -124,6 +237,13 @@ function convertSectionBindingToStudioNode(
     (b.variant === "floating" || b.variant === "inset" ? b.variant : "sidebar")
     : b.variant;
 
+  const initialBindings = buildInitialBindingsFromLegacy(b);
+  const initialEventBindings = buildInitialEventBindingsFromLegacy(
+    b.triggerEvent,
+    b.actionId,
+    b.actionName,
+  );
+
   return {
     id: b.id,
     nodeType: "component",
@@ -149,6 +269,8 @@ function convertSectionBindingToStudioNode(
         sidebarShowBrandHeader: false,
       }
       : b.propMappings,
+    ...(initialBindings ? { bindings: initialBindings } : {}),
+    ...(initialEventBindings ? { eventBindings: initialEventBindings } : {}),
     interactionKind: b.interactionKind,
     overlayConfig: b.overlayConfig,
     expandableConfig: b.expandableConfig,

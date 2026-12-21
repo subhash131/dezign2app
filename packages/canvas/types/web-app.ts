@@ -423,6 +423,7 @@ export interface CanvasWebPageNodeData {
   protectionOverride?: ProtectionRule;
   events?: UIEventItem[];
   sections?: PageSection[];
+  metadata?: Record<string, unknown>;
   stateObjects?: PageStateObject[];
   /** Page-scoped React hooks (useState, useMemo, useEffect, etc.). */
   localHooks?: HookItem[];
