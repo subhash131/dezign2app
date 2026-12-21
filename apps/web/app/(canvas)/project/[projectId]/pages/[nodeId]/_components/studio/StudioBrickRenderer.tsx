@@ -228,11 +228,20 @@ export function StudioBrickRenderer({
     renderNavBrick(ctx) ??
     renderDisplayBrick(ctx);
 
+  const extraProps = binding.propMappings?.extraProps || {};
+  const extraClassName = [
+    binding.style?.customClassName,
+    extraProps.className?.mode === "inline" ? extraProps.className.value : "",
+  ]
+    .map((s) => (s || "").trim())
+    .filter(Boolean)
+    .join(" ");
+
   if (hasMotion) {
     return (
       <motion.div
         key={`${binding.id}-${motionReplayKey}`}
-        className="w-full h-full min-w-0 min-h-0 overflow-visible"
+        className={cn("w-full h-full min-w-0 min-h-0 overflow-visible", extraClassName)}
         style={inlineStyle}
         {...motionProps}
       >
@@ -242,7 +251,10 @@ export function StudioBrickRenderer({
   }
 
   return (
-    <div className="w-full h-full min-w-0 min-h-0 overflow-visible" style={inlineStyle}>
+    <div
+      className={cn("w-full h-full min-w-0 min-h-0 overflow-visible", extraClassName)}
+      style={inlineStyle}
+    >
       {body}
     </div>
   );

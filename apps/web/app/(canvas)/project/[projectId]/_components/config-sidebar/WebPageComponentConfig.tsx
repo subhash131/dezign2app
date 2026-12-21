@@ -578,8 +578,17 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
       if (changes.labelBinding !== undefined) {
         topLevelUpdates.label = changes.labelBinding;
       }
-      if (changes.valueBinding !== undefined) {
-        topLevelUpdates.valueStateName = changes.valueBinding;
+      if ("valueBinding" in changes) {
+        const trimmed = (changes.valueBinding || "").trim();
+        topLevelUpdates.valueStateName = trimmed || undefined;
+        if (!trimmed) {
+          updatedProps.valueBinding = undefined;
+          updatedProps.valueStoreId = undefined;
+          updatedProps.valueStoreName = undefined;
+          updatedProps.valueMode = undefined;
+          topLevelUpdates.valueStoreName = undefined;
+          topLevelUpdates.valueSourceType = undefined;
+        }
       }
       if (changes.valueStoreName !== undefined || changes.valueStoreId !== undefined) {
         const isHookSource = hookSources.some(
@@ -637,6 +646,8 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         triggerEvent: componentBinding.triggerEvent || "click",
         disabledStateName: componentBinding.disabledStateName,
         disabledStoreName: componentBinding.disabledStoreName,
+        loadingStateName: componentBinding.loadingStateName,
+        loadingStoreName: componentBinding.loadingStoreName,
         propMappings: componentBinding.propMappings,
       },
     ];
@@ -658,9 +669,14 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         elements: nextElements,
         propMappings: first?.propMappings,
         componentType: first?.elementType || componentBinding?.componentType || "button",
+        variant: first?.variant ?? componentBinding?.variant,
         valueStateName: first?.valueStateName,
         valueStoreName: first?.valueStoreName,
         valueSourceType: first?.valueSourceType,
+        disabledStateName: first?.disabledStateName,
+        disabledStoreName: first?.disabledStoreName,
+        loadingStateName: first?.loadingStateName,
+        loadingStoreName: first?.loadingStoreName,
         actionId: first?.actionId,
         actionName: first?.actionName,
         triggerEvent: first?.triggerEvent,
@@ -739,6 +755,13 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
           elementType: type,
           variant: type === "button" ? "default" : type === "badge" ? "secondary" : undefined,
           triggerEvent: type === "button" ? "click" : "change",
+          ...(type === "button"
+            ? {
+                valueStateName: undefined,
+                valueStoreName: undefined,
+                valueSourceType: undefined,
+              }
+            : {}),
         });
       }
       toast.success(`Changed to ${typeLabel}`);
@@ -868,8 +891,17 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         propMappings: updatedProps,
       };
 
-      if (changes.valueBinding !== undefined) {
-        elementChanges.valueStateName = changes.valueBinding;
+      if ("valueBinding" in changes) {
+        const trimmed = (changes.valueBinding || "").trim();
+        elementChanges.valueStateName = trimmed || undefined;
+        if (!trimmed) {
+          updatedProps.valueBinding = undefined;
+          updatedProps.valueStoreId = undefined;
+          updatedProps.valueStoreName = undefined;
+          updatedProps.valueMode = undefined;
+          elementChanges.valueStoreName = undefined;
+          elementChanges.valueSourceType = undefined;
+        }
       }
       if (changes.valueStoreName !== undefined || changes.valueStoreId !== undefined) {
         const isHookSource = hookSources.some(
@@ -899,6 +931,73 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         elementChanges.disabledStoreName = isDisabledHook
           ? undefined
           : changes.disabledStoreName;
+      }
+
+      if ("extraProps" in changes) {
+        const extra = changes.extraProps || {};
+        const disProp = extra.disabled;
+        if (disProp) {
+          if (disProp.mode === "store_var") {
+            const isDisHook = hookSources.some(
+              (hs) => hs.id === disProp.storeId || hs.name === disProp.storeName,
+            );
+            elementChanges.disabledStateName = disProp.value || undefined;
+            elementChanges.disabledStoreName = isDisHook ? undefined : disProp.storeName;
+            updatedProps.disabledMode = "state_binding";
+            updatedProps.disabledBinding = disProp.value;
+            updatedProps.disabledStoreId = disProp.storeId;
+            updatedProps.disabledStoreName = disProp.storeName;
+            updatedProps.disabledInverted = Boolean(disProp.inverted);
+            updatedProps.disabled = false;
+          } else if (disProp.mode === "expression") {
+            elementChanges.disabledStateName = undefined;
+            elementChanges.disabledStoreName = undefined;
+            updatedProps.disabledMode = "expression";
+            updatedProps.disabledExpression = disProp.value;
+            updatedProps.disabledBinding = undefined;
+            updatedProps.disabledStoreId = undefined;
+            updatedProps.disabledStoreName = undefined;
+            updatedProps.disabledInverted = false;
+            updatedProps.disabled = false;
+          } else {
+            elementChanges.disabledStateName = undefined;
+            elementChanges.disabledStoreName = undefined;
+            updatedProps.disabledMode = "static";
+            updatedProps.disabled = disProp.value === "true";
+            updatedProps.disabledBinding = undefined;
+            updatedProps.disabledExpression = undefined;
+            updatedProps.disabledStoreId = undefined;
+            updatedProps.disabledStoreName = undefined;
+            updatedProps.disabledInverted = false;
+          }
+        } else {
+          elementChanges.disabledStateName = undefined;
+          elementChanges.disabledStoreName = undefined;
+          updatedProps.disabled = false;
+          updatedProps.disabledMode = undefined;
+          updatedProps.disabledBinding = undefined;
+          updatedProps.disabledExpression = undefined;
+          updatedProps.disabledStoreId = undefined;
+          updatedProps.disabledStoreName = undefined;
+          updatedProps.disabledInverted = false;
+        }
+
+        const loadProp = extra.loading;
+        if (loadProp && loadProp.mode === "store_var" && loadProp.value) {
+          const isLoadHook = hookSources.some(
+            (hs) => hs.id === loadProp.storeId || hs.name === loadProp.storeName,
+          );
+          elementChanges.loadingStateName = loadProp.value;
+          elementChanges.loadingStoreName = isLoadHook ? undefined : loadProp.storeName;
+        } else {
+          elementChanges.loadingStateName = undefined;
+          elementChanges.loadingStoreName = undefined;
+        }
+
+        const variantProp = extra.variant;
+        if (variantProp && variantProp.mode === "inline" && variantProp.value) {
+          elementChanges.variant = variantProp.value;
+        }
       }
 
       handleUpdateElement(activeElement.id, elementChanges);

@@ -176,6 +176,15 @@ export interface SeparatorComponentProps {
   decorative?: boolean;
 }
 
+export interface ComponentExtraPropBinding {
+  mode: "inline" | "store_var" | "expression";
+  value: string;
+  storeId?: string;
+  storeName?: string;
+  inverted?: boolean;
+  valueType?: "string" | "boolean" | "number" | "json";
+}
+
 export interface ComponentPropMappings {
   // Input
   inputType?: "text" | "number" | "password" | "email" | "tel" | "url" | "date" | "search";
@@ -448,6 +457,7 @@ export interface ComponentPropMappings {
 
   // Custom props
   customProps?: Record<string, string>;
+  extraProps?: Record<string, ComponentExtraPropBinding>;
 }
 
 export interface StateRenderConfig {

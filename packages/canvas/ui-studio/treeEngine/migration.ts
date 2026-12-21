@@ -46,7 +46,20 @@ function buildInitialBindingsFromLegacy(
   const pm = b.propMappings || {};
   const resolvedType = b.componentType ?? b.elementType;
 
-  if (b.label) {
+  if (pm.labelBinding) {
+    if (pm.labelMode === "store_var") {
+      bindings.label = {
+        kind: "state",
+        stateName: pm.labelBinding,
+        ...(pm.labelStoreName ? { storeName: pm.labelStoreName } : {}),
+        sourceType: pm.labelStoreName ? "store" : "local",
+      };
+    } else if (pm.labelMode === "expression") {
+      bindings.label = { kind: "expression", expr: pm.labelBinding };
+    } else {
+      bindings.label = { kind: "static", value: pm.labelBinding };
+    }
+  } else if (b.label) {
     bindings.label = { kind: "static", value: b.label };
   }
   const placeholder = b.placeholder || pm.placeholder;

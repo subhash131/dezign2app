@@ -2,6 +2,7 @@
 
 import React from "react";
 import {
+  ComponentPropMappings,
   PageSection,
   PrimitivePropDescriptor,
   SectionTypeMismatch,
@@ -19,6 +20,10 @@ import {
   getPrimitiveBindingSchema,
   resolveNodeBinding,
 } from "@workspace/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useShallow } from "zustand/react/shallow";
+import { AdditionalPropsMappingSection } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/web-page-state-config/prop-mappings/AdditionalPropsMappingSection";
+import type { StateStoreInfo } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/web-page-state-config/prop-mappings/types";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
@@ -475,6 +480,70 @@ export function StudioBindingInspector({
   );
   const allActions = sections.flatMap((s) => s.actions || []);
 
+  const canvasStoreNodes = useBackendCanvasStore(
+    useShallow((s) => s.nodes.filter((n) => n.type === "state_store")),
+  );
+  const canvasHookNodes = useBackendCanvasStore(
+    useShallow((s) => s.nodes.filter((n) => n.type === "hook")),
+  );
+
+  const stateStores: StateStoreInfo[] = React.useMemo(() => {
+    const list: StateStoreInfo[] = [];
+    canvasStoreNodes.forEach((n) => {
+      const sName = n.data?.storeName || n.data?.label || "Store";
+      list.push({
+        id: n.id,
+        name: sName,
+        scope: n.data?.scope,
+        sourceKind: "store",
+        fields: (n.data?.fields || []).map(
+          (f: { id: string; name: string; type?: string }) => ({
+            id: f.id,
+            name: f.name,
+            type: f.type,
+          }),
+        ),
+      });
+    });
+
+    sections.forEach((sec) => {
+      const localHooks = Array.isArray(sec.localHooks) ? sec.localHooks : [];
+      if (localHooks.length > 0) {
+        list.push({
+          id: `local:section:${sec.id}`,
+          name: `${sec.name || "Section"} Hooks`,
+          scope: "section",
+          sourceKind: "hook",
+          fields: localHooks.map((h) => ({
+            id: h.id,
+            name: h.name,
+            type: h.valueType || h.hookType,
+          })),
+        });
+      }
+    });
+
+    canvasHookNodes.forEach((hn) => {
+      const reactHooks = Array.isArray(hn.data?.reactHooks) ? hn.data.reactHooks : [];
+      if (reactHooks.length === 0) return;
+      list.push({
+        id: hn.id,
+        name: hn.data?.label || "Hooks",
+        scope: hn.data?.scope === "app" ? "app" : "zone",
+        sourceKind: "hook",
+        fields: reactHooks.map(
+          (h: { id: string; name: string; valueType?: string; hookType?: string }) => ({
+            id: h.id,
+            name: h.name,
+            type: h.valueType || h.hookType,
+          }),
+        ),
+      });
+    });
+
+    return list;
+  }, [canvasStoreNodes, canvasHookNodes, sections]);
+
   const stateOptions: StateOptionItem[] = catalog
     ? catalog.dataOptions.map((opt) => ({
         id: opt.id,
@@ -560,10 +629,43 @@ export function StudioBindingInspector({
       bindings: nextBindings,
     };
 
-    // Keep legacy flat fields in sync for full backward compatibility
-    if (desc.key === "label" && next?.kind === "static") {
-      patch.label = String(next.value ?? "");
-      patch.name = String(next.value ?? "") || selectedNode.name;
+    // Keep legacy flat & propMappings fields in sync for full backward compatibility
+    if (desc.key === "label") {
+      if (next?.kind === "static") {
+        const val = String(next.value ?? "");
+        patch.label = val;
+        patch.name = val || selectedNode.name;
+        patch.propMappings = {
+          ...(selectedNode.propMappings || {}),
+          labelBinding: val,
+          labelMode: "inline",
+          labelStoreId: undefined,
+          labelStoreName: undefined,
+        };
+      } else if (next?.kind === "state") {
+        patch.propMappings = {
+          ...(selectedNode.propMappings || {}),
+          labelBinding: next.stateName,
+          labelMode: "store_var",
+          labelStoreName: next.storeName,
+        };
+      } else if (next?.kind === "expression") {
+        patch.propMappings = {
+          ...(selectedNode.propMappings || {}),
+          labelBinding: next.expr,
+          labelMode: "expression",
+          labelStoreId: undefined,
+          labelStoreName: undefined,
+        };
+      } else if (!next) {
+        patch.propMappings = {
+          ...(selectedNode.propMappings || {}),
+          labelBinding: undefined,
+          labelMode: undefined,
+          labelStoreId: undefined,
+          labelStoreName: undefined,
+        };
+      }
     } else if (desc.key === "href" && next?.kind === "static") {
       patch.href = String(next.value ?? "");
     } else if (desc.key === "src" && next?.kind === "static") {
@@ -684,7 +786,17 @@ export function StudioBindingInspector({
         iconPosition: next.value === "right" ? "right" : "left",
       };
     } else if (desc.key === "variant" && next?.kind === "static") {
-      patch.variant = String(next.value ?? "default");
+      const nextVar = String(next.value ?? "default");
+      patch.variant = nextVar;
+      if (selectedNode.propMappings?.extraProps?.variant) {
+        patch.propMappings = {
+          ...(selectedNode.propMappings || {}),
+          extraProps: {
+            ...(selectedNode.propMappings.extraProps || {}),
+            variant: { mode: "inline", value: nextVar, valueType: "string" },
+          },
+        };
+      }
     } else if (desc.key === "maxLength" && next?.kind === "static") {
       const n = Number(next.value);
       patch.propMappings = {
@@ -853,20 +965,177 @@ export function StudioBindingInspector({
     } else if (desc.key === "disabled") {
       patch.disabledStateName = next?.kind === "state" ? next.stateName : undefined;
       patch.disabledStoreName = next?.kind === "state" ? next.storeName : undefined;
+      const curExtra = { ...(selectedNode.propMappings?.extraProps || {}) };
+      if (next?.kind === "state" && next.stateName) {
+        curExtra.disabled = {
+          mode: "store_var",
+          value: next.stateName,
+          storeName: next.storeName,
+          valueType: "boolean",
+        };
+      } else if (next?.kind === "expression" && next.expr) {
+        curExtra.disabled = {
+          mode: "expression",
+          value: next.expr,
+          valueType: "boolean",
+        };
+      } else if (next?.kind === "static" && next.value) {
+        curExtra.disabled = {
+          mode: "inline",
+          value: "true",
+          valueType: "boolean",
+        };
+      } else {
+        delete curExtra.disabled;
+      }
       if (next?.kind === "static") {
         patch.propMappings = {
           ...(selectedNode.propMappings || {}),
           disabled: Boolean(next.value),
+          extraProps: curExtra,
         };
       } else {
         patch.propMappings = {
           ...(selectedNode.propMappings || {}),
           disabled: undefined,
+          extraProps: curExtra,
         };
       }
     } else if (desc.key === "loading") {
       patch.loadingStateName = next?.kind === "state" ? next.stateName : undefined;
       patch.loadingStoreName = next?.kind === "state" ? next.storeName : undefined;
+      const curExtra = { ...(selectedNode.propMappings?.extraProps || {}) };
+      if (next?.kind === "state" && next.stateName) {
+        curExtra.loading = {
+          mode: "store_var",
+          value: next.stateName,
+          storeName: next.storeName,
+          valueType: "boolean",
+        };
+      } else if (next?.kind === "expression" && next.expr) {
+        curExtra.loading = {
+          mode: "expression",
+          value: next.expr,
+          valueType: "boolean",
+        };
+      } else if (next?.kind === "static" && next.value) {
+        curExtra.loading = {
+          mode: "inline",
+          value: "true",
+          valueType: "boolean",
+        };
+      } else {
+        delete curExtra.loading;
+      }
+      patch.propMappings = {
+        ...(selectedNode.propMappings || {}),
+        extraProps: curExtra,
+      };
+    }
+
+    onUpdateNode(selectedNode.id, patch);
+  };
+
+  const handleUpdateExtraProps = (changes: Partial<ComponentPropMappings>) => {
+    const updatedProps: ComponentPropMappings = {
+      ...(selectedNode.propMappings || {}),
+      ...changes,
+    };
+    const nextBindings = { ...(selectedNode.bindings || {}) };
+    const patch: Partial<StudioComponentNode> = {
+      propMappings: updatedProps,
+      bindings: nextBindings,
+    };
+
+    if ("extraProps" in changes) {
+      const extra = changes.extraProps || {};
+      const disProp = extra.disabled;
+      if (disProp) {
+        if (disProp.mode === "store_var" && disProp.value) {
+          const isDisHook = stateStores.some(
+            (s) => s.sourceKind === "hook" && (s.id === disProp.storeId || s.name === disProp.storeName),
+          );
+          patch.disabledStateName = disProp.value;
+          patch.disabledStoreName = isDisHook ? undefined : disProp.storeName;
+          updatedProps.disabledMode = "state_binding";
+          updatedProps.disabledBinding = disProp.value;
+          updatedProps.disabledStoreId = disProp.storeId;
+          updatedProps.disabledStoreName = disProp.storeName;
+          updatedProps.disabledInverted = Boolean(disProp.inverted);
+          updatedProps.disabled = false;
+          nextBindings.disabled = {
+            kind: "state",
+            stateName: disProp.value,
+            ...(patch.disabledStoreName ? { storeName: patch.disabledStoreName } : {}),
+            sourceType: patch.disabledStoreName ? "store" : "local",
+          };
+        } else if (disProp.mode === "expression") {
+          patch.disabledStateName = undefined;
+          patch.disabledStoreName = undefined;
+          updatedProps.disabledMode = "expression";
+          updatedProps.disabledExpression = disProp.value;
+          updatedProps.disabledBinding = undefined;
+          updatedProps.disabledStoreId = undefined;
+          updatedProps.disabledStoreName = undefined;
+          updatedProps.disabledInverted = false;
+          updatedProps.disabled = false;
+          nextBindings.disabled = { kind: "expression", expr: disProp.value };
+        } else {
+          patch.disabledStateName = undefined;
+          patch.disabledStoreName = undefined;
+          updatedProps.disabledMode = "static";
+          updatedProps.disabled = disProp.value === "true";
+          updatedProps.disabledBinding = undefined;
+          updatedProps.disabledExpression = undefined;
+          updatedProps.disabledStoreId = undefined;
+          updatedProps.disabledStoreName = undefined;
+          updatedProps.disabledInverted = false;
+          nextBindings.disabled = { kind: "static", value: disProp.value === "true" };
+        }
+      } else {
+        patch.disabledStateName = undefined;
+        patch.disabledStoreName = undefined;
+        updatedProps.disabled = false;
+        updatedProps.disabledMode = undefined;
+        updatedProps.disabledBinding = undefined;
+        updatedProps.disabledExpression = undefined;
+        updatedProps.disabledStoreId = undefined;
+        updatedProps.disabledStoreName = undefined;
+        updatedProps.disabledInverted = false;
+        delete nextBindings.disabled;
+      }
+
+      const loadProp = extra.loading;
+      if (loadProp && loadProp.mode === "store_var" && loadProp.value) {
+        const isLoadHook = stateStores.some(
+          (s) => s.sourceKind === "hook" && (s.id === loadProp.storeId || s.name === loadProp.storeName),
+        );
+        patch.loadingStateName = loadProp.value;
+        patch.loadingStoreName = isLoadHook ? undefined : loadProp.storeName;
+        nextBindings.loading = {
+          kind: "state",
+          stateName: loadProp.value,
+          ...(patch.loadingStoreName ? { storeName: patch.loadingStoreName } : {}),
+          sourceType: patch.loadingStoreName ? "store" : "local",
+        };
+      } else if (loadProp && loadProp.mode === "expression") {
+        patch.loadingStateName = undefined;
+        patch.loadingStoreName = undefined;
+        nextBindings.loading = { kind: "expression", expr: loadProp.value };
+      } else if (loadProp && loadProp.mode === "inline") {
+        patch.loadingStateName = undefined;
+        patch.loadingStoreName = undefined;
+        nextBindings.loading = { kind: "static", value: loadProp.value !== "false" };
+      } else {
+        patch.loadingStateName = undefined;
+        patch.loadingStoreName = undefined;
+        delete nextBindings.loading;
+      }
+
+      const variantProp = extra.variant;
+      if (variantProp && variantProp.mode === "inline" && variantProp.value) {
+        patch.variant = variantProp.value;
+      }
     }
 
     onUpdateNode(selectedNode.id, patch);
@@ -1424,6 +1693,14 @@ export function StudioBindingInspector({
           ))}
         </div>
       )}
+
+      {/* 7.5 Additional Props & Attributes (+ Add Prop: className, data-*, aria-*, custom) */}
+      <AdditionalPropsMappingSection
+        componentType={selectedNode.componentType}
+        propMappings={selectedNode.propMappings || {}}
+        stateStores={stateStores}
+        onUpdatePropMapping={handleUpdateExtraProps}
+      />
 
       {/* 8. Events & Functions (Actions, Setters, Navigation, Overlays) */}
       {schema.events.length > 0 && (
