@@ -15,7 +15,7 @@ import {
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Button } from "@workspace/ui/components/button";
-import { HookItemEditor } from "../HookConfig";
+import { HookItemEditor, extractEffectHookToCustomHook, isEffectHookType } from "../HookConfig";
 import { toast } from "sonner";
 import { cn } from "@workspace/ui/lib/utils";
 
@@ -48,6 +48,22 @@ export const SectionLocalHooksSection: React.FC<SectionLocalHooksSectionProps> =
 
   const hasClientHook = localHooks.some((h) => isClientOnlyHook(h.hookType));
   const needsClientWarning = (section.renderMode || "server") === "server" && hasClientHook;
+
+  const suggestedDeps = React.useMemo(() => {
+    const names = new Set<string>();
+    localHooks.forEach((h) => {
+      if (h.hookType === "useState" || h.hookType === "useMemo" || h.hookType === "useCallback" || h.hookType === "useRef" || h.hookType === "useReducer") {
+        if (h.name?.trim()) names.add(h.name.trim());
+      }
+    });
+    (section.stateObjects || []).forEach((s) => {
+      if (s?.name?.trim()) names.add(s.name.trim());
+    });
+    (section.hookRefs || []).forEach((r) => {
+      if (r?.hookName?.trim()) names.add(r.hookName.trim());
+    });
+    return Array.from(names);
+  }, [localHooks, section.stateObjects, section.hookRefs]);
 
   const handleAddLocalHook = (hookType: HookType = "useState") => {
     const id = generateCanvasId("hook");
@@ -89,7 +105,8 @@ export const SectionLocalHooksSection: React.FC<SectionLocalHooksSectionProps> =
     explicitShareMode?: Extract<HookShareMode, "provider" | "custom-hook">,
   ) => {
     if (!pageNode) return;
-    if (!canPromoteHookToScope(hook.hookType, targetScope)) {
+    const isEffectExtract = isEffectHookType(hook.hookType);
+    if (!isEffectExtract && !canPromoteHookToScope(hook.hookType, targetScope)) {
       toast.error(`"${hook.hookType}" is component-local and cannot be promoted to ${targetScope} scope.`);
       return;
     }
@@ -119,13 +136,16 @@ export const SectionLocalHooksSection: React.FC<SectionLocalHooksSectionProps> =
       return;
     }
 
-    const resolvedMode =
-      explicitShareMode ??
-      (getDefaultShareModeForHook(hook) === "provider" ? "provider" : "custom-hook");
-    const promotedHook: HookItem = {
-      ...hook,
-      shareMode: resolvedMode,
-    };
+    const resolvedMode = isEffectExtract
+      ? "custom-hook"
+      : explicitShareMode ??
+        (getDefaultShareModeForHook(hook) === "provider" ? "provider" : "custom-hook");
+    const promotedHook: HookItem = isEffectExtract
+      ? extractEffectHookToCustomHook(hook)
+      : {
+          ...hook,
+          shareMode: resolvedMode,
+        };
 
     if (!destNode) {
       const destId = generateCanvasId("node-hook");
@@ -281,10 +301,38 @@ export const SectionLocalHooksSection: React.FC<SectionLocalHooksSectionProps> =
                   <HookItemEditor
                     hook={hook}
                     editorScope="section"
+                    webPageNodeId={nodeId}
+                    suggestedDeps={suggestedDeps}
                     onChange={handleUpdateHook}
                     onDelete={() => handleDeleteHook(hook.id)}
                     scopeControl={
-                      canPromoteHookToScope(hook.hookType, "zone") ? (
+                      isEffectHookType(hook.hookType) ? (
+                        <div className="space-y-1.5 pt-1">
+                          <p className="text-[10px] text-muted-foreground">
+                            Extract reusable effect into a shared Custom Hook:
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-6 text-[10px] px-2 flex-1"
+                              onClick={() => handlePromoteToNode(hook, "zone", "custom-hook")}
+                            >
+                              <ArrowUpRight size={11} className="mr-1" /> Extract to Zone Hook
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-6 text-[10px] px-2 flex-1"
+                              onClick={() => handlePromoteToNode(hook, "app", "custom-hook")}
+                            >
+                              <ArrowUpRight size={11} className="mr-1" /> Extract to App Hook
+                            </Button>
+                          </div>
+                        </div>
+                      ) : canPromoteHookToScope(hook.hookType, "zone") ? (
                         isAmbiguousSharedHook(hook.hookType) ? (
                           <div className="grid grid-cols-2 gap-1.5 pt-1">
                             <Button

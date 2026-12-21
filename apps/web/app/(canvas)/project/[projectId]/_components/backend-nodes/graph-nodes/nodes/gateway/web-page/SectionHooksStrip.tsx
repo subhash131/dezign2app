@@ -395,6 +395,20 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
           {localHooks.map((hook) => {
             const entry = getHookCatalogEntry(hook.hookType);
             const typeLabel = entry.type === "custom" ? "custom" : entry.label;
+            const isEffect =
+              hook.hookType === "useEffect" ||
+              hook.hookType === "useLayoutEffect" ||
+              hook.hookType === "useInsertionEffect";
+            const triggerBadge = isEffect
+              ? hook.effectTrigger === "render"
+                ? "∞"
+                : hook.effectTrigger === "deps" || (hook.deps && hook.deps.length > 0)
+                  ? `[${(hook.deps || []).length}]`
+                  : "[]"
+              : null;
+            const stepCount = Array.isArray(hook.actionSteps)
+              ? hook.actionSteps.length
+              : 0;
             return (
               <span
                 key={hook.id}
@@ -412,6 +426,16 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
               >
                 <span>{hook.name}</span>
                 <span className="text-[7.5px] opacity-70">{typeLabel}</span>
+                {triggerBadge && (
+                  <span className="text-[7.5px] px-1 rounded bg-violet-500/15 font-mono opacity-85">
+                    {triggerBadge}
+                  </span>
+                )}
+                {stepCount > 0 && (
+                  <span className="text-[7.5px] px-1 rounded bg-primary/15 text-primary font-mono">
+                    {stepCount}s
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={(e) => {

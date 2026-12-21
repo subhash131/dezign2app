@@ -667,6 +667,13 @@ export interface HookReducerAction {
   description?: string;
 }
 
+export interface HookImportItem {
+  id: string;
+  source: string;
+  specifiers: string[];
+  isDefault?: boolean;
+}
+
 /** Single React hook definition inside an app/zone HooksNode, page localHooks, or section localHooks. */
 export interface HookItem {
   id: string;
@@ -679,13 +686,22 @@ export interface HookItem {
   setterName?: string;
   initialValue?: string;
   deps?: string[];
+  /** Explicit trigger mode for effect hooks: "mount" ([]), "deps" ([...]), or "render" (no deps array). */
+  effectTrigger?: "mount" | "deps" | "render";
   providerName?: string;
   actions?: HookReducerAction[];
   inputParams?: Parameter[];
   returnSchema?: Parameter[];
-  logicMode?: "natural_language" | "code";
+  logicMode?: "natural_language" | "code" | "steps";
   prompt?: string;
   code?: string;
+  actionSteps?: FrontendActionStepDraft[];
+  hasCleanup?: boolean;
+  cleanupMode?: "natural_language" | "code" | "steps";
+  cleanupPrompt?: string;
+  cleanupCode?: string;
+  cleanupSteps?: FrontendActionStepDraft[];
+  imports?: HookImportItem[];
   targetEndpointId?: string;
   targetEventId?: string;
 }

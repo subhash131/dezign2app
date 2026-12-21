@@ -1,5 +1,5 @@
 import { BackendNode, BackendEdge } from "@/types/canvas";
-import { CompiledFile, Endpoint, HookItem, HookScope } from "@workspace/canvas/types";
+import { CompiledFile, Endpoint, FrontendActionStepDraft, HookImportItem, HookItem, HookScope } from "@workspace/canvas/types";
 import {
   assertHookAllowedInScope,
   getHookEmissionRank,
@@ -218,6 +218,100 @@ function defaultLiteralForType(type?: string, initialValue?: string): string {
   return '""';
 }
 
+function formatHookImports(imports?: HookImportItem[]): string[] {
+  if (!Array.isArray(imports) || imports.length === 0) return [];
+  const lines: string[] = [];
+  for (const imp of imports) {
+    const source = (imp.source || "").trim();
+    const specs = (imp.specifiers || []).map((s) => s.trim()).filter(Boolean);
+    if (!source || specs.length === 0) continue;
+    if (imp.isDefault) {
+      lines.push(`import ${specs[0]} from ${JSON.stringify(source)};`);
+    } else {
+      lines.push(`import { ${specs.join(", ")} } from ${JSON.stringify(source)};`);
+    }
+  }
+  return lines;
+}
+
+function compileEffectStepsToLines(
+  steps: FrontendActionStepDraft[],
+  endpoints: (Endpoint & { nodeId: string })[],
+  indent: string,
+): { lines: string[]; isAsync: boolean } {
+  const lines: string[] = [];
+  let isAsync = false;
+  for (const step of steps) {
+    switch (step.type) {
+      case "api": {
+        isAsync = true;
+        const ep = step.endpointId ? endpoints.find((e) => e.id === step.endpointId) : undefined;
+        const route = ep?.name || step.endpointPath || "/";
+        const method = (ep?.type || step.endpointMethod || "GET").toUpperCase();
+        const resVar = step.outputVar || step.name || "resData";
+        lines.push(
+          `${indent}const ${toVarName(resVar)} = await fetch(${JSON.stringify(route)}, { method: ${JSON.stringify(method)} }).then((r) => r.json());`,
+        );
+        break;
+      }
+      case "transform": {
+        const fnName = toVarName(step.transformerName || step.name || "transformData");
+        const outVar = step.outputVar ? toVarName(step.outputVar) : null;
+        if (outVar) {
+          lines.push(`${indent}const ${outVar} = ${fnName}();`);
+        } else {
+          lines.push(`${indent}${fnName}();`);
+        }
+        break;
+      }
+      case "store_action": {
+        const storeName = toVarName(step.storeName || "store");
+        const actionName = toVarName(step.actionName || step.name || "update");
+        lines.push(`${indent}${storeName}.${actionName}();`);
+        break;
+      }
+      case "hook_call": {
+        const fnName = step.hookName || step.name || "callHook";
+        lines.push(`${indent}${fnName}();`);
+        break;
+      }
+      case "storage": {
+        const key = step.storageKey || "key";
+        const engine = step.storageEngine === "sessionStorage" ? "sessionStorage" : "localStorage";
+        if (step.storageOperation === "remove") {
+          lines.push(`${indent}${engine}.removeItem(${JSON.stringify(key)});`);
+        } else if (step.storageOperation === "set") {
+          lines.push(`${indent}${engine}.setItem(${JSON.stringify(key)}, JSON.stringify(${step.storageValue || "null"}));`);
+        } else {
+          lines.push(`${indent}${engine}.getItem(${JSON.stringify(key)});`);
+        }
+        break;
+      }
+      case "navigate": {
+        const path = step.targetRoute || step.route || "/";
+        lines.push(`${indent}router.push(${JSON.stringify(path)});`);
+        break;
+      }
+      case "toast": {
+        const msg = step.toastMessage || step.message || "Done";
+        lines.push(`${indent}// toast: ${msg}`);
+        break;
+      }
+      case "custom_code": {
+        if (step.code && step.code.trim()) {
+          step.code.split("\n").forEach((l) => lines.push(`${indent}${l}`));
+        }
+        break;
+      }
+      default: {
+        lines.push(`${indent}// Step: ${step.name || step.type}`);
+        break;
+      }
+    }
+  }
+  return { lines, isAsync };
+}
+
 function formatDepsArray(deps?: string[]): string | null {
   if (!deps || deps.length === 0) return null;
   const clean = deps.map((d) => d.trim()).filter(Boolean);
@@ -429,17 +523,68 @@ export function generateHookDeclarationLines(
       const boundEndpoint = hook.targetEndpointId
         ? endpoints.find((e) => e.id === hook.targetEndpointId)
         : undefined;
-      const body =
-        hook.code && hook.code.trim()
-          ? hook.code
-              .split("\n")
-              .map((l) => `${indent}  ${l}`)
-              .join("\n")
-          : boundEndpoint
-            ? `${indent}  let isMounted = true;\n${indent}  fetch(${JSON.stringify(boundEndpoint.name || "/")}, { method: ${JSON.stringify((boundEndpoint.type || "GET").toUpperCase())} })\n${indent}    .then((res) => res.json())\n${indent}    .catch(() => { if (isMounted) { /* handle error */ } });\n${indent}  return () => { isMounted = false; };`
-            : `${indent}  // TODO: Implement ${varName} (${hook.hookType})`;
-      const depsSuffix = explicitDeps ? `, ${explicitDeps}` : "";
-      lines.push(`${indent}${hook.hookType}(() => {\n${body}\n${indent}}${depsSuffix});`);
+
+      const bodyLines: string[] = [];
+      let needsIsMountedGuard = false;
+
+      if (hook.logicMode === "steps" && Array.isArray(hook.actionSteps) && hook.actionSteps.length > 0) {
+        const compiled = compileEffectStepsToLines(hook.actionSteps, endpoints, `${indent}  `);
+        if (compiled.isAsync) {
+          needsIsMountedGuard = true;
+          bodyLines.push(`${indent}  let isMounted = true;`);
+          bodyLines.push(`${indent}  const runEffect = async () => {`);
+          compiled.lines.forEach((l) => bodyLines.push(`  ${l}`));
+          bodyLines.push(`${indent}  };`);
+          bodyLines.push(`${indent}  void runEffect();`);
+        } else {
+          bodyLines.push(...compiled.lines);
+        }
+      } else if (hook.code && hook.code.trim()) {
+        hook.code.split("\n").forEach((l) => bodyLines.push(`${indent}  ${l}`));
+      } else if (boundEndpoint) {
+        needsIsMountedGuard = true;
+        bodyLines.push(
+          `${indent}  let isMounted = true;`,
+          `${indent}  fetch(${JSON.stringify(boundEndpoint.name || "/")}, { method: ${JSON.stringify((boundEndpoint.type || "GET").toUpperCase())} })`,
+          `${indent}    .then((res) => res.json())`,
+          `${indent}    .catch(() => { if (isMounted) { /* handle error */ } });`,
+        );
+      } else {
+        bodyLines.push(`${indent}  // TODO: Implement ${varName} (${hook.hookType})`);
+      }
+
+      if (hook.hasCleanup) {
+        const cleanupLines: string[] = [];
+        if (needsIsMountedGuard) {
+          cleanupLines.push(`${indent}    isMounted = false;`);
+        }
+        if (hook.cleanupMode === "steps" && Array.isArray(hook.cleanupSteps) && hook.cleanupSteps.length > 0) {
+          const compiledCleanup = compileEffectStepsToLines(hook.cleanupSteps, endpoints, `${indent}    `);
+          cleanupLines.push(...compiledCleanup.lines);
+        } else if (hook.cleanupCode && hook.cleanupCode.trim()) {
+          hook.cleanupCode.split("\n").forEach((l) => cleanupLines.push(`${indent}    ${l}`));
+        } else if (hook.cleanupPrompt && hook.cleanupPrompt.trim()) {
+          cleanupLines.push(`${indent}    // ${hook.cleanupPrompt.replace(/\r?\n/g, " ")}`);
+        }
+        bodyLines.push(`${indent}  return () => {`);
+        bodyLines.push(...cleanupLines);
+        bodyLines.push(`${indent}  };`);
+      } else if (needsIsMountedGuard) {
+        bodyLines.push(`${indent}  return () => { isMounted = false; };`);
+      }
+
+      const depsSuffix =
+        hook.effectTrigger === "render"
+          ? ""
+          : hook.effectTrigger === "mount"
+            ? ", []"
+            : hook.effectTrigger === "deps"
+              ? `, ${explicitDeps ?? "[]"}`
+              : explicitDeps
+                ? `, ${explicitDeps}`
+                : "";
+
+      lines.push(`${indent}${hook.hookType}(() => {\n${bodyLines.join("\n")}\n${indent}}${depsSuffix});`);
       return {
         lines,
         helperLines,
@@ -903,6 +1048,8 @@ export function generateHookFile(
   if (reactDomImports.size > 0) {
     reactImportParts.push(`import { ${Array.from(reactDomImports).join(", ")} } from "react-dom";`);
   }
+  const customHookImports = formatHookImports(hook.imports);
+  customHookImports.forEach((line) => reactImportParts.push(line));
   const importsBlock = reactImportParts.length > 0 ? `${reactImportParts.join("\n")}\n\n` : "";
   const helperBlock = helperLines.length > 0 ? `${helperLines.join("\n\n")}\n\n` : "";
   const argsParam =

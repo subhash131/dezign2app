@@ -5,6 +5,7 @@ import { compileMonorepo } from "../compileMonorepo";
 import {
   compileFrontendNodes,
   generateContextProviderFile,
+  generateHookDeclarationLines,
   generateHookFile,
 } from "../compileFrontendHelpers";
 
@@ -710,5 +711,70 @@ describe("Frontend Hooks Compilation", () => {
     expect(actionFile).toBeDefined();
     expect(actionFile!.content).toContain("hooks?: {");
     expect(actionFile!.content).toContain("setDemo?: (value: any) => void;");
+  });
+
+  it("compiles useEffect effectTrigger, actionSteps, cleanup, and custom imports", () => {
+    const mountEffect = generateHookDeclarationLines(
+      {
+        id: "eff-mount",
+        name: "fetchOnMount",
+        hookType: "useEffect",
+        effectTrigger: "mount",
+        logicMode: "steps",
+        actionSteps: [
+          {
+            id: "s1",
+            order: 1,
+            type: "api",
+            endpointId: "ep-1",
+            endpointPath: "/api/items",
+            endpointMethod: "GET",
+            outputVar: "itemsRes",
+          },
+          {
+            id: "s2",
+            order: 2,
+            type: "hook_call",
+            hookName: "setItems",
+          },
+        ],
+        hasCleanup: true,
+        cleanupMode: "code",
+        cleanupCode: "console.log('cleaned up');",
+      },
+      [{ id: "ep-1", nodeId: "svc-1", name: "/api/items", type: "GET" }],
+    );
+    const mountCode = mountEffect.lines.join("\n");
+    expect(mountCode).toContain("useEffect(() => {");
+    expect(mountCode).toContain("let isMounted = true;");
+    expect(mountCode).toContain('fetch("/api/items"');
+    expect(mountCode).toContain("setItems();");
+    expect(mountCode).toContain("return () => {");
+    expect(mountCode).toContain("isMounted = false;");
+    expect(mountCode).toContain("console.log('cleaned up');");
+    expect(mountCode).toContain("}, []);");
+
+    const renderEffect = generateHookDeclarationLines({
+      id: "eff-render",
+      name: "trackRender",
+      hookType: "useEffect",
+      effectTrigger: "render",
+      code: "console.log('rendered');",
+    });
+    expect(renderEffect.lines.join("\n")).toContain("console.log('rendered');\n  });");
+
+    const customHookWithImports = generateHookFile({
+      id: "hk-imp",
+      name: "useDebouncedSync",
+      hookType: "custom",
+      shareMode: "custom-hook",
+      imports: [
+        { id: "imp-1", source: "lodash-es", specifiers: ["debounce"] },
+      ],
+      code: "useEffect(() => { const fn = debounce(() => {}, 200); return () => fn.cancel(); }, []);\nreturn { ready: true };",
+      returnSchema: [{ id: "r1", name: "ready", type: "boolean", required: true }],
+    });
+    expect(customHookWithImports.content).toContain('import { debounce } from "lodash-es";');
+    expect(customHookWithImports.content).toContain('import { useEffect } from "react";');
   });
 });

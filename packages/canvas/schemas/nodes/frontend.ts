@@ -43,6 +43,13 @@ export const hookReducerActionSchema = z.object({
 
 export const hookShareModeSchema = z.enum(["inline", "provider", "custom-hook"]);
 
+export const hookImportItemSchema = z.object({
+  id: z.string(),
+  source: z.string(),
+  specifiers: z.array(z.string()),
+  isDefault: z.boolean().optional(),
+});
+
 export const hookItemSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -53,13 +60,21 @@ export const hookItemSchema = z.object({
   setterName: z.string().optional(),
   initialValue: z.string().optional(),
   deps: z.array(z.string()).optional(),
+  effectTrigger: z.enum(["mount", "deps", "render"]).optional(),
   providerName: z.string().optional(),
   actions: z.array(hookReducerActionSchema).optional(),
   inputParams: z.array(parameterSchema).optional(),
   returnSchema: z.array(parameterSchema).optional(),
-  logicMode: z.enum(["natural_language", "code"]).optional(),
+  logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
   prompt: z.string().optional(),
   code: z.string().optional(),
+  actionSteps: z.array(z.any()).optional(),
+  hasCleanup: z.boolean().optional(),
+  cleanupMode: z.enum(["natural_language", "code", "steps"]).optional(),
+  cleanupPrompt: z.string().optional(),
+  cleanupCode: z.string().optional(),
+  cleanupSteps: z.array(z.any()).optional(),
+  imports: z.array(hookImportItemSchema).optional(),
   targetEndpointId: z.string().optional(),
   targetEventId: z.string().optional(),
 });

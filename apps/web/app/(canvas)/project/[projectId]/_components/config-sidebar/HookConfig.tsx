@@ -31,12 +31,14 @@ import {
 import { Separator } from "@workspace/ui/components/separator";
 import { Tabs, TabsList, TabsTrigger } from "@workspace/ui/components/tabs";
 import { Textarea } from "@workspace/ui/components/textarea";
+import { Checkbox } from "@workspace/ui/components/checkbox";
 import {
   AlertCircle,
   Anchor,
   Code2,
   ExternalLink,
   Info,
+  Layers,
   Plus,
   Sparkles,
   Trash,
@@ -45,13 +47,17 @@ import {
 import type {
   AnyHookScope,
   CustomTypeItem,
+  FrontendActionStepDraft,
+  HookImportItem,
   HookItem,
   HookReducerAction,
   HookScope,
   HookType,
   Parameter,
+  UIEventItem,
   WebAppZone,
 } from "@workspace/canvas/types";
+import { ActionFlowEditor } from "./web-page-event-config";
 import {
   DEFAULT_ZONES,
   REACT_HOOK_CATALOG,
@@ -418,6 +424,40 @@ function validateAndFormatUseStateInit(
   return { formatted: value, error: null };
 }
 
+export function isEffectHookType(hookType?: HookType | string): boolean {
+  return (
+    hookType === "useEffect" ||
+    hookType === "useLayoutEffect" ||
+    hookType === "useInsertionEffect"
+  );
+}
+
+/**
+ * Converts a component-local effect hook into a reusable `custom` HookItem
+ * suitable for promotion to a Zone or App HookNode.
+ */
+export function extractEffectHookToCustomHook(hook: HookItem): HookItem {
+  const raw = (hook.name || "effect").trim().replace(/^use(?=[A-Z_])/, "");
+  const clean = raw.replace(/[^a-zA-Z0-9_]/g, "") || "CustomEffect";
+  const hookName = `use${clean.charAt(0).toUpperCase()}${clean.slice(1)}`;
+  const deps = Array.isArray(hook.deps) ? hook.deps.filter(Boolean) : [];
+  return {
+    ...hook,
+    hookType: "custom",
+    name: hookName,
+    shareMode: "custom-hook",
+    inputParams:
+      hook.inputParams && hook.inputParams.length > 0
+        ? hook.inputParams
+        : deps.map((dep, idx) => ({
+            id: generateCanvasId(`hparam-${idx}`),
+            name: dep,
+            type: "unknown",
+            required: true,
+          })),
+  };
+}
+
 export interface HookItemEditorProps {
   hook: HookItem;
   onChange: (next: HookItem) => void;
@@ -427,7 +467,24 @@ export interface HookItemEditorProps {
   nodeScope?: HookScope;
   /** Full container scope ("app" | "zone" | "page" | "section") used to filter HookTypeSelect. */
   editorScope?: AnyHookScope;
+  /** Host WebPageNode id when editing page/section localHooks, enabling ActionFlowEditor context. */
+  webPageNodeId?: string;
+  /** Suggested in-scope identifiers for dependency array quick-add chips. */
+  suggestedDeps?: string[];
+  /** Whether the host page/zone is protected. */
+  isProtected?: boolean;
 }
+
+const HOOK_SERVER_NODE_TYPES = [
+  "service",
+  "gateway",
+  "serverless",
+  "langgraph",
+  "worker",
+  "external",
+  "auth",
+  "identity_provider",
+];
 
 /**
  * Shared Shadcn Card editor for a single HookItem.
@@ -439,9 +496,20 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
   scopeControl,
   nodeScope,
   editorScope,
+  webPageNodeId,
+  suggestedDeps = [],
+  isProtected = false,
 }) => {
   const effectiveScope: AnyHookScope = editorScope ?? nodeScope ?? "page";
   const storeNodes = useBackendCanvasStore((s) => s.nodes);
+  const storeEndpoints = useBackendCanvasStore((s) => s.endpoints);
+  const serviceNodes = useMemo(
+    () =>
+      storeNodes.filter(
+        (n) => n.id !== webPageNodeId && HOOK_SERVER_NODE_TYPES.includes(n.type),
+      ),
+    [storeNodes, webPageNodeId],
+  );
   const customTypeMap = useMemo(() => {
     const map = new Map<string, CustomTypeItem>();
     storeNodes.forEach((n) => {
@@ -524,6 +592,55 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
 
   const logicMode = hook.logicMode || "natural_language";
   const isUseState = hook.hookType === "useState";
+  const isEffectHook =
+    hook.hookType === "useEffect" ||
+    hook.hookType === "useLayoutEffect" ||
+    hook.hookType === "useInsertionEffect";
+  const effectTrigger: "mount" | "deps" | "render" =
+    hook.effectTrigger ??
+    ((hook.deps && hook.deps.length > 0) ? "deps" : "mount");
+  const hookImports: HookImportItem[] = hook.imports || [];
+  const syntheticEventItem: UIEventItem = useMemo(
+    () => ({
+      id: hook.id,
+      name: hook.name || hook.hookType,
+      event: "effect",
+      actionSteps: hook.actionSteps || [],
+    }),
+    [hook.id, hook.name, hook.hookType, hook.actionSteps],
+  );
+  const syntheticCleanupItem: UIEventItem = useMemo(
+    () => ({
+      id: `${hook.id}-cleanup`,
+      name: `${hook.name || hook.hookType}Cleanup`,
+      event: "unmount",
+      actionSteps: hook.cleanupSteps || [],
+    }),
+    [hook.id, hook.name, hook.hookType, hook.cleanupSteps],
+  );
+  const addHookImport = () => {
+    updateField("imports", [
+      ...hookImports,
+      {
+        id: generateCanvasId("himp"),
+        source: "",
+        specifiers: [],
+        isDefault: false,
+      },
+    ]);
+  };
+  const updateHookImport = (impId: string, patch: Partial<HookImportItem>) => {
+    updateField(
+      "imports",
+      hookImports.map((imp) => (imp.id === impId ? { ...imp, ...patch } : imp)),
+    );
+  };
+  const removeHookImport = (impId: string) => {
+    updateField(
+      "imports",
+      hookImports.filter((imp) => imp.id !== impId),
+    );
+  };
   const derivedSetter = deriveSetterName(hook.name);
   const currentSetter = hook.setterName ?? derivedSetter;
   const effectiveUseStateType = hook.valueType || "string";
@@ -940,8 +1057,8 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
           </>
         )}
 
-        {/* Dependency Array */}
-        {entry.supportsDeps && (
+        {/* Dependency Array (non-effect hooks with supportsDeps, e.g. useMemo/useCallback) */}
+        {entry.supportsDeps && !isEffectHook && (
           <div className="space-y-1.5">
             <Label className="text-xs">Dependencies (comma-separated)</Label>
             <Input
@@ -958,6 +1075,92 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
               placeholder="userId, filters"
               className="h-8 text-xs font-mono"
             />
+          </div>
+        )}
+
+        {/* Effect Trigger & Dependencies (useEffect / useLayoutEffect / useInsertionEffect) */}
+        {isEffectHook && (
+          <div className="space-y-3 rounded-md border border-border/70 bg-muted/20 p-2.5">
+            <div className="space-y-1.5">
+              <Label className="text-xs">Run Trigger</Label>
+              <Tabs
+                value={effectTrigger}
+                onValueChange={(v) => {
+                  const nextTrigger = v as "mount" | "deps" | "render";
+                  onChange({
+                    ...hook,
+                    effectTrigger: nextTrigger,
+                    ...(nextTrigger === "mount" ? { deps: [] } : {}),
+                  });
+                }}
+              >
+                <TabsList className="grid w-full grid-cols-3 h-7">
+                  <TabsTrigger value="mount" className="text-[10px] h-5">
+                    On Mount ([])
+                  </TabsTrigger>
+                  <TabsTrigger value="deps" className="text-[10px] h-5">
+                    On Deps ([...])
+                  </TabsTrigger>
+                  <TabsTrigger value="render" className="text-[10px] h-5">
+                    Every Render
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+              {effectTrigger === "render" && (
+                <p className="text-[10px] text-amber-500 leading-snug">
+                  Runs after every render (no dependency array). Avoid setting state unconditionally to prevent infinite loops.
+                </p>
+              )}
+            </div>
+
+            {effectTrigger === "deps" && (
+              <div className="space-y-1.5">
+                <Label className="text-xs">Dependencies (comma-separated)</Label>
+                <Input
+                  value={depsText}
+                  onChange={(e) =>
+                    updateField(
+                      "deps",
+                      e.target.value
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    )
+                  }
+                  placeholder="userId, filters"
+                  className="h-8 text-xs font-mono bg-background"
+                />
+                {suggestedDeps.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {suggestedDeps.map((dep) => {
+                      const active = (hook.deps || []).includes(dep);
+                      return (
+                        <button
+                          key={dep}
+                          type="button"
+                          onClick={() => {
+                            const current = hook.deps || [];
+                            const next = active
+                              ? current.filter((d) => d !== dep)
+                              : [...current, dep];
+                            updateField("deps", next);
+                          }}
+                          className={cn(
+                            "rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
+                            active
+                              ? "border-primary bg-primary/15 text-primary"
+                              : "border-border bg-background text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {active ? "✓ " : "+ "}
+                          {dep}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -1101,46 +1304,228 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
           </div>
         )}
 
+        {/* Explicit Module / Package Imports (useEffect & custom hooks) */}
+        {(isEffectHook || hook.hookType === "custom") && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs">Imports</Label>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 text-[10px] px-2"
+                onClick={addHookImport}
+              >
+                <Plus className="size-3 mr-1" /> Add Import
+              </Button>
+            </div>
+            {hookImports.map((imp) => (
+              <div key={imp.id} className="flex items-center gap-1.5">
+                <Input
+                  value={imp.specifiers.join(", ")}
+                  onChange={(e) =>
+                    updateHookImport(imp.id, {
+                      specifiers: e.target.value
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                  placeholder={imp.isDefault ? "defaultExport" : "debounce, throttle"}
+                  className="h-7 text-xs font-mono flex-1"
+                />
+                <Input
+                  value={imp.source}
+                  onChange={(e) => updateHookImport(imp.id, { source: e.target.value })}
+                  placeholder="lodash-es or @/lib/..."
+                  className="h-7 text-xs font-mono flex-1"
+                />
+                <Button
+                  type="button"
+                  variant={imp.isDefault ? "secondary" : "outline"}
+                  size="sm"
+                  className="h-7 px-1.5 text-[10px] font-mono shrink-0"
+                  title="Toggle default import vs named { ... } import"
+                  onClick={() => updateHookImport(imp.id, { isDefault: !imp.isDefault })}
+                >
+                  {imp.isDefault ? "def" : "{}"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 text-muted-foreground hover:text-destructive shrink-0"
+                  onClick={() => removeHookImport(imp.id)}
+                >
+                  <Trash className="size-3" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+
         {!isUseState && (
           <>
             <Separator />
 
             {/* Implementation Mode */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <Label className="text-xs">Implementation</Label>
-                <Tabs
-                  value={logicMode}
-                  onValueChange={(v) =>
-                    updateField("logicMode", v === "code" ? "code" : "natural_language")
-                  }
-                >
-                  <TabsList className="h-7">
-                    <TabsTrigger value="natural_language" className="h-5 px-2 text-[10px] gap-1">
-                      <Sparkles className="size-3" /> Prompt
-                    </TabsTrigger>
-                    <TabsTrigger value="code" className="h-5 px-2 text-[10px] gap-1">
-                      <Code2 className="size-3" /> Code
-                    </TabsTrigger>
-                  </TabsList>
-                </Tabs>
+            {isEffectHook ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="text-xs flex items-center gap-1.5">
+                    <Layers className="size-3.5 text-primary" />
+                    Pipeline Steps
+                  </Label>
+                  <Badge variant="secondary" className="text-[10px] font-mono">
+                    {(hook.actionSteps || []).length} {(hook.actionSteps || []).length === 1 ? "step" : "steps"}
+                  </Badge>
+                </div>
+                <div className="rounded-md border border-border/70 bg-background p-2">
+                  <ActionFlowEditor
+                    item={syntheticEventItem}
+                    canvasSteps={[]}
+                    serviceNodes={serviceNodes}
+                    allNodes={storeNodes}
+                    endpoints={storeEndpoints}
+                    webPageNodeId={webPageNodeId}
+                    actionId={hook.id}
+                    isProtected={isProtected}
+                    onSave={(drafts: FrontendActionStepDraft[]) =>
+                      onChange({
+                        ...hook,
+                        logicMode: "steps",
+                        actionSteps: drafts,
+                      })
+                    }
+                    onDeleteStep={() => {}}
+                  />
+                </div>
               </div>
-              {logicMode === "natural_language" ? (
-                <Textarea
-                  value={hook.prompt || ""}
-                  onChange={(e) => updateField("prompt", e.target.value)}
-                  placeholder="Describe what this hook should do..."
-                  className="min-h-[76px] text-xs"
-                />
-              ) : (
-                <Textarea
-                  value={hook.code || ""}
-                  onChange={(e) => updateField("code", e.target.value)}
-                  placeholder="const [value, setValue] = useState(initialValue);"
-                  className="min-h-[104px] text-xs font-mono"
-                />
-              )}
-            </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="text-xs">Implementation</Label>
+                  <Tabs
+                    value={logicMode}
+                    onValueChange={(v) =>
+                      updateField(
+                        "logicMode",
+                        v === "code" ? "code" : v === "steps" ? "steps" : "natural_language",
+                      )
+                    }
+                  >
+                    <TabsList className="h-7">
+                      {hook.hookType === "custom" && (
+                        <TabsTrigger value="steps" className="h-5 px-2 text-[10px] gap-1">
+                          <Layers className="size-3" /> Steps
+                        </TabsTrigger>
+                      )}
+                      <TabsTrigger value="natural_language" className="h-5 px-2 text-[10px] gap-1">
+                        <Sparkles className="size-3" /> Prompt
+                      </TabsTrigger>
+                      <TabsTrigger value="code" className="h-5 px-2 text-[10px] gap-1">
+                        <Code2 className="size-3" /> Code
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                </div>
+                {logicMode === "steps" && hook.hookType === "custom" ? (
+                  <div className="rounded-md border border-border/70 bg-background p-2">
+                    <ActionFlowEditor
+                      item={syntheticEventItem}
+                      canvasSteps={[]}
+                      serviceNodes={serviceNodes}
+                      allNodes={storeNodes}
+                      endpoints={storeEndpoints}
+                      webPageNodeId={webPageNodeId}
+                      actionId={hook.id}
+                      isProtected={isProtected}
+                      onSave={(drafts: FrontendActionStepDraft[]) =>
+                        updateField("actionSteps", drafts)
+                      }
+                      onDeleteStep={() => {}}
+                    />
+                  </div>
+                ) : logicMode === "natural_language" ? (
+                  <Textarea
+                    value={hook.prompt || ""}
+                    onChange={(e) => updateField("prompt", e.target.value)}
+                    placeholder="Describe what this hook should do..."
+                    className="min-h-[76px] text-xs"
+                  />
+                ) : (
+                  <Textarea
+                    value={hook.code || ""}
+                    onChange={(e) => updateField("code", e.target.value)}
+                    placeholder="const [value, setValue] = useState(initialValue);"
+                    className="min-h-[104px] text-xs font-mono"
+                  />
+                )}
+              </div>
+            )}
+
+            {/* Cleanup Function (useEffect / useLayoutEffect / useInsertionEffect) */}
+            {isEffectHook && (
+              <div className="space-y-2 rounded-md border border-border/70 bg-muted/20 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                    <Checkbox
+                      checked={Boolean(hook.hasCleanup)}
+                      onCheckedChange={(checked) =>
+                        onChange({
+                          ...hook,
+                          hasCleanup: Boolean(checked),
+                          cleanupMode: "steps",
+                        })
+                      }
+                    />
+                    <span>Cleanup function</span>
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      return () =&gt; &#123; ... &#125;
+                    </span>
+                  </label>
+                </div>
+                {hook.hasCleanup && (
+                  <div className="rounded-md border border-border/70 bg-background p-2">
+                    <ActionFlowEditor
+                      item={syntheticCleanupItem}
+                      canvasSteps={[]}
+                      serviceNodes={serviceNodes}
+                      allNodes={storeNodes}
+                      endpoints={storeEndpoints}
+                      webPageNodeId={webPageNodeId}
+                      actionId={`${hook.id}-cleanup`}
+                      isProtected={isProtected}
+                      onSave={(drafts: FrontendActionStepDraft[]) =>
+                        onChange({
+                          ...hook,
+                          cleanupMode: "steps",
+                          cleanupSteps: drafts,
+                        })
+                      }
+                      onDeleteStep={() => {}}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Live Preview for Effect Hooks */}
+            {isEffectHook && (
+              <div className="rounded-md border border-border bg-muted/40 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground whitespace-pre-wrap break-words">
+                {`${hook.hookType}(() => {\n  // ${(hook.actionSteps || []).length} pipeline step(s)${
+                  hook.hasCleanup
+                    ? `\n  return () => { /* ${(hook.cleanupSteps || []).length} cleanup step(s) */ };`
+                    : ""
+                }\n}${
+                  effectTrigger === "render"
+                    ? ""
+                    : effectTrigger === "mount"
+                      ? ", []"
+                      : `, [${(hook.deps || []).join(", ")}]`
+                });`}
+              </div>
+            )}
           </>
         )}
       </CardContent>
