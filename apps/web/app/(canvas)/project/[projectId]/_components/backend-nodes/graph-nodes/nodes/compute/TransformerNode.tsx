@@ -155,6 +155,13 @@ export const TransformerNode = ({
   }, [nodes, id, data.label, data.functionName]);
 
   const scope = data.scope || "global";
+  const installedPkgNames = new Set(
+    (data.customDependencies || []).map((d) => d.name).filter(Boolean),
+  );
+  const missingPackages = (data.packageImports || [])
+    .map((imp) => imp.packageName)
+    .filter((pkg) => pkg && !pkg.startsWith("@workspace/") && !installedPkgNames.has(pkg));
+  const hasMissingPackage = missingPackages.length > 0;
 
   return (
     <div
@@ -163,7 +170,7 @@ export const TransformerNode = ({
         selected
           ? "border-purple-500 shadow-purple-500/15 ring-1 ring-purple-500/20"
           : "border-border/80 hover:border-purple-500/50 hover:shadow-lg",
-        (hasPipelineError || isDuplicateName) &&
+        (hasPipelineError || isDuplicateName || hasMissingPackage) &&
           "border-destructive/80 ring-1 ring-destructive/30 shadow-destructive/5",
         borderClass,
       )}
@@ -240,6 +247,15 @@ export const TransformerNode = ({
                 <span className="text-[7px] font-medium px-1 py-0.2 rounded bg-destructive/15 text-destructive border border-destructive/30 flex items-center gap-0.5 shrink-0 animate-pulse">
                   <AlertTriangle size={8} />
                   Unmapped
+                </span>
+              )}
+              {hasMissingPackage && (
+                <span
+                  className="text-[7px] font-medium px-1 py-0.2 rounded bg-destructive/15 text-destructive border border-destructive/30 flex items-center gap-0.5 shrink-0"
+                  title={`Missing package(s): ${missingPackages.join(", ")}`}
+                >
+                  <AlertTriangle size={8} />
+                  Missing Pkg
                 </span>
               )}
             </div>
