@@ -46,13 +46,14 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.2.10",
     "@types/react-dom": "^19.2.3",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "@workspace/typescript-config": "workspace:*",
     "concurrently": "^9.1.2",
     "cross-env": "^10.1.0",
     "electron": "^34.5.1",
     "electron-builder": "^25.1.8",
     "png-to-ico": "^3.0.2",
-    "typescript": "^5.9.3",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "wait-on": "^8.0.3"
   },
   "build": {
