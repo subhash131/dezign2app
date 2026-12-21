@@ -1854,6 +1854,106 @@ describe("compileNextjsV16SectionState", () => {
     expect(pageCode).toContain('eventName: "close"');
     expect(pageCode).toContain('window.dispatchEvent(new CustomEvent("dezign:layout-log"');
   });
+
+  it("compiles button labelBinding and extraProps (variant, disabled, loading, className, data-*, aria-*)", () => {
+    const storeNode: BackendNode = {
+      id: "store-ui",
+      type: "state_store",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "UiStore",
+        storeName: "UiStore",
+        fields: [
+          { id: "f1", name: "isSaving", type: "boolean", defaultValue: false },
+          { id: "f2", name: "ctaText", type: "string", defaultValue: "Save" },
+          { id: "f3", name: "trackingId", type: "string", defaultValue: "btn-1" },
+        ],
+      },
+    };
+
+    const webPageNode: BackendNode = {
+      id: "page-extra-props",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/extra-props",
+        appSlug: "extra-props-app",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            actions: [{ id: "act-save", name: "saveForm", event: "click", actionSteps: [] }],
+            states: [],
+            stateObjects: [
+              {
+                id: "st-1",
+                name: "isSaving",
+                type: "boolean",
+                defaultValue: false,
+                storeId: "store-ui",
+                storeName: "UiStore",
+                renderConfig: { enabled: false },
+              },
+            ],
+            componentBindings: [
+              {
+                id: "comp-btn",
+                name: "SaveBtn",
+                componentType: "button",
+                label: "SaveBtn",
+                actionId: "act-save",
+                actionName: "saveForm",
+                triggerEvent: "click",
+                disabledStateName: "isSaving",
+                disabledStoreName: "UiStore",
+                loadingStateName: "isSaving",
+                loadingStoreName: "UiStore",
+                propMappings: {
+                  buttonSize: "lg",
+                  labelBinding: "ctaText",
+                  labelMode: "store_var",
+                  labelStoreId: "store-ui",
+                  labelStoreName: "UiStore",
+                  extraProps: {
+                    variant: { mode: "inline", value: "destructive", valueType: "string" },
+                    disabled: { mode: "store_var", value: "isSaving", storeId: "store-ui", storeName: "UiStore", valueType: "boolean" },
+                    loading: { mode: "store_var", value: "isSaving", storeId: "store-ui", storeName: "UiStore", valueType: "boolean" },
+                    className: { mode: "inline", value: "w-full font-bold", valueType: "string" },
+                    "data-testid": { mode: "inline", value: "save-action-btn", valueType: "string" },
+                    "data-track": { mode: "store_var", value: "trackingId", storeId: "store-ui", storeName: "UiStore", valueType: "string" },
+                    "aria-label": { mode: "inline", value: "Save changes", valueType: "string" },
+                    type: { mode: "inline", value: "submit", valueType: "string" },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileNextjsV16WebClient([webPageNode], [], [], [webPageNode, storeNode], []);
+    const secFile = result.files.find((f) => f.filename.includes("MainSection.tsx"));
+    expect(secFile).toBeDefined();
+    const code = secFile!.content;
+
+    expect(code).toContain('import { Spinner } from "@workspace/ui/components/spinner";');
+    expect(code).toContain("const ctaText = useUiStore((s) => s.ctaText);");
+    expect(code).toContain("const trackingId = useUiStore((s) => s.trackingId);");
+    expect(code).toContain("const isSaving = useUiStore((s) => s.isSaving);");
+    expect(code).toContain('variant="destructive"');
+    expect(code).toContain('size="lg"');
+    expect(code).toContain("disabled={Boolean(isSaving)}");
+    expect(code).toContain('type="submit"');
+    expect(code).toContain('data-testid="save-action-btn"');
+    expect(code).toContain("data-track={trackingId}");
+    expect(code).toContain('aria-label="Save changes"');
+    expect(code).toContain('className="gap-1.5 w-full font-bold"');
+    expect(code).toContain('{Boolean(isSaving) && <Spinner className="size-3 mr-1" />}');
+    expect(code).toContain('{String(ctaText ?? "SaveBtn")}');
+  });
 });
 
 

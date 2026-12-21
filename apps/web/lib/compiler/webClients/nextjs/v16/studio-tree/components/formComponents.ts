@@ -17,30 +17,49 @@ export function renderFormComponentJsx(
     disabledAttr,
     readOnlyAttr,
     clickAttr,
+    extraAttrs,
   } = attrs;
 
   switch (item.componentType) {
     case "button": {
       ctx.addShadcnImport("@workspace/ui/components/button", ["Button"]);
+      const extraProps = item.propMappings?.extraProps || {};
       const sizeResolved = ctx.resolveBindingExpr(item, "buttonSize");
       const btnSize =
-        sizeResolved.isStatic && sizeResolved.staticValue
-          ? String(sizeResolved.staticValue)
-          : item.propMappings?.buttonSize || "default";
+        extraProps.size?.mode === "inline" && extraProps.size.value
+          ? extraProps.size.value
+          : sizeResolved.isStatic && sizeResolved.staticValue
+            ? String(sizeResolved.staticValue)
+            : item.propMappings?.buttonSize || "default";
+      const variantAttr =
+        extraProps.variant?.mode === "store_var" && extraProps.variant.value
+          ? ` variant={ctrl.values.${toCamelCase(extraProps.variant.value)}}`
+          : extraProps.variant?.mode === "expression" && extraProps.variant.value
+            ? ` variant={${extraProps.variant.value}}`
+            : ` variant="${extraProps.variant?.mode === "inline" && extraProps.variant.value ? extraProps.variant.value : item.variant || "default"}"`;
       const loadingResolved = ctx.resolveBindingExpr(item, "loading");
       const spinnerJsx =
         !loadingResolved.isStatic && loadingResolved.expr
           ? `{Boolean(${loadingResolved.expr}) && <Spinner className="size-3 mr-1" />}`
-          : "";
+          : extraProps.loading?.mode === "inline" && extraProps.loading.value !== "false"
+            ? `<Spinner className="size-3 mr-1" />`
+            : extraProps.loading?.mode === "expression" && extraProps.loading.value
+              ? `{Boolean(${extraProps.loading.value}) && <Spinner className="size-3 mr-1" />}`
+              : "";
       if (spinnerJsx) {
         ctx.addShadcnImport("@workspace/ui/components/spinner", ["Spinner"]);
       }
-      const iconSym = ctx.resolveOptionalLucideIconSym(item);
+      const iconSym = ctx.resolveOptionalLucideIconSym(
+        item,
+        extraProps.icon?.mode === "inline" ? extraProps.icon.value : undefined,
+      );
       const posRes = ctx.resolveBindingExpr(item, "iconPosition");
       const iconPos =
-        posRes.isStatic && posRes.staticValue
-          ? String(posRes.staticValue)
-          : item.propMappings?.iconPosition || "left";
+        extraProps.iconPosition?.mode === "inline" && extraProps.iconPosition.value
+          ? extraProps.iconPosition.value
+          : posRes.isStatic && posRes.staticValue
+            ? String(posRes.staticValue)
+            : item.propMappings?.iconPosition || "left";
       const iconJsx = iconSym ? `<${iconSym} className="size-4 shrink-0" />` : "";
       const isIconOnly = btnSize === "icon" && Boolean(iconSym);
       const innerJsx = isIconOnly
@@ -48,7 +67,14 @@ export function renderFormComponentJsx(
         : iconPos === "right"
           ? `${spinnerJsx}${labelJsx}${iconJsx}`
           : `${spinnerJsx}${iconJsx}${labelJsx}`;
-      return `<Button variant="${item.variant || "default"}" size="${btnSize}"${disabledAttr}${clickAttr} className="cursor-pointer gap-1.5">${innerJsx}</Button>`;
+      const extraClass = extraProps.className;
+      const classAttr =
+        extraClass?.mode === "store_var" && extraClass.value
+          ? ` className={["cursor-pointer gap-1.5", ctrl.values.${toCamelCase(extraClass.value)}].filter(Boolean).join(" ")}`
+          : extraClass?.mode === "expression" && extraClass.value
+            ? ` className={["cursor-pointer gap-1.5", ${extraClass.value}].filter(Boolean).join(" ")}`
+            : ` className=${JSON.stringify(["cursor-pointer gap-1.5", extraClass?.mode === "inline" ? extraClass.value.trim() : ""].filter(Boolean).join(" "))}`;
+      return `<Button${variantAttr} size="${btnSize}"${disabledAttr}${clickAttr}${extraAttrs}${classAttr}>${innerJsx}</Button>`;
     }
     case "button-group": {
       ctx.addShadcnImport("@workspace/ui/components/button-group", ["ButtonGroup"]);
@@ -89,7 +115,7 @@ export function renderFormComponentJsx(
           : valExpr
             ? ` defaultValue={String(${valExpr} ?? "")}`
             : "";
-      return `<Input type="${inType}"${phAttr}${valProps}${disabledAttr}${readOnlyAttr} className="w-full" />`;
+      return `<Input type="${inType}"${phAttr}${valProps}${disabledAttr}${readOnlyAttr}${extraAttrs} className="w-full" />`;
     }
     case "input-group": {
       if (item.slots?.content?.children.length) {

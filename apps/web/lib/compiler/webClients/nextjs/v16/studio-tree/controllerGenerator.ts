@@ -204,6 +204,24 @@ export function generateStudioController(
     ensureBindingStateVar(valState, valStore, item.valueStateId, item.componentType);
     ensureBindingStateVar(item.disabledStateName, item.disabledStoreName, undefined, "switch");
     ensureBindingStateVar(item.loadingStateName, item.loadingStoreName, undefined, "switch");
+    if (item.propMappings?.labelMode === "store_var" && item.propMappings?.labelBinding) {
+      ensureBindingStateVar(
+        item.propMappings.labelBinding,
+        item.propMappings.labelStoreName,
+        undefined,
+        "text",
+      );
+    }
+    Object.values(item.propMappings?.extraProps || {}).forEach((ep) => {
+      if (ep?.mode === "store_var" && ep.value) {
+        ensureBindingStateVar(
+          ep.value.replace(/^!/, ""),
+          ep.storeName,
+          undefined,
+          ep.valueType === "boolean" ? "switch" : "text",
+        );
+      }
+    });
     if (item.visibilityRule?.stateName) {
       ensureBindingStateVar(
         item.visibilityRule.stateName,

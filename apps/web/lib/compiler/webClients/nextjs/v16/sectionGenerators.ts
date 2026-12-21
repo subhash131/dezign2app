@@ -1,4 +1,4 @@
-import { PageSection, ComponentPropMappings } from "@workspace/canvas/types";
+import { PageSection, ComponentPropMappings, ComponentExtraPropBinding } from "@workspace/canvas/types";
 import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
 import { EventComponentMeta } from "./eventGenerators";
 import { collectHookCallCallbacks } from "./event-generators/hookCallStepResolver";
@@ -171,6 +171,93 @@ function resolveDisabledAttr(props?: {
     return isInverted ? ` disabled={!${cleanVar}}` : ` disabled={Boolean(${cleanVar})}`;
   }
   return props.disabled ? " disabled" : "";
+}
+
+function formatExtraPropValue(
+  binding: ComponentExtraPropBinding,
+): { isStatic: boolean; literal?: string; expr?: string } {
+  if (binding.mode === "store_var") {
+    const clean = binding.value.trim().replace(/^!/, "");
+    if (!clean) return { isStatic: true, literal: '""' };
+    const varName = toCamelCase(clean);
+    if (binding.valueType === "boolean") {
+      const isInv = Boolean(binding.inverted || binding.value.trim().startsWith("!"));
+      return { isStatic: false, expr: isInv ? `!${varName}` : `Boolean(${varName})` };
+    }
+    return { isStatic: false, expr: varName };
+  }
+  if (binding.mode === "expression") {
+    return { isStatic: false, expr: binding.value.trim() || "undefined" };
+  }
+  if (binding.value.includes("${")) {
+    const tpl = binding.value.replace(
+      /\$\{([^}]+)\}/g,
+      (_m, v) => "${" + toCamelCase(String(v).trim()) + "}",
+    );
+    return { isStatic: false, expr: `\`${tpl}\`` };
+  }
+  if (binding.valueType === "boolean") {
+    return { isStatic: true, literal: binding.value === "false" ? "false" : "true" };
+  }
+  if (binding.valueType === "number") {
+    const n = Number(binding.value);
+    if (Number.isFinite(n) && binding.value.trim() !== "") {
+      return { isStatic: true, literal: String(n) };
+    }
+  }
+  if (binding.valueType === "json") {
+    return { isStatic: false, expr: binding.value.trim() || "{}" };
+  }
+  return { isStatic: true, literal: JSON.stringify(binding.value ?? "") };
+}
+
+function buildExtraClassNameAttr(
+  baseClasses: string,
+  customStyleClass?: string,
+  extraClassProp?: ComponentExtraPropBinding,
+): string {
+  const staticParts = [baseClasses, customStyleClass].map((s) => (s || "").trim()).filter(Boolean);
+  if (!extraClassProp) {
+    return staticParts.length > 0 ? ` className=${JSON.stringify(staticParts.join(" "))}` : "";
+  }
+  const resolved = formatExtraPropValue(extraClassProp);
+  if (resolved.isStatic) {
+    const rawExtra =
+      resolved.literal && resolved.literal.startsWith('"')
+        ? (JSON.parse(resolved.literal) as string)
+        : "";
+    const all = [...staticParts, rawExtra.trim()].filter(Boolean).join(" ");
+    return all ? ` className=${JSON.stringify(all)}` : "";
+  }
+  if (staticParts.length === 0) {
+    return ` className={${resolved.expr}}`;
+  }
+  return ` className={[${JSON.stringify(staticParts.join(" "))}, ${resolved.expr}].filter(Boolean).join(" ")}`;
+}
+
+function buildExtraPropsAttrString(
+  extraProps?: Record<string, ComponentExtraPropBinding>,
+  skipKeys: Set<string> = new Set(),
+): string {
+  if (!extraProps) return "";
+  const parts: string[] = [];
+  for (const [key, binding] of Object.entries(extraProps)) {
+    if (key === "className" || skipKeys.has(key)) continue;
+    if (!/^[A-Za-z_:$][A-Za-z0-9_.:-]*$/.test(key)) continue;
+    const resolved = formatExtraPropValue(binding);
+    if (resolved.isStatic) {
+      if (binding.valueType === "boolean") {
+        parts.push(resolved.literal === "false" ? ` ${key}={false}` : ` ${key}`);
+      } else if (binding.valueType === "number") {
+        parts.push(` ${key}={${resolved.literal}}`);
+      } else {
+        parts.push(` ${key}=${resolved.literal}`);
+      }
+    } else {
+      parts.push(` ${key}={${resolved.expr}}`);
+    }
+  }
+  return parts.join("");
 }
 
 function resolveReadOnlyAttr(props?: {
@@ -467,6 +554,11 @@ export function generateSectionComponent(
         list.push(comp.propMappings.labelStoreName);
       }
     }
+    Object.values(comp.propMappings?.extraProps || {}).forEach((ep) => {
+      if (ep?.mode === "store_var" && ep.storeName && !isHookBackedStore(ep.storeName, ep.value, ep.storeId)) {
+        list.push(ep.storeName);
+      }
+    });
 
     if (comp.elements) {
       comp.elements.forEach((el) => {
@@ -497,6 +589,11 @@ export function generateSectionComponent(
             list.push(el.propMappings.labelStoreName);
           }
         }
+        Object.values(el.propMappings?.extraProps || {}).forEach((ep) => {
+          if (ep?.mode === "store_var" && ep.storeName && !isHookBackedStore(ep.storeName, ep.value, ep.storeId)) {
+            list.push(ep.storeName);
+          }
+        });
       });
     }
     return list;
@@ -875,6 +972,16 @@ export function generateSectionComponent(
         type: "text",
       });
     }
+    Object.values(comp.propMappings?.extraProps || {}).forEach((ep) => {
+      if (ep?.mode === "store_var" && ep.value) {
+        processComponentBindingState({
+          valueStateName: ep.value.replace(/^!/, ""),
+          valueStoreName: ep.storeName,
+          valueStoreId: ep.storeId,
+          type: ep.valueType === "boolean" ? "switch" : "text",
+        });
+      }
+    });
     if (comp.elements) {
       comp.elements.forEach((el) => {
         processComponentBindingState({
@@ -897,6 +1004,16 @@ export function generateSectionComponent(
             type: "text",
           });
         }
+        Object.values(el.propMappings?.extraProps || {}).forEach((ep) => {
+          if (ep?.mode === "store_var" && ep.value) {
+            processComponentBindingState({
+              valueStateName: ep.value.replace(/^!/, ""),
+              valueStoreName: ep.storeName,
+              valueStoreId: ep.storeId,
+              type: ep.valueType === "boolean" ? "switch" : "text",
+            });
+          }
+        });
       });
     }
   });
@@ -1287,10 +1404,12 @@ export default ${sectionCompName};
       variant?: string;
       valueStateName?: string;
       disabledStateName?: string;
+      loadingStateName?: string;
       actionId?: string;
       actionName?: string;
       triggerEvent?: string;
       description?: string;
+      style?: { customClassName?: string };
       propMappings?: ComponentPropMappings;
     },
     isChild: boolean = false,
@@ -1335,9 +1454,23 @@ export default ${sectionCompName};
       clickAttr = ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")}`;
     }
 
-    const disabledAttr = item.disabledStateName
-      ? ` disabled={Boolean(${toCamelCase(item.disabledStateName)})}`
+    const extraProps = item.propMappings?.extraProps;
+    const extraDisabledAttr = extraProps?.disabled
+      ? (() => {
+          const r = formatExtraPropValue(extraProps.disabled);
+          if (r.isStatic) return r.literal === "false" ? "" : " disabled";
+          return ` disabled={${r.expr}}`;
+        })()
       : "";
+    const disabledAttr = item.disabledStateName
+      ? (item.propMappings?.disabledInverted
+          ? ` disabled={!${toCamelCase(item.disabledStateName)}}`
+          : ` disabled={Boolean(${toCamelCase(item.disabledStateName)})}`)
+      : resolveDisabledAttr(item.propMappings) || extraDisabledAttr;
+
+    const customStyleClass = item.style?.customClassName;
+    const extraClassProp = extraProps?.className;
+    const genericExtraAttrs = buildExtraPropsAttrString(extraProps, new Set(["disabled", "variant", "size"]));
 
     const rawValName = item.valueStateName || item.propMappings?.chatMessagesBinding || item.propMappings?.valueBinding;
     const valVar = rawValName ? toCamelCase(rawValName) : "";
@@ -1348,7 +1481,65 @@ export default ${sectionCompName};
 
     if (item.type === "button") {
       neededShadcnImports.add('import { Button } from "@workspace/ui/components/button";');
-      const btnSize = item.propMappings?.buttonSize || "sm";
+      const btnSizeProp = extraProps?.size;
+      const btnSizeAttr = btnSizeProp
+        ? (() => {
+            const r = formatExtraPropValue(btnSizeProp);
+            return r.isStatic ? ` size=${r.literal}` : ` size={${r.expr}}`;
+          })()
+        : ` size="${item.propMappings?.buttonSize || "sm"}"`;
+
+      const btnVariantProp = extraProps?.variant;
+      const btnVariantAttr = btnVariantProp
+        ? (() => {
+            const r = formatExtraPropValue(btnVariantProp);
+            return r.isStatic ? ` variant=${r.literal}` : ` variant={${r.expr}}`;
+          })()
+        : ` variant="${item.variant || "default"}"`;
+
+      const btnExtraAttrs = buildExtraPropsAttrString(
+        extraProps,
+        new Set(["variant", "size", "disabled", "loading", "icon", "iconPosition", "className", ...(inFormCard ? ["type"] : [])]),
+      );
+
+      let loadingSpinnerJsx = "";
+      if (item.loadingStateName) {
+        neededShadcnImports.add('import { Spinner } from "@workspace/ui/components/spinner";');
+        loadingSpinnerJsx = `{Boolean(${toCamelCase(item.loadingStateName)}) && <Spinner className="size-3 mr-1" />}`;
+      } else if (extraProps?.loading) {
+        const r = formatExtraPropValue(extraProps.loading);
+        if (r.isStatic) {
+          if (r.literal !== "false") {
+            neededShadcnImports.add('import { Spinner } from "@workspace/ui/components/spinner";');
+            loadingSpinnerJsx = `<Spinner className="size-3 mr-1" />`;
+          }
+        } else {
+          neededShadcnImports.add('import { Spinner } from "@workspace/ui/components/spinner";');
+          loadingSpinnerJsx = `{Boolean(${r.expr}) && <Spinner className="size-3 mr-1" />}`;
+        }
+      }
+
+      const rawIcon =
+        extraProps?.icon?.mode === "inline"
+          ? extraProps.icon.value.trim()
+          : item.propMappings?.icon?.trim() || "";
+      const iconPascal = rawIcon
+        ? rawIcon
+            .split(/[-_\s]+/)
+            .filter(Boolean)
+            .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+            .join("")
+        : "";
+      let iconJsx = "";
+      if (iconPascal && /^[A-Za-z][A-Za-z0-9]*$/.test(iconPascal)) {
+        neededShadcnImports.add(`import { ${iconPascal} } from "lucide-react";`);
+        iconJsx = `<${iconPascal} className="size-4 shrink-0" />`;
+      }
+      const iconPos =
+        extraProps?.iconPosition?.mode === "inline"
+          ? extraProps.iconPosition.value
+          : item.propMappings?.iconPosition || "left";
+
       const labelBinding = item.propMappings?.labelBinding;
       const labelMode = item.propMappings?.labelMode;
       const buttonLabelJsx =
@@ -1357,10 +1548,26 @@ export default ${sectionCompName};
           : labelBinding && labelMode === "expression"
             ? `{${labelBinding}}`
             : labelBinding || labelText;
+
+      const innerJsx =
+        iconPos === "right"
+          ? `${loadingSpinnerJsx}${buttonLabelJsx}${iconJsx}`
+          : `${loadingSpinnerJsx}${iconJsx}${buttonLabelJsx}`;
+
       if (inFormCard) {
-        return `<Button key="${item.id}" type="submit" variant="${item.variant || "default"}"${disabledAttr} className="w-full h-9 text-xs font-semibold cursor-pointer">${buttonLabelJsx}</Button>`;
+        const cls = buildExtraClassNameAttr(
+          "w-full h-9 text-xs font-semibold cursor-pointer gap-1.5",
+          customStyleClass,
+          extraClassProp,
+        );
+        return `<Button key="${item.id}" type="submit"${btnVariantAttr}${disabledAttr}${btnExtraAttrs}${cls}>${innerJsx}</Button>`;
       }
-      return `<Button key="${item.id}" variant="${item.variant || "default"}" size="${btnSize}"${disabledAttr}${clickAttr}>${buttonLabelJsx}</Button>`;
+      const cls = buildExtraClassNameAttr(
+        iconJsx || loadingSpinnerJsx ? "gap-1.5" : "",
+        customStyleClass,
+        extraClassProp,
+      );
+      return `<Button key="${item.id}"${btnVariantAttr}${btnSizeAttr}${disabledAttr}${clickAttr}${btnExtraAttrs}${cls}>${innerJsx}</Button>`;
     }
 
     if (item.type === "input") {
@@ -1368,7 +1575,12 @@ export default ${sectionCompName};
       const ph = item.propMappings?.placeholder || item.placeholder || item.label || "Enter text...";
       const inType = item.propMappings?.inputType;
       const typeAttr = inType ? ` type="${inType}"` : "";
-      const inputClass = inFormCard ? "h-9 text-xs w-full" : "h-8 text-xs max-w-xs";
+      const inputClassAttr = buildExtraClassNameAttr(
+        inFormCard ? "h-9 text-xs w-full" : "h-8 text-xs max-w-xs",
+        customStyleClass,
+        extraClassProp,
+      );
+      const inputExtraAttrs = buildExtraPropsAttrString(extraProps, new Set(["disabled", "className", "type", "placeholder"]));
       let inputJsx = "";
       if (valVar && hasSetter) {
         let changeAttr = ` onChange={(e) => ${setterVar}(e.target.value)}`;
@@ -1381,11 +1593,11 @@ export default ${sectionCompName};
             changeAttr = ` onChange={(e) => { ${setterVar}(e.target.value); onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { value: e.target.value }); }}`;
           }
         }
-        inputJsx = `<Input${inFormCard ? "" : ` key="${item.id}"`}${typeAttr} placeholder="${ph}" value={String(${valVar} ?? "")}${changeAttr}${disabledAttr} className="${inputClass}" />`;
+        inputJsx = `<Input${inFormCard ? "" : ` key="${item.id}"`}${typeAttr} placeholder="${ph}" value={String(${valVar} ?? "")}${changeAttr}${disabledAttr}${inputExtraAttrs}${inputClassAttr} />`;
       } else if (valVar) {
-        inputJsx = `<Input${inFormCard ? "" : ` key="${item.id}"`}${typeAttr} placeholder="${ph}" defaultValue={String(${valVar} ?? "")}${disabledAttr} className="${inputClass}" />`;
+        inputJsx = `<Input${inFormCard ? "" : ` key="${item.id}"`}${typeAttr} placeholder="${ph}" defaultValue={String(${valVar} ?? "")}${disabledAttr}${inputExtraAttrs}${inputClassAttr} />`;
       } else {
-        inputJsx = `<Input${inFormCard ? "" : ` key="${item.id}"`}${typeAttr} placeholder="${ph}"${disabledAttr} className="${inputClass}" />`;
+        inputJsx = `<Input${inFormCard ? "" : ` key="${item.id}"`}${typeAttr} placeholder="${ph}"${disabledAttr}${inputExtraAttrs}${inputClassAttr} />`;
       }
 
       if (inFormCard && item.label) {
@@ -1397,6 +1609,7 @@ export default ${sectionCompName};
 
     if (item.type === "switch") {
       neededShadcnImports.add('import { Switch } from "@workspace/ui/components/switch";');
+      const switchClassAttr = buildExtraClassNameAttr("", customStyleClass, extraClassProp);
       if (valVar && hasSetter) {
         let changeAttr = ` onCheckedChange={(checked) => ${setterVar}(checked)}`;
         if (hasAction) {
@@ -1408,29 +1621,39 @@ export default ${sectionCompName};
             changeAttr = ` onCheckedChange={(checked) => { ${setterVar}(checked); onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { checked }); }}`;
           }
         }
-        return `<div key="${item.id}" className="flex items-center gap-2 text-xs"><Switch checked={Boolean(${valVar})}${changeAttr}${disabledAttr} /><span>${labelText}</span></div>`;
+        return `<div key="${item.id}" className="flex items-center gap-2 text-xs"><Switch checked={Boolean(${valVar})}${changeAttr}${disabledAttr}${genericExtraAttrs}${switchClassAttr} /><span>${labelText}</span></div>`;
       }
       const checkedExpr = valVar ? `Boolean(${valVar})` : "false";
-      return `<div key="${item.id}" className="flex items-center gap-2 text-xs"><Switch checked={${checkedExpr}}${disabledAttr} /><span>${labelText}</span></div>`;
+      return `<div key="${item.id}" className="flex items-center gap-2 text-xs"><Switch checked={${checkedExpr}}${disabledAttr}${genericExtraAttrs}${switchClassAttr} /><span>${labelText}</span></div>`;
     }
 
     if (item.type === "checkbox") {
       neededShadcnImports.add('import { Checkbox } from "@workspace/ui/components/checkbox";');
+      const chkClassAttr = buildExtraClassNameAttr("", customStyleClass, extraClassProp);
       if (valVar && hasSetter) {
         const changeAttr = ` onCheckedChange={(checked) => ${setterVar}(Boolean(checked))}`;
-        return `<div key="${item.id}" className="flex items-center gap-2 text-xs"><Checkbox checked={Boolean(${valVar})}${changeAttr}${disabledAttr} /><span>${labelText}</span></div>`;
+        return `<div key="${item.id}" className="flex items-center gap-2 text-xs"><Checkbox checked={Boolean(${valVar})}${changeAttr}${disabledAttr}${genericExtraAttrs}${chkClassAttr} /><span>${labelText}</span></div>`;
       }
       const checkedExpr = valVar ? `Boolean(${valVar})` : "false";
-      return `<div key="${item.id}" className="flex items-center gap-2 text-xs"><Checkbox checked={${checkedExpr}}${disabledAttr} /><span>${labelText}</span></div>`;
+      return `<div key="${item.id}" className="flex items-center gap-2 text-xs"><Checkbox checked={${checkedExpr}}${disabledAttr}${genericExtraAttrs}${chkClassAttr} /><span>${labelText}</span></div>`;
     }
 
     if (item.type === "badge") {
       neededShadcnImports.add('import { Badge } from "@workspace/ui/components/badge";');
+      const badgeVariant =
+        extraProps?.variant?.mode === "inline" && extraProps.variant.value
+          ? extraProps.variant.value
+          : item.variant || "secondary";
+      const badgeClassAttr = buildExtraClassNameAttr(
+        `text-xs${clickAttr ? " cursor-pointer" : ""}`,
+        customStyleClass,
+        extraClassProp,
+      );
       if (valVar) {
         const prefix = item.label ? `<span className="text-muted-foreground mr-1">${item.label}:</span>` : "";
-        return `<Badge key="${item.id}" variant="${item.variant || "secondary"}" className="text-xs${clickAttr ? " cursor-pointer" : ""}"${clickAttr}>${prefix}{typeof ${valVar} === "object" ? JSON.stringify(${valVar}) : String(${valVar})}</Badge>`;
+        return `<Badge key="${item.id}" variant="${badgeVariant}"${clickAttr}${genericExtraAttrs}${badgeClassAttr}>${prefix}{typeof ${valVar} === "object" ? JSON.stringify(${valVar}) : String(${valVar})}</Badge>`;
       }
-      return `<Badge key="${item.id}" variant="${item.variant || "secondary"}" className="text-xs${clickAttr ? " cursor-pointer" : ""}"${clickAttr}>${labelText}</Badge>`;
+      return `<Badge key="${item.id}" variant="${badgeVariant}"${clickAttr}${genericExtraAttrs}${badgeClassAttr}>${labelText}</Badge>`;
     }
 
     if (item.type === "card") {
@@ -2207,10 +2430,12 @@ ${authButtonsJsx}
                   variant: el.variant || comp.variant,
                   valueStateName: el.valueStateName || comp.valueStateName,
                   disabledStateName: el.disabledStateName || comp.disabledStateName,
+                  loadingStateName: el.loadingStateName || comp.loadingStateName,
                   actionId: el.actionId || (isFieldChild ? undefined : comp.actionId),
                   actionName: el.actionName || (isFieldChild ? undefined : comp.actionName),
                   triggerEvent: el.triggerEvent || (isFieldChild ? undefined : comp.triggerEvent),
                   description: el.description || comp.description,
+                  style: el.style || comp.style,
                   propMappings: { ...(comp.propMappings || {}), ...(el.propMappings || {}) },
                 },
                 true,
@@ -2279,10 +2504,12 @@ ${childElements.map((el) => `              ${el}`).join("\n")}
               variant: comp.variant,
               valueStateName: comp.valueStateName,
               disabledStateName: comp.disabledStateName,
+              loadingStateName: comp.loadingStateName,
               actionId: comp.actionId,
               actionName: comp.actionName,
               triggerEvent: comp.triggerEvent,
               description: comp.description,
+              style: comp.style,
               propMappings: comp.propMappings,
             },
             false,

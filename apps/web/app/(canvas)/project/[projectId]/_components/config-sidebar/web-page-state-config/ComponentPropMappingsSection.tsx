@@ -28,6 +28,7 @@ import {
   SidebarPropsConfig,
   ChatPropsConfig,
   TopbarPropsConfig,
+  AdditionalPropsMappingSection,
 } from "./prop-mappings";
 
 export * from "./prop-mappings";
@@ -271,6 +272,14 @@ export const ComponentPropMappingsSection: React.FC<ComponentPropMappingsSection
           onCreateNavStateVariable={onCreateNavStateVariable}
         />
       )}
+
+      {/* Dynamic Additional Props & Attributes (+ Add Prop: disabled, variant, className, data-*, aria-*, custom) */}
+      <AdditionalPropsMappingSection
+        componentType={currentComponent}
+        propMappings={propMappings}
+        stateStores={stateStores}
+        onUpdatePropMapping={onUpdatePropMapping}
+      />
     </div>
   );
 });

@@ -51,6 +51,10 @@ export interface StateStoreVariablePickerProps {
   }>;
   expectedType?: "string" | "number" | "boolean" | "any";
   placeholder?: string;
+  renderInlineEditor?: (props: {
+    value: string;
+    onChange: (val: string) => void;
+  }) => React.ReactNode;
 
   // Callback
   onChange: (result: {
@@ -76,6 +80,7 @@ export const StateStoreVariablePicker: React.FC<StateStoreVariablePickerProps> =
   stateStores = [],
   expectedType = "any",
   placeholder,
+  renderInlineEditor,
   onChange,
   className,
 }) => {
@@ -440,6 +445,13 @@ export const StateStoreVariablePicker: React.FC<StateStoreVariablePickerProps> =
                 )}
               </SelectContent>
             </Select>
+          </div>
+        ) : isInlineMode && renderInlineEditor ? (
+          <div className="flex-1 min-w-0">
+            {renderInlineEditor({
+              value: valueBinding || "",
+              onChange: handleInlineChange,
+            })}
           </div>
         ) : (
           <div className="relative flex-1 min-w-0 flex items-center">
