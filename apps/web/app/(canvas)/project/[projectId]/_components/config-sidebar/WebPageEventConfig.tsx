@@ -24,6 +24,10 @@ import {
   MountExecutionStrategySection,
 } from "./web-page-event-config";
 import {
+  getClientOnlySsrBlockers,
+  formatSsrDisabledReason,
+} from "./web-page-event-config/ssrCompatibility";
+import {
   ActionFlowCombobox,
   resolveItemPropsFromState,
   extractBaseTypeName,
@@ -255,6 +259,8 @@ function collectEndpoints(
   return results;
 }
 
+const autoSwitchedSsrActionKeys = new Set<string>();
+
 export interface WebPageEventConfigProps {
   id: string; // The action/event ID
   nodeId: string;
@@ -331,6 +337,14 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
     item?.itemSourceStateId || "",
   );
   const [customStateName, setCustomStateName] = useState<string>("");
+  const actionKey = `${nodeId}:${id}`;
+  const [wasAutoSwitchedToClient, setWasAutoSwitchedToClient] = useState<boolean>(
+    () => autoSwitchedSsrActionKeys.has(actionKey),
+  );
+
+  useEffect(() => {
+    setWasAutoSwitchedToClient(autoSwitchedSsrActionKeys.has(actionKey));
+  }, [actionKey]);
 
   useEffect(() => {
     if (item) {
@@ -384,6 +398,25 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
       PAGE_EFFECT_EVENTS.some((e) => e === finalEvent) ||
       finalEvent === "polling";
 
+    const isTargetMount =
+      finalEvent === "onMount" ||
+      finalEvent === "mount" ||
+      finalEvent === "pageLoad";
+    const requestedStrategy =
+      extraChanges?.mountConfig?.strategy ?? mountConfig.strategy;
+    const forcedMountConfig: MountConfig | undefined =
+      isTargetMount && requestedStrategy === "ssr" && ssrBlockers.length > 0
+        ? {
+            ...(extraChanges?.mountConfig ?? mountConfig),
+            strategy: "client",
+          }
+        : undefined;
+    if (forcedMountConfig) {
+      autoSwitchedSsrActionKeys.add(actionKey);
+      setMountConfig(forcedMountConfig);
+      setWasAutoSwitchedToClient(true);
+    }
+
     updateActionInParent({
       name,
       event: finalEvent,
@@ -395,6 +428,7 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
       conditionCode: extraChanges?.conditionCode ?? condCode,
       ...(isTargetLifecycle ? { scope: "section" } : {}),
       ...extraChanges,
+      ...(forcedMountConfig ? { mountConfig: forcedMountConfig } : {}),
     });
 
     const store = useBackendCanvasStore.getState();
@@ -580,6 +614,50 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
     isVisibilityChange ||
     isBeforeUnload ||
     isPolling;
+
+  const ssrBlockers = React.useMemo(
+    () => getClientOnlySsrBlockers(item?.actionSteps, steps),
+    [item?.actionSteps, steps],
+  );
+  const ssrDisabledReason = React.useMemo(
+    () => (ssrBlockers.length > 0 ? formatSsrDisabledReason(ssrBlockers) : undefined),
+    [ssrBlockers],
+  );
+  const effectiveMountStrategy: "client" | "ssr" =
+    !ssrDisabledReason && mountConfig.strategy === "ssr" ? "ssr" : "client";
+
+  useEffect(() => {
+    if (ssrBlockers.length === 0) {
+      if (
+        isMount &&
+        (wasAutoSwitchedToClient || autoSwitchedSsrActionKeys.has(actionKey)) &&
+        mountConfig.strategy !== "ssr"
+      ) {
+        const restoredMountConfig: MountConfig = {
+          ...(item?.mountConfig || mountConfig || { cacheMode: "no-store" }),
+          strategy: "ssr",
+        };
+        autoSwitchedSsrActionKeys.delete(actionKey);
+        setMountConfig(restoredMountConfig);
+        setWasAutoSwitchedToClient(false);
+        updateActionInParent({ mountConfig: restoredMountConfig });
+        return;
+      }
+      autoSwitchedSsrActionKeys.delete(actionKey);
+      setWasAutoSwitchedToClient(false);
+      return;
+    }
+    if (isMount && item?.mountConfig?.strategy === "ssr") {
+      const nextMountConfig: MountConfig = {
+        ...(item.mountConfig || { cacheMode: "no-store" }),
+        strategy: "client",
+      };
+      autoSwitchedSsrActionKeys.add(actionKey);
+      setMountConfig(nextMountConfig);
+      setWasAutoSwitchedToClient(true);
+      updateActionInParent({ mountConfig: nextMountConfig });
+    }
+  }, [isMount, item?.mountConfig, ssrBlockers.length, wasAutoSwitchedToClient, actionKey]);
   const canBeItemScoped = !isLifecycleOrEffect;
   const currentTriggerExplanation =
     EVENT_TRIGGER_DESCRIPTIONS[eventType] ||
@@ -970,9 +1048,44 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                   itemKeyField={itemKeyField}
                   itemSourceStateName={activeTargetState?.name || sourceState?.name}
                   itemPropSuggestions={itemPropSuggestions}
-                  onSave={(drafts) =>
-                    updateActionInParent({ actionSteps: drafts })
-                  }
+                  onSave={(drafts) => {
+                    const nextBlockers = getClientOnlySsrBlockers(drafts, steps);
+                    if (isMount && mountConfig.strategy === "ssr" && nextBlockers.length > 0) {
+                      const nextMountConfig: MountConfig = {
+                        ...mountConfig,
+                        strategy: "client",
+                      };
+                      autoSwitchedSsrActionKeys.add(actionKey);
+                      setMountConfig(nextMountConfig);
+                      setWasAutoSwitchedToClient(true);
+                      updateActionInParent({
+                        actionSteps: drafts,
+                        mountConfig: nextMountConfig,
+                      });
+                      return;
+                    }
+                    if (nextBlockers.length === 0) {
+                      const shouldRestoreSsr =
+                        isMount &&
+                        (wasAutoSwitchedToClient || autoSwitchedSsrActionKeys.has(actionKey)) &&
+                        mountConfig.strategy !== "ssr";
+                      autoSwitchedSsrActionKeys.delete(actionKey);
+                      setWasAutoSwitchedToClient(false);
+                      if (shouldRestoreSsr) {
+                        const restoredMountConfig: MountConfig = {
+                          ...mountConfig,
+                          strategy: "ssr",
+                        };
+                        setMountConfig(restoredMountConfig);
+                        updateActionInParent({
+                          actionSteps: drafts,
+                          mountConfig: restoredMountConfig,
+                        });
+                        return;
+                      }
+                    }
+                    updateActionInParent({ actionSteps: drafts });
+                  }}
                   onDeleteStep={handleDeleteStep}
                 />
               </AccordionContent>
@@ -1071,20 +1184,39 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
               <span className="flex items-center gap-2">
                 <Server size={14} /> Mount Execution Strategy
               </span>
-              <Badge
-                variant="outline"
-                className="text-[10px] uppercase font-mono border-sky-500/40 text-sky-600 dark:text-sky-400"
-              >
-                {mountConfig.strategy === "ssr" ? "Server (SSR)" : "Client (useEffect)"}
-              </Badge>
+              <span className="flex items-center gap-1.5">
+                {ssrDisabledReason && (
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] font-mono border-destructive/40 text-destructive"
+                  >
+                    SSR Disabled
+                  </Badge>
+                )}
+                <Badge
+                  variant="outline"
+                  className="text-[10px] uppercase font-mono border-sky-500/40 text-sky-600 dark:text-sky-400"
+                >
+                  {effectiveMountStrategy === "ssr" ? "Server (SSR)" : "Client (useEffect)"}
+                </Badge>
+              </span>
             </AccordionTrigger>
             <AccordionContent className="px-4 pb-4 pt-1">
               <MountExecutionStrategySection
                 mountConfig={mountConfig}
                 isProtected={isProtected}
                 hasEndpoint={actionEdges.length > 0 || Boolean(item?.url)}
+                ssrDisabledReason={ssrDisabledReason}
+                wasAutoSwitchedToClient={wasAutoSwitchedToClient}
                 onChange={(newCfg) => {
+                  if (newCfg.strategy === "ssr" && ssrBlockers.length > 0) {
+                    return;
+                  }
                   setMountConfig(newCfg);
+                  if (newCfg.strategy === "client") {
+                    autoSwitchedSsrActionKeys.delete(actionKey);
+                    setWasAutoSwitchedToClient(false);
+                  }
                   updateActionInParent({ mountConfig: newCfg });
                 }}
               />

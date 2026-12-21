@@ -110,4 +110,49 @@ describe("MountExecutionStrategySection", () => {
       })
     );
   });
+
+  it("disables SSR and shows reason when ssrDisabledReason is provided", () => {
+    const config: MountConfig = { strategy: "client" };
+    const onChange = vi.fn();
+
+    render(
+      <MountExecutionStrategySection
+        mountConfig={config}
+        onChange={onChange}
+        ssrDisabledReason="Requires browser execution because pipeline uses Browser Storage (accesses browser localStorage or sessionStorage)."
+      />
+    );
+
+    const ssrButton = screen.getByText("Server-Side (SSR)").closest('[role="button"]');
+    expect(ssrButton).not.toBeNull();
+    expect(ssrButton?.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Disabled")).toBeDefined();
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Server-Side (SSR) is disabled");
+    expect(alert.textContent).toContain("Browser Storage");
+
+    fireEvent.click(ssrButton!);
+    fireEvent.keyDown(ssrButton!, { key: "Enter" });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("shows auto-switched notice and keeps Client active when wasAutoSwitchedToClient is true", () => {
+    const config: MountConfig = { strategy: "ssr", cacheMode: "no-store" };
+    const onChange = vi.fn();
+
+    render(
+      <MountExecutionStrategySection
+        mountConfig={config}
+        onChange={onChange}
+        ssrDisabledReason="Requires browser execution because pipeline uses Mutate State (mutates React state or Zustand stores in the browser)."
+        wasAutoSwitchedToClient={true}
+      />
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Auto-switched to Client (useEffect) — SSR disabled");
+    expect(alert.textContent).toContain("Mutate State");
+    expect(screen.queryByText("Next.js Cache Strategy")).toBeNull();
+  });
 });
