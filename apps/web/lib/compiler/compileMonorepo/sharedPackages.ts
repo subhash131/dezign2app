@@ -140,7 +140,10 @@ export function compileSharedPackages(
 
   // ── step 3 | @workspace/ui (Shadcn UI) ───────────────────────────────────
   // ✦ emits: packages/ui/**
-  const compiledUi = compileUiPackage();
+  const primaryWebAppThemeTokens = nodes.find(
+    (n) => n.type === "webApp" && n.data?.themeTokens,
+  )?.data?.themeTokens;
+  const compiledUi = compileUiPackage(primaryWebAppThemeTokens);
   compiledUi.files.forEach((f) => {
     files.push({
       filename: `packages/ui/${f.filename}`,

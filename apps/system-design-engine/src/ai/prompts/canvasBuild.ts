@@ -90,6 +90,7 @@ Inspect every created node and verify all required edges are connected via the s
   - \`auth\` (\`auth-out\`) -> \`webApp\` (\`auth-in\`)
   - \`webApp\` (exact \`zone.handleId\` from \`zones[]\`, e.g. \`protected-in\` / \`private-in\` / \`public-in\`) -> \`webPage\` (\`page-in\`)
   - \`state_store\` (\`store-field-out-<fieldId>\`) -> \`webPage\` (\`section-state-in-<secId>-<stId>\`)
+  - \`hook\` (\`hook-out-<hookId>\`) -> \`webPage\` (\`section-hook-in:<secId>:<hookId>\` or \`page-in\`) for shared App/Zone React hooks included in \`section.hookRefs[]\`
   - \`webPage\` action (\`events-<actId>\`) -> \`service\` (\`endpoint-in-<epId>\`), \`state_store\` (\`store-field-in-<fieldId>\`), \`browser_storage\` (\`storage-key-in-<keyId>\`), or \`page_ref\` (\`page-ref-in\`)
   - \`page_ref\` (\`ref-out\`) -> \`webPage\` (\`rtc-right-in-<rtcId>\`) for realtime/streaming pushes
 - **Clusters 2-5 Wires**:
@@ -125,7 +126,8 @@ ${hasScopedDomains ? scopedDirectRules : `STRICT HANDLE & SCHEMA RULES:
    - Kafka: \`topics:in:<topicId>\`, \`topics:out:<topicId>\`
    - Storage: \`buckets:out:<bucketId>\` -> \`storage-ref-header\`
    - WebApp zones -> WebPage: ALWAYS use \`connect_web_page_to_zone(webPageNodeId, zone)\` (which wires \`webApp\` \`zone.handleId\` -> \`webPage\` \`page-in\`). NEVER pass a WebPage \`sec-...\` ID as a node ID.
-   - WebPage sections: \`section-state-in-<sectionId>-<stateId>\` and \`events-<actionId>\`
+   - WebPage sections: \`section-state-in-<sectionId>-<stateId>\`, \`section-hook-in:<sectionId>:<hookId>\`, and \`events-<actionId>\`
+   - HookNode: \`hook-in-<hookId>\`, \`hook-out-<hookId>\` (only \`custom\`, \`useSyncExternalStore\`, \`useContext\` allowed at \`app\`/\`zone\` scope)
    - StateStore: \`store-field-in-<fieldId>\`, \`store-field-out-<fieldId>\`
    - WebSocketNode: \`ws-node-in\`, \`ws-emit-in-<id>\`, \`ws-emit-out-<id>\`, \`ws-listen-in-<id>\`, \`ws-listen-out-<id>\`, \`ws-client-emit-in-<id>\`, \`ws-client-emit-out-<id>\`, \`ws-client-listen-in-<id>\`, \`ws-client-listen-out-<id>\`. NEVER use \`service-out\` (ServiceNode has no \`service-out\` handle; use \`hostServiceNodeId\` in \`upsert_websocket\`, \`ws-listen-out-<lsId>\` -> \`ws-listen-in-wsl-<wsId>-<lsId>\`, or \`endpoint-out-<epId>\` -> \`ws-emit-in-<emId>\`). Always enforce connection-first (\`websocketEnabled: true\` on \`webPage\`), \`client emit -> server listen -> server emit -> client listen\`, and \`rooms[]\`/\`roomId\` for room events.
 2. Inspect exact node IDs, section IDs, action IDs, field IDs, and endpoint IDs from tool responses or \`inspect_canvas_graph\` before calling \`connect_graph_nodes\`.

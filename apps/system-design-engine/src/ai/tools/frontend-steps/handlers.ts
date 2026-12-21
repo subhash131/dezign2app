@@ -1,10 +1,25 @@
-import { generateCanvasId, toVarName } from "@workspace/canvas";
+import {
+  canUseHookInScope,
+  generateCanvasId,
+  isHookType,
+  toVarName,
+  type HookItem,
+  type SectionHookRef,
+} from "@workspace/canvas";
 import { normalizeIdentifier } from "../dbOperationBindings";
 import { findMatchingServiceEndpointForApiCall } from "../shared";
 import type {
   FrontendActionStepLike,
   FrontendStepContext,
 } from "@workspace/types";
+
+export interface EnrichFrontendStepContext extends FrontendStepContext {
+  pageNodeId?: string;
+  sectionId?: string;
+  sectionLocalHooks?: ReadonlyArray<HookItem>;
+  pageLocalHooks?: ReadonlyArray<HookItem>;
+  sectionHookRefs?: ReadonlyArray<SectionHookRef>;
+}
 
 export function configureApiCallStep(
   step: FrontendActionStepLike,
@@ -268,5 +283,204 @@ export function configureWebRtcEmitActionStep(
     ...(matchedEmitter?.name && !step.webrtcEmitterName
       ? { webrtcEmitterName: matchedEmitter.name }
       : {}),
+  };
+}
+
+function defaultSetterNameForHook(hookName: string, setterName?: string): string {
+  if (setterName && setterName.trim()) return setterName.trim();
+  const base = hookName.trim() || "state";
+  return `set${base.charAt(0).toUpperCase()}${base.slice(1)}`;
+}
+
+function defaultCallModeForHookType(hookType?: string): "setter" | "dispatch" | "call" {
+  if (hookType === "useState") return "setter";
+  if (hookType === "useReducer") return "dispatch";
+  return "call";
+}
+
+export function configureHookCallStep(
+  step: FrontendActionStepLike,
+  ctx: EnrichFrontendStepContext,
+): FrontendActionStepLike {
+  const rawHookNodeId =
+    typeof step.hookNodeId === "string" && step.hookNodeId.trim()
+      ? step.hookNodeId.trim()
+      : undefined;
+  const rawHookId =
+    typeof step.hookId === "string" && step.hookId.trim()
+      ? step.hookId.trim()
+      : undefined;
+  const rawHookName =
+    typeof step.hookName === "string" && step.hookName.trim()
+      ? step.hookName.trim().toLowerCase()
+      : undefined;
+
+  let resolvedHookNodeId = rawHookNodeId;
+  let resolvedHook: HookItem | undefined;
+  let resolvedScope: "app" | "zone" | undefined =
+    step.hookScope === "app" || step.hookScope === "zone" ? step.hookScope : undefined;
+
+  // 1. Try section-local hooks
+  const sectionHooks = ctx.sectionLocalHooks ?? [];
+  if (
+    sectionHooks.length > 0 &&
+    (!rawHookNodeId || rawHookNodeId.startsWith("local:section:"))
+  ) {
+    const matched =
+      (rawHookId ? sectionHooks.find((h) => h.id === rawHookId) : undefined) ||
+      (rawHookName
+        ? sectionHooks.find((h) => h.name.trim().toLowerCase() === rawHookName)
+        : undefined);
+    if (matched) {
+      resolvedHook = matched;
+      resolvedHookNodeId =
+        rawHookNodeId && rawHookNodeId.startsWith("local:section:")
+          ? rawHookNodeId
+          : ctx.sectionId
+            ? `local:section:${ctx.sectionId}`
+            : undefined;
+      resolvedScope = undefined;
+    }
+  }
+
+  // 2. Try page-local hooks
+  const pageHooks = ctx.pageLocalHooks ?? [];
+  if (
+    !resolvedHook &&
+    pageHooks.length > 0 &&
+    (!rawHookNodeId || rawHookNodeId.startsWith("local:page:"))
+  ) {
+    const matched =
+      (rawHookId ? pageHooks.find((h) => h.id === rawHookId) : undefined) ||
+      (rawHookName
+        ? pageHooks.find((h) => h.name.trim().toLowerCase() === rawHookName)
+        : undefined);
+    if (matched) {
+      resolvedHook = matched;
+      resolvedHookNodeId =
+        rawHookNodeId && rawHookNodeId.startsWith("local:page:")
+          ? rawHookNodeId
+          : ctx.pageNodeId
+            ? `local:page:${ctx.pageNodeId}`
+            : undefined;
+      resolvedScope = undefined;
+    }
+  }
+
+  // 3. Try shared HookNodes (preferring ones already referenced by section.hookRefs)
+  if (!resolvedHook) {
+    const hookNodes = ctx.nodes.filter((n) => n.type === "hook");
+    const candidateNodes =
+      rawHookNodeId && !rawHookNodeId.startsWith("local:")
+        ? hookNodes.filter((n) => n.id === rawHookNodeId)
+        : hookNodes;
+
+    // Prefer hooks in sectionHookRefs when hookNodeId wasn't explicitly specified
+    const refs = ctx.sectionHookRefs ?? [];
+    if (!rawHookNodeId && refs.length > 0) {
+      const refMatch = refs.find(
+        (r) =>
+          (rawHookId && r.hookId === rawHookId) ||
+          (rawHookName && r.hookName?.trim().toLowerCase() === rawHookName),
+      );
+      if (refMatch) {
+        const hn = hookNodes.find((n) => n.id === refMatch.hookNodeId);
+        const hooks = Array.isArray(hn?.data?.reactHooks) ? (hn.data.reactHooks as HookItem[]) : [];
+        const matched = hooks.find((h) => h.id === refMatch.hookId);
+        if (hn && matched) {
+          resolvedHook = matched;
+          resolvedHookNodeId = hn.id;
+          resolvedScope = hn.data?.scope === "app" ? "app" : "zone";
+        }
+      }
+    }
+
+    if (!resolvedHook) {
+      for (const hn of candidateNodes) {
+        const hooks = Array.isArray(hn.data?.reactHooks) ? (hn.data.reactHooks as HookItem[]) : [];
+        const matched =
+          (rawHookId ? hooks.find((h) => h.id === rawHookId) : undefined) ||
+          (rawHookName
+            ? hooks.find((h) => h.name.trim().toLowerCase() === rawHookName)
+            : undefined);
+        if (matched) {
+          resolvedHook = matched;
+          resolvedHookNodeId = hn.id;
+          resolvedScope = hn.data?.scope === "app" ? "app" : "zone";
+          break;
+        }
+      }
+    }
+  }
+
+  const effectiveHookName = resolvedHook?.name || (typeof step.hookName === "string" ? step.hookName : undefined);
+  const effectiveHookType = resolvedHook?.hookType || (typeof step.hookType === "string" ? step.hookType : undefined);
+  const callMode =
+    step.hookCallMode === "setter" ||
+    step.hookCallMode === "dispatch" ||
+    step.hookCallMode === "call"
+      ? step.hookCallMode
+      : defaultCallModeForHookType(effectiveHookType);
+
+  const setterName =
+    callMode === "setter" && effectiveHookName
+      ? (typeof step.hookSetterName === "string" && step.hookSetterName.trim()
+          ? step.hookSetterName.trim()
+          : defaultSetterNameForHook(effectiveHookName, resolvedHook?.setterName))
+      : step.hookSetterName;
+
+  return {
+    ...step,
+    ...(resolvedHookNodeId ? { hookNodeId: resolvedHookNodeId } : {}),
+    ...(resolvedHook?.id ? { hookId: resolvedHook.id } : {}),
+    ...(effectiveHookName ? { hookName: effectiveHookName } : {}),
+    ...(effectiveHookType ? { hookType: effectiveHookType } : {}),
+    ...(resolvedScope ? { hookScope: resolvedScope } : {}),
+    hookCallMode: callMode,
+    ...(setterName ? { hookSetterName: setterName } : {}),
+  };
+}
+
+export function configureDefineHookStep(
+  step: FrontendActionStepLike,
+): FrontendActionStepLike {
+  const rawType =
+    typeof step.defineHookType === "string" && step.defineHookType.trim()
+      ? step.defineHookType.trim()
+      : "useState";
+  const defineHookType =
+    isHookType(rawType) && canUseHookInScope(rawType, "page") && rawType !== "custom"
+      ? rawType
+      : rawType;
+
+  const rawVarName =
+    typeof step.defineHookVarName === "string" && step.defineHookVarName.trim()
+      ? step.defineHookVarName.trim()
+      : "value";
+
+  const defineHookSetterName =
+    defineHookType === "useState"
+      ? typeof step.defineHookSetterName === "string" && step.defineHookSetterName.trim()
+        ? step.defineHookSetterName.trim()
+        : `set${rawVarName.charAt(0).toUpperCase()}${rawVarName.slice(1)}`
+      : step.defineHookSetterName;
+
+  const rawDeps = step.defineHookDeps as unknown;
+  const defineHookDeps = Array.isArray(rawDeps)
+    ? rawDeps.map((d) => String(d).trim()).filter(Boolean)
+    : typeof rawDeps === "string"
+      ? rawDeps
+          .split(",")
+          .map((d) => d.trim())
+          .filter(Boolean)
+      : undefined;
+
+  return {
+    ...step,
+    name: typeof step.name === "string" && step.name.trim() ? step.name : "Define Hook",
+    defineHookType,
+    defineHookVarName: rawVarName,
+    ...(defineHookSetterName ? { defineHookSetterName } : {}),
+    ...(defineHookDeps ? { defineHookDeps } : {}),
   };
 }

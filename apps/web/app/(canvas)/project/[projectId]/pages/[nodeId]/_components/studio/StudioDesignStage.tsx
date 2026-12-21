@@ -10,6 +10,8 @@ import {
   StudioFrameNode,
   StudioNode,
   StudioNodeLayoutPatch,
+  ThemeDesignTokens,
+  buildThemePreviewCssVars,
   findParentFrame,
   findStudioNodeById,
   isDescendantOf,
@@ -88,6 +90,7 @@ export interface StudioDesignStageProps {
   activeOverlayNodeId: string | null;
   viewport: StudioBreakpoint;
   darkPreview: boolean;
+  themeTokens?: ThemeDesignTokens;
   motionReplayKey: number;
   customComponents: CustomStudioComponent[];
   devicePreview?: boolean;
@@ -162,6 +165,7 @@ export function StudioDesignStage({
   activeOverlayNodeId,
   viewport,
   darkPreview,
+  themeTokens,
   motionReplayKey,
   customComponents,
   devicePreview = false,
@@ -1506,8 +1510,13 @@ export function StudioDesignStage({
     selectedStudioNode?.id !== studioRoot.id &&
     !selectedStudioNode?.locked;
 
+  const themeStyle = useMemo(
+    () => buildThemePreviewCssVars(themeTokens, darkPreview) as React.CSSProperties,
+    [themeTokens, darkPreview],
+  );
+
   return (
-    <StudioPreviewThemeContext.Provider value={{ darkPreview }}>
+    <StudioPreviewThemeContext.Provider value={{ darkPreview, themeStyle }}>
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#111113]">
         {/* Next.js App Router Segment Breadcrumb + Stage Controls */}
         <div className="px-3 py-1.5 border-b border-white/10 bg-[#18181b] flex flex-wrap items-center justify-between gap-2 shrink-0 select-none">
@@ -1680,6 +1689,7 @@ export function StudioDesignStage({
                     zoom={deviceZoom}
                     stageSize={stageSize}
                     darkPreview={darkPreview}
+                    themeStyle={themeStyle}
                     pageTitle={pageTitle}
                     pageUrl={pageUrl}
                     onReplayMotion={onReplayMotion}
@@ -1727,9 +1737,12 @@ export function StudioDesignStage({
                           <div
                             className={cn(
                               "border border-black/15 shadow-2xl overflow-visible flex flex-col",
-                              darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
+                              darkPreview
+                                ? "dark bg-background text-foreground"
+                                : "bg-background text-foreground",
                             )}
                             style={{
+                              ...themeStyle,
                               width: `${BREAKPOINT_WIDTH_PX[bp]}px`,
                               ...(abMinHeight ? { minHeight: abMinHeight } : {}),
                             }}
@@ -1770,13 +1783,16 @@ export function StudioDesignStage({
                   <div
                     className={cn(
                       "w-full border border-black/15 shadow-2xl overflow-visible flex flex-col relative",
-                      darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
+                      darkPreview
+                        ? "dark bg-background text-foreground"
+                        : "bg-background text-foreground",
                     )}
-                    style={
-                      resolveOuterArtboardMinHeight(viewport)
+                    style={{
+                      ...themeStyle,
+                      ...(resolveOuterArtboardMinHeight(viewport)
                         ? { minHeight: resolveOuterArtboardMinHeight(viewport) }
-                        : undefined
-                    }
+                        : {}),
+                    }}
                   >
                     {renderComposedBreakpoint(viewport, `single-${viewport}`)}
 
@@ -1788,6 +1804,7 @@ export function StudioDesignStage({
                         "pointer-events-none absolute inset-0 z-50 overflow-hidden",
                         darkPreview ? "dark" : undefined,
                       )}
+                      style={themeStyle}
                     />
 
                     {/* Overlay Sub-Artboard Modal scoped to the single-breakpoint artboard */}
@@ -1878,6 +1895,7 @@ export function StudioDesignStage({
                   "pointer-events-none absolute inset-0 z-50 overflow-hidden",
                   darkPreview ? "dark" : undefined,
                 )}
+                style={themeStyle}
               />
             )}
           </div>

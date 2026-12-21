@@ -2,6 +2,7 @@ import { PageInfo, LinkedRealtimeConnectionInfo } from "./types";
 import {
   AUTH_FRAMEWORK_BETTER_AUTH,
   DEFAULT_AUTH_FRAMEWORK,
+  resolveThemeTokens,
 } from "@workspace/canvas";
 import {
   CompiledFile,
@@ -14,6 +15,7 @@ import {
   ConditionNode,
   Endpoint,
   SidebarGroupConfig,
+  ThemeDesignTokens,
 } from "@workspace/canvas/types";
 import { labelToSlug, slugToComponentName } from "./slugUtils";
 import { generateLayoutEventsDrawer } from "./page-generators";
@@ -28,6 +30,7 @@ export function generateRootLayout(
   hasProviders: boolean = false,
   hasEventsDrawer: boolean = false,
   studioShellName?: string,
+  themeTokens?: ThemeDesignTokens,
 ): string {
   const navBar = !studioShellName && showNav && pagesNavLinks && pagesNavLinks.trim().length > 0
     ? `\n        <nav className="border-b border-border bg-background/80 backdrop-blur sticky top-0 z-50 px-6 py-3">
@@ -42,6 +45,55 @@ export function generateRootLayout(
         </nav>`
     : "";
 
+  const resolvedTheme = resolveThemeTokens(themeTokens);
+  const darkModeDefault = resolvedTheme.darkModeDefault;
+  const useSansFont = Boolean(themeTokens?.fontSans && resolvedTheme.fontSans.nextFontName);
+  const useMonoFont = Boolean(themeTokens?.fontMono && resolvedTheme.fontMono.nextFontName);
+  const fontImports: string[] = [];
+  const fontSetupLines: string[] = [];
+  const fontVarClasses: string[] = [];
+
+  if (useSansFont && resolvedTheme.fontSans.nextFontName) {
+    fontImports.push(resolvedTheme.fontSans.nextFontName);
+    const weightsArg = resolvedTheme.fontSans.weights
+      ? `, weight: ${JSON.stringify(resolvedTheme.fontSans.weights)}`
+      : "";
+    fontSetupLines.push(
+      `const fontSans = ${resolvedTheme.fontSans.nextFontName}({ subsets: ["latin"], variable: "--font-sans"${weightsArg} });`,
+    );
+    fontVarClasses.push("${fontSans.variable}");
+  }
+  if (useMonoFont && resolvedTheme.fontMono.nextFontName) {
+    if (!fontImports.includes(resolvedTheme.fontMono.nextFontName)) {
+      fontImports.push(resolvedTheme.fontMono.nextFontName);
+    }
+    const weightsArg = resolvedTheme.fontMono.weights
+      ? `, weight: ${JSON.stringify(resolvedTheme.fontMono.weights)}`
+      : "";
+    fontSetupLines.push(
+      `const fontMono = ${resolvedTheme.fontMono.nextFontName}({ subsets: ["latin"], variable: "--font-mono"${weightsArg} });`,
+    );
+    fontVarClasses.push("${fontMono.variable}");
+  }
+
+  const googleFontImportLine =
+    fontImports.length > 0
+      ? `\nimport { ${fontImports.join(", ")} } from "next/font/google";`
+      : "";
+  const fontSetupBlock =
+    fontSetupLines.length > 0 ? `\n${fontSetupLines.join("\n")}\n` : "";
+
+  const htmlClassTokens: string[] = [];
+  if (darkModeDefault) {
+    htmlClassTokens.push("dark");
+  }
+  const htmlClassAttr =
+    fontVarClasses.length > 0
+      ? ` className={\`${[...htmlClassTokens, ...fontVarClasses].join(" ")}\`}`
+      : htmlClassTokens.length > 0
+        ? ` className="${htmlClassTokens.join(" ")}"`
+        : "";
+
   const providersImport = hasProviders ? `\nimport { AppProviders } from "./providers";` : "";
   const drawerImport = hasEventsDrawer ? `\nimport { LayoutEventsDrawer } from "./_components/LayoutEventsDrawer";` : "";
   const studioShellImport = studioShellName ? `\nimport { ${studioShellName} } from "./_components/${studioShellName}";` : "";
@@ -52,9 +104,9 @@ export function generateRootLayout(
     ? `<AppProviders>${innerChildren}</AppProviders>`
     : innerChildren;
 
-  return `import type { Metadata } from "next";${!studioShellName && showNav && pagesNavLinks ? `\nimport Link from "next/link";` : ""}${providersImport}${drawerImport}${studioShellImport}
-import "@workspace/ui/globals.css";
-
+  return `import type { Metadata } from "next";${googleFontImportLine}${!studioShellName && showNav && pagesNavLinks ? `\nimport Link from "next/link";` : ""}${providersImport}${drawerImport}${studioShellImport}
+import "./globals.css";
+${fontSetupBlock}
 export const metadata: Metadata = {
   title: "${projectName}",
   description: "${projectName} generated with Dezign2App",
@@ -66,7 +118,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en"${htmlClassAttr} suppressHydrationWarning>
       <body className="bg-background text-foreground min-h-screen antialiased flex flex-col font-sans">${navBar}
         <div className="flex-1 flex flex-col min-h-0">
           ${childrenJsx}

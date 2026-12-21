@@ -120,6 +120,7 @@ interface DevicePreviewFrameProps {
   zoom: DeviceZoomMode;
   stageSize: { width: number; height: number };
   darkPreview: boolean;
+  themeStyle?: React.CSSProperties;
   pageTitle: string;
   pageUrl: string;
   onReplayMotion?: () => void;
@@ -135,6 +136,7 @@ export function DevicePreviewFrame({
   zoom,
   stageSize,
   darkPreview,
+  themeStyle,
   pageTitle,
   pageUrl,
   onReplayMotion,
@@ -404,13 +406,18 @@ export function DevicePreviewFrame({
                 onScroll={syncScrollMetrics}
                 className={cn(
                   "w-full h-full relative flex flex-col",
-                  darkPreview ? "dark bg-background text-foreground" : "bg-white text-zinc-900",
+                  darkPreview
+                    ? "dark bg-background text-foreground"
+                    : themeStyle
+                      ? "bg-background text-foreground"
+                      : "bg-white text-zinc-900",
                   scrollMode === "scrollable"
                     ? showScrollbar
                       ? "overflow-y-auto overflow-x-hidden [scrollbar-width:thin]"
                       : "overflow-y-auto overflow-x-hidden [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
                     : "overflow-hidden",
                 )}
+                style={themeStyle}
               >
                 <div
                   ref={contentMeasureRef}
@@ -432,6 +439,7 @@ export function DevicePreviewFrame({
                   "pointer-events-none absolute inset-0 z-50 overflow-hidden",
                   darkPreview ? "dark" : undefined,
                 )}
+                style={themeStyle}
               />
 
               {/* Above-the-fold overflow hint when locked */}

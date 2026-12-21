@@ -1,5 +1,23 @@
-import { CompiledFile, NodeDependencyItem } from "@workspace/canvas/types";
+import { CompiledFile, NodeDependencyItem, ThemeDesignTokens } from "@workspace/canvas/types";
+import { formatCssVarsLines, resolveThemeTokens } from "@workspace/canvas";
 import { BackendNode } from "@/types/canvas";
+
+function hasConfiguredThemeTokens(tokens?: ThemeDesignTokens): boolean {
+  if (!tokens) return false;
+  return Boolean(
+    tokens.presetId ||
+      tokens.primaryColor ||
+      tokens.primaryForeground ||
+      tokens.backgroundColor ||
+      tokens.cardColor ||
+      tokens.borderColor ||
+      tokens.radiusRem !== undefined ||
+      tokens.fontSans ||
+      tokens.fontMono ||
+      (tokens.light && Object.keys(tokens.light).length > 0) ||
+      (tokens.dark && Object.keys(tokens.dark).length > 0),
+  );
+}
 
 export function generateProjectConfigFiles(
   appSlug: string = "web-app",
@@ -11,6 +29,7 @@ export function generateProjectConfigFiles(
   hasSocketIoClient: boolean = false,
   wsClientPackageNames: string[] = [],
   port: string = "3000",
+  themeTokens?: ThemeDesignTokens,
 ): CompiledFile[] {
   const hasTrans =
     hasTransformers ||
@@ -217,9 +236,25 @@ export default nextConfig;
     {
       filename: "app/globals.css",
       language: "css",
-      content: `@import "@workspace/ui/globals.css";
+      content: (() => {
+        const hasOverrides = hasConfiguredThemeTokens(themeTokens);
+        const resolved = resolveThemeTokens(themeTokens);
+        const themeOverridesBlock = hasOverrides
+          ? `
+:root {
+${formatCssVarsLines(resolved.light, { radiusRem: resolved.radiusRem })}
+}
 
+.dark {
+${formatCssVarsLines(resolved.dark)}
+}
+`
+          : "";
+        return `@import "@workspace/ui/globals.css";
+${themeOverridesBlock}
 @theme inline {
+  --font-sans: ${resolved.fontSans.cssFamily};
+  --font-mono: ${resolved.fontMono.cssFamily};
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -229,7 +264,8 @@ export default nextConfig;
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
 }
-`,
+`;
+      })(),
     },
   ];
 }

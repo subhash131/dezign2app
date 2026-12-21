@@ -41,13 +41,6 @@ import { compileUiPackage } from "@/lib/compiler/compileUiPackage";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { isElectron, getElectronAPI } from "@/lib/electron";
 import { Button } from "@workspace/ui/components/button";
-import { Input } from "@workspace/ui/components/input";
-import { Label } from "@workspace/ui/components/label";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@workspace/ui/components/popover";
 import {
   Select,
   SelectContent,
@@ -78,6 +71,7 @@ import {
   RotateCw,
   Rows,
   Save,
+  SlidersHorizontal,
   Smartphone,
   Square,
   Sun,
@@ -98,6 +92,7 @@ import {
   getDevicePresetById,
 } from "./DevicePreviewFrame";
 import { StudioRightInspector } from "./StudioRightInspector";
+import { StudioThemeSidebar } from "./StudioThemeSidebar";
 import { CustomComponentDialog } from "./CustomComponentDialog";
 import {
   StudioDocumentRecord,
@@ -398,13 +393,14 @@ export function WebpageStudioWorkspace({
     () => mergeStudioDocumentsIntoNodes(allNodes, studioDocsMap),
     [allNodes, studioDocsMap],
   );
-  const effectiveWebAppNode = useMemo(
-    () =>
-      webAppNode
-        ? effectiveAllNodes.find((n) => n.id === webAppNode.id) || webAppNode
-        : null,
-    [webAppNode, effectiveAllNodes],
-  );
+  const effectiveWebAppNode = useMemo(() => {
+    if (webAppNode) {
+      return effectiveAllNodes.find((n) => n.id === webAppNode.id) || webAppNode;
+    }
+    const webApps = effectiveAllNodes.filter((n) => n.type === "webApp");
+    if (webApps.length === 1) return webApps[0]!;
+    return null;
+  }, [webAppNode, effectiveAllNodes]);
   const effectiveEntryPageNode = useMemo(
     () => effectiveAllNodes.find((n) => n.id === pageNode.id) || pageNode,
     [effectiveAllNodes, pageNode],
@@ -555,13 +551,17 @@ export function WebpageStudioWorkspace({
       // Ignore storage errors
     }
   }, [projectId, stageZoom]);
-  const [darkPreview, setDarkPreview] = useState(true);
+  const [darkPreview, setDarkPreview] = useState(
+    () => webAppNode?.data?.themeTokens?.darkModeDefault ?? true,
+  );
+  const hasManualDarkPreviewRef = useRef(false);
   const [motionReplayKey, setMotionReplayKey] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
   const [activeDrag, setActiveDrag] = useState<ActiveStudioDrag | null>(null);
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
+  const [rightSidebarMode, setRightSidebarMode] = useState<"inspector" | "theme">("inspector");
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(LEFT_SIDEBAR_DEFAULT_WIDTH);
   const [rightSidebarWidth, setRightSidebarWidth] = useState(RIGHT_SIDEBAR_DEFAULT_WIDTH);
   const workspaceBodyRef = useRef<HTMLDivElement | null>(null);
@@ -590,8 +590,19 @@ export function WebpageStudioWorkspace({
 
   const customComponents: CustomStudioComponent[] =
     effectiveWebAppNode?.data?.customComponents || [];
-  const themeTokens: ThemeDesignTokens =
-    effectiveWebAppNode?.data?.themeTokens || {};
+  const themeTokens: ThemeDesignTokens = useMemo(
+    () => effectiveWebAppNode?.data?.themeTokens || {},
+    [effectiveWebAppNode?.data?.themeTokens],
+  );
+
+  useEffect(() => {
+    if (
+      !hasManualDarkPreviewRef.current &&
+      themeTokens.darkModeDefault !== undefined
+    ) {
+      setDarkPreview(themeTokens.darkModeDefault);
+    }
+  }, [themeTokens.darkModeDefault]);
 
   const appRouterEntries = useMemo(
     () => listWebAppRouterEntries(effectiveWebAppNode, effectiveAllNodes, allEdges),
@@ -1429,6 +1440,12 @@ export function WebpageStudioWorkspace({
           updatedAt: now,
         },
       }));
+      useBackendCanvasStore.getState().updateNode(effectiveWebAppNode.id, {
+        data: {
+          ...effectiveWebAppNode.data,
+          themeTokens: nextTokens,
+        },
+      });
       void upsertStudioDocument({
         projectId: projectId as Id<"projects">,
         nodeId: effectiveWebAppNode.id,
@@ -1864,7 +1881,10 @@ export function WebpageStudioWorkspace({
             variant="ghost"
             size="sm"
             className="h-7 px-2 text-[11px] gap-1"
-            onClick={() => setDarkPreview((d) => !d)}
+            onClick={() => {
+              hasManualDarkPreviewRef.current = true;
+              setDarkPreview((d) => !d);
+            }}
           >
             {darkPreview ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
             <span>{darkPreview ? "Dark" : "Light"}</span>
@@ -1882,43 +1902,29 @@ export function WebpageStudioWorkspace({
             <span>Motion</span>
           </Button>
 
-          {webAppNode && (
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-[11px] gap-1">
-                  <Palette className="w-3.5 h-3.5" />
-                  <span>Theme</span>
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-64 space-y-3" align="start">
-                <div className="text-xs font-semibold">Project Shadcn Tokens</div>
-                <div className="space-y-1">
-                  <Label className="text-[11px]">Primary Color (CSS / OKLCH / Hex)</Label>
-                  <Input
-                    value={themeTokens.primaryColor || ""}
-                    onChange={(e) =>
-                      handleUpdateThemeTokens({ primaryColor: e.target.value || undefined })
-                    }
-                    placeholder="oklch(0.21 0.006 285.885)"
-                    className="h-7 text-xs font-mono"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-[11px]">Radius (rem)</Label>
-                  <Input
-                    type="number"
-                    step={0.125}
-                    min={0}
-                    max={1.5}
-                    value={themeTokens.radiusRem ?? 0.625}
-                    onChange={(e) =>
-                      handleUpdateThemeTokens({ radiusRem: Number(e.target.value) })
-                    }
-                    className="h-7 text-xs font-mono"
-                  />
-                </div>
-              </PopoverContent>
-            </Popover>
+          {effectiveWebAppNode && (
+            <Button
+              type="button"
+              variant={
+                rightSidebarMode === "theme" && !rightSidebarCollapsed
+                  ? "secondary"
+                  : "ghost"
+              }
+              size="sm"
+              className="h-7 px-2 text-[11px] gap-1"
+              onClick={() => {
+                if (rightSidebarMode === "theme" && !rightSidebarCollapsed) {
+                  setRightSidebarMode("inspector");
+                } else {
+                  setRightSidebarMode("theme");
+                  setRightSidebarCollapsed(false);
+                }
+              }}
+              title="Open App Theme Config Sidebar"
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span>Theme</span>
+            </Button>
           )}
         </div>
 
@@ -2136,6 +2142,7 @@ export function WebpageStudioWorkspace({
           activeOverlayNodeId={activeOverlayNodeId}
           viewport={viewport}
           darkPreview={darkPreview}
+          themeTokens={themeTokens}
           motionReplayKey={motionReplayKey}
           customComponents={customComponents}
           devicePreview={devicePreview}
@@ -2172,29 +2179,84 @@ export function WebpageStudioWorkspace({
           containerRef={workspaceBodyRef}
           onWidthChange={setRightSidebarWidth}
         >
-          <StudioRightInspector
-            className="w-full"
-            selectedNode={selectedNode}
-            selectedNodeIds={selectedNodeIds}
-            studioRoot={studioRoot}
-            isRootNode={selectedNode?.id === studioRoot.id}
-            viewport={viewport}
-            sections={activeSections}
-            appRouterEntries={appRouterEntries}
-            onSelectNode={handleSelectNode}
-            onUpdateNode={handleUpdateNode}
-            onDeleteNode={handleDeleteNode}
-            onDeleteSelection={handleDeleteSelection}
-            onDuplicateNode={handleDuplicateNode}
-            onWrapInFrame={handleWrapInFrame}
-            onGroupSelection={handleGroupSelection}
-            onUnwrapFrame={handleUnwrapFrame}
-            onOpenOverlayArtboard={(nId) => setActiveOverlayNodeId(nId)}
-            onSaveAsCustomComponent={(b) => {
-              setCustomSourceBinding(b);
-              setCustomModalOpen(true);
-            }}
-          />
+          <div className="w-full h-full flex flex-col overflow-hidden">
+            {effectiveWebAppNode && (
+              <div className="px-2 py-1.5 border-b border-sidebar-border bg-sidebar/95 flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setRightSidebarMode("inspector")}
+                  className={cn(
+                    "flex-1 flex items-center justify-center gap-1.5 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors",
+                    rightSidebarMode === "inspector"
+                      ? "bg-background text-foreground shadow-xs border border-border/60"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>Inspector</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightSidebarMode("theme")}
+                  className={cn(
+                    "flex-1 flex items-center justify-center gap-1.5 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors",
+                    rightSidebarMode === "theme"
+                      ? "bg-background text-foreground shadow-xs border border-border/60"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Palette className="w-3 h-3" />
+                  <span>App Theme</span>
+                </button>
+              </div>
+            )}
+
+            {rightSidebarMode === "theme" && effectiveWebAppNode ? (
+              <StudioThemeSidebar
+                className="w-full flex-1 min-h-0"
+                appName={effectiveWebAppNode.data?.label || "Web App"}
+                appSlug={
+                  effectiveWebAppNode.data?.appSlug ||
+                  (effectiveWebAppNode.data?.label
+                    ? effectiveWebAppNode.data.label
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, "-")
+                    : "web-app")
+                }
+                themeTokens={themeTokens}
+                previewDark={darkPreview}
+                onPreviewDarkChange={(nextDark) => {
+                  hasManualDarkPreviewRef.current = true;
+                  setDarkPreview(nextDark);
+                }}
+                onUpdateThemeTokens={handleUpdateThemeTokens}
+              />
+            ) : (
+              <StudioRightInspector
+                className="w-full flex-1 min-h-0"
+                selectedNode={selectedNode}
+                selectedNodeIds={selectedNodeIds}
+                studioRoot={studioRoot}
+                isRootNode={selectedNode?.id === studioRoot.id}
+                viewport={viewport}
+                sections={activeSections}
+                appRouterEntries={appRouterEntries}
+                onSelectNode={handleSelectNode}
+                onUpdateNode={handleUpdateNode}
+                onDeleteNode={handleDeleteNode}
+                onDeleteSelection={handleDeleteSelection}
+                onDuplicateNode={handleDuplicateNode}
+                onWrapInFrame={handleWrapInFrame}
+                onGroupSelection={handleGroupSelection}
+                onUnwrapFrame={handleUnwrapFrame}
+                onOpenOverlayArtboard={(nId) => setActiveOverlayNodeId(nId)}
+                onSaveAsCustomComponent={(b) => {
+                  setCustomSourceBinding(b);
+                  setCustomModalOpen(true);
+                }}
+              />
+            )}
+          </div>
         </ResizableStudioSidebar>
       </div>
 

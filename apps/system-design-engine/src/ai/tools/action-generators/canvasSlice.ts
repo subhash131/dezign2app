@@ -2,11 +2,14 @@ import {
   databaseDataSchema,
   endpointSchema,
   entityDataSchema,
+  getHookOutHandle,
+  getSectionHookInHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionInHandle,
   getWebPageActionOutHandle,
+  hookNodeDataSchema,
   kafkaDataSchema,
   stateStoreNodeDataSchema,
   storageDataSchema,
@@ -117,6 +120,15 @@ export function sliceFrontendContext(
       ? parsed.data.sections
           .map((s) => {
             const states = (s.stateObjects ?? []).map((st) => st.name).join(",");
+            const hookRefs = (s.hookRefs ?? [])
+              .map(
+                (r) =>
+                  `${r.hookName || r.hookId}(node=${r.hookNodeId}, in="${getSectionHookInHandle(s.id, r.hookId)}")`,
+              )
+              .join(",");
+            const localHooks = (s.localHooks ?? [])
+              .map((h) => `${h.id}:${h.name}:${h.hookType}`)
+              .join(",");
             const acts = (s.actions ?? [])
               .map((a) =>
                 a.id
@@ -124,11 +136,31 @@ export function sliceFrontendContext(
                   : a.name,
               )
               .join(",");
-            return `${s.id}:"${s.name}"(states=[${states}],actions=[${acts}])`;
+            return `${s.id}:"${s.name}"(states=[${states}],hookRefs=[${hookRefs}],localHooks=[${localHooks}],actions=[${acts}])`;
           })
           .join("; ")
       : "";
-    lines.push(`WebPage ${p.id} "${label}" route="${route}" sections=[${sections}]`);
+    const pageLocalHooks =
+      parsed.success && parsed.data.localHooks?.length
+        ? ` localHooks=[${parsed.data.localHooks.map((h) => `${h.id}:${h.name}:${h.hookType}`).join(",")}]`
+        : "";
+    lines.push(`WebPage ${p.id} "${label}" route="${route}" zone=${parsed.success ? parsed.data.zoneId ?? "" : ""}${pageLocalHooks} sections=[${sections}]`);
+  }
+
+  const hookNodes = nodes.filter((n) => n.type === "hook");
+  if (hookNodes.length > 0) {
+    lines.push("HookNodes:");
+    for (const h of hookNodes) {
+      const parsed = hookNodeDataSchema.safeParse(h.data);
+      const scope = parsed.success ? parsed.data.scope ?? "zone" : "zone";
+      const zoneId = parsed.success ? parsed.data.zoneId ?? "" : "";
+      const items = parsed.success && parsed.data.reactHooks
+        ? parsed.data.reactHooks
+            .map((item) => `${item.id}:${item.name}:${item.hookType}(out="${getHookOutHandle(item.id)}")`)
+            .join(", ")
+        : "";
+      lines.push(`- ${h.id} scope=${scope} zoneId=${zoneId} reactHooks=[${items}]`);
+    }
   }
 
   const stores = nodes.filter((n) => n.type === "state_store");

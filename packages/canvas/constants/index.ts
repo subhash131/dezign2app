@@ -15,3 +15,4 @@ export * from "./storage";
 export * from "./envVars";
 export * from "./handles";
 export * from "./hooks";
+export * from "./theme";

@@ -6,13 +6,18 @@ import {
   computeWebPageRenameEffects,
   generateCanvasId,
   getWebAppZoneHandleId,
+  hookItemSchema,
+  hookReducerActionSchema,
   normalizePageRoute,
+  reactHookTypeSchema,
   validateWebAppPageConnection,
   WEB_PAGE_IN_HANDLE,
   WEBSOCKET_HANDLE_PREFIXES,
   type EdgeLike,
+  type HookItem,
   type NodeLike,
 } from "@workspace/canvas";
+import { buildNormalizedHookItem, type HookItemDraftInput } from "../../hookHelpers";
 import { computeNextTierPosition } from "../../../layout/tierLayout";
 import {
   convexPatchNodeData,
@@ -442,12 +447,56 @@ export const upsertWebPageTool = tool(
           ? existing.data.websocketEnabled
           : undefined);
 
+    const parsedPrevLocalHooks = z.array(hookItemSchema).safeParse(existing?.data?.localHooks);
+    const prevPageLocalHooks: HookItem[] = parsedPrevLocalHooks.success
+      ? parsedPrevLocalHooks.data
+      : [];
+    const removePageHookNames = new Set(
+      (input.removeLocalHookNames ?? []).map((n) => n.trim().toLowerCase()).filter(Boolean),
+    );
+    let workingPageLocalHooks: HookItem[] = input.clearLocalHooks
+      ? []
+      : prevPageLocalHooks.filter(
+          (h) => !removePageHookNames.has(h.name.trim().toLowerCase()),
+        );
+    for (const draft of input.localHooks ?? []) {
+      const existingLocal = workingPageLocalHooks.find(
+        (h) =>
+          (draft.id && h.id === draft.id) ||
+          h.name.trim().toLowerCase() === draft.name.trim().toLowerCase(),
+      );
+      const builtLocal = buildNormalizedHookItem(
+        draft as HookItemDraftInput,
+        "page",
+        existingLocal,
+      );
+      if (!builtLocal.ok) {
+        return JSON.stringify({
+          ok: false,
+          error: "invalid_page_hook_scope",
+          message: builtLocal.error,
+        });
+      }
+      workingPageLocalHooks = existingLocal
+        ? workingPageLocalHooks.map((h) =>
+            h.id === existingLocal.id ? builtLocal.hook : h,
+          )
+        : [...workingPageLocalHooks, builtLocal.hook];
+    }
+    const hasPageLocalHooksField =
+      workingPageLocalHooks.length > 0 ||
+      input.localHooks !== undefined ||
+      input.clearLocalHooks === true ||
+      (input.removeLocalHookNames?.length ?? 0) > 0 ||
+      prevPageLocalHooks.length > 0;
+
     const mergedData = {
       ...(existing ? { ...existing.data, ...built } : built),
       ...(websocketEnabled !== undefined ? { websocketEnabled } : {}),
       ...(resolvedWsListeners.length > 0 || input.websocketListeners !== undefined
         ? { websocketListeners: resolvedWsListeners }
         : {}),
+      ...(hasPageLocalHooksField ? { localHooks: workingPageLocalHooks } : {}),
     };
     const effectiveWebAppId = input.webAppNodeId || targetWebApp?.id;
 
@@ -703,6 +752,32 @@ export const upsertWebPageTool = tool(
         .describe(
           "WebSocketNode client listeners subscribed by this WebPage (auto-wires ws-client-listen-out-<id> -> ws-client-listen-in-<websocketListenerId>)",
         ),
+      localHooks: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            name: z.string(),
+            hookType: reactHookTypeSchema.default("useState"),
+            description: z.string().optional(),
+            valueType: z.string().optional(),
+            setterName: z.string().optional(),
+            initialValue: z.string().optional(),
+            deps: z.array(z.string()).optional(),
+            effectTrigger: z.enum(["mount", "deps", "render"]).optional(),
+            providerName: z.string().optional(),
+            actions: z
+              .array(hookReducerActionSchema.extend({ id: z.string().optional() }))
+              .optional(),
+            logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
+            prompt: z.string().optional(),
+            code: z.string().optional(),
+            actionSteps: z.array(z.any()).optional(),
+          }),
+        )
+        .optional()
+        .describe("Page-scoped React hooks (useState, useMemo, useEffect, useCallback, useContext, etc.)"),
+      removeLocalHookNames: z.array(z.string()).optional(),
+      clearLocalHooks: z.boolean().optional(),
     }),
   },
 );

@@ -3,22 +3,24 @@ import {
   configureApiCallStep,
   configureAuthActionStep,
   configureBrowserStorageStep,
+  configureDefineHookStep,
   configureFrontendTransformStep,
+  configureHookCallStep,
   configureNavigationStep,
   configureNotificationStep,
   configureStateMutationStep,
   configureStoragePutStep,
   configureWebRtcEmitActionStep,
   configureWebSocketEmitActionStep,
+  type EnrichFrontendStepContext,
 } from "./handlers";
-import type {
-  FrontendActionStepLike,
-  FrontendStepContext,
-} from "@workspace/types";
+import type { FrontendActionStepLike } from "@workspace/types";
+
+export type { EnrichFrontendStepContext };
 
 type FrontendStepConfigurator = (
   step: FrontendActionStepLike,
-  ctx: FrontendStepContext,
+  ctx: EnrichFrontendStepContext,
 ) => FrontendActionStepLike;
 
 const FRONTEND_STEP_CONFIGURATORS: Record<string, FrontendStepConfigurator> = {
@@ -26,6 +28,8 @@ const FRONTEND_STEP_CONFIGURATORS: Record<string, FrontendStepConfigurator> = {
   auth: configureAuthActionStep,
   storage_put: configureStoragePutStep,
   state_mutation: configureStateMutationStep,
+  hook_call: configureHookCallStep,
+  define_hook: (step) => configureDefineHookStep(step),
   browser_storage: (step) => configureBrowserStorageStep(step),
   navigation: configureNavigationStep,
   transform: configureFrontendTransformStep,
@@ -40,7 +44,7 @@ const FRONTEND_STEP_CONFIGURATORS: Record<string, FrontendStepConfigurator> = {
  */
 export function enrichActionSteps(
   steps: readonly FrontendActionStepLike[],
-  ctx: FrontendStepContext,
+  ctx: EnrichFrontendStepContext,
 ): FrontendActionStepLike[] {
   return steps.map((raw, idx) => {
     let step: FrontendActionStepLike = {

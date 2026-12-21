@@ -6,6 +6,7 @@ import {
   connectEmailEdgeTool,
   connectForeignKeyEdgeTool,
   connectGraphNodesTool,
+  connectHookEdgeTool,
   connectIdentityEdgeTool,
   connectLangGraphEdgeTool,
   connectMessagingEdgeTool,
@@ -130,6 +131,8 @@ export const FRONTEND_SECTIONS_TOOLS = [
   upsertWebPageSectionTool,
   upsertPageRefTool,
   upsertStateStoreTool,
+  upsertCustomHookTool,
+  connectHookEdgeTool,
   upsertTypesNodeTool,
 ];
 

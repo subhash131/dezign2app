@@ -63,6 +63,7 @@ import {
   ALL_EDGE_TOOLS,
   configureAuthTool,
   configureTransformerPackagesTool,
+  connectHookEdgeTool,
   designWebAppAndPagesTool,
   inspectCanvasGraphTool,
   manageWebAppZoneTool,
@@ -379,7 +380,7 @@ STRICT RULES:
   },
   webPage: {
     nodeName: "webPageAgent",
-    architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (routes, zone layouts, page sections, UI actions/components, rendered stateObjects[]).`,
+    architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (routes, zone layouts, page sections, hookRefs & localHooks, UI actions/components, rendered stateObjects[]).`,
     fallbackPattern: /\b(webpage|web\s*page|page|layout|section|button|action|ui|click|submit|form)\b/i,
     tools: [
       inspectCanvasGraphTool,
@@ -390,18 +391,21 @@ STRICT RULES:
       renameWebPageActionTool,
       upsertWebPageSectionTool,
       upsertStateStoreTool,
+      upsertCustomHookTool,
+      connectHookEdgeTool,
       upsertPageRefTool,
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **WebPageNode Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_WEB_PAGE}\`, \`${BACKEND_NODE_PAGE_REF}\`, page \`sections[]\`, \`actions[]\`, and WebPage \`websocketEnabled\` / \`websocketListeners[]\` / \`webrtcEnabled\` / \`webrtcListeners[]\`.
+You own ONLY \`${BACKEND_NODE_WEB_PAGE}\`, \`${BACKEND_NODE_PAGE_REF}\`, page \`sections[]\`, \`actions[]\`, section \`hookRefs[]\` / \`localHooks[]\`, page \`localHooks[]\`, and WebPage \`websocketEnabled\` / \`websocketListeners[]\` / \`webrtcEnabled\` / \`webrtcListeners[]\`.
 STRICT RULES:
 1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`.
 2. For single button/action additions on an existing section, prefer \`add_web_page_action\`. For WebSocket or WebRTC emit actions, pass \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (\`type: "websocket_emit"\`) or \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (\`type: "webrtc_emit"\`).
 3. To remove a UI component from a WebPage or layout section (e.g. \`AppTopbar\`, \`topbar\`, \`sidebar\`, \`card\`, \`button\`), ALWAYS call \`remove_web_page_component\` — NEVER use \`upsert_web_page_section\` (which only merges/adds components and does not delete them) or \`remove_graph_element\`.
 4. To **move** a UI component or action from one section to another on a WebPage or layout, ALWAYS perform BOTH steps: remove it from the source section (\`remove_web_page_component\` / \`remove_web_page_action\`) AND add it (preserving its \`componentBindings[]\`, \`actions[]\`, and \`actionSteps[]\`) to the destination section via \`upsert_web_page_section\` (or \`add_web_page_action\`).
 5. For WebPage inbound WebSocket subscriptions, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
-6. \`section.stateObjects[]\` ("Rendered Store State (Zustand)") is ONLY for **which \`StateStoreNode\` variables to render on the UI** (wired \`store-field-out-<fieldId>\` -> \`section-state-in-<secId>-<stId>\`). Background state management variables remain on \`StateStoreNode\` (\`upsert_state_store\`) and are manipulated in \`actions[]\` (\`state_mutation\` -> \`store-field-in-<fieldId>\`). Whenever adding rendered state variables to \`section.stateObjects[]\`, ensure the backing \`StateStoreNode\` exists (via \`upsert_state_store\` or \`storeName\`/\`storeId\` — \`upsert_web_page_section\` also auto-creates/updates it). To remove or clear \`section.stateObjects[]\`, call \`upsert_web_page_section\` with \`removeStateNames: [...]\` or \`clearStateObjects: true\`.`,
+6. \`section.stateObjects[]\` ("Rendered Store State (Zustand)") is ONLY for **which \`StateStoreNode\` variables to render on the UI** (wired \`store-field-out-<fieldId>\` -> \`section-state-in-<secId>-<stId>\`). Background state management variables remain on \`StateStoreNode\` (\`upsert_state_store\`) and are manipulated in \`actions[]\` (\`state_mutation\` -> \`store-field-in-<fieldId>\`). Whenever adding rendered state variables to \`section.stateObjects[]\`, ensure the backing \`StateStoreNode\` exists (via \`upsert_state_store\` or \`storeName\`/\`storeId\` — \`upsert_web_page_section\` also auto-creates/updates it). To remove or clear \`section.stateObjects[]\`, call \`upsert_web_page_section\` with \`removeStateNames: [...]\` or \`clearStateObjects: true\`.
+7. **Section & Page Hooks**: Put component-local React hooks (\`useState\`, \`useMemo\`, \`useCallback\`, \`useRef\`, \`useReducer\`, \`useEffect\`, \`useContext\`) in \`section.localHooks[]\` (via \`upsert_web_page_section\`) or page \`localHooks[]\` (via \`upsert_web_page\`). To include a shared App/Zone \`HookNode\` item inside a section, pass \`hookRefs: [{ hookNodeId, hookId | hookName }]\` to \`upsert_web_page_section\` (or call \`connect_hook_edge\` / \`upsert_custom_hook\` with \`attachToSections\`), which wires \`hook-out-<hookId>\` -> \`section-hook-in:<sectionId>:<hookId>\`. Use \`type: "hook_call"\` in \`actionSteps[]\` to call \`useState\` setters, \`useReducer\` dispatch, or custom hook functions.`,
   },
   stateStore: {
     nodeName: "stateStoreAgent",
@@ -448,21 +452,25 @@ RULES:
   },
   customHook: {
     nodeName: "customHookAgent",
-    architectSummary: `${BACKEND_NODE_HOOK} (Scoped App/Zone React hooks container).`,
+    architectSummary: `${BACKEND_NODE_HOOK} (Scoped App/Zone React hooks container: custom, useSyncExternalStore, useContext).`,
     fallbackPattern: /\b(custom\s*hook|hook)\b/i,
     tools: [
       inspectCanvasGraphTool,
       upsertCustomHookTool,
+      connectHookEdgeTool,
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **CustomHookNode Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_HOOK}\`.
+You own ONLY \`${BACKEND_NODE_HOOK}\` (App/Zone shared React hooks container).
 RULES:
-1. Create or update reusable React hooks via \`upsert_custom_hook\`.`,
+1. Create, update, or remove reusable React hooks via \`upsert_custom_hook\` and wire them to \`webPage\` sections via \`attachToSections\` or \`connect_hook_edge\`.
+2. \`HookNode\` (\`scope: "app" | "zone"\`) ONLY supports \`custom\`, \`useSyncExternalStore\`, and \`useContext\`. Component-local hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, etc.) at page/section level belong in \`WebPage\` \`localHooks\` or \`PageSection\` \`localHooks\` via \`upsert_web_page\` / \`upsert_web_page_section\`.
+3. Inside a \`hookType: "custom"\` hook's \`actionSteps[]\` (\`logicMode: "steps"\`), use \`{ type: "define_hook", defineHookType, defineHookVarName, defineHookSetterName, defineHookValueType, defineHookInitialValue, defineHookDeps, defineHookCode }\` to declare internal React hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, \`useContext\`, etc.) alongside \`api_call\`, \`transform\`, and \`state_mutation\` steps.
+4. Zone-scoped \`HookNode\`s must specify \`zoneId\` and can only connect to \`WebPage\`s in the same \`zoneId\`; App-scoped \`HookNode\`s can connect across zones.`,
   },
   edgeWiring: {
     nodeName: "edgeWiringAgent",
-    architectSummary: `Graph connections & edge schemas ONLY (typed edge tools: connect_web_page_to_zone, connect_foreign_key_edge, connect_database_edge, connect_identity_edge, connect_messaging_edge, connect_langgraph_edge, connect_websocket_edge, connect_state_store_edge, connect_storage_edge, connect_type_reference_edge, connect_payments_edge, connect_email_edge, connect_action_flow_edge, connect_service_call_edge, plus connect_graph_nodes / delete_graph_edge).`,
+    architectSummary: `Graph connections & edge schemas ONLY (typed edge tools: connect_web_page_to_zone, connect_foreign_key_edge, connect_database_edge, connect_identity_edge, connect_messaging_edge, connect_langgraph_edge, connect_websocket_edge, connect_state_store_edge, connect_hook_edge, connect_storage_edge, connect_type_reference_edge, connect_payments_edge, connect_email_edge, connect_action_flow_edge, connect_service_call_edge, plus connect_graph_nodes / delete_graph_edge).`,
     fallbackPattern: /\b(edge|wire|connect|link|disconnect|unwire|missing\s*edge|handle|events-|endpoint-in|rtc-out|ws-|foreign\s*key|payloadmapping)\b/i,
     tools: [
       inspectCanvasGraphTool,
@@ -478,6 +486,7 @@ You own ONLY graph connections using the schema-specific edge tools (upsert sema
 - \`connect_langgraph_edge\`: Service/event <-> \`langgraph\` / \`langgraph_step\` / \`llm\` (\`payloadMapping\`, \`responseExecutionMode\`, \`responseFields\`, pre/post invoke logic).
 - \`connect_websocket_edge\`: 4-section WebSocket edges (\`events-<actId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_EMIT_IN}<ceId>\`, \`${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}<wlId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}<clId>\`, \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_EMIT_OUT}<ceId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.LISTEN_IN}<lsId>\`, \`${WEBSOCKET_HANDLE_PREFIXES.EMIT_OUT}<emId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}<clId>\`, \`${WEBSOCKET_HANDLE_PREFIXES.LISTEN_OUT}<lsId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.SERVICE_WS_LISTENER_IN}<wsNodeId>-<lsId>\`, \`endpoint-out-<epId>\` -> \`${WEBSOCKET_HANDLE_PREFIXES.EMIT_IN}<emId>\` or \`${WEBSOCKET_HANDLE_PREFIXES.NODE_IN}\`). NEVER pass \`service-out\` or legacy \`rtc-in-wsl-*\`.
 - \`connect_state_store_edge\`: \`state_store\` / \`browser_storage\` <-> \`webPage\` (\`isStateSubscription\`, \`isStateMutation\`, \`storeName\`, \`fieldName\`).
+- \`connect_hook_edge\`: \`hook\` (\`hook-out-<hookId>\`) -> \`webPage\` (\`section-hook-in:<sectionId>:<hookId>\` or \`page-in\`), automatically syncing \`section.hookRefs[]\`.
 - \`connect_type_reference_edge\`: \`types\` <-> consumers / extensions (\`isTypeReference\`, \`isExtensionEdge\`, \`baseTypeName\`).
 - \`connect_storage_edge\`: \`storage\` bucket -> \`storage_operation_ref\` -> \`service\`/\`webPage\`.
 - \`connect_payments_edge\` / \`connect_email_edge\`: Creem products/discounts/webhooks and Resend templates/webhooks.

@@ -5,20 +5,36 @@ import {
   createChatMessageCustomType,
   createNavItemCustomType,
   generateCanvasId,
+  getHookOutHandle,
+  getSectionHookInHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
   getWebPageActionInHandle,
   getWebPageActionOutHandle,
+  hookItemSchema,
+  isClientOnlyHook,
   type EdgeLike,
   type EndpointLikeRecord,
+  type HookItem,
   type NodeLike,
+  type SectionHookRef,
 } from "@workspace/canvas";
 import type { FrontendActionStepLike } from "@workspace/types";
 import { z } from "zod";
 import { computeNextTierPosition } from "../../../layout/tierLayout";
-import { convexPatchNodeData, convexUpsertNode, fetchCanvasElements } from "../../../utils";
+import {
+  convexPatchNodeData,
+  convexRemoveEdge,
+  convexUpsertNode,
+  fetchCanvasElements,
+} from "../../../utils";
 import { enrichActionSteps } from "../../frontendStepConfig";
+import {
+  buildNormalizedHookItem,
+  isHookNodeAccessibleToPage,
+  type HookItemDraftInput,
+} from "../../hookHelpers";
 import {
   applyConnectionWithEffects,
   ensureCustomTypesOnGlobalNode,
@@ -630,8 +646,26 @@ function buildSectionActions(params: {
   endpoints: readonly EndpointLikeRecord[];
   stateStores: readonly NodeLike[];
   userText: string;
+  pageNodeId?: string;
+  sectionId?: string;
+  sectionLocalHooks?: readonly HookItem[];
+  pageLocalHooks?: readonly HookItem[];
+  sectionHookRefs?: readonly SectionHookRef[];
 }) {
-  const { inputActions, prevActions, builtStates, nodes, endpoints, stateStores, userText } = params;
+  const {
+    inputActions,
+    prevActions,
+    builtStates,
+    nodes,
+    endpoints,
+    stateStores,
+    userText,
+    pageNodeId,
+    sectionId,
+    sectionLocalHooks,
+    pageLocalHooks,
+    sectionHookRefs,
+  } = params;
   return (inputActions || []).map((act) => {
     const matchedPrevAction =
       !act.id && act.name
@@ -656,6 +690,11 @@ function buildSectionActions(params: {
       nodes,
       endpoints,
       sectionStates: builtStates,
+      pageNodeId,
+      sectionId,
+      sectionLocalHooks,
+      pageLocalHooks,
+      sectionHookRefs,
     });
     const derivedStoreBindings = deriveStoreActionBindings(builtSteps, stateStores);
     const scope: "section" | "item" = act.scope || "section";
@@ -722,15 +761,35 @@ async function wireSectionEdges(params: {
   endpoints: readonly EndpointLikeRecord[];
   builtStates: ReturnType<typeof buildSectionStates>;
   builtActions: ReturnType<typeof buildSectionActions>;
+  hookRefs: readonly SectionHookRef[];
+  removedHookRefs: readonly SectionHookRef[];
 }) {
-  const { convex, projectId, pageId, sectionId, nodes, edges, endpoints, builtStates, builtActions } =
-    params;
+  const {
+    convex,
+    projectId,
+    pageId,
+    sectionId,
+    nodes,
+    edges,
+    endpoints,
+    builtStates,
+    builtActions,
+    hookRefs,
+    removedHookRefs,
+  } = params;
 
   const wiredStoreBindings: Array<{
     storeNodeId: string;
     fieldId: string;
     stateId?: string;
     actionId?: string;
+    edgeId?: string;
+  }> = [];
+
+  const wiredHookRefs: Array<{
+    hookNodeId: string;
+    hookId: string;
+    hookName?: string;
     edgeId?: string;
   }> = [];
 
@@ -817,7 +876,59 @@ async function wireSectionEdges(params: {
     }
   }
 
-  return { wiredEndpoints, wiredStoreBindings, unmatchedApiCalls, wiredWebSocketEmits };
+  for (const removedRef of removedHookRefs) {
+    const sourceHandle = getHookOutHandle(removedRef.hookId);
+    const targetHandle = getSectionHookInHandle(sectionId, removedRef.hookId);
+    for (const e of edges) {
+      if (
+        e.source === removedRef.hookNodeId &&
+        e.target === pageId &&
+        e.sourceHandle === sourceHandle &&
+        e.targetHandle === targetHandle
+      ) {
+        await convexRemoveEdge(convex, projectId, e.id);
+      }
+    }
+  }
+
+  for (const ref of hookRefs) {
+    const sourceHandle = getHookOutHandle(ref.hookId);
+    const targetHandle = getSectionHookInHandle(sectionId, ref.hookId);
+    const key = `${ref.hookNodeId}::${sourceHandle}->${pageId}::${targetHandle}`;
+    if (wiredKeys.has(key)) continue;
+    const wireRes = await applyConnectionWithEffects({
+      convex,
+      projectId,
+      sourceNodeId: ref.hookNodeId,
+      targetNodeId: pageId,
+      sourceHandle,
+      targetHandle,
+      extraEdgeData: {
+        hookId: ref.hookId,
+        ...(ref.hookName ? { hookName: ref.hookName } : {}),
+        ...(ref.hookType ? { hookType: ref.hookType } : {}),
+        ...(ref.hookScope ? { hookScope: ref.hookScope } : {}),
+        sectionId,
+      },
+    });
+    if (wireRes.ok) {
+      wiredKeys.add(key);
+      wiredHookRefs.push({
+        hookNodeId: ref.hookNodeId,
+        hookId: ref.hookId,
+        ...(ref.hookName ? { hookName: ref.hookName } : {}),
+        edgeId: wireRes.edgeId,
+      });
+    }
+  }
+
+  return {
+    wiredEndpoints,
+    wiredStoreBindings,
+    wiredHookRefs,
+    unmatchedApiCalls,
+    wiredWebSocketEmits,
+  };
 }
 
 /**
@@ -865,6 +976,152 @@ export const upsertWebPageSectionTool = tool(
       existingIdx >= 0 ? readPlainObjectArray(prevSections[existingIdx]?.stateObjects) : [];
     const prevComponents =
       existingIdx >= 0 ? readPlainObjectArray(prevSections[existingIdx]?.componentBindings) : [];
+    const parsedPrevLocalHooks = z
+      .array(hookItemSchema)
+      .safeParse(existingIdx >= 0 ? prevSections[existingIdx]?.localHooks : undefined);
+    const prevLocalHooks: HookItem[] = parsedPrevLocalHooks.success
+      ? parsedPrevLocalHooks.data
+      : [];
+    const prevHookRefs: SectionHookRef[] =
+      existingIdx >= 0 && Array.isArray(prevSections[existingIdx]?.hookRefs)
+        ? (prevSections[existingIdx]!.hookRefs as SectionHookRef[])
+        : [];
+    const parsedPageLocalHooks = z.array(hookItemSchema).safeParse(page.data?.localHooks);
+    const pageLocalHooks: HookItem[] = parsedPageLocalHooks.success
+      ? parsedPageLocalHooks.data
+      : [];
+
+    // Resolve and merge section-local hooks
+    const removeLocalHookNameSet = new Set(
+      (input.removeLocalHookNames ?? [])
+        .map((n) => n.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    let workingLocalHooks: HookItem[] = input.clearLocalHooks
+      ? []
+      : prevLocalHooks.filter(
+          (h) => !removeLocalHookNameSet.has(h.name.trim().toLowerCase()),
+        );
+    for (const draft of input.localHooks ?? []) {
+      const existingLocal = workingLocalHooks.find(
+        (h) =>
+          (draft.id && h.id === draft.id) ||
+          h.name.trim().toLowerCase() === draft.name.trim().toLowerCase(),
+      );
+      const builtLocal = buildNormalizedHookItem(
+        draft as HookItemDraftInput,
+        "section",
+        existingLocal,
+      );
+      if (!builtLocal.ok) {
+        return JSON.stringify({
+          ok: false,
+          error: "invalid_section_hook_scope",
+          message: builtLocal.error,
+        });
+      }
+      workingLocalHooks = existingLocal
+        ? workingLocalHooks.map((h) => (h.id === existingLocal.id ? builtLocal.hook : h))
+        : [...workingLocalHooks, builtLocal.hook];
+    }
+
+    // Resolve and merge shared App/Zone hookRefs
+    const hookRefWarnings: string[] = [];
+    const removeRefIdSet = new Set(input.removeHookRefIds ?? []);
+    const removeRefNameSet = new Set(
+      (input.removeHookRefNames ?? []).map((n) => n.trim().toLowerCase()).filter(Boolean),
+    );
+    const retainedPrevHookRefs = input.clearHookRefs
+      ? []
+      : prevHookRefs.filter(
+          (r) =>
+            !removeRefIdSet.has(r.hookId) &&
+            !(r.hookName && removeRefNameSet.has(r.hookName.trim().toLowerCase())),
+        );
+    const removedHookRefs = prevHookRefs.filter(
+      (r) => !retainedPrevHookRefs.some((k) => k.hookNodeId === r.hookNodeId && k.hookId === r.hookId),
+    );
+
+    const hookNodes = nodes.filter((n) => n.type === "hook");
+    const resolvedNewHookRefs: SectionHookRef[] = [];
+    for (const refInput of input.hookRefs ?? []) {
+      let matchedNode: CanvasNodeRecord | undefined;
+      let matchedHook: HookItem | undefined;
+
+      if (refInput.hookNodeId) {
+        matchedNode = hookNodes.find((n) => n.id === refInput.hookNodeId);
+        if (!matchedNode) {
+          hookRefWarnings.push(`HookNode "${refInput.hookNodeId}" not found.`);
+          continue;
+        }
+        const access = isHookNodeAccessibleToPage(matchedNode, page, nodes, edges);
+        if (!access.allowed) {
+          return JSON.stringify({
+            ok: false,
+            error: "hook_scope_mismatch",
+            message: access.reason,
+          });
+        }
+        const items = Array.isArray(matchedNode.data?.reactHooks)
+          ? (matchedNode.data.reactHooks as HookItem[])
+          : [];
+        matchedHook =
+          (refInput.hookId ? items.find((h) => h.id === refInput.hookId) : undefined) ??
+          (refInput.hookName
+            ? items.find(
+                (h) =>
+                  h.name.trim().toLowerCase() === refInput.hookName!.trim().toLowerCase(),
+              )
+            : undefined);
+      } else {
+        for (const hn of hookNodes) {
+          const access = isHookNodeAccessibleToPage(hn, page, nodes, edges);
+          if (!access.allowed) continue;
+          const items = Array.isArray(hn.data?.reactHooks)
+            ? (hn.data.reactHooks as HookItem[])
+            : [];
+          const found =
+            (refInput.hookId ? items.find((h) => h.id === refInput.hookId) : undefined) ??
+            (refInput.hookName
+              ? items.find(
+                  (h) =>
+                    h.name.trim().toLowerCase() ===
+                    refInput.hookName!.trim().toLowerCase(),
+                )
+              : undefined);
+          if (found) {
+            matchedNode = hn;
+            matchedHook = found;
+            break;
+          }
+        }
+      }
+
+      if (!matchedNode || !matchedHook) {
+        hookRefWarnings.push(
+          `Shared hook "${refInput.hookName || refInput.hookId || "unknown"}" could not be resolved on any accessible App/Zone HookNode for this page.`,
+        );
+        continue;
+      }
+
+      const scope: "app" | "zone" = matchedNode.data?.scope === "app" ? "app" : "zone";
+      resolvedNewHookRefs.push({
+        hookNodeId: matchedNode.id,
+        hookId: matchedHook.id,
+        hookName: matchedHook.name,
+        hookType: matchedHook.hookType,
+        hookScope: scope,
+      });
+    }
+
+    const mergedHookRefs: SectionHookRef[] = [...retainedPrevHookRefs];
+    for (const nextRef of resolvedNewHookRefs) {
+      const idx = mergedHookRefs.findIndex(
+        (r) => r.hookNodeId === nextRef.hookNodeId && r.hookId === nextRef.hookId,
+      );
+      if (idx >= 0) mergedHookRefs[idx] = nextRef;
+      else mergedHookRefs.push(nextRef);
+    }
 
     const promotedInputStates = inferComponentBoundStateTypes(
       input.stateObjects,
@@ -912,6 +1169,11 @@ export const upsertWebPageSectionTool = tool(
       endpoints,
       stateStores,
       userText,
+      pageNodeId: page.id,
+      sectionId,
+      sectionLocalHooks: workingLocalHooks,
+      pageLocalHooks,
+      sectionHookRefs: mergedHookRefs,
     });
     const builtComponents = buildSectionComponents(
       input.componentBindings,
@@ -962,16 +1224,33 @@ export const upsertWebPageSectionTool = tool(
     const prevLoadStrategy =
       typeof prevSection?.loadStrategy === "string" ? prevSection.loadStrategy : undefined;
 
+    const hasHookRefsField =
+      mergedHookRefs.length > 0 ||
+      input.hookRefs !== undefined ||
+      input.clearHookRefs === true ||
+      (input.removeHookRefIds?.length ?? 0) > 0 ||
+      (input.removeHookRefNames?.length ?? 0) > 0 ||
+      prevHookRefs.length > 0;
+    const hasLocalHooksField =
+      workingLocalHooks.length > 0 ||
+      input.localHooks !== undefined ||
+      input.clearLocalHooks === true ||
+      (input.removeLocalHookNames?.length ?? 0) > 0 ||
+      prevLocalHooks.length > 0;
+
+    const effectiveRenderMode = input.renderMode || prevRenderMode || "client";
     const newSection = {
       id: sectionId,
       name: input.name,
-      renderMode: input.renderMode || prevRenderMode || "client",
+      renderMode: effectiveRenderMode,
       loadStrategy: input.loadStrategy || prevLoadStrategy || "eager",
       ...(input.description ? { description: input.description } : {}),
       ...(input.uiPrompt ? { uiPrompt: input.uiPrompt } : {}),
       actions: existingIdx >= 0 ? mergedActions : builtActions,
       stateObjects: existingIdx >= 0 ? mergedStates : builtStates,
       componentBindings: existingIdx >= 0 ? mergedComponents : builtComponents,
+      ...(hasHookRefsField ? { hookRefs: mergedHookRefs } : {}),
+      ...(hasLocalHooksField ? { localHooks: workingLocalHooks } : {}),
     };
 
     const nextSections =
@@ -1002,19 +1281,23 @@ export const upsertWebPageSectionTool = tool(
 
     let wiredEndpoints: Awaited<ReturnType<typeof wireSectionEdges>>["wiredEndpoints"];
     let wiredStoreBindings: Awaited<ReturnType<typeof wireSectionEdges>>["wiredStoreBindings"];
+    let wiredHookRefs: Awaited<ReturnType<typeof wireSectionEdges>>["wiredHookRefs"];
     let unmatchedApiCalls: Awaited<ReturnType<typeof wireSectionEdges>>["unmatchedApiCalls"];
     try {
-      ({ wiredEndpoints, wiredStoreBindings, unmatchedApiCalls } = await wireSectionEdges({
-        convex,
-        projectId,
-        pageId: page.id,
-        sectionId,
-        nodes,
-        edges,
-        endpoints,
-        builtStates,
-        builtActions,
-      }));
+      ({ wiredEndpoints, wiredStoreBindings, wiredHookRefs, unmatchedApiCalls } =
+        await wireSectionEdges({
+          convex,
+          projectId,
+          pageId: page.id,
+          sectionId,
+          nodes,
+          edges,
+          endpoints,
+          builtStates,
+          builtActions,
+          hookRefs: mergedHookRefs,
+          removedHookRefs,
+        }));
     } catch (err) {
       logger.error(
         `[upsert_web_page_section] wireSectionEdges failed on page=${page.id} section=${sectionId}:`,
@@ -1025,14 +1308,24 @@ export const upsertWebPageSectionTool = tool(
 
     const pageLabel = String(page.data?.label || page.data?.route || page.id);
     const pageRoute = typeof page.data?.route === "string" ? page.data.route : undefined;
-    const warnings: string[] = [];
+    const warnings: string[] = [...hookRefWarnings];
+    if (
+      effectiveRenderMode === "server" &&
+      workingLocalHooks.some((h) => isClientOnlyHook(h.hookType))
+    ) {
+      warnings.push(
+        `Section "${input.name}" has client-only localHooks while renderMode="server"; switch renderMode to "client".`,
+      );
+    }
     if (
       builtActions.length === 0 &&
       builtStates.length === 0 &&
-      builtComponents.length === 0
+      builtComponents.length === 0 &&
+      mergedHookRefs.length === 0 &&
+      workingLocalHooks.length === 0
     ) {
       warnings.push(
-        "No actions, stateObjects, or componentBindings were provided; section has no interactive triggers or UI components yet.",
+        "No actions, stateObjects, hooks, or componentBindings were provided; section has no interactive triggers or UI components yet.",
       );
     }
     if (unmatchedApiCalls.length > 0) {
@@ -1042,7 +1335,7 @@ export const upsertWebPageSectionTool = tool(
     }
 
     logger.info(
-      `[upsert_web_page_section] page=${page.id} (${pageLabel}) section=${sectionId} ("${input.name}") actions=${builtActions.length} states=${builtStates.length} components=${builtComponents.length} wired=${wiredEndpoints.length} unmatched=${unmatchedApiCalls.length}`,
+      `[upsert_web_page_section] page=${page.id} (${pageLabel}) section=${sectionId} ("${input.name}") actions=${builtActions.length} states=${builtStates.length} hookRefs=${mergedHookRefs.length} localHooks=${workingLocalHooks.length} components=${builtComponents.length} wired=${wiredEndpoints.length} unmatched=${unmatchedApiCalls.length}`,
     );
 
     return JSON.stringify({
@@ -1067,6 +1360,24 @@ export const upsertWebPageSectionTool = tool(
         ...(st.storeId ? { storeId: st.storeId, fieldId: st.fieldId } : {}),
         inHandle: getSectionStateInHandle(sectionId, st.id),
       })),
+      ...(mergedHookRefs.length > 0
+        ? {
+            hookRefs: mergedHookRefs.map((ref) => ({
+              ...ref,
+              inHandle: getSectionHookInHandle(sectionId, ref.hookId),
+            })),
+          }
+        : {}),
+      ...(workingLocalHooks.length > 0
+        ? {
+            localHooks: workingLocalHooks.map((h) => ({
+              id: h.id,
+              name: h.name,
+              hookType: h.hookType,
+              ...(h.setterName ? { setterName: h.setterName } : {}),
+            })),
+          }
+        : {}),
       componentBindings: builtComponents.map((c) => ({
         id: c.id,
         name: c.name,
@@ -1074,16 +1385,17 @@ export const upsertWebPageSectionTool = tool(
       })),
       ...(wiredEndpoints.length > 0 ? { wiredEndpoints } : {}),
       ...(wiredStoreBindings.length > 0 ? { wiredStoreBindings } : {}),
+      ...(wiredHookRefs.length > 0 ? { wiredHookRefs } : {}),
       ...(provisionedStores.length > 0 ? { provisionedStores } : {}),
       ...(unmatchedApiCalls.length > 0 ? { unmatchedApiCalls } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
-      message: `Updated section "${input.name}" on WebPage "${pageLabel}" (${page.id}): ${builtActions.length} action(s), ${builtStates.length} state(s)${removedStateCount > 0 ? `, ${removedStateCount} removed state(s)` : ""}, ${builtComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,
+      message: `Updated section "${input.name}" on WebPage "${pageLabel}" (${page.id}): ${builtActions.length} action(s), ${builtStates.length} state(s)${removedStateCount > 0 ? `, ${removedStateCount} removed state(s)` : ""}, ${mergedHookRefs.length} hookRef(s), ${workingLocalHooks.length} localHook(s), ${builtComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,
     });
   },
   {
     name: "upsert_web_page_section",
     description:
-      "Add or update a PageSection inside a WebPage node OR zone layout node (`isLayout: true`) with modern UI actions (`click`, `submit`, `onMount`, `interval`, `sse`, `websocket`), `actionSteps`, `stateObjects`, and Shadcn `componentBindings` (`sidebar`, `topbar`, `chat`, `table`, `card`, `input`, `button`, etc.). On layout nodes, you can attach `onMount` lifecycle actions (e.g. fetch profile/workspace), `click` actions (e.g. signOut, quick-create), and `SidebarActionButton` items in `sidebar` `propMappings.sidebarStaticItems` / `sidebarGroups`. Automatically wires matching `api_call` steps (`events-<actionId>` -> `endpoint-in-<endpointId>`).",
+      "Add or update a PageSection inside a WebPage node OR zone layout node (`isLayout: true`) with modern UI actions (`click`, `submit`, `onMount`, `interval`, `sse`, `websocket`, including `hook_call` steps), `actionSteps`, `stateObjects`, section `hookRefs` (shared App/Zone HookNode items), section `localHooks` (useState, useMemo, useCallback, useRef, useReducer, useEffect, useContext, etc.), and Shadcn `componentBindings` (`sidebar`, `topbar`, `chat`, `table`, `card`, `input`, `button`, etc.). Automatically wires matching `api_call` steps (`events-<actionId>` -> `endpoint-in-<endpointId>`) and `hookRefs` (`hook-out-<hookId>` -> `section-hook-in:<sectionId>:<hookId>`).",
     verboseParsingErrors: true,
     schema: z.preprocess(
       normalizeUpsertWebPageSectionInput,

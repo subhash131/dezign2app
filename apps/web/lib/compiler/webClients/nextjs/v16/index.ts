@@ -618,6 +618,7 @@ export function compileNextjsV16WebClient(
       providerSymbol: p.providerSymbol,
       importPath: p.importPath,
     })),
+    webAppNode?.data?.themeTokens,
   );
 
   if (resolvedProviders.hasProviders && resolvedProviders.file) {
@@ -770,6 +771,7 @@ export function compileNextjsV16WebClient(
       hasSocketIoClient,
       wsClientPackageNames,
       explicitPort,
+      webAppNode?.data?.themeTokens,
     ),
   );
 
@@ -955,6 +957,7 @@ export function compileNextjsV16WebClient(
       resolvedProviders.hasProviders,
       hasRootEventsDrawer,
       rootStudioShellName,
+      webAppNode?.data?.themeTokens,
     ),
   });
 

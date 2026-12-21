@@ -198,6 +198,7 @@ const DELETE_TOOLS = new Set([
 const WIRE_TOOLS = new Set([
   "connect_graph_nodes",
   "connect_web_page_to_zone",
+  "connect_hook_edge",
 ]);
 
 interface ToolOutcomeRecord {
