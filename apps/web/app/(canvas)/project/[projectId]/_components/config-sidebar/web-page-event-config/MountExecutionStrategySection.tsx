@@ -6,13 +6,15 @@ import { Badge } from "@workspace/ui/components/badge";
 import { Label } from "@workspace/ui/components/label";
 import { Input } from "@workspace/ui/components/input";
 import { cn } from "@workspace/ui/lib/utils";
-import { Zap, Globe, ShieldAlert, Check, Clock, Code2, Info } from "lucide-react";
+import { Zap, Globe, ShieldAlert, AlertCircle, Check, Clock, Code2, Info } from "lucide-react";
 
 export interface MountExecutionStrategySectionProps {
   mountConfig: MountConfig;
   onChange: (config: MountConfig) => void;
   isProtected?: boolean;
   hasEndpoint?: boolean;
+  ssrDisabledReason?: string;
+  wasAutoSwitchedToClient?: boolean;
 }
 
 export function MountExecutionStrategySection({
@@ -20,12 +22,18 @@ export function MountExecutionStrategySection({
   onChange,
   isProtected = false,
   hasEndpoint = true,
+  ssrDisabledReason,
+  wasAutoSwitchedToClient = false,
 }: MountExecutionStrategySectionProps) {
-  const currentStrategy = mountConfig?.strategy === "ssr" ? "ssr" : "client";
+  const isSsrDisabled = Boolean(ssrDisabledReason);
+  const currentStrategy = !isSsrDisabled && mountConfig?.strategy === "ssr" ? "ssr" : "client";
   const currentCacheMode = mountConfig?.cacheMode || "no-store";
   const revalidateSeconds = mountConfig?.revalidateSeconds ?? 60;
 
   const handleSelectStrategy = (strategy: "client" | "ssr") => {
+    if (strategy === "ssr" && isSsrDisabled) {
+      return;
+    }
     onChange({
       ...(mountConfig || {}),
       strategy,
@@ -103,7 +111,8 @@ export function MountExecutionStrategySection({
         {/* Server-Side (SSR) */}
         <div
           role="button"
-          tabIndex={0}
+          tabIndex={isSsrDisabled ? -1 : 0}
+          aria-disabled={isSsrDisabled ? "true" : undefined}
           onClick={() => handleSelectStrategy("ssr")}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
@@ -112,18 +121,24 @@ export function MountExecutionStrategySection({
             }
           }}
           className={cn(
-            "p-3 rounded-xl border text-left cursor-pointer transition-all flex flex-col justify-between gap-2.5",
-            currentStrategy === "ssr"
-              ? "bg-secondary/70 border-sky-500/60 ring-1 ring-sky-500/50 shadow-sm"
-              : "bg-secondary/20 border-border/40 hover:bg-secondary/40",
+            "p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-2.5",
+            isSsrDisabled
+              ? "bg-muted/20 border-border/40 opacity-50 cursor-not-allowed"
+              : currentStrategy === "ssr"
+                ? "bg-secondary/70 border-sky-500/60 ring-1 ring-sky-500/50 shadow-sm cursor-pointer"
+                : "bg-secondary/20 border-border/40 hover:bg-secondary/40 cursor-pointer",
           )}
         >
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                <Globe size={14} className="text-sky-500" /> Server-Side (SSR)
+                <Globe size={14} className={isSsrDisabled ? "text-muted-foreground" : "text-sky-500"} /> Server-Side (SSR)
               </span>
-              {currentStrategy === "ssr" ? (
+              {isSsrDisabled ? (
+                <Badge variant="outline" className="text-[9px] px-1 py-0 text-destructive border-destructive/40">
+                  Disabled
+                </Badge>
+              ) : currentStrategy === "ssr" ? (
                 <Check size={14} className="text-sky-500" />
               ) : (
                 <Badge variant="outline" className="text-[9px] px-1 py-0 text-sky-500/80 border-sky-500/30">
@@ -143,8 +158,26 @@ export function MountExecutionStrategySection({
         </div>
       </div>
 
+      {/* SSR Disabled Error / Auto-Switch Notice */}
+      {isSsrDisabled && (
+        <div
+          role="alert"
+          className="p-2.5 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-xs flex items-start gap-2"
+        >
+          <AlertCircle size={14} className="shrink-0 mt-0.5" />
+          <div className="leading-relaxed text-[11px] space-y-0.5">
+            <p className="font-semibold">
+              {wasAutoSwitchedToClient
+                ? "Auto-switched to Client (useEffect) — SSR disabled"
+                : "Server-Side (SSR) is disabled"}
+            </p>
+            <p>{ssrDisabledReason}</p>
+          </div>
+        </div>
+      )}
+
       {/* Helper cue when client strategy is active */}
-      {currentStrategy === "client" && (
+      {currentStrategy === "client" && !isSsrDisabled && (
         <p className="text-[11px] text-muted-foreground/80 italic flex items-center gap-1.5 px-0.5">
           <span>💡</span>
           <span>Select the <strong>Server-Side</strong> card above to configure Next.js server caching (no-store, force-cache, ISR revalidate).</span>
