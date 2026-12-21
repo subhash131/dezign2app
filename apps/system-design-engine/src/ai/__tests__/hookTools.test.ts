@@ -480,4 +480,118 @@ describe("HookNode and WebPageNode hooks section support", () => {
     }).sections;
     expect(afterRemoveSections[0]?.hookRefs ?? []).toHaveLength(0);
   });
+
+  it("supports define_hook steps inside custom HookNode items and rejects invalid define_hook usage", async () => {
+    // Reject define_hook on non-custom HookNode item (e.g. useContext)
+    const invalidParent = parseResult(
+      await upsertCustomHookTool.invoke(
+        {
+          hookName: "useBadCtx",
+          hookType: "useContext",
+          scope: "app",
+          targetWebAppId: "webapp-1",
+          actionSteps: [
+            {
+              type: "define_hook",
+              defineHookType: "useState",
+              defineHookVarName: "flag",
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(invalidParent.ok).toBe(false);
+    expect(invalidParent.error).toBe("invalid_hook_scope");
+
+    // Reject defineHookType="custom" or "useDebugValue"
+    const invalidKind = parseResult(
+      await upsertCustomHookTool.invoke(
+        {
+          hookName: "useBadKind",
+          hookType: "custom",
+          scope: "app",
+          targetWebAppId: "webapp-1",
+          actionSteps: [
+            {
+              type: "define_hook",
+              defineHookType: "custom",
+              defineHookVarName: "nested",
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(invalidKind.ok).toBe(false);
+    expect(invalidKind.error).toBe("invalid_hook_scope");
+
+    // Valid custom hook with define_hook steps
+    const validRes = parseResult(
+      await upsertCustomHookTool.invoke(
+        {
+          hookName: "useDebouncedSearch",
+          hookType: "custom",
+          scope: "app",
+          targetWebAppId: "webapp-1",
+          inputParams: [{ name: "query", type: "string", required: true }],
+          returnSchema: [{ name: "debouncedQuery", type: "string" }],
+          actionSteps: [
+            {
+              type: "define_hook",
+              defineHookType: "useState",
+              defineHookVarName: "debouncedQuery",
+              defineHookValueType: "string",
+              defineHookInitialValue: "query",
+            },
+            {
+              type: "define_hook",
+              defineHookType: "useEffect",
+              defineHookVarName: "debounceEffect",
+              defineHookDeps: ["query"],
+              defineHookCode: "const t = setTimeout(() => setDebouncedQuery(query), 250);\nreturn () => clearTimeout(t);",
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(validRes.ok).toBe(true);
+
+    const hookNodeData = mockStore.nodes.get(String(validRes.nodeId))?.data as {
+      reactHooks: Array<{
+        logicMode?: string;
+        actionSteps?: Array<Record<string, unknown>>;
+      }>;
+    };
+    const savedHook = hookNodeData.reactHooks[0]!;
+    expect(savedHook.logicMode).toBe("steps");
+    expect(savedHook.actionSteps?.[0]).toMatchObject({
+      type: "define_hook",
+      defineHookType: "useState",
+      defineHookVarName: "debouncedQuery",
+      defineHookSetterName: "setDebouncedQuery",
+    });
+
+    const formatted = formatCanvasState({
+      nodes: Array.from(mockStore.nodes.values()) as never,
+      edges: Array.from(mockStore.edges.values()) as never,
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(formatted).toContain("define_hook useState(debouncedQuery)");
+    expect(formatted).toContain("define_hook useEffect(debounceEffect)");
+
+    const warnings = auditCanvasInvariants({
+      rawNodes: Array.from(mockStore.nodes.values()) as never,
+      rawEdges: Array.from(mockStore.edges.values()) as never,
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(warnings.filter((w) => w.includes("HookNode"))).toEqual([]);
+  });
 });

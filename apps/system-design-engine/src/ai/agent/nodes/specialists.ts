@@ -464,8 +464,9 @@ RULES:
 You own ONLY \`${BACKEND_NODE_HOOK}\` (App/Zone shared React hooks container).
 RULES:
 1. Create, update, or remove reusable React hooks via \`upsert_custom_hook\` and wire them to \`webPage\` sections via \`attachToSections\` or \`connect_hook_edge\`.
-2. \`HookNode\` (\`scope: "app" | "zone"\`) ONLY supports \`custom\`, \`useSyncExternalStore\`, and \`useContext\`. Component-local hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, etc.) belong in \`WebPage\` \`localHooks\` or \`PageSection\` \`localHooks\` via \`upsert_web_page\` / \`upsert_web_page_section\`.
-3. Zone-scoped \`HookNode\`s must specify \`zoneId\` and can only connect to \`WebPage\`s in the same \`zoneId\`; App-scoped \`HookNode\`s can connect across zones.`,
+2. \`HookNode\` (\`scope: "app" | "zone"\`) ONLY supports \`custom\`, \`useSyncExternalStore\`, and \`useContext\`. Component-local hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, etc.) at page/section level belong in \`WebPage\` \`localHooks\` or \`PageSection\` \`localHooks\` via \`upsert_web_page\` / \`upsert_web_page_section\`.
+3. Inside a \`hookType: "custom"\` hook's \`actionSteps[]\` (\`logicMode: "steps"\`), use \`{ type: "define_hook", defineHookType, defineHookVarName, defineHookSetterName, defineHookValueType, defineHookInitialValue, defineHookDeps, defineHookCode }\` to declare internal React hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, \`useContext\`, etc.) alongside \`api_call\`, \`transform\`, and \`state_mutation\` steps.
+4. Zone-scoped \`HookNode\`s must specify \`zoneId\` and can only connect to \`WebPage\`s in the same \`zoneId\`; App-scoped \`HookNode\`s can connect across zones.`,
   },
   edgeWiring: {
     nodeName: "edgeWiringAgent",

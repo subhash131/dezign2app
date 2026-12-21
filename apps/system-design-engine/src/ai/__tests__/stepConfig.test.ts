@@ -288,6 +288,46 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
       hookCallMode: "call",
     });
   });
+
+  it("configures define_hook steps for custom hook pipeline steps", () => {
+    const steps = enrichActionSteps(
+      [
+        {
+          type: "define_hook",
+          defineHookType: "useState",
+          defineHookVarName: "items",
+          defineHookValueType: "string[]",
+          defineHookInitialValue: "[]",
+        },
+        {
+          type: "define_hook",
+          defineHookType: "useEffect",
+          defineHookVarName: "syncItems",
+          defineHookDeps: "items, userId" as unknown as string[],
+        },
+      ],
+      {
+        nodes: mockNodes,
+        endpoints: [],
+        sectionStates: [],
+      },
+    );
+
+    expect(steps[0]).toMatchObject({
+      type: "define_hook",
+      name: "Define Hook",
+      defineHookType: "useState",
+      defineHookVarName: "items",
+      defineHookSetterName: "setItems",
+      defineHookValueType: "string[]",
+      defineHookInitialValue: "[]",
+    });
+    expect(steps[1]).toMatchObject({
+      type: "define_hook",
+      defineHookType: "useEffect",
+      defineHookDeps: ["items", "userId"],
+    });
+  });
 });
 
 describe("PipelineStep input normalization (PipelineStepEditor schema alignment)", () => {

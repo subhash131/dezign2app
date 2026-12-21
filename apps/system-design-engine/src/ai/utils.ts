@@ -1525,7 +1525,16 @@ export function formatCanvasState(
           const handles = hId
             ? `, out="${getHookOutHandle(hId)}", in="${getHookInHandle(hId)}"`
             : "";
-          return `${hName}:${hType}(id="${hId}", mode=${shareMode}${h.valueType ? `, valueType="${h.valueType}"` : ""}${handles})`;
+          const stepFlow = Array.isArray(h.actionSteps) && h.actionSteps.length > 0
+            ? `, steps=[${h.actionSteps
+                .map((st: { type?: string; defineHookType?: string; defineHookVarName?: string }) =>
+                  st.type === "define_hook"
+                    ? `define_hook ${st.defineHookType || "useState"}(${st.defineHookVarName || "value"})`
+                    : st.type || "step",
+                )
+                .join(" -> ")}]`
+            : "";
+          return `${hName}:${hType}(id="${hId}", mode=${shareMode}${h.valueType ? `, valueType="${h.valueType}"` : ""}${stepFlow}${handles})`;
         })
         .join(", ");
       lines.push(

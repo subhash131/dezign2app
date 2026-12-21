@@ -19,6 +19,7 @@ import {
   type NodeLike,
   WEB_PAGE_IN_HANDLE,
 } from "@workspace/canvas";
+import type { FrontendActionStepLike } from "@workspace/types";
 import { computeNextTierPosition } from "../layout/tierLayout";
 import {
   convexPatchNodeData,
@@ -26,6 +27,7 @@ import {
   convexUpsertNode,
   fetchCanvasElements,
 } from "../utils";
+import { enrichActionSteps } from "./frontendStepConfig";
 import {
   buildHookNodeDataPayload,
   buildNormalizedHookItem,
@@ -355,6 +357,50 @@ export const upsertBrowserStorageTool = tool(
 
 // ─── 3. Scoped Hooks Tools ────────────────────────────────────────────────────
 
+export const hookActionStepSchema = z
+  .object({
+    id: z.string().optional(),
+    order: z.number().optional(),
+    type: z
+      .enum([
+        "define_hook",
+        "api_call",
+        "state_mutation",
+        "hook_call",
+        "transform",
+        "browser_storage",
+        "navigation",
+        "notification",
+        "condition",
+        "variable",
+        "loop",
+        "try_catch",
+        "parallel",
+        "early_return",
+        "websocket_emit",
+        "webrtc_emit",
+      ])
+      .describe("Hook pipeline step type; use 'define_hook' inside custom hooks to declare internal useState/useReducer/useRef/useMemo/useCallback/useEffect hooks"),
+    name: z.string().optional(),
+    description: z.string().optional(),
+    defineHookType: z
+      .string()
+      .optional()
+      .describe("For type='define_hook': built-in React hook kind e.g. 'useState', 'useReducer', 'useRef', 'useMemo', 'useCallback', 'useEffect', 'useContext'"),
+    defineHookVarName: z.string().optional().describe("For type='define_hook': variable name e.g. 'data', 'isLoading'"),
+    defineHookSetterName: z.string().optional().describe("For type='define_hook' with useState: setter name e.g. 'setData'"),
+    defineHookValueType: z.string().optional().describe("For type='define_hook': TS value type e.g. 'string', 'User | null'"),
+    defineHookInitialValue: z.string().optional().describe("For type='define_hook': initial value expression e.g. 'null', 'false', '\"\"'"),
+    defineHookDeps: z.array(z.string()).optional().describe("For type='define_hook': dependency array variables"),
+    defineHookCode: z.string().optional().describe("For type='define_hook': callback body for useEffect/useMemo/useCallback"),
+    serviceNodeId: z.string().optional(),
+    endpointId: z.string().optional(),
+    method: z.string().optional(),
+    route: z.string().optional(),
+    outputVariable: z.string().optional(),
+  })
+  .passthrough();
+
 const hookDraftInputSchema = z.object({
   id: z.string().optional(),
   name: z.string().describe("Hook name, e.g. 'useTheme', 'useAuth', 'useDebounce'"),
@@ -400,12 +446,15 @@ const hookDraftInputSchema = z.object({
   logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
   prompt: z.string().optional(),
   code: z.string().optional(),
-  actionSteps: z.array(z.any()).optional(),
+  actionSteps: z
+    .array(hookActionStepSchema)
+    .optional()
+    .describe("Ordered steps for custom/effect hooks (supports 'define_hook' inside hookType='custom')"),
   hasCleanup: z.boolean().optional(),
   cleanupMode: z.enum(["natural_language", "code", "steps"]).optional(),
   cleanupPrompt: z.string().optional(),
   cleanupCode: z.string().optional(),
-  cleanupSteps: z.array(z.any()).optional(),
+  cleanupSteps: z.array(hookActionStepSchema).optional(),
   imports: z
     .array(
       z.object({
@@ -427,7 +476,7 @@ export const upsertCustomHookTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+    const { nodes, edges, endpoints } = snapshotToCanvasRecords(snapshot);
 
     const existing = nodes.find(
       (n) =>
@@ -460,12 +509,12 @@ export const upsertCustomHookTool = tool(
         logicMode: input.logicMode,
         prompt: input.prompt,
         code: input.code,
-        actionSteps: input.actionSteps,
+        actionSteps: input.actionSteps as unknown as HookItem["actionSteps"],
         hasCleanup: input.hasCleanup,
         cleanupMode: input.cleanupMode,
         cleanupPrompt: input.cleanupPrompt,
         cleanupCode: input.cleanupCode,
-        cleanupSteps: input.cleanupSteps,
+        cleanupSteps: input.cleanupSteps as unknown as HookItem["cleanupSteps"],
         imports: input.imports,
         packageImports: input.packageImports,
         targetEndpointId: input.targetEndpointId,
@@ -474,7 +523,12 @@ export const upsertCustomHookTool = tool(
     }
     if (Array.isArray(input.hooks)) {
       for (const h of input.hooks) {
-        requestedDrafts.push(h);
+        const { actionSteps: rawSteps, cleanupSteps: rawCleanupSteps, ...restHook } = h;
+        requestedDrafts.push({
+          ...restHook,
+          actionSteps: rawSteps as unknown as HookItem["actionSteps"],
+          cleanupSteps: rawCleanupSteps as unknown as HookItem["cleanupSteps"],
+        });
       }
     }
 
@@ -505,7 +559,26 @@ export const upsertCustomHookTool = tool(
           (draft.id && h.id === draft.id) ||
           h.name.trim().toLowerCase() === draft.name.trim().toLowerCase(),
       );
-      const builtItemRes = buildNormalizedHookItem(draft, scope, existingHook);
+      const enrichedDraft: HookItemDraftInput = {
+        ...draft,
+        ...(Array.isArray(draft.actionSteps)
+          ? {
+              actionSteps: enrichActionSteps(
+                draft.actionSteps as unknown as FrontendActionStepLike[],
+                { nodes, endpoints, sectionStates: [] },
+              ) as HookItem["actionSteps"],
+            }
+          : {}),
+        ...(Array.isArray(draft.cleanupSteps)
+          ? {
+              cleanupSteps: enrichActionSteps(
+                draft.cleanupSteps as unknown as FrontendActionStepLike[],
+                { nodes, endpoints, sectionStates: [] },
+              ) as HookItem["cleanupSteps"],
+            }
+          : {}),
+      };
+      const builtItemRes = buildNormalizedHookItem(enrichedDraft, scope, existingHook);
       if (!builtItemRes.ok) {
         return JSON.stringify({
           ok: false,
@@ -768,12 +841,15 @@ export const upsertCustomHookTool = tool(
       logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
       prompt: z.string().optional(),
       code: z.string().optional(),
-      actionSteps: z.array(z.any()).optional(),
+      actionSteps: z
+        .array(hookActionStepSchema)
+        .optional()
+        .describe("Ordered steps for custom/effect hooks (supports 'define_hook' inside hookType='custom' to declare internal useState/useReducer/useRef/useMemo/useCallback/useEffect hooks)"),
       hasCleanup: z.boolean().optional(),
       cleanupMode: z.enum(["natural_language", "code", "steps"]).optional(),
       cleanupPrompt: z.string().optional(),
       cleanupCode: z.string().optional(),
-      cleanupSteps: z.array(z.any()).optional(),
+      cleanupSteps: z.array(hookActionStepSchema).optional(),
       imports: z
         .array(
           z.object({

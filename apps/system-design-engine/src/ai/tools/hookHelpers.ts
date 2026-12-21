@@ -155,11 +155,23 @@ export function buildNormalizedHookItem(
 
   const effectTrigger = input.effectTrigger ?? existingHook?.effectTrigger;
   const actionSteps = input.actionSteps ?? existingHook?.actionSteps;
+  const effectiveLogicMode =
+    rawLogicMode ??
+    (Array.isArray(actionSteps) && actionSteps.length > 0 && !input.code && !input.prompt
+      ? ("steps" as const)
+      : undefined);
   const hasCleanup = input.hasCleanup ?? existingHook?.hasCleanup;
   const cleanupMode = input.cleanupMode ?? existingHook?.cleanupMode;
   const cleanupPrompt = input.cleanupPrompt ?? existingHook?.cleanupPrompt;
   const cleanupCode = input.cleanupCode ?? existingHook?.cleanupCode;
   const cleanupSteps = input.cleanupSteps ?? existingHook?.cleanupSteps;
+
+  if (Array.isArray(actionSteps)) {
+    const stepValidation = validateHookActionSteps(hookType, actionSteps);
+    if (!stepValidation.ok) {
+      return { ok: false, error: stepValidation.error };
+    }
+  }
 
   const imports = input.imports
     ? input.imports.map((imp) => ({
@@ -183,7 +195,7 @@ export function buildNormalizedHookItem(
 
   const hook: HookItem = {
     ...base,
-    ...(rawLogicMode ? { logicMode: rawLogicMode } : {}),
+    ...(effectiveLogicMode ? { logicMode: effectiveLogicMode } : {}),
     ...(effectTrigger ? { effectTrigger } : {}),
     ...(actionSteps ? { actionSteps } : {}),
     ...(hasCleanup !== undefined ? { hasCleanup } : {}),
@@ -200,6 +212,49 @@ export function buildNormalizedHookItem(
   }
 
   return { ok: true, hook };
+}
+
+/**
+ * Validates `define_hook` steps inside a `HookItem`'s `actionSteps[]`.
+ * Mirrors `HookConfig.tsx` (`allowDefineHook={hook.hookType === "custom"}`) and
+ * `DefineHookStep.tsx` (`getAllowedHookTypesForScope("page").filter(e => e.type !== "custom")`).
+ */
+export function validateHookActionSteps(
+  parentHookType: HookItem["hookType"],
+  steps: ReadonlyArray<Record<string, unknown>>,
+): { ok: true } | { ok: false; error: string } {
+  for (const step of steps) {
+    if (!step || typeof step !== "object") continue;
+    if (step.type === "define_hook") {
+      if (parentHookType !== "custom") {
+        return {
+          ok: false,
+          error: `Step type "define_hook" is only allowed inside a "custom" hook's actionSteps (got hookType "${parentHookType}").`,
+        };
+      }
+      const defineHookType =
+        typeof step.defineHookType === "string" && step.defineHookType.trim()
+          ? step.defineHookType.trim()
+          : "useState";
+      if (!canUseHookInScope(defineHookType, "page") || defineHookType === "custom") {
+        return {
+          ok: false,
+          error: `Invalid defineHookType "${defineHookType}" in define_hook step: must be a built-in page-allowed React hook (e.g. "useState", "useReducer", "useRef", "useMemo", "useCallback", "useEffect", "useContext").`,
+        };
+      }
+    }
+    for (const nestedKey of ["thenSteps", "elseSteps", "loopSteps", "trySteps", "catchSteps"] as const) {
+      const nested = step[nestedKey];
+      if (Array.isArray(nested)) {
+        const res = validateHookActionSteps(
+          parentHookType,
+          nested as ReadonlyArray<Record<string, unknown>>,
+        );
+        if (!res.ok) return res;
+      }
+    }
+  }
+  return { ok: true };
 }
 
 /**

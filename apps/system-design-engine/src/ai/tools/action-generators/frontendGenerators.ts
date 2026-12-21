@@ -19,6 +19,7 @@ import {
 } from "../gateway-and-auth/helpers";
 import { upsertWebPageSectionBaseSchema } from "../gateway-and-auth/web-page/sectionInputNormalization";
 import { sliceAuthAndWebAppContext, sliceFrontendContext } from "./canvasSlice";
+import { hookActionStepSchema } from "../frontendState";
 import {
   extractAnchorDetails,
   findEndpointOnCanvas,
@@ -1079,6 +1080,9 @@ const customHookOutputSchema = z.object({
   logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
   prompt: z.string().optional(),
   code: z.string().optional(),
+  actionSteps: z.array(hookActionStepSchema).optional(),
+  hasCleanup: z.boolean().optional(),
+  cleanupSteps: z.array(hookActionStepSchema).optional(),
   attachToWebPageIds: z.array(z.string()).optional(),
   attachToSections: z
     .array(
@@ -1116,7 +1120,7 @@ export const upsertCustomHookGenerator = defineActionGenerator({
       toolName: "upsert_custom_hook",
       semanticSchema: customHookOutputSchema.omit({ nodeId: true, targetWebAppId: true }),
       systemPrompt:
-        "Design a shared App/Zone HookNode item (`hookName` starting with 'use', `scope`: 'app'|'zone', `zoneId` if zone, `hookType`: ONLY 'custom' | 'useSyncExternalStore' | 'useContext', `shareMode`: 'provider'|'custom-hook', `inputParams`, `returnSchema`, `logicMode`, `prompt`, and `attachToSections` / `attachToWebPageIds`). Component-local hooks (useState, useMemo, useRef, useEffect) belong in `upsert_web_page_section` `localHooks`, NOT HookNode.",
+        "Design a shared App/Zone HookNode item (`hookName` starting with 'use', `scope`: 'app'|'zone', `zoneId` if zone, `hookType`: ONLY 'custom' | 'useSyncExternalStore' | 'useContext', `shareMode`: 'provider'|'custom-hook', `inputParams`, `returnSchema`, `logicMode`: 'steps'|'natural_language'|'code', `actionSteps` [for `hookType: 'custom'`, use `{ type: 'define_hook', defineHookType, defineHookVarName, defineHookSetterName, defineHookValueType, defineHookInitialValue, defineHookDeps, defineHookCode }` to declare internal useState/useReducer/useRef/useMemo/useCallback/useEffect hooks, plus `api_call`, `transform`, `state_mutation`, etc.], and `attachToSections` / `attachToWebPageIds`). Component-local hooks (useState, useMemo, useRef, useEffect) at page/section level belong in `upsert_web_page_section` `localHooks`, NOT as top-level items on HookNode.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints)}`,
       config,
     });

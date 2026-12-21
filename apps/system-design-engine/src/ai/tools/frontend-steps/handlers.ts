@@ -1,4 +1,11 @@
-import { generateCanvasId, toVarName, type HookItem, type SectionHookRef } from "@workspace/canvas";
+import {
+  canUseHookInScope,
+  generateCanvasId,
+  isHookType,
+  toVarName,
+  type HookItem,
+  type SectionHookRef,
+} from "@workspace/canvas";
 import { normalizeIdentifier } from "../dbOperationBindings";
 import { findMatchingServiceEndpointForApiCall } from "../shared";
 import type {
@@ -431,5 +438,49 @@ export function configureHookCallStep(
     ...(resolvedScope ? { hookScope: resolvedScope } : {}),
     hookCallMode: callMode,
     ...(setterName ? { hookSetterName: setterName } : {}),
+  };
+}
+
+export function configureDefineHookStep(
+  step: FrontendActionStepLike,
+): FrontendActionStepLike {
+  const rawType =
+    typeof step.defineHookType === "string" && step.defineHookType.trim()
+      ? step.defineHookType.trim()
+      : "useState";
+  const defineHookType =
+    isHookType(rawType) && canUseHookInScope(rawType, "page") && rawType !== "custom"
+      ? rawType
+      : rawType;
+
+  const rawVarName =
+    typeof step.defineHookVarName === "string" && step.defineHookVarName.trim()
+      ? step.defineHookVarName.trim()
+      : "value";
+
+  const defineHookSetterName =
+    defineHookType === "useState"
+      ? typeof step.defineHookSetterName === "string" && step.defineHookSetterName.trim()
+        ? step.defineHookSetterName.trim()
+        : `set${rawVarName.charAt(0).toUpperCase()}${rawVarName.slice(1)}`
+      : step.defineHookSetterName;
+
+  const rawDeps = step.defineHookDeps as unknown;
+  const defineHookDeps = Array.isArray(rawDeps)
+    ? rawDeps.map((d) => String(d).trim()).filter(Boolean)
+    : typeof rawDeps === "string"
+      ? rawDeps
+          .split(",")
+          .map((d) => d.trim())
+          .filter(Boolean)
+      : undefined;
+
+  return {
+    ...step,
+    name: typeof step.name === "string" && step.name.trim() ? step.name : "Define Hook",
+    defineHookType,
+    defineHookVarName: rawVarName,
+    ...(defineHookSetterName ? { defineHookSetterName } : {}),
+    ...(defineHookDeps ? { defineHookDeps } : {}),
   };
 }

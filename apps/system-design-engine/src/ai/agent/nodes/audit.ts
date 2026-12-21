@@ -17,7 +17,11 @@ import {
   findMatchingServiceEndpointForApiCall,
   snapshotToCanvasRecords,
 } from "../../tools";
-import { findMissingHookPackages, isHookNodeAccessibleToPage } from "../../tools/hookHelpers";
+import {
+  findMissingHookPackages,
+  isHookNodeAccessibleToPage,
+  validateHookActionSteps,
+} from "../../tools/hookHelpers";
 import { findUnmappedDbOperationArgs } from "../../tools/dbOperationBindings";
 import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
@@ -590,6 +594,12 @@ export function auditCanvasInvariants(
         }
         for (const act of sec.actions || []) {
           for (const step of act.actionSteps || []) {
+            if (step.type === "define_hook") {
+              warnings.push(
+                `WebPage "${n.id}" action "${act.name || "action"}" uses \`define_hook\`, which is only valid inside a \`HookNode\` \`custom\` hook's \`actionSteps[]\`; use \`section.localHooks[]\` or \`page.localHooks[]\` instead.`,
+              );
+              continue;
+            }
             if (step.type === "hook_call") {
               const hookNodeId = typeof step.hookNodeId === "string" ? step.hookNodeId : "";
               const hookId = typeof step.hookId === "string" ? step.hookId : "";
@@ -733,6 +743,15 @@ export function auditCanvasInvariants(
           warnings.push(
             `HookNode "${n.id}" (${hookScope} scope) contains component-local hook "${h.name}" (${h.hookType}) which is disallowed at ${hookScope} scope; move it to WebPage or PageSection \`localHooks\`.`,
           );
+        }
+        if (Array.isArray(h.actionSteps) && h.actionSteps.length > 0) {
+          const stepRes = validateHookActionSteps(
+            h.hookType,
+            h.actionSteps as ReadonlyArray<Record<string, unknown>>,
+          );
+          if (!stepRes.ok) {
+            warnings.push(`HookNode "${n.id}" hook "${h.name}": ${stepRes.error}`);
+          }
         }
       }
       const missingPkgs = findMissingHookPackages(
