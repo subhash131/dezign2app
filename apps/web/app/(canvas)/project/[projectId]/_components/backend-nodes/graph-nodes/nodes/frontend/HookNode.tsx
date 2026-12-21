@@ -91,7 +91,9 @@ export const HookNode = ({
     const defaultName =
       hookType === "useSyncExternalStore"
         ? `use${scope === "app" ? "App" : "Zone"}Store${hooks.length + 1}`
-        : `useHook${hooks.length + 1}`;
+        : hookType === "useContext"
+          ? `use${scope === "app" ? "App" : "Zone"}Context${hooks.length + 1}`
+          : `useHook${hooks.length + 1}`;
     const newHook: HookItem = {
       id: newId,
       name: defaultName,
@@ -237,16 +239,20 @@ export const HookNode = ({
         {hooks.length === 0 ? (
           <div className="p-3 flex flex-col gap-2.5">
             <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Add reusable custom hooks or external store subscriptions for this {scope === "app" ? "app" : "zone"}.
+              Add reusable custom hooks, external store subscriptions, or shared contexts for this{" "}
+              {scope === "app" ? "app" : "zone"}.
             </p>
             <div className="grid grid-cols-2 gap-1.5 nodrag">
-              {emptyPresets.map((preset) => (
+              {emptyPresets.map((preset, idx) => (
                 <Button
                   key={preset}
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-7 justify-start px-2 font-mono text-[10px] font-normal"
+                  className={cn(
+                    "h-7 justify-start px-2 font-mono text-[10px] font-normal",
+                    emptyPresets.length % 2 === 1 && idx === emptyPresets.length - 1 && "col-span-2",
+                  )}
                   onClick={(e) => {
                     e.stopPropagation();
                     handleAddHook(preset);

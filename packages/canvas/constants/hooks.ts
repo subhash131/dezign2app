@@ -138,14 +138,17 @@ export const REACT_HOOK_CATALOG: ReactHookCatalogEntry[] = [
     label: "useContext",
     category: "context",
     shortLabel: "CONTEXT",
-    description: "Consume context — reads and subscribes to a React context provided by an ancestor.",
+    description:
+      "Share or consume React context — defines a Context Provider at app/zone scope, or consumes an ancestor context at page/section scope.",
     role: "consumes",
     emissionRank: 1,
-    allowedScopes: ["page", "section"],
-    allowedSharedModes: [],
-    defaultScopeHint: "page",
+    allowedScopes: ["app", "zone", "page", "section"],
+    allowedSharedModes: ["provider"],
+    defaultScopeHint: "zone",
+    defaultShareMode: "provider",
     requiresClientBoundary: true,
-    scopeNote: "Consumes an ancestor Context Provider. For shared reactive state across pages, use a State Store or useSyncExternalStore.",
+    scopeNote:
+      "At app/zone scope, generates a shared Context Provider and consumer hook. At page/section scope, consumes an ancestor Context Provider.",
     supportsValue: true,
     supportsProvider: true,
   },
@@ -498,7 +501,7 @@ export function getRecommendedHookTypesForScope(
   scope: AnyHookScope,
 ): readonly HookType[] {
   if (scope === "app" || scope === "zone") {
-    return ["custom", "useSyncExternalStore"];
+    return ["custom", "useSyncExternalStore", "useContext"];
   }
   if (scope === "page") {
     return ["useState", "useMemo", "useEffect", "useCallback"];

@@ -232,13 +232,15 @@ describe("Scoped React Hooks", () => {
     expect(canPromoteHookToScope("useRef", "app")).toBe(false);
     expect(canPromoteHookToScope("useId", "zone")).toBe(false);
     expect(canPromoteHookToScope("useFormStatus", "app")).toBe(false);
-    expect(canPromoteHookToScope("useContext", "app")).toBe(false);
+    expect(canPromoteHookToScope("useContext", "app")).toBe(true);
+    expect(canPromoteHookToScope("useContext", "zone")).toBe(true);
 
     // Default shareMode precedence
     expect(getDefaultShareModeForHook({ hookType: "custom", targetEndpointId: "ep-1" })).toBe(
       "custom-hook",
     );
     expect(getDefaultShareModeForHook({ hookType: "useSyncExternalStore" })).toBe("custom-hook");
+    expect(getDefaultShareModeForHook({ hookType: "useContext" })).toBe("provider");
     expect(getDefaultShareModeForHook({ hookType: "useState" })).toBe("inline");
 
     // Strict resolveEffectiveShareMode
@@ -251,15 +253,17 @@ describe("Scoped React Hooks", () => {
     expect(() => resolveEffectiveShareMode({ hookType: "useState" }, "app")).toThrow();
     expect(() => resolveEffectiveShareMode({ hookType: "useReducer" }, "zone")).toThrow();
     expect(() => resolveEffectiveShareMode({ hookType: "useRef" }, "app")).toThrow();
-    expect(() => resolveEffectiveShareMode({ hookType: "useContext" }, "zone")).toThrow();
+    expect(resolveEffectiveShareMode({ hookType: "useContext" }, "zone")).toBe("provider");
+    expect(resolveEffectiveShareMode({ hookType: "useContext" }, "app")).toBe("provider");
 
-    // No hook is dual-mode at app/zone anymore (all shared hooks are custom-hook)
+    // No hook is dual-mode at app/zone anymore
     const dualModes = REACT_HOOK_CATALOG.filter((e) => isAmbiguousSharedHook(e.type)).map(
       (e) => e.type,
     );
     expect(dualModes).toEqual([]);
     expect(getAllowedHookTypesForScope("app").map((e) => e.type).sort()).toEqual([
       "custom",
+      "useContext",
       "useSyncExternalStore",
     ]);
 
@@ -268,7 +272,8 @@ describe("Scoped React Hooks", () => {
     expect(isClientOnlyHook("useId")).toBe(false);
     expect(isClientOnlyHook("use")).toBe(false);
     expect(canUseHookInScope("useContext", "page")).toBe(true);
-    expect(canUseHookInScope("useContext", "app")).toBe(false);
+    expect(canUseHookInScope("useContext", "app")).toBe(true);
+    expect(canUseHookInScope("useContext", "zone")).toBe(true);
 
     // HookNode schema strictly allows only app | zone
     expect(hookNodeDataSchema.safeParse({ scope: "app" }).success).toBe(true);

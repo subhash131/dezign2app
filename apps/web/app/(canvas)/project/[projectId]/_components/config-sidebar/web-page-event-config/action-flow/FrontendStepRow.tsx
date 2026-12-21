@@ -10,6 +10,7 @@ import { ApiCallStep } from "./ApiCallStep";
 import { StoragePutStep } from "./StoragePutStep";
 import { StateMutationStep } from "./StateMutationStep";
 import { HookCallStep } from "./HookCallStep";
+import { DefineHookStep } from "./DefineHookStep";
 import { NavigationStep } from "./NavigationStep";
 import { QueryParamsStep } from "./QueryParamsStep";
 import { TransformerStep } from "./TransformerStep";
@@ -218,6 +219,10 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   itemPropSuggestions={itemPropSuggestions}
                   onChange={onChange}
                 />
+              )}
+
+              {step.type === "define_hook" && (
+                <DefineHookStep draft={step} onChange={onChange} />
               )}
 
               {step.type === "browser_storage" && (

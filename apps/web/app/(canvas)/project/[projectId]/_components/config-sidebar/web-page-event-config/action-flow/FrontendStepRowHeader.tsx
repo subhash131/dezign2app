@@ -94,6 +94,22 @@ export function formatStepCodePreview(
       return out ? `const ${out} = ${hookName}(${args})` : `${hookName}(${args})`;
     }
 
+    case "define_hook": {
+      const hookType = step.defineHookType || "useState";
+      const varName = step.defineHookVarName || "value";
+      if (hookType === "useState") {
+        const setter =
+          step.defineHookSetterName?.trim() ||
+          `set${varName.charAt(0).toUpperCase()}${varName.slice(1)}`;
+        return `const [${varName}, ${setter}] = useState(...)`;
+      }
+      if (hookType === "useEffect" || hookType === "useLayoutEffect" || hookType === "useInsertionEffect") {
+        const deps = (step.defineHookDeps || []).join(", ");
+        return `${hookType}(() => { ... }, [${deps}])`;
+      }
+      return `const ${varName} = ${hookType}(...)`;
+    }
+
     case "navigation": {
       const route = step.targetRoute || "/";
       const bindings = step.pathParamBindings || [];

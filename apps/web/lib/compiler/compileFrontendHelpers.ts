@@ -238,11 +238,40 @@ function compileEffectStepsToLines(
   steps: FrontendActionStepDraft[],
   endpoints: (Endpoint & { nodeId: string })[],
   indent: string,
-): { lines: string[]; isAsync: boolean } {
+): {
+  lines: string[];
+  helperLines: string[];
+  reactImports: string[];
+  reactDomImports: string[];
+  isAsync: boolean;
+} {
   const lines: string[] = [];
+  const helperLines: string[] = [];
+  const reactImports = new Set<string>();
+  const reactDomImports = new Set<string>();
   let isAsync = false;
   for (const step of steps) {
     switch (step.type) {
+      case "define_hook": {
+        const syntheticHook: HookItem = {
+          id: step.id,
+          name: step.defineHookVarName?.trim() || "value",
+          hookType: (step.defineHookType || "useState") as HookItem["hookType"],
+          ...(step.defineHookSetterName ? { setterName: step.defineHookSetterName } : {}),
+          ...(step.defineHookValueType ? { valueType: step.defineHookValueType } : {}),
+          ...(step.defineHookInitialValue !== undefined
+            ? { initialValue: step.defineHookInitialValue }
+            : {}),
+          ...(step.defineHookDeps ? { deps: step.defineHookDeps } : {}),
+          ...(step.defineHookCode ? { code: step.defineHookCode } : {}),
+        };
+        const decl = generateHookDeclarationLines(syntheticHook, endpoints, { indent });
+        decl.reactImports.forEach((i) => reactImports.add(i));
+        decl.reactDomImports.forEach((i) => reactDomImports.add(i));
+        helperLines.push(...decl.helperLines);
+        lines.push(...decl.lines);
+        break;
+      }
       case "api": {
         isAsync = true;
         const ep = step.endpointId ? endpoints.find((e) => e.id === step.endpointId) : undefined;
@@ -309,7 +338,13 @@ function compileEffectStepsToLines(
       }
     }
   }
-  return { lines, isAsync };
+  return {
+    lines,
+    helperLines,
+    reactImports: Array.from(reactImports),
+    reactDomImports: Array.from(reactDomImports),
+    isAsync,
+  };
 }
 
 function formatDepsArray(deps?: string[]): string | null {
@@ -796,6 +831,28 @@ export function generateHookDeclarationLines(
     }
 
     case "useContext": {
+      if (options?.forProvider) {
+        reactImports.add("useState");
+        const setter = hook.setterName?.trim()
+          ? toVarName(hook.setterName.trim())
+          : `set${pascal}`;
+        const stateType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
+        const typeArg = hook.valueType ? `<${stateType}>` : "<unknown>";
+        const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "undefined";
+        lines.push(`${indent}const [${varName}, ${setter}] = useState${typeArg}(${initExpr});`);
+        return {
+          lines,
+          helperLines,
+          reactImports: Array.from(reactImports),
+          reactDomImports: Array.from(reactDomImports),
+          symbolName: varName,
+          exports: [
+            { name: varName, tsType: stateType },
+            { name: setter, tsType: `React.Dispatch<React.SetStateAction<${stateType}>>` },
+          ],
+          stateDeps: [varName],
+        };
+      }
       const { hookSymbol } = normalizeHookSymbol(hook.name);
       lines.push(`${indent}const ${varName} = ${hookSymbol}();`);
       return {
@@ -972,6 +1029,12 @@ export function generateHookFile(
     (hook.hookType === "custom" || hook.hookType === "useSyncExternalStore") &&
     Boolean(hook.code && hook.code.trim());
 
+  const isCustomStepsBody =
+    hook.hookType === "custom" &&
+    hook.logicMode === "steps" &&
+    Array.isArray(hook.actionSteps) &&
+    hook.actionSteps.length > 0;
+
   if (isCustomFullBody) {
     const detected = detectReactHookImportsFromCode(hook.code!);
     detected.reactImports.forEach((i) => reactImports.add(i));
@@ -989,6 +1052,25 @@ export function generateHookFile(
       .code!.split("\n")
       .map((l) => `  ${l}`)
       .join("\n");
+  } else if (isCustomStepsBody) {
+    const compiled = compileEffectStepsToLines(hook.actionSteps!, endpoints, "  ");
+    compiled.reactImports.forEach((i) => reactImports.add(i));
+    compiled.reactDomImports.forEach((i) => reactDomImports.add(i));
+    helperLines.push(...compiled.helperLines);
+    returnFields =
+      returnSchema.length > 0
+        ? returnSchema
+            .map(
+              (r) =>
+                `  ${r.name}${r.required === false ? "?" : ""}: ${mapTypeToTs(r.type)};`,
+            )
+            .join("\n")
+        : "  [key: string]: unknown;";
+    const returnObj =
+      returnSchema.length > 0
+        ? `{ ${returnSchema.map((r) => r.name).join(", ")} }`
+        : "{}";
+    body = `${compiled.lines.join("\n")}\n  return ${returnObj};`;
   } else if (boundEndpoint && returnSchema.length === 0) {
     reactImports.add("useState");
     reactImports.add("useEffect");

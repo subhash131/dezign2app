@@ -5,6 +5,7 @@ export type FrontendActionStepType =
   | "storage_put"
   | "state_mutation"
   | "hook_call"
+  | "define_hook"
   | "navigation"
   | "custom_code"
   | "condition"
@@ -266,6 +267,15 @@ export type FrontendActionStepDraft = {
   hookActionName?: string;
   hookValueSource?: FrontendFieldSource;
   hookBindings?: FrontendTransformBinding[];
+
+  // --- For type === "define_hook" ---
+  defineHookType?: string;
+  defineHookVarName?: string;
+  defineHookSetterName?: string;
+  defineHookValueType?: string;
+  defineHookInitialValue?: string;
+  defineHookDeps?: string[];
+  defineHookCode?: string;
 
   // --- For type === "early_return" ---
   returnValueSource?: FrontendFieldSource;

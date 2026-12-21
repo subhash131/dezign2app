@@ -80,6 +80,21 @@ export function createDefaultFrontendStep(
         ...defaults,
       };
 
+    case "define_hook":
+      return {
+        id,
+        order,
+        type: "define_hook",
+        name: "Define Hook",
+        defineHookType: "useState",
+        defineHookVarName: "value",
+        defineHookSetterName: "setValue",
+        defineHookValueType: "string",
+        defineHookInitialValue: '""',
+        defineHookDeps: [],
+        ...defaults,
+      };
+
     case "navigation":
       return {
         id,

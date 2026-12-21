@@ -35,12 +35,10 @@ import { Checkbox } from "@workspace/ui/components/checkbox";
 import {
   AlertCircle,
   Anchor,
-  Code2,
   ExternalLink,
   Info,
   Layers,
   Plus,
-  Sparkles,
   Trash,
   Trash2,
 } from "lucide-react";
@@ -590,7 +588,6 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
     return `set${clean.charAt(0).toUpperCase()}${clean.slice(1)}`;
   }
 
-  const logicMode = hook.logicMode || "natural_language";
   const isUseState = hook.hookType === "useState";
   const isEffectHook =
     hook.hookType === "useEffect" ||
@@ -1369,100 +1366,38 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
             <Separator />
 
             {/* Implementation Mode */}
-            {isEffectHook ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Label className="text-xs flex items-center gap-1.5">
-                    <Layers className="size-3.5 text-primary" />
-                    Pipeline Steps
-                  </Label>
-                  <Badge variant="secondary" className="text-[10px] font-mono">
-                    {(hook.actionSteps || []).length} {(hook.actionSteps || []).length === 1 ? "step" : "steps"}
-                  </Badge>
-                </div>
-                <div className="rounded-md border border-border/70 bg-background p-2">
-                  <ActionFlowEditor
-                    item={syntheticEventItem}
-                    canvasSteps={[]}
-                    serviceNodes={serviceNodes}
-                    allNodes={storeNodes}
-                    endpoints={storeEndpoints}
-                    webPageNodeId={webPageNodeId}
-                    actionId={hook.id}
-                    isProtected={isProtected}
-                    onSave={(drafts: FrontendActionStepDraft[]) =>
-                      onChange({
-                        ...hook,
-                        logicMode: "steps",
-                        actionSteps: drafts,
-                      })
-                    }
-                    onDeleteStep={() => {}}
-                  />
-                </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs flex items-center gap-1.5">
+                  <Layers className="size-3.5 text-primary" />
+                  Pipeline Steps
+                </Label>
+                <Badge variant="secondary" className="text-[10px] font-mono">
+                  {(hook.actionSteps || []).length} {(hook.actionSteps || []).length === 1 ? "step" : "steps"}
+                </Badge>
               </div>
-            ) : (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Label className="text-xs">Implementation</Label>
-                  <Tabs
-                    value={logicMode}
-                    onValueChange={(v) =>
-                      updateField(
-                        "logicMode",
-                        v === "code" ? "code" : v === "steps" ? "steps" : "natural_language",
-                      )
-                    }
-                  >
-                    <TabsList className="h-7">
-                      {hook.hookType === "custom" && (
-                        <TabsTrigger value="steps" className="h-5 px-2 text-[10px] gap-1">
-                          <Layers className="size-3" /> Steps
-                        </TabsTrigger>
-                      )}
-                      <TabsTrigger value="natural_language" className="h-5 px-2 text-[10px] gap-1">
-                        <Sparkles className="size-3" /> Prompt
-                      </TabsTrigger>
-                      <TabsTrigger value="code" className="h-5 px-2 text-[10px] gap-1">
-                        <Code2 className="size-3" /> Code
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                </div>
-                {logicMode === "steps" && hook.hookType === "custom" ? (
-                  <div className="rounded-md border border-border/70 bg-background p-2">
-                    <ActionFlowEditor
-                      item={syntheticEventItem}
-                      canvasSteps={[]}
-                      serviceNodes={serviceNodes}
-                      allNodes={storeNodes}
-                      endpoints={storeEndpoints}
-                      webPageNodeId={webPageNodeId}
-                      actionId={hook.id}
-                      isProtected={isProtected}
-                      onSave={(drafts: FrontendActionStepDraft[]) =>
-                        updateField("actionSteps", drafts)
-                      }
-                      onDeleteStep={() => {}}
-                    />
-                  </div>
-                ) : logicMode === "natural_language" ? (
-                  <Textarea
-                    value={hook.prompt || ""}
-                    onChange={(e) => updateField("prompt", e.target.value)}
-                    placeholder="Describe what this hook should do..."
-                    className="min-h-[76px] text-xs"
-                  />
-                ) : (
-                  <Textarea
-                    value={hook.code || ""}
-                    onChange={(e) => updateField("code", e.target.value)}
-                    placeholder="const [value, setValue] = useState(initialValue);"
-                    className="min-h-[104px] text-xs font-mono"
-                  />
-                )}
+              <div className="rounded-md border border-border/70 bg-background p-2">
+                <ActionFlowEditor
+                  item={syntheticEventItem}
+                  canvasSteps={[]}
+                  serviceNodes={serviceNodes}
+                  allNodes={storeNodes}
+                  endpoints={storeEndpoints}
+                  webPageNodeId={webPageNodeId}
+                  actionId={hook.id}
+                  isProtected={isProtected}
+                  allowDefineHook={hook.hookType === "custom"}
+                  onSave={(drafts: FrontendActionStepDraft[]) =>
+                    onChange({
+                      ...hook,
+                      logicMode: "steps",
+                      actionSteps: drafts,
+                    })
+                  }
+                  onDeleteStep={() => {}}
+                />
               </div>
-            )}
+            </div>
 
             {/* Cleanup Function (useEffect / useLayoutEffect / useInsertionEffect) */}
             {isEffectHook && (

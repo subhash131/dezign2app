@@ -158,6 +158,14 @@ describe("Frontend Hooks Compilation", () => {
             code: "useEffect(() => {\n  return () => {};\n}, []);\nreturn { synced: true };",
             returnSchema: [{ id: "r1", name: "synced", type: "boolean", required: true }],
           },
+          {
+            id: "h-zone-theme",
+            name: "useZoneTheme",
+            hookType: "useContext",
+            providerName: "ZoneThemeProvider",
+            valueType: "string",
+            initialValue: "light",
+          },
         ],
       },
     };
@@ -236,6 +244,14 @@ describe("Frontend Hooks Compilation", () => {
     // 3. Zone custom hook with useEffect emits standalone custom hook module
     expect(fileMap.has("apps/storefront/hooks/useCartSync.ts")).toBe(true);
     expect(fileMap.get("apps/storefront/hooks/useCartSync.ts")!).toContain("useEffect");
+
+    // 3b. Zone useContext emits a Context Provider + consumer hook (no self-recursion)
+    const themeCtxFile = fileMap.get("apps/storefront/context/ZoneThemeContext.tsx");
+    expect(themeCtxFile).toBeDefined();
+    expect(themeCtxFile).toContain("export function ZoneThemeProvider");
+    expect(themeCtxFile).toContain("export function useZoneTheme");
+    expect(themeCtxFile).toContain("useState<string>");
+    expect(themeCtxFile).toContain("createContext<ZoneThemeContextValue | undefined>");
 
     // 4. App isolation
     expect(fileMap.has("apps/storefront/hooks/useAdminStats.ts")).toBe(false);
@@ -776,5 +792,39 @@ describe("Frontend Hooks Compilation", () => {
     });
     expect(customHookWithImports.content).toContain('import { debounce } from "lodash-es";');
     expect(customHookWithImports.content).toContain('import { useEffect } from "react";');
+
+    const customHookWithSteps = generateHookFile({
+      id: "hk-steps",
+      name: "useCounterSync",
+      hookType: "custom",
+      shareMode: "custom-hook",
+      logicMode: "steps",
+      returnSchema: [{ id: "r1", name: "count", type: "number", required: true }],
+      actionSteps: [
+        {
+          id: "s1",
+          order: 0,
+          type: "define_hook",
+          defineHookType: "useState",
+          defineHookVarName: "count",
+          defineHookSetterName: "setCount",
+          defineHookValueType: "number",
+          defineHookInitialValue: "0",
+        },
+        {
+          id: "s2",
+          order: 1,
+          type: "define_hook",
+          defineHookType: "useEffect",
+          defineHookVarName: "syncEffect",
+          defineHookDeps: ["count"],
+          defineHookCode: "console.log(count);",
+        },
+      ],
+    });
+    expect(customHookWithSteps.content).toContain("useState");
+    expect(customHookWithSteps.content).toContain("useEffect");
+    expect(customHookWithSteps.content).toContain("const [count, setCount] = useState<number>(0);");
+    expect(customHookWithSteps.content).toContain("return { count };");
   });
 });

@@ -62,6 +62,12 @@ export const FRONTEND_STEP_TYPE_META: Record<
     color: "text-sky-500 bg-sky-500/10 border-sky-500/30",
     description: "Call a React Hook setter, reducer dispatch, or custom hook function",
   },
+  define_hook: {
+    label: "Define Hook",
+    icon: React.createElement(Anchor, { size: 12 }),
+    color: "text-indigo-500 bg-indigo-500/10 border-indigo-500/30",
+    description: "Declare a React hook (useState, useRef, useMemo, useEffect, etc.) in this hook body",
+  },
   navigation: {
     label: "Navigate",
     icon: React.createElement(Compass, { size: 12 }),
@@ -163,6 +169,7 @@ export const FRONTEND_ADDABLE_STEP_TYPES: readonly FrontendActionStepType[] = [
   "storage_put",
   "state_mutation",
   "hook_call",
+  "define_hook",
   "browser_storage",
   "navigation",
   "update_query_params",
