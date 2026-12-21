@@ -43,6 +43,7 @@ export interface StudioJsxContext {
   needsRouteParams: boolean;
   needsSearchParams: boolean;
   activeOverlayKind: OverlayKind | null;
+  controlledOverlayIds: Set<string>;
   renderNodeJsx: (node: StudioNode, depth: number) => string;
   addShadcnImport: (modulePath: string, symbols: string[]) => void;
   resolveBindingExpr: (item: StudioComponentNode, propKey: string) => ResolvedBindingExpr;
@@ -77,6 +78,7 @@ export function createStudioJsxContext(
   needsController: boolean,
   customComponents: CustomStudioComponent[],
   renderNodeJsx: (node: StudioNode, depth: number) => string,
+  controlledOverlayIds: Set<string> = new Set(),
 ): StudioJsxContext {
   const shadcnImportMap = new Map<string, Set<string>>();
   const nextImports = new Set<string>();
@@ -100,6 +102,7 @@ export function createStudioJsxContext(
     needsRouteParams: false,
     needsSearchParams: false,
     activeOverlayKind: null,
+    controlledOverlayIds,
     renderNodeJsx,
     addShadcnImport(modulePath, symbols) {
       const existing = shadcnImportMap.get(modulePath) || new Set<string>();

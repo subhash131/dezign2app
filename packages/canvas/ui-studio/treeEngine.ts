@@ -55,7 +55,21 @@ export {
   buildDefaultStudioNode,
 } from "./treeEngine/nodeBuilders";
 
-export { migrateSectionsGridToStudioTree } from "./treeEngine/migration";
+export {
+  convertElementBindingToStudioNode,
+  convertSectionBindingToStudioNode,
+  migrateSectionsGridToStudioTree,
+} from "./treeEngine/migration";
+
+export {
+  areSectionsComponentBindingsEqual,
+  evaluateVisibilityRule,
+  formatVisibilityRuleBadge,
+  projectStudioTreeToSectionBindings,
+  reconcileSectionsWithStudioTree,
+  type EvaluateVisibilityOptions,
+  type ReconcileSectionsOptions,
+} from "./treeEngine/syncMapping";
 
 export {
   flattenStudioTreeToRecords,

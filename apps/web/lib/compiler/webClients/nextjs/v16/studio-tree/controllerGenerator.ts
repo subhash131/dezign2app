@@ -244,7 +244,7 @@ export function generateStudioController(
     }
   });
 
-  const collectRepeatStates = (node: StudioNode) => {
+  const collectNodeStatesRecursive = (node: StudioNode) => {
     if (node.repeat?.enabled && node.repeat.arrayStateName) {
       ensureBindingStateVar(
         node.repeat.arrayStateName,
@@ -253,16 +253,32 @@ export function generateStudioController(
         "table",
       );
     }
+    if (node.visibilityRule?.stateName) {
+      ensureBindingStateVar(
+        node.visibilityRule.stateName,
+        node.visibilityRule.storeName,
+        undefined,
+        "switch",
+      );
+    }
     if (node.nodeType === "frame") {
-      node.children.forEach(collectRepeatStates);
+      node.children.forEach(collectNodeStatesRecursive);
     } else if (node.nodeType === "component" && node.slots) {
-      Object.values(node.slots).forEach(collectRepeatStates);
+      Object.values(node.slots).forEach(collectNodeStatesRecursive);
     }
   };
-  collectRepeatStates(rootFrame);
+  collectNodeStatesRecursive(rootFrame);
 
   const actionEntries: string[] = [];
   const emittedActionKeys = new Set<string>();
+  let needsActionRouter = false;
+
+  const pushRawActionEntry = (handlerKey: string, body: string) => {
+    if (emittedActionKeys.has(handlerKey)) return;
+    emittedActionKeys.add(handlerKey);
+    actionEntries.push(body);
+  };
+
   const registerActionHandler = (
     handlerKey: string,
     actionId?: string,
@@ -311,20 +327,50 @@ export function generateStudioController(
     }
     if (item.eventBindings) {
       for (const [evName, ev] of Object.entries(item.eventBindings)) {
+        const primaryAlias =
+          evName === "click" || evName === "submit" || evName === "change";
+        const eventKey = `on_${safeKey}_${toSafeCssIdent(evName)}`;
+
         if (ev.targetKind === "action" && (ev.actionId || ev.actionName)) {
-          registerActionHandler(
-            `on_${safeKey}_${toSafeCssIdent(evName)}`,
-            ev.actionId,
-            ev.actionName,
-            evName,
-          );
-          if (evName === "click" || evName === "submit" || evName === "change") {
-            registerActionHandler(
-              `on_${safeKey}`,
-              ev.actionId,
-              ev.actionName,
-              evName,
-            );
+          registerActionHandler(eventKey, ev.actionId, ev.actionName, evName);
+          if (primaryAlias) {
+            registerActionHandler(`on_${safeKey}`, ev.actionId, ev.actionName, evName);
+          }
+        } else if (ev.targetKind === "setter" && ev.setterStateName) {
+          ensureBindingStateVar(ev.setterStateName, ev.setterStoreName);
+          const setterFn = `set${toPascalCase(ev.setterStateName)}`;
+          const varName = toCamelCase(ev.setterStateName);
+          const isZustandStore = Boolean(ev.setterStoreName && !isHookBackedStore(ev.setterStoreName, ev.setterStateName));
+          const makeSetterBody = (k: string) =>
+            isZustandStore
+              ? `      ${k}: (val?: unknown) => {\n        ${setterFn}((val !== undefined ? val : !${varName}) as never);\n      },`
+              : `      ${k}: (val?: unknown) => {\n        ${setterFn}((prev) => (val !== undefined ? (val as never) : (typeof prev === "boolean" ? (!prev as never) : prev)));\n      },`;
+          pushRawActionEntry(eventKey, makeSetterBody(eventKey));
+          if (primaryAlias) {
+            pushRawActionEntry(`on_${safeKey}`, makeSetterBody(`on_${safeKey}`));
+          }
+        } else if (ev.targetKind === "navigate" && ev.navigateTo) {
+          needsActionRouter = true;
+          const makeNavBody = (k: string) =>
+            `      ${k}: () => {\n        router.push(${JSON.stringify(ev.navigateTo)});\n      },`;
+          pushRawActionEntry(eventKey, makeNavBody(eventKey));
+          if (primaryAlias) {
+            pushRawActionEntry(`on_${safeKey}`, makeNavBody(`on_${safeKey}`));
+          }
+        } else if (ev.targetKind === "overlay" && ev.overlayNodeId) {
+          const ovSafe = toSafeCssIdent(ev.overlayNodeId);
+          const ovVar = `overlayOpen_${ovSafe}`;
+          const ovSetter = `setOverlayOpen_${ovSafe}`;
+          if (!declaredVars.has(ovVar)) {
+            declaredVars.add(ovVar);
+            declaredSetters.add(ovSetter);
+            stateLines.push(`  const [${ovVar}, ${ovSetter}] = useState<boolean>(false);`);
+          }
+          const makeOvBody = (k: string) =>
+            `      ${k}: () => {\n        ${ovSetter}(true);\n      },`;
+          pushRawActionEntry(eventKey, makeOvBody(eventKey));
+          if (primaryAlias) {
+            pushRawActionEntry(`on_${safeKey}`, makeOvBody(`on_${safeKey}`));
           }
         }
       }
@@ -373,7 +419,7 @@ export function generateStudioController(
     ]),
   );
   const controllerReactDomHooks = Array.from(new Set(hookInjection?.reactDomImports || []));
-  const needsUnmountRouter = unmountHooks.some((h) => h.needsRouter);
+  const needsUnmountRouter = unmountHooks.some((h) => h.needsRouter) || needsActionRouter;
   const needsUnmountParams = unmountHooks.some((h) => h.needsParams);
   const needsUnmountSearchParams = unmountHooks.some((h) => h.needsSearchParams);
   const controllerNavImports: string[] = [];

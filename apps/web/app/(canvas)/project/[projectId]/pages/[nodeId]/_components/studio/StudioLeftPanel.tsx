@@ -10,6 +10,7 @@ import {
   StudioFrameNode,
   StudioNode,
   findStudioNodeById,
+  formatVisibilityRuleBadge,
   isDescendantOf,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
@@ -433,6 +434,16 @@ export function StudioLeftPanel({
                   map
                 </span>
               )}
+              {!isRoot &&
+                node.visibilityRule &&
+                node.visibilityRule.mode !== "always" && (
+                  <span
+                    title={formatVisibilityRuleBadge(node.visibilityRule) || "Conditional"}
+                    className="text-[9px] font-mono px-1 rounded bg-sky-500/20 text-sky-300 shrink-0"
+                  >
+                    if
+                  </span>
+                )}
             </div>
 
           <div className="flex items-center gap-0.5 shrink-0">

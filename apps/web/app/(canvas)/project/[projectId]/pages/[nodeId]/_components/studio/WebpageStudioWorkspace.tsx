@@ -8,6 +8,7 @@ import {
   ComponentBindingType,
   CustomStudioComponent,
   PageSection,
+  PageStateObject,
   SectionComponentBinding,
   StudioBoxLayout,
   StudioBreakpoint,
@@ -15,6 +16,8 @@ import {
   StudioFrameNode,
   StudioNode,
   ThemeDesignTokens,
+  UIEventItem,
+  areSectionsComponentBindingsEqual,
   buildDefaultStudioNode,
   countChildrenSlots,
   deleteStudioNode,
@@ -23,12 +26,15 @@ import {
   findParentFrame,
   findStudioNodeById,
   flattenStudioTreeToRecords,
+  getWebPageTypeMismatches,
   groupStudioNodesInFrame,
   insertStudioNode,
   isSidebarStudioNode,
   moveStudioNode,
   pageRouteToUrl,
   parsePageRoute,
+  projectStudioTreeToSectionBindings,
+  reconcileSectionsWithStudioTree,
   resolveNodeEffectiveLayout,
   sanitizeSidebarStudioNode,
   unwrapStudioFrame,
@@ -94,6 +100,10 @@ import {
 import { StudioRightInspector } from "./StudioRightInspector";
 import { StudioThemeSidebar } from "./StudioThemeSidebar";
 import { CustomComponentDialog } from "./CustomComponentDialog";
+import {
+  StudioCatalogDataOption,
+  resolveStudioDataAndFunctionCatalog,
+} from "./studioCatalog";
 import {
   StudioDocumentRecord,
   buildStudioDocsMap,
@@ -368,6 +378,7 @@ export function WebpageStudioWorkspace({
   });
   const upsertStudioDocument = useMutation(api.canvas.upsertStudioDocument);
   const syncPageStudioNodes = useMutation(api.canvas.syncPageStudioNodes);
+  const patchNodeData = useMutation(api.canvas.patchNodeData);
   const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const events = useBackendCanvasStore((s) => s.events);
 
@@ -564,10 +575,33 @@ export function WebpageStudioWorkspace({
   const [rightSidebarMode, setRightSidebarMode] = useState<"inspector" | "theme">("inspector");
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(LEFT_SIDEBAR_DEFAULT_WIDTH);
   const [rightSidebarWidth, setRightSidebarWidth] = useState(RIGHT_SIDEBAR_DEFAULT_WIDTH);
+  const [previewStateValues, setPreviewStateValues] = useState<Record<string, unknown>>({});
   const workspaceBodyRef = useRef<HTMLDivElement | null>(null);
+  const appliedUrlSelectionRef = useRef<string | null>(null);
+  const lastProjectedSignatureByTargetRef = useRef<Record<string, string>>({});
+  const prevObservedSectionsSigByTargetRef = useRef<Record<string, string>>({});
+  const reconciledSectionsTsByTargetRef = useRef<Record<string, number>>({});
+  const patchSectionsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Keep selection valid when switching between Layouts and Pages
   useEffect(() => {
+    return () => {
+      if (patchSectionsTimerRef.current) {
+        clearTimeout(patchSectionsTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Keep selection valid when switching between Layouts and Pages (and support ?selected=<nodeId> deep links)
+  useEffect(() => {
+    if (typeof window !== "undefined" && appliedUrlSelectionRef.current !== activeTargetNode.id) {
+      const selectedParam = new URLSearchParams(window.location.search).get("selected");
+      appliedUrlSelectionRef.current = activeTargetNode.id;
+      if (selectedParam && findStudioNodeById(studioRoot, selectedParam)) {
+        setSelectedNodeIds([selectedParam]);
+        setActiveOverlayNodeId(null);
+        return;
+      }
+    }
     setSelectedNodeIds([studioRoot.id]);
     setActiveOverlayNodeId(null);
   }, [activeTargetNode.id, studioRoot.id]);
@@ -659,8 +693,87 @@ export function WebpageStudioWorkspace({
     [activeTargetNode.data?.sections],
   );
 
+  const studioCatalog = useMemo(
+    () =>
+      resolveStudioDataAndFunctionCatalog({
+        pageNode: activeTargetNode,
+        webAppNode: effectiveWebAppNode,
+        allNodes: effectiveAllNodes,
+        allEdges,
+        sections: activeSections,
+        studioRoot,
+        appRouterEntries,
+      }),
+    [
+      activeTargetNode,
+      effectiveWebAppNode,
+      effectiveAllNodes,
+      allEdges,
+      activeSections,
+      studioRoot,
+      appRouterEntries,
+    ],
+  );
+
+  const pageTypeMismatches = useMemo(
+    () => getWebPageTypeMismatches(activeSections, effectiveAllNodes),
+    [activeSections, effectiveAllNodes],
+  );
+
+  const projectAndPersistSections = useCallback(
+    (nextRoot: StudioFrameNode, baseSections: PageSection[]) => {
+      const projectedSections = projectStudioTreeToSectionBindings(
+        nextRoot,
+        baseSections,
+        { isLayout: isLayoutTarget },
+      );
+      if (areSectionsComponentBindingsEqual(baseSections, projectedSections)) {
+        return;
+      }
+
+      const targetId = activeTargetNode.id;
+      const sig = JSON.stringify(
+        projectedSections.map((s) => ({
+          id: s.id,
+          name: s.name,
+          renderMode: s.renderMode,
+          cb: s.componentBindings || [],
+          actions: (s.actions || []).map((a) => ({ id: a.id, name: a.name })),
+        })),
+      );
+      lastProjectedSignatureByTargetRef.current[targetId] = sig;
+
+      const storeState = useBackendCanvasStore.getState();
+      const storeNode = storeState.nodes.find((n) => n.id === targetId);
+      if (storeNode) {
+        storeState.updateNode(targetId, {
+          data: {
+            ...storeNode.data,
+            sections: projectedSections,
+          },
+        });
+      }
+
+      if (patchSectionsTimerRef.current) {
+        clearTimeout(patchSectionsTimerRef.current);
+      }
+      patchSectionsTimerRef.current = setTimeout(() => {
+        patchSectionsTimerRef.current = null;
+        void patchNodeData({
+          projectId: projectId as Id<"projects">,
+          nodeId: targetId,
+          patch: { sections: projectedSections },
+        }).catch(() => {});
+      }, 250);
+    },
+    [activeTargetNode.id, isLayoutTarget, patchNodeData, projectId],
+  );
+
   const persistStudioRoot = useCallback(
-    (nextRoot: StudioFrameNode, options?: { recordHistory?: boolean }) => {
+    (
+      nextRoot: StudioFrameNode,
+      options?: { recordHistory?: boolean; skipSectionProjection?: boolean },
+    ) => {
       const normalizedRoot = isLayoutTarget
         ? ensureLayoutHasChildrenSlot(nextRoot)
         : nextRoot;
@@ -716,13 +829,300 @@ export function WebpageStudioWorkspace({
         ...(layoutScope ? { layoutScope } : {}),
         nodes: flatRecords,
       }).catch(() => {});
+
+      if (!options?.skipSectionProjection) {
+        projectAndPersistSections(normalizedRoot, activeSections);
+      }
     },
     [
       isLayoutTarget,
       activeTargetNode.id,
       activeTargetNode.data?.layoutScope,
+      activeSections,
+      projectAndPersistSections,
       projectId,
       syncPageStudioNodes,
+    ],
+  );
+
+  // Reconcile edits made on WebPageNode (`sections`, `actions`, `componentBindings`) into existing Studio tree
+  useEffect(() => {
+    const targetId = activeTargetNode.id;
+    const incomingSig = JSON.stringify(
+      activeSections.map((s) => ({
+        id: s.id,
+        name: s.name,
+        renderMode: s.renderMode,
+        cb: s.componentBindings || [],
+        actions: (s.actions || []).map((a) => ({ id: a.id, name: a.name })),
+      })),
+    );
+    const prevObservedSig = prevObservedSectionsSigByTargetRef.current[targetId];
+    prevObservedSectionsSigByTargetRef.current[targetId] = incomingSig;
+
+    const studioDoc = studioDocsMap[targetId];
+    if (!studioDoc?.studioRoot) return;
+
+    // Skip when the sections change was caused by our own Studio -> WebPageNode projection
+    if (lastProjectedSignatureByTargetRef.current[targetId] === incomingSig) {
+      return;
+    }
+
+    const sectionsUpdatedAt =
+      typeof activeTargetNode.data?.metadata?.sectionsUpdatedAt === "number"
+        ? (activeTargetNode.data.metadata.sectionsUpdatedAt as number)
+        : 0;
+    const hasPendingGraphTimestamp =
+      sectionsUpdatedAt > (studioDoc.updatedAt ?? 0) &&
+      reconciledSectionsTsByTargetRef.current[targetId] !== sectionsUpdatedAt;
+    const hasExternalSectionsChange =
+      prevObservedSig !== undefined && prevObservedSig !== incomingSig;
+
+    if (!hasExternalSectionsChange && !hasPendingGraphTimestamp) {
+      return;
+    }
+
+    if (hasPendingGraphTimestamp) {
+      reconciledSectionsTsByTargetRef.current[targetId] = sectionsUpdatedAt;
+    }
+
+    const pruneRemovedBindings = hasPendingGraphTimestamp;
+    const reconciled = reconcileSectionsWithStudioTree(studioRoot, activeSections, {
+      isLayout: isLayoutTarget,
+      pruneRemovedBindings,
+    });
+    if (
+      reconciled !== studioRoot &&
+      JSON.stringify(reconciled) !== JSON.stringify(studioRoot)
+    ) {
+      persistStudioRoot(reconciled, {
+        recordHistory: false,
+        skipSectionProjection: !pruneRemovedBindings,
+      });
+    } else if (
+      !areSectionsComponentBindingsEqual(
+        activeSections,
+        projectStudioTreeToSectionBindings(studioRoot, activeSections, {
+          isLayout: isLayoutTarget,
+        }),
+      )
+    ) {
+      projectAndPersistSections(studioRoot, activeSections);
+    }
+  }, [
+    activeTargetNode.id,
+    activeTargetNode.data?.metadata?.sectionsUpdatedAt,
+    activeSections,
+    studioDocsMap,
+    studioRoot,
+    isLayoutTarget,
+    persistStudioRoot,
+    projectAndPersistSections,
+  ]);
+
+  const resolveTargetSectionIdForSelection = useCallback((): string | null => {
+    if (selectedNodeId) {
+      const findEnclosingSectionId = (frame: StudioFrameNode, curSecId?: string): string | null => {
+        const nextSecId = frame.sectionId || curSecId;
+        if (frame.id === selectedNodeId) return nextSecId || null;
+        for (const child of frame.children) {
+          if (child.id === selectedNodeId) return nextSecId || null;
+          if (child.nodeType === "frame") {
+            const found = findEnclosingSectionId(child, nextSecId);
+            if (found) return found;
+          } else if (child.nodeType === "component" && child.slots) {
+            for (const slot of Object.values(child.slots)) {
+              const found = findEnclosingSectionId(slot, nextSecId);
+              if (found) return found;
+            }
+          }
+        }
+        return null;
+      };
+      const matched = findEnclosingSectionId(studioRoot);
+      if (matched) return matched;
+    }
+    return (
+      (isLayoutTarget
+        ? activeSections.find((s) => !s.name?.toLowerCase().includes("children"))
+        : activeSections[0])?.id || null
+    );
+  }, [selectedNodeId, studioRoot, isLayoutTarget, activeSections]);
+
+  const handleEnsureStateSubscribed = useCallback(
+    (opt: StudioCatalogDataOption) => {
+      if (opt.alreadySubscribed) return;
+      const targetId = activeTargetNode.id;
+      const storeState = useBackendCanvasStore.getState();
+      const storeNode = storeState.nodes.find((n) => n.id === targetId);
+      const baseSections: PageSection[] = Array.isArray(storeNode?.data?.sections)
+        ? storeNode!.data.sections
+        : activeSections;
+
+      const targetSecId = resolveTargetSectionIdForSelection();
+      const ensuredSections: PageSection[] =
+        baseSections.length > 0
+          ? baseSections
+          : [
+              {
+                id: `sec-${Date.now()}`,
+                name: "Main",
+                renderMode: "client",
+                loadStrategy: "eager",
+                actions: [],
+                stateObjects: [],
+                componentBindings: [],
+              },
+            ];
+      const chosenSecId = targetSecId || ensuredSections[0]!.id;
+
+      const isHook = Boolean(opt.hookNodeId && opt.hookId);
+      const newObj: PageStateObject = isHook
+        ? {
+            id: `state-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: opt.stateName,
+            type: opt.fieldType || "string",
+            defaultValue: opt.defaultValue as PageStateObject["defaultValue"],
+            sourceType: "hook",
+            hookNodeId: opt.hookNodeId,
+            hookId: opt.hookId,
+            hookName: opt.hookName,
+            hookScope: opt.hookScope,
+            hookType: opt.hookType,
+            renderConfig: { enabled: false, component: "badge" },
+          }
+        : {
+            id: `state-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: opt.stateName,
+            type: opt.fieldType || "string",
+            defaultValue: opt.defaultValue as PageStateObject["defaultValue"],
+            sourceType: "store",
+            storeId: opt.storeId,
+            storeName: opt.storeName,
+            fieldId: opt.fieldId,
+            renderConfig: { enabled: false, component: "badge" },
+          };
+
+      const nextSections = ensuredSections.map((sec) => {
+        if (sec.id !== chosenSecId) return sec;
+        const existingObjs = sec.stateObjects || [];
+        if (existingObjs.some((s) => s.name === opt.stateName && s.storeName === opt.storeName)) {
+          return sec;
+        }
+        const nextHookRefs =
+          isHook && opt.hookNodeId && opt.hookId
+            ? [
+                ...(sec.hookRefs || []),
+                ...((sec.hookRefs || []).some(
+                  (r) => r.hookNodeId === opt.hookNodeId && r.hookId === opt.hookId,
+                )
+                  ? []
+                  : [
+                      {
+                        hookNodeId: opt.hookNodeId,
+                        hookId: opt.hookId,
+                        hookName: opt.hookName,
+                        hookType: opt.hookType,
+                        hookScope: opt.hookScope,
+                      },
+                    ]),
+              ]
+            : sec.hookRefs;
+        return {
+          ...sec,
+          stateObjects: [...existingObjs, newObj],
+          ...(nextHookRefs ? { hookRefs: nextHookRefs } : {}),
+        };
+      });
+
+      const nextMeta = {
+        ...(storeNode?.data?.metadata || activeTargetNode.data?.metadata || {}),
+        sectionsUpdatedAt: Date.now(),
+      };
+      if (storeNode) {
+        storeState.updateNode(targetId, {
+          data: {
+            ...storeNode.data,
+            sections: nextSections,
+            metadata: nextMeta,
+          },
+        });
+      }
+      void patchNodeData({
+        projectId: projectId as Id<"projects">,
+        nodeId: targetId,
+        patch: { sections: nextSections, metadata: nextMeta },
+      }).catch(() => {});
+    },
+    [
+      activeTargetNode.id,
+      activeTargetNode.data?.metadata,
+      activeSections,
+      resolveTargetSectionIdForSelection,
+      patchNodeData,
+      projectId,
+    ],
+  );
+
+  const handleCreateSectionAction = useCallback(
+    (name: string, event: string): UIEventItem | null => {
+      const targetId = activeTargetNode.id;
+      const storeState = useBackendCanvasStore.getState();
+      const storeNode = storeState.nodes.find((n) => n.id === targetId);
+      const baseSections: PageSection[] = Array.isArray(storeNode?.data?.sections)
+        ? storeNode!.data.sections
+        : activeSections;
+      const ensuredSections: PageSection[] =
+        baseSections.length > 0
+          ? baseSections
+          : [
+              {
+                id: `sec-${Date.now()}`,
+                name: "Main",
+                renderMode: "client",
+                loadStrategy: "eager",
+                actions: [],
+                componentBindings: [],
+              },
+            ];
+      const chosenSecId = resolveTargetSectionIdForSelection() || ensuredSections[0]!.id;
+      const newAction: UIEventItem = {
+        id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: name || "handleAction",
+        event: event || "click",
+      };
+      const nextSections = ensuredSections.map((sec) =>
+        sec.id === chosenSecId
+          ? { ...sec, actions: [...(sec.actions || []), newAction] }
+          : sec,
+      );
+      const nextMeta = {
+        ...(storeNode?.data?.metadata || activeTargetNode.data?.metadata || {}),
+        sectionsUpdatedAt: Date.now(),
+      };
+      if (storeNode) {
+        storeState.updateNode(targetId, {
+          data: {
+            ...storeNode.data,
+            sections: nextSections,
+            metadata: nextMeta,
+          },
+        });
+      }
+      void patchNodeData({
+        projectId: projectId as Id<"projects">,
+        nodeId: targetId,
+        patch: { sections: nextSections, metadata: nextMeta },
+      }).catch(() => {});
+      return newAction;
+    },
+    [
+      activeTargetNode.id,
+      activeTargetNode.data?.metadata,
+      activeSections,
+      resolveTargetSectionIdForSelection,
+      patchNodeData,
+      projectId,
     ],
   );
 
@@ -2155,6 +2555,7 @@ export function WebpageStudioWorkspace({
           onStageZoomChange={setStageZoom}
           pageTitle={pageTitle}
           pageUrl={pageUrl}
+          previewStateValues={previewStateValues}
           activeDrag={activeDrag}
           onActiveDragChange={setActiveDrag}
           onReplayMotion={() => setMotionReplayKey((k) => k + 1)}
@@ -2241,6 +2642,19 @@ export function WebpageStudioWorkspace({
                 viewport={viewport}
                 sections={activeSections}
                 appRouterEntries={appRouterEntries}
+                catalog={studioCatalog}
+                typeMismatches={pageTypeMismatches}
+                previewStateValues={previewStateValues}
+                onChangePreviewStateValue={(stateName, val) =>
+                  setPreviewStateValues((prev) => {
+                    const next = { ...prev };
+                    if (val === undefined) delete next[stateName];
+                    else next[stateName] = val;
+                    return next;
+                  })
+                }
+                onEnsureStateSubscribed={handleEnsureStateSubscribed}
+                onCreateSectionAction={handleCreateSectionAction}
                 onSelectNode={handleSelectNode}
                 onUpdateNode={handleUpdateNode}
                 onDeleteNode={handleDeleteNode}

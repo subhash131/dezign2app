@@ -258,7 +258,16 @@ export const SectionList = ({
   const [editingSectionId, setEditingSectionId] = React.useState<string | null>(null);
 
   const updateSections = (newSections: PageSection[]) => {
-    updateNode(nodeId, { data: { ...data, sections: newSections } });
+    updateNode(nodeId, {
+      data: {
+        ...data,
+        sections: newSections,
+        metadata: {
+          ...(data?.metadata || {}),
+          sectionsUpdatedAt: Date.now(),
+        },
+      },
+    });
   };
 
   const handleAddSection = () => {

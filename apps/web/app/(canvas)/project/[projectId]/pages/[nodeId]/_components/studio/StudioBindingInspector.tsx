@@ -4,6 +4,7 @@ import React from "react";
 import {
   PageSection,
   PrimitivePropDescriptor,
+  SectionTypeMismatch,
   StudioBindingSource,
   StudioCollectionOption,
   StudioComponentNode,
@@ -12,6 +13,7 @@ import {
   StudioNode,
   StudioRepeatConfig,
   StudioTableColumnConfig,
+  UIEventItem,
   createStudioSlotFrame,
   findEnclosingRepeatConfigs,
   getPrimitiveBindingSchema,
@@ -24,14 +26,20 @@ import { Switch } from "@workspace/ui/components/switch";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
 import { Badge } from "@workspace/ui/components/badge";
-import { Box, Plus, Trash2, Wand2 } from "lucide-react";
+import { AlertCircle, Box, Plus, Trash2, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppRouterTreeEntry } from "./studioLayoutUtils";
+import type {
+  StudioCatalogDataOption,
+  StudioDataAndFunctionCatalog,
+} from "./studioCatalog";
 import { StudioSidebarInspector } from "./StudioSidebarInspector";
 import { StudioIconPicker } from "./StudioIconPicker";
 import { buildFakeDataPatchForNode } from "./studioFakeData";
@@ -41,19 +49,25 @@ const NONE_VALUE = "__none__";
 type BindingMode = StudioBindingSource["kind"];
 
 interface StateOptionItem {
+  id?: string;
   name: string;
   label: string;
+  group?: string;
   storeName?: string;
   sourceType: "local" | "store";
+  alreadySubscribed?: boolean;
+  catalogOption?: StudioCatalogDataOption;
 }
 
 interface StudioBindingFieldProps {
   descriptor: PrimitivePropDescriptor;
   value: StudioBindingSource | undefined;
   stateOptions: StateOptionItem[];
+  catalog?: StudioDataAndFunctionCatalog;
   enclosingRepeats: StudioRepeatConfig[];
   appRouterEntries: AppRouterTreeEntry[];
   nodeId: string;
+  onEnsureStateSubscribed?: (opt: StudioCatalogDataOption) => void;
   onChange: (next: StudioBindingSource | undefined) => void;
 }
 
@@ -61,9 +75,11 @@ function StudioBindingField({
   descriptor,
   value,
   stateOptions,
+  catalog,
   enclosingRepeats,
   appRouterEntries,
   nodeId,
+  onEnsureStateSubscribed,
   onChange,
 }: StudioBindingFieldProps) {
   const mode: BindingMode = value?.kind || "static";
@@ -246,16 +262,29 @@ function StudioBindingField({
       {mode === "state" && value?.kind === "state" && (
         <div className="space-y-1.5">
           <Select
-            value={value.stateName || NONE_VALUE}
-            onValueChange={(next) => {
-              if (next === NONE_VALUE) {
+            value={
+              value.stateName
+                ? stateOptions.find(
+                    (s) =>
+                      s.name === value.stateName &&
+                      (!value.storeName || s.storeName === value.storeName),
+                  )?.id || value.stateName
+                : NONE_VALUE
+            }
+            onValueChange={(nextKey) => {
+              if (nextKey === NONE_VALUE) {
                 onChange(undefined);
                 return;
               }
-              const matched = stateOptions.find((s) => s.name === next);
+              const matched =
+                stateOptions.find((s) => s.id === nextKey) ||
+                stateOptions.find((s) => s.name === nextKey);
+              if (matched?.catalogOption && !matched.alreadySubscribed) {
+                onEnsureStateSubscribed?.(matched.catalogOption);
+              }
               onChange({
                 kind: "state",
-                stateName: next,
+                stateName: matched?.name || nextKey,
                 storeName: matched?.storeName,
                 sourceType: matched?.sourceType || "local",
                 fieldPath: value.fieldPath,
@@ -263,17 +292,37 @@ function StudioBindingField({
             }}
           >
             <SelectTrigger className="h-7 text-xs bg-background">
-              <SelectValue placeholder="Select state..." />
+              <SelectValue placeholder="Select state, store, or hook..." />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={NONE_VALUE} className="text-xs">
                 None
               </SelectItem>
-              {stateOptions.map((st) => (
-                <SelectItem key={st.name} value={st.name} className="text-xs">
-                  {st.label}
-                </SelectItem>
-              ))}
+              {(() => {
+                const groups = new Map<string, StateOptionItem[]>();
+                for (const st of stateOptions) {
+                  const grp = st.group || "Page State";
+                  const arr = groups.get(grp) || [];
+                  arr.push(st);
+                  groups.set(grp, arr);
+                }
+                return Array.from(groups.entries()).map(([grpName, items]) => (
+                  <SelectGroup key={grpName}>
+                    <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                      {grpName}
+                    </SelectLabel>
+                    {items.map((st) => (
+                      <SelectItem
+                        key={st.id || st.name}
+                        value={st.id || st.name}
+                        className="text-xs"
+                      >
+                        {st.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ));
+              })()}
             </SelectContent>
           </Select>
           <Input
@@ -322,27 +371,59 @@ function StudioBindingField({
       )}
 
       {mode === "route" && value?.kind === "route" && (
-        <div className="grid grid-cols-[84px_1fr] gap-1.5">
-          <Select
-            value={value.source}
-            onValueChange={(src) =>
-              onChange({ ...value, source: src as "param" | "query" })
-            }
-          >
-            <SelectTrigger className="h-7 text-xs bg-background">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="param" className="text-xs">Param</SelectItem>
-              <SelectItem value="query" className="text-xs">Query</SelectItem>
-            </SelectContent>
-          </Select>
-          <Input
-            value={value.key}
-            onChange={(e) => onChange({ ...value, key: e.target.value })}
-            placeholder="e.g. id or tab"
-            className="h-7 text-xs font-mono"
-          />
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-[84px_1fr] gap-1.5">
+            <Select
+              value={value.source}
+              onValueChange={(src) =>
+                onChange({ ...value, source: src as "param" | "query" })
+              }
+            >
+              <SelectTrigger className="h-7 text-xs bg-background">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="param" className="text-xs">Param</SelectItem>
+                <SelectItem value="query" className="text-xs">Query</SelectItem>
+              </SelectContent>
+            </Select>
+            <Input
+              list={`route-keys-${nodeId}-${descriptor.key}`}
+              value={value.key}
+              onChange={(e) => onChange({ ...value, key: e.target.value })}
+              placeholder="e.g. id or tab"
+              className="h-7 text-xs font-mono"
+            />
+            <datalist id={`route-keys-${nodeId}-${descriptor.key}`}>
+              {(catalog?.routeParams || [])
+                .filter((rp) => rp.source === value.source)
+                .map((rp) => (
+                  <option key={`${rp.source}:${rp.key}`} value={rp.key}>
+                    {rp.label}
+                  </option>
+                ))}
+            </datalist>
+          </div>
+          {catalog && catalog.routeParams.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {catalog.routeParams.map((rp) => (
+                <button
+                  key={`${rp.source}:${rp.key}`}
+                  type="button"
+                  onClick={() =>
+                    onChange({ kind: "route", source: rp.source, key: rp.key })
+                  }
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono border cursor-pointer transition-colors ${
+                    value.source === rp.source && value.key === rp.key
+                      ? "bg-primary/15 border-primary/40 text-primary"
+                      : "bg-background/60 border-border/60 text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {rp.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -363,6 +444,10 @@ interface StudioBindingInspectorProps {
   studioRoot?: StudioFrameNode;
   sections: PageSection[];
   appRouterEntries: AppRouterTreeEntry[];
+  catalog?: StudioDataAndFunctionCatalog;
+  typeMismatches?: SectionTypeMismatch[];
+  onEnsureStateSubscribed?: (opt: StudioCatalogDataOption) => void;
+  onCreateSectionAction?: (name: string, event: string) => UIEventItem | null;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
   onSelectNode?: (nodeId: string) => void;
 }
@@ -372,6 +457,10 @@ export function StudioBindingInspector({
   studioRoot,
   sections,
   appRouterEntries,
+  catalog,
+  typeMismatches = [],
+  onEnsureStateSubscribed,
+  onCreateSectionAction,
   onUpdateNode,
   onSelectNode,
 }: StudioBindingInspectorProps) {
@@ -386,56 +475,73 @@ export function StudioBindingInspector({
   );
   const allActions = sections.flatMap((s) => s.actions || []);
 
-  const stateOptions: StateOptionItem[] = Array.from(
-    new Map<string, StateOptionItem>([
-      ...allStates
-        .filter((st) => st.name.trim() !== "")
-        .map((st) => [
-          st.name,
-          { name: st.name, label: `${st.name} (local)`, sourceType: "local" as const },
-        ] as const),
-      ...allLocalHooks
-        .filter(({ hook }) => hook.name.trim() !== "")
-        .map(({ hook, sectionName }) => [
-          hook.name,
-          {
-            name: hook.name,
-            label: `${hook.name} (section hook · ${sectionName})`,
-            sourceType: "local" as const,
-          },
-        ] as const),
-      ...allHookRefs
-        .filter(({ ref }) => Boolean(ref.hookName?.trim()))
-        .map(({ ref }) => {
-          const name = ref.hookName!.trim();
-          const scopeLabel = ref.hookScope ? `${ref.hookScope} hook` : "hook";
-          return [
-            name,
-            {
-              name,
-              label: `${name} (${scopeLabel})`,
-              sourceType: "local" as const,
-            },
-          ] as const;
-        }),
-      ...allStateObjects
-        .filter((st) => st.name.trim() !== "")
-        .map((st) => {
-          const isHook = st.sourceType === "hook" || Boolean(st.hookId);
-          const sourceLabel = isHook
-            ? `${st.hookScope ? `${st.hookScope} hook` : "hook"}${st.hookName ? ` · ${st.hookName}` : ""}`
-            : st.storeName || "store";
-          return [
-            st.name,
-            {
-              name: st.name,
-              label: `${st.name} (${sourceLabel})`,
-              storeName: isHook ? undefined : st.storeName,
-              sourceType: !isHook && st.storeName ? ("store" as const) : ("local" as const),
-            },
-          ] as const;
-        }),
-    ]).values(),
+  const stateOptions: StateOptionItem[] = catalog
+    ? catalog.dataOptions.map((opt) => ({
+        id: opt.id,
+        name: opt.stateName,
+        label: opt.label,
+        group: opt.group,
+        storeName: opt.storeName,
+        sourceType: opt.sourceType,
+        alreadySubscribed: opt.alreadySubscribed,
+        catalogOption: opt,
+      }))
+    : Array.from(
+        new Map<string, StateOptionItem>([
+          ...allStates
+            .filter((st) => st.name.trim() !== "")
+            .map((st) => [
+              st.name,
+              { name: st.name, label: `${st.name} (local)`, sourceType: "local" as const },
+            ] as const),
+          ...allLocalHooks
+            .filter(({ hook }) => hook.name.trim() !== "")
+            .map(({ hook, sectionName }) => [
+              hook.name,
+              {
+                name: hook.name,
+                label: `${hook.name} (section hook · ${sectionName})`,
+                sourceType: "local" as const,
+              },
+            ] as const),
+          ...allHookRefs
+            .filter(({ ref }) => Boolean(ref.hookName?.trim()))
+            .map(({ ref }) => {
+              const name = ref.hookName!.trim();
+              const scopeLabel = ref.hookScope ? `${ref.hookScope} hook` : "hook";
+              return [
+                name,
+                {
+                  name,
+                  label: `${name} (${scopeLabel})`,
+                  sourceType: "local" as const,
+                },
+              ] as const;
+            }),
+          ...allStateObjects
+            .filter((st) => st.name.trim() !== "")
+            .map((st) => {
+              const isHook = st.sourceType === "hook" || Boolean(st.hookId);
+              const sourceLabel = isHook
+                ? `${st.hookScope ? `${st.hookScope} hook` : "hook"}${st.hookName ? ` · ${st.hookName}` : ""}`
+                : st.storeName || "store";
+              return [
+                st.name,
+                {
+                  name: st.name,
+                  label: `${st.name} (${sourceLabel})`,
+                  storeName: isHook ? undefined : st.storeName,
+                  sourceType: !isHook && st.storeName ? ("store" as const) : ("local" as const),
+                },
+              ] as const;
+            }),
+        ]).values(),
+      );
+
+  const nodeTypeMismatches = typeMismatches.filter(
+    (m) =>
+      m.itemId === selectedNode.id ||
+      (!m.itemId && m.itemName === (selectedNode.name || selectedNode.componentType)),
   );
 
   const enclosingRepeats = studioRoot
@@ -819,6 +925,17 @@ export function StudioBindingInspector({
 
   return (
     <div className="space-y-4">
+      {nodeTypeMismatches.length > 0 && (
+        <div className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-[10px] text-destructive space-y-1">
+          {nodeTypeMismatches.map((m, idx) => (
+            <div key={`${m.kind}-${idx}`} className="flex items-start gap-1.5">
+              <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />
+              <span>{m.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background/50 px-2 py-1.5">
         <span className="text-[10px] font-medium text-muted-foreground">
           Sample Preview Data
@@ -850,9 +967,11 @@ export function StudioBindingInspector({
               descriptor={desc}
               value={resolveNodeBinding(selectedNode, desc.key)}
               stateOptions={stateOptions}
+              catalog={catalog}
               enclosingRepeats={enclosingRepeats}
               appRouterEntries={appRouterEntries}
               nodeId={selectedNode.id}
+              onEnsureStateSubscribed={onEnsureStateSubscribed}
               onChange={(next) => updatePropBinding(desc, next)}
             />
           ))}
@@ -871,9 +990,11 @@ export function StudioBindingInspector({
               descriptor={desc}
               value={resolveNodeBinding(selectedNode, desc.key)}
               stateOptions={stateOptions}
+              catalog={catalog}
               enclosingRepeats={enclosingRepeats}
               appRouterEntries={appRouterEntries}
               nodeId={selectedNode.id}
+              onEnsureStateSubscribed={onEnsureStateSubscribed}
               onChange={(next) => updatePropBinding(desc, next)}
             />
           ))}
@@ -1018,9 +1139,11 @@ export function StudioBindingInspector({
                 }}
                 value={collection.itemsBinding}
                 stateOptions={stateOptions}
+                catalog={catalog}
                 enclosingRepeats={enclosingRepeats}
                 appRouterEntries={appRouterEntries}
                 nodeId={selectedNode.id}
+                onEnsureStateSubscribed={onEnsureStateSubscribed}
                 onChange={(next) => updateCollection({ itemsBinding: next })}
               />
               <div className="grid grid-cols-2 gap-1.5">
@@ -1291,66 +1414,288 @@ export function StudioBindingInspector({
               descriptor={desc}
               value={resolveNodeBinding(selectedNode, desc.key)}
               stateOptions={stateOptions}
+              catalog={catalog}
               enclosingRepeats={enclosingRepeats}
               appRouterEntries={appRouterEntries}
               nodeId={selectedNode.id}
+              onEnsureStateSubscribed={onEnsureStateSubscribed}
               onChange={(next) => updatePropBinding(desc, next)}
             />
           ))}
         </div>
       )}
 
-      {/* 8. Events & Actions */}
+      {/* 8. Events & Functions (Actions, Setters, Navigation, Overlays) */}
       {schema.events.length > 0 && (
         <div className="space-y-2 pt-2 border-t border-border/50">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-            Events &amp; Actions
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              Events &amp; Functions
+            </span>
+            {onCreateSectionAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  const defaultName = `on${(selectedNode.label || selectedNode.name || "Element").replace(/[^a-zA-Z0-9]/g, "")}`;
+                  const created = onCreateSectionAction(defaultName, schema.events[0]?.event || "click");
+                  if (created) {
+                    const primaryEv = schema.events[0]?.event || "click";
+                    updateEventBinding(primaryEv, {
+                      event: primaryEv,
+                      targetKind: "action",
+                      actionId: created.id,
+                      actionName: created.name,
+                    });
+                    toast.success(`Created action "${created.name}" on WebPageNode`);
+                  }
+                }}
+                className="text-[10px] text-primary hover:underline flex items-center gap-0.5 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                New Action
+              </button>
+            )}
           </div>
           {schema.events.map((ev) => {
             const existing = selectedNode.eventBindings?.[ev.event];
+            const activeTargetKind: StudioEventBinding["targetKind"] =
+              existing?.targetKind ||
+              ((ev.event === "click" || ev.event === "submit" || ev.event === "change") &&
+              selectedNode.actionId
+                ? "action"
+                : "action");
+
             const currentActionId =
               existing?.targetKind === "action"
                 ? existing.actionId
                 : ev.event === "click" || ev.event === "submit" || ev.event === "change"
                   ? selectedNode.actionId
                   : undefined;
+
+            const isConfigured = Boolean(
+              (activeTargetKind === "action" && currentActionId) ||
+                (activeTargetKind === "setter" && existing?.setterStateName) ||
+                (activeTargetKind === "navigate" && existing?.navigateTo) ||
+                (activeTargetKind === "overlay" && existing?.overlayNodeId),
+            );
+
             return (
-              <div key={ev.event} className="space-y-1">
-                <Label className="text-[11px]">{ev.label}</Label>
-                <Select
-                  value={currentActionId || NONE_VALUE}
-                  onValueChange={(nextVal) => {
-                    if (nextVal === NONE_VALUE) {
-                      updateEventBinding(ev.event, undefined);
-                      return;
+              <div
+                key={ev.event}
+                className="space-y-1.5 rounded-md border border-border/50 bg-background/40 p-2"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <Label className="text-[11px] font-medium">{ev.label}</Label>
+                  <div className="flex items-center rounded border border-border/70 bg-background p-0.5 gap-0.5">
+                    {(
+                      [
+                        { id: "action", label: "Action" },
+                        { id: "setter", label: "Set" },
+                        { id: "navigate", label: "Nav" },
+                        ...(catalog && catalog.overlays.length > 0
+                          ? [{ id: "overlay" as const, label: "Modal" }]
+                          : []),
+                      ] as const
+                    ).map((k) => (
+                      <button
+                        key={k.id}
+                        type="button"
+                        onClick={() => {
+                          if (k.id === "action") {
+                            updateEventBinding(ev.event, {
+                              event: ev.event,
+                              targetKind: "action",
+                              actionId: currentActionId,
+                              actionName:
+                                allActions.find((a) => a.id === currentActionId)?.name,
+                            });
+                          } else if (k.id === "setter") {
+                            const firstSetter = catalog?.setters[0];
+                            updateEventBinding(ev.event, {
+                              event: ev.event,
+                              targetKind: "setter",
+                              setterStateName: firstSetter?.stateName || "",
+                              setterStoreName: firstSetter?.storeName,
+                            });
+                          } else if (k.id === "navigate") {
+                            const firstPage = (catalog?.pages || appRouterEntries.filter((e) => e.kind === "page"))[0];
+                            updateEventBinding(ev.event, {
+                              event: ev.event,
+                              targetKind: "navigate",
+                              navigateTo: firstPage?.routeUrl || "/",
+                            });
+                          } else if (k.id === "overlay") {
+                            const firstOverlay = catalog?.overlays[0];
+                            updateEventBinding(ev.event, {
+                              event: ev.event,
+                              targetKind: "overlay",
+                              overlayNodeId: firstOverlay?.id,
+                            });
+                          }
+                        }}
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-medium cursor-pointer transition-colors ${
+                          (isConfigured || existing) && activeTargetKind === k.id
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {k.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {activeTargetKind === "action" && (
+                  <Select
+                    value={currentActionId || NONE_VALUE}
+                    onValueChange={(nextVal) => {
+                      if (nextVal === NONE_VALUE) {
+                        updateEventBinding(ev.event, undefined);
+                        return;
+                      }
+                      const act = allActions.find((a) => a.id === nextVal);
+                      if (act) {
+                        updateEventBinding(ev.event, {
+                          event: ev.event,
+                          targetKind: "action",
+                          actionId: act.id,
+                          actionName: act.name,
+                        });
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="h-7 text-xs bg-background">
+                      <SelectValue placeholder="None" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE_VALUE} className="text-xs">
+                        None
+                      </SelectItem>
+                      {allActions
+                        .filter((a) => a.id.trim() !== "")
+                        .map((a) => (
+                          <SelectItem key={a.id} value={a.id} className="text-xs">
+                            {a.name || a.event || a.id}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                )}
+
+                {activeTargetKind === "setter" && (
+                  <Select
+                    value={
+                      existing?.setterStateName
+                        ? `${existing.setterStoreName || "local"}:${existing.setterStateName}`
+                        : NONE_VALUE
                     }
-                    const act = allActions.find((a) => a.id === nextVal);
-                    if (act) {
-                      updateEventBinding(ev.event, {
-                        event: ev.event,
-                        targetKind: "action",
-                        actionId: act.id,
-                        actionName: act.name,
-                      });
-                    }
-                  }}
-                >
-                  <SelectTrigger className="h-7 text-xs bg-background">
-                    <SelectValue placeholder="None" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NONE_VALUE} className="text-xs">
-                      None
-                    </SelectItem>
-                    {allActions
-                      .filter((a) => a.id.trim() !== "")
-                      .map((a) => (
-                        <SelectItem key={a.id} value={a.id} className="text-xs">
-                          {a.name || a.event || a.id}
+                    onValueChange={(val) => {
+                      if (val === NONE_VALUE) {
+                        updateEventBinding(ev.event, undefined);
+                        return;
+                      }
+                      const matched = catalog?.setters.find((s) => s.id === val);
+                      if (matched) {
+                        const dataOpt = catalog?.dataOptions.find(
+                          (d) =>
+                            d.stateName === matched.stateName &&
+                            d.storeName === matched.storeName,
+                        );
+                        if (dataOpt && !dataOpt.alreadySubscribed) {
+                          onEnsureStateSubscribed?.(dataOpt);
+                        }
+                        updateEventBinding(ev.event, {
+                          event: ev.event,
+                          targetKind: "setter",
+                          setterStateName: matched.stateName,
+                          setterStoreName: matched.storeName,
+                        });
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="h-7 text-xs bg-background font-mono">
+                      <SelectValue placeholder="Select state setter..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE_VALUE} className="text-xs">
+                        None
+                      </SelectItem>
+                      {(catalog?.setters || []).map((s) => (
+                        <SelectItem key={s.id} value={s.id} className="text-xs font-mono">
+                          {s.label}()
                         </SelectItem>
                       ))}
-                  </SelectContent>
-                </Select>
+                    </SelectContent>
+                  </Select>
+                )}
+
+                {activeTargetKind === "navigate" && (
+                  <Select
+                    value={existing?.navigateTo || NONE_VALUE}
+                    onValueChange={(val) => {
+                      if (val === NONE_VALUE) {
+                        updateEventBinding(ev.event, undefined);
+                        return;
+                      }
+                      updateEventBinding(ev.event, {
+                        event: ev.event,
+                        targetKind: "navigate",
+                        navigateTo: val,
+                      });
+                    }}
+                  >
+                    <SelectTrigger className="h-7 text-xs bg-background font-mono">
+                      <SelectValue placeholder="Select target page..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE_VALUE} className="text-xs">
+                        None
+                      </SelectItem>
+                      {(catalog?.pages || appRouterEntries.filter((e) => e.kind === "page")).map(
+                        (p) => (
+                          <SelectItem
+                            key={p.node.id}
+                            value={p.routeUrl}
+                            className="text-xs font-mono"
+                          >
+                            {p.routeUrl}
+                          </SelectItem>
+                        ),
+                      )}
+                    </SelectContent>
+                  </Select>
+                )}
+
+                {activeTargetKind === "overlay" && (
+                  <Select
+                    value={existing?.overlayNodeId || NONE_VALUE}
+                    onValueChange={(val) => {
+                      if (val === NONE_VALUE) {
+                        updateEventBinding(ev.event, undefined);
+                        return;
+                      }
+                      updateEventBinding(ev.event, {
+                        event: ev.event,
+                        targetKind: "overlay",
+                        overlayNodeId: val,
+                      });
+                    }}
+                  >
+                    <SelectTrigger className="h-7 text-xs bg-background">
+                      <SelectValue placeholder="Select overlay..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE_VALUE} className="text-xs">
+                        None
+                      </SelectItem>
+                      {(catalog?.overlays || []).map((ov) => (
+                        <SelectItem key={ov.id} value={ov.id} className="text-xs">
+                          {ov.label} ({ov.componentType})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
               </div>
             );
           })}

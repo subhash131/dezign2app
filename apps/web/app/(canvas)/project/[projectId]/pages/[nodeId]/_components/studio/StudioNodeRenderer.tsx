@@ -10,6 +10,8 @@ import {
   StudioComponentNode,
   StudioFrameDisplay,
   StudioNode,
+  evaluateVisibilityRule,
+  formatVisibilityRuleBadge,
   getDefaultUnitForSizingMode,
   isDescendantOf,
   isSidebarStudioNode,
@@ -49,6 +51,7 @@ export interface StudioNodeRendererProps {
   motionReplayKey: number;
   activeLiveBox?: ActiveLiveBoxOverride | null;
   dropTarget?: StudioDropTarget | null;
+  previewStateValues?: Record<string, unknown>;
   renderChildrenSlot?: (slotNode: StudioNode) => React.ReactNode;
   onSelectNode: (nodeId: string, options?: { toggle?: boolean }) => void;
   onHoverNode: (nodeId: string | null, artboardId?: string) => void;
@@ -291,6 +294,7 @@ export function StudioNodeRenderer({
   motionReplayKey,
   activeLiveBox = null,
   dropTarget = null,
+  previewStateValues,
   renderChildrenSlot,
   onSelectNode,
   onHoverNode,
@@ -312,6 +316,17 @@ export function StudioNodeRenderer({
   if (effective.hidden || node.visibilityRule?.studioHidden) {
     return null;
   }
+  const hasPreviewCondition =
+    Boolean(node.visibilityRule && node.visibilityRule.mode !== "always");
+  if (
+    hasPreviewCondition &&
+    !evaluateVisibilityRule(node.visibilityRule, previewStateValues, {
+      defaultWhenUnset: true,
+    })
+  ) {
+    return null;
+  }
+  const visibilityBadge = formatVisibilityRuleBadge(node.visibilityRule);
 
   const isSelected =
     !readOnly &&
@@ -795,6 +810,7 @@ export function StudioNodeRenderer({
             motionReplayKey={motionReplayKey}
             activeLiveBox={activeLiveBox}
             dropTarget={dropTarget}
+            previewStateValues={previewStateValues}
             renderChildrenSlot={renderChildrenSlot}
             onSelectNode={onSelectNode}
             onHoverNode={onHoverNode}
@@ -951,7 +967,19 @@ export function StudioNodeRenderer({
           <span>
             {node.label || node.name} · {sizePill} ({effective.box.widthMode === "hug" ? "Fit" : effective.box.widthMode === "viewport" ? effective.box.widthValue || "100vw" : effective.box.widthMode}×{effective.box.heightMode === "hug" ? "Fit" : effective.box.heightMode === "viewport" ? effective.box.heightValue || "100vh" : effective.box.heightMode})
           </span>
+          {visibilityBadge && (
+            <span className="px-1 rounded bg-sky-400/25 text-sky-100">
+              {visibilityBadge}
+            </span>
+          )}
           {node.locked && <Lock className="w-2.5 h-2.5" />}
+        </div>
+      )}
+
+      {/* Conditional Rendering Badge (visible on design stage when hovered/selected and not in device preview) */}
+      {!devicePreview && !readOnly && visibilityBadge && (isSelected || isHovered) && !showInlineSelection && (
+        <div className="absolute -top-4 left-1 z-[10000] px-1.5 py-0.2 rounded bg-sky-600/90 text-white text-[9px] font-mono shadow-xs pointer-events-none whitespace-nowrap">
+          {visibilityBadge}
         </div>
       )}
 

@@ -3,7 +3,7 @@
 import React, { useMemo, useCallback, useState, useEffect } from "react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useShallow } from "zustand/react/shallow";
-import { Trash2, AlertCircle } from "lucide-react";
+import { Trash2, AlertCircle, Eye } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   PageSection,
@@ -16,6 +16,8 @@ import {
   StateRenderConfig,
   ComponentPropMappings,
   PageStateObject,
+  VisibilityRule,
+  formatVisibilityRuleBadge,
 } from "@workspace/canvas";
 import {
   StateComponentPreview,
@@ -37,6 +39,16 @@ import {
 } from "./web-page-component-config";
 import type { BackendNode } from "@/types/canvas";
 import { Button } from "@workspace/ui/components/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@workspace/ui/components/card";
+import { Input } from "@workspace/ui/components/input";
+import { Label } from "@workspace/ui/components/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
 import { Separator } from "@workspace/ui/components/separator";
 import { toast } from "sonner";
 import { toPascalCase } from "@/lib/utils";
@@ -249,6 +261,10 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         data: {
           ...currentParent.data,
           sections: updatedSections,
+          metadata: {
+            ...(currentParent.data?.metadata || {}),
+            sectionsUpdatedAt: Date.now(),
+          },
         },
       });
     },
@@ -467,6 +483,10 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         data: {
           ...currentParent.data,
           sections: updatedSections,
+          metadata: {
+            ...(currentParent.data?.metadata || {}),
+            sectionsUpdatedAt: Date.now(),
+          },
         },
       });
 
@@ -973,6 +993,10 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         data: {
           ...currentParent.data,
           sections: updatedSections,
+          metadata: {
+            ...(currentParent.data?.metadata || {}),
+            sectionsUpdatedAt: Date.now(),
+          },
         },
       });
 
@@ -1055,6 +1079,10 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         data: {
           ...currentParent.data,
           sections: updatedSections,
+          metadata: {
+            ...(currentParent.data?.metadata || {}),
+            sectionsUpdatedAt: Date.now(),
+          },
         },
       });
 
@@ -1142,6 +1170,10 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         data: {
           ...currentParent.data,
           sections: updatedSections,
+          metadata: {
+            ...(currentParent.data?.metadata || {}),
+            sectionsUpdatedAt: Date.now(),
+          },
         },
       });
 
@@ -2043,7 +2075,140 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
 
       <Separator className="bg-border/50" />
 
-      {/* 6.5 API Response & State Store Mapping */}
+      {/* 6.5 Conditional Rendering */}
+      {(() => {
+        const vis: VisibilityRule = componentBinding.visibilityRule || { mode: "always" };
+        const visBadge = formatVisibilityRuleBadge(vis);
+        const updateVis = (patch: Partial<VisibilityRule>) =>
+          handleUpdate({
+            visibilityRule: {
+              ...vis,
+              ...patch,
+            },
+          });
+
+        return (
+          <Card className="border-border/60 shadow-xs">
+            <CardHeader className="p-3 pb-2">
+              <CardTitle className="text-xs font-semibold flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5">
+                  <Eye size={13} className="text-sky-500" />
+                  <span>Conditional Rendering</span>
+                </span>
+                {visBadge && (
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] font-mono px-1.5 py-0 border-sky-500/35 bg-sky-500/10 text-sky-600 dark:text-sky-400"
+                  >
+                    {visBadge}
+                  </Badge>
+                )}
+              </CardTitle>
+              <CardDescription className="text-[11px]">
+                Show or hide &lt;{displayLabel} /&gt; conditionally based on state, store, or expression (synced 2-way with Studio).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-3 pt-1 space-y-2.5 text-xs">
+              <div className="space-y-1">
+                <Label className="text-[11px] text-muted-foreground">Condition Mode</Label>
+                <Select
+                  value={vis.mode}
+                  onValueChange={(val) =>
+                    updateVis({ mode: val as VisibilityRule["mode"] })
+                  }
+                >
+                  <SelectTrigger className="h-7 text-xs bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="always">Always Visible</SelectItem>
+                    <SelectItem value="state_truthy">When State is Truthy</SelectItem>
+                    <SelectItem value="state_falsy">When State is Falsy</SelectItem>
+                    <SelectItem value="equals">When State Equals</SelectItem>
+                    <SelectItem value="not_equals">When State Not Equals</SelectItem>
+                    <SelectItem value="expression">Custom Expression</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {(vis.mode === "state_truthy" ||
+                vis.mode === "state_falsy" ||
+                vis.mode === "equals" ||
+                vis.mode === "not_equals") && (
+                <div className="space-y-1.5">
+                  {availableStateVars.length > 0 && (
+                    <Select
+                      value={
+                        vis.stateName
+                          ? availableStateVars.find(
+                              (v) =>
+                                v.name === vis.stateName ||
+                                (vis.storeName && v.name === `${vis.storeName}.${vis.stateName}`),
+                            )?.name || "__custom__"
+                          : "__custom__"
+                      }
+                      onValueChange={(val) => {
+                        if (val === "__custom__") return;
+                        if (val.includes(".")) {
+                          const [storeN, fieldN] = val.split(".");
+                          updateVis({ stateName: fieldN || val, storeName: storeN });
+                        } else {
+                          updateVis({ stateName: val, storeName: undefined });
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="h-7 text-xs bg-background">
+                        <SelectValue placeholder="Pick state, store field, or hook..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__custom__">Custom variable...</SelectItem>
+                        {availableStateVars.map((v) => (
+                          <SelectItem key={`${v.source}-${v.name}`} value={v.name}>
+                            {v.name} ({v.source})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+
+                  <Input
+                    value={vis.stateName || ""}
+                    onChange={(e) => updateVis({ stateName: e.target.value })}
+                    placeholder="State variable name"
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+              )}
+
+              {(vis.mode === "equals" || vis.mode === "not_equals") && (
+                <div className="space-y-1">
+                  <Label className="text-[11px] text-muted-foreground">Expected Value</Label>
+                  <Input
+                    value={vis.compareValue || ""}
+                    onChange={(e) => updateVis({ compareValue: e.target.value })}
+                    placeholder="e.g. admin or true"
+                    className="h-7 text-xs"
+                  />
+                </div>
+              )}
+
+              {vis.mode === "expression" && (
+                <div className="space-y-1">
+                  <Label className="text-[11px] text-muted-foreground">JS Expression</Label>
+                  <Input
+                    value={vis.expression || ""}
+                    onChange={(e) => updateVis({ expression: e.target.value })}
+                    placeholder="e.g. count > 0 && isReady"
+                    className="h-7 text-xs font-mono"
+                  />
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        );
+      })()}
+
+      <Separator className="bg-border/50" />
       {/* <ComponentResponseMappingCard
         nodeId={nodeId}
         sectionId={targetSection.id}
