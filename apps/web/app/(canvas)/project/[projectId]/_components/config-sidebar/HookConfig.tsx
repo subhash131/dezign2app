@@ -46,14 +46,11 @@ import type {
   AnyHookScope,
   CustomTypeItem,
   FrontendActionStepDraft,
-  HookImportItem,
   HookItem,
   HookReducerAction,
   HookScope,
   HookType,
-  NodeDependencyItem,
   Parameter,
-  TransformerPackageImport,
   UIEventItem,
   WebAppZone,
 } from "@workspace/canvas/types";
@@ -78,7 +75,6 @@ import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "sonner";
 import { TypeCombobox } from "./TypeCombobox";
 import { RequestBodyEditor, type RequestBodyMode } from "./RequestBodyEditor";
-import { TransformerPackageImportsSection } from "./transformer-config/TransformerPackageImportsSection";
 
 export interface HookTypeSelectProps {
   value: HookType;
@@ -475,10 +471,6 @@ export interface HookItemEditorProps {
   suggestedDeps?: string[];
   /** Whether the host page/zone is protected. */
   isProtected?: boolean;
-  /** Installed npm packages on the parent node (used for package import suggestions). */
-  customDependencies?: NodeDependencyItem[];
-  /** Callback to switch to the Packages tab when no packages are installed yet. */
-  onNavigateToPackagesTab?: () => void;
 }
 
 const HOOK_SERVER_NODE_TYPES = [
@@ -505,8 +497,6 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
   webPageNodeId,
   suggestedDeps = [],
   isProtected = false,
-  customDependencies,
-  onNavigateToPackagesTab,
 }) => {
   const effectiveScope: AnyHookScope = editorScope ?? nodeScope ?? "page";
   const storeNodes = useBackendCanvasStore((s) => s.nodes);
@@ -532,13 +522,6 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
     });
     return map;
   }, [storeNodes]);
-  const resolvedDependencies = useMemo<NodeDependencyItem[]>(() => {
-    if (customDependencies && customDependencies.length > 0) {
-      return customDependencies;
-    }
-    const fallbackApp = storeNodes.find((n) => n.type === "webApp");
-    return (fallbackApp?.data?.customDependencies as NodeDependencyItem[] | undefined) || [];
-  }, [customDependencies, storeNodes]);
 
   const entry = getHookCatalogEntry(hook.hookType);
   const inputParams: Parameter[] = hook.inputParams || [];
@@ -614,7 +597,6 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
   const effectTrigger: "mount" | "deps" | "render" =
     hook.effectTrigger ??
     ((hook.deps && hook.deps.length > 0) ? "deps" : "mount");
-  const hookImports: HookImportItem[] = hook.imports || [];
   const syntheticEventItem: UIEventItem = useMemo(
     () => ({
       id: hook.id,
@@ -633,29 +615,6 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
     }),
     [hook.id, hook.name, hook.hookType, hook.cleanupSteps],
   );
-  const addHookImport = () => {
-    updateField("imports", [
-      ...hookImports,
-      {
-        id: generateCanvasId("himp"),
-        source: "",
-        specifiers: [],
-        isDefault: false,
-      },
-    ]);
-  };
-  const updateHookImport = (impId: string, patch: Partial<HookImportItem>) => {
-    updateField(
-      "imports",
-      hookImports.map((imp) => (imp.id === impId ? { ...imp, ...patch } : imp)),
-    );
-  };
-  const removeHookImport = (impId: string) => {
-    updateField(
-      "imports",
-      hookImports.filter((imp) => imp.id !== impId),
-    );
-  };
   const derivedSetter = deriveSetterName(hook.name);
   const currentSetter = hook.setterName ?? derivedSetter;
   const effectiveUseStateType = hook.valueType || "string";
@@ -1031,43 +990,6 @@ export const HookItemEditor: React.FC<HookItemEditorProps> = ({
                 }}
                 onSchemaChange={(s) => updateField("inputParams", s.fields || [])}
                 allNodes={storeNodes}
-              />
-            )}
-
-            {/* Package Imports (useEffect & custom hooks) */}
-            {(isEffectHook || hook.hookType === "custom") && (
-              <TransformerPackageImportsSection
-                currentNodeId={hook.id}
-                customDependencies={resolvedDependencies}
-                packageImports={hook.packageImports || []}
-                onChangePackageImports={(nextPkgImports) => {
-                  const syncedImports: HookImportItem[] = nextPkgImports.flatMap((imp) => {
-                    const entries: HookImportItem[] = [];
-                    if (imp.defaultImport) {
-                      entries.push({
-                        id: `${imp.id}-def`,
-                        source: imp.packageName,
-                        specifiers: [imp.defaultImport],
-                        isDefault: true,
-                      });
-                    }
-                    if (imp.namedImports && imp.namedImports.length > 0) {
-                      entries.push({
-                        id: `${imp.id}-named`,
-                        source: imp.packageName,
-                        specifiers: imp.namedImports,
-                        isDefault: false,
-                      });
-                    }
-                    return entries;
-                  });
-                  onChange({
-                    ...hook,
-                    packageImports: nextPkgImports,
-                    imports: syncedImports,
-                  });
-                }}
-                onNavigateToPackagesTab={onNavigateToPackagesTab}
               />
             )}
 
@@ -1480,7 +1402,6 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
   const [draftAppId, setDraftAppId] = useState<string>(resolvedWebAppId);
   const [draftZoneId, setDraftZoneId] = useState<string>(data.zoneId || "");
   const lastZoneByAppRef = React.useRef<Record<string, string>>({});
-  const webAppDependencies: NodeDependencyItem[] = webAppNode?.data?.customDependencies || [];
 
   React.useEffect(() => {
     setDraftScope(scope);
@@ -1861,19 +1782,6 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
             <HookItemEditor
               hook={activeHook}
               nodeScope={scope}
-              customDependencies={webAppDependencies}
-              onNavigateToPackagesTab={
-                webAppNode
-                  ? () => {
-                      setActiveConfigItem({
-                        id: webAppNode.id,
-                        nodeId: webAppNode.id,
-                        type: "webApp",
-                      });
-                      focusNodeOnCanvas(webAppNode.id);
-                    }
-                  : undefined
-              }
               onChange={handleUpdateHook}
               onDelete={() => handleDeleteHook(activeHook.id)}
             />
