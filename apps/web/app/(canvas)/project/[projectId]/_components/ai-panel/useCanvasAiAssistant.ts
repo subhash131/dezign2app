@@ -93,7 +93,7 @@ interface UseCanvasAiAssistantOptions {
 
 export function useCanvasAiAssistant({
   projectId,
-  activePhase = 1,
+  activePhase,
   activeChatId,
   activeSessionKey,
   setActiveChatId,
@@ -492,7 +492,7 @@ export function useCanvasAiAssistant({
         const requestPayload: CanvasAiRequestPayload = {
           projectId,
           chatId: targetChatId,
-          phase: activePhase,
+          ...(typeof activePhase === "number" ? { phase: activePhase } : {}),
           ...(canvasStateContext !== undefined ? { canvasStateContext } : {}),
           ...(submittedReferences.length > 0
             ? { references: submittedReferences }

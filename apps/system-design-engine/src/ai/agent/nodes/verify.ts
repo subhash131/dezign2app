@@ -287,6 +287,12 @@ export function createVerifyNode(llm: SupportedChatModel) {
       Boolean(state.directCanvasEdit) &&
       (turnToolMsgs.length > 0 || hasPendingPlannedMutations) &&
       mutatingSuccessCount === 0;
+    const zeroMutationInApprovedBuild =
+      !state.directCanvasEdit &&
+      plan.status === "approved" &&
+      mutatingSuccessCount === 0;
+    const zeroMutationFailure =
+      zeroMutationInDirectEdit || zeroMutationInApprovedBuild;
     const recentToolOutput = recentToolMsgs
       .map((m) =>
         typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""),
@@ -565,7 +571,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
         missingItems.push("One or more tool calls in this turn returned an error.");
       }
     }
-    if (zeroMutationInDirectEdit) {
+    if (zeroMutationFailure) {
       const noOpMsg =
         "No canvas mutation succeeded in this turn; the requested change was not applied to the live canvas.";
       if (!missingItems.includes(noOpMsg)) {
@@ -578,28 +584,24 @@ export function createVerifyNode(llm: SupportedChatModel) {
       parsed?.passed === false &&
       parsed.hadOnlyNonePlaceholder &&
       !hasTrailingToolFailure &&
-      !zeroMutationInDirectEdit &&
+      !zeroMutationFailure &&
       auditWarnings.length === 0 &&
       !hasMissingParent
         ? true
-        : (parsed?.passed ??
-          (!hasTrailingToolFailure &&
-            !zeroMutationInDirectEdit &&
-            auditWarnings.length === 0 &&
-            !hasMissingParent));
+        : (parsed?.passed ?? false);
 
     const passed =
       llmPassed &&
       auditWarnings.length === 0 &&
       !hasTrailingToolFailure &&
-      !zeroMutationInDirectEdit &&
+      !zeroMutationFailure &&
       !hasMissingParent;
 
     const summary = hasMissingParent
       ? "Verification failed: a parent node was deleted when only a child sub-item was targeted."
       : hasTrailingToolFailure && !passed
         ? "One or more canvas tool calls failed, so the requested update could not be completed."
-        : zeroMutationInDirectEdit && !passed
+        : zeroMutationFailure && !passed
           ? "No canvas mutation succeeded in this turn, so the requested update was not applied."
           : parsed?.summary ||
             (passed

@@ -415,6 +415,38 @@ async function queryWithTransientRetry<T>(
   }
 }
 
+export function inferPendingDesignFromMessages(
+  messages: ReadonlyArray<{ role?: string; content: string }>,
+): {
+  content: string;
+  status: "proposed";
+} | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg || msg.role !== "assistant") continue;
+    if (
+      /Verified the live canvas|Implementation verified|Completed \d+ canvas update/i.test(
+        msg.content,
+      ) ||
+      /\*🔧 Tool used:/.test(msg.content)
+    ) {
+      return null;
+    }
+    const clean = msg.content
+      .replace(/<!--\s*(?:MINI_DESIGN_CARD|AGENT_TRACE:[\s\S]*?|PLAN_STEPS:[\s\S]*?)\s*-->/g, "")
+      .trim();
+    if (!clean) continue;
+    if (
+      msg.content.includes("<!-- MINI_DESIGN_CARD -->") ||
+      /Reply\s+\*{0,2}approve\*{0,2}\s+to\s+implement\s+this\s+design/i.test(clean) ||
+      /^###\s+Design:\s+/m.test(clean)
+    ) {
+      return { content: clean, status: "proposed" };
+    }
+  }
+  return null;
+}
+
 export const canvasAiRouter: ExpressRouter = Router();
 
 export function resolveReferencedEntitiesForTurn(
@@ -552,9 +584,13 @@ canvasAiRouter.post("/", async (req, res) => {
         projectId: typedProjectId,
       }),
     );
-    const effectivePhase =
-      !body.phase && allPhases.length > 0
+    const maxPersistedPhase =
+      allPhases.length > 0
         ? Math.max(...allPhases.map((p) => p.phase))
+        : 1;
+    const effectivePhase =
+      allPhases.length > 0 && (!body.phase || activePhase < maxPersistedPhase)
+        ? maxPersistedPhase
         : activePhase;
     const [existingRequirements, existingPlan] = await Promise.all([
       queryWithTransientRetry("requirements.get", () =>
@@ -741,7 +777,7 @@ canvasAiRouter.post("/", async (req, res) => {
           requirements: baseRequirements,
           implementationPlan: passPlan,
         },
-        { version: "v2" },
+        { version: "v2", recursionLimit: 100 },
       );
 
       const streamedTextNodes = new Set<string>();
@@ -1205,32 +1241,15 @@ canvasAiRouter.post("/", async (req, res) => {
       return { editedLangGraphNodeId };
     };
 
-    const inferPendingDesignFromMessages = (): {
-      content: string;
-      status: "proposed";
-    } | null => {
-      for (let i = messages.length - 1; i >= 0; i--) {
-        const msg = messages[i];
-        if (!msg || msg.role !== "assistant") continue;
-        if (/Verified the live canvas/i.test(msg.content)) {
-          return null;
-        }
-        if (msg.content.includes("<!-- MINI_DESIGN_CARD -->")) {
-          const clean = msg.content
-            .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
-            .trim();
-          return clean ? { content: clean, status: "proposed" } : null;
-        }
-      }
-      return null;
-    };
-
+    const inferredPendingDesign = inferPendingDesignFromMessages(messages);
     const initialPlan =
-      existingPlan ??
-      inferPendingDesignFromMessages() ?? {
-        content: "",
-        status: "none" as const,
-      };
+      existingPlan && existingPlan.status !== "edges_built"
+        ? existingPlan
+        : (inferredPendingDesign ??
+          existingPlan ?? {
+            content: "",
+            status: "none" as const,
+          });
 
     const heartbeatTimer = setInterval(() => {
       if (clientDisconnected || res.writableEnded) return;

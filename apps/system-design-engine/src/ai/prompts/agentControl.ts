@@ -18,7 +18,7 @@ function summarizeSpecsForIntent(items: string[], maxItems = 8, maxChars = 600):
 }
 
 const NODE_REFERENCE_FORMAT_RULE =
-  `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose. Refer to nodes by their human-readable label as clickable links \`[Node Label](node:<nodeId>)\` (using the exact \`id\` from Live Canvas State inside the \`node:\` link target) or plain readable labels.`;
+  `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose, and NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\`. Refer to existing nodes ONLY using exact \`id\`s present in Live Canvas State as \`[Node Label](node:<nodeId>)\` or plain readable labels.\n- **Read-Only Honesty Rule**: You have NO canvas editing tools in Chat mode. NEVER pretend to create, update, or wire nodes/endpoints/tables (e.g. never write "Continuing: ... ServiceNode creation:" or "Routes to add:").`;
 
 export function buildChatAssistantPrompt(
   canvasStateContext?: string,

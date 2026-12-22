@@ -34,6 +34,7 @@ import {
   routeAfterVerify,
   shouldContinueSpecialist,
 } from "../agent/router";
+import { inferPendingDesignFromMessages } from "../../routes/canvas-ai";
 
 function makeBaseState(
   overrides: Partial<typeof GraphAnnotation.State> = {},
@@ -875,5 +876,124 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
     ]);
     expect(silentEmptyCalls).toBe(2);
     expect(recoveredPlain.content).toBe("Plain text recovery");
+  });
+
+  it("routes LLM-classified approvals (including build notes like 'approved, but take care of...') to approveMiniDesign and infers pending design from streamed markdown messages", async () => {
+    const capturedIntentPrompts: string[] = [];
+    const llmClassifier = z.custom<SupportedChatModel>().parse({
+      invoke: async (msgs: Array<{ content?: unknown }>) => {
+        const sys = String(msgs?.[0]?.content ?? "");
+        capturedIntentPrompts.push(sys);
+        if (/HUMAN:\s*revise\b|change auth/i.test(sys)) {
+          return new AIMessage(JSON.stringify({ route: "REVISE_PLAN" }));
+        }
+        return new AIMessage(JSON.stringify({ route: "APPROVE_PLAN" }));
+      },
+      bindTools: () => ({ invoke: async () => new AIMessage("done") }),
+    });
+    const { intentIdentifier } = createAgentNodes(llmClassifier);
+    const { approveMiniDesign } = createRequirementsAndPlanNodes(llmClassifier);
+
+    const approvalNote = "approved, but take care of rate limiting on POST /messages";
+    const stateWithNote = makeBaseState({
+      messages: [new HumanMessage(approvalNote)],
+      implementationPlan: {
+        content: "### Design: Slack App\nReply **approve** to implement this design.",
+        status: "proposed",
+      },
+      requirements: {
+        functional: ["Slack workspace messaging"],
+        nonFunctional: [],
+        assumptions: [],
+        status: "confirmed",
+      },
+    });
+    const res = await intentIdentifier(stateWithNote, {});
+    expect(capturedIntentPrompts).toHaveLength(1);
+    expect(res.planDecision).toBe("approve");
+    expect(routeAfterIntent({ ...stateWithNote, ...res })).toBe("approveMiniDesign");
+
+    const approvedState = await approveMiniDesign({ ...stateWithNote, ...res });
+    expect(approvedState.implementationPlan.status).toBe("approved");
+    expect(approvedState.implementationPlan.content).toContain(approvalNote);
+    expect(approvedState.requirements?.nonFunctional).toContain(approvalNote);
+
+    const reviseState = makeBaseState({
+      messages: [new HumanMessage("change auth to magic links first")],
+      implementationPlan: stateWithNote.implementationPlan,
+      requirements: stateWithNote.requirements,
+    });
+    const reviseRes = await intentIdentifier(reviseState, {});
+    expect(reviseRes.planDecision).toBe("revise");
+    expect(routeAfterIntent({ ...reviseState, ...reviseRes })).toBe("miniDesignAgent");
+
+    const streamedDesignMsg = [
+      '<!-- AGENT_TRACE:{"steps":[{"id":"s1","agent":"miniDesignAgent","label":"Design Planner","status":"done"}]} -->',
+      "### Design: Slack Workspace",
+      "#### 1. Design and Flow",
+      "Reply **approve** to implement this design, or tell me what to adjust.",
+    ].join("\n");
+
+    const inferred = inferPendingDesignFromMessages([
+      { role: "user", content: "help me build a slack like app" },
+      { role: "assistant", content: streamedDesignMsg },
+      { role: "user", content: "proceed" },
+    ]);
+    expect(inferred).not.toBeNull();
+    expect(inferred?.status).toBe("proposed");
+    expect(inferred?.content).toContain("### Design: Slack Workspace");
+
+    const afterBuilt = inferPendingDesignFromMessages([
+      { role: "assistant", content: streamedDesignMsg },
+      { role: "user", content: "proceed" },
+      {
+        role: "assistant",
+        content: "*🔧 Tool used: `upsert_database_and_entity`*Created tables",
+      },
+      { role: "user", content: "add another page" },
+    ]);
+    expect(afterBuilt).toBeNull();
+  });
+
+  it("fails closed in verifyAgent when an approved build executes 0 mutating tools or verifier returns invalid JSON, and retries silent specialist turns", async () => {
+    const { verifyAgent, serviceAgent } = createAgentNodes(
+      z.custom<SupportedChatModel>().parse({
+        invoke: async () => new AIMessage("not valid json"),
+        bindTools: () => ({
+          invoke: async () =>
+            new AIMessage("ServiceNode creation: [ServiceNode](node:service-<id>)"),
+        }),
+      }),
+    );
+
+    const noOpVerify = await verifyAgent(
+      makeBaseState({
+        messages: [new HumanMessage("approve")],
+        implementationPlan: {
+          content: "### Design: Slack App",
+          status: "approved",
+        },
+        directCanvasEdit: false,
+      }),
+      {},
+    );
+    expect(noOpVerify.verificationResult.passed).toBe(false);
+    expect(noOpVerify.verificationResult.missingItems.join(" ")).toContain(
+      "No canvas mutation succeeded",
+    );
+
+    const specialistRes = await serviceAgent(
+      makeBaseState({
+        messages: [new HumanMessage("approve")],
+        activeSpecialistTask: {
+          specialist: "service",
+          instruction: "Create Slack backend service and endpoints",
+        },
+      }),
+      {},
+    );
+    expect(specialistRes.completedSpecialistSteps?.[0]?.outcomeSummary).toContain(
+      "NO TOOLS EXECUTED",
+    );
   });
 });

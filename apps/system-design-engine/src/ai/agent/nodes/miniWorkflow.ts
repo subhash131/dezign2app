@@ -679,14 +679,38 @@ Keep each bullet concise (1–2 lines) and readable. End with a blank line follo
   const approveMiniDesign = async (state: typeof GraphAnnotation.State) => {
     const activePhase = state.phase ?? 1;
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
+    const req = state.requirements ?? DEFAULT_REQUIREMENTS;
+    const lastHuman = [...state.messages].reverse().find((m) => m.type === "human");
+    const approvalText = extractTextContent(lastHuman);
+    const hasExtraApprovalNotes =
+      Boolean(approvalText) &&
+      approvalText.split(/\s+/).length > 3 &&
+      !/^(?:please\s+)?(?:approve|proceed|go ahead|looks good|sounds good|build it|let'?s do it)[!.\s]*$/i.test(
+        approvalText,
+      );
+
     const content = plan.content.trim();
+    const updatedContent = hasExtraApprovalNotes
+      ? `${content}\n\n#### Approval Notes\n- ${approvalText}`
+      : content;
     const approved: ImplementationPlanState = {
-      content,
+      content: updatedContent,
       status: "approved",
     };
-    await persistPlan(state, "approved", content, activePhase);
+    await persistPlan(state, "approved", updatedContent, activePhase);
+
+    const updatedRequirements: RequirementsState | undefined = hasExtraApprovalNotes
+      ? {
+          ...req,
+          nonFunctional: dedupeTrimmed([...req.nonFunctional, approvalText]),
+        }
+      : undefined;
+    if (updatedRequirements) {
+      await persistRequirements(state, updatedRequirements, activePhase);
+    }
 
     return {
+      ...(updatedRequirements ? { requirements: updatedRequirements } : {}),
       implementationPlan: approved,
       activeSpecialistTask: null,
       specialistQueue: [],

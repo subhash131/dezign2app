@@ -1,5 +1,5 @@
 import { RunnableConfig } from "@langchain/core/runnables";
-import { AIMessage, SystemMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
   SPECIALIST_AGENT_KINDS,
   groupContextReferencesToQueryInput,
@@ -872,14 +872,35 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
         ? cfg.tools.filter((t) => t.name !== "inspect_canvas_graph")
         : cfg.tools;
 
-      const response = await invokeWithToolsRecovery(
+      const boundSpecialistTools = toActionIntentTools(specialistTools);
+      const turnMsgs = sliceCurrentTurnMessages(state.messages, 6);
+      let response = await invokeWithToolsRecovery(
         builderLlm,
-        toActionIntentTools(specialistTools),
-        [sysMsg, ...sliceCurrentTurnMessages(state.messages, 6)],
+        boundSpecialistTools,
+        [sysMsg, ...turnMsgs],
         config,
       );
 
-      const hasMoreTools = getMessageToolCalls(response).length > 0;
+      let hasMoreTools = getMessageToolCalls(response).length > 0;
+      const lastIncomingMsg = state.messages[state.messages.length - 1];
+      const alreadyRanToolsThisStep = lastIncomingMsg?.type === "tool";
+
+      if (!hasMoreTools && !alreadyRanToolsThisStep) {
+        response = await invokeWithToolsRecovery(
+          builderLlm,
+          boundSpecialistTools,
+          [
+            sysMsg,
+            ...turnMsgs,
+            new HumanMessage(
+              "You did NOT call any canvas tools. Do NOT write prose or placeholder node links pretending changes were made. Call your specialized tools now to implement your assigned task.",
+            ),
+          ],
+          config,
+        );
+        hasMoreTools = getMessageToolCalls(response).length > 0;
+      }
+
       if (hasMoreTools) {
         return {
           messages: [response],
@@ -888,10 +909,13 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
         };
       }
 
-      const textSummary =
+      const rawTextSummary =
         typeof response.content === "string"
           ? response.content
           : JSON.stringify(response.content ?? "");
+      const textSummary = alreadyRanToolsThisStep
+        ? rawTextSummary
+        : `NO TOOLS EXECUTED: ${rawTextSummary || "returned empty response without calling tools"}`;
       const stepRecord: ArchitectDispatchStepRecord = {
         specialist: kind,
         instruction: task.instruction,
@@ -927,6 +951,7 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
       `You are the **Implementation Summarizer**.
 Verification PASSED. Write a concise, accurate summary of what was implemented and verified for the user.
 Only state nodes, handles, events, endpoints, and checks present in the Verified Summary and Live Canvas State.
+NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\` or claim any node/endpoint exists unless its exact ID is present in Live Canvas State.
 
 Verified Summary: ${verification?.summary || "Verified against approved design."}
 Approved Design:

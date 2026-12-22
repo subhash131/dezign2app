@@ -136,11 +136,11 @@ Current State:
 - referencedEntities: ${refSummary}
 
 Routes:
-- "CHAT": Greetings, thanks, questions, explanations, or asking about canvas state/errors without asking to modify anything.
+- "CHAT": Greetings, thanks, questions, explanations, or asking about canvas state/errors without asking to modify anything. NEVER classify "Continue", "resume", or "try again" as "CHAT" when implementationPlan.status is "proposed" or "approved" (or when the user is continuing a build/edit).
 - "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, rename, delete, connect, wire, disconnect, or fix specific node(s), sub-item(s), edge(s), or pipeline error(s) on the canvas right now (including follow-ups answering a clarification question about a specific node/page/endpoint/error, and @-mentioned targeted edits).
-- "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, or answering requirements-discovery questions for a full design plan.
-- "APPROVE_PLAN": (Only when implementationPlan.status === "proposed") User approves/confirms the proposed design plan to start building.
-- "REVISE_PLAN": (Only when implementationPlan.status === "proposed") User asks to modify or revise the proposed design plan.
+- "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, answering requirements-discovery questions for a full design plan, or saying "Continue" / "resume" when implementationPlan.status is "approved".
+- "APPROVE_PLAN": (Only when implementationPlan.status === "proposed") User approves/confirms/says to proceed with the proposed design plan to start building — including with minor build-time instructions (e.g. "approve", "proceed", "go ahead", "looks good", "approved, but take care of X while building").
+- "REVISE_PLAN": (Only when implementationPlan.status === "proposed") User asks to modify or re-draft the proposed design plan for review before building.
 
 When route is "DIRECT_CANVAS_EDIT", also select 1-3 relevant \`targetDomains\` from:
 ${DOMAIN_DIRECTORY}
