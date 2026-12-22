@@ -119,7 +119,7 @@ import {
   formatSnapshotCanvasState,
   getConvexClient,
 } from "../../utils";
-import { hasLiveCanvasState } from "../../prompts";
+import { hasLiveCanvasState, PLATFORM_STACK_CAPABILITIES } from "../../prompts";
 import {
   getMessageToolCalls,
   invokeStructuredOutputLLM,
@@ -736,6 +736,8 @@ export function createSpecialistSwarmNodes(
     const prompt = new SystemMessage(
       `You are the **Canvas Architect** supervising a closed-loop swarm of dedicated node specialists.
 After each specialist finishes, control returns to YOU with the freshly updated Live Canvas State.
+
+${PLATFORM_STACK_CAPABILITIES}
 
 Available Specialists (pick AT MOST ONE per step):
 ${getSpecialistCatalogBlock()}

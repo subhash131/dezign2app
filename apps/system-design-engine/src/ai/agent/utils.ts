@@ -11,6 +11,41 @@ const TOOL_CALL_ARGS_ERROR_RE =
   /failed to parse tool call arguments as json|tool_use_failed|failed to call a function|tool call validation failed|invalid arguments in call to tool|repair failed to produce valid json|unexpected end of json input/i;
 const CONTEXT_LENGTH_ERROR_RE =
   /context length|prompt is longer than|maximum context|too many tokens|context_length_exceeded|reduce the length/i;
+const TRANSIENT_NETWORK_ERROR_RE =
+  /\b(?:terminated|fetch failed|econnreset|etimedout|econnrefused|epipe|enotfound|ehostunreach|enetunreach|socket hang up|premature close|und_err_socket|und_err_body_timeout|und_err_headers_timeout|other side closed|network\s*(?:error|connection)|connection\s*(?:reset|closed|terminated)|stream\s*(?:ended|aborted|terminated))\b/i;
+
+function isTransientNetworkError(err: unknown, config?: RunnableConfig): boolean {
+  if (config?.signal?.aborted) return false;
+  const msg = extractErrorMessage(err);
+  if (err instanceof Error && err.name === "AbortError" && !TRANSIENT_NETWORK_ERROR_RE.test(msg)) {
+    return false;
+  }
+  return TRANSIENT_NETWORK_ERROR_RE.test(msg);
+}
+
+async function invokeWithTransientRetry<T>(
+  operationName: string,
+  fn: () => Promise<T>,
+  config?: RunnableConfig,
+  maxRetries = 2,
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= maxRetries || !isTransientNetworkError(err, config)) {
+        throw err;
+      }
+      attempt += 1;
+      const delayMs = 250 * attempt;
+      logger.warn(
+        `[${operationName}] Transient network/stream error (attempt ${attempt}/${maxRetries}), retrying in ${delayMs}ms: ${extractErrorMessage(err)}`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
 
 const deliverResponseFallbackTool = tool(
   async ({ content }: { content: string }) => content,
@@ -168,12 +203,20 @@ export async function invokeTextOnlyLLM(
   config?: RunnableConfig,
 ): Promise<BaseMessage> {
   try {
-    return await llm.invoke(messages, config);
+    return await invokeWithTransientRetry(
+      "invokeTextOnlyLLM",
+      () => llm.invoke(messages, config),
+      config,
+    );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = extractErrorMessage(err);
     if (CONTEXT_LENGTH_ERROR_RE.test(msg)) {
       logger.warn(`[invokeTextOnlyLLM] Context length exceeded; retrying with compacted history: ${msg}`);
-      return await llm.invoke(compactMessagesForContextOverflow(messages, 4500), config);
+      return await invokeWithTransientRetry(
+        "invokeTextOnlyLLM(compact)",
+        () => llm.invoke(compactMessagesForContextOverflow(messages, 4500), config),
+        config,
+      );
     }
     if (!TOOL_CHOICE_NONE_ERROR_RE.test(msg)) {
       throw err;
@@ -185,9 +228,13 @@ export async function invokeTextOnlyLLM(
     );
     const cleanedHistory = sanitizeMessages(messages);
     try {
-      return await llm.invoke([plainReminder, ...cleanedHistory], config);
+      return await invokeWithTransientRetry(
+        "invokeTextOnlyLLM(plainReminder)",
+        () => llm.invoke([plainReminder, ...cleanedHistory], config),
+        config,
+      );
     } catch (retryErr) {
-      const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+      const retryMsg = extractErrorMessage(retryErr);
       if (!TOOL_CHOICE_NONE_ERROR_RE.test(retryMsg) || !llm.bindTools) {
         throw retryErr;
       }
@@ -195,14 +242,19 @@ export async function invokeTextOnlyLLM(
       // Retry 2: bind a single `deliver_response` sink tool without streaming callbacks
       // so `deliver_response` chunks aren't leaked as canvas tool_call logs.
       const fallbackModel = llm.bindTools([deliverResponseFallbackTool]);
-      const toolRes = await fallbackModel.invoke(
-        [plainReminder, ...cleanedHistory],
-        config
-          ? {
-              tags: config.tags,
-              metadata: config.metadata,
-            }
-          : undefined,
+      const toolRes = await invokeWithTransientRetry(
+        "invokeTextOnlyLLM(deliverResponse)",
+        () =>
+          fallbackModel.invoke(
+            [plainReminder, ...cleanedHistory],
+            config
+              ? {
+                  tags: config.tags,
+                  metadata: config.metadata,
+                }
+              : undefined,
+          ),
+        config,
       );
       const firstCall = toolRes.tool_calls?.[0];
       if (firstCall && firstCall.args && typeof firstCall.args.content === "string") {
@@ -278,7 +330,11 @@ export async function invokeStructuredOutputLLM<TSchema extends z.ZodTypeAny>(
           ...(method === "jsonSchema" ? { strict: false } : {}),
           includeRaw: true,
         });
-        const res = (await runnable.invoke(messages, config)) as
+        const res = (await invokeWithTransientRetry(
+          `invokeStructuredOutputLLM(${method})`,
+          () => runnable.invoke(messages, config),
+          config,
+        )) as
           | { raw?: BaseMessage; parsed?: unknown }
           | Record<string, unknown>
           | null;
@@ -422,13 +478,23 @@ function bindToolsSequential(
 
 function extractErrorMessage(err: unknown): string {
   if (err instanceof Error) {
-    const causeMsg =
-      err.cause instanceof Error
-        ? ` (cause: ${err.cause.message})`
-        : typeof err.cause === "string"
-          ? ` (cause: ${err.cause})`
-          : "";
-    return `${err.message}${causeMsg}`;
+    let causeDetail = "";
+    if (err.cause instanceof Error) {
+      const causeCode = (err.cause as { code?: unknown }).code;
+      causeDetail = ` (cause: ${causeCode ? `[${String(causeCode)}] ` : ""}${err.cause.message})`;
+    } else if (err.cause && typeof err.cause === "object") {
+      const c = err.cause as { code?: unknown; message?: unknown };
+      const parts = [
+        c.code ? `[${String(c.code)}]` : "",
+        typeof c.message === "string" ? c.message : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      causeDetail = parts ? ` (cause: ${parts})` : "";
+    } else if (typeof err.cause === "string") {
+      causeDetail = ` (cause: ${err.cause})`;
+    }
+    return `${err.message}${causeDetail}`;
   }
   if (err && typeof err === "object") {
     try {
@@ -461,7 +527,11 @@ export async function invokeWithToolsRecovery(
 
   const model = llm.bindTools(tools);
   try {
-    const res = await model.invoke(messages, config);
+    const res = await invokeWithTransientRetry(
+      "invokeWithToolsRecovery",
+      () => model.invoke(messages, config),
+      config,
+    );
     const outCalls = getMessageToolCalls(res);
     logger.info(
       `[invokeWithToolsRecovery] Initial invoke succeeded (toolCalls=${outCalls.length}: ${outCalls.map((c) => c.name).join(", ") || "none"})`,

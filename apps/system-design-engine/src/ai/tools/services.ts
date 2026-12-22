@@ -500,7 +500,7 @@ export const upsertServiceTool = tool(
   {
     name: "upsert_service",
     description:
-      "Create or update a backend API ServiceNode (`type: 'service'`: Express, FastAPI, Go, or a standalone headless Next.js API server) with automatic unique port allocation (3001+) and optional default `/health` endpoint. NEVER use this for the Next.js v16 WebApp frontend with public/private routing zones or WebPages — use `design_web_app_and_pages` or `upsert_web_app` (`type: 'webApp'`, port 3000) instead.",
+      "Create or update a TypeScript backend API ServiceNode (`type: 'service'`: Express.js or a standalone headless Next.js API server) with automatic unique port allocation (3001+) and optional default `/health` endpoint. NEVER use this for the Next.js v16 WebApp frontend with public/private routing zones or WebPages — use `design_web_app_and_pages` or `upsert_web_app` (`type: 'webApp'`, port 3000) instead.",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z
@@ -510,7 +510,7 @@ export const upsertServiceTool = tool(
       techStack: z
         .enum(["express", "fastapi", "nextjs", "go"])
         .optional()
-        .describe("Backend runtime. 'nextjs' here means a standalone Next.js API-only backend server, NOT a WebAppNode."),
+        .describe("TypeScript backend runtime (use 'express' or standalone 'nextjs' API-only server, NOT a WebAppNode)."),
       techVersion: z.enum(["4.x", "0.110.x", "16.x", "1.23"]).optional(),
       port: z.number().optional().describe("Backend HTTP port (auto-allocated from 3001+ if omitted)"),
       interServiceProtocol: z.enum(["http", "grpc"]).optional(),

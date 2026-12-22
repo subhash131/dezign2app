@@ -8,6 +8,7 @@ import {
   compressPriorPhasesContext,
   createAgentNodes,
   createRequirementsAndPlanNodes,
+  filterUnsupportedClarificationQuestions,
   MAX_PRIOR_CONTEXT_CHARS,
   rollCompletedRequestIntoPriorContext,
 } from "../agent/nodes";
@@ -19,7 +20,11 @@ import {
   formatNodeSchemaContextForSpecialist,
   validateNodePatchAgainstSchema,
 } from "../tools";
-import { invokeStructuredOutputLLM } from "../agent/utils";
+import {
+  invokeStructuredOutputLLM,
+  invokeTextOnlyLLM,
+  invokeWithToolsRecovery,
+} from "../agent/utils";
 import { formatCanvasState } from "../utils";
 import {
   afterTools,
@@ -636,5 +641,176 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
     expect(rolled.priorPhasesContext).toBe("Compressed baseline");
     expect(rolled.requirements?.status).toBe("pending");
     expect(rolled.implementationPlan?.status).toBe("none");
+  });
+
+  it("injects fixed platform/stack capabilities into clarifier/designer prompts and strips unsupported mobile or tech-stack clarification questions", async () => {
+    expect(
+      filterUnsupportedClarificationQuestions([
+        "Which platform(s) should this target — web only, or also mobile (iOS/Android)?",
+        "Should this be a single-tenant app (one workspace) or multi-tenant (multiple workspaces/teams like Slack)?",
+        "Do you need voice/video calls, or just text messaging + file sharing?",
+        "Any specific tech stack preference (e.g., React, Next.js, Node, Python, Firebase)?",
+        "Which database should we use (PostgreSQL, MongoDB, or MySQL)?",
+        "Do you want a plain React SPA or Next.js for the frontend?",
+        "Should messages be persisted in the database and delivered over WebSockets?",
+      ]),
+    ).toEqual([
+      "Should this be a single-tenant app (one workspace) or multi-tenant (multiple workspaces/teams like Slack)?",
+      "Do you need voice/video calls, or just text messaging + file sharing?",
+      "Should messages be persisted in the database and delivered over WebSockets?",
+    ]);
+
+    const capturedPrompts: string[] = [];
+    const slackLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async (msgs: Array<{ content?: unknown }>) => {
+        const sys = String(msgs?.[0]?.content ?? "");
+        capturedPrompts.push(sys);
+        if (sys.includes("Requirements Clarifier")) {
+          return new AIMessage(
+            JSON.stringify({
+              needsClarification: true,
+              questions: [
+                "Which platform(s) should this target — web only, or also mobile (iOS/Android)?",
+                "Should this be a single-tenant app (one workspace) or multi-tenant (multiple workspaces/teams like Slack)?",
+                "Do you need voice/video calls, or just text messaging + file sharing?",
+                "Any specific tech stack preference (e.g., React, Next.js, Node, Python, Firebase)?",
+              ],
+              functional: ["Real-time Slack-like workspace messaging"],
+              nonFunctional: [],
+              assumptions: ["Next.js (TypeScript) web app with TypeScript backend and PostgreSQL"],
+            }),
+          );
+        }
+        return new AIMessage("### Design: Slack App\nReply **approve** to implement this design.");
+      },
+    });
+
+    const { miniClarifyAgent, miniDesignAgent } = createRequirementsAndPlanNodes(slackLlm);
+    const clarifyRes = await miniClarifyAgent(
+      makeBaseState({ messages: [new HumanMessage("help me create a slack like app")] }),
+      {},
+    );
+
+    expect(capturedPrompts[0]).toContain("SUPPORTED PLATFORM & TECH STACK");
+    expect(capturedPrompts[0]).toContain("Web application ONLY");
+    expect(capturedPrompts[0]).toContain("TypeScript ONLY");
+    expect(capturedPrompts[0]).toContain("Next.js ONLY");
+    expect(capturedPrompts[0]).toContain("PostgreSQL ONLY");
+    expect(clarifyRes.requirements?.status).toBe("pending");
+
+    const replyText = String(clarifyRes.messages?.[0]?.content ?? "");
+    expect(replyText).toContain("single-tenant");
+    expect(replyText).toContain("voice/video calls");
+    expect(replyText).not.toMatch(/mobile|iOS|Android|tech stack|React,|Python|Firebase/i);
+
+    // When all generated questions are unsupported platform/stack questions, proceed directly to confirmed
+    const allUnsupportedLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async (msgs: Array<{ content?: unknown }>) => {
+        const sys = String(msgs?.[0]?.content ?? "");
+        capturedPrompts.push(sys);
+        if (sys.includes("Requirements Clarifier")) {
+          return new AIMessage(
+            JSON.stringify({
+              needsClarification: true,
+              questions: [
+                "Which platform(s) should this target — web only, or also mobile (iOS/Android)?",
+                "Any specific tech stack preference (e.g., React, Next.js, Node, Python, Firebase)?",
+              ],
+              functional: ["Real-time Slack-like workspace messaging"],
+              nonFunctional: [],
+              assumptions: ["Next.js (TypeScript) web app with TypeScript backend and PostgreSQL"],
+            }),
+          );
+        }
+        return new AIMessage("### Design: Slack App\nReply **approve** to implement this design.");
+      },
+    });
+
+    const nodes2 = createRequirementsAndPlanNodes(allUnsupportedLlm);
+    const autoConfirmed = await nodes2.miniClarifyAgent(
+      makeBaseState({ messages: [new HumanMessage("help me create a slack like app")] }),
+      {},
+    );
+    expect(autoConfirmed.requirements?.status).toBe("confirmed");
+    expect(autoConfirmed.messages).toBeUndefined();
+
+    await miniDesignAgent(
+      makeBaseState({
+        messages: [new HumanMessage("use defaults")],
+        requirements: autoConfirmed.requirements,
+      }),
+      {},
+    );
+    expect(capturedPrompts[capturedPrompts.length - 1]).toContain(
+      "SUPPORTED PLATFORM & TECH STACK",
+    );
+  });
+
+  it("retries transient 'terminated' / socket errors across structured, text, and tool LLM invocations", async () => {
+    let structuredAttempts = 0;
+    const schema = z.object({ route: z.literal("MINI_DESIGN") });
+    const flakyStructuredLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage('{"route":"MINI_DESIGN"}'),
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          structuredAttempts += 1;
+          if (structuredAttempts === 1) {
+            throw new TypeError("terminated", {
+              cause: new Error("other side closed"),
+            });
+          }
+          return {
+            raw: new AIMessage('{"route":"MINI_DESIGN"}'),
+            parsed: { route: "MINI_DESIGN" },
+          };
+        },
+      }),
+    });
+    const structuredRes = await invokeStructuredOutputLLM(
+      flakyStructuredLlm,
+      schema,
+      [],
+      {},
+      { name: "intent_classifier" },
+    );
+    expect(structuredAttempts).toBe(2);
+    expect(structuredRes.parsed).toEqual({ route: "MINI_DESIGN" });
+
+    let textAttempts = 0;
+    const flakyTextLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => {
+        textAttempts += 1;
+        if (textAttempts === 1) {
+          throw new TypeError("terminated");
+        }
+        return new AIMessage("Recovered text response");
+      },
+    });
+    const textRes = await invokeTextOnlyLLM(flakyTextLlm, [
+      new HumanMessage("hi"),
+    ]);
+    expect(textAttempts).toBe(2);
+    expect(textRes.content).toBe("Recovered text response");
+
+    let toolAttempts = 0;
+    const flakyToolLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage("unused"),
+      bindTools: () => ({
+        invoke: async () => {
+          toolAttempts += 1;
+          if (toolAttempts === 1) {
+            throw new TypeError("terminated");
+          }
+          return new AIMessage("Recovered tool response");
+        },
+      }),
+    });
+    const toolRes = await invokeWithToolsRecovery(
+      flakyToolLlm,
+      [],
+      [new HumanMessage("add node")],
+    );
+    expect(toolAttempts).toBe(2);
+    expect(toolRes.content).toBe("Recovered tool response");
   });
 });

@@ -1789,7 +1789,7 @@ Do NOT create the service node or invent endpoints/config yet, and do NOT show a
 Before creating ${svcTitle}, ask clearly and concisely for:
 ${nameAsk}${1 + offset}. **Endpoints & actions**: Which endpoints (\`METHOD /path\`, e.g. \`GET /items\`, \`POST /items\`) should this service expose, what **detailed action** each endpoint should perform (DB/cache/validation/external calls), and whether each route is **protected** or **public**?
 ${2 + offset}. **Events & integrations**: Should it consume or publish background events (e.g. Kafka/webhooks), or enable **WebSocket / SSE**?
-${3 + offset}. **Server config**: Any preferred runtime/framework (\`Express.js\`, \`FastAPI\`, \`Go\`, \`Next.js API\`), HTTP **port** (e.g. \`3001\`), **CORS / allowed origins**, **rate limit**, **gRPC inter-service**, or \`.env\` variables (or confirm if defaults are fine)?
+${3 + offset}. **Server config**: Any preferred TypeScript runtime/framework (\`Express.js\` or \`Next.js API\`), HTTP **port** (e.g. \`3001\`), **CORS / allowed origins**, **rate limit**, **gRPC inter-service**, or \`.env\` variables (or confirm if defaults are fine)?
 
 Reply in plain markdown text only (must mention endpoints, actions, server config, and include a \`?\`).`;
   }

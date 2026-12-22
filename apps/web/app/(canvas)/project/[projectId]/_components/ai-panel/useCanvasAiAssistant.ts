@@ -346,9 +346,15 @@ export function useCanvasAiAssistant({
         } catch (err) {
           if (!isActiveRequest()) return;
           console.error("[useCanvasAiAssistant] Failed to create chat:", err);
+          const errMsg = err instanceof Error ? err.message : "Failed to create conversation";
           toast.error("Failed to create conversation");
           abortControllersRef.current.delete(sessionKey);
-          updateSession(sessionKey, () => null);
+          updateSession(sessionKey, (prev) =>
+            failChatSessionStream(
+              prev,
+              `${AI_ERROR_MESSAGE_PREFIX} Failed to create conversation: ${errMsg}`,
+            ),
+          );
           return;
         }
       } else if (
@@ -869,8 +875,14 @@ export function useCanvasAiAssistant({
         const errorMessage =
           error instanceof Error ? error.message : "Unknown error";
         const errorContent = `${AI_ERROR_MESSAGE_PREFIX} ${errorMessage}`;
+        toast.error(errorMessage);
         didFail = true;
-        if (checkpointId && targetChatId) {
+
+        updateSession(sessionKey, (prev) =>
+          failChatSessionStream(prev, errorContent),
+        );
+
+        if (targetChatId) {
           const pendingCheckpointId = checkpointId;
           const combinedErr = assistantContent.trim()
             ? `${finalizePendingToolMarkers(assistantContent, errorMessage)}\n\n${errorContent}`
@@ -882,34 +894,26 @@ export function useCanvasAiAssistant({
               content: combinedErr,
             });
             didPersistAssistant = true;
-            if (finalizeAiCheckpoint && typeof savedMsgId === "string") {
+            if (
+              pendingCheckpointId &&
+              finalizeAiCheckpoint &&
+              typeof savedMsgId === "string"
+            ) {
               await finalizeAiCheckpoint({
                 checkpointId: pendingCheckpointId,
                 messageId: savedMsgId as Id<"project_chat_messages">,
               }).catch(console.error);
               checkpointId = null;
             }
-          } catch {
-            if (discardAiCheckpoint) {
+          } catch (persistErr) {
+            console.error("[useCanvasAiAssistant] Failed to persist error message:", persistErr);
+            if (pendingCheckpointId && discardAiCheckpoint) {
               await discardAiCheckpoint({ checkpointId: pendingCheckpointId }).catch(() => {});
             }
             checkpointId = null;
-            updateSession(sessionKey, (prev) =>
-              failChatSessionStream(prev, errorContent),
-            );
-            return;
           }
-          updateSession(sessionKey, (prev) =>
-            completeChatSessionStream(prev, {
-              assistantContent: combinedErr,
-              assistantReasoning,
-            }),
-          );
-          return;
         }
-        updateSession(sessionKey, (prev) =>
-          failChatSessionStream(prev, errorContent),
-        );
+        return;
       } finally {
         if (checkpointId && discardAiCheckpoint) {
           await discardAiCheckpoint({ checkpointId }).catch(() => {});

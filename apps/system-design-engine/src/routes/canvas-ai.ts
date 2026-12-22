@@ -207,6 +207,57 @@ function inspectToolOutcome(msg: MessageFieldValue): { isError: boolean; error?:
   return { isError: true, error: cleanError };
 }
 
+const TRANSIENT_FETCH_ERROR_RE =
+  /\b(?:terminated|fetch failed|econnreset|etimedout|econnrefused|epipe|enotfound|socket hang up|premature close|und_err_socket|und_err_body_timeout|und_err_headers_timeout|other side closed)\b/i;
+
+function formatDetailedErrorMessage(error: unknown): string {
+  if (!(error instanceof Error)) {
+    return typeof error === "string" ? error : "Unknown error";
+  }
+  const cause = "cause" in error ? error.cause : undefined;
+  let causeDetail = "";
+  if (cause instanceof Error) {
+    const code = "code" in cause && cause.code ? `[${String(cause.code)}] ` : "";
+    causeDetail = ` (${code}${cause.message})`;
+  } else if (cause && typeof cause === "object") {
+    const rec = cause as { code?: unknown; message?: unknown };
+    const detail = [
+      rec.code ? `[${String(rec.code)}]` : "",
+      typeof rec.message === "string" ? rec.message : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (detail) causeDetail = ` (${detail})`;
+  } else if (typeof cause === "string" && cause.trim()) {
+    causeDetail = ` (${cause.trim()})`;
+  }
+  return `${error.message}${causeDetail}`;
+}
+
+async function queryWithTransientRetry<T>(
+  label: string,
+  fn: () => Promise<T>,
+  maxRetries = 2,
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      const detail = formatDetailedErrorMessage(err);
+      if (attempt >= maxRetries || !TRANSIENT_FETCH_ERROR_RE.test(detail)) {
+        throw err;
+      }
+      attempt += 1;
+      const delayMs = 200 * attempt;
+      logger.warn(
+        `[canvas-ai] Transient query error during ${label} (attempt ${attempt}/${maxRetries}), retrying in ${delayMs}ms: ${detail}`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 export const canvasAiRouter: ExpressRouter = Router();
 
 export function resolveReferencedEntitiesForTurn(
@@ -308,11 +359,10 @@ canvasAiRouter.post("/", async (req, res) => {
     }
 
     if (parsedLlmConfig.connectionId) {
-      const resolvedConn = await client.query(
-        api.ai.connections.resolveForExecution,
-        {
+      const resolvedConn = await queryWithTransientRetry("resolveForExecution", () =>
+        client.query(api.ai.connections.resolveForExecution, {
           connectionId: parsedLlmConfig.connectionId as Id<"user_ai_connections">,
-        },
+        }),
       );
       llmOverride = {
         provider: resolvedConn.provider,
@@ -326,9 +376,11 @@ canvasAiRouter.post("/", async (req, res) => {
       };
     }
 
-    const messages = await client.query(api.project_chat.getMessages, {
-      chatId: chatId as Id<"project_chats">,
-    });
+    const messages = await queryWithTransientRetry("getMessages", () =>
+      client.query(api.project_chat.getMessages, {
+        chatId: chatId as Id<"project_chats">,
+      }),
+    );
 
     const referencedEntities = resolveReferencedEntitiesForTurn(
       messages,
@@ -338,22 +390,28 @@ canvasAiRouter.post("/", async (req, res) => {
     const agent = createGraph(llmOverride);
 
     const typedProjectId = projectId as Id<"projects">;
-    const allPhases = await client.query(api.requirements.listPhases, {
-      projectId: typedProjectId,
-    });
+    const allPhases = await queryWithTransientRetry("listPhases", () =>
+      client.query(api.requirements.listPhases, {
+        projectId: typedProjectId,
+      }),
+    );
     const effectivePhase =
       !body.phase && allPhases.length > 0
         ? Math.max(...allPhases.map((p) => p.phase))
         : activePhase;
     const [existingRequirements, existingPlan] = await Promise.all([
-      client.query(api.requirements.get, {
-        projectId: typedProjectId,
-        phase: effectivePhase,
-      }),
-      client.query(api.requirements.getPlan, {
-        projectId: typedProjectId,
-        phase: effectivePhase,
-      }),
+      queryWithTransientRetry("requirements.get", () =>
+        client.query(api.requirements.get, {
+          projectId: typedProjectId,
+          phase: effectivePhase,
+        }),
+      ),
+      queryWithTransientRetry("requirements.getPlan", () =>
+        client.query(api.requirements.getPlan, {
+          projectId: typedProjectId,
+          phase: effectivePhase,
+        }),
+      ),
     ]);
 
     const rawPriorPhasesContext =
@@ -405,15 +463,19 @@ canvasAiRouter.post("/", async (req, res) => {
     // Fetch targeted canvas elements when user referenced specific entities, otherwise full project canvas
     const useTargetedFetch = referencedEntities.length > 0;
     const elements = useTargetedFetch
-      ? await client.query(api.canvas.getTargetedBackendElements, {
-          projectId: typedProjectId,
-          ...groupContextReferencesToQueryInput(referencedEntities, {
-            includeConnectedEdges: true,
+      ? await queryWithTransientRetry("getTargetedBackendElements", () =>
+          client.query(api.canvas.getTargetedBackendElements, {
+            projectId: typedProjectId,
+            ...groupContextReferencesToQueryInput(referencedEntities, {
+              includeConnectedEdges: true,
+            }),
           }),
-        })
-      : await client.query(api.canvas.getBackendElements, {
-          projectId: typedProjectId,
-        });
+        )
+      : await queryWithTransientRetry("getBackendElements", () =>
+          client.query(api.canvas.getBackendElements, {
+            projectId: typedProjectId,
+          }),
+        );
     const backendCanvasState = formatCanvasState(elements);
 
     const nodeLabelLookup = new Map<string, string>();
@@ -481,10 +543,16 @@ canvasAiRouter.post("/", async (req, res) => {
     res.setHeader("Content-Type", "application/x-ndjson");
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Connection", "keep-alive");
+    res.flushHeaders();
 
     let clientDisconnected = false;
-    req.on("close", () => {
+    req.on("aborted", () => {
       clientDisconnected = true;
+    });
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+      }
     });
 
     let emittedCanvasMutation = false;
@@ -887,16 +955,32 @@ canvasAiRouter.post("/", async (req, res) => {
         status: "none" as const,
       };
 
-    const initialPassResult = await runGraphPass(
-      formattedMessages,
-      backendCanvasState,
-      initialPlan,
-    );
+    const heartbeatTimer = setInterval(() => {
+      if (clientDisconnected || res.writableEnded) return;
+      try {
+        res.write('{"type":"heartbeat"}\n');
+      } catch {
+        clientDisconnected = true;
+      }
+    }, 15_000);
+
+    let initialPassResult: { editedLangGraphNodeId: string | null };
+    try {
+      initialPassResult = await runGraphPass(
+        formattedMessages,
+        backendCanvasState,
+        initialPlan,
+      );
+    } finally {
+      clearInterval(heartbeatTimer);
+    }
 
     if (emittedCanvasMutation && !clientDisconnected) {
-      const afterElements = await client.query(api.canvas.getBackendElements, {
-        projectId: typedProjectId,
-      });
+      const afterElements = await queryWithTransientRetry("getBackendElements(after)", () =>
+        client.query(api.canvas.getBackendElements, {
+          projectId: typedProjectId,
+        }),
+      );
       const addedNodeIds = (afterElements.nodes ?? [])
         .map((n) => n.nodeId)
         .filter((nodeId) => !beforeNodeIds.has(nodeId));
@@ -926,12 +1010,12 @@ canvasAiRouter.post("/", async (req, res) => {
     res.end();
   } catch (error) {
     logger.error("API error:", error);
-    const message = error instanceof Error ? error.message : "Unknown error";
+    const message = formatDetailedErrorMessage(error);
     if (!res.headersSent) {
       res
         .status(500)
         .send(`Internal Server Error: ${message}`);
-    } else {
+    } else if (!res.writableEnded) {
       res.write(
         JSON.stringify({
           type: "error",

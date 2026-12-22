@@ -188,11 +188,28 @@ export function mergeSessionMessages(
     }
   }
 
-  if (session.transientMessages.length > 0) {
-    result.push(...session.transientMessages);
-  }
-
   const baseCount = session.baselineConvexCount;
+
+  if (session.transientMessages.length > 0) {
+    const recentPersisted = persistedMessages.slice(
+      Math.max(0, baseCount ?? 0),
+    );
+    for (const tm of session.transientMessages) {
+      const alreadyPersisted = recentPersisted.some(
+        (pm) =>
+          pm.role === tm.role &&
+          (pm.content === tm.content ||
+            (tm.isError && pm.content.includes(tm.content)) ||
+            (!tm.isError &&
+              pm.role === "assistant" &&
+              pm.content.includes(AI_ERROR_MESSAGE_PREFIX) &&
+              pm.content.startsWith(tm.content))),
+      );
+      if (!alreadyPersisted) {
+        result.push(tm);
+      }
+    }
+  }
 
   if (session.optimisticUserMessage) {
     const alreadyPersisted =

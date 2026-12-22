@@ -1,9 +1,12 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import type { Id } from "@workspace/backend/_generated/dataModel";
+import { toast } from "sonner";
 import {
+  AI_ERROR_MESSAGE_PREFIX,
   completeChatSessionStream,
   failChatSessionStream,
+  isAssistantErrorMessage,
   mergeSessionMessages,
   startChatSessionStream,
   stopChatSessionStream,
@@ -13,6 +16,7 @@ import type { Message } from "../types";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/project/proj_1",
 }));
 
 vi.mock("@xyflow/react", () => ({
@@ -44,15 +48,19 @@ vi.mock("@/lib/ai/engineRouting", () => ({
   }),
 }));
 
-vi.mock("@/lib/stores/backendCanvasStore", () => ({
-  useBackendCanvasStore: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector({
-      nodes: [],
-      edges: [],
-      endpoints: [],
-      events: [],
-    }),
-}));
+vi.mock("@/lib/stores/backendCanvasStore", () => {
+  const state = {
+    nodes: [],
+    edges: [],
+    endpoints: [],
+    events: [],
+  };
+  const useBackendCanvasStore = Object.assign(
+    (selector: (s: Record<string, unknown>) => unknown) => selector(state),
+    { getState: () => state },
+  );
+  return { useBackendCanvasStore };
+});
 
 vi.mock("@/lib/stores/aiModelStore", () => ({
   useAiModelStore: {
@@ -400,5 +408,90 @@ describe("useCanvasAiAssistant session isolation", () => {
         role: "assistant",
       }),
     );
+  });
+
+  it("shows API 500 errors immediately in chat messages, triggers toast.error, persists to Convex, and deduplicates once synced", async () => {
+    const chatA = "chat_err" as Id<"project_chats">;
+    const addMessage = vi.fn().mockResolvedValue("msg_err_1");
+    const createChat = vi.fn();
+    const updateChatTitleMutation = vi.fn().mockResolvedValue(null);
+    const setActiveChatId = vi.fn();
+
+    global.fetch = vi.fn().mockResolvedValue(
+      new Response("Internal Server Error: terminated", {
+        status: 500,
+      }),
+    ) as unknown as typeof fetch;
+
+    const { result, rerender } = renderHook(
+      (props: { persistedMessages: Message[] }) =>
+        useCanvasAiAssistant({
+          projectId: "proj_1",
+          activeChatId: chatA,
+          activeSessionKey: chatA,
+          setActiveChatId,
+          convexMessages: [],
+          persistedMessages: props.persistedMessages,
+          createChat,
+          addMessage,
+          updateChatTitleMutation,
+        }),
+      {
+        initialProps: {
+          persistedMessages: [] as Message[],
+        },
+      },
+    );
+
+    act(() => {
+      result.current.setInput("help me create a slack like app");
+    });
+
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+
+    const expectedErrorFragment =
+      "API request failed (500): Internal Server Error: terminated";
+    expect(result.current.isLoading).toBe(false);
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.stringContaining(expectedErrorFragment),
+    );
+    expect(addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: chatA,
+        role: "assistant",
+        content: `${AI_ERROR_MESSAGE_PREFIX} ${expectedErrorFragment}`,
+      }),
+    );
+
+    // Immediately visible in chat UI before Convex subscription updates persistedMessages
+    const errMsgsBeforeSync = result.current.messages.filter((m) =>
+      isAssistantErrorMessage(m),
+    );
+    expect(errMsgsBeforeSync).toHaveLength(1);
+    expect(errMsgsBeforeSync[0]?.content).toContain(expectedErrorFragment);
+
+    // Once Convex pushes the persisted user + assistant error messages, there is no duplicate
+    rerender({
+      persistedMessages: [
+        {
+          id: "u1" as Id<"project_chat_messages">,
+          role: "user",
+          content: "help me create a slack like app",
+        },
+        {
+          id: "a1" as Id<"project_chat_messages">,
+          role: "assistant",
+          content: `${AI_ERROR_MESSAGE_PREFIX} ${expectedErrorFragment}`,
+        },
+      ],
+    });
+
+    const errMsgsAfterSync = result.current.messages.filter((m) =>
+      isAssistantErrorMessage(m),
+    );
+    expect(errMsgsAfterSync).toHaveLength(1);
+    expect(errMsgsAfterSync[0]?.id).toBe("a1");
   });
 });

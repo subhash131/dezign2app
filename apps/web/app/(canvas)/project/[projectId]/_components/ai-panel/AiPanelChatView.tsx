@@ -2,6 +2,7 @@
 
 import React, { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import {
+  AlertCircle,
   Send,
   Sparkles,
   Square,
@@ -623,12 +624,14 @@ export function AiPanelChatView({
             !isLoading &&
             hasNodeAdditions &&
             Boolean(onAutoLayout);
-          const showContinueButton =
+          const isErrorMsg =
             msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isAssistantErrorMessage(msg);
+          const showContinueButton =
+            isErrorMsg &&
             isLast &&
             !isLoading &&
-            !msg.isStreaming &&
-            isAssistantErrorMessage(msg) &&
             Boolean(onContinue);
 
           if (msg.role === "user") {
@@ -697,12 +700,27 @@ export function AiPanelChatView({
               {/* Assistant turn header */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="size-5 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
-                    <Sparkles className="w-3 h-3 text-primary" />
+                  <div
+                    className={`size-5 rounded-md border flex items-center justify-center shrink-0 ${
+                      isErrorMsg
+                        ? "bg-destructive/10 border-destructive/30"
+                        : "bg-primary/10 border-primary/20"
+                    }`}
+                  >
+                    {isErrorMsg ? (
+                      <AlertCircle className="w-3 h-3 text-destructive" />
+                    ) : (
+                      <Sparkles className="w-3 h-3 text-primary" />
+                    )}
                   </div>
                   <span className="text-[11px] font-semibold text-sidebar-foreground">
                     AI Architect
                   </span>
+                  {isErrorMsg && (
+                    <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium bg-destructive/10 text-destructive border border-destructive/25">
+                      Error
+                    </span>
+                  )}
                   {msg.timestamp && !msg.isStreaming && (
                     <span className="text-[10px] text-muted-foreground/70 tabular-nums">
                       {msg.timestamp.toLocaleTimeString([], {
@@ -747,7 +765,11 @@ export function AiPanelChatView({
                       ) : (
                         <div
                           key={`text-${sIdx}`}
-                          className="prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/95 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-pre:bg-sidebar-accent/70 prose-pre:border prose-pre:border-sidebar-border prose-headings:text-xs prose-headings:font-semibold prose-headings:mt-2 prose-headings:mb-1"
+                          className={
+                            isErrorMsg && sIdx === segments.length - 1
+                              ? "rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs leading-relaxed text-destructive dark:text-red-300 prose prose-xs dark:prose-invert max-w-none prose-p:leading-relaxed prose-p:text-inherit prose-strong:text-inherit prose-code:text-[11px] prose-code:bg-destructive/15 prose-code:px-1 prose-code:py-0.5 prose-code:rounded"
+                              : "prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/95 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-pre:bg-sidebar-accent/70 prose-pre:border prose-pre:border-sidebar-border prose-headings:text-xs prose-headings:font-semibold prose-headings:mt-2 prose-headings:mb-1"
+                          }
                         >
                           <ReactMarkdown
                             remarkPlugins={[remarkGfm]}

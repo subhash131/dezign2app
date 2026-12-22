@@ -1,5 +1,12 @@
 import type { CanvasContextReference } from "@workspace/types";
 
+export const PLATFORM_STACK_CAPABILITIES = `SUPPORTED PLATFORM & TECH STACK (FIXED BY DEZIGN2APP — NEVER OFFER OR ASK ABOUT UNSUPPORTED OPTIONS):
+- Target Platform: Web application ONLY (Next.js \`WebAppNode\` + \`WebPageNode\`). Native mobile apps (iOS, Android, React Native, Flutter) and desktop apps are NOT supported.
+- Programming Language: TypeScript ONLY (no Python, Go, Java, Ruby, PHP, C#, or Rust).
+- Frontend Framework: Next.js ONLY (v16, TypeScript; no standalone React SPA, Vite, Vue, Angular, or Svelte).
+- Backend Services: TypeScript ONLY (\`ServiceNode\` using Express.js or standalone Next.js API in TypeScript; no FastAPI/Python, Go, or Firebase BaaS).
+- Primary Database: PostgreSQL ONLY (\`DatabaseNode\` with \`dbEngine: "postgres"\`; no MySQL, SQLite, MongoDB, Firebase/Firestore, or DynamoDB). Redis is supported only for optional caching/pub-sub/streams, and Object Storage (S3-compatible) for file/media uploads.`;
+
 /**
  * Returns true when `canvasStateContext` describes at least one existing node
  * on the live canvas rather than an empty-canvas placeholder.

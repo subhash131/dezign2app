@@ -11,7 +11,11 @@ import {
   RequirementsState,
 } from "../../state";
 import { SupportedChatModel } from "../../llmFactory";
-import { formatLiveCanvasBlock, formatReferencedEntitiesBlock } from "../../prompts/canvasContext";
+import {
+  formatLiveCanvasBlock,
+  formatReferencedEntitiesBlock,
+  PLATFORM_STACK_CAPABILITIES,
+} from "../../prompts/canvasContext";
 import { getConvexClient } from "../../utils";
 import { invokeStructuredOutputLLM, invokeTextOnlyLLM, sanitizeMessages } from "../utils";
 
@@ -123,6 +127,29 @@ export function canonicalizeRequirementsPayload(input: {
     nonFunctional: dedupeTrimmed(input.nonFunctional),
     assumptions: dedupeTrimmed(input.assumptions),
   };
+}
+
+const UNSUPPORTED_PLATFORM_QUESTION_RE =
+  /\b(?:web[\s-]*only|also\s+mobile|mobile\s+(?:app|apps|client|clients|platform|platforms|support|version)|ios|android|react\s+native|flutter|native\s+(?:mobile|app)|which\s+platform(?:\(s\)|s)?|target\s+platform(?:\(s\)|s)?)\b/i;
+
+const UNSUPPORTED_STACK_QUESTION_RE =
+  /\b(?:tech(?:nology)?\s*stack|specific\s+stack|programming\s+language|coding\s+language|(?:which|what|preferred)\s+(?:database|db\b|framework|language|runtime|tech\s*stack)|(?:frontend|ui|backend)\s+framework|(?:plain\s+)?react\s+(?:spa|app|only)|(?:react|next\.?js|vue|angular|svelte|typescript|javascript)\s*(?:,|\/|\bor\b|\bvs\.?\b)|(?:python|fastapi|django|flask|golang|java|spring|ruby|rails|php|laravel|rust|c#|\.net)|(?:firebase|firestore|mongodb|mysql|sqlite|dynamodb|couchdb|mariadb))\b/i;
+
+/**
+ * Strips clarifying questions about fixed platform/stack choices (web vs mobile,
+ * React vs Next.js, non-TypeScript languages, or non-PostgreSQL primary databases).
+ */
+export function filterUnsupportedClarificationQuestions(
+  questions: readonly string[],
+): string[] {
+  return questions
+    .map((q) => q.trim())
+    .filter(
+      (q) =>
+        Boolean(q) &&
+        !UNSUPPORTED_PLATFORM_QUESTION_RE.test(q) &&
+        !UNSUPPORTED_STACK_QUESTION_RE.test(q),
+    );
 }
 
 export const MAX_PRIOR_CONTEXT_CHARS = 1800;
@@ -424,14 +451,20 @@ export function createMiniWorkflowNodes(
     const clarifyPrompt = new SystemMessage(
       `You are the Requirements Clarifier for an incremental system-design request (Normal Mode).
 Inspect the user's request, conversation history, live canvas state, and prior completed requests.
-Decide whether key mental-model / behavioral details are still ambiguous or missing:
-- Check target page/service/node (when multiple exist and none is specified or @-referenced),
-- Trigger & flow (e.g. button click vs submit vs onMount; for WebSocket: connection-first, client emit -> server listen -> server emit -> client listen, event names, and room IDs for room events),
-- Data/auth/contract details (fields, persistence, auth requirement) ONLY when genuinely ambiguous.
+
+${PLATFORM_STACK_CAPABILITIES}
+
+Decide whether key product / behavioral / architectural details are still ambiguous or missing:
+- Product scope & tenancy (e.g. single-tenant vs multi-tenant workspaces/orgs, core user flows/pages),
+- Target page/service/node (when multiple exist and none is specified or @-referenced),
+- Trigger & realtime flow (e.g. button click vs submit vs onMount; voice/video calls via WebRTC vs text messaging via WebSocket + file uploads via Object Storage; room IDs for room events),
+- Data/auth/contract details (fields, auth methods, role/org permissions) ONLY when genuinely ambiguous.
 
 Rules:
+- NEVER ask about target platform (e.g. web only vs mobile iOS/Android), frontend framework (e.g. React vs Next.js), programming language (e.g. TypeScript vs Python/Node/Go), primary database (e.g. PostgreSQL vs MongoDB/MySQL/Firebase/SQLite), or general "tech stack preference" — those are fixed by Dezign2App above.
+- Record the fixed stack in \`assumptions[]\` (e.g. "Web app built with Next.js (TypeScript), TypeScript backend services, and PostgreSQL") when designing a new app or stack layer.
 - If the user ALREADY provided clear details, answered a prior clarification question, or explicitly said "use defaults" / "proceed", set \`needsClarification: false\` and produce clean confirmed \`functional[]\`, \`nonFunctional[]\`, and \`assumptions[]\`.
-- Only set \`needsClarification: true\` when critical details are missing; ask 2-4 crisp, numbered questions (no fluff) AND populate draft \`functional[]\` / \`nonFunctional[]\` / \`assumptions[]\`.
+- Only set \`needsClarification: true\` when critical product/behavioral details are missing; ask 2-4 crisp, numbered questions (no fluff) AND populate draft \`functional[]\` / \`nonFunctional[]\` / \`assumptions[]\`.
 - Return ONLY valid JSON:
 {
   "needsClarification": boolean,
@@ -476,12 +509,15 @@ Existing Draft Requirements:
           : existingReq.assumptions,
     });
 
+    const filteredQuestions = Array.isArray(parsed?.questions)
+      ? filterUnsupportedClarificationQuestions(parsed.questions)
+      : [];
+
     const shouldAskQuestions =
       Boolean(parsed?.needsClarification) &&
       !hasDefaultsOrConfirm &&
       !prevAiWasClarification &&
-      Array.isArray(parsed?.questions) &&
-      parsed.questions.length > 0;
+      filteredQuestions.length > 0;
 
     if (shouldAskQuestions) {
       const pendingReqs: RequirementsState = {
@@ -489,7 +525,7 @@ Existing Draft Requirements:
         status: "pending",
       };
       await persistRequirements(state, pendingReqs, activePhase);
-      const qLines = parsed!.questions!
+      const qLines = filteredQuestions
         .slice(0, 4)
         .map((q, idx) => `${idx + 1}. ${q.replace(/^\d+[.)]\s*/, "").trim()}`)
         .join("\n");
@@ -533,6 +569,8 @@ Existing Draft Requirements:
     const designPrompt = new SystemMessage(
       `You are proposing a concise **Design** for a single incremental request (Normal Mode) before any canvas tools execute.
 ${isRevision ? `The user requested revisions to the previous Design:\n${priorPlan.content}\n\nUpdate the Design to address their feedback.` : ""}
+
+${PLATFORM_STACK_CAPABILITIES}
 
 Confirmed Request Requirements:
 - Functional: ${req.functional.join("; ") || "none"}

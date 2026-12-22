@@ -62,9 +62,13 @@ describe("llmFactory (generic OpenAI-compatible configuration)", () => {
 
     const models = createTieredModels();
     const router = models.router as ChatOpenAICompletions;
+    const verifier = models.verifier as ChatOpenAICompletions;
     const builder = models.builder as ChatOpenAICompletions;
 
     expect(router).toBeInstanceOf(ChatOpenAICompletions);
+    expect(router.streaming).toBe(false);
+    expect(verifier.streaming).toBe(false);
+    expect(builder.streaming).toBe(true);
     expect(router.model).toBe("google/gemini-2.5-flash");
     expect(router.clientConfig.baseURL).toBe("https://openrouter.ai/api/v1");
     expect(builder.model).toBe("anthropic/claude-3.5-sonnet");
