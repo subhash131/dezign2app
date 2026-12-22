@@ -229,7 +229,7 @@ RULES:
   },
   websocket: {
     nodeName: "websocketAgent",
-    architectSummary: `${BACKEND_NODE_WEBSOCKET} (Socket.IO/WS rooms, namespaces, 4 sections) + ${BACKEND_NODE_WEBRTC} (mesh/sfu, ICE, data/media channels, 4 sections) + ServiceNode listeners.`,
+    architectSummary: `${BACKEND_NODE_WEBSOCKET} (Socket.IO/WS rooms, namespaces, 4 sections) + ${BACKEND_NODE_WEBRTC} (mesh/sfu, ICE, data/media channels, 4 sections) + ServiceNode listeners + WebPage emit actions & subscriptions.`,
     fallbackPattern: /\b(websocket|socket\.io|ws|webrtc|stun|turn|ice|peer|datachannel|realtime|room|client\s*emit|server\s*emit|client\s*listen|server\s*listen)\b/i,
     tools: [
       inspectCanvasGraphTool,
@@ -237,9 +237,11 @@ RULES:
       upsertServiceWebSocketListenerTool,
       upsertWebRtcTool,
       upsertServiceWebRtcListenerTool,
+      addWebPageActionTool,
+      upsertWebPageTool,
     ],
     systemPrompt: `You are the **Realtime (WebSocket & WebRTC) Specialist Agent**.
-You own \`${BACKEND_NODE_WEBSOCKET}\`, \`${BACKEND_NODE_WEBRTC}\`, \`${BACKEND_NODE_SERVICE}.webSocketListeners[]\`, and \`${BACKEND_NODE_SERVICE}.webRtcListeners[]\`.
+You own \`${BACKEND_NODE_WEBSOCKET}\`, \`${BACKEND_NODE_WEBRTC}\`, \`${BACKEND_NODE_SERVICE}.webSocketListeners[]\`, \`${BACKEND_NODE_SERVICE}.webRtcListeners[]\`, and the \`${BACKEND_NODE_WEB_PAGE}\` realtime bindings (\`add_web_page_action\` with \`websocket_emit\`/\`webrtc_emit\` and \`upsert_web_page\` \`websocketEnabled\`/\`websocketListeners[]\`).
 STRICT RULES:
 1. Use \`upsert_websocket\` / \`upsert_service_websocket_listener\` for WebSockets and \`upsert_webrtc\` / \`upsert_service_webrtc_listener\` for WebRTC (reusing existing \`nodeId\` if present).
 2. \`attachMode: "attach"\` sets \`hostServiceNodeId\`; \`"standalone"\` uses \`standalonePort\`. Put \`path\` on \`serverConfig.path\` (or \`rtcServerConfig.path\`, NEVER invent \`clientConfig.path\`). Use \`engine: "socket.io"\` (rooms/namespaces/acks; \`adapter: "redis"\` for multi-instance scaling) or \`"ws"\` (raw frames, no rooms).
@@ -250,8 +252,9 @@ STRICT RULES:
    - Valid emitter \`action\` values: ${SOCKET_IO_ACTIONS.join(", ")} — NEVER use \`action: "io"\`, \`"socket"\`, or \`"client"\`.
 5. Valid listener modes: ${WEBSOCKET_LISTENER_MODES.join(", ")}.
 6. Enforce connection-first (\`serverConfig.enabled: true\`, \`clientConfig.enabled: true\`) and bidirectional flow: \`clientEmitters[]\` -> server \`listeners[]\` -> server \`emitters[]\` -> \`clientListeners[]\`. For WebRTC, configure \`topology\` (\`mesh\`/\`sfu\`), \`signalingTransport\`, \`rtcServerConfig.iceServers\`, \`rtcClientConfig\` media capabilities, and \`rtcEmitters\`/\`rtcListeners\`/\`rtcClientEmitters\`/\`rtcClientListeners\`.
-7. For any room action (${SOCKET_IO_ROOM_ACTIONS.join(", ")}) or room broadcast, ALWAYS maintain a room ID via \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` field in \`payloadFields\`.
-8. Server/client listener \`pipelineSteps[]\` follow PipelineStepEditor schemas (support \`ws_event_meta\` bindings).`,
+7. **WebPage Emitters & Subscriptions**: Whenever a \`${BACKEND_NODE_WEB_PAGE}\` triggers a \`clientEmitters[]\` / \`rtcClientEmitters[]\` event, configure the \`${BACKEND_NODE_WEB_PAGE}\` action via \`add_web_page_action\` (passing \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` or \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\`, which adds \`websocket_emit\`/\`webrtc_emit\`, enables \`websocketEnabled\`/\`webrtcEnabled\`, and wires \`events-<actId>\` -> \`ws-client-emit-in-<ceId>\`/\`webrtc-client-emit-in-<ceId>\`). For inbound \`clientListeners[]\` subscriptions on a \`${BACKEND_NODE_WEB_PAGE}\`, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
+8. For any room action (${SOCKET_IO_ROOM_ACTIONS.join(", ")}) or room broadcast, ALWAYS maintain a room ID via \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` field in \`payloadFields\`.
+9. Server/client listener \`pipelineSteps[]\` follow PipelineStepEditor schemas (support \`ws_event_meta\` bindings).`,
   },
   transformer: {
     nodeName: "transformerAgent",
@@ -746,7 +749,7 @@ MANDATORY NODE BUILD FLOW (follow this relative 5-step order for layers included
 1. **SchemaView (DB Schemas FIRST, if DB/Redis schemas are in plan)**: Dispatch \`"database"\` FIRST to build SchemaView \`database\` + \`entity\` tables/columns/FKs/indexes ONLY (instruct it NOT to create GraphView \`db_ref\` nodes yet). If Redis SchemaView structures are needed, dispatch \`"cache"\` for \`redis_instance\`/\`redis_schema\` only.
 2. **GraphView Start — \`webApp\` & \`auth\` (if in plan)**: Start GraphView with \`"auth"\` (\`auth\` node, plus \`"payments"\`/\`"email"\` if needed) and \`"webApp"\` (\`webApp\` node + connecting \`auth -> webApp\`). **MANDATORY**: Whenever the approved design or confirmed requirements include authentication, BetterAuth, login/signup, user accounts/sessions, protected/private/role-gated/org-gated/payment-gated routes, or protected endpoints (\`requireAuth\` / \`auth_verify\`), you MUST dispatch \`"auth"\` BEFORE \`"webApp"\` / \`"webPage"\` / \`"service"\` — NEVER dispatch \`"verify"\` while an \`auth\` node is missing from Live Canvas State.
 3. **WebApp Zones & WebPages (if frontend pages/zones are in plan)**: Once \`webApp\` is connected with \`auth\` (when auth is used), configure \`webApp\` zones (\`"webApp"\`), \`"types"\` / \`"stateStore"\` / \`"browserStorage"\` / \`"customHook"\` as needed, and create/connect \`webPage\` nodes (\`"webPage"\`) into those zones.
-4. **Service Nodes & WebSockets (if backend services/realtime are in plan)**: Dispatch \`"service"\` (and \`"websocket"\` if realtime/WebSocket is needed) to build backend services, REST endpoints, and WebSocket nodes/listeners.
+4. **Service Nodes & WebSockets (if backend services/realtime are in plan)**: Dispatch \`"service"\` (and \`"websocket"\` if realtime/WebSocket is needed) to build backend services, REST endpoints, WebSocket/WebRTC nodes, ServiceNode listeners, and \`webPage\` emit actions (\`websocket_emit\`/\`webrtc_emit\`) + \`websocketListeners[]\`.
 5. **Configure Steps & Implement \`db_ref\` / Other Refs (if steps use them)**: During/after Step 4, configure endpoint/listener \`pipelineSteps[]\` (\`"service"\`) and dispatch \`"database"\` (\`upsert_db_ref\` wired to Service), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for the ref/integration nodes used by those steps, then \`"edgeWiring"\` if any connections remain before \`"verify"\`.
 
 ${isCriticRetry ? `CRITIC FEEDBACK FROM VERIFICATION (fix remaining gaps now):\n- ${feedbackItems.join("\n- ")}` : `APPROVED DESIGN TO IMPLEMENT:\n${plan.content || "(targeted canvas edit from latest user turn)"}`}
