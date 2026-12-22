@@ -59,6 +59,12 @@ export function enrichActionSteps(
     if (Array.isArray(step.elseSteps)) {
       step.elseSteps = enrichActionSteps(step.elseSteps, ctx);
     }
+    if (Array.isArray(step.onSuccessSteps)) {
+      step.onSuccessSteps = enrichActionSteps(step.onSuccessSteps, ctx);
+    }
+    if (Array.isArray(step.onErrorSteps)) {
+      step.onErrorSteps = enrichActionSteps(step.onErrorSteps, ctx);
+    }
 
     const configurator = FRONTEND_STEP_CONFIGURATORS[step.type];
     if (configurator) {

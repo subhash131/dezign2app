@@ -102,6 +102,20 @@ const addWebPageActionSchema = z.object({
       "Endpoint route e.g. '/health', '/chat' (never append '-endpoint', '-route', or '-page' unless explicitly requested)",
     ),
   notifyMessage: z.string().optional().describe("Optional toast message after the call"),
+  authOperation: z
+    .enum([
+      "signOut",
+      "signInEmail",
+      "signUpEmail",
+      "signInSocial",
+      "setActiveOrg",
+      "leaveOrg",
+      "getSession",
+    ])
+    .optional()
+    .describe("Better Auth client operation (`authClient.*`) for auth UI buttons (e.g. 'signOut', 'signInEmail', 'signUpEmail', 'signInSocial')"),
+  authProvider: z.string().optional().describe("OAuth provider when authOperation='signInSocial' (e.g. 'google', 'github')"),
+  authCallbackUrl: z.string().optional().describe("Optional callback/redirect URL for Better Auth client call"),
   websocketNodeId: z.string().optional().describe("Target WebSocketNode ID for websocket_emit"),
   websocketEmitterId: z
     .string()
@@ -189,6 +203,14 @@ export const addWebPageActionTool = tool(
       ? sanitizeServiceEndpointRoute(input.route, userText)
       : undefined;
     const rawSteps: FrontendActionStepLike[] = [];
+    if (input.authOperation) {
+      rawSteps.push({
+        type: "auth",
+        authOperation: input.authOperation,
+        ...(input.authProvider ? { authProvider: input.authProvider } : {}),
+        ...(input.authCallbackUrl ? { authCallbackUrl: input.authCallbackUrl } : {}),
+      });
+    }
     if (input.endpointId || sanitizedInputRoute || input.method || input.serviceNodeId) {
       rawSteps.push({
         type: "api_call",

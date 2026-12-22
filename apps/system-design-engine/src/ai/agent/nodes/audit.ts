@@ -18,6 +18,10 @@ import {
   snapshotToCanvasRecords,
 } from "../../tools";
 import {
+  isApiRoutePath,
+  isBetterAuthBuiltinEndpointRoute,
+} from "../../tools/routeNaming";
+import {
   isHookNodeAccessibleToPage,
   validateHookActionSteps,
 } from "../../tools/hookHelpers";
@@ -280,6 +284,12 @@ export function auditCanvasInvariants(
     );
   }
   for (const page of webPages) {
+    const pageRoute = String(page.data?.route || page.data?.label || "");
+    if (!page.data?.isLayout && isApiRoutePath(pageRoute)) {
+      warnings.push(
+        `WebPage "${page.id}" (${pageRoute}) uses an \`/api/*\` path, which is an API route handler rather than a Next.js UI page; remove it with \`remove_graph_element\` (Better Auth automatically generates \`/api/auth/[...all]/route.ts\` when \`AuthNode\` connects to \`WebAppNode\`).`,
+      );
+    }
     const pageAccess = String(page.data?.accessType || "public");
     if ((Boolean(page.data?.requireAuth) || pageAccess !== "public") && authNodes.length === 0) {
       warnings.push(
@@ -348,9 +358,17 @@ export function auditCanvasInvariants(
       );
     }
 
-    // 5. Check endpoint pipeline steps for unmapped args, missing AuthNode/EmailNode, and endpoint contract / LangGraph mismatches
+    // 5. Check endpoint pipeline steps for unmapped args, missing AuthNode/EmailNode, redundant Better Auth routes, and endpoint contract / LangGraph mismatches
+    const hasBetterAuthNode = authNodes.some(
+      (n) => typeof n.data?.framework !== "string" || n.data.framework === "better_auth",
+    );
     const svcEndpoints = (snapshot.endpoints || []).filter((ep) => ep.nodeId === svc.id);
     for (const ep of svcEndpoints) {
+      if (hasBetterAuthNode && isBetterAuthBuiltinEndpointRoute(ep.name)) {
+        warnings.push(
+          `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) duplicates Better Auth's built-in \`/api/auth/[...all]\` handler; remove it and use \`AuthNode\` + \`type: "auth"\` (\`authClient.*\`) WebPage steps instead.`,
+        );
+      }
       const steps = Array.isArray(ep.pipelineSteps)
         ? (ep.pipelineSteps as PipelineStepDraft[])
         : [];
@@ -1109,6 +1127,8 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("WebRTC listener") ||
       w.includes("requires authentication (`requireAuth` / `auth_verify`)") ||
       w.includes("no `auth` node (BetterAuth) exists") ||
+      w.includes("uses an `/api/*` path") ||
+      w.includes("duplicates Better Auth's built-in") ||
       w.includes("HookNode") ||
       w.includes("`hookRefs`") ||
       w.includes("`hook_call`") ||

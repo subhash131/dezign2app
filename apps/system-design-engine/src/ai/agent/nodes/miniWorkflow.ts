@@ -593,10 +593,10 @@ Structure it exactly as:
 #### 1. Design and Flow
 
 ##### 1.1 Auth & Access
-- Auth provider, public vs. protected routes, and redirect rules.
+- Auth provider (\`AuthNode\` Better Auth connected to \`WebAppNode\` via \`auth-out -> auth-in\`, which auto-generates \`lib/auth.ts\`, \`app/api/auth/[...all]/route.ts\` via \`toNextJsHandler(auth)\`, \`lib/auth-client.ts\`, and server \`auth.api.getSession\` guards), public vs. protected routes, and redirect rules.
 
 ##### 1.2 API & Data Flow
-- UI triggers -> session-authenticated REST endpoints -> validation & DB read/write.
+- UI triggers (\`type: "auth"\` using \`authClient\` for login/signup/signout/OAuth; \`type: "api_call"\` for domain endpoints) -> session-authenticated REST endpoints (\`auth_verify\`) -> validation & DB read/write.
 
 ##### 1.3 Realtime Flow *(omit if not applicable)*
 - WebSocket connection, room scoping (e.g., \`conversation:<id>\`, \`user:<id>\`), and emit/broadcast flow.
@@ -610,10 +610,10 @@ Structure it exactly as:
 - Exact existing node IDs/labels/test cases to reuse or modify.
 
 ##### 2.2 Web Pages
-- Cleanly grouped routes (e.g., Public vs. Private) and shared layouts/nav.
+- Cleanly grouped Next.js UI page routes ONLY (e.g., Public \`/\`, \`/login\`, \`/register\` vs. Private \`/dashboard\`) and shared layouts/nav. NEVER list \`/api/*\` routes (like \`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/callback\`, \`/api/auth/signout\`) as Web Pages.
 
 ##### 2.3 Data & Services
-- Database tables and backend services/endpoints.
+- Database tables and backend application/domain services/endpoints ONLY (protected via \`requireAuth\` + \`auth_verify\`). NEVER list custom \`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/signup\`, \`/api/auth/signout\`, or \`/api/auth/callback\` endpoints — Better Auth's auto-generated \`/api/auth/[...all]\` route handles them.
 
 ##### 2.4 WebSocket & Wiring *(omit if not applicable)*
 - WebSocket node, client/server events, and high-level wiring in plain terms (do NOT dump raw internal handle templates like \`events-<actId>\` or \`ws-listen-in-wsl-...\`).

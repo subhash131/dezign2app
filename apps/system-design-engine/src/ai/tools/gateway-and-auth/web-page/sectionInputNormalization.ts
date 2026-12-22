@@ -95,6 +95,10 @@ const STEP_TYPE_ALIAS_MAP: Record<string, string> = {
   dispatch_hook: "hook_call",
   use_hook: "hook_call",
   hook_invoke: "hook_call",
+  better_auth: "auth",
+  betterauth: "auth",
+  auth_client: "auth",
+  auth_action: "auth",
   branch: "condition",
   if: "condition",
   check: "condition",
@@ -279,6 +283,19 @@ function normalizeActionStepItem(raw: unknown): unknown {
     const normalized = normalizeFieldSource(next.hookValueSource);
     if (normalized) next.hookValueSource = normalized;
     else delete next.hookValueSource;
+  }
+
+  for (const authSrcKey of [
+    "authEmailSource",
+    "authPasswordSource",
+    "authNameSource",
+    "authOrgIdSource",
+  ] as const) {
+    if (next[authSrcKey] !== undefined) {
+      const normalized = normalizeFieldSource(next[authSrcKey]);
+      if (normalized) next[authSrcKey] = normalized;
+      else delete next[authSrcKey];
+    }
   }
 
   const parsedHookBindings = parseJsonIfString(next.hookBindings);
@@ -785,6 +802,16 @@ export const upsertWebPageSectionBaseSchema = z.object({
                   ])
                   .optional(),
                 authProvider: z.string().optional(),
+                authEmailSource: z.object({ kind: z.string() }).passthrough().optional(),
+                authPasswordSource: z.object({ kind: z.string() }).passthrough().optional(),
+                authNameSource: z.object({ kind: z.string() }).passthrough().optional(),
+                authOrgIdSource: z.object({ kind: z.string() }).passthrough().optional(),
+                authCallbackUrl: z.string().optional(),
+                authOutputVariable: z.string().optional(),
+                enableOnSuccess: z.boolean().optional(),
+                onSuccessSteps: z.array(z.any()).optional(),
+                enableOnError: z.boolean().optional(),
+                onErrorSteps: z.array(z.any()).optional(),
                 storageEngine: z.enum(["localStorage", "sessionStorage"]).optional(),
                 storageOperation: z.enum(["set", "remove", "clear", "toggle", "append"]).optional(),
                 storageKey: z.string().optional(),

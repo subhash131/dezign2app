@@ -85,7 +85,7 @@ export function sliceAuthAndWebAppContext(nodes: readonly NodeLike[]): string {
       const label = parsed.success ? parsed.data.label : n.id;
       const zones = parsed.success && parsed.data.zones
         ? parsed.data.zones
-            .map((z) => `${z.id}(handleId="${z.handleId}", name="${z.name}", access=${z.accessType})`)
+            .map((z) => `${z.id}(handleId="${z.handleId}", name="${z.name}", access=${z.accessType}${z.parentId ? `, parentId="${z.parentId}"` : ""})`)
             .join(", ")
         : "";
       lines.push(`- webApp ${n.id} "${label}" zones=[${zones}]`);

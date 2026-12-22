@@ -26,6 +26,7 @@ import {
 } from "./shared";
 import {
   extractHumanConversationText,
+  isBetterAuthBuiltinEndpointRoute,
   sanitizeServiceEndpointRoute,
 } from "./routeNaming";
 import type {
@@ -544,6 +545,18 @@ export const upsertServiceEndpointTool = tool(
     const endpointRoute = sanitizedInputRoute || existingEp?.name;
     if (!endpointRoute) {
       return `Error: \`route\` is required when creating a new endpoint (or pass an existing \`endpointId\` to update).`;
+    }
+    const hasBetterAuthNode = nodes.some(
+      (n) =>
+        n.type === "auth" &&
+        (typeof n.data?.framework !== "string" || n.data.framework === "better_auth"),
+    );
+    if (hasBetterAuthNode && !existingEp && isBetterAuthBuiltinEndpointRoute(endpointRoute)) {
+      return JSON.stringify({
+        ok: false,
+        error: "redundant_better_auth_endpoint",
+        message: `Cannot create custom endpoint "${endpointRoute}" on ServiceNode "${serviceNode.id}" because Better Auth (\`AuthNode\`) already handles sign-in, sign-up, sign-out, OAuth callbacks, and session retrieval automatically via \`app/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`) and \`authClient.*\` (\`type: "auth"\` WebPage action steps). Only create \`ServiceNode\` endpoints for application/domain business APIs.`,
+      });
     }
     const endpointMethod = input.method || existingEp?.type || "GET";
 

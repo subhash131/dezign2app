@@ -62,10 +62,19 @@ export function configureAuthActionStep(
       ? authNodes.find((n) => n.id === step.authNodeId)
       : undefined) || authNodes[0];
 
+  const hasSuccessSteps = Array.isArray(step.onSuccessSteps) && step.onSuccessSteps.length > 0;
+  const hasErrorSteps = Array.isArray(step.onErrorSteps) && step.onErrorSteps.length > 0;
+
   return {
     ...step,
     ...(matchedAuth ? { authNodeId: matchedAuth.id } : {}),
     authOperation: step.authOperation || "getSession",
+    ...(hasSuccessSteps && step.enableOnSuccess === undefined
+      ? { enableOnSuccess: true }
+      : {}),
+    ...(hasErrorSteps && step.enableOnError === undefined
+      ? { enableOnError: true }
+      : {}),
   };
 }
 

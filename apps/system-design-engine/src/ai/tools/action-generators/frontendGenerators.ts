@@ -18,7 +18,9 @@ import {
 import { z } from "zod";
 import {
   authRedirectsSchema,
+  validateZoneHierarchy,
   webAppZoneInputSchema,
+  type WebAppZoneToolInput,
 } from "../gateway-and-auth/helpers";
 import { upsertWebPageSectionBaseSchema } from "../gateway-and-auth/web-page/sectionInputNormalization";
 import {
@@ -99,6 +101,71 @@ const designWebAppIntentSchema = z
   })
   .passthrough();
 
+const WEBAPP_ZONE_RULES_PROMPT =
+  'Zone hierarchy rules: `"private"` is the default root protected zone (omit `parentId` on root zones like `"public"` and `"private"`). Only set `parentId` on nested sub-zones to reference an existing protected zone `id` in the same `zones[]` array (e.g. `parentId: "private"`). NEVER set `parentId: "auth"` unless you also define a protected zone with `id: "auth"` in `zones[]`.';
+
+function normalizeGeneratedWebAppZones(
+  zones: WebAppZoneToolInput[] | undefined,
+): WebAppZoneToolInput[] | undefined {
+  if (!zones || zones.length === 0) return zones;
+
+  const byId = new Map(zones.map((z) => [z.id, z]));
+  const privateZone = byId.get("private");
+  const hasProtectedPrivate = Boolean(
+    privateZone && privateZone.accessType !== "public",
+  );
+
+  const sanitized: WebAppZoneToolInput[] = zones.map((z): WebAppZoneToolInput => {
+    if (!z.parentId) return z;
+    if (
+      z.accessType === "public" ||
+      z.parentId === z.id ||
+      z.id === "private" ||
+      z.id === "public"
+    ) {
+      const { parentId: _drop, ...rest } = z;
+      return rest;
+    }
+
+    const parent = byId.get(z.parentId);
+    if (!parent) {
+      if (z.parentId === "auth" && hasProtectedPrivate) {
+        return { ...z, parentId: "private" };
+      }
+      const { parentId: _drop, ...rest } = z;
+      return rest;
+    }
+
+    if (parent.accessType === "public") {
+      const { parentId: _drop, ...rest } = z;
+      return rest;
+    }
+
+    return z;
+  });
+
+  // Guard against any multi-hop circular parentId chain
+  if (validateZoneHierarchy(sanitized)) {
+    const cleanMap = new Map(sanitized.map((z) => [z.id, z]));
+    return sanitized.map((z): WebAppZoneToolInput => {
+      if (!z.parentId) return z;
+      const seen = new Set<string>([z.id]);
+      let cursor: string | undefined = z.parentId;
+      while (cursor) {
+        if (seen.has(cursor)) {
+          const { parentId: _drop, ...rest } = z;
+          return rest;
+        }
+        seen.add(cursor);
+        cursor = cleanMap.get(cursor)?.parentId;
+      }
+      return z;
+    });
+  }
+
+  return sanitized;
+}
+
 export const designWebAppAndPagesGenerator = defineActionGenerator({
   toolName: "design_web_app_and_pages",
   intentSchema: designWebAppIntentSchema,
@@ -117,8 +184,7 @@ export const designWebAppAndPagesGenerator = defineActionGenerator({
       llm,
       toolName: "design_web_app_and_pages",
       semanticSchema: designWebAppOutputSchema.omit({ webAppNodeId: true, authNodeId: true }),
-      systemPrompt:
-        "Design the Next.js v16 WebApp metadata, securityPosture, zones[], and pages[] (routes, accessType, zoneId, renderMode). On WebPage nodes, `label` and `route` are unified as the route itself (e.g. '/chat', '/c/[id]', NEVER 'Chat Page' or '/chat-page') unless the user explicitly requested that literal name (e.g. 'chat-page').",
+      systemPrompt: `Design the Next.js v16 WebApp metadata, securityPosture, zones[], and pages[] (UI page routes, accessType, zoneId, renderMode). On WebPage nodes, \`label\` and \`route\` are unified as the route itself (e.g. '/chat', '/c/[id]', NEVER 'Chat Page' or '/chat-page') unless the user explicitly requested that literal name (e.g. 'chat-page'). NEVER include \`/api/*\` routes (like \`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/callback\`, \`/api/auth/signout\`) as WebPages — Better Auth's \`/api/auth/[...all]\` catch-all handler is auto-generated when \`AuthNode\` connects to \`WebAppNode\`. ${WEBAPP_ZONE_RULES_PROMPT}`,
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
       config,
     });
@@ -157,14 +223,16 @@ export const designWebAppAndPagesGenerator = defineActionGenerator({
     const hasNonPublicPage = sanitizedPages.some(
       (p) => p.accessType !== undefined && p.accessType !== "public",
     );
+    const normalizedZones = normalizeGeneratedWebAppZones(semantic?.zones);
     const hasProtectedZone = Boolean(
-      semantic?.zones?.some((z) => z.accessType === "protected"),
+      normalizedZones?.some((z) => z.accessType === "protected"),
     );
 
     return {
       ...(existingWebApp ? { webAppNodeId: existingWebApp.id } : {}),
       ...(existingAuth ? { authNodeId: existingAuth.id } : {}),
       ...semantic,
+      ...(normalizedZones ? { zones: normalizedZones } : {}),
       appName:
         semantic?.appName ??
         intentArgs.appName ??
@@ -219,15 +287,18 @@ export const upsertWebAppGenerator = defineActionGenerator({
       llm,
       toolName: "upsert_web_app",
       semanticSchema: upsertWebAppOutputSchema.omit({ nodeId: true, authNodeId: true }),
-      systemPrompt: "Configure the Next.js WebApp label, description, defaultLoginRoute, and zones[].",
+      systemPrompt: `Configure the Next.js WebApp label, description, defaultLoginRoute, and zones[]. ${WEBAPP_ZONE_RULES_PROMPT}`,
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
       config,
     });
+
+    const normalizedZones = normalizeGeneratedWebAppZones(semantic?.zones);
 
     return {
       ...(existing ? { nodeId: existing.id } : {}),
       ...(authNode ? { authNodeId: authNode.id } : {}),
       ...semantic,
+      ...(normalizedZones ? { zones: normalizedZones } : {}),
       label:
         semantic?.label ??
         intentArgs.label ??
@@ -280,19 +351,45 @@ export const manageWebAppZoneGenerator = defineActionGenerator({
       llm,
       toolName: "manage_web_app_zone",
       semanticSchema: manageZoneOutputSchema.omit({ webAppNodeId: true }),
-      systemPrompt:
-        "Configure the WebApp security zone (`zoneId`, `name`, `parentId`, `accessType`, `protectionMode`, roles/plans/redirects).",
+      systemPrompt: `Configure the WebApp security zone (\`zoneId\`, \`name\`, \`parentId\`, \`accessType\`, \`protectionMode\`, roles/plans/redirects). ${WEBAPP_ZONE_RULES_PROMPT}`,
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
       config,
     });
 
     const zoneId = semantic?.zoneId ?? intentArgs.zoneId ?? "private";
+    const accessType =
+      semantic?.accessType ?? (zoneId === "public" ? "public" : "protected");
+    const parsedWebApp = webApp ? webAppDataSchema.safeParse(webApp.data) : undefined;
+    const existingZones = parsedWebApp?.success ? parsedWebApp.data.zones ?? [] : [];
+    let parentId = semantic?.parentId;
+
+    if (parentId) {
+      if (
+        accessType === "public" ||
+        parentId === zoneId ||
+        zoneId === "private" ||
+        zoneId === "public"
+      ) {
+        parentId = undefined;
+      } else {
+        const parentZone = existingZones.find((z) => z.id === parentId);
+        if (!parentZone || parentZone.accessType === "public") {
+          const hasProtectedPrivate = existingZones.some(
+            (z) => z.id === "private" && z.accessType !== "public",
+          );
+          parentId =
+            parentId === "auth" && hasProtectedPrivate ? "private" : undefined;
+        }
+      }
+    }
+
     return {
       webAppNodeId: webApp?.id ?? intentArgs.webAppNodeId ?? "",
       ...semantic,
+      parentId,
       zoneId,
       name: semantic?.name ?? intentArgs.name ?? zoneId,
-      accessType: semantic?.accessType ?? (zoneId === "public" ? "public" : "protected"),
+      accessType,
     };
   },
 });
@@ -367,7 +464,7 @@ export const upsertWebPageGenerator = defineActionGenerator({
       toolName: "upsert_web_page",
       semanticSchema: upsertWebPageOutputSchema.omit({ nodeId: true, webAppNodeId: true }),
       systemPrompt:
-        "Configure the WebPage (`label`, `route`, `zoneId`, `accessType`, `requireAuth`, `isLayout`, `layoutNavVariant`, `renderMode`, `uiPrompt`, and `websocketEnabled`/`websocketListeners[]` when subscribing to WebSocketNode clientListeners). On WebPage nodes, `label` and `route` are unified as the route itself (e.g. '/chat', '/c/[id]', or 'layout' when isLayout=true; NEVER 'Chat Page' or '/chat-page') unless the user explicitly asked for 'chat-page'.",
+        "Configure the WebPage (`label`, `route`, `zoneId`, `accessType`, `requireAuth`, `isLayout`, `layoutNavVariant`, `renderMode`, `uiPrompt`, and `websocketEnabled`/`websocketListeners[]` when subscribing to WebSocketNode clientListeners). On WebPage nodes, `label` and `route` are unified as the route itself (e.g. '/chat', '/c/[id]', or 'layout' when isLayout=true; NEVER 'Chat Page' or '/chat-page') unless the user explicitly asked for 'chat-page'. NEVER create `/api/*` routes as WebPages — API handlers live on `ServiceNode` or Better Auth's auto-generated `/api/auth/[...all]`.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}`,
       config,
     });
@@ -422,6 +519,19 @@ const addWebPageActionOutputSchema = z.object({
   method: z.string().optional(),
   route: z.string().optional(),
   notifyMessage: z.string().optional(),
+  authOperation: z
+    .enum([
+      "signOut",
+      "signInEmail",
+      "signUpEmail",
+      "signInSocial",
+      "setActiveOrg",
+      "leaveOrg",
+      "getSession",
+    ])
+    .optional(),
+  authProvider: z.string().optional(),
+  authCallbackUrl: z.string().optional(),
   websocketNodeId: z.string().optional(),
   websocketEmitterId: z.string().optional(),
   websocketEmitterName: z.string().optional(),
@@ -469,7 +579,7 @@ export const addWebPageActionGenerator = defineActionGenerator({
       toolName: "add_web_page_action",
       semanticSchema: addWebPageActionOutputSchema,
       systemPrompt:
-        "Choose exact `webPageNodeId`, `sectionId`, `actionName`, `event`, `buttonLabel`, and matching `serviceNodeId`/`endpointId`/`method`/`route` (for `api_call`) OR `websocketNodeId`/`websocketEmitterId`/`websocketEmitterName` (for `websocket_emit` to a WebSocket clientEmitter) from context.",
+        "Choose exact `webPageNodeId`, `sectionId`, `actionName`, `event`, `buttonLabel`, and matching `authOperation`/`authProvider`/`authCallbackUrl` (for Better Auth client `authClient.*` actions like `signOut`, `signInEmail`, `signUpEmail`, `signInSocial`), OR `serviceNodeId`/`endpointId`/`method`/`route` (for `api_call` to domain Service endpoints), OR `websocketNodeId`/`websocketEmitterId`/`websocketEmitterName` (for `websocket_emit`) from context.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
       config,
     });
@@ -554,6 +664,9 @@ export const addWebPageActionGenerator = defineActionGenerator({
           }
         : {}),
       ...(semantic?.notifyMessage ? { notifyMessage: semantic.notifyMessage } : {}),
+      ...(semantic?.authOperation ? { authOperation: semantic.authOperation } : {}),
+      ...(semantic?.authProvider ? { authProvider: semantic.authProvider } : {}),
+      ...(semantic?.authCallbackUrl ? { authCallbackUrl: semantic.authCallbackUrl } : {}),
     };
   },
 });

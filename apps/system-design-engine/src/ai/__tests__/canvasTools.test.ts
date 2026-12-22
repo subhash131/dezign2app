@@ -2974,6 +2974,55 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(auditWarnings.some((w) => w.includes('references missing `parentId` "missing-zone"'))).toBe(true);
   });
 
+  it("auto-wires auth-out -> auth-in when upsert_web_app creates or updates a protected WebApp", async () => {
+    const authRes = parseToolResult(
+      await upsertAuthNodeTool.invoke(
+        { label: "BetterAuth", autoProvisionAuthTables: false },
+        RUN_CONFIG,
+      ),
+    );
+    const authId = String(authRes.nodeId);
+
+    const webAppRes = parseToolResult(
+      await upsertWebAppTool.invoke(
+        {
+          label: "WebApp WhatsApp",
+          zones: [
+            { id: "public", name: "Public", accessType: "public" },
+            { id: "private", name: "Private", accessType: "protected" },
+            { id: "chat", name: "Chat", parentId: "private", accessType: "protected" },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(webAppRes.ok).toBe(true);
+    expect(webAppRes.authNodeId).toBe(authId);
+    const webAppId = String(webAppRes.nodeId);
+
+    const authEdges = Array.from(mockStore.edges.values()).filter(
+      (e) =>
+        e.source === authId &&
+        e.target === webAppId &&
+        e.sourceHandle === "auth-out" &&
+        e.targetHandle === "auth-in",
+    );
+    expect(authEdges).toHaveLength(1);
+
+    // Calling upsert_web_app again stays idempotent (still 1 edge)
+    const updateRes = parseToolResult(
+      await upsertWebAppTool.invoke(
+        { nodeId: webAppId, label: "WebApp WhatsApp v2" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(updateRes.ok).toBe(true);
+    const authEdgesAfter = Array.from(mockStore.edges.values()).filter(
+      (e) => e.source === authId && e.target === webAppId,
+    );
+    expect(authEdgesAfter).toHaveLength(1);
+  });
+
   it("normalizes actionSteps aliases & page label refs in upsert_web_page_section and resolves handle IDs passed as nodeIds in connect_graph_nodes", async () => {
     const appRes = parseToolResult(
       await designWebAppAndPagesTool.invoke(

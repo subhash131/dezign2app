@@ -11,7 +11,12 @@ import {
   getActionBodyGenerator,
   toActionIntentTools,
 } from "../tools";
-import { sliceGraphTopologyContext } from "../tools/action-generators/canvasSlice";
+import {
+  sliceAuthAndWebAppContext,
+  sliceGraphTopologyContext,
+} from "../tools/action-generators/canvasSlice";
+import { validateZoneHierarchy } from "../tools/gateway-and-auth/helpers";
+import { createSpecialistSwarmNodes } from "../agent/nodes/specialists";
 import { formatToolCallLog } from "../utils";
 
 function makeBaseState(messages: Array<HumanMessage | AIMessage>): typeof GraphAnnotation.State {
@@ -621,5 +626,187 @@ describe("Action Body Generators", () => {
       zone: "zone-1796837806139-in",
       webAppNodeId: "webapp-480f4162-f60c-44cf-a223-931243e5bb19",
     });
+  });
+
+  it("normalizes missing parentId='auth' in WebApp zone generators and includes parentId in sliceAuthAndWebAppContext", async () => {
+    const emptySnap = {
+      rawNodes: [],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const { model: badZoneModel } = makeSemanticStubLlm({
+      upsert_web_app: {
+        label: "WebApp WhatsApp",
+        zones: [
+          { id: "public", name: "Public", accessType: "public" },
+          { id: "private", name: "Private", parentId: "auth", accessType: "protected" },
+          { id: "chat", name: "Chat", parentId: "auth", accessType: "protected" },
+        ],
+      },
+      design_web_app_and_pages: {
+        appName: "WebApp WhatsApp",
+        securityPosture: "hybrid",
+        zones: [
+          { id: "public", name: "Public", accessType: "public" },
+          { id: "private", name: "Private", parentId: "auth", accessType: "protected" },
+          { id: "chat", name: "Chat", parentId: "auth", accessType: "protected" },
+        ],
+        pages: [{ route: "/chat", label: "/chat", accessType: "private", zoneId: "chat" }],
+      },
+      manage_web_app_zone: {
+        zoneId: "chat",
+        name: "Chat",
+        parentId: "auth",
+        accessType: "protected",
+      },
+    });
+
+    const upsertGen = getActionBodyGenerator("upsert_web_app")!;
+    const upsertOut = (await upsertGen.generateFromRaw(
+      { label: "WebApp WhatsApp" },
+      {
+        toolName: "upsert_web_app",
+        state: makeBaseState([new HumanMessage("Create WhatsApp webApp")]),
+        snapshot: emptySnap,
+        nodes: [],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: badZoneModel,
+      },
+    )) as { zones: Array<{ id: string; parentId?: string; accessType?: string }> };
+
+    expect(validateZoneHierarchy(upsertOut.zones)).toBeNull();
+    expect(upsertOut.zones.find((z) => z.id === "private")?.parentId).toBeUndefined();
+    expect(upsertOut.zones.find((z) => z.id === "chat")?.parentId).toBe("private");
+
+    const designGen = getActionBodyGenerator("design_web_app_and_pages")!;
+    const designOut = (await designGen.generateFromRaw(
+      { appName: "WebApp WhatsApp" },
+      {
+        toolName: "design_web_app_and_pages",
+        state: makeBaseState([new HumanMessage("Create WhatsApp webApp")]),
+        snapshot: emptySnap,
+        nodes: [],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: badZoneModel,
+      },
+    )) as { zones: Array<{ id: string; parentId?: string; accessType?: string }> };
+
+    expect(validateZoneHierarchy(designOut.zones)).toBeNull();
+    expect(designOut.zones.find((z) => z.id === "private")?.parentId).toBeUndefined();
+    expect(designOut.zones.find((z) => z.id === "chat")?.parentId).toBe("private");
+
+    const existingWebApp = {
+      id: "webapp_1",
+      type: "webApp",
+      data: {
+        label: "WebApp WhatsApp",
+        zones: [
+          { id: "public", name: "Public", handleId: "public-in", accessType: "public" },
+          { id: "private", name: "Private", handleId: "private-in", accessType: "protected" },
+          {
+            id: "billing",
+            name: "Billing",
+            parentId: "private",
+            handleId: "billing-in",
+            accessType: "protected",
+          },
+        ],
+      },
+    };
+    expect(sliceAuthAndWebAppContext([existingWebApp])).toContain('parentId="private"');
+
+    const manageGen = getActionBodyGenerator("manage_web_app_zone")!;
+    const manageOut = (await manageGen.generateFromRaw(
+      { webAppNodeId: "webapp_1", zoneId: "chat", name: "Chat" },
+      {
+        toolName: "manage_web_app_zone",
+        state: makeBaseState([new HumanMessage("Add chat zone under auth")]),
+        snapshot: emptySnap,
+        nodes: [existingWebApp],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: badZoneModel,
+      },
+    )) as { parentId?: string };
+    expect(manageOut.parentId).toBe("private");
+
+    // Explicit { id: "auth" } parent zone still preserves parentId="auth"
+    const { model: explicitAuthModel } = makeSemanticStubLlm({
+      upsert_web_app: {
+        label: "Auth Root App",
+        zones: [
+          { id: "public", name: "Public", accessType: "public" },
+          { id: "auth", name: "Auth", accessType: "protected" },
+          { id: "auth-subscribed", name: "Subscribed", parentId: "auth", accessType: "protected" },
+        ],
+      },
+    });
+    const explicitOut = (await upsertGen.generateFromRaw(
+      { label: "Auth Root App" },
+      {
+        toolName: "upsert_web_app",
+        state: makeBaseState([new HumanMessage("Create app with explicit auth zone")]),
+        snapshot: emptySnap,
+        nodes: [],
+        edges: [],
+        endpoints: [],
+        events: [],
+        llm: explicitAuthModel,
+      },
+    )) as { zones: Array<{ id: string; parentId?: string }> };
+    expect(validateZoneHierarchy(explicitOut.zones)).toBeNull();
+    expect(explicitOut.zones.find((z) => z.id === "auth-subscribed")?.parentId).toBe("auth");
+  });
+
+  it("trims redundant schema dump and oversized non-webApp canvas lines from webAppAgent context", async () => {
+    let capturedSystemPrompt = "";
+    const stubModel = z.custom<SupportedChatModel>().parse({
+      bindTools: () => ({
+        invoke: async (msgs: Array<{ content?: unknown }>) => {
+          capturedSystemPrompt = String(msgs[0]?.content ?? "");
+          return new AIMessage({
+            content: "",
+            tool_calls: [{ id: "tc_1", name: "upsert_web_app", args: { label: "WhatsApp" } }],
+          });
+        },
+      }),
+      invoke: async () => new AIMessage({ content: "done" }),
+    });
+
+    const { webAppAgent } = createSpecialistSwarmNodes(stubModel, stubModel);
+    const largeIrrelevantCanvas = [
+      "- auth auth_1 (BetterAuth)",
+      "- webApp webapp_1 (WhatsApp)",
+      ...Array.from({ length: 80 }, (_, i) => `- entity tbl_${i} columns=[id, col_${i}, payload_${i}]`),
+    ].join("\n");
+    const longPlan = `## Feature 1: Chat\n${"Backend details. ".repeat(150)}`;
+
+    await webAppAgent(
+      {
+        ...makeBaseState([new HumanMessage("Update WebApp WhatsApp")]),
+        canvasStateContext: largeIrrelevantCanvas,
+        implementationPlan: { content: longPlan, status: "approved" },
+        activeSpecialistTask: {
+          specialist: "webApp",
+          instruction: "Update WebApp WhatsApp zones",
+        },
+      },
+      {},
+    );
+
+    expect(capturedSystemPrompt).not.toContain("OWNED NODE DATA SCHEMAS");
+    expect(capturedSystemPrompt).toContain("auth_1");
+    expect(capturedSystemPrompt).toContain("webapp_1");
+    expect(capturedSystemPrompt).not.toContain("entity tbl_79");
+    expect(capturedSystemPrompt).toContain("[truncated for webApp scope]");
   });
 });

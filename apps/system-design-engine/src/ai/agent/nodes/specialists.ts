@@ -113,6 +113,8 @@ import {
   upsertWebRtcTool,
   upsertWebSocketTool,
 } from "../../tools";
+import { sliceAuthAndWebAppContext } from "../../tools/action-generators/canvasSlice";
+import { snapshotToCanvasRecords } from "../../tools/shared";
 import {
   fetchCanvasElements,
   fetchTargetedCanvasElements,
@@ -313,7 +315,8 @@ You own ONLY \`${BACKEND_NODE_SERVICE}\` (REST endpoints & \`pipelineSteps[]\`),
 STRICT RULES:
 1. Reuse existing \`serviceNodeId\` and \`endpointId\` from Live Canvas State whenever possible.
 2. Never emit \`custom_code\` in \`pipelineSteps[]\` — use declarative steps (\`auth_verify\`, \`db_operation\`, \`redis_operation\`, \`storage_operation\`, \`transform\`, \`kafka_publish\`, \`sse\`, \`websocket_emit\`, \`webrtc_emit\`, \`webhook_push\`, \`langgraph_invoke\`, \`return_response\`) with \`inputBindings[]\` and \`outputVariable\`.
-3. Never use \`upsert_service\` to represent a Next.js \`webApp\`. Only delete leaf sub-items, never parent nodes unless instructed.`,
+3. Never use \`upsert_service\` to represent a Next.js \`webApp\`. Only delete leaf sub-items, never parent nodes unless instructed.
+4. **Better Auth + Next.js Rule**: NEVER create custom \`/api/auth/*\` endpoints (\`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/signup\`, \`/api/auth/signout\`, \`/api/auth/callback\`, \`/api/auth/session\`) on a \`ServiceNode\` when Better Auth \`AuthNode\` is used — connecting \`AuthNode\` -> \`WebAppNode\` automatically generates \`app/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`) to handle all sign-in, sign-up, sign-out, OAuth callback, and session flows. Only create \`ServiceNode\` endpoints for application/domain APIs (protected via \`requireAuth: true\` + \`auth_verify\`).`,
   },
   auth: {
     nodeName: "authAgent",
@@ -328,7 +331,8 @@ STRICT RULES:
     systemPrompt: `You are the **Auth & Identity Specialist Agent**.
 You own ONLY \`${BACKEND_NODE_AUTH}\` and \`${BACKEND_NODE_IDENTITY_PROVIDER}\`.
 RULES:
-1. Configure BetterAuth via \`configure_auth\` / \`upsert_auth_node\`, covering all \`AuthConfig\` sections when needed: \`providers\` (\`emailPassword\` password rules/verification/rateLimit, \`oauthProviders\`, \`magicLink\`, \`passkey\`, \`twoFactor\`, \`accountLinking\`), \`redirects\` & \`trustedOrigins\`, \`session\` (lifetime, \`cookieCache\`, \`claims[]\`), \`secondaryStorage\` (Redis), \`jwtConfig\`, \`serviceAuthStrategy\`, \`revocationCheck\`, \`rbac\`, \`organization\` (and \`invitationsConfig\`), \`plugins\`, \`hooks[]\`, and \`additionalUserTables\`.`,
+1. Configure BetterAuth via \`configure_auth\` / \`upsert_auth_node\`, covering all \`AuthConfig\` sections when needed: \`providers\` (\`emailPassword\` password rules/verification/rateLimit, \`oauthProviders\`, \`magicLink\`, \`passkey\`, \`twoFactor\`, \`accountLinking\`), \`redirects\` & \`trustedOrigins\`, \`session\` (lifetime, \`cookieCache\`, \`claims[]\`), \`secondaryStorage\` (Redis), \`jwtConfig\`, \`serviceAuthStrategy\`, \`revocationCheck\`, \`rbac\`, \`organization\` (and \`invitationsConfig\`), \`plugins\`, \`hooks[]\`, and \`additionalUserTables\`.
+2. **Better Auth + Next.js Integration**: Connecting \`AuthNode\` -> \`WebAppNode\` (\`auth-out\` -> \`auth-in\`) automatically generates \`lib/auth.ts\`, \`app/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`), \`lib/auth-client.ts\`, and server session helpers (\`auth.api.getSession\`). Therefore, \`/api/auth/*\` routes (including \`redirects.callbackUrl: "/api/auth/callback"\`, sign-in, sign-up, and sign-out) are handled automatically by Better Auth's catch-all route — NEVER create them as \`WebPage\` nodes or custom \`ServiceNode\` endpoints.`,
   },
   payments: {
     nodeName: "paymentsAgent",
@@ -389,7 +393,7 @@ RULES:
 You own ONLY \`webApp\` (\`WebAppNode\`, port 3000), its security \`zones[]\`, and WebApp-level Webpage Studio \`themeTokens\` / \`customComponents\`.
 STRICT RULES:
 1. To create or update the \`webApp\` node, ALWAYS call \`upsert_web_app\` (or \`design_web_app_and_pages\` when creating a WebApp together with pages/zones) — NEVER call \`patch_node_data\` to create a node or with a guessed \`nodeId\`.
-2. Add, update, or nest security zones (\`public\`, \`private\`, \`roles\`, \`org\`, \`billing\`) via \`manage_web_app_zone\` or \`upsert_web_app\`.
+2. Add, update, or nest security zones (\`public\`, \`private\`, \`roles\`, \`org\`, \`billing\`) via \`manage_web_app_zone\` or \`upsert_web_app\`. \`"private"\` is the default root protected zone (no \`parentId\`); any \`parentId\` on a nested zone MUST reference an existing protected zone \`id\` in \`zones[]\` (e.g. \`"private"\`), NEVER the \`auth\` node or \`"auth"\` unless an \`"auth"\` zone is explicitly defined in \`zones[]\`.
 3. To configure Studio theme tokens (\`presetId\`, \`light\`/\`dark\` colors, \`radiusRem\`, \`fontSans\`, \`fontMono\`, \`darkModeDefault\`) or reusable Studio \`customComponents\`, use \`upsert_studio_theme_and_components\`.`,
   },
   webPage: {
@@ -417,8 +421,9 @@ STRICT RULES:
     systemPrompt: `You are the **WebPageNode Specialist Agent**.
 You own ONLY \`${BACKEND_NODE_WEB_PAGE}\`, \`${BACKEND_NODE_PAGE_REF}\`, page \`sections[]\`, \`actions[]\`, section \`hookRefs[]\` / \`localHooks[]\`, page \`localHooks[]\`, Webpage Studio v2 trees (\`StudioFrameNode\`/\`StudioComponentNode\`/\`StudioChildrenSlotNode\`), and WebPage \`websocketEnabled\` / \`websocketListeners[]\` / \`webrtcEnabled\` / \`webrtcListeners[]\`.
 STRICT RULES:
-1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`.
-2. For single button/action additions on an existing section, prefer \`add_web_page_action\`. For WebSocket or WebRTC emit actions, pass \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (\`type: "websocket_emit"\`) or \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (\`type: "webrtc_emit"\`).
+1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`. **NEVER create \`WebPageNode\`s for \`/api/*\` paths** (e.g. \`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/callback\`, \`/api/auth/signout\`) — \`/api/*\` are API route handlers, NOT UI pages; Better Auth's catch-all \`/api/auth/[...all]\` route is auto-generated when \`AuthNode\` connects to \`WebAppNode\`.
+2. **Better Auth Client Flows on WebPages**: For login, signup, sign-out, OAuth social sign-in, or org actions inside \`actions[]\` (e.g. on \`/login\`, \`/register\`, or a layout sidebar/topbar), ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInEmail"\`, \`"signUpEmail"\`, \`"signOut"\`, \`"signInSocial"\`, \`"setActiveOrg"\`, \`"leaveOrg"\`, \`"getSession"\`, with \`authEmailSource\`/\`authPasswordSource\`/\`authNameSource\`/\`authCallbackUrl\` and \`onSuccessSteps\`/\`onErrorSteps\`), which compile to \`authClient.*\` calls — NEVER use \`type: "api_call"\` to \`/api/auth/*\`. Note that \`/login\` and \`/register\` pages without custom sections automatically render Better Auth's built-in \`authClient\` form.
+3. For single button/action additions on an existing section, prefer \`add_web_page_action\`. For WebSocket or WebRTC emit actions, pass \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (\`type: "websocket_emit"\`) or \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (\`type: "webrtc_emit"\`). For auth button actions, pass \`authOperation\`.
 3. To remove a UI component from a WebPage or layout section (e.g. \`AppTopbar\`, \`topbar\`, \`sidebar\`, \`card\`, \`button\`), ALWAYS call \`remove_web_page_component\` — NEVER use \`upsert_web_page_section\` (which only merges/adds components and does not delete them) or \`remove_graph_element\`.
 4. To **move** a UI component or action from one section to another on a WebPage or layout, ALWAYS perform BOTH steps: remove it from the source section (\`remove_web_page_component\` / \`remove_web_page_action\`) AND add it (preserving its \`componentBindings[]\`, \`actions[]\`, and \`actionSteps[]\`) to the destination section via \`upsert_web_page_section\` (or \`add_web_page_action\`).
 5. For WebPage inbound WebSocket subscriptions, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
@@ -657,8 +662,14 @@ export function createSpecialistSwarmNodes(
 ) {
   async function loadFreshCanvasContext(
     state: typeof GraphAnnotation.State,
-  ): Promise<string> {
+  ): Promise<{
+    liveCanvas: string;
+    snapshot?: Awaited<ReturnType<typeof fetchCanvasElements>>;
+  }> {
     let liveCanvasContext = state.canvasStateContext ?? "";
+    let fetchedSnapshot:
+      | Awaited<ReturnType<typeof fetchCanvasElements>>
+      | undefined;
     if (state.projectId && state.convexUrl) {
       try {
         const convex = getConvexClient(state);
@@ -672,6 +683,7 @@ export function createSpecialistSwarmNodes(
               groupContextReferencesToQueryInput(state.referencedEntities),
             )
           : await fetchCanvasElements(convex, state.projectId);
+        fetchedSnapshot = snapshot;
         const fetchedState = formatSnapshotCanvasState(snapshot);
         if (
           hasLiveCanvasState(fetchedState) ||
@@ -683,7 +695,47 @@ export function createSpecialistSwarmNodes(
         // Fallback to cached state context
       }
     }
-    return liveCanvasContext;
+    return { liveCanvas: liveCanvasContext, snapshot: fetchedSnapshot };
+  }
+
+  function sliceCanvasStateForWebApp(
+    liveCanvas: string,
+    snapshot?: Awaited<ReturnType<typeof fetchCanvasElements>>,
+  ): string {
+    if (snapshot) {
+      const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+      const sliced = sliceAuthAndWebAppContext(nodes);
+      const authWebAppEdges = edges
+        .filter((e) => {
+          const src = nodes.find((n) => n.id === e.source)?.type;
+          const tgt = nodes.find((n) => n.id === e.target)?.type;
+          return (
+            (src === "auth" && tgt === "webApp") ||
+            (src === "webApp" && tgt === "webPage")
+          );
+        })
+        .map(
+          (e) =>
+            `- ${e.source} (${e.sourceHandle || "?"}) -> ${e.target} (${e.targetHandle || "?"})`,
+        );
+      return authWebAppEdges.length > 0
+        ? `${sliced}\n\nAuth/WebApp Edges:\n${authWebAppEdges.join("\n")}`
+        : sliced;
+    }
+    if (!hasLiveCanvasState(liveCanvas) || liveCanvas.length <= 2400) {
+      return liveCanvas;
+    }
+    const relevantLines = liveCanvas
+      .split("\n")
+      .filter((line) =>
+        /\b(auth|webApp|webPage|payments|email|zone|parentId|auth-out|auth-in)\b/i.test(
+          line,
+        ),
+      );
+    if (relevantLines.length > 0) {
+      return relevantLines.join("\n").slice(0, 3200);
+    }
+    return `${liveCanvas.slice(0, 2400)}\n...`;
   }
 
   /**
@@ -701,7 +753,7 @@ export function createSpecialistSwarmNodes(
     const completedSteps = state.completedSpecialistSteps ?? [];
     const dispatchCount = state.architectDispatchCount ?? 0;
 
-    const liveCanvas = await loadFreshCanvasContext(state);
+    const { liveCanvas } = await loadFreshCanvasContext(state);
 
     if (dispatchCount >= MAX_ARCHITECT_DISPATCHES) {
       return {
@@ -777,8 +829,8 @@ Available Specialists (pick AT MOST ONE per step):
 ${getSpecialistCatalogBlock()}
 
 MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time — follow this vertical order for the CURRENT ACTIVE FEATURE ONLY, skip any step not needed by this feature, NEVER start GraphView with \`db_ref\` nodes, and NEVER jump to other endpoints or other features):
-1. **Auth & Identity (if needed by THIS feature)**: Whenever THIS feature requires authentication, login/signup, user accounts/sessions, protected/private/role-gated/org-gated/payment-gated routes, or protected endpoints (\`requireAuth\` / \`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\` / \`"email"\` if needed by THIS feature) FIRST — BEFORE \`"webApp"\` / \`"webPage"\` / \`"service"\`, and NEVER dispatch \`"verify"\` while a required \`auth\` node is missing from Live Canvas State.
-2. **WebApp, WebPages & Action Steps (if THIS feature has UI)**: Ensure \`"webApp"\` and the target security zone exist (dispatch \`"webApp"\` if missing), dispatch \`"types"\` / \`"stateStore"\` / \`"browserStorage"\` / \`"customHook"\` ONLY for types/stores/hooks used by THIS feature, then dispatch \`"webPage"\` to build ONLY THIS feature's page/section/UI controls and \`actions[]\` (\`actionSteps[]\`).
+1. **Auth & Identity (if needed by THIS feature)**: Whenever THIS feature requires authentication, login/signup, user accounts/sessions, protected/private/role-gated/org-gated/payment-gated routes, or protected endpoints (\`requireAuth\` / \`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\` / \`"email"\` if needed by THIS feature) FIRST — BEFORE \`"webApp"\` / \`"webPage"\` / \`"service"\`, and NEVER dispatch \`"verify"\` while a required \`auth\` node is missing from Live Canvas State. Connecting \`auth\` -> \`webApp\` automatically generates \`lib/auth.ts\`, \`app/api/auth/[...all]/route.ts\`, \`lib/auth-client.ts\`, and server \`auth.api.getSession\` helpers — NEVER dispatch \`"webPage"\` for \`/api/*\` routes or \`"service"\` for custom \`/api/auth/login|register|signup|signout|callback\` endpoints.
+2. **WebApp, WebPages & Action Steps (if THIS feature has UI)**: Ensure \`"webApp"\` and the target security zone exist (dispatch \`"webApp"\` if missing), dispatch \`"types"\` / \`"stateStore"\` / \`"browserStorage"\` / \`"customHook"\` ONLY for types/stores/hooks used by THIS feature, then dispatch \`"webPage"\` to build ONLY THIS feature's UI page/section/controls and \`actions[]\` (\`actionSteps[]\`, using \`type: "auth"\` for Better Auth client actions like signIn/signUp/signOut).
 3. **Realtime & Event Integrations (if THIS feature needs them)**: Dispatch \`"websocket"\` (for WebSocket/WebRTC events, listeners, and \`webPage\` \`websocket_emit\` / \`websocketListeners[]\` bindings) or \`"langgraph"\` / \`"messaging"\` / \`"transformer"\` / \`"gatewayExternal"\` needed by THIS feature before wiring the backend handler.
 4. **Feature DB Schema & Single-Feature Server Endpoint(s) (if THIS feature has backend logic)**: If THIS feature needs DB tables/columns not yet in SchemaView, dispatch \`"database"\` to create ONLY THIS feature's SchemaView \`database\` + \`entity\` tables/columns/FKs/indexes/custom ops (instruct it NOT to create GraphView \`db_ref\` nodes yet). Then dispatch \`"service"\` to create/update ONLY the \`service\` and the specific endpoint(s) + declarative \`pipelineSteps[]\` for THIS feature (STRICTLY DO NOT create or jump to endpoints from other features!).
 5. **Refs & End-to-End Wiring for THIS feature**: After THIS feature's endpoint/listener exists, dispatch \`"database"\` (\`upsert_db_ref\` wired to THIS endpoint), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` ONLY for the ref/integration nodes used by THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if any connections for THIS feature remain before \`"verify"\`.
@@ -864,7 +916,7 @@ Return ONLY valid JSON:
       state: typeof GraphAnnotation.State,
       config: RunnableConfig,
     ) => {
-      const liveCanvas = await loadFreshCanvasContext(state);
+      const { liveCanvas, snapshot } = await loadFreshCanvasContext(state);
       const task =
         state.activeSpecialistTask?.specialist === kind
           ? state.activeSpecialistTask
@@ -890,7 +942,8 @@ Return ONLY valid JSON:
           ? latestHumanMsg.content
           : "";
 
-      const schemaBlock = formatNodeSchemaContextForSpecialist(kind);
+      const schemaBlock =
+        kind === "webApp" ? "" : formatNodeSchemaContextForSpecialist(kind);
       const schemaSection = schemaBlock
         ? `\n\nOWNED NODE DATA SCHEMAS (Convex/Zod Contract — strictly match these fields and enums):\n${schemaBlock}`
         : "";
@@ -901,6 +954,14 @@ Return ONLY valid JSON:
       const activeFeatureSection = activeFeature
         ? `\n\nACTIVE FEATURE SCOPE (implement ONLY this 1 feature — NEVER create or jump to endpoints, pages, tables, or nodes belonging to other features):\n- Feature ${activeFeature.order}: ${activeFeature.title}${activeFeature.description ? ` — ${activeFeature.description}` : ""}`
         : "";
+      const promptCanvasContext =
+        kind === "webApp"
+          ? sliceCanvasStateForWebApp(liveCanvas, snapshot)
+          : liveCanvas;
+      const designReference =
+        kind === "webApp" && plan.content.length > 1600
+          ? `${plan.content.slice(0, 1600)}\n... [truncated for webApp scope]`
+          : plan.content || "(targeted edit)";
 
       const sysMsg = new SystemMessage(
         `${cfg.systemPrompt}${schemaSection}${activeFeatureSection}
@@ -909,14 +970,14 @@ ASSIGNED ARCHITECT TASK:
 ${task.instruction}${targetHint}
 
 BACKGROUND DESIGN REFERENCE (for alignment ONLY — implement ONLY your ASSIGNED ARCHITECT TASK for the active feature; do NOT jump to other endpoints or features):
-${plan.content || "(targeted edit)"}
+${designReference}
 
 CONFIRMED REQUIREMENTS:
 - Functional: ${req.functional.join("; ") || "none"}
 - Non-Functional: ${req.nonFunctional.join("; ") || "none"}
 
 CURRENT LIVE CANVAS STATE:
-${liveCanvas}
+${promptCanvasContext}
 
 Execute ONLY your assigned task using your specialized tools. When your tools finish and no more tool calls are needed, reply concisely with the created/updated IDs and changes so the Canvas Architect can inspect the canvas and decide the next step.`,
       );
@@ -995,7 +1056,7 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
     state: typeof GraphAnnotation.State,
     config: RunnableConfig,
   ) => {
-    const liveCanvas = await loadFreshCanvasContext(state);
+    const { liveCanvas } = await loadFreshCanvasContext(state);
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const verification = state.verificationResult;
     const progress = getActiveFeatureProgress(plan.content);

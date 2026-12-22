@@ -98,7 +98,7 @@ export const webAppZoneInputSchema = z.object({
     .string()
     .optional()
     .describe(
-      "Optional parent protected zone ID for nested sub-sections (e.g. 'private' or 'auth'); child inherits parent auth/session checks",
+      "Optional parent protected zone ID for nested sub-sections (e.g. 'private'); must match the `id` of another protected zone in `zones[]` (NEVER an AuthNode ID or 'auth' unless a zone with id='auth' is defined in `zones[]`).",
     ),
   accessType: z.enum(["public", "protected"]).default("public"),
   protectionMode: z.enum(["middleware", "server-guard"]).optional(),
