@@ -19,6 +19,7 @@ import { stripInlineThinkTags } from "../../reasoningStream";
 import { formatLiveCanvasBlock, formatReferencedEntitiesBlock, PLATFORM_STACK_CAPABILITIES } from "../../prompts/canvasContext";
 import { getConvexClient } from "../../utils";
 import { invokeStructuredOutputLLM, invokeTextOnlyLLM, sanitizeMessages } from "../utils";
+import { ensureFeatureRoadmapInPlan } from "../featureSlices";
 
 const CANON_PAGE_ROUTE_TOKEN = String.raw`(?:[^|\[\]]|\[[^\]]+\])+?`;
 const CANON_PAGE_ENTRY_RE = new RegExp(
@@ -569,7 +570,9 @@ Existing Draft Requirements:
       : "";
 
     const designPrompt = new SystemMessage(
-      `You are proposing a concise **Design** for a single incremental request (Normal Mode) before any canvas tools execute.
+      `You are proposing a concise **Design** before any canvas tools execute.
+- If the request is a full app or multi-feature system (e.g. "build a Slack-like app"), define the **entire architecture** across Sections 1–3, and break implementation into ordered **1-feature-at-a-time vertical slices** in Section 4.
+- If the request is a single incremental feature (e.g. "add send message flow"), define that feature's end-to-end design across Sections 1–3 and list that 1 vertical slice in Section 4.
 ${isRevision ? `The user requested revisions to the previous Design:\n${priorPlan.content}\n\nUpdate the Design to address their feedback.` : ""}
 
 ${PLATFORM_STACK_CAPABILITIES}
@@ -618,8 +621,13 @@ Structure it exactly as:
 #### 3. Verification Criteria
 - Concrete, testable checks covering auth/guards, core features, and realtime/edge cases.
 
+#### 4. Feature Implementation Roadmap
+List ordered vertical end-to-end feature slices (each item implements 1 complete feature from Auth/UI -> Realtime/Integrations -> Backend Endpoint/DB -> Wiring before moving to the next; NEVER group by horizontal layer like "all tables" or "all endpoints"):
+- [ ] **Feature 1: <Short Feature Name>** — <Auth (if needed) -> WebApp/WebPage route & actionSteps -> WebSocket/realtime (if needed) -> Entity & specific Service endpoint(s)/pipelineSteps -> db_ref & wiring>
+- [ ] **Feature 2: <Short Feature Name>** — <only include additional items if the design has multiple distinct features>
+
 Keep each bullet concise (1–2 lines) and readable. End with a blank line followed by:
-"Reply **approve** to implement this design, or tell me what to adjust."`,
+"Reply **approve** to implement this design (1 feature end-to-end at a time), or tell me what to adjust."`,
     );
 
     const recentMsgs = sanitizeMessages(state.messages.slice(-8));
@@ -676,7 +684,10 @@ Keep each bullet concise (1–2 lines) and readable. End with a blank line follo
     };
   };
 
-  const approveMiniDesign = async (state: typeof GraphAnnotation.State) => {
+  const approveMiniDesign = async (
+    state: typeof GraphAnnotation.State,
+    config?: RunnableConfig,
+  ) => {
     const activePhase = state.phase ?? 1;
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const req = state.requirements ?? DEFAULT_REQUIREMENTS;
@@ -689,10 +700,15 @@ Keep each bullet concise (1–2 lines) and readable. End with a blank line follo
         approvalText,
       );
 
-    const content = plan.content.trim();
+    const baseContent = plan.content.trim();
+    const withRoadmap = await ensureFeatureRoadmapInPlan({
+      planContent: baseContent,
+      llm: routerLlm,
+      config,
+    });
     const updatedContent = hasExtraApprovalNotes
-      ? `${content}\n\n#### Approval Notes\n- ${approvalText}`
-      : content;
+      ? `${withRoadmap}\n\n#### Approval Notes\n- ${approvalText}`
+      : withRoadmap;
     const approved: ImplementationPlanState = {
       content: updatedContent,
       status: "approved",

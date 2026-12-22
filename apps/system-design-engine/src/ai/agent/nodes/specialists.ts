@@ -127,9 +127,13 @@ import {
   invokeWithToolsRecovery,
   sliceCurrentTurnMessages,
 } from "../utils";
+import {
+  formatFeatureRoadmapChecklist,
+  getActiveFeatureProgress,
+} from "../featureSlices";
 import type { StructuredToolInterface } from "@langchain/core/tools";
 
-export const MAX_ARCHITECT_DISPATCHES = 12;
+export const MAX_ARCHITECT_DISPATCHES = 16;
 
 interface SpecialistNodeDefinition {
   nodeName: string;
@@ -517,24 +521,24 @@ export const SPECIALIST_NODE_NAMES = new Set<string>(
 );
 
 const DEPENDENCY_ORDER: SpecialistAgentKind[] = [
-  "database",
   "auth",
   "payments",
   "email",
-  "gatewayExternal",
   "webApp",
   "types",
   "stateStore",
   "browserStorage",
   "customHook",
   "webPage",
-  "service",
   "websocket",
+  "database",
+  "service",
   "cache",
   "storage",
   "messaging",
   "transformer",
   "langgraph",
+  "gatewayExternal",
   "edgeWiring",
 ];
 
@@ -602,6 +606,7 @@ function parseArchitectDecision(
 function inferNextArchitectDecision(
   text: string,
   completedKindsInRound: ReadonlySet<SpecialistAgentKind>,
+  activeFeatureTitle?: string,
 ): ArchitectStepDecision {
   const matched: SpecialistAgentKind[] = DEPENDENCY_ORDER.filter((kind) =>
     kind !== "edgeWiring" && SPECIALIST_CONFIGS[kind].fallbackPattern.test(text),
@@ -626,11 +631,14 @@ function inferNextArchitectDecision(
     };
   }
 
+  const scopeNote = activeFeatureTitle
+    ? ` for ONLY the active feature "${activeFeatureTitle}" (do not implement other features)`
+    : " per the approved design and current live canvas";
   return {
     action: "dispatch",
     task: {
       specialist: nextKind,
-      instruction: `Implement or update ${SPECIALIST_CONFIGS[nextKind].architectSummary} per the approved design and current live canvas.`,
+      instruction: `Implement or update ${SPECIALIST_CONFIGS[nextKind].architectSummary}${scopeNote}.`,
     },
   };
 }
@@ -735,6 +743,29 @@ export function createSpecialistSwarmNodes(
     const latestTurnText = recentMsgs
       .map((m) => (typeof m.content === "string" ? m.content : ""))
       .join("\n");
+    const latestHumanMsg = [...recentMsgs]
+      .reverse()
+      .find((m) => m.type === "human");
+    const latestHumanText =
+      latestHumanMsg && typeof latestHumanMsg.content === "string"
+        ? latestHumanMsg.content
+        : "";
+    const featureProgress = getActiveFeatureProgress(
+      plan.content,
+      latestHumanText,
+    );
+    const activeFeature = featureProgress.activeFeature;
+    const activeFeatureBlock = activeFeature
+      ? `CURRENT ACTIVE FEATURE TO IMPLEMENT END-TO-END (Feature ${activeFeature.order} of ${featureProgress.features.length}):
+- **${activeFeature.title}**${activeFeature.description ? `: ${activeFeature.description}` : ""}
+CRITICAL SCOPE RULE: Implement ONLY this 1 feature end-to-end right now. Instruct every specialist to work ONLY on THIS feature — NEVER jump to endpoints, pages, tables, or nodes belonging to other features.${
+          featureProgress.remainingFeatures.length > 0
+            ? `\n\nDEFERRED FEATURES (DO NOT IMPLEMENT YET):\n${featureProgress.remainingFeatures
+                .map((f) => `- Feature ${f.order}: ${f.title}`)
+                .join("\n")}`
+            : ""
+        }`
+      : "";
 
     const prompt = new SystemMessage(
       `You are the **Canvas Architect** supervising a closed-loop swarm of dedicated node specialists.
@@ -745,14 +776,14 @@ ${PLATFORM_STACK_CAPABILITIES}
 Available Specialists (pick AT MOST ONE per step):
 ${getSpecialistCatalogBlock()}
 
-MANDATORY NODE BUILD FLOW (follow this relative 5-step order for layers included in the approved design/requirements — skip any step not needed or omitted by the plan, and NEVER start GraphView with \`db_ref\` nodes):
-1. **SchemaView (DB Schemas FIRST, if DB/Redis schemas are in plan)**: Dispatch \`"database"\` FIRST to build SchemaView \`database\` + \`entity\` tables/columns/FKs/indexes ONLY (instruct it NOT to create GraphView \`db_ref\` nodes yet). If Redis SchemaView structures are needed, dispatch \`"cache"\` for \`redis_instance\`/\`redis_schema\` only.
-2. **GraphView Start — \`webApp\` & \`auth\` (if in plan)**: Start GraphView with \`"auth"\` (\`auth\` node, plus \`"payments"\`/\`"email"\` if needed) and \`"webApp"\` (\`webApp\` node + connecting \`auth -> webApp\`). **MANDATORY**: Whenever the approved design or confirmed requirements include authentication, BetterAuth, login/signup, user accounts/sessions, protected/private/role-gated/org-gated/payment-gated routes, or protected endpoints (\`requireAuth\` / \`auth_verify\`), you MUST dispatch \`"auth"\` BEFORE \`"webApp"\` / \`"webPage"\` / \`"service"\` — NEVER dispatch \`"verify"\` while an \`auth\` node is missing from Live Canvas State.
-3. **WebApp Zones & WebPages (if frontend pages/zones are in plan)**: Once \`webApp\` is connected with \`auth\` (when auth is used), configure \`webApp\` zones (\`"webApp"\`), \`"types"\` / \`"stateStore"\` / \`"browserStorage"\` / \`"customHook"\` as needed, and create/connect \`webPage\` nodes (\`"webPage"\`) into those zones.
-4. **Service Nodes & WebSockets (if backend services/realtime are in plan)**: Dispatch \`"service"\` (and \`"websocket"\` if realtime/WebSocket is needed) to build backend services, REST endpoints, WebSocket/WebRTC nodes, ServiceNode listeners, and \`webPage\` emit actions (\`websocket_emit\`/\`webrtc_emit\`) + \`websocketListeners[]\`.
-5. **Configure Steps & Implement \`db_ref\` / Other Refs (if steps use them)**: During/after Step 4, configure endpoint/listener \`pipelineSteps[]\` (\`"service"\`) and dispatch \`"database"\` (\`upsert_db_ref\` wired to Service), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for the ref/integration nodes used by those steps, then \`"edgeWiring"\` if any connections remain before \`"verify"\`.
+MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time — follow this vertical order for the CURRENT ACTIVE FEATURE ONLY, skip any step not needed by this feature, NEVER start GraphView with \`db_ref\` nodes, and NEVER jump to other endpoints or other features):
+1. **Auth & Identity (if needed by THIS feature)**: Whenever THIS feature requires authentication, login/signup, user accounts/sessions, protected/private/role-gated/org-gated/payment-gated routes, or protected endpoints (\`requireAuth\` / \`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\` / \`"email"\` if needed by THIS feature) FIRST — BEFORE \`"webApp"\` / \`"webPage"\` / \`"service"\`, and NEVER dispatch \`"verify"\` while a required \`auth\` node is missing from Live Canvas State.
+2. **WebApp, WebPages & Action Steps (if THIS feature has UI)**: Ensure \`"webApp"\` and the target security zone exist (dispatch \`"webApp"\` if missing), dispatch \`"types"\` / \`"stateStore"\` / \`"browserStorage"\` / \`"customHook"\` ONLY for types/stores/hooks used by THIS feature, then dispatch \`"webPage"\` to build ONLY THIS feature's page/section/UI controls and \`actions[]\` (\`actionSteps[]\`).
+3. **Realtime & Event Integrations (if THIS feature needs them)**: Dispatch \`"websocket"\` (for WebSocket/WebRTC events, listeners, and \`webPage\` \`websocket_emit\` / \`websocketListeners[]\` bindings) or \`"langgraph"\` / \`"messaging"\` / \`"transformer"\` / \`"gatewayExternal"\` needed by THIS feature before wiring the backend handler.
+4. **Feature DB Schema & Single-Feature Server Endpoint(s) (if THIS feature has backend logic)**: If THIS feature needs DB tables/columns not yet in SchemaView, dispatch \`"database"\` to create ONLY THIS feature's SchemaView \`database\` + \`entity\` tables/columns/FKs/indexes/custom ops (instruct it NOT to create GraphView \`db_ref\` nodes yet). Then dispatch \`"service"\` to create/update ONLY the \`service\` and the specific endpoint(s) + declarative \`pipelineSteps[]\` for THIS feature (STRICTLY DO NOT create or jump to endpoints from other features!).
+5. **Refs & End-to-End Wiring for THIS feature**: After THIS feature's endpoint/listener exists, dispatch \`"database"\` (\`upsert_db_ref\` wired to THIS endpoint), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` ONLY for the ref/integration nodes used by THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if any connections for THIS feature remain before \`"verify"\`.
 
-${isCriticRetry ? `CRITIC FEEDBACK FROM VERIFICATION (fix remaining gaps now):\n- ${feedbackItems.join("\n- ")}` : `APPROVED DESIGN TO IMPLEMENT:\n${plan.content || "(targeted canvas edit from latest user turn)"}`}
+${activeFeatureBlock ? `${activeFeatureBlock}\n\n` : ""}${isCriticRetry ? `CRITIC FEEDBACK FROM VERIFICATION (fix remaining gaps now):\n- ${feedbackItems.join("\n- ")}` : `APPROVED DESIGN CONTEXT:\n${plan.content || "(targeted canvas edit from latest user turn)"}`}
 
 Confirmed Requirements:
 - Functional: ${req.functional.join("; ") || "none"}
@@ -800,8 +831,11 @@ Return ONLY valid JSON:
       inferNextArchitectDecision(
         isCriticRetry
           ? feedbackItems.join("\n")
-          : `${plan.content}\n${req.functional.join("\n")}\n${latestTurnText}`,
+          : activeFeature
+            ? `${activeFeature.title}\n${activeFeature.description}`
+            : `${plan.content}\n${req.functional.join("\n")}\n${latestTurnText}`,
         completedKinds,
+        activeFeature?.title,
       );
 
     if (decision.action === "verify" || !decision.task) {
@@ -847,18 +881,34 @@ Return ONLY valid JSON:
           ? `\nTarget Node IDs: ${task.targetNodeIds.join(", ")}`
           : "";
 
+      const turnMsgs = sliceCurrentTurnMessages(state.messages, 6);
+      const latestHumanMsg = [...turnMsgs]
+        .reverse()
+        .find((m) => m.type === "human");
+      const latestHumanText =
+        latestHumanMsg && typeof latestHumanMsg.content === "string"
+          ? latestHumanMsg.content
+          : "";
+
       const schemaBlock = formatNodeSchemaContextForSpecialist(kind);
       const schemaSection = schemaBlock
         ? `\n\nOWNED NODE DATA SCHEMAS (Convex/Zod Contract — strictly match these fields and enums):\n${schemaBlock}`
         : "";
+      const { activeFeature } = getActiveFeatureProgress(
+        plan.content,
+        latestHumanText,
+      );
+      const activeFeatureSection = activeFeature
+        ? `\n\nACTIVE FEATURE SCOPE (implement ONLY this 1 feature — NEVER create or jump to endpoints, pages, tables, or nodes belonging to other features):\n- Feature ${activeFeature.order}: ${activeFeature.title}${activeFeature.description ? ` — ${activeFeature.description}` : ""}`
+        : "";
 
       const sysMsg = new SystemMessage(
-        `${cfg.systemPrompt}${schemaSection}
+        `${cfg.systemPrompt}${schemaSection}${activeFeatureSection}
 
 ASSIGNED ARCHITECT TASK:
 ${task.instruction}${targetHint}
 
-APPROVED DESIGN CONTEXT:
+BACKGROUND DESIGN REFERENCE (for alignment ONLY — implement ONLY your ASSIGNED ARCHITECT TASK for the active feature; do NOT jump to other endpoints or features):
 ${plan.content || "(targeted edit)"}
 
 CONFIRMED REQUIREMENTS:
@@ -876,7 +926,6 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
         : cfg.tools;
 
       const boundSpecialistTools = toActionIntentTools(specialistTools);
-      const turnMsgs = sliceCurrentTurnMessages(state.messages, 6);
       let response = await invokeWithToolsRecovery(
         builderLlm,
         boundSpecialistTools,
@@ -949,12 +998,35 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
     const liveCanvas = await loadFreshCanvasContext(state);
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const verification = state.verificationResult;
+    const progress = getActiveFeatureProgress(plan.content);
+    const nextFeature = progress.activeFeature;
+    const justCompleted =
+      progress.completedFeatures[progress.completedFeatures.length - 1];
+    const hasMoreFeatures = Boolean(
+      plan.status === "approved" && nextFeature && progress.features.length > 1,
+    );
+    const roadmapChecklist =
+      progress.features.length > 0
+        ? formatFeatureRoadmapChecklist(progress.features)
+        : "";
 
     const prompt = new SystemMessage(
       `You are the **Implementation Summarizer**.
 Verification PASSED. Write a concise, accurate summary of what was implemented and verified for the user.
 Only state nodes, handles, events, endpoints, and checks present in the Verified Summary and Live Canvas State.
 NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\` or claim any node/endpoint exists unless its exact ID is present in Live Canvas State.
+${
+  hasMoreFeatures && nextFeature
+    ? `\nINCREMENTAL FEATURE PROGRESS:
+- Just completed & verified: **Feature ${justCompleted?.order ?? "?"}: ${justCompleted?.title ?? "Current Feature"}**
+- Summarize ONLY what was built for this feature (do NOT claim unbuilt future features are implemented).
+- Include the updated Feature Roadmap checklist below and end with:
+"Reply **continue** to implement the next feature (**Feature ${nextFeature.order}: ${nextFeature.title}**), or tell me what to adjust."
+
+Roadmap Checklist:
+${roadmapChecklist}`
+    : ""
+}
 
 Verified Summary: ${verification?.summary || "Verified against approved design."}
 Approved Design:

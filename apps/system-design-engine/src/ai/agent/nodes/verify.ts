@@ -33,6 +33,10 @@ import {
   finalizeDirectEditStepsAfterVerify,
   formatDirectEditPlanDirective,
 } from "../directEditPlanner";
+import {
+  getActiveFeatureProgress,
+  markFeatureCompletedInPlan,
+} from "../featureSlices";
 import { getReferenceParentNodeId } from "../../tools/nodes";
 
 export const MAX_VERIFY_RETRIES = 2;
@@ -501,6 +505,12 @@ export function createVerifyNode(llm: SupportedChatModel) {
       state.directEditPlan && state.directEditPlan.length > 0
         ? formatDirectEditPlanDirective(state.directEditPlan)
         : "";
+    const featureProgress =
+      !state.directCanvasEdit && plan.status === "approved"
+        ? getActiveFeatureProgress(plan.content, latestUserMessage)
+        : null;
+    const activeFeature = featureProgress?.activeFeature ?? null;
+    const remainingFeatures = featureProgress?.remainingFeatures ?? [];
     const verificationPrompt = new SystemMessage(
       buildVerificationPrompt({
         latestUserMessage,
@@ -515,6 +525,8 @@ export function createVerifyNode(llm: SupportedChatModel) {
         isDirectCanvasEdit: state.directCanvasEdit,
         referencedEntities: state.referencedEntities,
         directEditPlanDirective,
+        activeFeature,
+        remainingFeatures,
       }),
     );
 
@@ -677,8 +689,16 @@ export function createVerifyNode(llm: SupportedChatModel) {
 
     type ValidStatus = Exclude<ImplementationPlanState["status"], "none">;
     let nextStatus: ValidStatus | "none" = plan.status;
+    let nextContent = plan.content;
     if (!state.directCanvasEdit && plan.status === "approved") {
-      nextStatus = "edges_built";
+      if (activeFeature) {
+        nextContent = markFeatureCompletedInPlan(plan.content, activeFeature);
+        const afterProgress = getActiveFeatureProgress(nextContent);
+        nextStatus =
+          afterProgress.pendingFeatures.length > 0 ? "approved" : "edges_built";
+      } else {
+        nextStatus = "edges_built";
+      }
     }
 
     const cleanSummary = summary
@@ -707,8 +727,15 @@ export function createVerifyNode(llm: SupportedChatModel) {
       },
     };
 
-    if (nextStatus !== plan.status && nextStatus !== "none") {
-      const nextPlan: ImplementationPlanState = { ...plan, status: nextStatus };
+    if (
+      (nextStatus !== plan.status || nextContent !== plan.content) &&
+      nextStatus !== "none"
+    ) {
+      const nextPlan: ImplementationPlanState = {
+        ...plan,
+        content: nextContent,
+        status: nextStatus,
+      };
       update.implementationPlan = nextPlan;
       if (convex && state.projectId) {
         try {

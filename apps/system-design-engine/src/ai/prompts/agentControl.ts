@@ -125,6 +125,8 @@ export function buildVerificationPrompt(params: {
   isDirectCanvasEdit?: boolean;
   referencedEntities?: readonly CanvasContextReference[];
   directEditPlanDirective?: string;
+  activeFeature?: { order: number; title: string; description: string } | null;
+  remainingFeatures?: ReadonlyArray<{ order: number; title: string; description: string }>;
 }): string {
   const {
     latestUserMessage,
@@ -139,12 +141,24 @@ export function buildVerificationPrompt(params: {
     isDirectCanvasEdit,
     referencedEntities,
     directEditPlanDirective,
+    activeFeature,
+    remainingFeatures,
   } = params;
+
+  const isSingleFeatureSlice = Boolean(
+    !isDirectCanvasEdit &&
+      planStatus === "approved" &&
+      activeFeature &&
+      remainingFeatures &&
+      remainingFeatures.length > 0,
+  );
 
   const stageExpectation = isDirectCanvasEdit
     ? "INCREMENTAL / EDIT SCOPE: Verify ONLY that the specific canvas additions/changes requested in the user's latest message (e.g. added server/service, endpoint(s), table, WebPage with confirmed public/private access & auth protection, WebPage component section with action + UI component binding, or edge connecting a WebPage action to a Service endpoint) are accurately reflected in the live Canvas State without regressions. When the user asks to add a WebPage, verify its `accessType` (`public` vs `private`/`role-gated`/`org-gated`/`payment-gated`), zone wiring (`public-in` vs protected zone handle), and (when protected) connected `AuthNode` + RBAC/Org/Payments configuration match the user's confirmed choice. When the user asks to add a button/UI control or action on a page to invoke an endpoint/capability, verify that the WebPage's component section (`sections[]`) contains the action calling that endpoint, any requested UI control (e.g. `button` in `componentBindings[]` bound to that action), AND ONE edge in `EXISTING CONNECTIONS` connecting that WebPage action (`events-<actId>`) to the Service endpoint (`endpoint-in-<epId>`). When the user asks to connect a WebPage action to a WebSocket client emitter, verify that ONE edge in `EXISTING CONNECTIONS` connects `webPage` (`events-<actId>`) to `websocket` (`ws-client-emit-in-<emId>`), `websocketEnabled` is true on `webPage`, and the action contains the `websocket_emit` step. Do NOT fail for missing full-system components, Auth (unless adding a protected page), WebApp (unless adding a page), or unrelated sections of an earlier plan."
-    : planStatus === "approved"
-      ? "FULL APPROVED DESIGN SCOPE (SchemaView + GraphView Nodes + Wiring): Verify ALL layers included in the approved design and Confirmed Requirements are implemented and wired: (1) SchemaView entity tables/columns/FKs/indexes (including canonical BetterAuth tables when auth applies); (2) whenever authentication, login/signup, user accounts/sessions, protected/private/role-gated/org-gated/payment-gated routes, or protected endpoints (`requireAuth` / `auth_verify`) are required, an `auth` node (`AuthNode` BetterAuth) MUST exist on the canvas and be wired `auth-out -> auth-in` onto `webApp` (plus `email` / `payments` if needed); (3) `webApp` zones/layouts and all `webPage` routes with interactive `sections[]` and `actions[]`; (4) backend `service` nodes, endpoints with declarative `pipelineSteps[]`, `db_ref`/cache/storage/messaging/realtime nodes; and (5) all end-to-end edges and structural invariants."
+    : isSingleFeatureSlice && activeFeature
+      ? `SINGLE-FEATURE END-TO-END SCOPE (Feature ${activeFeature.order}: ${activeFeature.title}): Verify ONLY that **Feature ${activeFeature.order}: ${activeFeature.title}** (${activeFeature.description || "per approved design"}) is implemented end-to-end and wired on the live canvas (auth if required by this feature -> webApp/webPage & actionSteps -> realtime/WebSocket if required -> SchemaView entity & Service endpoint(s)/pipelineSteps -> db_ref & all end-to-end edges for this feature). DO NOT fail verification for unimplemented future features (${remainingFeatures!.map((f) => `Feature ${f.order}: ${f.title}`).join(", ")}).`
+      : planStatus === "approved"
+        ? "FULL APPROVED DESIGN SCOPE (SchemaView + GraphView Nodes + Wiring): Verify ALL layers included in the approved design and Confirmed Requirements are implemented and wired: (1) SchemaView entity tables/columns/FKs/indexes (including canonical BetterAuth tables when auth applies); (2) whenever authentication, login/signup, user accounts/sessions, protected/private/role-gated/org-gated/payment-gated routes, or protected endpoints (`requireAuth` / `auth_verify`) are required, an `auth` node (`AuthNode` BetterAuth) MUST exist on the canvas and be wired `auth-out -> auth-in` onto `webApp` (plus `email` / `payments` if needed); (3) `webApp` zones/layouts and all `webPage` routes with interactive `sections[]` and `actions[]`; (4) backend `service` nodes, endpoints with declarative `pipelineSteps[]`, `db_ref`/cache/storage/messaging/realtime nodes; and (5) all end-to-end edges and structural invariants."
       : planStatus === "schema_approved"
         ? "STAGE 2 SCOPE ONLY (GraphView Nodes): Verify that (1) Auth, Payments, Email (REQUIRED whenever Magic Link, email verification, email OTP, org invitations, or `email_send` steps are used, wired `injects-plugin-out -> email-plugin-in` onto AuthNode), WebApp zones/layouts, and all WebPages from Confirmed Requirements exist, AND interactive non-auth WebPages have `sections` with `actions` (`event` + declarative `actionSteps[]`, `steps > 0`, no raw `custom_code`) and `stateObjects` covering their stated page functionalities; (2) Backend Services expose ALL `METHOD /path` endpoints needed for every page functionality, external client, and inbound webhook (not just `/health`), each with structured `pipelineSteps[]` (e.g. `auth_verify`, `db_operation`, `return_response`, no raw `custom_code`); and (3) every domain entity table in SchemaView has a `db_ref` (plus Redis/Vector/Storage refs, Kafka, External APIs, LangGraph nodes where applicable). Do NOT fail solely for cross-node edges reserved for Stage 3."
         : planStatus === "nodes_approved"

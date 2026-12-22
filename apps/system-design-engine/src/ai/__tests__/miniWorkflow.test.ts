@@ -17,6 +17,12 @@ import {
   SPECIALIST_CONFIGS,
 } from "../agent/nodes/specialists";
 import {
+  ensureFeatureRoadmapInPlan,
+  getActiveFeatureProgress,
+  markFeatureCompletedInPlan,
+  parseFeatureRoadmap,
+} from "../agent/featureSlices";
+import {
   formatNodeSchemaContextForSpecialist,
   validateNodePatchAgainstSchema,
 } from "../tools";
@@ -995,5 +1001,209 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
     expect(specialistRes.completedSpecialistSteps?.[0]?.outcomeSummary).toContain(
       "NO TOOLS EXECUTED",
     );
+  });
+
+  it("parses, tracks, and advances 1-feature-at-a-time vertical slices across architectOrchestrator, specialists, verifyAgent, and summarizeAgent", async () => {
+    const roadmapPlan = [
+      "### Design: Slack Workspace",
+      "#### 1. Design and Flow",
+      "Full Slack architecture.",
+      "#### 4. Feature Implementation Roadmap",
+      "- [ ] **Feature 1: Auth & Workspace Shell** — BetterAuth login/signup -> WebApp zones -> /login & /register",
+      "- [ ] **Feature 2: Send Message** — Auth check -> /chat send button actionSteps -> WebSocket chat.send -> messages table & POST /messages -> db_ref & wiring",
+      "- [ ] **Feature 3: Channels** — /channels page -> GET/POST /channels -> channels table & wiring",
+    ].join("\n");
+
+    const parsed = parseFeatureRoadmap(roadmapPlan);
+    expect(parsed).toHaveLength(3);
+    expect(parsed.map((f) => f.title)).toEqual([
+      "Auth & Workspace Shell",
+      "Send Message",
+      "Channels",
+    ]);
+    expect(getActiveFeatureProgress(roadmapPlan).activeFeature?.title).toBe(
+      "Auth & Workspace Shell",
+    );
+    expect(
+      getActiveFeatureProgress(roadmapPlan, "implement feature 2").activeFeature?.title,
+    ).toBe("Send Message");
+
+    const afterF1 = markFeatureCompletedInPlan(roadmapPlan, parsed[0]!);
+    expect(afterF1).toContain("- [x] **Feature 1: Auth & Workspace Shell**");
+    expect(getActiveFeatureProgress(afterF1).activeFeature?.title).toBe("Send Message");
+    expect(getActiveFeatureProgress(afterF1).remainingFeatures).toHaveLength(1);
+
+    // ensureFeatureRoadmapInPlan preserves existing roadmap and extracts/falls back when missing
+    expect(
+      await ensureFeatureRoadmapInPlan({ planContent: roadmapPlan }),
+    ).toBe(roadmapPlan);
+    const fallbackWrapped = await ensureFeatureRoadmapInPlan({
+      planContent: "### Design: Send Message\nEnd-to-end send message.",
+    });
+    expect(parseFeatureRoadmap(fallbackWrapped)).toHaveLength(1);
+
+    // Verify end-to-end scoping across architectOrchestrator -> specialist -> verifyAgent -> summarizeAgent -> continue
+    const capturedPrompts: Record<string, string[]> = {
+      architect: [],
+      specialist: [],
+      verify: [],
+      summarize: [],
+    };
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async (msgs: Array<{ content?: unknown }>) => {
+        const sys = String(msgs?.[0]?.content ?? "");
+        if (sys.includes("Classify the user's latest message into one route")) {
+          return new AIMessage(JSON.stringify({ route: "MINI_DESIGN" }));
+        }
+        if (sys.includes("Canvas Architect")) {
+          capturedPrompts.architect!.push(sys);
+          if (capturedPrompts.architect!.length === 1) {
+            return new AIMessage(
+              JSON.stringify({
+                action: "dispatch",
+                task: {
+                  specialist: "auth",
+                  instruction: "Configure AuthNode for Feature 1 only.",
+                },
+              }),
+            );
+          }
+          return new AIMessage(
+            JSON.stringify({
+              action: "verify",
+              rationale: "Feature 1 slice ready for verification.",
+            }),
+          );
+        }
+        if (sys.includes("System Architecture Verification Agent")) {
+          capturedPrompts.verify!.push(sys);
+          return new AIMessage(
+            JSON.stringify({
+              passed: true,
+              missingItems: [],
+              summary: "Verified current feature end-to-end.",
+            }),
+          );
+        }
+        if (sys.includes("Implementation Summarizer")) {
+          capturedPrompts.summarize!.push(sys);
+          return new AIMessage("Feature slice verified.");
+        }
+        return new AIMessage("{}");
+      },
+      bindTools: () => ({
+        invoke: async (msgs: Array<{ content?: unknown }>) => {
+          capturedPrompts.specialist!.push(String(msgs?.[0]?.content ?? ""));
+          return new AIMessage("Completed feature step.");
+        },
+      }),
+    });
+
+    const {
+      intentIdentifier,
+      architectOrchestrator,
+      authAgent,
+      verifyAgent,
+      summarizeAgent,
+    } = createAgentNodes(stubLlm);
+
+    // Turn 1: Feature 1 active
+    let state = makeBaseState({
+      messages: [new HumanMessage("approve")],
+      implementationPlan: { content: roadmapPlan, status: "approved" },
+    });
+    state = { ...state, ...(await architectOrchestrator(state, {})) };
+    const archPrompt1 = capturedPrompts.architect![0] ?? "";
+    expect(archPrompt1).toContain("CURRENT ACTIVE FEATURE TO IMPLEMENT END-TO-END (Feature 1 of 3)");
+    expect(archPrompt1).toContain("Auth & Workspace Shell");
+    expect(archPrompt1).toContain("DEFERRED FEATURES (DO NOT IMPLEMENT YET)");
+    expect(archPrompt1).toContain("Feature 2: Send Message");
+    expect(archPrompt1).toContain("NEVER jump to other endpoints or other features");
+
+    const authRes = await authAgent(state, {});
+    state = { ...state, ...authRes };
+    expect(capturedPrompts.specialist![0]).toContain("ACTIVE FEATURE SCOPE");
+    expect(capturedPrompts.specialist![0]).toContain("Feature 1: Auth & Workspace Shell");
+
+    // Verify Feature 1 passes -> marks Feature 1 [x], keeps status="approved"
+    state = {
+      ...state,
+      messages: [
+        ...state.messages,
+        new ToolMessage({
+          name: "configure_auth",
+          tool_call_id: "tc_auth_1",
+          content: JSON.stringify({ ok: true }),
+        }),
+        new AIMessage("Auth configured."),
+      ],
+      toolCallCount: 1,
+    };
+    const v1 = await verifyAgent(state, {});
+    state = { ...state, ...v1 };
+    expect(capturedPrompts.verify![0]).toContain("SINGLE-FEATURE END-TO-END SCOPE (Feature 1: Auth & Workspace Shell)");
+    expect(capturedPrompts.verify![0]).toContain("DO NOT fail verification for unimplemented future features");
+    expect(v1.verificationResult.passed).toBe(true);
+    expect(v1.implementationPlan?.status).toBe("approved");
+    expect(v1.implementationPlan?.content).toContain("- [x] **Feature 1: Auth & Workspace Shell**");
+
+    await summarizeAgent(state, {});
+    expect(capturedPrompts.summarize![0]).toContain("Just completed & verified: **Feature 1: Auth & Workspace Shell**");
+    expect(capturedPrompts.summarize![0]).toContain("Reply **continue** to implement the next feature (**Feature 2: Send Message**)");
+
+    // Turn 2: User says "continue" -> routes to architectOrchestrator for Feature 2
+    state = {
+      ...state,
+      messages: [...state.messages, new HumanMessage("continue")],
+      architectDispatchCount: 0,
+      completedSpecialistSteps: [],
+    };
+    const contIntent = await intentIdentifier(state, {});
+    expect(routeAfterIntent({ ...state, ...contIntent })).toBe("architectOrchestrator");
+
+    state = { ...state, ...(await architectOrchestrator(state, {})) };
+    const archPrompt2 = capturedPrompts.architect![1] ?? "";
+    expect(archPrompt2).toContain("CURRENT ACTIVE FEATURE TO IMPLEMENT END-TO-END (Feature 2 of 3)");
+    expect(archPrompt2).toContain("Send Message");
+
+    // Verify Feature 2 -> marks Feature 2 [x], keeps status="approved" (Feature 3 remains)
+    state = {
+      ...state,
+      messages: [
+        ...state.messages,
+        new ToolMessage({
+          name: "upsert_service_endpoint",
+          tool_call_id: "tc_ep_2",
+          content: JSON.stringify({ ok: true }),
+        }),
+        new AIMessage("Implemented Feature 2."),
+      ],
+      toolCallCount: 2,
+    };
+    const v2 = await verifyAgent(state, {});
+    state = { ...state, ...v2 };
+    expect(v2.verificationResult.passed).toBe(true);
+    expect(v2.implementationPlan?.status).toBe("approved");
+    expect(v2.implementationPlan?.content).toContain("- [x] **Feature 2: Send Message**");
+
+    // Verify Feature 3 (final) -> marks Feature 3 [x], advances status="edges_built"
+    state = {
+      ...state,
+      messages: [
+        ...state.messages,
+        new HumanMessage("continue"),
+        new ToolMessage({
+          name: "upsert_service_endpoint",
+          tool_call_id: "tc_ep_3",
+          content: JSON.stringify({ ok: true }),
+        }),
+        new AIMessage("Implemented Feature 3."),
+      ],
+      toolCallCount: 3,
+    };
+    const v3 = await verifyAgent(state, {});
+    expect(v3.verificationResult.passed).toBe(true);
+    expect(v3.implementationPlan?.status).toBe("edges_built");
+    expect(v3.implementationPlan?.content).toContain("- [x] **Feature 3: Channels**");
   });
 });
