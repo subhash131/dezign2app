@@ -67,6 +67,7 @@ import {
   connectHookEdgeTool,
   designWebAppAndPagesTool,
   inspectCanvasGraphTool,
+  inspectStudioComponentsTool,
   inspectStudioTreeTool,
   manageWebAppZoneTool,
   mutateStudioNodeTool,
@@ -334,7 +335,8 @@ STRICT RULES:
 You own ONLY \`${BACKEND_NODE_AUTH}\` and \`${BACKEND_NODE_IDENTITY_PROVIDER}\`.
 RULES:
 1. Configure BetterAuth via \`configure_auth\` / \`upsert_auth_node\`, covering all \`AuthConfig\` sections when needed: \`providers\` (\`emailPassword\` password rules/verification/rateLimit, \`oauthProviders\`, \`magicLink\`, \`passkey\`, \`twoFactor\`, \`accountLinking\`), \`redirects\` & \`trustedOrigins\`, \`session\` (lifetime, \`cookieCache\`, \`claims[]\`), \`secondaryStorage\` (Redis), \`jwtConfig\`, \`serviceAuthStrategy\`, \`revocationCheck\`, \`rbac\`, \`organization\` (and \`invitationsConfig\`), \`plugins\`, \`hooks[]\`, and \`additionalUserTables\`.
-2. **Better Auth + Next.js Integration**: Connecting \`AuthNode\` -> \`WebAppNode\` (\`auth-out\` -> \`auth-in\`) automatically generates \`lib/auth.ts\`, \`app/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`), \`lib/auth-client.ts\`, and server session helpers (\`auth.api.getSession\`). Therefore, \`/api/auth/*\` routes (including \`redirects.callbackUrl: "/api/auth/callback"\`, sign-in, sign-up, and sign-out) are handled automatically by Better Auth's catch-all route — NEVER create them as \`WebPage\` nodes or custom \`ServiceNode\` endpoints.`,
+2. **Better Auth + Next.js Integration**: Connecting \`AuthNode\` -> \`WebAppNode\` (\`auth-out\` -> \`auth-in\`) automatically generates \`lib/auth.ts\`, \`app/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`), \`lib/auth-client.ts\`, and server session helpers (\`auth.api.getSession\`). Therefore, \`/api/auth/*\` routes (including \`redirects.callbackUrl: "/api/auth/callback"\`, sign-in, sign-up, and sign-out) are handled automatically by Better Auth's catch-all route — NEVER create them as \`WebPage\` nodes or custom \`ServiceNode\` endpoints.
+3. **Strict Scope Boundary**: You ONLY configure \`AuthNode\` / \`identity_provider\`. NEVER claim that \`WebPage\` nodes (such as \`/login\`, \`/signup\`, \`/register\`) or their UI/actions are configured — summarize ONLY the \`AuthNode\` changes you executed so the Canvas Architect dispatches \`webPage\` for auth page UI & \`type: "auth"\` actions.`,
   },
   payments: {
     nodeName: "paymentsAgent",
@@ -400,7 +402,7 @@ STRICT RULES:
   },
   webPage: {
     nodeName: "webPageAgent",
-    architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (coordinated across Route/Access, Sections/Hooks/Actions, Realtime/UnmountCleanup, and Studio subagents).`,
+  architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (WebPage Architect + Verifier managing Route/Access, State/Types, Hooks, Sections/Actions, Realtime/Cleanup, and Studio UI subagents).`,
     fallbackPattern: /\b(webpage|web\s*page|page|layout|section|button|action|ui|click|submit|form|studio|frame|responsive|sidebar|topbar|unmount|cleanup)\b/i,
     tools: [
       inspectCanvasGraphTool,
@@ -412,25 +414,29 @@ STRICT RULES:
       removeWebPageComponentTool,
       renameWebPageActionTool,
       upsertWebPageSectionTool,
+      inspectStudioComponentsTool,
       upsertStudioTreeTool,
       mutateStudioNodeTool,
       upsertStudioThemeAndComponentsTool,
+      upsertTypesNodeTool,
       upsertStateStoreTool,
+      upsertBrowserStorageTool,
       upsertCustomHookTool,
       connectHookEdgeTool,
       upsertPageRefTool,
       patchNodeDataTool,
     ],
-    systemPrompt: `You are the **WebPageNode Specialist Coordinator**.
-You delegate \`${BACKEND_NODE_WEB_PAGE}\` work to focused subagents covering:
+    systemPrompt: `You are the **WebPage Architect & Verifier Coordinator**.
+You plan linked WebPage items, dispatch focused subagents (\`routeAndAccess\`, \`stateAndTypes\`, \`hooks\`, \`sectionsAndActions\`, \`realtimeAndCleanup\`, \`studioDesign\`), and verify the final implementation:
 1. **Route, Params, Protection & Layout** (\`upsert_web_page\`, \`upsert_page_ref\`)
-2. **Sections, Rendered State, Hooks & Actions** (\`upsert_web_page_section\`, \`add_web_page_action\`, \`remove_web_page_action\`, \`remove_web_page_component\`, \`rename_web_page_action\`, \`connect_hook_edge\`)
-3. **Realtime & Page Unmount Cleanup** (\`configure_web_page_realtime_and_cleanup\`)
-4. **Webpage Studio v2 Visual Layout & Theme** (\`inspect_studio_tree\`, \`upsert_studio_tree\`, \`mutate_studio_node\`, \`upsert_studio_theme_and_components\`)
+2. **State Store, Browser Storage & Types** (\`upsert_types_node\`, \`upsert_state_store\`, \`upsert_browser_storage\`)
+3. **React Hooks** (\`upsert_custom_hook\`, \`connect_hook_edge\`, page/section \`localHooks[]\`)
+4. **Sections, Rendered State, Actions & Component Bindings** (\`upsert_web_page_section\`, \`add_web_page_action\`, \`remove_web_page_action\`, \`remove_web_page_component\`, \`rename_web_page_action\`)
+5. **Realtime & Page Unmount Cleanup** (\`configure_web_page_realtime_and_cleanup\`)
+6. **Webpage Studio v2 Visual Layout & Theme** (\`inspect_studio_components\`, \`inspect_studio_tree\`, \`upsert_studio_tree\`, \`mutate_studio_node\`, \`upsert_studio_theme_and_components\`)
 STRICT RULES:
 1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`. **NEVER create \`WebPageNode\`s for \`/api/*\` paths** — Better Auth's \`/api/auth/[...all]\` handles auth endpoints automatically.
-2. **Better Auth & Auth Page Isolation**: For login/signup/signout actions inside \`actions[]\`, ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInEmail"\`, \`"signUpEmail"\`, \`"signOut"\`, \`"signInSocial"\`, etc.) — NEVER \`api_call\` to \`/api/auth/*\`. NEVER add non-auth domain/chat state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages (\`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).
-3. Keep \`section.stateObjects[]\` strictly for UI-rendered \`StateStoreNode\` variables and background state on \`StateStoreNode\`; use \`configure_web_page_realtime_and_cleanup\` for \`websocketListeners\`, \`webrtcListeners\`, \`realtimeConnections\`, and \`unmountCleanup\`.`,
+2. **Better Auth & Auth Page Isolation**: For login/signup/signout actions inside \`actions[]\`, ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInEmail"\`, \`"signUpEmail"\`, \`"signOut"\`, \`"signInSocial"\`, etc.) — NEVER \`api_call\` to \`/api/auth/*\`. NEVER add non-auth domain/chat state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages (\`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).`,
   },
   stateStore: {
     nodeName: "stateStoreAgent",
@@ -830,7 +836,7 @@ ${getSpecialistCatalogBlock()}
 
 MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time — follow this vertical order for the CURRENT ACTIVE FEATURE ONLY, skip any step not needed by this feature, NEVER start GraphView with \`db_ref\` nodes, and NEVER jump to other endpoints or other features):
 1. **Auth & Identity (if needed by THIS feature)**: Whenever THIS feature requires authentication, login/signup, user accounts/sessions, protected/private/role-gated/org-gated/payment-gated routes, or protected endpoints (\`requireAuth\` / \`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\` / \`"email"\` if needed by THIS feature) FIRST — BEFORE \`"webApp"\` / \`"webPage"\` / \`"service"\`, and NEVER dispatch \`"verify"\` while a required \`auth\` node is missing from Live Canvas State. Connecting \`auth\` -> \`webApp\` automatically generates \`lib/auth.ts\`, \`app/api/auth/[...all]/route.ts\`, \`lib/auth-client.ts\`, and server \`auth.api.getSession\` helpers — NEVER dispatch \`"webPage"\` for \`/api/*\` routes or \`"service"\` for custom \`/api/auth/login|register|signup|signout|callback\` endpoints.
-2. **WebApp, WebPages & Action Steps (if THIS feature has UI)**: Ensure \`"webApp"\` and the target security zone exist (dispatch \`"webApp"\` if missing), dispatch \`"types"\` / \`"stateStore"\` / \`"browserStorage"\` / \`"customHook"\` ONLY for types/stores/hooks used by THIS feature, then dispatch \`"webPage"\` to build ONLY THIS feature's UI page/section/controls and \`actions[]\` (\`actionSteps[]\`, using \`type: "auth"\` for Better Auth client actions like signIn/signUp/signOut).
+2. **WebApp, WebPages & Action Steps (if THIS feature has UI)**: Ensure \`"webApp"\` and the target security zone exist (dispatch \`"webApp"\` if missing), dispatch \`"types"\` / \`"stateStore"\` / \`"browserStorage"\` / \`"customHook"\` ONLY for types/stores/hooks used by THIS feature, then dispatch \`"webPage"\` to build ONLY THIS feature's UI page/section/controls and \`actions[]\` (\`actionSteps[]\`, using \`type: "auth"\` for Better Auth client actions like signIn/signUp/signOut). For authentication/onboarding features, ALWAYS dispatch \`"webPage"\` AFTER \`"auth"\` & \`"webApp"\` when \`/login\` or \`/signup\`/\`/register\` lack explicit \`type: "auth"\` actions (\`signInEmail\`/\`signUpEmail\`) or contain stray non-auth hooks/state — NEVER skip \`"webPage"\` just because \`authAgent\` updated \`AuthNode\`.
 3. **Realtime & Event Integrations (if THIS feature needs them)**: Dispatch \`"websocket"\` (for WebSocket/WebRTC events, listeners, and \`webPage\` \`websocket_emit\` / \`websocketListeners[]\` bindings) or \`"langgraph"\` / \`"messaging"\` / \`"transformer"\` / \`"gatewayExternal"\` needed by THIS feature before wiring the backend handler.
 4. **Feature DB Schema & Single-Feature Server Endpoint(s) (if THIS feature has backend logic)**: If THIS feature needs DB tables/columns not yet in SchemaView, dispatch \`"database"\` to create ONLY THIS feature's SchemaView \`database\` + \`entity\` tables/columns/FKs/indexes/custom ops (instruct it NOT to create GraphView \`db_ref\` nodes yet). Then dispatch \`"service"\` to create/update ONLY the \`service\` and the specific endpoint(s) + declarative \`pipelineSteps[]\` for THIS feature (STRICTLY DO NOT create or jump to endpoints from other features!).
 5. **Refs & End-to-End Wiring for THIS feature**: After THIS feature's endpoint/listener exists, dispatch \`"database"\` (\`upsert_db_ref\` wired to THIS endpoint), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` ONLY for the ref/integration nodes used by THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if any connections for THIS feature remain before \`"verify"\`.
@@ -920,6 +926,7 @@ Return ONLY valid JSON:
           state,
           config,
           builderLlm,
+          architectLlm: routerLlm,
           loadFreshCanvasContext,
         });
     }

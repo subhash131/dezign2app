@@ -91,8 +91,10 @@ import {
   planWebPageSubagents,
   runWebPageCoordinatorStep,
 } from "../agent/nodes/webPageSubagents";
+import { shouldContinueSpecialist } from "../agent/router";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../state";
 import type { SupportedChatModel } from "../llmFactory";
+import { formatCanvasState, type FetchedCanvasElements } from "../utils";
 
 const toolCfg = {
   configurable: {
@@ -487,5 +489,343 @@ describe("WebPage subagents and auth-page isolation", () => {
 
     expect(step2.activeSpecialistTask).toBeNull();
     expect(step2.completedSpecialistSteps?.[0]?.specialist).toBe("webPage");
+  });
+
+  it("plans stateAndTypes and hooks subagents and routes directCanvasEdit to verifyAgent when webPageAgent finishes", () => {
+    expect(
+      planWebPageSubagents({
+        instruction: "Create OrderItem DTO type, useOrderStore Zustand store, and shared useOrderTotal custom hook for /orders",
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/orders** [id: `page-orders`, type: `webPage`]",
+      }),
+    ).toEqual(expect.arrayContaining(["stateAndTypes", "hooks"]));
+
+    expect(
+      shouldContinueSpecialist(
+        makeBaseState({
+          directCanvasEdit: true,
+          messages: [new AIMessage("Done")],
+        }),
+      ),
+    ).toBe("verifyAgent");
+  });
+
+  it("acts as WebPage Architect + Verifier, catching missing TypesNode/actionSteps via programmatic audit and dispatching repair", async () => {
+    const architectCalls: string[] = [];
+    let architectTurn = 0;
+
+    const architectLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async (msgs: Array<{ content?: unknown }>) => {
+        const promptText = msgs.map((m) => String(m?.content ?? "")).join("\n");
+        architectCalls.push(promptText);
+        architectTurn += 1;
+
+        if (promptText.includes("WebPage Implementation Verifier")) {
+          const hasFixedAudit = !promptText.includes("without a matching TypesNode definition");
+          return new AIMessage(
+            JSON.stringify({
+              passed: hasFixedAudit,
+              missingItems: hasFixedAudit ? [] : ["Missing TaskItem type on TypesNode"],
+              summary: hasFixedAudit
+                ? "Verified types, state store, actionSteps, and Studio bindings."
+                : "Missing TaskItem type mapping.",
+            }),
+          );
+        }
+
+        if (architectTurn === 1) {
+          return new AIMessage(
+            JSON.stringify({
+              planSummary: "1. stateAndTypes: TaskItem + useTaskStore -> 2. sectionsAndActions: /tasks actions",
+              action: "dispatch",
+              subagent: "stateAndTypes",
+              instruction: "Create TaskItem interface on TypesNode and tasks state on useTaskStore",
+            }),
+          );
+        }
+
+        if (architectTurn === 2) {
+          return new AIMessage(
+            JSON.stringify({
+              planSummary: "1. stateAndTypes done -> 2. verify",
+              action: "verify",
+              rationale: "Check programmatic audit and requirement completeness.",
+            }),
+          );
+        }
+
+        if (promptText.includes("VERIFICATION FEEDBACK TO FIX NOW") || promptText.includes("PROGRAMMATIC AUDIT FINDINGS")) {
+          return new AIMessage(
+            JSON.stringify({
+              planSummary: "Repair missing TaskItem type on TypesNode",
+              action: "dispatch",
+              subagent: "stateAndTypes",
+              instruction: "Add TaskItem interface via upsert_types_node",
+            }),
+          );
+        }
+
+        return new AIMessage(
+          JSON.stringify({
+            planSummary: "All linked items complete",
+            action: "verify",
+            rationale: "Re-verify after repair.",
+          }),
+        );
+      },
+    });
+
+    let builderTurn = 0;
+    const builderLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage("done"),
+      bindTools: (toolsArg: unknown) => ({
+        invoke: async () => {
+          builderTurn += 1;
+          const toolNames = Array.isArray(toolsArg)
+            ? toolsArg.map((t) => (t as { name?: string }).name)
+            : [];
+          expect(toolNames).toContain("upsert_types_node");
+          expect(toolNames).toContain("upsert_state_store");
+
+          if (builderTurn === 1) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [{ id: "tc-store", name: "upsert_state_store", args: { storeName: "useTaskStore" } }],
+            });
+          }
+          if (builderTurn === 2) {
+            return new AIMessage("Created useTaskStore.");
+          }
+          if (builderTurn === 3) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [{ id: "tc-types", name: "upsert_types_node", args: { types: [{ name: "TaskItem", kind: "interface" }] } }],
+            });
+          }
+          return new AIMessage("Added TaskItem interface on TypesNode.");
+        },
+      }),
+    });
+
+    const brokenSnapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          nodeId: "page-tasks",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "/tasks",
+            route: "/tasks",
+            sections: [
+              {
+                id: "sec-1",
+                name: "Tasks",
+                stateObjects: [{ id: "st-1", name: "tasks", type: "TaskItem[]", isArray: true }],
+                actions: [
+                  {
+                    id: "act-1",
+                    name: "loadTasks",
+                    event: "onMount",
+                    actionSteps: [{ id: "step-1", order: 1, type: "api_call", endpointId: "ep-tasks" }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const fixedSnapshot: FetchedCanvasElements = {
+      ...brokenSnapshot,
+      rawNodes: [
+        ...brokenSnapshot.rawNodes,
+        {
+          nodeId: "types-global",
+          type: "types",
+          position: { x: -200, y: 0 },
+          data: {
+            label: "Types",
+            types: [{ id: "type-task", name: "TaskItem", kind: "interface", fields: [] }],
+          },
+        },
+      ],
+    };
+
+    // Step 1: WebPage Architect dispatches stateAndTypes
+    const step1 = await runWebPageCoordinatorStep({
+      state: makeBaseState({
+        activeSpecialistTask: {
+          specialist: "webPage",
+          instruction: "Configure tasks state and TaskItem type for /tasks",
+        },
+      }),
+      config: {},
+      builderLlm,
+      architectLlm,
+      loadFreshCanvasContext: async () => ({
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/tasks** [id: `page-tasks`, type: `webPage`]",
+        snapshot: brokenSnapshot,
+      }),
+    });
+
+    expect(step1.activeSpecialistTask?.activeWebPageSubagent).toBe("stateAndTypes");
+    expect(step1.activeSpecialistTask?.webPageArchitectPlan).toContain("TaskItem");
+
+    // Step 2: stateAndTypes finishes -> Architect calls Verifier -> Verifier catches missing TaskItem -> Architect dispatches repair
+    const step2 = await runWebPageCoordinatorStep({
+      state: makeBaseState({
+        ...step1,
+        messages: [
+          ...(step1.messages ?? []),
+          new ToolMessage({ name: "upsert_state_store", tool_call_id: "tc-store", content: "{\"ok\":true}" }),
+        ],
+      }),
+      config: {},
+      builderLlm,
+      architectLlm,
+      loadFreshCanvasContext: async () => ({
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/tasks** [id: `page-tasks`, type: `webPage`]",
+        snapshot: brokenSnapshot,
+      }),
+    });
+
+    expect(step2.activeSpecialistTask?.activeWebPageSubagent).toBe("stateAndTypes");
+    expect(step2.activeSpecialistTask?.webPageVerifyRetries).toBe(1);
+
+    // Step 3: Repair finishes -> Architect calls Verifier -> passes!
+    const step3 = await runWebPageCoordinatorStep({
+      state: makeBaseState({
+        ...step2,
+        messages: [
+          ...(step2.messages ?? []),
+          new ToolMessage({ name: "upsert_types_node", tool_call_id: "tc-types", content: "{\"ok\":true}" }),
+        ],
+      }),
+      config: {},
+      builderLlm,
+      architectLlm,
+      loadFreshCanvasContext: async () => ({
+        liveCanvas: "### EXISTING CANVAS NODES (2)\n- **/tasks** [id: `page-tasks`, type: `webPage`]\n- **Types** [id: `types-global`, type: `types`]",
+        snapshot: fixedSnapshot,
+      }),
+    });
+
+    expect(step3.activeSpecialistTask).toBeNull();
+    expect(step3.completedSpecialistSteps?.[0]?.specialist).toBe("webPage");
+    expect(architectCalls.some((c) => c.includes("WebPage Implementation Verifier"))).toBe(true);
+  });
+
+  it("formatCanvasState recognizes WebApp-to-WebPage connections when Convex nodes use nodeId instead of id", () => {
+    const formatted = formatCanvasState({
+      nodes: [
+        {
+          nodeId: "webapp-1",
+          type: "webApp",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "WhatsApp WebApp",
+            zones: [{ id: "public", name: "Public", handleId: "public-in", accessType: "public" }],
+          },
+        },
+        {
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 300, y: 0 },
+          data: { label: "/login", route: "/login", accessType: "public", zoneId: "public", sections: [] },
+        },
+      ],
+      edges: [
+        {
+          edgeId: "edge-1",
+          source: "webapp-1",
+          target: "page-login",
+          sourceHandle: "public-in",
+          targetHandle: "page-in",
+          type: "connection",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      testCases: [],
+    });
+
+    expect(formatted).toContain("connectedWebAppId=webapp-1");
+    expect(formatted).not.toContain("DISCONNECTED");
+  });
+
+  it("flags auth pages with section UI/hooks/state that are missing a declarative type='auth' action", () => {
+    const warnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "webapp-1",
+          type: "webApp",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "WebApp",
+            authNodeId: "auth-1",
+            zones: [{ id: "public", name: "Public", handleId: "public-in", accessType: "public" as const }],
+          },
+        },
+        {
+          nodeId: "auth-1",
+          type: "auth",
+          position: { x: -200, y: 0 },
+          data: { label: "BetterAuth" },
+        },
+        {
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 250, y: 0 },
+          data: {
+            label: "/login",
+            route: "/login",
+            accessType: "public" as const,
+            zoneId: "public",
+            sections: [
+              {
+                id: "sec-main",
+                name: "Main Content",
+                localHooks: [{ id: "hk-email", name: "email", hookType: "useState" as const }],
+                actions: [],
+                componentBindings: [
+                  { id: "cb-btn", name: "Sign In", componentType: "button" as const },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [
+        {
+          edgeId: "e-auth",
+          source: "auth-1",
+          target: "webapp-1",
+          sourceHandle: "auth-out",
+          targetHandle: "auth-in",
+          type: "connection",
+        },
+        {
+          edgeId: "e-login",
+          source: "webapp-1",
+          target: "page-login",
+          sourceHandle: "public-in",
+          targetHandle: "page-in",
+          type: "connection",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    expect(
+      warnings.some((w) => w.includes('Auth WebPage "/login"') && w.includes('type: "auth"')),
+    ).toBe(true);
   });
 });

@@ -23,7 +23,7 @@ type IntentRoute = z.infer<typeof intentClassificationSchema>["route"];
 
 const DOMAIN_DIRECTORY = [
   '- "webApp": Next.js `WebAppNode` (`webApp`, port 3000), security zones (`public`/`private`/`protected`), zone management (also include `"auth"` if protected/auth zones or login config are requested).',
-  '- "webPage": `WebPageNode` (`webPage`), routes, zone layouts, page sections, UI actions/buttons/components, `page_ref` (also include `"auth"` when adding private/protected/role-gated/org-gated/payment-gated pages).',
+  '- "webPage": `WebPageNode` (`webPage`), routes, zone layouts, page sections, UI actions/buttons/components, Studio v2 UI (`WebpageStudioWorkspace`), `page_ref` (also include `"auth"` when adding private/protected/role-gated/org-gated/payment-gated pages; include `"stateStore"` / `"types"` / `"customHook"` / `"edgeWiring"` when the edit introduces new state variables, custom DTO/interface types, hooks, or wires actions/stores/endpoints).',
   '- "stateStore": `StateStoreNode` (`state_store`, Zustand fields, defaultValues, reducers/actions).',
   '- "browserStorage": `BrowserStorageNode` (`browser_storage`, `localStorage`/`sessionStorage` keys).',
   '- "types": `TypesNode` (`types`, shared TypeScript interfaces, DTOs, enums).',
@@ -142,7 +142,7 @@ Routes:
 - "APPROVE_PLAN": (Only when implementationPlan.status === "proposed") User approves/confirms/says to proceed with the proposed design plan to start building — including with minor build-time instructions (e.g. "approve", "proceed", "go ahead", "looks good", "approved, but take care of X while building").
 - "REVISE_PLAN": (Only when implementationPlan.status === "proposed") User asks to modify or re-draft the proposed design plan for review before building.
 
-When route is "DIRECT_CANVAS_EDIT", also select 1-3 relevant \`targetDomains\` from:
+When route is "DIRECT_CANVAS_EDIT", also select 1-5 relevant \`targetDomains\` from:
 ${DOMAIN_DIRECTORY}
 
 Return ONLY JSON: { "route": "...", "targetDomains": ["..."] }

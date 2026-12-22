@@ -91,6 +91,7 @@ vi.mock("convex/browser", () => {
 });
 
 import {
+  inspectStudioComponentsTool,
   inspectStudioTreeTool,
   mutateStudioNodeTool,
   upsertStudioThemeAndComponentsTool,
@@ -419,5 +420,60 @@ describe("Webpage Studio v2 AI Tools", () => {
     expect(catalog).toContain("`card`");
     expect(catalog).toContain("`sidebar`");
     expect(catalog).toContain("`children-slot`");
+  });
+
+  it("supports on-demand lookup of Shadcn components, slotKeys, and HTML tags via inspect_studio_components and routes children into primary slots", async () => {
+    const htmlInfo = parseResult(
+      await inspectStudioComponentsTool.invoke({ category: "html" }, toolConfig),
+    );
+    expect(htmlInfo.ok).toBe(true);
+    expect(htmlInfo.htmlTags).toEqual(["div", "section", "header", "main", "aside", "footer", "nav"]);
+
+    const cardLookup = parseResult(
+      await inspectStudioComponentsTool.invoke({ componentTypes: ["card", "select"] }, toolConfig),
+    );
+    expect(cardLookup.ok).toBe(true);
+    expect(cardLookup.components[0]?.slotKeys).toEqual(expect.arrayContaining(["header", "content", "footer"]));
+    expect(cardLookup.components[1]?.slotKeys).toEqual(expect.arrayContaining(["trigger", "content"]));
+
+    const treeRes = parseResult(
+      await upsertStudioTreeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          mode: "replace_root",
+          rootFrame: {
+            name: "Main Section",
+            nodeType: "frame",
+            htmlTag: "main",
+            children: [
+              {
+                id: "card_1",
+                name: "Summary Card",
+                nodeType: "component",
+                componentType: "card",
+                children: [
+                  {
+                    id: "btn_1",
+                    name: "Refresh",
+                    nodeType: "component",
+                    componentType: "button",
+                    actionName: "refreshMetrics",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        toolConfig,
+      ),
+    );
+    expect(treeRes.ok).toBe(true);
+    const persisted = hydrateStudioTreeFromRecords(mockStore.studioNodes.get("page_home") || []);
+    expect(persisted?.htmlTag).toBe("main");
+    const cardNode = persisted?.children.find((c) => c.id === "card_1");
+    expect(cardNode?.nodeType).toBe("component");
+    if (cardNode?.nodeType === "component") {
+      expect(cardNode.slots?.content?.children.some((c) => c.id === "btn_1")).toBe(true);
+    }
   });
 });

@@ -87,7 +87,14 @@ Inspect the user's request against the Live Canvas State and Referenced Entities
   - If the request is valid, set "isValid": true.
 
 2. ORDERED EXECUTION STEPS (when isValid is true):
-- List the exact ordered operations to perform (1 to 8 concise steps).
+- List the exact ordered operations to perform (1 to 10 concise steps).
+- Think through ALL linked items required by the request and include them in dependency order:
+  - For WebPage UI / feature edits, plan linked frontend dependencies as needed:
+    1. \`TypesNode\` custom interfaces/DTOs/enums (when non-primitive/structured data is needed)
+    2. \`StateStoreNode\` / \`BrowserStorageNode\` variables and \`HooksNode\` / \`localHooks\`
+    3. \`WebPage\` route/access (if new) -> \`sections[]\` (\`stateObjects[]\` mapped to \`storeId\`+\`fieldId\`+\`customTypeId\`, \`componentBindings[]\`, \`actions[]\` + \`actionSteps[]\`)
+    4. Realtime listeners / \`unmountCleanup\` (if requested)
+    5. Webpage Studio v2 UI (\`studioDesign\`) and end-to-end edges (actions -> endpoints/stores/hooks)
 - For MOVE requests (e.g. "move XYZ from ABC to PQR"):
   1. Create or ensure destination PQR exists (operation: "create", target: "PQR")
   2. Create/add XYZ (and any bound actions/steps) on PQR (operation: "create", target: "PQR")

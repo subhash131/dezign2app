@@ -1324,7 +1324,7 @@ export function formatCanvasState(
         const isSource = e.source === nid;
         if (!isTarget && !isSource) return false;
         const otherId = isSource ? e.target : e.source;
-        const otherNode = rawNodes.find((node) => node.id === otherId);
+        const otherNode = rawNodes.find((node) => (node.nodeId || node.id) === otherId);
         return otherNode?.type === "webApp";
       });
       const connectedWebAppId = connectedWebAppEdge

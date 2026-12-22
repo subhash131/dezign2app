@@ -1406,7 +1406,31 @@ export const upsertCustomHookGenerator = defineActionGenerator({
   },
 });
 
-// ─── 11. inspect_studio_tree ──────────────────────────────────────────────────
+// ─── 11. inspect_studio_tree & inspect_studio_components ──────────────────────
+
+const inspectStudioComponentsOutputSchema = z.object({
+  category: z
+    .enum(["layout", "form", "display", "overlay", "navigation", "ai", "html"])
+    .optional(),
+  query: z.string().optional(),
+  componentTypes: z.array(z.string()).optional(),
+  limit: z.number().int().min(1).max(60).optional(),
+});
+
+export const inspectStudioComponentsGenerator = defineActionGenerator({
+  toolName: "inspect_studio_components",
+  intentSchema: inspectStudioComponentsOutputSchema.extend({
+    intent: z.string().optional(),
+  }).passthrough(),
+  outputSchema: inspectStudioComponentsOutputSchema,
+  hasRequiredStructure: () => true,
+  generate: async ({ intentArgs }) => ({
+    ...(intentArgs.category ? { category: intentArgs.category } : {}),
+    ...(intentArgs.query ? { query: intentArgs.query } : {}),
+    ...(intentArgs.componentTypes ? { componentTypes: intentArgs.componentTypes } : {}),
+    ...(intentArgs.limit ? { limit: intentArgs.limit } : {}),
+  }),
+});
 
 const inspectStudioTreeOutputSchema = z.object({
   webPageNodeId: z.string().optional(),
@@ -1703,6 +1727,7 @@ export const FRONTEND_GENERATORS: ActionBodyGenerator[] = [
   upsertStateStoreGenerator,
   upsertBrowserStorageGenerator,
   upsertCustomHookGenerator,
+  inspectStudioComponentsGenerator,
   inspectStudioTreeGenerator,
   upsertStudioTreeGenerator,
   mutateStudioNodeGenerator,

@@ -609,8 +609,9 @@ Structure it exactly as:
 ##### 2.1 Reuse & Updates
 - Exact existing node IDs/labels/test cases to reuse or modify.
 
-##### 2.2 Web Pages
+##### 2.2 Web Pages & Linked Frontend Artifacts
 - Cleanly grouped Next.js UI page routes ONLY (e.g., Public \`/\`, \`/login\`, \`/register\` vs. Private \`/dashboard\`) and shared layouts/nav. NEVER list \`/api/*\` routes (like \`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/callback\`, \`/api/auth/signout\`) as Web Pages.
+- For each non-auth page, explicitly list its linked frontend items when needed: \`TypesNode\` DTOs/enums, \`StateStoreNode\` / \`BrowserStorageNode\` variables, \`HooksNode\` / \`localHooks\`, UI \`componentBindings[]\` & \`actions[]\` (\`actionSteps[]\`), and Studio v2 layout (\`WebpageStudioWorkspace\`).
 
 ##### 2.3 Data & Services
 - Database tables and backend application/domain services/endpoints ONLY (protected via \`requireAuth\` + \`auth_verify\`). NEVER list custom \`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/signup\`, \`/api/auth/signout\`, or \`/api/auth/callback\` endpoints — Better Auth's auto-generated \`/api/auth/[...all]\` route handles them.
@@ -623,7 +624,7 @@ Structure it exactly as:
 
 #### 4. Feature Implementation Roadmap
 List ordered vertical end-to-end feature slices (each item implements 1 complete feature from Auth/UI -> Realtime/Integrations -> Backend Endpoint/DB -> Wiring before moving to the next; NEVER group by horizontal layer like "all tables" or "all endpoints"):
-- [ ] **Feature 1: <Short Feature Name>** — <Auth (if needed) -> WebApp/WebPage route & actionSteps -> WebSocket/realtime (if needed) -> Entity & specific Service endpoint(s)/pipelineSteps -> db_ref & wiring>
+- [ ] **Feature 1: <Short Feature Name>** — <Auth (if needed) -> TypesNode/StateStore/Hooks (if needed) -> WebApp/WebPage route, sections, actions/actionSteps & Studio UI -> WebSocket/realtime (if needed) -> Entity & specific Service endpoint(s)/pipelineSteps -> db_ref & wiring>
 - [ ] **Feature 2: <Short Feature Name>** — <only include additional items if the design has multiple distinct features>
 
 Keep each bullet concise (1–2 lines) and readable. End with a blank line followed by:

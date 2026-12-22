@@ -53,6 +53,7 @@ import { SPECIALIST_CONFIGS } from "./specialists";
 import {
   getWebPageSubagentPromptAndTools,
   planWebPageSubagents,
+  runWebPageCoordinatorStep,
 } from "./webPageSubagents";
 
 export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (1 feature end-to-end at a time — follow this vertical order for the CURRENT feature ONLY, skip any step not needed by this feature, NEVER start GraphView with \`db_ref\` nodes, and NEVER jump to other endpoints or other features):
@@ -598,6 +599,68 @@ export function createCanvasBuilderNodes(
         : undefined;
 
     const focusedEdgeTools = ALL_EDGE_TOOLS.filter((t) => t.name !== "delete_graph_edge");
+
+    const WEBPAGE_COORDINATOR_COMPATIBLE_DOMAINS = new Set<SpecialistAgentKind>([
+      "webPage",
+      "stateStore",
+      "types",
+      "customHook",
+      "browserStorage",
+    ]);
+    const isPureWebPageDirectEdit =
+      state.directCanvasEdit &&
+      Array.isArray(state.directEditDomains) &&
+      state.directEditDomains.includes("webPage") &&
+      state.directEditDomains.every((d) =>
+        WEBPAGE_COORDINATOR_COMPATIBLE_DOMAINS.has(d),
+      ) &&
+      !includeAuthInDirectScope &&
+      !isDirectZoneWireRequest &&
+      !directConnectionResolution?.resolvedAllEndpoints &&
+      !isDirectWebSocketSubItemEdit;
+
+    if (isPureWebPageDirectEdit) {
+      const targetWebPageIds = (state.referencedEntities ?? [])
+        .map((r) =>
+          "nodeType" in r && r.nodeType === "webPage"
+            ? r.id
+            : "parentNodeType" in r && r.parentNodeType === "webPage"
+              ? r.parentNodeId
+              : undefined,
+        )
+        .filter((id): id is string => Boolean(id));
+      const repairNotes =
+        isVerificationRepair && state.verificationResult
+          ? `\n\nFix verification gaps: ${(state.verificationResult.missingItems.length > 0 ? state.verificationResult.missingItems : [state.verificationResult.summary]).join("; ")}`
+          : "";
+      const webPageInstruction = `${latestUserText || "Implement the requested WebPage changes."}${focusExtraSuffix}${directEditPlanDirective}${repairNotes}`.trim();
+      const coordinatorResult = await runWebPageCoordinatorStep({
+        state: {
+          ...state,
+          canvasStateContext: liveCanvasContext,
+          activeSpecialistTask: {
+            specialist: "webPage",
+            instruction: webPageInstruction,
+            ...(targetWebPageIds.length > 0
+              ? { targetNodeIds: Array.from(new Set(targetWebPageIds)) }
+              : {}),
+          },
+        },
+        config,
+        builderLlm: llm,
+        architectLlm: semanticMatcherLlm,
+        loadFreshCanvasContext: async () => ({
+          liveCanvas: liveCanvasContext,
+          snapshot: fullSnapshot,
+        }),
+      });
+      return {
+        ...coordinatorResult,
+        ...(plannedDirectEditSteps
+          ? { directEditPlan: plannedDirectEditSteps }
+          : {}),
+      };
+    }
 
     return runCanvasBuilder(state, config, {
       nodeName: "canvasAgent",

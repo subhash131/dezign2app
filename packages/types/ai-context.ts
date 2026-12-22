@@ -312,6 +312,11 @@ export interface SpecialistTaskSpec {
   activeWebPageSubagent?: string;
   webPageSubagentQueue?: string[];
   webPageSubagentSummaries?: string[];
+  webPageSubagentInstruction?: string;
+  webPageArchitectPlan?: string;
+  webPageDispatchCount?: number;
+  webPageVerifyRetries?: number;
+  webPageVerificationFeedback?: string[];
 }
 
 export interface ArchitectDispatchStepRecord {

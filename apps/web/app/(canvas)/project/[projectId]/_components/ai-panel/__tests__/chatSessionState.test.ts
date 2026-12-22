@@ -652,4 +652,108 @@ describe("useCanvasAiAssistant session isolation", () => {
       ],
     });
   });
+
+  it("updates streamingStatus on status events and resets trace when resetTrace is true", async () => {
+    const chatRetry = "chat_retry" as Id<"project_chats">;
+    const encoder = new TextEncoder();
+    let ctrlRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+    global.fetch = vi.fn().mockImplementation(() => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          ctrlRef = controller;
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "application/x-ndjson" },
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const addMessage = vi.fn().mockResolvedValue("msg_retry_ok");
+    const { result } = renderHook(() =>
+      useCanvasAiAssistant({
+        projectId: "proj_1",
+        activeChatId: chatRetry,
+        activeSessionKey: chatRetry,
+        persistedMessages: [],
+        convexMessages: [],
+        setActiveChatId: vi.fn(),
+        createChat: vi.fn(),
+        updateChatTitleMutation: vi.fn().mockResolvedValue(null),
+        addMessage,
+      }),
+    );
+
+    await act(async () => {
+      void result.current.handleSubmit(undefined, "Design the app");
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(ctrlRef).not.toBeNull());
+
+    await act(async () => {
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "agent_event",
+            phase: "start",
+            id: "agent_1_miniDesignAgent",
+            agent: "miniDesignAgent",
+            label: "Design Planner",
+            isSubagent: false,
+          })}\n`,
+        ),
+      );
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "agent_event",
+            phase: "end",
+            id: "agent_1_miniDesignAgent",
+            agent: "miniDesignAgent",
+            label: "Design Planner",
+            isSubagent: false,
+            status: "error",
+          })}\n`,
+        ),
+      );
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "status",
+            message: "Model unavailable, trying again (1/2)...",
+            resetTrace: true,
+          })}\n`,
+        ),
+      );
+    });
+
+    await vi.waitFor(() =>
+      expect(result.current.streamingStatus).toBe(
+        "Model unavailable, trying again (1/2)...",
+      ),
+    );
+
+    await act(async () => {
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "text",
+            content: "### Design: Recovered",
+          })}\n`,
+        ),
+      );
+      ctrlRef!.close();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(addMessage).toHaveBeenCalledWith({
+      chatId: chatRetry,
+      role: "assistant",
+      content: "### Design: Recovered",
+    });
+  });
 });

@@ -1,6 +1,8 @@
 import { tool } from "@langchain/core/tools";
 import { logger } from "@workspace/logger";
 import {
+  LEGO_COMPONENT_REGISTRY,
+  LEGO_PALETTE_CATEGORIES,
   buildDefaultStudioNode,
   deleteStudioNode,
   duplicateStudioNode,
@@ -462,9 +464,21 @@ function hydrateDraftNode(
       : baseBuilt.eventBindings;
 
   let mergedSlots = baseBuilt.slots;
-  if (draft.slots) {
+  const effectiveDraftSlots: Record<string, StudioDraftNodeInput[]> | undefined =
+    draft.slots ??
+    (Array.isArray(draft.children) && draft.children.length > 0 && baseBuilt.slots
+      ? (() => {
+          const slotKeys = Object.keys(baseBuilt.slots);
+          const primaryKey =
+            ["content", "fields", "body", "overlay", "items"].find((k) =>
+              slotKeys.includes(k),
+            ) ?? slotKeys[0];
+          return primaryKey ? { [primaryKey]: draft.children } : undefined;
+        })()
+      : undefined);
+  if (effectiveDraftSlots) {
     const nextSlots: Record<string, StudioFrameNode> = { ...(baseBuilt.slots || {}) };
-    for (const [slotKey, slotChildrenDrafts] of Object.entries(draft.slots)) {
+    for (const [slotKey, slotChildrenDrafts] of Object.entries(effectiveDraftSlots)) {
       const existingSlot = nextSlots[slotKey];
       const hydratedSlotChildren = slotChildrenDrafts.map((c) =>
         hydrateDraftNode(c, catalog),
@@ -848,9 +862,18 @@ export const mutateStudioNodeTool = tool(
       const baseId = containerId || existingRoot.id;
       const found = findStudioNodeById(existingRoot, baseId);
       if (!found) return null;
-      if (slotKey && found.nodeType === "component") {
-        const slotFrame = found.slots?.[slotKey];
-        return slotFrame ? slotFrame.id : null;
+      if (found.nodeType === "component" && found.slots) {
+        if (slotKey) {
+          return found.slots[slotKey]?.id ?? null;
+        }
+        const primarySlot =
+          found.slots.content ??
+          found.slots.fields ??
+          found.slots.body ??
+          found.slots.overlay ??
+          found.slots.items ??
+          Object.values(found.slots)[0];
+        return primarySlot ? primarySlot.id : null;
       }
       return found.nodeType === "frame" ? found.id : null;
     };
@@ -1302,6 +1325,102 @@ export const upsertStudioThemeAndComponentsTool = tool(
       themeTokens: themeDesignTokensSchema.optional(),
       upsertCustomComponents: z.array(customStudioComponentSchema).optional(),
       removeCustomComponentIds: z.array(z.string()).optional(),
+    }),
+  },
+);
+
+const STUDIO_HTML_TAGS = ["div", "section", "header", "main", "aside", "footer", "nav"] as const;
+
+function getDefaultSlotKeysForType(componentType: string): string[] {
+  const sample = buildDefaultStudioNode({
+    id: `probe-${componentType}`,
+    name: componentType,
+    componentType: componentType as ComponentBindingType,
+  });
+  if (sample.nodeType !== "component" || !sample.slots) return [];
+  return Object.keys(sample.slots);
+}
+
+/**
+ * Tool 5: On-demand lookup for supported Shadcn/Studio components, slots, variants, and HTML tags
+ * so Studio prompts stay concise instead of embedding all 180+ registry specs.
+ */
+export const inspectStudioComponentsTool = tool(
+  async (input) => {
+    const query = input.query?.trim().toLowerCase() ?? "";
+    const category = input.category;
+    const requestedTypes = (input.componentTypes ?? []).map((t) =>
+      t.trim().toLowerCase(),
+    );
+    const limit = input.limit ?? 30;
+
+    if (category === "html") {
+      return JSON.stringify({
+        ok: true,
+        htmlTags: STUDIO_HTML_TAGS,
+        framePrimitives: ["frame", "stack-v", "stack-h", "container", "div", "children-slot"],
+        brickPrimitives: ["text", "link", "image", "icon", "separator"],
+        usage:
+          "Use nodeType='frame' with htmlTag ('div'|'section'|'header'|'main'|'aside'|'footer'|'nav') for semantic HTML containers, or componentType='div'|'text'|'link'|'image'.",
+      });
+    }
+
+    const specs = Object.values(LEGO_COMPONENT_REGISTRY).filter((spec) => {
+      if (requestedTypes.length > 0) {
+        return requestedTypes.includes(spec.type.toLowerCase());
+      }
+      if (category && spec.category !== category) {
+        return false;
+      }
+      if (query) {
+        return (
+          spec.type.toLowerCase().includes(query) ||
+          spec.label.toLowerCase().includes(query) ||
+          spec.description.toLowerCase().includes(query)
+        );
+      }
+      return true;
+    });
+
+    const components = specs.slice(0, limit).map((spec) => {
+      const slotKeys = getDefaultSlotKeysForType(spec.type);
+      return {
+        type: spec.type,
+        label: spec.label,
+        category: spec.category,
+        isContainer: spec.isContainer,
+        variants: spec.supportedVariants,
+        ...(slotKeys.length > 0 ? { slotKeys } : {}),
+        description: spec.description,
+      };
+    });
+
+    return JSON.stringify({
+      ok: true,
+      totalMatches: specs.length,
+      categories: LEGO_PALETTE_CATEGORIES.map((c) => c.id),
+      htmlTags: STUDIO_HTML_TAGS,
+      components,
+    });
+  },
+  {
+    name: "inspect_studio_components",
+    description:
+      "Look up available Shadcn/Studio `componentType` values, supported variants, composite `slotKeys`, and semantic `htmlTag`s (`div`, `section`, `header`, `main`, `aside`, `footer`, `nav`) on demand.",
+    schema: z.object({
+      category: z
+        .enum(["layout", "form", "display", "overlay", "navigation", "ai", "html"])
+        .optional()
+        .describe("Filter by component category or 'html' for HTML tags & primitives"),
+      query: z
+        .string()
+        .optional()
+        .describe("Search keyword (e.g. 'card', 'table', 'select', 'dialog', 'sidebar')"),
+      componentTypes: z
+        .array(z.string())
+        .optional()
+        .describe("Specific componentType keys to inspect (returns exact variants and slotKeys)"),
+      limit: z.number().int().min(1).max(60).optional().default(30),
     }),
   },
 );

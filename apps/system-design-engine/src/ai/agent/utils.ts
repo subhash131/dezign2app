@@ -1,4 +1,5 @@
 import { BaseMessage, AIMessage, SystemMessage, ToolMessage, isAIMessage } from "@langchain/core/messages";
+import { dispatchCustomEvent } from "@langchain/core/callbacks/dispatch";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { tool } from "@langchain/core/tools";
 import { logger } from "@workspace/logger";
@@ -11,16 +12,62 @@ const TOOL_CALL_ARGS_ERROR_RE =
   /failed to parse tool call arguments as json|tool_use_failed|failed to call a function|tool call validation failed|invalid arguments in call to tool|repair failed to produce valid json|unexpected end of json input/i;
 const CONTEXT_LENGTH_ERROR_RE =
   /context length|prompt is longer than|maximum context|too many tokens|context_length_exceeded|reduce the length/i;
+const NON_RETRYABLE_AUTH_ERROR_RE =
+  /\b(?:401|403)\b|invalid[\s_-]*api[\s_-]*key|insufficient[\s_-]*quota|authentication|unauthorized|forbidden|permission denied|billing/i;
 const TRANSIENT_NETWORK_ERROR_RE =
   /\b(?:terminated|fetch failed|econnreset|etimedout|econnrefused|epipe|enotfound|ehostunreach|enetunreach|socket hang up|premature close|und_err_socket|und_err_body_timeout|und_err_headers_timeout|other side closed|network\s*(?:error|connection)|connection\s*(?:reset|closed|terminated)|stream\s*(?:ended|aborted|terminated))\b/i;
+const TRANSIENT_MODEL_UNAVAILABLE_RE =
+  /\b(?:429|502|503|504)\b|rate[\s_-]*limit|too many requests|service unavailable|model(?: is)?(?: currently)? unavailable|temporarily unavailable|overloaded|capacity|bad gateway|gateway timeout|server_error/i;
+const TRANSIENT_HTTP_STATUS_CODES = new Set([429, 502, 503, 504]);
 
-function isTransientNetworkError(err: unknown, config?: RunnableConfig): boolean {
+export interface LlmRetryEventPayload {
+  operationName: string;
+  attempt: number;
+  maxRetries: number;
+  message: string;
+  reason?: string;
+}
+
+async function emitLlmRetryEventSafe(
+  payload: LlmRetryEventPayload,
+  config?: RunnableConfig,
+): Promise<void> {
+  try {
+    await dispatchCustomEvent("llm_retry", payload, config);
+  } catch {
+    // Non-LangGraph callback environments (e.g. unit tests) may not have a callback manager.
+  }
+}
+
+function readErrorStatusCode(err: unknown): number | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  const rec = err as { status?: unknown; statusCode?: unknown; response?: { status?: unknown } };
+  const raw = rec.status ?? rec.statusCode ?? rec.response?.status;
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
+}
+
+export function isTransientModelOrNetworkError(
+  err: unknown,
+  config?: RunnableConfig,
+): boolean {
   if (config?.signal?.aborted) return false;
   const msg = extractErrorMessage(err);
+  if (
+    TOOL_CHOICE_NONE_ERROR_RE.test(msg) ||
+    TOOL_CALL_ARGS_ERROR_RE.test(msg) ||
+    CONTEXT_LENGTH_ERROR_RE.test(msg) ||
+    NON_RETRYABLE_AUTH_ERROR_RE.test(msg)
+  ) {
+    return false;
+  }
   if (err instanceof Error && err.name === "AbortError" && !TRANSIENT_NETWORK_ERROR_RE.test(msg)) {
     return false;
   }
-  return TRANSIENT_NETWORK_ERROR_RE.test(msg);
+  const statusCode = readErrorStatusCode(err);
+  if (statusCode !== undefined && TRANSIENT_HTTP_STATUS_CODES.has(statusCode)) {
+    return true;
+  }
+  return TRANSIENT_NETWORK_ERROR_RE.test(msg) || TRANSIENT_MODEL_UNAVAILABLE_RE.test(msg);
 }
 
 async function invokeWithTransientRetry<T>(
@@ -34,13 +81,24 @@ async function invokeWithTransientRetry<T>(
     try {
       return await fn();
     } catch (err) {
-      if (attempt >= maxRetries || !isTransientNetworkError(err, config)) {
+      if (attempt >= maxRetries || !isTransientModelOrNetworkError(err, config)) {
         throw err;
       }
       attempt += 1;
-      const delayMs = 250 * attempt;
+      const delayMs = 350 * attempt;
+      const reason = extractErrorMessage(err);
       logger.warn(
-        `[${operationName}] Transient network/stream error (attempt ${attempt}/${maxRetries}), retrying in ${delayMs}ms: ${extractErrorMessage(err)}`,
+        `[${operationName}] Model unavailable or transient stream error (attempt ${attempt}/${maxRetries}), retrying in ${delayMs}ms: ${reason}`,
+      );
+      await emitLlmRetryEventSafe(
+        {
+          operationName,
+          attempt,
+          maxRetries,
+          message: `Model unavailable, trying again (${attempt}/${maxRetries})...`,
+          reason,
+        },
+        config,
       );
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
@@ -300,6 +358,15 @@ export async function invokeTextOnlyLLM(
 
     const cleanedHistory = sanitizeMessages(messages);
     try {
+      await emitLlmRetryEventSafe(
+        {
+          operationName: "invokeTextOnlyLLM(emptyRetry)",
+          attempt: 1,
+          maxRetries: 1,
+          message: "Model unavailable, trying again...",
+        },
+        config,
+      );
       const retryRes = await invokeWithTransientRetry(
         "invokeTextOnlyLLM(emptyRetry)",
         () => llm.invoke([plainReminder, ...cleanedHistory], config),
@@ -562,7 +629,7 @@ function bindToolsSequential(
   }
 }
 
-function extractErrorMessage(err: unknown): string {
+export function extractErrorMessage(err: unknown): string {
   if (err instanceof Error) {
     let causeDetail = "";
     if (err.cause instanceof Error) {
@@ -613,12 +680,43 @@ export async function invokeWithToolsRecovery(
 
   const model = llm.bindTools(tools);
   try {
-    const res = await invokeWithTransientRetry(
+    let res = await invokeWithTransientRetry(
       "invokeWithToolsRecovery",
       () => model.invoke(messages, config),
       config,
     );
-    const outCalls = getMessageToolCalls(res);
+    let outCalls = getMessageToolCalls(res);
+    const maxEmptyToolRetries = 2;
+    for (
+      let emptyAttempt = 1;
+      emptyAttempt <= maxEmptyToolRetries &&
+      !config?.signal?.aborted &&
+      outCalls.length === 0 &&
+      !extractVisibleMessageText(res);
+      emptyAttempt += 1
+    ) {
+      logEmptyTextResponseDiag("invokeWithToolsRecovery", res);
+      const delayMs = 300 * emptyAttempt;
+      logger.warn(
+        `[invokeWithToolsRecovery] Empty response with no tool calls (attempt ${emptyAttempt}/${maxEmptyToolRetries}), retrying in ${delayMs}ms`,
+      );
+      await emitLlmRetryEventSafe(
+        {
+          operationName: "invokeWithToolsRecovery",
+          attempt: emptyAttempt,
+          maxRetries: maxEmptyToolRetries,
+          message: `Model unavailable, trying again (${emptyAttempt}/${maxEmptyToolRetries})...`,
+        },
+        config,
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      res = await invokeWithTransientRetry(
+        `invokeWithToolsRecovery(emptyRetry-${emptyAttempt})`,
+        () => model.invoke(messages, config),
+        config,
+      );
+      outCalls = getMessageToolCalls(res);
+    }
     logger.info(
       `[invokeWithToolsRecovery] Initial invoke succeeded (toolCalls=${outCalls.length}: ${outCalls.map((c) => c.name).join(", ") || "none"})`,
     );

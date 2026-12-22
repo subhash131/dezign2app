@@ -40,7 +40,11 @@ import {
   routeAfterVerify,
   shouldContinueSpecialist,
 } from "../agent/router";
-import { inferPendingDesignFromMessages } from "../../routes/canvas-ai";
+import {
+  EmptyModelResponseError,
+  inferPendingDesignFromMessages,
+  runGraphPassWithRetry,
+} from "../../routes/canvas-ai";
 
 function makeBaseState(
   overrides: Partial<typeof GraphAnnotation.State> = {},
@@ -1205,5 +1209,97 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
     expect(v3.verificationResult.passed).toBe(true);
     expect(v3.implementationPlan?.status).toBe("edges_built");
     expect(v3.implementationPlan?.content).toContain("- [x] **Feature 3: Channels**");
+  });
+
+  it("retries model-unavailable (503/429) and empty tool responses in invokeTextOnlyLLM, invokeWithToolsRecovery, and runGraphPassWithRetry", async () => {
+    let textAttempts = 0;
+    const unavailableTextLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => {
+        textAttempts += 1;
+        if (textAttempts === 1) {
+          const err = new Error("503 Service Unavailable: model overloaded");
+          throw err;
+        }
+        return new AIMessage("Recovered after 503");
+      },
+    });
+    const textRes = await invokeTextOnlyLLM(unavailableTextLlm, [
+      new HumanMessage("hello"),
+    ]);
+    expect(textAttempts).toBe(2);
+    expect(textRes.content).toBe("Recovered after 503");
+
+    let authAttempts = 0;
+    const unauthorizedLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => {
+        authAttempts += 1;
+        throw new Error("401 Unauthorized: invalid_api_key");
+      },
+    });
+    await expect(
+      invokeTextOnlyLLM(unauthorizedLlm, [new HumanMessage("hello")]),
+    ).rejects.toThrow(/401 Unauthorized/);
+    expect(authAttempts).toBe(1);
+
+    let toolEmptyAttempts = 0;
+    const emptyThenToolLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage("unused"),
+      bindTools: () => ({
+        invoke: async () => {
+          toolEmptyAttempts += 1;
+          if (toolEmptyAttempts === 1) {
+            return new AIMessage("");
+          }
+          return new AIMessage({
+            content: "",
+            tool_calls: [{ id: "tc_1", name: "upsert_service", args: { label: "API" } }],
+          });
+        },
+      }),
+    });
+    const toolRes = await invokeWithToolsRecovery(
+      emptyThenToolLlm,
+      [],
+      [new HumanMessage("add service")],
+    );
+    expect(toolEmptyAttempts).toBe(2);
+    expect((toolRes as AIMessage).tool_calls).toHaveLength(1);
+
+    let passAttempts = 0;
+    const retryMessages: number[] = [];
+    const passResult = await runGraphPassWithRetry({
+      maxRetries: 2,
+      baseDelayMs: 1,
+      isDisconnected: () => false,
+      onBeforeRetry: (attempt) => {
+        retryMessages.push(attempt);
+      },
+      executePass: async (tracker) => {
+        passAttempts += 1;
+        if (passAttempts === 1) {
+          throw new EmptyModelResponseError();
+        }
+        tracker.markOutputOrTools();
+        return { ok: true };
+      },
+    });
+    expect(passAttempts).toBe(2);
+    expect(retryMessages).toEqual([1]);
+    expect(passResult).toEqual({ ok: true });
+
+    let midStreamAttempts = 0;
+    await expect(
+      runGraphPassWithRetry({
+        maxRetries: 2,
+        baseDelayMs: 1,
+        isDisconnected: () => false,
+        executePass: async (tracker) => {
+          midStreamAttempts += 1;
+          tracker.markOutputOrTools();
+          throw new Error("503 Service Unavailable");
+        },
+      }),
+    ).rejects.toThrow(/503 Service Unavailable/);
+    expect(midStreamAttempts).toBe(1);
   });
 });

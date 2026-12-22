@@ -25,7 +25,7 @@ import {
   isHookNodeAccessibleToPage,
   validateHookActionSteps,
 } from "../../tools/hookHelpers";
-import { detectAuthPageDomainPollution } from "../../tools/gateway-and-auth/web-page/authPageGuard";
+import { detectAuthPageDomainPollution, isAuthRoutePage } from "../../tools/gateway-and-auth/web-page/authPageGuard";
 import { findUnmappedDbOperationArgs } from "../../tools/dbOperationBindings";
 import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
@@ -793,6 +793,29 @@ export function auditCanvasInvariants(
       });
       if (!authPollution.ok) {
         warnings.push(authPollution.message);
+      }
+
+      if (isAuthRoutePage(n)) {
+        const authSections = n.data?.sections ?? [];
+        const hasAuthAction = authSections.some((sec) =>
+          (sec.actions ?? []).some((act) =>
+            (act.actionSteps ?? []).some(
+              (st) => (st as { type?: unknown }).type === "auth",
+            ),
+          ),
+        );
+        const hasCustomBindingsOrState = authSections.some(
+          (sec) =>
+            (sec.componentBindings?.length ?? 0) > 0 ||
+            (sec.localHooks?.length ?? 0) > 0 ||
+            (sec.stateObjects?.length ?? 0) > 0,
+        );
+        if (hasCustomBindingsOrState && !hasAuthAction) {
+          const authPageLabel = String(n.data?.route || n.data?.label || n.id);
+          warnings.push(
+            `Auth WebPage "${authPageLabel}" (${n.id}) defines section UI/state/hooks without any \`type: "auth"\` action (\`signInEmail\`, \`signUpEmail\`, \`signInSocial\`). Configure a declarative \`type: "auth"\` submit action via \`upsert_web_page_section\` or \`add_web_page_action\` (and remove stray non-auth hooks) so login/signup actually submits to Better Auth.`,
+          );
+        }
       }
     }
     if (n.type === "hook") {

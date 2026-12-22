@@ -17,6 +17,7 @@ export const routeAfterArchitect = (state: typeof GraphAnnotation.State) => {
 
 export const shouldContinueSpecialist = (state: typeof GraphAnnotation.State) => {
   if (hasMessageToolCalls(state)) return "tools";
+  if (state.directCanvasEdit) return "verifyAgent";
   return "architectOrchestrator";
 };
 

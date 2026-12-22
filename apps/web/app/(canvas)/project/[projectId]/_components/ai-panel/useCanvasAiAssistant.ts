@@ -937,6 +937,35 @@ export function useCanvasAiAssistant({
             ) {
               langGraphStudioNodeIdToOpen = data.nodeId.trim();
             }
+          } else if (data.type === "status") {
+            const statusText =
+              typeof data.message === "string" && data.message.trim()
+                ? data.message.trim()
+                : "Model unavailable, trying again...";
+            if (data.resetTrace === true) {
+              agentTraceSteps = [];
+              assistantReasoning = "";
+              assistantContent = assistantContent
+                .replace(/^<!--\s*AGENT_TRACE:[\s\S]*?\s*-->\n?/gm, "")
+                .trimStart();
+            }
+            updateSession(sessionKey, (prev) => ({
+              ...prev,
+              streamingStatus: statusText,
+              streamingMessage: prev.streamingMessage
+                ? {
+                    ...prev.streamingMessage,
+                    content: assistantContent,
+                    reasoning: assistantReasoning,
+                  }
+                : {
+                    role: "assistant",
+                    content: assistantContent,
+                    reasoning: assistantReasoning,
+                    isStreaming: true,
+                    timestamp: new Date(),
+                  },
+            }));
           } else if (data.type === "error") {
             throw new Error(data.message || "AI stream error");
           }

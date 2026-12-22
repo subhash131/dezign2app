@@ -334,21 +334,38 @@ function AssistantReasoningBlock({
   reasoning: string;
   isActivelyThinking: boolean;
 }) {
-  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const [isOpen, setIsOpen] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const isOpen = manualOpen ?? isActivelyThinking;
+  const shouldAutoScrollRef = useRef(true);
 
   useEffect(() => {
-    if (isOpen && isActivelyThinking && scrollRef.current) {
+    if (isOpen && shouldAutoScrollRef.current && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [reasoning, isOpen, isActivelyThinking]);
+  }, [reasoning, isOpen]);
+
+  const handleToggle = () => {
+    setIsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        shouldAutoScrollRef.current = true;
+      }
+      return next;
+    });
+  };
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    shouldAutoScrollRef.current = distanceFromBottom <= 16;
+  };
 
   return (
     <div className="rounded-lg border border-sidebar-border/80 bg-sidebar-accent/35 overflow-hidden">
       <button
         type="button"
-        onClick={() => setManualOpen((prev) => !(prev ?? isActivelyThinking))}
+        onClick={handleToggle}
         className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
       >
         <div className="flex items-center gap-1.5 min-w-0">
@@ -370,6 +387,7 @@ function AssistantReasoningBlock({
       {isOpen && (
         <div
           ref={scrollRef}
+          onScroll={handleScroll}
           className="px-2.5 pb-2 pt-1 max-h-44 overflow-y-auto border-t border-sidebar-border/50 text-[11px] leading-relaxed text-muted-foreground/90 whitespace-pre-wrap break-words font-mono"
         >
           {reasoning}

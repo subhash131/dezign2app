@@ -20,6 +20,10 @@ import {
   STREAMING_TEXT_NODES,
 } from "../ai/agent";
 import {
+  extractErrorMessage,
+  isTransientModelOrNetworkError,
+} from "../ai/agent/utils";
+import {
   createChatModel,
   parseLlmRequestConfig,
   resolveLlmConfig,
@@ -447,6 +451,64 @@ export function inferPendingDesignFromMessages(
   return null;
 }
 
+export class EmptyModelResponseError extends Error {
+  constructor(
+    message = "The AI model completed without returning a visible response. Please retry or check your model configuration.",
+  ) {
+    super(message);
+    this.name = "EmptyModelResponseError";
+  }
+}
+
+const EMPTY_PLANNER_ERROR_RE = /Design Planner returned an empty response/i;
+
+export function isRetryablePassError(error: unknown): boolean {
+  if (error instanceof EmptyModelResponseError) return true;
+  const msg = extractErrorMessage(error);
+  if (EMPTY_PLANNER_ERROR_RE.test(msg)) return true;
+  return isTransientModelOrNetworkError(error);
+}
+
+export async function runGraphPassWithRetry<T>(options: {
+  maxRetries?: number;
+  baseDelayMs?: number;
+  isDisconnected: () => boolean;
+  onBeforeRetry?: (attempt: number, maxRetries: number, error: unknown) => Promise<void> | void;
+  executePass: (passTracker: { markOutputOrTools: () => void }) => Promise<T>;
+}): Promise<T> {
+  const maxRetries = options.maxRetries ?? 2;
+  const baseDelayMs = options.baseDelayMs ?? 500;
+  let attempt = 0;
+  while (true) {
+    let hasOutputOrTools = false;
+    try {
+      return await options.executePass({
+        markOutputOrTools: () => {
+          hasOutputOrTools = true;
+        },
+      });
+    } catch (err) {
+      if (
+        attempt >= maxRetries ||
+        options.isDisconnected() ||
+        hasOutputOrTools ||
+        !isRetryablePassError(err)
+      ) {
+        throw err;
+      }
+      attempt += 1;
+      logger.warn(
+        `[canvas-ai] Graph pass failed with empty/unavailable model response (attempt ${attempt}/${maxRetries}), retrying: ${extractErrorMessage(err)}`,
+      );
+      await options.onBeforeRetry?.(attempt, maxRetries, err);
+      if (options.isDisconnected()) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
+    }
+  }
+}
+
 export const canvasAiRouter: ExpressRouter = Router();
 
 export function resolveReferencedEntitiesForTurn(
@@ -761,7 +823,9 @@ canvasAiRouter.post("/", async (req, res) => {
     const runGraphPass = async (
       passMessages: Array<AIMessage | HumanMessage>,
       passCanvasState: string,
+      passRequirements: typeof baseRequirements,
       passPlan: { content: string; status: "none" | "proposed" | "approved" | "schema_built" | "schema_approved" | "nodes_built" | "nodes_approved" | "edges_built" },
+      passTracker?: { markOutputOrTools: () => void },
     ) => {
       const graphStream = await agent.streamEvents(
         {
@@ -774,7 +838,7 @@ canvasAiRouter.post("/", async (req, res) => {
           priorPhasesContext,
           canvasStateContext: passCanvasState,
           referencedEntities,
-          requirements: baseRequirements,
+          requirements: passRequirements,
           implementationPlan: passPlan,
         },
         { version: "v2", recursionLimit: 100 },
@@ -799,6 +863,7 @@ canvasAiRouter.post("/", async (req, res) => {
       >();
       const executedArgsByToolName = new Map<string, Record<string, unknown>[]>();
       let emittedAnyText = false;
+      let passFailed = false;
       let lastEmittedPlanStepsJson = "";
       let agentStepSeq = 0;
       let activeAgentStep: {
@@ -838,6 +903,7 @@ canvasAiRouter.post("/", async (req, res) => {
         if (!content) return false;
         if (!emittedAnyText && !content.trim()) return false;
         emittedAnyText = true;
+        passTracker?.markOutputOrTools();
         if (sourceNode) {
           streamedTextNodes.add(sourceNode);
         }
@@ -900,6 +966,26 @@ canvasAiRouter.post("/", async (req, res) => {
                 startedAt: Date.now(),
               });
             }
+          }
+          if (
+            event.event === "on_custom_event" &&
+            event.name === "llm_retry" &&
+            event.data &&
+            typeof event.data === "object"
+          ) {
+            if (!clientDisconnected && !res.writableEnded) {
+              const retryMsg =
+                typeof (event.data as { message?: unknown }).message === "string"
+                  ? (event.data as { message: string }).message
+                  : "Model unavailable, trying again...";
+              res.write(
+                JSON.stringify({
+                  type: "status",
+                  message: retryMsg,
+                }) + "\n",
+              );
+            }
+            continue;
           }
           if (
             event.event === "on_custom_event" &&
@@ -1019,6 +1105,7 @@ canvasAiRouter.post("/", async (req, res) => {
                   ...(currentAgentStepId ? { agentStepId: currentAgentStepId } : {}),
                 });
               }
+              passTracker?.markOutputOrTools();
               res.write(
                 JSON.stringify({
                   type: "tool_call",
@@ -1095,6 +1182,7 @@ canvasAiRouter.post("/", async (req, res) => {
               if (!outcome.isError && !NON_MUTATION_TOOL_NAMES.has(name)) {
                 emittedCanvasMutation = true;
               }
+              passTracker?.markOutputOrTools();
               toolOutcomes.push({
                 name,
                 message,
@@ -1251,12 +1339,16 @@ canvasAiRouter.post("/", async (req, res) => {
             emitText(`Completed ${succeeded.length} canvas update(s):\n\n${summaryList}`);
           }
         } else if (!clientDisconnected && !emittedAnyText && toolOutcomes.length === 0) {
-          throw new Error(
+          passFailed = true;
+          throw new EmptyModelResponseError(
             "The AI model completed without returning a visible response. Please retry or check your model configuration.",
           );
         }
+      } catch (err) {
+        passFailed = true;
+        throw err;
       } finally {
-        closeActiveAgentStep({ status: clientDisconnected ? "error" : "done" });
+        closeActiveAgentStep({ status: clientDisconnected || passFailed ? "error" : "done" });
         if (suppressedReasoningChars > 0) {
           logger.info(
             `[canvas-ai] Model still emitted ${suppressedReasoningChars} reasoning chars while thinking=off (nodes=${Array.from(suppressedReasoningNodes).join(",") || "unknown"}, provider=${resolvedLlmConfig.provider}, model=${resolvedLlmConfig.model}, baseURL=${resolvedLlmConfig.baseURL ?? "default"})`,
@@ -1286,13 +1378,58 @@ canvasAiRouter.post("/", async (req, res) => {
       }
     }, 15_000);
 
+    let passRequirements = baseRequirements;
+    let passPlan = initialPlan;
     let initialPassResult: { editedLangGraphNodeId: string | null };
     try {
-      initialPassResult = await runGraphPass(
-        formattedMessages,
-        backendCanvasState,
-        initialPlan,
-      );
+      initialPassResult = await runGraphPassWithRetry({
+        maxRetries: 2,
+        baseDelayMs: 500,
+        isDisconnected: () => clientDisconnected || res.writableEnded,
+        onBeforeRetry: async (attempt, maxRetries) => {
+          if (!clientDisconnected && !res.writableEnded) {
+            res.write(
+              JSON.stringify({
+                type: "status",
+                message: `Model unavailable, trying again (${attempt}/${maxRetries})...`,
+                resetTrace: true,
+              }) + "\n",
+            );
+          }
+          try {
+            const [latestReqs, latestPlan] = await Promise.all([
+              queryWithTransientRetry("requirements.get(retry)", () =>
+                client.query(api.requirements.get, {
+                  projectId: typedProjectId,
+                  phase: effectivePhase,
+                }),
+              ),
+              queryWithTransientRetry("requirements.getPlan(retry)", () =>
+                client.query(api.requirements.getPlan, {
+                  projectId: typedProjectId,
+                  phase: effectivePhase,
+                }),
+              ),
+            ]);
+            if (latestReqs) {
+              passRequirements = latestReqs;
+            }
+            if (latestPlan && latestPlan.status !== "edges_built") {
+              passPlan = latestPlan;
+            }
+          } catch {
+            // Keep existing requirements/plan snapshot if re-fetch fails.
+          }
+        },
+        executePass: (passTracker) =>
+          runGraphPass(
+            formattedMessages,
+            backendCanvasState,
+            passRequirements,
+            passPlan,
+            passTracker,
+          ),
+      });
     } finally {
       clearInterval(heartbeatTimer);
     }
