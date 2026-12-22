@@ -90,18 +90,27 @@ export function auditCanvasInvariants(
     }
   }
 
-  // 2. Check WebApp protected zones without AuthNode
+  // 2. Check WebApp protected zones / authMode without AuthNode
+  const authNodes = nodes.filter((n) => n.type === "auth");
+  const authNodeIds = new Set(authNodes.map((n) => n.id));
   for (const app of nodes.filter((n) => n.type === "webApp")) {
     const zones = readZonesFromData(app.data?.zones);
     const hasProtectedZone = zones.some((z) => z.accessType === "protected");
+    const appAuthMode = typeof app.data?.authMode === "string" ? app.data.authMode : "none";
+    const requiresAuth =
+      hasProtectedZone ||
+      appAuthMode === "better_auth" ||
+      appAuthMode === "connected_auth_node";
     const hasAuthEdge = edges.some(
       (e) =>
-        (e.target === app.id && nodes.find((n) => n.id === e.source)?.type === "auth") ||
-        (e.source === app.id && nodes.find((n) => n.id === e.target)?.type === "auth"),
+        (e.target === app.id && authNodeIds.has(e.source)) ||
+        (e.source === app.id && authNodeIds.has(e.target)),
     );
-    if (hasProtectedZone && !app.data?.authNodeId && !hasAuthEdge) {
+    const hasValidAuthNodeId =
+      typeof app.data?.authNodeId === "string" && authNodeIds.has(app.data.authNodeId);
+    if (requiresAuth && !hasValidAuthNodeId && !hasAuthEdge) {
       warnings.push(
-        `WebApp "${app.id}" has protected zones but no connected \`auth\` node (\`auth-out\` -> \`auth-in\`).`,
+        `WebApp "${app.id}" requires authentication (protected zones / authMode="${appAuthMode}") but has no connected \`auth\` node (\`auth-out\` -> \`auth-in\`); call \`configure_auth\` or \`upsert_auth_node\`.`,
       );
     }
 
@@ -271,6 +280,12 @@ export function auditCanvasInvariants(
     );
   }
   for (const page of webPages) {
+    const pageAccess = String(page.data?.accessType || "public");
+    if ((Boolean(page.data?.requireAuth) || pageAccess !== "public") && authNodes.length === 0) {
+      warnings.push(
+        `Protected WebPage "${page.id}" (${page.data?.route || page.data?.label || ""}) requires authentication (${pageAccess}), but no \`auth\` node (BetterAuth) exists on the canvas; call \`configure_auth\` or \`upsert_auth_node\`.`,
+      );
+    }
     const connected = edges.some(
       (e) =>
         (e.target === page.id && nodes.find((n) => n.id === e.source)?.type === "webApp") ||
@@ -333,14 +348,21 @@ export function auditCanvasInvariants(
       );
     }
 
-    // 5. Check endpoint pipeline steps for unmapped args, missing EmailNode, and endpoint contract / LangGraph mismatches
+    // 5. Check endpoint pipeline steps for unmapped args, missing AuthNode/EmailNode, and endpoint contract / LangGraph mismatches
     const svcEndpoints = (snapshot.endpoints || []).filter((ep) => ep.nodeId === svc.id);
     for (const ep of svcEndpoints) {
       const steps = Array.isArray(ep.pipelineSteps)
         ? (ep.pipelineSteps as PipelineStepDraft[])
         : [];
-      for (const step of flattenAllPipelineSteps(steps)) {
-        if (step.enabled === false) continue;
+      const enabledSteps = flattenAllPipelineSteps(steps).filter((s) => s.enabled !== false);
+      const needsAuthNodeForEndpoint =
+        Boolean(ep.requireAuth) || enabledSteps.some((s) => s.type === "auth_verify");
+      if (needsAuthNodeForEndpoint && authNodes.length === 0) {
+        warnings.push(
+          `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) requires authentication (\`requireAuth\` / \`auth_verify\`), but no \`auth\` node (BetterAuth) exists on the canvas; call \`configure_auth\` or \`upsert_auth_node\`.`,
+        );
+      }
+      for (const step of enabledSteps) {
         if (step.type === "email_send") {
           const hasEmailNode = nodes.some((n) => n.type === "email");
           if (!hasEmailNode) {
@@ -1085,6 +1107,8 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("webrtcEnabled") ||
       w.includes("webrtc_emit") ||
       w.includes("WebRTC listener") ||
+      w.includes("requires authentication (`requireAuth` / `auth_verify`)") ||
+      w.includes("no `auth` node (BetterAuth) exists") ||
       w.includes("HookNode") ||
       w.includes("`hookRefs`") ||
       w.includes("`hook_call`") ||
@@ -1095,6 +1119,7 @@ export function filterAuditWarningsForDirectEdit(
     if (!options.isWebPageOrAuthEdit) return false;
     return (
       w.includes("has protected zones") ||
+      w.includes("requires authentication (protected zones") ||
       w.includes("Protected WebPage") ||
       w.includes("role-gated pages") ||
       w.includes("org-gated pages") ||

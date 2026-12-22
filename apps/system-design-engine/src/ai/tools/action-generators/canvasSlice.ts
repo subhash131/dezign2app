@@ -1,4 +1,5 @@
 import {
+  authDataSchema,
   databaseDataSchema,
   endpointSchema,
   entityDataSchema,
@@ -95,6 +96,18 @@ export function sliceAuthAndWebAppContext(nodes: readonly NodeLike[]): string {
       const zoneId = parsed.success ? parsed.data.zoneId ?? "" : "";
       const isLayout = parsed.success ? Boolean(parsed.data.isLayout) : false;
       lines.push(`- webPage ${n.id} "${label}" route="${route}" zone=${zoneId} isLayout=${isLayout}`);
+    } else if (n.type === "auth") {
+      const parsed = authDataSchema.safeParse(n.data);
+      if (!parsed.success) {
+        lines.push(`- auth ${n.id} "${truncate(n.data?.label, 60)}"`);
+      } else {
+        const d = parsed.data;
+        const oauthList = (d.providers?.oauth ?? []).map((o) => o.provider).join(",");
+        const claimsList = (d.session?.claims ?? []).map((c) => `${c.key}:${c.source}`).join(",");
+        lines.push(
+          `- auth ${n.id} "${truncate(d.label, 60)}" framework=${d.framework ?? "better_auth"} version=${d.version ?? "1.6"} plugins=[${(d.plugins ?? []).join(",")}] oauth=[${oauthList}] magicLink=${Boolean(d.providers?.magicLink)} passkey=${Boolean(d.providers?.passkey)} rbac=${JSON.stringify(d.rbac ?? {})} org=${JSON.stringify(d.organization ?? {})} serviceAuthStrategy=${d.serviceAuthStrategy ?? "auto"} claims=[${claimsList}] trustedOrigins=${JSON.stringify(d.trustedOrigins ?? [])} hooksCount=${d.hooks?.length ?? 0} redirects=${JSON.stringify(d.redirects ?? {})}`,
+        );
+      }
     } else {
       lines.push(`- ${n.type} ${n.id} "${truncate(n.data?.label, 60)}"`);
     }

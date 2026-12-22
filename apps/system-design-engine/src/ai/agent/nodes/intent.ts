@@ -22,13 +22,13 @@ const intentClassificationSchema = z.object({
 type IntentRoute = z.infer<typeof intentClassificationSchema>["route"];
 
 const DOMAIN_DIRECTORY = [
-  '- "webApp": Next.js `WebAppNode` (`webApp`, port 3000), security zones (`public`/`private`/`protected`), zone management.',
-  '- "webPage": `WebPageNode` (`webPage`), routes, zone layouts, page sections, UI actions/buttons/components, `page_ref`.',
+  '- "webApp": Next.js `WebAppNode` (`webApp`, port 3000), security zones (`public`/`private`/`protected`), zone management (also include `"auth"` if protected/auth zones or login config are requested).',
+  '- "webPage": `WebPageNode` (`webPage`), routes, zone layouts, page sections, UI actions/buttons/components, `page_ref` (also include `"auth"` when adding private/protected/role-gated/org-gated/payment-gated pages).',
   '- "stateStore": `StateStoreNode` (`state_store`, Zustand fields, defaultValues, reducers/actions).',
   '- "browserStorage": `BrowserStorageNode` (`browser_storage`, `localStorage`/`sessionStorage` keys).',
   '- "types": `TypesNode` (`types`, shared TypeScript interfaces, DTOs, enums).',
   '- "customHook": `HooksNode` (`hook`, scoped app/zone React hooks container).',
-  '- "service": Backend API services (`service`), REST endpoints, endpoint `pipelineSteps[]`, workers, serverless.',
+  '- "service": Backend API services (`service`), REST endpoints, endpoint `pipelineSteps[]`, workers, serverless (also include `"auth"` when protected/authenticated endpoints or `auth_verify` are requested).',
   '- "database": SchemaView `database`, `entity` (tables/columns/FKs/indexes), `db_ref` (service DB bindings).',
   '- "cache": Redis instance (`redis_instance`), `redis_schema`, `redis_cache_ref`, `vector_db_ref`.',
   '- "storage": Object storage (`storage`), buckets, `storage_operation_ref`.',
@@ -36,7 +36,7 @@ const DOMAIN_DIRECTORY = [
   '- "websocket": WebSocket (`websocket`), client/server emitters & listeners, service WS listeners.',
   '- "transformer": Data transformer (`transformer`), npm packages, function body, tests.',
   '- "langgraph": LangGraph AI agent (`langgraph`), studio graph steps/edges/tools, `langgraph_invoke` steps.',
-  '- "auth": `AuthNode` (`auth`), BetterAuth, OAuth, RBAC, `identity_provider`.',
+  '- "auth": `AuthNode` (`auth`), BetterAuth, OAuth, RBAC, `identity_provider` (MUST be included whenever auth, BetterAuth, login/signup, protected zones/pages, or protected endpoints are needed).',
   '- "payments": `PaymentsNode` (`payments`), Creem plans, billing.',
   '- "email": `EmailNode` (`email`), Resend outbound/inbound email.',
   '- "gatewayExternal": `api_gateway`, `load_balancer`, `webhook`, `external` APIs.',

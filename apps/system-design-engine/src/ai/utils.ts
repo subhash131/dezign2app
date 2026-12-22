@@ -1470,13 +1470,64 @@ export function formatCanvasState(
       }
     } else if (type === "auth") {
       lines.push(
-        `  framework=${data.framework || DEFAULT_AUTH_FRAMEWORK}, version=${data.version || DEFAULT_BETTER_AUTH_VERSION}, plugins=[${(data.plugins || []).join(",")}], dbId=${data.databaseId ?? "none"}`,
+        `  framework=${data.framework || DEFAULT_AUTH_FRAMEWORK}, version=${data.version || DEFAULT_BETTER_AUTH_VERSION}, dbAdapter=${data.dbAdapter || "drizzle"}, plugins=[${(data.plugins || []).join(",")}], dbId=${data.databaseId ?? "none"}, serviceAuthStrategy=${data.serviceAuthStrategy || "auto"}`,
       );
+      if (data.providers) {
+        const ep = data.providers.emailPassword;
+        const oauthList = (data.providers.oauth || []).map((o) => o.provider).filter(Boolean);
+        lines.push(
+          `  providers: emailPassword=${ep ? `{enabled:${Boolean(ep.enabled)},requireVerification:${Boolean(ep.requireVerification)},minLength:${ep.minLength ?? 8},upper:${Boolean(ep.requireUppercase)},num:${Boolean(ep.requireNumbers)},special:${Boolean(ep.requireSpecialChars)}${ep.rateLimit ? `,rateLimit:${JSON.stringify(ep.rateLimit)}` : ""}}` : "default"}, oauth=[${oauthList.join(",")}], magicLink=${Boolean(data.providers.magicLink)}, passkey=${Boolean(data.providers.passkey)}${data.providers.accountLinking ? `, accountLinking=${JSON.stringify(data.providers.accountLinking)}` : ""}`,
+        );
+      }
+      if (data.rbac) {
+        lines.push(`  rbac=${JSON.stringify(data.rbac)}`);
+      }
+      if (data.organization) {
+        lines.push(`  organization=${JSON.stringify(data.organization)}`);
+      }
+      if (data.session) {
+        lines.push(`  session=${JSON.stringify(data.session)}`);
+      }
+      if (data.secondaryStorage?.enabled) {
+        lines.push(`  secondaryStorage=${JSON.stringify(data.secondaryStorage)}`);
+      }
+      if (data.jwtConfig && Object.keys(data.jwtConfig).length > 0) {
+        lines.push(`  jwtConfig=${JSON.stringify(data.jwtConfig)}`);
+      }
+      if (data.revocationCheck?.enabled) {
+        lines.push(`  revocationCheck=${JSON.stringify(data.revocationCheck)}`);
+      }
+      if (Array.isArray(data.trustedOrigins) && data.trustedOrigins.length > 0) {
+        lines.push(`  trustedOrigins=${JSON.stringify(data.trustedOrigins)}`);
+      }
+      if (Array.isArray(data.hooks) && data.hooks.length > 0) {
+        lines.push(
+          `  hooks=[${data.hooks
+            .map((h) =>
+              h.hookType === "db"
+                ? `db:${h.phase || "after"}:${h.model || "user"}.${h.operation || "create"}(enabled=${h.enabled ?? true})`
+                : `endpoint:${h.phase || "after"}:${h.event || "/sign-up"}(enabled=${h.enabled ?? true})`,
+            )
+            .join(", ")}]`,
+        );
+      }
       if (data.tableMappings) {
         lines.push(`  tableMappings=${JSON.stringify(data.tableMappings)}`);
       }
+      if (Array.isArray(data.additionalUserTables) && data.additionalUserTables.length > 0) {
+        lines.push(`  additionalUserTables=${JSON.stringify(data.additionalUserTables)}`);
+      }
+      if (Array.isArray(data.additionalTables) && data.additionalTables.length > 0) {
+        lines.push(`  additionalTables=${JSON.stringify(data.additionalTables)}`);
+      }
       if (data.redirects) {
         lines.push(`  redirects=${JSON.stringify(data.redirects)}`);
+      }
+      if (data.paymentsPlugin) {
+        lines.push(`  paymentsPlugin=${JSON.stringify(data.paymentsPlugin)}`);
+      }
+      if (data.emailPlugin) {
+        lines.push(`  emailPlugin=${JSON.stringify(data.emailPlugin)}`);
       }
       lines.push(`  handles: targets=\`payments-plugin-in\`, \`email-plugin-in\`; source=\`auth-out\``);
     } else if (type === "payments") {

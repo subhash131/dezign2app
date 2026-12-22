@@ -118,6 +118,7 @@ vi.mock("convex/browser", () => {
 });
 
 import { formatCanvasState, formatToolCallLog, formatToolErrorSummary } from "../utils";
+import { sliceAuthAndWebAppContext } from "../tools/action-generators/canvasSlice";
 import { auditCanvasInvariants } from "../agent/nodes/audit";
 import {
   addWebPageActionTool,
@@ -5894,5 +5895,225 @@ describe("system-design-engine modern canvas AI tools", () => {
         "data-testid"
       ],
     ).toBeDefined();
+  });
+
+  it("auto-provisions BetterAuth AuthNode in design_web_app_and_pages and audits missing AuthNode for protected endpoints/pages/webApps", async () => {
+    const bundleRes = parseToolResult(
+      await designWebAppAndPagesTool.invoke(
+        {
+          appName: "SaaS Portal",
+          securityPosture: "hybrid",
+          pages: [
+            { route: "/", label: "Landing", accessType: "public" },
+            { route: "/dashboard", label: "Dashboard", accessType: "private" },
+            {
+              route: "/admin",
+              label: "Admin",
+              accessType: "role-gated",
+              allowedRoles: ["admin", "moderator"],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(bundleRes.ok).toBe(true);
+    expect(typeof bundleRes.authNodeId).toBe("string");
+
+    const authNodes = Array.from(mockStore.nodes.values()).filter((n) => n.type === "auth");
+    expect(authNodes).toHaveLength(1);
+    const authData = authNodes[0]!.data as {
+      framework?: string;
+      rbac?: { roles?: string[] };
+    };
+    expect(authData.framework).toBe("better_auth");
+    expect(authData.rbac?.roles).toEqual(
+      expect.arrayContaining(["user", "admin", "moderator"]),
+    );
+
+    const authEdge = Array.from(mockStore.edges.values()).find(
+      (e) =>
+        e.source === bundleRes.authNodeId &&
+        e.target === bundleRes.webAppNodeId &&
+        e.sourceHandle === AUTH_OUT_HANDLE &&
+        e.targetHandle === WEB_APP_AUTH_IN_HANDLE,
+    );
+    expect(authEdge).toBeDefined();
+
+    // auditCanvasInvariants flags missing AuthNode across webApp.authMode, protected webPages, and protected service endpoints
+    const missingAuthAudit = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "app_no_auth",
+          type: "webApp",
+          data: {
+            label: "Portal",
+            authMode: "better_auth",
+            zones: [{ id: "public", name: "Public", handleId: "public-in", accessType: "public" }],
+          },
+        },
+        {
+          nodeId: "page_priv",
+          type: "webPage",
+          data: {
+            label: "/settings",
+            route: "/settings",
+            accessType: "private",
+            requireAuth: true,
+          },
+        },
+        {
+          nodeId: "svc_auth",
+          type: "service",
+          data: { label: "API" },
+        },
+      ] as never,
+      rawEdges: [
+        {
+          edgeId: "e_app_page",
+          source: "app_no_auth",
+          target: "page_priv",
+          type: "connection",
+          sourceHandle: "public-in",
+          targetHandle: "page-in",
+        },
+      ],
+      endpoints: [
+        {
+          id: "ep_1",
+          nodeId: "svc_auth",
+          type: "GET",
+          name: "/me",
+          requireAuth: true,
+          pipelineSteps: [{ id: "s1", name: "Verify Auth", type: "auth_verify" }],
+        },
+      ] as never,
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(
+      missingAuthAudit.some((w) => w.includes('WebApp "app_no_auth" requires authentication')),
+    ).toBe(true);
+    expect(
+      missingAuthAudit.some(
+        (w) => w.includes('Protected WebPage "page_priv"') && w.includes("requires authentication"),
+      ),
+    ).toBe(true);
+    expect(
+      missingAuthAudit.some((w) =>
+        w.includes('Service "svc_auth" endpoint GET /me (`ep_1`) requires authentication'),
+      ),
+    ).toBe(true);
+  });
+
+  it("configures, preserves, and formats all AuthConfig sections (session, secondaryStorage, jwtConfig, hooks, password policy, accountLinking, rbac, org)", async () => {
+    const firstRes = parseToolResult(
+      await configureAuthTool.invoke(
+        {
+          label: "Enterprise Auth",
+          oauthProviders: ["google"],
+          emailPassword: {
+            enabled: true,
+            requireVerification: true,
+            minLength: 12,
+            requireUppercase: true,
+            requireNumbers: true,
+            requireSpecialChars: true,
+            rateLimit: { maxAttempts: 5, windowSeconds: 60, lockoutDurationSeconds: 900 },
+          },
+          accountLinking: {
+            enabled: true,
+            policy: "prompt",
+            trustedProviders: ["google"],
+            allowDifferentEmails: false,
+          },
+          session: {
+            expiresInSeconds: 86400,
+            updateAgeSeconds: 3600,
+            cookieCache: { enabled: true, maxAgeSeconds: 300, strategy: "jwt", refreshCache: true },
+            storeSessionInDatabase: true,
+            claims: [{ key: "orgRole", source: "orgRole", destination: "jwt" }],
+          },
+          secondaryStorage: { enabled: true, keyPrefix: "auth:", useForRateLimit: true },
+          jwtConfig: { algorithm: "EdDSA", expirationTime: "15m", issuer: "https://auth.app" },
+          serviceAuthStrategy: "jwks",
+          revocationCheck: { enabled: true },
+          rbac: { roles: ["user", "admin", "auditor"], defaultRole: "user", adminRoles: ["admin"] },
+          organization: {
+            enabled: true,
+            roles: ["owner", "admin", "member"],
+            teams: true,
+            multiOrg: true,
+            invitations: true,
+            invitationsConfig: {
+              deliveryMethod: "email",
+              inviteExpiresInDays: 7,
+              defaultRole: "member",
+              allowMemberInvites: false,
+            },
+          },
+          hooks: [
+            {
+              hookType: "endpoint",
+              event: "/sign-up",
+              phase: "after",
+              enabled: true,
+              mode: "naturalLanguage",
+              prompt: "Create default workspace",
+            },
+          ],
+          trustedOrigins: ["http://localhost:3000", "https://app.example.com"],
+          autoProvisionAuthTables: false,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(firstRes.ok).toBe(true);
+    const authId = String(firstRes.nodeId);
+
+    // Partial update preserves previously configured session/jwtConfig/hooks/rbac/org
+    const secondRes = parseToolResult(
+      await upsertAuthNodeTool.invoke(
+        {
+          nodeId: authId,
+          trustedOrigins: ["https://app.example.com", "https://admin.example.com"],
+          autoProvisionAuthTables: false,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secondRes.ok).toBe(true);
+
+    const saved = mockStore.nodes.get(authId)!;
+    const savedData = saved.data as Record<string, unknown>;
+    expect((savedData.jwtConfig as { algorithm?: string })?.algorithm).toBe("EdDSA");
+    expect((savedData.secondaryStorage as { keyPrefix?: string })?.keyPrefix).toBe("auth:");
+    expect((savedData.session as { cookieCache?: { strategy?: string } })?.cookieCache?.strategy).toBe("jwt");
+    expect((savedData.hooks as Array<{ event?: string }>)?.[0]?.event).toBe("/sign-up");
+    expect((savedData.rbac as { roles?: string[] })?.roles).toEqual(["user", "admin", "auditor"]);
+    expect(savedData.trustedOrigins).toEqual(["https://app.example.com", "https://admin.example.com"]);
+
+    const formatted = formatCanvasState({
+      nodes: [saved as never],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+    expect(formatted).toContain("serviceAuthStrategy=jwks");
+    expect(formatted).toContain("minLength:12");
+    expect(formatted).toContain("accountLinking=");
+    expect(formatted).toContain("secondaryStorage=");
+    expect(formatted).toContain("jwtConfig=");
+    expect(formatted).toContain("hooks=[endpoint:after:/sign-up(enabled=true)]");
+    expect(formatted).toContain("https://admin.example.com");
+
+    const sliced = sliceAuthAndWebAppContext([
+      { id: authId, type: "auth", data: savedData },
+    ]);
+    expect(sliced).toContain("serviceAuthStrategy=jwks");
+    expect(sliced).toContain("claims=[orgRole:orgRole]");
+    expect(sliced).toContain("hooksCount=1");
+    expect(sliced).toContain("https://admin.example.com");
   });
 });

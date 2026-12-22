@@ -311,7 +311,7 @@ STRICT RULES:
   auth: {
     nodeName: "authAgent",
     architectSummary: `${BACKEND_NODE_AUTH}, ${BACKEND_NODE_IDENTITY_PROVIDER} (BetterAuth, OAuth, RBAC, organization).`,
-    fallbackPattern: /\b(auth|betterauth|oauth|rbac|identity_provider|login|signup|session)\b/i,
+    fallbackPattern: /\b(auth|betterauth|better-auth|oauth|rbac|identity_provider|login|signin|sign-in|signup|sign-up|register|session|protected|private|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|requireauth|auth_verify|jwt|bearer)\b/i,
     tools: [
       inspectCanvasGraphTool,
       configureAuthTool,
@@ -321,7 +321,7 @@ STRICT RULES:
     systemPrompt: `You are the **Auth & Identity Specialist Agent**.
 You own ONLY \`${BACKEND_NODE_AUTH}\` and \`${BACKEND_NODE_IDENTITY_PROVIDER}\`.
 RULES:
-1. Configure BetterAuth, plugins, RBAC, organization, and providers via \`configure_auth\` / \`upsert_auth_node\`.`,
+1. Configure BetterAuth via \`configure_auth\` / \`upsert_auth_node\`, covering all \`AuthConfig\` sections when needed: \`providers\` (\`emailPassword\` password rules/verification/rateLimit, \`oauthProviders\`, \`magicLink\`, \`passkey\`, \`twoFactor\`, \`accountLinking\`), \`redirects\` & \`trustedOrigins\`, \`session\` (lifetime, \`cookieCache\`, \`claims[]\`), \`secondaryStorage\` (Redis), \`jwtConfig\`, \`serviceAuthStrategy\`, \`revocationCheck\`, \`rbac\`, \`organization\` (and \`invitationsConfig\`), \`plugins\`, \`hooks[]\`, and \`additionalUserTables\`.`,
   },
   payments: {
     nodeName: "paymentsAgent",
@@ -744,7 +744,7 @@ ${getSpecialistCatalogBlock()}
 
 MANDATORY NODE BUILD FLOW (follow this relative 5-step order for layers included in the approved design/requirements — skip any step not needed or omitted by the plan, and NEVER start GraphView with \`db_ref\` nodes):
 1. **SchemaView (DB Schemas FIRST, if DB/Redis schemas are in plan)**: Dispatch \`"database"\` FIRST to build SchemaView \`database\` + \`entity\` tables/columns/FKs/indexes ONLY (instruct it NOT to create GraphView \`db_ref\` nodes yet). If Redis SchemaView structures are needed, dispatch \`"cache"\` for \`redis_instance\`/\`redis_schema\` only.
-2. **GraphView Start — \`webApp\` & \`auth\` (if in plan)**: Start GraphView with \`"auth"\` (\`auth\` node, plus \`"payments"\`/\`"email"\` if needed) and \`"webApp"\` (\`webApp\` node + connecting \`auth -> webApp\`).
+2. **GraphView Start — \`webApp\` & \`auth\` (if in plan)**: Start GraphView with \`"auth"\` (\`auth\` node, plus \`"payments"\`/\`"email"\` if needed) and \`"webApp"\` (\`webApp\` node + connecting \`auth -> webApp\`). **MANDATORY**: Whenever the approved design or confirmed requirements include authentication, BetterAuth, login/signup, user accounts/sessions, protected/private/role-gated/org-gated/payment-gated routes, or protected endpoints (\`requireAuth\` / \`auth_verify\`), you MUST dispatch \`"auth"\` BEFORE \`"webApp"\` / \`"webPage"\` / \`"service"\` — NEVER dispatch \`"verify"\` while an \`auth\` node is missing from Live Canvas State.
 3. **WebApp Zones & WebPages (if frontend pages/zones are in plan)**: Once \`webApp\` is connected with \`auth\` (when auth is used), configure \`webApp\` zones (\`"webApp"\`), \`"types"\` / \`"stateStore"\` / \`"browserStorage"\` / \`"customHook"\` as needed, and create/connect \`webPage\` nodes (\`"webPage"\`) into those zones.
 4. **Service Nodes & WebSockets (if backend services/realtime are in plan)**: Dispatch \`"service"\` (and \`"websocket"\` if realtime/WebSocket is needed) to build backend services, REST endpoints, and WebSocket nodes/listeners.
 5. **Configure Steps & Implement \`db_ref\` / Other Refs (if steps use them)**: During/after Step 4, configure endpoint/listener \`pipelineSteps[]\` (\`"service"\`) and dispatch \`"database"\` (\`upsert_db_ref\` wired to Service), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for the ref/integration nodes used by those steps, then \`"edgeWiring"\` if any connections remain before \`"verify"\`.

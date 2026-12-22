@@ -29,7 +29,7 @@ import {
   extractHumanConversationText,
   sanitizeWebPageLabelAndRoute,
 } from "../routeNaming";
-import { waitForInFlightAuth } from "./authAndPluginsTools";
+import { runUpsertAuth, waitForInFlightAuth } from "./authAndPluginsTools";
 import {
   authRedirectsSchema,
   readOptionalPort,
@@ -280,9 +280,93 @@ export const designWebAppAndPagesTool = tool(
       : nodes.find((n) => n.type === "webApp");
     const webAppId = existingWebApp?.id || generateCanvasId("webapp");
 
-    const existingAuth = input.authNodeId
+    let existingAuth = input.authNodeId
       ? nodes.find((n) => n.id === input.authNodeId && n.type === "auth")
       : nodes.find((n) => n.type === "auth");
+
+    const hasProtectedPage = input.pages.some(
+      (p) => p.accessType !== undefined && p.accessType !== "public",
+    );
+    const hasProtectedZone = Boolean(
+      input.zones?.some((z) => z.accessType === "protected"),
+    );
+    const existingWebAppAuthMode = readOptionalString(existingWebApp?.data, "authMode");
+    const needsBetterAuthNode =
+      input.securityPosture !== "public" &&
+      (input.securityPosture === "protected" ||
+        input.securityPosture === "hybrid" ||
+        hasProtectedPage ||
+        hasProtectedZone ||
+        Boolean(input.authNodeId) ||
+        existingWebAppAuthMode === "better_auth" ||
+        existingWebAppAuthMode === "connected_auth_node");
+
+    if (needsBetterAuthNode && !existingAuth) {
+      const collectedRoles = Array.from(
+        new Set([
+          ...input.pages.flatMap((p) => p.allowedRoles ?? []),
+          ...(input.zones?.flatMap((z) => z.allowedRoles ?? []) ?? []),
+        ]),
+      );
+      const hasRoleGated =
+        input.pages.some((p) => p.accessType === "role-gated") ||
+        Boolean(input.zones?.some((z) => (z.allowedRoles?.length ?? 0) > 0)) ||
+        collectedRoles.length > 0;
+
+      const collectedOrgRoles = Array.from(
+        new Set([
+          ...input.pages.flatMap((p) => p.allowedOrgRoles ?? []),
+          ...(input.zones?.flatMap((z) => z.allowedOrgRoles ?? []) ?? []),
+        ]),
+      );
+      const hasOrgGated =
+        input.pages.some((p) => p.accessType === "org-gated") ||
+        Boolean(input.zones?.some((z) => (z.allowedOrgRoles?.length ?? 0) > 0)) ||
+        collectedOrgRoles.length > 0;
+
+      const authResRaw = await runUpsertAuth(
+        {
+          label: "BetterAuth",
+          ...(hasRoleGated
+            ? {
+                rbac: {
+                  roles: Array.from(new Set(["user", "admin", ...collectedRoles])),
+                  defaultRole: "user",
+                  adminRoles: ["admin"],
+                },
+              }
+            : {}),
+          ...(hasOrgGated
+            ? {
+                organization: {
+                  enabled: true,
+                  roles: Array.from(new Set(["owner", "admin", "member", ...collectedOrgRoles])),
+                },
+              }
+            : {}),
+          redirects: {
+            ...(input.redirects || {}),
+            ...(input.defaultLoginRoute ? { signInPageUrl: input.defaultLoginRoute } : {}),
+            ...(input.defaultRegisterRoute ? { signUpPageUrl: input.defaultRegisterRoute } : {}),
+          },
+        },
+        config,
+      );
+      try {
+        const parsedAuthRes = JSON.parse(authResRaw) as { ok?: boolean; nodeId?: string };
+        if (parsedAuthRes.ok && parsedAuthRes.nodeId) {
+          const refreshed = await fetchCanvasElements(convex, projectId);
+          const refreshedRecords = snapshotToCanvasRecords(refreshed);
+          nodes.length = 0;
+          nodes.push(...refreshedRecords.nodes);
+          edges.length = 0;
+          edges.push(...refreshedRecords.edges);
+          existingAuth = nodes.find((n) => n.id === parsedAuthRes.nodeId && n.type === "auth");
+        }
+      } catch {
+        // Ignore parse error; fallback check below handles existingAuth lookup
+      }
+    }
 
     if (input.zones && input.zones.length > 0) {
       const hierarchyError = validateZoneHierarchy(input.zones);
@@ -472,6 +556,7 @@ export const designWebAppAndPagesTool = tool(
     return JSON.stringify({
       ok: true,
       webAppNodeId: webAppId,
+      ...(existingAuth ? { authNodeId: existingAuth.id } : {}),
       securityPosture: bundle.securityPosture,
       port: bundle.webAppData.port,
       zones: bundle.webAppData.zones.map((z) => ({

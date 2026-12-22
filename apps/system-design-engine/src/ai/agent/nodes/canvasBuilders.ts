@@ -61,12 +61,22 @@ export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (follow this relative 
 const DIRECT_CANVAS_EDIT_FOCUS =
   "Execute the user's targeted canvas edit immediately using dedicated node tools (`design_web_app_and_pages`, `upsert_web_app`, `manage_web_app_zone`, `connect_web_page_to_zone`, `upsert_web_page`, `upsert_web_page_section`, `add_web_page_action`, `rename_web_page_action`, `remove_web_page_action`, `remove_web_page_component`, `upsert_state_store`, `upsert_service`, `upsert_service_endpoint`, `upsert_endpoint_pipeline_steps`, `upsert_langgraph_invoke_step`, `upsert_websocket`, `upsert_service_websocket_listener`, `upsert_webrtc`, `upsert_service_webrtc_listener`, `upsert_transformer`, `update_transformer_function`, `configure_transformer_packages`, `upsert_database_and_entity`, `upsert_entity_db_operation`, `upsert_db_ref`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). RULES: (1) Inspect `Current Canvas State` first and REUSE existing `nodeId`s, `endpointId`s, and `sectionId`s — never create duplicates. (2) NEVER use `patch_node_data` to create a new node or with a guessed `nodeId`, and NEVER use `remove_graph_element` on a parent node when removing a sub-item (use `remove_web_page_action` / `remove_web_page_component`). When **moving** a UI component or action from one `WebPage`/layout section to another, you MUST do BOTH steps: remove it from the source section (`remove_web_page_component` / `remove_web_page_action`) AND add it (including its `componentBindings[]` and `actions[]`) to the destination section (`upsert_web_page_section` / `add_web_page_action`). (3) `webApp` (`WebAppNode`, port 3000) is distinct from `service` (`ServiceNode`, port 3001+); keep `webPage` routes/labels unified as clean paths (never `-page`) and endpoint routes clean (never `-endpoint`/`-route`). (4) On `WebPage` sections, `section.stateObjects[]` is ONLY for UI-rendered `StateStoreNode` variables (`storeId`/`fieldId`), while background state management vars stay on `StateStoreNode` and are mutated in `actions[]` (and `api_call` actions wire `events-<actId>` -> `endpoint-in-<endpointId>` via `add_web_page_action` / `upsert_web_page_section`). (5) Follow `NODE_BUILD_FLOW_DIRECTIVE` when creating multiple layers (SchemaView DB -> `webApp` + `auth` -> zones + `webPage` -> `service`/`websocket` -> `pipelineSteps[]` + `db_ref`s).";
 
-function resolveDirectEditDomainScope(domains?: readonly SpecialistAgentKind[]) {
+const DIRECT_EDIT_AUTH_SIGNAL_RE =
+  /\b(?:auth|betterauth|better-auth|oauth|rbac|login|signin|sign-in|signup|sign-up|register|session|private|protected|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|requireauth|auth_verify)\b/i;
+
+function resolveDirectEditDomainScope(
+  domains?: readonly SpecialistAgentKind[],
+  options?: { includeAuth?: boolean },
+) {
   if (!Array.isArray(domains) || domains.length === 0) return undefined;
+  const effectiveDomains =
+    options?.includeAuth && !domains.includes("auth")
+      ? ([...domains, "auth"] as readonly SpecialistAgentKind[])
+      : domains;
   const seenToolNames = new Set<string>();
   const scopedTools: typeof allTools[number][] = [];
   const promptParts: string[] = [];
-  for (const domain of domains) {
+  for (const domain of effectiveDomains) {
     const cfg = SPECIALIST_CONFIGS[domain as keyof typeof SPECIALIST_CONFIGS];
     if (!cfg) continue;
     promptParts.push(cfg.systemPrompt);
@@ -528,12 +538,22 @@ export function createCanvasBuilderNodes(
     const connectionResolutionSuffix = directConnectionResolution?.directive
       ? `\n\n${directConnectionResolution.directive}`
       : "";
+    const includeAuthInDirectScope =
+      Boolean(focusDirective && /\b(?:configure_auth|upsert_auth_node|AuthNode)\b/.test(focusDirective)) ||
+      (Boolean(
+        state.directEditDomains?.some(
+          (d) => d === "webApp" || d === "webPage" || d === "service",
+        ),
+      ) &&
+        DIRECT_EDIT_AUTH_SIGNAL_RE.test(latestUserText));
     const domainScope =
       state.directCanvasEdit &&
       !isDirectZoneWireRequest &&
       !directConnectionResolution?.resolvedAllEndpoints &&
       !isDirectWebSocketSubItemEdit
-        ? resolveDirectEditDomainScope(state.directEditDomains)
+        ? resolveDirectEditDomainScope(state.directEditDomains, {
+            includeAuth: includeAuthInDirectScope,
+          })
         : undefined;
 
     const focusExtraSuffix =

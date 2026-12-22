@@ -154,6 +154,13 @@ export const designWebAppAndPagesGenerator = defineActionGenerator({
       };
     });
 
+    const hasNonPublicPage = sanitizedPages.some(
+      (p) => p.accessType !== undefined && p.accessType !== "public",
+    );
+    const hasProtectedZone = Boolean(
+      semantic?.zones?.some((z) => z.accessType === "protected"),
+    );
+
     return {
       ...(existingWebApp ? { webAppNodeId: existingWebApp.id } : {}),
       ...(existingAuth ? { authNodeId: existingAuth.id } : {}),
@@ -165,7 +172,7 @@ export const designWebAppAndPagesGenerator = defineActionGenerator({
       securityPosture:
         semantic?.securityPosture ??
         intentArgs.securityPosture ??
-        (existingAuth ? "hybrid" : "public"),
+        (hasNonPublicPage || hasProtectedZone || existingAuth ? "hybrid" : "public"),
       pages: sanitizedPages,
     };
   },
