@@ -56,6 +56,7 @@ import {
   readOptionalString,
   readPlainObjectArray,
 } from "../helpers";
+import { detectAuthPageDomainPollution } from "./authPageGuard";
 import {
   buildWiredEdgeKeySet,
   resolveTargetWebPage,
@@ -987,6 +988,25 @@ export const upsertWebPageSectionTool = tool(
         .map((n) => `${n.id} (${String(n.data?.label || n.data?.route || "Page")})`)
         .join(", ");
       return `Error: webPage "${input.webPageNodeId}" not found.${available ? ` Available webPage nodeIds: ${available}` : ""}`;
+    }
+
+    const authGuard = detectAuthPageDomainPollution({
+      page,
+      stateNames: (input.stateObjects ?? []).map((s) => s.name),
+      hookNames: (input.localHooks ?? []).map((h) => h.name),
+      actionNames: (input.actions ?? []).map((a) => a.name),
+      componentTypes: (input.componentBindings ?? []).map((c) => c.component),
+      actionStepTypes: (input.actions ?? []).flatMap((a) =>
+        (a.actionSteps ?? []).map((st) => String(st.type || "")),
+      ),
+      userText,
+    });
+    if (!authGuard.ok) {
+      return JSON.stringify({
+        ok: false,
+        error: authGuard.error,
+        message: authGuard.message,
+      });
     }
 
     const prevSections = readPlainObjectArray(page.data?.sections);

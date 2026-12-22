@@ -160,6 +160,7 @@ const CREATE_UPDATE_TOOLS = new Set([
   "upsert_web_app",
   "manage_web_app_zone",
   "upsert_web_page",
+  "configure_web_page_realtime_and_cleanup",
   "upsert_web_page_section",
   "add_web_page_action",
   "rename_web_page_action",

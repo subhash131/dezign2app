@@ -23,6 +23,7 @@ import {
 import {
   addWebPageActionTool,
   configureAuthTool,
+  configureWebPageRealtimeAndCleanupTool,
   designWebAppAndPagesTool,
   inspectStudioTreeTool,
   manageWebAppZoneTool,
@@ -106,6 +107,7 @@ export const FRONTEND_AND_AUTH_TOOLS = [
   upsertWebAppTool,
   manageWebAppZoneTool,
   upsertWebPageTool,
+  configureWebPageRealtimeAndCleanupTool,
   addWebPageActionTool,
   removeWebPageActionTool,
   removeWebPageComponentTool,
@@ -220,6 +222,7 @@ export const allTools = [
   upsertWebAppTool,
   manageWebAppZoneTool,
   upsertWebPageTool,
+  configureWebPageRealtimeAndCleanupTool,
   addWebPageActionTool,
   removeWebPageActionTool,
   removeWebPageComponentTool,

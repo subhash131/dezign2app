@@ -1,4 +1,9 @@
 export { addWebPageActionTool } from "./addWebPageActionTool";
+export {
+  configureWebPageRealtimeAndCleanupTool,
+  configureWebPageRealtimeAndCleanupBaseSchema,
+} from "./configureWebPageRealtimeAndCleanupTool";
+export { isAuthRoutePage, detectAuthPageDomainPollution } from "./authPageGuard";
 export { removeWebPageActionTool } from "./removeWebPageActionTool";
 export { removeWebPageComponentTool } from "./removeWebPageComponentTool";
 export { renameWebPageActionTool } from "./renameWebPageActionTool";

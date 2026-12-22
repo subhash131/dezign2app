@@ -50,6 +50,10 @@ import {
   planDirectCanvasEdit,
 } from "../directEditPlanner";
 import { SPECIALIST_CONFIGS } from "./specialists";
+import {
+  getWebPageSubagentPromptAndTools,
+  planWebPageSubagents,
+} from "./webPageSubagents";
 
 export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (1 feature end-to-end at a time — follow this vertical order for the CURRENT feature ONLY, skip any step not needed by this feature, NEVER start GraphView with \`db_ref\` nodes, and NEVER jump to other endpoints or other features):
 1. **Auth & Identity (if needed by THIS feature)**: Create/update the \`auth\` node (\`AuthNode\` via \`configure_auth\` / \`upsert_auth_node\`, plus \`payments\` / \`email\` if needed by this feature) FIRST whenever this feature requires auth, protected routes, or \`requireAuth\` / \`auth_verify\`.
@@ -66,7 +70,7 @@ const DIRECT_EDIT_AUTH_SIGNAL_RE =
 
 function resolveDirectEditDomainScope(
   domains?: readonly SpecialistAgentKind[],
-  options?: { includeAuth?: boolean },
+  options?: { includeAuth?: boolean; userText?: string; liveCanvas?: string },
 ) {
   if (!Array.isArray(domains) || domains.length === 0) return undefined;
   const effectiveDomains =
@@ -77,6 +81,22 @@ function resolveDirectEditDomainScope(
   const scopedTools: typeof allTools[number][] = [];
   const promptParts: string[] = [];
   for (const domain of effectiveDomains) {
+    if (domain === "webPage") {
+      const subagentKinds = planWebPageSubagents({
+        instruction: options?.userText ?? "",
+        userText: options?.userText,
+        liveCanvas: options?.liveCanvas,
+      });
+      const sub = getWebPageSubagentPromptAndTools(subagentKinds);
+      promptParts.push(sub.prompt);
+      for (const t of sub.tools) {
+        if (!seenToolNames.has(t.name)) {
+          seenToolNames.add(t.name);
+          scopedTools.push(t);
+        }
+      }
+      continue;
+    }
     const cfg = SPECIALIST_CONFIGS[domain as keyof typeof SPECIALIST_CONFIGS];
     if (!cfg) continue;
     promptParts.push(cfg.systemPrompt);
@@ -553,6 +573,8 @@ export function createCanvasBuilderNodes(
       !isDirectWebSocketSubItemEdit
         ? resolveDirectEditDomainScope(state.directEditDomains, {
             includeAuth: includeAuthInDirectScope,
+            userText: latestUserText,
+            liveCanvas: liveCanvasContext,
           })
         : undefined;
 

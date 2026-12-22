@@ -23,6 +23,8 @@ import {
   type WebAppZoneToolInput,
 } from "../gateway-and-auth/helpers";
 import { upsertWebPageSectionBaseSchema } from "../gateway-and-auth/web-page/sectionInputNormalization";
+import { configureWebPageRealtimeAndCleanupBaseSchema } from "../gateway-and-auth/web-page/configureWebPageRealtimeAndCleanupTool";
+import { isAuthRoutePage } from "../gateway-and-auth/web-page/authPageGuard";
 import {
   studioDraftNodePatchSchema,
   studioDraftNodeSchema,
@@ -557,6 +559,40 @@ const pageSectionsSummarySchema = z.object({
     .optional(),
 });
 
+function resolveWebPageForGenerator(
+  nodes: readonly { id: string; type?: string; data?: Record<string, unknown> }[],
+  opts: {
+    webPageNodeId?: string;
+    routeOrLabel?: string;
+    intentText?: string;
+  },
+) {
+  const byIdOrRef =
+    findNodeByIdOrName(nodes, "webPage", opts.webPageNodeId, opts.routeOrLabel) ??
+    (opts.webPageNodeId
+      ? findNodeByIdOrName(nodes, "webPage", undefined, opts.webPageNodeId)
+      : undefined);
+  if (byIdOrRef) return byIdOrRef;
+
+  const webPages = nodes.filter((n) => n.type === "webPage");
+  if (opts.intentText) {
+    const routeMatch = opts.intentText.match(/\/[a-z0-9_[\]/-]+/i);
+    if (routeMatch?.[0]) {
+      const byIntentRoute = findNodeByIdOrName(nodes, "webPage", undefined, routeMatch[0]);
+      if (byIntentRoute) return byIntentRoute;
+    }
+  }
+
+  // Only fall back automatically when there is a single non-layout page and no explicit nodeId was provided.
+  if (!opts.webPageNodeId) {
+    const nonLayoutPages = webPages.filter((n) => !n.data?.isLayout);
+    if (nonLayoutPages.length === 1) return nonLayoutPages[0];
+    if (webPages.length === 1) return webPages[0];
+  }
+
+  return undefined;
+}
+
 export const addWebPageActionGenerator = defineActionGenerator({
   toolName: "add_web_page_action",
   intentSchema: addWebPageActionIntentSchema,
@@ -565,21 +601,25 @@ export const addWebPageActionGenerator = defineActionGenerator({
     hasNonEmptyStringProp(raw, "webPageNodeId") && hasNonEmptyStringProp(raw, "actionName"),
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
-    const page =
-      findNodeByIdOrName(nodes, "webPage", intentArgs.webPageNodeId) ??
-      nodes.find((n) => n.type === "webPage" && !n.data?.isLayout) ??
-      nodes.find((n) => n.type === "webPage");
+    const page = resolveWebPageForGenerator(nodes, {
+      webPageNodeId: intentArgs.webPageNodeId,
+      routeOrLabel: intentArgs.route,
+      intentText: intentArgs.intent,
+    });
     const parsedSections = page ? pageSectionsSummarySchema.safeParse(page.data) : undefined;
     const defaultSectionId =
       intentArgs.sectionId ??
       (parsedSections?.success ? parsedSections.data.sections?.[0]?.id : undefined);
+    const targetPageDesc = page
+      ? `"${String(page.data?.route || page.data?.label || page.id)}" (${page.id})${isAuthRoutePage(page) ? " [AUTH PAGE: allow ONLY auth operations like signInEmail/signUpEmail/signInSocial — NEVER chat/messages/sendMessage or unrelated domain actions]" : ""}`
+      : "(pick exact matching webPageNodeId from context)";
 
     const semantic = await invokeSemanticGenerator({
       llm,
       toolName: "add_web_page_action",
       semanticSchema: addWebPageActionOutputSchema,
       systemPrompt:
-        "Choose exact `webPageNodeId`, `sectionId`, `actionName`, `event`, `buttonLabel`, and matching `authOperation`/`authProvider`/`authCallbackUrl` (for Better Auth client `authClient.*` actions like `signOut`, `signInEmail`, `signUpEmail`, `signInSocial`), OR `serviceNodeId`/`endpointId`/`method`/`route` (for `api_call` to domain Service endpoints), OR `websocketNodeId`/`websocketEmitterId`/`websocketEmitterName` (for `websocket_emit`) from context.",
+        `Target WebPage: ${targetPageDesc}. Choose exact \`webPageNodeId\`, \`sectionId\`, \`actionName\`, \`event\`, \`buttonLabel\`, and matching \`authOperation\`/\`authProvider\`/\`authCallbackUrl\` (for Better Auth client \`authClient.*\` actions like \`signOut\`, \`signInEmail\`, \`signUpEmail\`, \`signInSocial\`), OR \`serviceNodeId\`/\`endpointId\`/\`method\`/\`route\` (for \`api_call\` to domain Service endpoints), OR \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (for \`websocket_emit\`) from context. NEVER copy actions from other pages.`,
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
       config,
     });
@@ -867,6 +907,101 @@ export const renameWebPageActionGenerator = defineActionGenerator({
   },
 });
 
+// ─── 5d. remove_web_page_component ───────────────────────────────────────────
+
+const removeWebPageComponentOutputSchema = z.object({
+  webPageNodeId: z.string(),
+  sectionId: z.string().optional(),
+  sectionName: z.string().optional(),
+  componentId: z.string().optional(),
+  componentName: z.string().optional(),
+  componentType: z.string().optional(),
+});
+
+const removeWebPageComponentIntentSchema = z
+  .object({
+    webPageNodeId: z.string().optional(),
+    sectionId: z.string().optional(),
+    sectionName: z.string().optional(),
+    componentId: z.string().optional(),
+    componentName: z.string().optional(),
+    componentType: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const removeWebPageComponentGenerator = defineActionGenerator({
+  toolName: "remove_web_page_component",
+  intentSchema: removeWebPageComponentIntentSchema,
+  outputSchema: removeWebPageComponentOutputSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "webPageNodeId") &&
+    (hasNonEmptyStringProp(raw, "componentId") ||
+      hasNonEmptyStringProp(raw, "componentName") ||
+      hasNonEmptyStringProp(raw, "componentType")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const referencedComp = (ctx.state.referencedEntities ?? []).find(
+      (r) => r.kind === "subItem" && r.subKind === "sectionComponent",
+    );
+    const refPageId =
+      referencedComp?.kind === "subItem" ? referencedComp.parentNodeId : undefined;
+    const refSectionId =
+      referencedComp?.kind === "subItem" ? referencedComp.ancestorIds?.[0] : undefined;
+    const refCompId = referencedComp?.kind === "subItem" ? referencedComp.id : undefined;
+    const refCompName =
+      referencedComp?.kind === "subItem" ? referencedComp.name : undefined;
+
+    const page = resolveWebPageForGenerator(nodes, {
+      webPageNodeId: intentArgs.webPageNodeId ?? refPageId,
+      intentText: intentArgs.intent,
+    });
+    const resolvedCompId = intentArgs.componentId ?? refCompId;
+    const resolvedCompName = intentArgs.componentName ?? refCompName;
+    const resolvedSectionId = intentArgs.sectionId ?? refSectionId;
+
+    if (page && (resolvedCompId || resolvedCompName || intentArgs.componentType)) {
+      return {
+        webPageNodeId: page.id,
+        ...(resolvedSectionId ? { sectionId: resolvedSectionId } : {}),
+        ...(intentArgs.sectionName ? { sectionName: intentArgs.sectionName } : {}),
+        ...(resolvedCompId ? { componentId: resolvedCompId } : {}),
+        ...(resolvedCompName ? { componentName: resolvedCompName } : {}),
+        ...(intentArgs.componentType ? { componentType: intentArgs.componentType } : {}),
+      };
+    }
+
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "remove_web_page_component",
+      semanticSchema: removeWebPageComponentOutputSchema,
+      systemPrompt:
+        "Select the exact `webPageNodeId`, optional `sectionId`, and `componentId`/`componentName`/`componentType` of the UI component binding to delete.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+      config,
+    });
+
+    return {
+      webPageNodeId: semantic?.webPageNodeId ?? page?.id ?? intentArgs.webPageNodeId ?? refPageId ?? "",
+      ...(semantic?.sectionId ?? resolvedSectionId
+        ? { sectionId: semantic?.sectionId ?? resolvedSectionId }
+        : {}),
+      ...(semantic?.sectionName ?? intentArgs.sectionName
+        ? { sectionName: semantic?.sectionName ?? intentArgs.sectionName }
+        : {}),
+      ...(semantic?.componentId ?? resolvedCompId
+        ? { componentId: semantic?.componentId ?? resolvedCompId }
+        : {}),
+      ...(semantic?.componentName ?? resolvedCompName
+        ? { componentName: semantic?.componentName ?? resolvedCompName }
+        : {}),
+      ...(semantic?.componentType ?? intentArgs.componentType
+        ? { componentType: semantic?.componentType ?? intentArgs.componentType }
+        : {}),
+    };
+  },
+});
+
 // ─── 6. upsert_web_page_section ───────────────────────────────────────────────
 
 const upsertWebPageSectionIntentSchema = z
@@ -892,10 +1027,10 @@ export const upsertWebPageSectionGenerator = defineActionGenerator({
       hasNonEmptyArrayProp(raw, "componentBindings")),
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
-    const page =
-      findNodeByIdOrName(nodes, "webPage", intentArgs.webPageNodeId, intentArgs.name) ??
-      nodes.find((n) => n.type === "webPage" && !n.data?.isLayout) ??
-      nodes.find((n) => n.type === "webPage");
+    const page = resolveWebPageForGenerator(nodes, {
+      webPageNodeId: intentArgs.webPageNodeId,
+      intentText: intentArgs.intent,
+    });
     const parsedSections = page ? pageSectionsSummarySchema.safeParse(page.data) : undefined;
     const wantsNewSection =
       typeof intentArgs.intent === "string" &&
@@ -911,13 +1046,16 @@ export const upsertWebPageSectionGenerator = defineActionGenerator({
         ) ??
         (!intentArgs.name && !wantsNewSection ? parsedSections.data.sections?.[0] : undefined)
       : undefined;
+    const targetPageDesc = page
+      ? `"${String(page.data?.route || page.data?.label || page.id)}" (${page.id})${isAuthRoutePage(page) ? " [AUTH PAGE: ONLY auth fields/actions like email/password/signInEmail/signUpEmail — NEVER add chat/messages/inputText/sendMessage or unrelated domain state/actions]" : ""}`
+      : "(unspecified WebPage)";
 
     const semantic = await invokeSemanticGenerator({
       llm,
       toolName: "upsert_web_page_section",
       semanticSchema: upsertWebPageSectionBaseSchema.omit({ webPageNodeId: true, sectionId: true }),
       systemPrompt:
-        "Design this WebPage section's `stateObjects[]` (bind shared slices via `storeId`+`fieldId` and non-primitives via `customTypeId`), `hookRefs[]` (include shared App/Zone HookNode items by `hookNodeId`+`hookId`/`hookName`), `localHooks[]` (section-scoped React hooks like `useState`, `useMemo`, `useCallback`, `useRef`, `useReducer`, `useEffect`, `useContext`), declarative `actions[]` (`onMount`, `submit`, `click`, `sse`, `websocket` with `actionSteps[]`: `api_call`, `websocket_emit`, `state_mutation`, `hook_call`, `navigation`, `notification`, `auth`, `browser_storage`, `storage_put`, `condition`), and `componentBindings[]`. NEVER emit `custom_code`.",
+        `Target WebPage: ${targetPageDesc}. Design ONLY THIS WebPage section's \`stateObjects[]\` (bind shared slices via \`storeId\`+\`fieldId\` and non-primitives via \`customTypeId\`), \`hookRefs[]\` (include shared App/Zone HookNode items by \`hookNodeId\`+\`hookId\`/\`hookName\`), \`localHooks[]\` (section-scoped React hooks like \`useState\`, \`useMemo\`, \`useCallback\`, \`useRef\`, \`useReducer\`, \`useEffect\`, \`useContext\`), declarative \`actions[]\` (\`onMount\`, \`submit\`, \`click\`, \`sse\`, \`websocket\` with \`actionSteps[]\`: \`api_call\`, \`websocket_emit\`, \`state_mutation\`, \`hook_call\`, \`navigation\`, \`notification\`, \`auth\`, \`browser_storage\`, \`storage_put\`, \`condition\`), and \`componentBindings[]\`. NEVER emit \`custom_code\` and NEVER copy state/hooks/actions belonging to other WebPages.`,
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
       config,
     });
@@ -1501,13 +1639,64 @@ export const upsertStudioThemeAndComponentsGenerator = defineActionGenerator({
   },
 });
 
+// ─── 15. configure_web_page_realtime_and_cleanup ──────────────────────────────
+
+const realtimeAndCleanupIntentSchema = z
+  .object({
+    webPageNodeId: z.string().optional(),
+    route: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const configureWebPageRealtimeAndCleanupGenerator = defineActionGenerator({
+  toolName: "configure_web_page_realtime_and_cleanup",
+  intentSchema: realtimeAndCleanupIntentSchema,
+  outputSchema: configureWebPageRealtimeAndCleanupBaseSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "webPageNodeId") &&
+    Boolean(
+      raw &&
+        typeof raw === "object" &&
+        ("websocketListeners" in raw ||
+          "webrtcListeners" in raw ||
+          "realtimeConnections" in raw ||
+          "unmountCleanup" in raw ||
+          "websocketEnabled" in raw ||
+          "webrtcEnabled" in raw),
+    ),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const page = resolveWebPageForGenerator(nodes, {
+      webPageNodeId: intentArgs.webPageNodeId,
+      routeOrLabel: intentArgs.route,
+      intentText: intentArgs.intent,
+    });
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "configure_web_page_realtime_and_cleanup",
+      semanticSchema: configureWebPageRealtimeAndCleanupBaseSchema.omit({ webPageNodeId: true }),
+      systemPrompt:
+        "Configure WebPage realtime listeners (`websocketEnabled`, `websocketListeners[]`, `webrtcEnabled`, `webrtcListeners[]`, `realtimeConnections[]`) and/or `unmountCleanup` (`enabled`, `resetStoreIds`/`resetStoreNames`, `resetFields`, `actionSteps`, `keepalive`) for ONLY the targeted WebPage.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+      config,
+    });
+    return {
+      webPageNodeId: page?.id ?? intentArgs.webPageNodeId ?? intentArgs.route ?? "",
+      ...semantic,
+    };
+  },
+});
+
 export const FRONTEND_GENERATORS: ActionBodyGenerator[] = [
   designWebAppAndPagesGenerator,
   upsertWebAppGenerator,
   manageWebAppZoneGenerator,
   upsertWebPageGenerator,
+  configureWebPageRealtimeAndCleanupGenerator,
   addWebPageActionGenerator,
   removeWebPageActionGenerator,
+  removeWebPageComponentGenerator,
   renameWebPageActionGenerator,
   upsertWebPageSectionGenerator,
   upsertPageRefGenerator,

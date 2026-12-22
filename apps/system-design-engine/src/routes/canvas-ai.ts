@@ -901,6 +901,32 @@ canvasAiRouter.post("/", async (req, res) => {
               });
             }
           }
+          if (
+            event.event === "on_custom_event" &&
+            event.name === "webpage_subagent" &&
+            event.data &&
+            typeof event.data === "object"
+          ) {
+            const subData = event.data as Record<string, unknown>;
+            const subAgentName =
+              typeof subData.agent === "string" ? subData.agent : "webPageSubagent";
+            const subLabel =
+              typeof subData.label === "string" ? subData.label : "WebPage Subagent";
+            const subPhase = subData.phase === "end" ? "end" : "start";
+            emitAgentEvent({
+              phase: subPhase,
+              id: `sub_${subAgentName}_${activeAgentStep?.id ?? agentStepSeq}`,
+              agent: subAgentName,
+              label: subLabel,
+              isSubagent: true,
+              status: subPhase === "end" ? "done" : "running",
+              ...(typeof subData.detail === "string" ? { detail: subData.detail } : {}),
+              ...(typeof subData.summary === "string" ? { summary: subData.summary } : {}),
+              ...(typeof subData.startedAt === "number" ? { startedAt: subData.startedAt } : {}),
+              ...(typeof subData.finishedAt === "number" ? { finishedAt: subData.finishedAt } : {}),
+            });
+            continue;
+          }
           if (event.event === "on_chat_model_stream") {
             const chunk = event.data.chunk;
             const { reasoning: explicitReasoning, rawText } =

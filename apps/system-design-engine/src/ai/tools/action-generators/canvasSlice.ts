@@ -157,7 +157,29 @@ export function sliceFrontendContext(
       parsed.success && parsed.data.localHooks?.length
         ? ` localHooks=[${parsed.data.localHooks.map((h) => `${h.id}:${h.name}:${h.hookType}`).join(",")}]`
         : "";
-    lines.push(`WebPage ${p.id} "${label}" route="${route}" zone=${parsed.success ? parsed.data.zoneId ?? "" : ""}${pageLocalHooks} sections=[${sections}]`);
+    const accessType = parsed.success ? parsed.data.accessType ?? "public" : "public";
+    const isAuthPage = parsed.success ? Boolean(parsed.data.isAuthPage) : false;
+    lines.push(
+      `WebPage ${p.id} "${label}" route="${route}" zone=${parsed.success ? parsed.data.zoneId ?? "" : ""} access=${accessType}${isAuthPage ? " isAuthPage=true" : ""}${pageLocalHooks} sections=[${sections}]`,
+    );
+  }
+  if (targetPage && pages.length > 1) {
+    const otherSummaries = pages
+      .filter((p) => p.id !== targetPage.id)
+      .slice(0, 12)
+      .map((p) => {
+        const lbl = typeof p.data?.route === "string" && p.data.route
+          ? p.data.route
+          : typeof p.data?.label === "string"
+            ? p.data.label
+            : p.id;
+        return `${p.id}:"${lbl}"`;
+      });
+    if (otherSummaries.length > 0) {
+      lines.push(
+        `Other WebPages on canvas (do NOT copy their features onto target ${targetPage.id}): [${otherSummaries.join(", ")}]`,
+      );
+    }
   }
 
   const hookNodes = nodes.filter((n) => n.type === "hook");

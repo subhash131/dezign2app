@@ -63,6 +63,7 @@ import {
   ALL_EDGE_TOOLS,
   configureAuthTool,
   configureTransformerPackagesTool,
+  configureWebPageRealtimeAndCleanupTool,
   connectHookEdgeTool,
   designWebAppAndPagesTool,
   inspectCanvasGraphTool,
@@ -133,6 +134,7 @@ import {
   formatFeatureRoadmapChecklist,
   getActiveFeatureProgress,
 } from "../featureSlices";
+import { runWebPageCoordinatorStep } from "./webPageSubagents";
 import type { StructuredToolInterface } from "@langchain/core/tools";
 
 export const MAX_ARCHITECT_DISPATCHES = 16;
@@ -398,12 +400,13 @@ STRICT RULES:
   },
   webPage: {
     nodeName: "webPageAgent",
-    architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (routes, zone layouts, page sections, hookRefs & localHooks, UI actions/components, rendered stateObjects[], and Webpage Studio v2 node trees).`,
-    fallbackPattern: /\b(webpage|web\s*page|page|layout|section|button|action|ui|click|submit|form|studio|frame|responsive|sidebar|topbar)\b/i,
+    architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (coordinated across Route/Access, Sections/Hooks/Actions, Realtime/UnmountCleanup, and Studio subagents).`,
+    fallbackPattern: /\b(webpage|web\s*page|page|layout|section|button|action|ui|click|submit|form|studio|frame|responsive|sidebar|topbar|unmount|cleanup)\b/i,
     tools: [
       inspectCanvasGraphTool,
       inspectStudioTreeTool,
       upsertWebPageTool,
+      configureWebPageRealtimeAndCleanupTool,
       addWebPageActionTool,
       removeWebPageActionTool,
       removeWebPageComponentTool,
@@ -418,19 +421,16 @@ STRICT RULES:
       upsertPageRefTool,
       patchNodeDataTool,
     ],
-    systemPrompt: `You are the **WebPageNode Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_WEB_PAGE}\`, \`${BACKEND_NODE_PAGE_REF}\`, page \`sections[]\`, \`actions[]\`, section \`hookRefs[]\` / \`localHooks[]\`, page \`localHooks[]\`, Webpage Studio v2 trees (\`StudioFrameNode\`/\`StudioComponentNode\`/\`StudioChildrenSlotNode\`), and WebPage \`websocketEnabled\` / \`websocketListeners[]\` / \`webrtcEnabled\` / \`webrtcListeners[]\`.
+    systemPrompt: `You are the **WebPageNode Specialist Coordinator**.
+You delegate \`${BACKEND_NODE_WEB_PAGE}\` work to focused subagents covering:
+1. **Route, Params, Protection & Layout** (\`upsert_web_page\`, \`upsert_page_ref\`)
+2. **Sections, Rendered State, Hooks & Actions** (\`upsert_web_page_section\`, \`add_web_page_action\`, \`remove_web_page_action\`, \`remove_web_page_component\`, \`rename_web_page_action\`, \`connect_hook_edge\`)
+3. **Realtime & Page Unmount Cleanup** (\`configure_web_page_realtime_and_cleanup\`)
+4. **Webpage Studio v2 Visual Layout & Theme** (\`inspect_studio_tree\`, \`upsert_studio_tree\`, \`mutate_studio_node\`, \`upsert_studio_theme_and_components\`)
 STRICT RULES:
-1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`. **NEVER create \`WebPageNode\`s for \`/api/*\` paths** (e.g. \`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/callback\`, \`/api/auth/signout\`) — \`/api/*\` are API route handlers, NOT UI pages; Better Auth's catch-all \`/api/auth/[...all]\` route is auto-generated when \`AuthNode\` connects to \`WebAppNode\`.
-2. **Better Auth Client Flows on WebPages**: For login, signup, sign-out, OAuth social sign-in, or org actions inside \`actions[]\` (e.g. on \`/login\`, \`/register\`, or a layout sidebar/topbar), ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInEmail"\`, \`"signUpEmail"\`, \`"signOut"\`, \`"signInSocial"\`, \`"setActiveOrg"\`, \`"leaveOrg"\`, \`"getSession"\`, with \`authEmailSource\`/\`authPasswordSource\`/\`authNameSource\`/\`authCallbackUrl\` and \`onSuccessSteps\`/\`onErrorSteps\`), which compile to \`authClient.*\` calls — NEVER use \`type: "api_call"\` to \`/api/auth/*\`. Note that \`/login\` and \`/register\` pages without custom sections automatically render Better Auth's built-in \`authClient\` form.
-3. For single button/action additions on an existing section, prefer \`add_web_page_action\`. For WebSocket or WebRTC emit actions, pass \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (\`type: "websocket_emit"\`) or \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (\`type: "webrtc_emit"\`). For auth button actions, pass \`authOperation\`.
-3. To remove a UI component from a WebPage or layout section (e.g. \`AppTopbar\`, \`topbar\`, \`sidebar\`, \`card\`, \`button\`), ALWAYS call \`remove_web_page_component\` — NEVER use \`upsert_web_page_section\` (which only merges/adds components and does not delete them) or \`remove_graph_element\`.
-4. To **move** a UI component or action from one section to another on a WebPage or layout, ALWAYS perform BOTH steps: remove it from the source section (\`remove_web_page_component\` / \`remove_web_page_action\`) AND add it (preserving its \`componentBindings[]\`, \`actions[]\`, and \`actionSteps[]\`) to the destination section via \`upsert_web_page_section\` (or \`add_web_page_action\`).
-5. For WebPage inbound WebSocket subscriptions, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
-6. \`section.stateObjects[]\` ("Rendered Store State (Zustand)") is ONLY for **which \`StateStoreNode\` variables to render on the UI** (wired \`store-field-out-<fieldId>\` -> \`section-state-in-<secId>-<stId>\`). Background state management variables remain on \`StateStoreNode\` (\`upsert_state_store\`) and are manipulated in \`actions[]\` (\`state_mutation\` -> \`store-field-in-<fieldId>\`). Whenever adding rendered state variables to \`section.stateObjects[]\`, ensure the backing \`StateStoreNode\` exists (via \`upsert_state_store\` or \`storeName\`/\`storeId\` — \`upsert_web_page_section\` also auto-creates/updates it). To remove or clear \`section.stateObjects[]\`, call \`upsert_web_page_section\` with \`removeStateNames: [...]\` or \`clearStateObjects: true\`.
-7. **Section & Page Hooks**: Put component-local React hooks (\`useState\`, \`useMemo\`, \`useCallback\`, \`useRef\`, \`useReducer\`, \`useEffect\`, \`useContext\`) in \`section.localHooks[]\` (via \`upsert_web_page_section\`) or page \`localHooks[]\` (via \`upsert_web_page\`). To include a shared App/Zone \`HookNode\` item inside a section, pass \`hookRefs: [{ hookNodeId, hookId | hookName }]\` to \`upsert_web_page_section\` (or call \`connect_hook_edge\` / \`upsert_custom_hook\` with \`attachToSections\`), which wires \`hook-out-<hookId>\` -> \`section-hook-in:<sectionId>:<hookId>\`. Use \`type: "hook_call"\` in \`actionSteps[]\` to call \`useState\` setters, \`useReducer\` dispatch, or custom hook functions.
-8. **Component Props**: Set \`propMappings.labelBinding\` for button/element text and \`propMappings.extraProps\` for \`disabled\`, \`loading\`, \`variant\`, \`className\`, \`data-*\`, \`aria-*\`, or custom attrs (never bind \`stateName\`/\`valueStateName\` on \`button\`).
-9. **Webpage Studio v2 Layout & Design**: When the user asks for visual layout structure, Flexbox/Grid frames, responsive tablet/mobile overrides, styling, theme tokens, or editing the Studio canvas, use \`inspect_studio_tree\` first, then \`upsert_studio_tree\` (full tree/subtree) or \`mutate_studio_node\` (insert/update/move/wrap/unwrap/group/duplicate/delete, including \`slotKey\` for composite components). Define actions/state via \`upsert_web_page_section\` / \`upsert_state_store\` before binding them in Studio, and always preserve \`children-slot\` on \`isLayout: true\` nodes.`,
+1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`. **NEVER create \`WebPageNode\`s for \`/api/*\` paths** — Better Auth's \`/api/auth/[...all]\` handles auth endpoints automatically.
+2. **Better Auth & Auth Page Isolation**: For login/signup/signout actions inside \`actions[]\`, ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInEmail"\`, \`"signUpEmail"\`, \`"signOut"\`, \`"signInSocial"\`, etc.) — NEVER \`api_call\` to \`/api/auth/*\`. NEVER add non-auth domain/chat state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages (\`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).
+3. Keep \`section.stateObjects[]\` strictly for UI-rendered \`StateStoreNode\` variables and background state on \`StateStoreNode\`; use \`configure_web_page_realtime_and_cleanup\` for \`websocketListeners\`, \`webrtcListeners\`, \`realtimeConnections\`, and \`unmountCleanup\`.`,
   },
   stateStore: {
     nodeName: "stateStoreAgent",
@@ -911,6 +911,18 @@ Return ONLY valid JSON:
   };
 
   function createSpecialistNode(kind: SpecialistAgentKind) {
+    if (kind === "webPage") {
+      return async (
+        state: typeof GraphAnnotation.State,
+        config: RunnableConfig,
+      ) =>
+        runWebPageCoordinatorStep({
+          state,
+          config,
+          builderLlm,
+          loadFreshCanvasContext,
+        });
+    }
     const cfg = SPECIALIST_CONFIGS[kind];
     return async (
       state: typeof GraphAnnotation.State,

@@ -18,6 +18,7 @@ import {
   sanitizeServiceEndpointRoute,
 } from "../../routeNaming";
 import { isPlainObject, readPlainObjectArray } from "../helpers";
+import { detectAuthPageDomainPollution } from "./authPageGuard";
 import {
   buildWiredEdgeKeySet,
   resolveTargetWebPage,
@@ -156,6 +157,28 @@ export const addWebPageActionTool = tool(
         .map((n) => `${n.id} (${String(n.data?.label || n.data?.route || "Page")})`)
         .join(", ");
       return `Error: webPage "${input.webPageNodeId}" not found.${available ? ` Available webPage nodeIds: ${available}` : ""}`;
+    }
+
+    const authGuard = detectAuthPageDomainPollution({
+      page,
+      actionNames: [input.actionName],
+      componentTypes: input.componentType ? [input.componentType] : [],
+      actionStepTypes: [
+        ...(input.websocketNodeId || input.websocketEmitterId || input.websocketEmitterName
+          ? ["websocket_emit"]
+          : []),
+        ...(input.webrtcNodeId || input.webrtcEmitterId || input.webrtcEmitterName
+          ? ["webrtc_emit"]
+          : []),
+      ],
+      userText,
+    });
+    if (!authGuard.ok) {
+      return JSON.stringify({
+        ok: false,
+        error: authGuard.error,
+        message: authGuard.message,
+      });
     }
 
     const prevSections = readPlainObjectArray(page.data?.sections);

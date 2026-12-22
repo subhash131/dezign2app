@@ -309,6 +309,9 @@ export interface SpecialistTaskSpec {
   specialist: SpecialistAgentKind;
   instruction: string;
   targetNodeIds?: string[];
+  activeWebPageSubagent?: string;
+  webPageSubagentQueue?: string[];
+  webPageSubagentSummaries?: string[];
 }
 
 export interface ArchitectDispatchStepRecord {

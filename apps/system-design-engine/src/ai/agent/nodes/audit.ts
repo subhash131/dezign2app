@@ -25,6 +25,7 @@ import {
   isHookNodeAccessibleToPage,
   validateHookActionSteps,
 } from "../../tools/hookHelpers";
+import { detectAuthPageDomainPollution } from "../../tools/gateway-and-auth/web-page/authPageGuard";
 import { findUnmappedDbOperationArgs } from "../../tools/dbOperationBindings";
 import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
@@ -765,6 +766,33 @@ export function auditCanvasInvariants(
             `WebPage "${n.id}" page-level localHook "${ph.name}" (${ph.hookType}) is not allowed at page scope.`,
           );
         }
+      }
+
+      const authPollution = detectAuthPageDomainPollution({
+        page: n,
+        stateNames: (n.data?.sections ?? []).flatMap((sec) =>
+          (sec.stateObjects ?? []).map((st) => String(st.name || "")),
+        ),
+        hookNames: [
+          ...(Array.isArray(n.data?.localHooks) ? n.data.localHooks.map((h) => String(h.name || "")) : []),
+          ...(n.data?.sections ?? []).flatMap((sec) =>
+            Array.isArray(sec.localHooks) ? sec.localHooks.map((h) => String(h.name || "")) : [],
+          ),
+        ],
+        actionNames: (n.data?.sections ?? []).flatMap((sec) =>
+          (sec.actions ?? []).map((act) => String(act.name || "")),
+        ),
+        componentTypes: (n.data?.sections ?? []).flatMap((sec) =>
+          (sec.componentBindings ?? []).map((cb) => String(cb.componentType || "")),
+        ),
+        actionStepTypes: (n.data?.sections ?? []).flatMap((sec) =>
+          (sec.actions ?? []).flatMap((act) =>
+            (act.actionSteps ?? []).map((st) => String((st as { type?: unknown }).type || "")),
+          ),
+        ),
+      });
+      if (!authPollution.ok) {
+        warnings.push(authPollution.message);
       }
     }
     if (n.type === "hook") {

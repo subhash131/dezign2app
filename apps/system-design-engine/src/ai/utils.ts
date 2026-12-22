@@ -931,6 +931,8 @@ export function formatToolCallLog(
       return `WebApp Zone: ${safeArgs.name || safeArgs.zoneId || safeArgs.label || "Zone"}`;
     case "upsert_web_page":
       return `WebPage: ${safeArgs.label || "Page"}${safeArgs.route ? ` (${safeArgs.route})` : ""}`;
+    case "configure_web_page_realtime_and_cleanup":
+      return `Page Realtime & Cleanup: ${safeArgs.webPageNodeId || "Page"}`;
     case "add_web_page_action":
       return `Page Action: ${safeArgs.buttonLabel || safeArgs.actionName || safeArgs.name || "Action"}`;
     case "remove_web_page_action":
