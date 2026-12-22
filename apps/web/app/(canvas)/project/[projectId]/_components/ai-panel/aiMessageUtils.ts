@@ -1,9 +1,10 @@
-import type { DirectEditPlanStep } from "@workspace/types";
+import type { AgentTraceStep, DirectEditPlanStep } from "@workspace/types";
 
 export type MessageSegment =
   | { kind: "text"; content: string }
   | { kind: "tools"; items: ToolActivityItem[] }
-  | { kind: "plan"; steps: DirectEditPlanStep[] };
+  | { kind: "plan"; steps: DirectEditPlanStep[] }
+  | { kind: "trace"; steps: AgentTraceStep[] };
 
 export type ToolCategory =
   | "gateway"
@@ -36,6 +37,58 @@ export interface ToolActivityItem {
 const TOOL_LINE_REGEX = /^\*(🔧 Tool used|⏳ Tool running|❌ Tool failed): `([^`]+)`\*(.*)$/;
 const TOOL_DETAIL_REGEX = /<!--\s*TOOL_DETAIL:([\s\S]*?)\s*-->/;
 const PLAN_STEPS_REGEX = /^<!--\s*PLAN_STEPS:([\s\S]*?)\s*-->$/;
+const AGENT_TRACE_REGEX = /^<!--\s*AGENT_TRACE:([\s\S]*?)\s*-->$/;
+
+export function encodeAgentTraceComment(steps: readonly AgentTraceStep[]): string {
+  if (!Array.isArray(steps) || steps.length === 0) return "";
+  try {
+    const json = JSON.stringify({ steps }).replace(/-->/g, "--\\u003E");
+    return `<!-- AGENT_TRACE:${json} -->`;
+  } catch {
+    return "";
+  }
+}
+
+export function upsertAgentTraceInContent(
+  content: string,
+  steps: readonly AgentTraceStep[],
+): string {
+  const marker = encodeAgentTraceComment(steps);
+  if (!marker) return content;
+  const lineRegex = /^<!--\s*AGENT_TRACE:[\s\S]*?\s*-->$/m;
+  if (lineRegex.test(content)) {
+    return content.replace(lineRegex, marker);
+  }
+  return content ? `${marker}\n${content}` : `${marker}\n`;
+}
+
+export function finalizePendingAgentTrace(
+  steps: readonly AgentTraceStep[],
+  failureReason?: string,
+): AgentTraceStep[] {
+  const now = Date.now();
+  return steps.map((step) => {
+    const nextTools = step.tools?.map((tool) =>
+      tool.status === "running"
+        ? {
+            ...tool,
+            status: (failureReason ? "error" : "done") as "error" | "done",
+            ...(failureReason && !tool.error ? { error: failureReason } : {}),
+          }
+        : tool,
+    );
+    if (step.status !== "running") {
+      return nextTools ? { ...step, tools: nextTools } : step;
+    }
+    return {
+      ...step,
+      status: failureReason ? "error" : "done",
+      finishedAt: step.finishedAt ?? now,
+      ...(failureReason && !step.summary ? { summary: failureReason } : {}),
+      ...(nextTools ? { tools: nextTools } : {}),
+    };
+  });
+}
 
 export function encodePlanStepsComment(steps: readonly DirectEditPlanStep[]): string {
   if (!Array.isArray(steps) || steps.length === 0) return "";
@@ -219,6 +272,24 @@ export function parseAssistantMessageSegments(content: string): MessageSegment[]
 
   for (const line of lines) {
     const trimmedLine = line.trim();
+    const traceMatch = trimmedLine.match(AGENT_TRACE_REGEX);
+    if (traceMatch?.[1]) {
+      flushTools();
+      flushText();
+      try {
+        const parsed = JSON.parse(traceMatch[1]) as { steps?: unknown };
+        if (Array.isArray(parsed.steps) && parsed.steps.length > 0) {
+          segments.push({
+            kind: "trace",
+            steps: parsed.steps as AgentTraceStep[],
+          });
+        }
+      } catch {
+        // Ignore malformed agent trace marker
+      }
+      continue;
+    }
+
     const planMatch = trimmedLine.match(PLAN_STEPS_REGEX);
     if (planMatch?.[1]) {
       flushTools();

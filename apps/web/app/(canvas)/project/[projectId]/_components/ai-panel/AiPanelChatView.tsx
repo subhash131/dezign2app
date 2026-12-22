@@ -44,6 +44,7 @@ import {
 import { isAssistantErrorMessage } from "./chatSessionState";
 import { ToolActivityGroup } from "./ToolActivityGroup";
 import { PlanStepsCard } from "./PlanStepsCard";
+import { AgentTraceCard } from "./AgentTraceCard";
 import { MermaidDiagram } from "./MermaidDiagram";
 import {
   AiModelSelector,
@@ -617,6 +618,11 @@ export function AiPanelChatView({
             msg.role === "assistant"
               ? parseAssistantMessageSegments(msg.content)
               : [];
+          const hasTraceWithTools = segments.some(
+            (seg) =>
+              seg.kind === "trace" &&
+              seg.steps.some((s) => (s.tools?.length ?? 0) > 0),
+          );
           const hasNodeAdditions = hasNodeAddingTools(segments);
           const showLayoutChip =
             msg.role === "assistant" &&
@@ -750,18 +756,26 @@ export function AiPanelChatView({
                 ) : (
                   <div className="space-y-1.5">
                     {segments.map((seg, sIdx) =>
-                      seg.kind === "plan" ? (
+                      seg.kind === "trace" ? (
+                        <AgentTraceCard
+                          key={`trace-${sIdx}`}
+                          steps={seg.steps}
+                          isStreaming={Boolean(msg.isStreaming)}
+                        />
+                      ) : seg.kind === "plan" ? (
                         <PlanStepsCard
                           key={`plan-${sIdx}`}
                           steps={seg.steps}
                           isStreaming={Boolean(msg.isStreaming)}
                         />
                       ) : seg.kind === "tools" ? (
-                        <ToolActivityGroup
-                          key={`tools-${sIdx}`}
-                          items={seg.items}
-                          isStreaming={Boolean(msg.isStreaming && sIdx === segments.length - 1)}
-                        />
+                        hasTraceWithTools ? null : (
+                          <ToolActivityGroup
+                            key={`tools-${sIdx}`}
+                            items={seg.items}
+                            isStreaming={Boolean(msg.isStreaming && sIdx === segments.length - 1)}
+                          />
+                        )
                       ) : (
                         <div
                           key={`text-${sIdx}`}

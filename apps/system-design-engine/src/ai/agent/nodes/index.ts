@@ -1,4 +1,8 @@
-import { SupportedChatModel, TieredChatModels } from "../../llmFactory";
+import {
+  type LlmRuntimeOverride,
+  SupportedChatModel,
+  TieredChatModels,
+} from "../../llmFactory";
 import { createCanvasBuilderNodes } from "./canvasBuilders";
 import { createChatNode } from "./chat";
 import { createIntentIdentifierNode } from "./intent";
@@ -75,9 +79,10 @@ export function createAgentNodes(
 
 export function createRequirementsAndPlanNodes(
   llmOrModels: SupportedChatModel | TieredChatModels,
+  llmOverride?: LlmRuntimeOverride,
 ) {
   const models = normalizeModels(llmOrModels);
   return {
-    ...createMiniWorkflowNodes(models.router, models.planner),
+    ...createMiniWorkflowNodes(models.router, models.planner, llmOverride),
   };
 }

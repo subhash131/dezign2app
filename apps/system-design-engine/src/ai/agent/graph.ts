@@ -20,7 +20,7 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
   const models = createTieredModels(llmOverride);
 
   const agentNodes = createAgentNodes(models);
-  const reqPlanNodes = createRequirementsAndPlanNodes(models);
+  const reqPlanNodes = createRequirementsAndPlanNodes(models, llmOverride);
 
   const workflow = new StateGraph(GraphAnnotation)
     .addNode("intentIdentifier", agentNodes.intentIdentifier)

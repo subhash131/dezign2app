@@ -330,12 +330,13 @@ function resolveModelForRole(
 function resolveDefaultMaxTokens(role?: AiModelRole): number {
   switch (role) {
     case "router":
-      return 512;
+      return 1536;
     case "chat":
+      return 1536;
     case "verifier":
-      return 1024;
+      return 2048;
     case "planner":
-      return 4096;
+      return 8192;
     case "builder":
     default:
       return 8192;
@@ -599,18 +600,8 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
   );
 
   try {
-    const needsReasoningNormalization =
-      config.provider === "ollama" ||
-      config.provider === "openrouter" ||
-      config.provider === "lmstudio" ||
-      config.provider === "vllm" ||
-      config.provider === "local" ||
-      isLocalBaseUrl(baseURL);
-
     const debugFetch = createDebugFetch();
-    const requestFetch = needsReasoningNormalization
-      ? createReasoningNormalizingFetch(debugFetch)
-      : debugFetch;
+    const requestFetch = createReasoningNormalizingFetch(debugFetch);
 
     return new ChatOpenAICompletions({
       apiKey,
@@ -647,20 +638,20 @@ export function createTieredModels(override?: LlmRuntimeOverride): TieredChatMod
     router: createChatModel({
       role: "router",
       temperature: 0,
-      maxTokens: 512,
+      maxTokens: 1536,
       streaming: false,
       thinkingEnabled: false,
       llmOverride: override,
     }),
-    chat: createChatModel({ role: "chat", temperature: 0.2, maxTokens: 1024, llmOverride: override }),
+    chat: createChatModel({ role: "chat", temperature: 0.2, maxTokens: 1536, llmOverride: override }),
     verifier: createChatModel({
       role: "verifier",
       temperature: 0,
-      maxTokens: 1024,
+      maxTokens: 2048,
       streaming: false,
       llmOverride: override,
     }),
-    planner: createChatModel({ role: "planner", temperature: 0, maxTokens: 4096, llmOverride: override }),
+    planner: createChatModel({ role: "planner", temperature: 0, maxTokens: 8192, llmOverride: override }),
     builder: createChatModel({ role: "builder", temperature: 0, maxTokens: 8192, llmOverride: override }),
   };
 }

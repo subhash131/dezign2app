@@ -10,12 +10,13 @@ import {
   ImplementationPlanState,
   RequirementsState,
 } from "../../state";
-import { SupportedChatModel } from "../../llmFactory";
 import {
-  formatLiveCanvasBlock,
-  formatReferencedEntitiesBlock,
-  PLATFORM_STACK_CAPABILITIES,
-} from "../../prompts/canvasContext";
+  createChatModel,
+  type LlmRuntimeOverride,
+  type SupportedChatModel,
+} from "../../llmFactory";
+import { stripInlineThinkTags } from "../../reasoningStream";
+import { formatLiveCanvasBlock, formatReferencedEntitiesBlock, PLATFORM_STACK_CAPABILITIES } from "../../prompts/canvasContext";
 import { getConvexClient } from "../../utils";
 import { invokeStructuredOutputLLM, invokeTextOnlyLLM, sanitizeMessages } from "../utils";
 
@@ -370,6 +371,7 @@ function parseMiniClarifyJson(raw: string): z.infer<typeof miniClarifyResponseSc
 export function createMiniWorkflowNodes(
   routerLlm: SupportedChatModel,
   plannerLlm: SupportedChatModel,
+  llmOverride?: LlmRuntimeOverride,
 ) {
   async function persistRequirements(
     state: typeof GraphAnnotation.State,
@@ -621,12 +623,46 @@ Keep each bullet concise (1–2 lines) and readable. End with a blank line follo
     );
 
     const recentMsgs = sanitizeMessages(state.messages.slice(-8));
-    const response = await invokeTextOnlyLLM(
+    const cleanDesignContent = (raw: BaseMessage | undefined): string =>
+      stripInlineThinkTags(extractTextContent(raw))
+        .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
+        .trim();
+
+    let response = await invokeTextOnlyLLM(
       plannerLlm,
       [designPrompt, ...recentMsgs],
       config,
     );
-    const content = extractTextContent(response).replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "").trim();
+    let content = cleanDesignContent(response);
+    if (!content) {
+      let fallbackLlm: SupportedChatModel = routerLlm;
+      try {
+        fallbackLlm = createChatModel({
+          role: "planner",
+          temperature: 0,
+          maxTokens: 8192,
+          streaming: false,
+          thinkingEnabled: false,
+          llmOverride,
+        });
+      } catch {
+        fallbackLlm = routerLlm;
+      }
+      const compactPrompt = new HumanMessage(
+        `Draft a concise Markdown system design for this request:\nFunctional: ${req.functional.join("; ") || "none"}\nNon-Functional: ${req.nonFunctional.join("; ") || "none"}\nAssumptions: ${req.assumptions.join("; ") || "none"}\n\nInclude Auth & Access, API & Data Flow, Planned Canvas Changes (Web Pages, PostgreSQL Data & TypeScript Services, Realtime/WebSocket if needed), and Verification Criteria. End with: "Reply **approve** to implement this design, or tell me what to adjust."`,
+      );
+      response = await invokeTextOnlyLLM(
+        fallbackLlm,
+        [designPrompt, compactPrompt],
+        config,
+      );
+      content = cleanDesignContent(response);
+    }
+    if (!content) {
+      throw new Error(
+        "Design Planner returned an empty response from the model. Please retry or check your model configuration.",
+      );
+    }
     const implementationPlan: ImplementationPlanState = {
       content,
       status: "proposed",

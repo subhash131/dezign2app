@@ -11,6 +11,7 @@ import {
   startChatSessionStream,
   stopChatSessionStream,
 } from "../chatSessionState";
+import { parseAssistantMessageSegments } from "../aiMessageUtils";
 import { useCanvasAiAssistant } from "../useCanvasAiAssistant";
 import type { Message } from "../types";
 
@@ -493,5 +494,162 @@ describe("useCanvasAiAssistant session isolation", () => {
     );
     expect(errMsgsAfterSync).toHaveLength(1);
     expect(errMsgsAfterSync[0]?.id).toBe("a1");
+  });
+
+  it("tracks live agent_event orchestrator and subagent steps with nested tools during streaming", async () => {
+    const chatA = "chat_trace" as Id<"project_chats">;
+    const addMessage = vi.fn().mockResolvedValue("msg_trace_1");
+    const createChat = vi.fn();
+    const updateChatTitleMutation = vi.fn().mockResolvedValue(null);
+    const setActiveChatId = vi.fn();
+    let ctrlRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const encoder = new TextEncoder();
+
+    global.fetch = vi.fn().mockImplementation(() => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          ctrlRef = controller;
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "application/x-ndjson" },
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const { result } = renderHook(() =>
+      useCanvasAiAssistant({
+        projectId: "proj_1",
+        activeChatId: chatA,
+        activeSessionKey: chatA,
+        setActiveChatId,
+        convexMessages: [],
+        persistedMessages: [],
+        createChat,
+        addMessage,
+        updateChatTitleMutation,
+      }),
+    );
+
+    act(() => {
+      result.current.setInput("Build Slack schema");
+    });
+
+    await act(async () => {
+      void result.current.handleSubmit();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(ctrlRef).not.toBeNull());
+
+    act(() => {
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "agent_event",
+            phase: "start",
+            id: "agent_1_databaseAgent",
+            agent: "databaseAgent",
+            label: "Database Specialist",
+            isSubagent: true,
+            detail: "Create workspace and message tables",
+          })}\n`,
+        ),
+      );
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "tool_call",
+            id: "tc_1",
+            name: "upsert_database_and_entity",
+            message: "Schema DB/Entity: workspaces, messages",
+            agentStepId: "agent_1_databaseAgent",
+          })}\n`,
+        ),
+      );
+    });
+
+    await vi.waitFor(() =>
+      expect(result.current.streamingStatus).toBe("Applying: upsert_database_and_entity..."),
+    );
+
+    const assistantMsg = result.current.messages.find(
+      (m) => m.role === "assistant",
+    );
+    const midSegments = parseAssistantMessageSegments(
+      assistantMsg?.content ?? "",
+    );
+    expect(midSegments[0]).toEqual({
+      kind: "trace",
+      steps: [
+        expect.objectContaining({
+          id: "agent_1_databaseAgent",
+          label: "Database Specialist",
+          status: "running",
+          isSubagent: true,
+          tools: [
+            expect.objectContaining({
+              id: "tc_1",
+              name: "upsert_database_and_entity",
+              status: "running",
+            }),
+          ],
+        }),
+      ],
+    });
+
+    await act(async () => {
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "tool_result",
+            id: "tc_1",
+            name: "upsert_database_and_entity",
+            message: "Schema DB/Entity: workspaces, messages",
+            status: "success",
+            agentStepId: "agent_1_databaseAgent",
+          })}\n`,
+        ),
+      );
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "agent_event",
+            phase: "end",
+            id: "agent_1_databaseAgent",
+            agent: "databaseAgent",
+            label: "Database Specialist",
+            isSubagent: true,
+            status: "done",
+            summary: "Created 2 PostgreSQL tables",
+          })}\n`,
+        ),
+      );
+      ctrlRef!.close();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(result.current.isLoading).toBe(false));
+    const finalSegments = parseAssistantMessageSegments(
+      addMessage.mock.calls.at(-1)?.[0]?.content ?? "",
+    );
+    expect(finalSegments[0]).toEqual({
+      kind: "trace",
+      steps: [
+        expect.objectContaining({
+          id: "agent_1_databaseAgent",
+          status: "done",
+          summary: "Created 2 PostgreSQL tables",
+          tools: [
+            expect.objectContaining({
+              id: "tc_1",
+              status: "done",
+            }),
+          ],
+        }),
+      ],
+    });
   });
 });

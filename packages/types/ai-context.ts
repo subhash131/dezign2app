@@ -360,3 +360,26 @@ export interface DirectEditPlanStep {
   target?: string;
   status: DirectEditStepStatus;
 }
+
+export type AgentTraceStatus = "running" | "done" | "error";
+
+export interface AgentTraceToolCall {
+  id?: string;
+  name: string;
+  summary: string;
+  status: AgentTraceStatus;
+  error?: string;
+}
+
+export interface AgentTraceStep {
+  id: string;
+  agent: string;
+  label: string;
+  status: AgentTraceStatus;
+  isSubagent?: boolean;
+  detail?: string;
+  summary?: string;
+  startedAt?: number;
+  finishedAt?: number;
+  tools?: AgentTraceToolCall[];
+}

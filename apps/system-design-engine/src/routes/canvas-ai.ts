@@ -41,6 +41,163 @@ import {
 
 const NON_MUTATION_TOOL_NAMES = new Set(["inspect_canvas_graph", "deliver_response"]);
 
+const AGENT_NODE_META: Record<string, { label: string; isSubagent: boolean }> = {
+  intentIdentifier: { label: "Understanding request", isSubagent: false },
+  chatAgent: { label: "Architecture Assistant", isSubagent: false },
+  miniClarifyAgent: { label: "Requirements Clarifier", isSubagent: false },
+  miniDesignAgent: { label: "Design Planner", isSubagent: false },
+  approveMiniDesign: { label: "Locking approved design", isSubagent: false },
+  architectOrchestrator: { label: "Canvas Architect", isSubagent: false },
+  databaseAgent: { label: "Database Specialist", isSubagent: true },
+  cacheAgent: { label: "Cache & Vector Specialist", isSubagent: true },
+  storageAgent: { label: "Object Storage Specialist", isSubagent: true },
+  messagingAgent: { label: "Messaging & Queue Specialist", isSubagent: true },
+  websocketAgent: { label: "Realtime (WS/WebRTC) Specialist", isSubagent: true },
+  transformerAgent: { label: "Transformer Specialist", isSubagent: true },
+  langgraphAgent: { label: "LangGraph AI Specialist", isSubagent: true },
+  serviceAgent: { label: "Backend Service Specialist", isSubagent: true },
+  authAgent: { label: "Auth & Identity Specialist", isSubagent: true },
+  paymentsAgent: { label: "Payments Specialist", isSubagent: true },
+  emailAgent: { label: "Email Specialist", isSubagent: true },
+  gatewayExternalAgent: { label: "Gateway & External API Specialist", isSubagent: true },
+  webAppAgent: { label: "WebApp Specialist", isSubagent: true },
+  webPageAgent: { label: "WebPage Specialist", isSubagent: true },
+  stateStoreAgent: { label: "State Store Specialist", isSubagent: true },
+  browserStorageAgent: { label: "Browser Storage Specialist", isSubagent: true },
+  typesAgent: { label: "Types Specialist", isSubagent: true },
+  customHookAgent: { label: "Custom Hook Specialist", isSubagent: true },
+  edgeWiringAgent: { label: "Edge Wiring Specialist", isSubagent: true },
+  canvasAgent: { label: "Canvas Builder", isSubagent: true },
+  reflectAgent: { label: "Reviewing canvas state", isSubagent: false },
+  verifyAgent: { label: "Architecture Verifier", isSubagent: false },
+  summarizeAgent: { label: "Implementation Summarizer", isSubagent: false },
+};
+
+const SPECIALIST_KIND_TO_NODE: Record<string, string> = {
+  database: "databaseAgent",
+  cache: "cacheAgent",
+  storage: "storageAgent",
+  messaging: "messagingAgent",
+  websocket: "websocketAgent",
+  transformer: "transformerAgent",
+  langgraph: "langgraphAgent",
+  service: "serviceAgent",
+  auth: "authAgent",
+  payments: "paymentsAgent",
+  email: "emailAgent",
+  gatewayExternal: "gatewayExternalAgent",
+  webApp: "webAppAgent",
+  webPage: "webPageAgent",
+  stateStore: "stateStoreAgent",
+  browserStorage: "browserStorageAgent",
+  types: "typesAgent",
+  customHook: "customHookAgent",
+  edgeWiring: "edgeWiringAgent",
+};
+
+function summarizeAgentCompletion(
+  nodeName: string,
+  output: unknown,
+): { status: "done" | "error"; summary?: string } {
+  if (!output || typeof output !== "object") {
+    return { status: "done" };
+  }
+  const rec = output as Record<string, unknown>;
+  switch (nodeName) {
+    case "intentIdentifier": {
+      if (rec.directCanvasEdit) {
+        const domains = Array.isArray(rec.directEditDomains)
+          ? rec.directEditDomains.map(String).filter(Boolean)
+          : [];
+        return {
+          status: "done",
+          summary:
+            domains.length > 0
+              ? `Targeted canvas edit (${domains.slice(0, 3).join(", ")})`
+              : "Targeted canvas edit",
+        };
+      }
+      if (rec.intent === "CHAT" && rec.planDecision === "not_applicable") {
+        return { status: "done", summary: "Answering question" };
+      }
+      if (rec.planDecision === "approve") {
+        return { status: "done", summary: "Approved design — starting build" };
+      }
+      if (rec.planDecision === "revise") {
+        return { status: "done", summary: "Revising proposed design" };
+      }
+      return { status: "done", summary: "Routing to design workflow" };
+    }
+    case "miniClarifyAgent": {
+      const reqObj = rec.requirements as { status?: string } | undefined;
+      return {
+        status: "done",
+        summary:
+          reqObj?.status === "pending"
+            ? "Asked clarifying questions"
+            : "Confirmed requirements",
+      };
+    }
+    case "miniDesignAgent": {
+      const planObj = rec.implementationPlan as { content?: unknown } | undefined;
+      const planContent =
+        typeof planObj?.content === "string" ? planObj.content.trim() : "";
+      return planContent
+        ? { status: "done", summary: "Drafted architecture design" }
+        : { status: "error", summary: "Model returned an empty design" };
+    }
+    case "architectOrchestrator": {
+      if (rec.architectAction === "dispatch") {
+        const task = rec.activeSpecialistTask as
+          | { specialist?: string }
+          | undefined;
+        const targetNode = task?.specialist
+          ? SPECIALIST_KIND_TO_NODE[task.specialist]
+          : undefined;
+        const targetLabel =
+          (targetNode && AGENT_NODE_META[targetNode]?.label) ||
+          task?.specialist ||
+          "specialist";
+        return { status: "done", summary: `Delegating to ${targetLabel}` };
+      }
+      if (rec.architectAction === "verify") {
+        return { status: "done", summary: "Handing off to verifier" };
+      }
+      return { status: "done" };
+    }
+    case "verifyAgent": {
+      const vr = rec.verificationResult as
+        | { passed?: boolean; missingItems?: unknown[] }
+        | undefined;
+      if (vr?.passed) {
+        return { status: "done", summary: "All checks passed" };
+      }
+      const gapCount = Array.isArray(vr?.missingItems) ? vr.missingItems.length : 0;
+      return {
+        status: "done",
+        summary:
+          gapCount > 0
+            ? `Found ${gapCount} gap${gapCount === 1 ? "" : "s"} — repairing`
+            : "Requesting repair pass",
+      };
+    }
+    default: {
+      const steps = Array.isArray(rec.completedSpecialistSteps)
+        ? (rec.completedSpecialistSteps as Array<{ outcomeSummary?: string }>)
+        : undefined;
+      const lastSummary = steps?.[steps.length - 1]?.outcomeSummary;
+      if (typeof lastSummary === "string" && lastSummary.trim()) {
+        const clean = lastSummary.trim();
+        return {
+          status: "done",
+          summary: clean.length > 140 ? `${clean.slice(0, 137)}...` : clean,
+        };
+      }
+      return { status: "done" };
+    }
+  }
+}
+
 type MessageFieldValue = string | number | boolean | null | undefined | object;
 
 function getMessageProp(obj: object, key: string): MessageFieldValue {
@@ -602,22 +759,54 @@ canvasAiRouter.post("/", async (req, res) => {
       const suppressedReasoningNodes = new Set<string>();
       const pendingToolCalls = new Map<
         string,
-        { name: string; message: string; args?: Record<string, unknown> }
+        { name: string; message: string; args?: Record<string, unknown>; agentStepId?: string }
       >();
       const executedArgsByToolName = new Map<string, Record<string, unknown>[]>();
       let emittedAnyText = false;
       let lastEmittedPlanStepsJson = "";
+      let agentStepSeq = 0;
+      let activeAgentStep: {
+        id: string;
+        agent: string;
+        label: string;
+        isSubagent: boolean;
+      } | null = null;
+      const emitAgentEvent = (payload: Record<string, unknown>) => {
+        if (clientDisconnected || res.writableEnded) return;
+        res.write(JSON.stringify({ type: "agent_event", ...payload }) + "\n");
+      };
+      const closeActiveAgentStep = (opts?: {
+        status?: "done" | "error";
+        summary?: string;
+      }) => {
+        if (!activeAgentStep) return;
+        emitAgentEvent({
+          phase: "end",
+          id: activeAgentStep.id,
+          agent: activeAgentStep.agent,
+          label: activeAgentStep.label,
+          isSubagent: activeAgentStep.isSubagent,
+          status: opts?.status ?? "done",
+          ...(opts?.summary ? { summary: opts.summary } : {}),
+          finishedAt: Date.now(),
+        });
+        activeAgentStep = null;
+      };
       const toolOutcomes: Array<{
         name: string;
         message: string;
         isError: boolean;
         error?: string;
       }> = [];
-      const emitText = (content: string) => {
-        if (!content) return;
-        if (!emittedAnyText && !content.trim()) return;
+      const emitText = (content: string, sourceNode?: string) => {
+        if (!content) return false;
+        if (!emittedAnyText && !content.trim()) return false;
         emittedAnyText = true;
+        if (sourceNode) {
+          streamedTextNodes.add(sourceNode);
+        }
         res.write(JSON.stringify({ type: "text", content }) + "\n");
+        return true;
       };
 
       try {
@@ -631,6 +820,51 @@ canvasAiRouter.post("/", async (req, res) => {
             continue;
           }
           const nodeName = event.metadata?.langgraph_node;
+          if (
+            event.event === "on_chain_start" &&
+            nodeName &&
+            event.name === nodeName &&
+            AGENT_NODE_META[nodeName]
+          ) {
+            if (!activeAgentStep || activeAgentStep.agent !== nodeName) {
+              closeActiveAgentStep({ status: "done" });
+              const meta = AGENT_NODE_META[nodeName];
+              const stepId = `agent_${++agentStepSeq}_${nodeName}`;
+              const inputObj =
+                event.data?.input && typeof event.data.input === "object"
+                  ? (event.data.input as Record<string, unknown>)
+                  : undefined;
+              const taskObj =
+                inputObj?.activeSpecialistTask &&
+                typeof inputObj.activeSpecialistTask === "object"
+                  ? (inputObj.activeSpecialistTask as { instruction?: unknown })
+                  : undefined;
+              const rawDetail =
+                typeof taskObj?.instruction === "string"
+                  ? taskObj.instruction.trim()
+                  : undefined;
+              const detail =
+                rawDetail && rawDetail.length > 180
+                  ? `${rawDetail.slice(0, 177)}...`
+                  : rawDetail;
+              activeAgentStep = {
+                id: stepId,
+                agent: nodeName,
+                label: meta.label,
+                isSubagent: meta.isSubagent,
+              };
+              emitAgentEvent({
+                phase: "start",
+                id: stepId,
+                agent: nodeName,
+                label: meta.label,
+                isSubagent: meta.isSubagent,
+                status: "running",
+                ...(detail ? { detail } : {}),
+                startedAt: Date.now(),
+              });
+            }
+          }
           if (event.event === "on_chat_model_stream") {
             const chunk = event.data.chunk;
             const { reasoning: explicitReasoning, rawText } =
@@ -663,10 +897,7 @@ canvasAiRouter.post("/", async (req, res) => {
             }
 
             if (split.text) {
-              if (nodeName) {
-                streamedTextNodes.add(nodeName);
-              }
-              emitText(split.text);
+              emitText(split.text, nodeName);
             }
           } else if (event.event === "on_chat_model_end") {
             const splitterKey = nodeName || "__default__";
@@ -693,14 +924,15 @@ canvasAiRouter.post("/", async (req, res) => {
                 leftover.text &&
                 (!nodeName || STREAMING_TEXT_NODES.has(nodeName))
               ) {
-                emitText(leftover.text);
+                emitText(leftover.text, nodeName);
               }
             }
-            if (
-              nodeName &&
-              !STREAMING_TEXT_NODES.has(nodeName) &&
-              nodeName !== "reflectAgent"
-            ) {
+            const canEmitTools =
+              !nodeName ||
+              STREAMING_TEXT_NODES.has(nodeName) ||
+              nodeName === "reflectAgent" ||
+              Boolean(AGENT_NODE_META[nodeName]?.isSubagent);
+            if (!canEmitTools) {
               continue;
             }
             const output = event.data?.output;
@@ -716,11 +948,13 @@ canvasAiRouter.post("/", async (req, res) => {
               logger.info(
                 `[canvas-ai] tool_call node=${nodeName || "unknown"} id=${callId || "none"} name=${name} summary="${message}"`,
               );
+              const currentAgentStepId = activeAgentStep?.id;
               if (callId) {
                 pendingToolCalls.set(callId, {
                   name,
                   message,
                   ...(previewArgs ? { args: previewArgs } : {}),
+                  ...(currentAgentStepId ? { agentStepId: currentAgentStepId } : {}),
                 });
               }
               res.write(
@@ -729,6 +963,8 @@ canvasAiRouter.post("/", async (req, res) => {
                   ...(callId ? { id: callId } : {}),
                   name,
                   message,
+                  ...(currentAgentStepId ? { agentStepId: currentAgentStepId } : {}),
+                  ...(activeAgentStep ? { agent: activeAgentStep.agent } : {}),
                   ...(previewArgs ? { args: previewArgs } : {}),
                 }) + "\n",
               );
@@ -803,6 +1039,7 @@ canvasAiRouter.post("/", async (req, res) => {
                 isError: outcome.isError,
                 ...(outcome.error ? { error: outcome.error } : {}),
               });
+              const resultAgentStepId = pending?.agentStepId ?? activeAgentStep?.id;
               res.write(
                 JSON.stringify({
                   type: "tool_result",
@@ -810,6 +1047,8 @@ canvasAiRouter.post("/", async (req, res) => {
                   name,
                   message,
                   status: outcome.isError ? "error" : "success",
+                  ...(resultAgentStepId ? { agentStepId: resultAgentStepId } : {}),
+                  ...(activeAgentStep ? { agent: activeAgentStep.agent } : {}),
                   ...(outcome.error ? { error: outcome.error } : {}),
                   ...(finalArgs ? { args: finalArgs } : {}),
                   ...(outputPreview !== undefined ? { output: outputPreview } : {}),
@@ -838,11 +1077,14 @@ canvasAiRouter.post("/", async (req, res) => {
                 ? outMessages[outMessages.length - 1]
                 : undefined;
               const rawFallback = extractMessageTextContent(lastOut);
-              const fallbackText = rawFallback ? stripInlineThinkTags(rawFallback) : "";
+              const fallbackText = rawFallback
+                ? stripInlineThinkTags(rawFallback)
+                    .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
+                    .trim()
+                : "";
               if (!streamedTextNodes.has(nodeName)) {
                 if (fallbackText) {
-                  streamedTextNodes.add(nodeName);
-                  emitText(fallbackText);
+                  emitText(fallbackText, nodeName);
                 }
               }
             }
@@ -856,11 +1098,14 @@ canvasAiRouter.post("/", async (req, res) => {
               ? outMessages[outMessages.length - 1]
               : undefined;
             const rawFallback = extractMessageTextContent(lastOut);
-            const fallbackText = rawFallback ? stripInlineThinkTags(rawFallback) : "";
+            const fallbackText = rawFallback
+              ? stripInlineThinkTags(rawFallback)
+                  .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
+                  .trim()
+              : "";
             if (!streamedTextNodes.has(nodeName)) {
               if (fallbackText) {
-                streamedTextNodes.add(nodeName);
-                emitText(fallbackText);
+                emitText(fallbackText, nodeName);
               }
             }
           } else if (event.event === "on_tool_end") {
@@ -872,7 +1117,34 @@ canvasAiRouter.post("/", async (req, res) => {
               editedLangGraphNodeId = lgNodeId;
             }
           }
+          if (
+            event.event === "on_chain_end" &&
+            nodeName &&
+            event.name === nodeName &&
+            AGENT_NODE_META[nodeName] &&
+            activeAgentStep?.agent === nodeName
+          ) {
+            const outObj =
+              event.data?.output && typeof event.data.output === "object"
+                ? (event.data.output as Record<string, unknown>)
+                : undefined;
+            const outMsgs = Array.isArray(outObj?.messages)
+              ? outObj.messages
+              : [];
+            const lastOutMsg = outMsgs[outMsgs.length - 1];
+            const hasPendingToolCalls =
+              Boolean(
+                lastOutMsg &&
+                typeof lastOutMsg === "object" &&
+                Array.isArray((lastOutMsg as { tool_calls?: unknown[] }).tool_calls) &&
+                ((lastOutMsg as { tool_calls?: unknown[] }).tool_calls?.length ?? 0) > 0,
+              );
+            if (!hasPendingToolCalls) {
+              closeActiveAgentStep(summarizeAgentCompletion(nodeName, outObj));
+            }
+          }
         }
+        closeActiveAgentStep({ status: clientDisconnected ? "error" : "done" });
         if (!clientDisconnected && pendingToolCalls.size > 0) {
           logger.warn(
             `[canvas-ai] Flushing ${pendingToolCalls.size} unresolved pending tool call(s) at pass end`,
@@ -916,8 +1188,13 @@ canvasAiRouter.post("/", async (req, res) => {
               .join("\n");
             emitText(`Completed ${succeeded.length} canvas update(s):\n\n${summaryList}`);
           }
+        } else if (!clientDisconnected && !emittedAnyText && toolOutcomes.length === 0) {
+          throw new Error(
+            "The AI model completed without returning a visible response. Please retry or check your model configuration.",
+          );
         }
       } finally {
+        closeActiveAgentStep({ status: clientDisconnected ? "error" : "done" });
         if (suppressedReasoningChars > 0) {
           logger.info(
             `[canvas-ai] Model still emitted ${suppressedReasoningChars} reasoning chars while thinking=off (nodes=${Array.from(suppressedReasoningNodes).join(",") || "unknown"}, provider=${resolvedLlmConfig.provider}, model=${resolvedLlmConfig.model}, baseURL=${resolvedLlmConfig.baseURL ?? "default"})`,

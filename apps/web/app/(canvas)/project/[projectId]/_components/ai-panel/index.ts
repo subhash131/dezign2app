@@ -4,6 +4,7 @@ export * from "./chatSessionState";
 export * from "./useProjectChats";
 export * from "./useCanvasAiAssistant";
 export * from "./AiPanelHeader";
+export * from "./AgentTraceCard";
 export * from "./ToolActivityGroup";
 export * from "./AiPanelHistory";
 export * from "./AiPanelChatView";

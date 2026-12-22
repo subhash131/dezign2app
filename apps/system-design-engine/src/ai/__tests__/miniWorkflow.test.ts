@@ -813,4 +813,67 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
     expect(toolAttempts).toBe(2);
     expect(toolRes.content).toBe("Recovered tool response");
   });
+
+  it("retries miniDesignAgent when the primary model returns empty or think-only text and throws if still empty", async () => {
+    let calls = 0;
+    const recoveringLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => {
+        calls += 1;
+        if (calls === 1) {
+          return new AIMessage("<think>thinking only</think>");
+        }
+        return new AIMessage("### Design: Slack Workspace\nReply **approve** to implement this design.");
+      },
+    });
+    const { miniDesignAgent } = createRequirementsAndPlanNodes(recoveringLlm);
+    const recovered = await miniDesignAgent(
+      makeBaseState({
+        messages: [new HumanMessage("help me build a slack like app")],
+        requirements: {
+          functional: ["Workspace messaging"],
+          nonFunctional: [],
+          assumptions: [],
+          status: "confirmed",
+        },
+      }),
+      {},
+    );
+    expect(calls).toBe(2);
+    expect(recovered.implementationPlan.content).toContain("### Design: Slack Workspace");
+
+    const alwaysEmptyLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage("<think>only reasoning</think>"),
+    });
+    const emptyNodes = createRequirementsAndPlanNodes(alwaysEmptyLlm);
+    await expect(
+      emptyNodes.miniDesignAgent(
+        makeBaseState({
+          messages: [new HumanMessage("help me build a slack like app")],
+          requirements: {
+            functional: ["Workspace messaging"],
+            nonFunctional: [],
+            assumptions: [],
+            status: "confirmed",
+          },
+        }),
+        {},
+      ),
+    ).rejects.toThrow(/Design Planner returned an empty response/i);
+
+    let silentEmptyCalls = 0;
+    const silentEmptyThenValidLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => {
+        silentEmptyCalls += 1;
+        if (silentEmptyCalls === 1) {
+          return new AIMessage("");
+        }
+        return new AIMessage("Plain text recovery");
+      },
+    });
+    const recoveredPlain = await invokeTextOnlyLLM(silentEmptyThenValidLlm, [
+      new HumanMessage("draft design"),
+    ]);
+    expect(silentEmptyCalls).toBe(2);
+    expect(recoveredPlain.content).toBe("Plain text recovery");
+  });
 });

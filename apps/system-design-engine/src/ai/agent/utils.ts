@@ -61,7 +61,7 @@ const deliverResponseFallbackTool = tool(
 function stripToolLogNoise(raw: BaseMessage["content"]): string {
   const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
   return text
-    .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
+    .replace(/<!--\s*(?:MINI_DESIGN_CARD|PLAN_STEPS:[\s\S]*?|AGENT_TRACE:[\s\S]*?)\s*-->/g, "")
     .split("\n")
     .filter(
       (line) =>
@@ -193,21 +193,133 @@ function compactMessagesForContextOverflow(messages: BaseMessage[], maxSystemCha
   return [...trimmedSystem, ...compactTail];
 }
 
+function extractVisibleMessageText(msg: BaseMessage | undefined): string {
+  if (!msg) return "";
+  if (typeof msg.content === "string") {
+    return stripInlineThinkTags(msg.content).trim();
+  }
+  if (Array.isArray(msg.content)) {
+    const joined = msg.content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object") {
+          const rec = part as Record<string, unknown>;
+          if (rec.type === "text" && typeof rec.text === "string") {
+            return rec.text;
+          }
+        }
+        return "";
+      })
+      .join("");
+    return stripInlineThinkTags(joined).trim();
+  }
+  return "";
+}
+
+function logEmptyTextResponseDiag(context: string, msg: BaseMessage | undefined): void {
+  if (!msg) return;
+  const toolCalls = getMessageToolCalls(msg);
+  const meta =
+    "response_metadata" in msg && msg.response_metadata && typeof msg.response_metadata === "object"
+      ? (msg.response_metadata as Record<string, unknown>)
+      : undefined;
+  const kwargs =
+    "additional_kwargs" in msg && msg.additional_kwargs && typeof msg.additional_kwargs === "object"
+      ? (msg.additional_kwargs as Record<string, unknown>)
+      : undefined;
+  logger.warn(
+    `[${context}] Model returned empty visible text (toolCalls=${toolCalls.length}, finishReason=${String(meta?.finish_reason ?? "unknown")}, kwargsKeys=${kwargs ? Object.keys(kwargs).join(",") : "none"})`,
+  );
+}
+
 /**
  * Invokes an unbound LLM for text/JSON generation with automatic recovery if models
- * like Groq `openai/gpt-oss-20b` hallucinate a tool call under `tool_choice: none`.
+ * like Groq `openai/gpt-oss-20b` hallucinate a tool call under `tool_choice: none`
+ * or return an empty visible response.
  */
 export async function invokeTextOnlyLLM(
   llm: SupportedChatModel,
   messages: BaseMessage[],
   config?: RunnableConfig,
 ): Promise<BaseMessage> {
+  const plainReminder = new SystemMessage(
+    "Output ONLY plain text (or JSON if explicitly requested). Never emit function calls or tool syntax.",
+  );
+
+  const runDeliverFallback = async (cleanedHistory: BaseMessage[]): Promise<BaseMessage> => {
+    if (!llm.bindTools) {
+      return new AIMessage("");
+    }
+    const fallbackModel = llm.bindTools([deliverResponseFallbackTool]);
+    const toolRes = await invokeWithTransientRetry(
+      "invokeTextOnlyLLM(deliverResponse)",
+      () =>
+        fallbackModel.invoke(
+          [plainReminder, ...cleanedHistory],
+          config
+            ? {
+                tags: config.tags,
+                metadata: config.metadata,
+              }
+            : undefined,
+        ),
+      config,
+    );
+    const firstCall = toolRes.tool_calls?.[0];
+    if (firstCall && firstCall.args && typeof firstCall.args.content === "string") {
+      return new AIMessage(firstCall.args.content);
+    }
+    return new AIMessage(
+      typeof toolRes.content === "string"
+        ? toolRes.content
+        : JSON.stringify(toolRes.content ?? ""),
+    );
+  };
+
   try {
-    return await invokeWithTransientRetry(
+    const initial = await invokeWithTransientRetry(
       "invokeTextOnlyLLM",
       () => llm.invoke(messages, config),
       config,
     );
+    if (extractVisibleMessageText(initial)) {
+      return initial;
+    }
+
+    logEmptyTextResponseDiag("invokeTextOnlyLLM", initial);
+    const silentCalls = getMessageToolCalls(initial);
+    const firstSilentArgs = silentCalls[0]?.args;
+    if (
+      firstSilentArgs &&
+      typeof firstSilentArgs === "object" &&
+      typeof (firstSilentArgs as Record<string, unknown>).content === "string" &&
+      String((firstSilentArgs as Record<string, unknown>).content).trim()
+    ) {
+      return new AIMessage(String((firstSilentArgs as Record<string, unknown>).content));
+    }
+
+    const cleanedHistory = sanitizeMessages(messages);
+    try {
+      const retryRes = await invokeWithTransientRetry(
+        "invokeTextOnlyLLM(emptyRetry)",
+        () => llm.invoke([plainReminder, ...cleanedHistory], config),
+        config,
+      );
+      if (extractVisibleMessageText(retryRes)) {
+        return retryRes;
+      }
+      logEmptyTextResponseDiag("invokeTextOnlyLLM(emptyRetry)", retryRes);
+    } catch (retryErr) {
+      const retryMsg = extractErrorMessage(retryErr);
+      if (!TOOL_CHOICE_NONE_ERROR_RE.test(retryMsg)) {
+        throw retryErr;
+      }
+    }
+
+    if (silentCalls.length > 0 && llm.bindTools) {
+      return await runDeliverFallback(cleanedHistory);
+    }
+    return initial;
   } catch (err) {
     const msg = extractErrorMessage(err);
     if (CONTEXT_LENGTH_ERROR_RE.test(msg)) {
@@ -223,9 +335,6 @@ export async function invokeTextOnlyLLM(
     }
 
     // Retry 1: reinforce plain-text-only constraint with sanitized non-tool history
-    const plainReminder = new SystemMessage(
-      "Output ONLY plain text (or JSON if explicitly requested). Never emit function calls or tool syntax.",
-    );
     const cleanedHistory = sanitizeMessages(messages);
     try {
       return await invokeWithTransientRetry(
@@ -241,30 +350,7 @@ export async function invokeTextOnlyLLM(
 
       // Retry 2: bind a single `deliver_response` sink tool without streaming callbacks
       // so `deliver_response` chunks aren't leaked as canvas tool_call logs.
-      const fallbackModel = llm.bindTools([deliverResponseFallbackTool]);
-      const toolRes = await invokeWithTransientRetry(
-        "invokeTextOnlyLLM(deliverResponse)",
-        () =>
-          fallbackModel.invoke(
-            [plainReminder, ...cleanedHistory],
-            config
-              ? {
-                  tags: config.tags,
-                  metadata: config.metadata,
-                }
-              : undefined,
-          ),
-        config,
-      );
-      const firstCall = toolRes.tool_calls?.[0];
-      if (firstCall && firstCall.args && typeof firstCall.args.content === "string") {
-        return new AIMessage(firstCall.args.content);
-      }
-      return new AIMessage(
-        typeof toolRes.content === "string"
-          ? toolRes.content
-          : JSON.stringify(toolRes.content ?? ""),
-      );
+      return await runDeliverFallback(cleanedHistory);
     }
   }
 }
