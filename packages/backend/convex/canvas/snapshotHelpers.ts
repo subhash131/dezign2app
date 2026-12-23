@@ -1079,3 +1079,58 @@ export async function bumpCanvasRevision(
   });
   return nextRevision;
 }
+
+export async function saveAutoSafetyVersion(
+  ctx: MutationCtx,
+  params: {
+    projectId: Id<"projects">;
+    identity: {
+      subject: string;
+      name?: string;
+      nickname?: string;
+      email?: string;
+      pictureUrl?: string;
+    };
+    title: string;
+    description: string;
+    currentSnapshot: Awaited<ReturnType<typeof collectCanvasSnapshot>>;
+    deletedNodesCount: number;
+    deletedEdgesCount: number;
+  },
+): Promise<number> {
+  const latestVersion = await ctx.db
+    .query("project_versions")
+    .withIndex("by_project", (q) => q.eq("projectId", params.projectId))
+    .order("desc")
+    .first();
+  const nextVersionNumber = latestVersion ? latestVersion.versionNumber + 1 : 1;
+  const authorId = params.identity.subject;
+  const authorName =
+    params.identity.name ??
+    params.identity.nickname ??
+    params.identity.email ??
+    "Collaborator";
+  const authorAvatar = params.identity.pictureUrl;
+
+  await ctx.db.insert("project_versions", {
+    projectId: params.projectId,
+    versionNumber: nextVersionNumber,
+    title: params.title,
+    description: params.description,
+    authorId,
+    authorName,
+    authorAvatar,
+    snapshotJson: JSON.stringify(params.currentSnapshot),
+    changeSummary: {
+      nodesAdded: params.currentSnapshot.nodes.length,
+      nodesModified: 0,
+      nodesDeleted: params.deletedNodesCount,
+      edgesAdded: params.currentSnapshot.edges.length,
+      edgesDeleted: params.deletedEdgesCount,
+    },
+    isAutoSave: true,
+    createdAt: Date.now(),
+  });
+
+  return nextVersionNumber;
+}

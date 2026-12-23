@@ -20,6 +20,7 @@ import {
   Layers,
   X,
   RotateCcw,
+  RotateCw,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -109,8 +110,11 @@ interface PageAiPanelProps {
   onSelectStudioNode?: (nodeId: string) => void;
   checkpointsByMessageId?: Record<string, StudioAiCheckpoint>;
   latestActiveCheckpoint?: StudioAiCheckpoint;
+  nextRedoCheckpoint?: StudioAiCheckpoint;
   revertingCheckpointId?: string | null;
+  redoingCheckpointId?: string | null;
   onRevertCheckpoint?: (checkpointId: Id<"studio_ai_checkpoints">) => void;
+  onRedoCheckpoint?: (checkpointId: Id<"studio_ai_checkpoints">) => void;
 }
 
 const QUICK_ACTIONS = [
@@ -228,8 +232,11 @@ export function PageAiPanel({
   onSelectStudioNode,
   checkpointsByMessageId,
   latestActiveCheckpoint,
+  nextRedoCheckpoint,
   revertingCheckpointId,
+  redoingCheckpointId,
   onRevertCheckpoint,
+  onRedoCheckpoint,
 }: PageAiPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -517,7 +524,11 @@ export function PageAiPanel({
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={isLoading || Boolean(revertingCheckpointId)}
+                      disabled={
+                        isLoading ||
+                        Boolean(revertingCheckpointId) ||
+                        Boolean(redoingCheckpointId)
+                      }
                       className="h-7 px-2 text-[11px] border-sidebar-border/80 bg-background/40 text-sidebar-foreground hover:bg-sidebar-accent gap-1 rounded-md"
                       onClick={() => onRevertCheckpoint(latestActiveCheckpoint._id)}
                     >
@@ -530,6 +541,33 @@ export function PageAiPanel({
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>Undo last AI Studio changes</TooltipContent>
+                </Tooltip>
+              )}
+
+              {nextRedoCheckpoint && onRedoCheckpoint && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        isLoading ||
+                        Boolean(revertingCheckpointId) ||
+                        Boolean(redoingCheckpointId)
+                      }
+                      className="h-7 px-2 text-[11px] border-sidebar-border/80 bg-background/40 text-sidebar-foreground hover:bg-sidebar-accent gap-1 rounded-md"
+                      onClick={() => onRedoCheckpoint(nextRedoCheckpoint._id)}
+                    >
+                      {redoingCheckpointId === nextRedoCheckpoint._id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <RotateCw className="w-3 h-3" />
+                      )}
+                      <span>Redo</span>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Redo undone AI Studio changes</TooltipContent>
                 </Tooltip>
               )}
 
@@ -951,10 +989,21 @@ export function PageAiPanel({
                         isLatestActive={
                           checkpoint._id === latestActiveCheckpoint?._id
                         }
+                        isNextRedo={checkpoint._id === nextRedoCheckpoint?._id}
                         isReverting={revertingCheckpointId === checkpoint._id}
-                        isDisabled={isLoading || Boolean(revertingCheckpointId)}
+                        isRedoing={redoingCheckpointId === checkpoint._id}
+                        isDisabled={
+                          isLoading ||
+                          Boolean(revertingCheckpointId) ||
+                          Boolean(redoingCheckpointId)
+                        }
                         scopeLabel="studio"
                         onRevert={() => onRevertCheckpoint(checkpoint._id)}
+                        onRedo={
+                          onRedoCheckpoint
+                            ? () => onRedoCheckpoint(checkpoint._id)
+                            : undefined
+                        }
                       />
                     )}
                   </div>

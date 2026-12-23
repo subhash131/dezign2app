@@ -72,8 +72,11 @@ interface AiPanelChatViewProps {
   edgeCount?: number;
   checkpointsByMessageId?: Record<string, AiChatCheckpoint>;
   latestActiveCheckpointId?: Id<"project_ai_checkpoints">;
+  nextRedoCheckpointId?: Id<"project_ai_checkpoints">;
   revertingCheckpointId?: string | null;
+  redoingCheckpointId?: string | null;
   onRevertCheckpoint?: (checkpointId: Id<"project_ai_checkpoints">) => void;
+  onRedoCheckpoint?: (checkpointId: Id<"project_ai_checkpoints">) => void;
   onAutoLayout?: () => void;
   onSubmit: (
     e?: React.FormEvent | React.KeyboardEvent,
@@ -213,8 +216,11 @@ export function AiPanelChatView({
   edgeCount = 0,
   checkpointsByMessageId,
   latestActiveCheckpointId,
+  nextRedoCheckpointId,
   revertingCheckpointId,
+  redoingCheckpointId,
   onRevertCheckpoint,
+  onRedoCheckpoint,
   onAutoLayout,
   onSubmit,
   onContinue,
@@ -702,9 +708,20 @@ export function AiPanelChatView({
                     <MessageCheckpointBar
                       checkpoint={checkpoint}
                       isLatestActive={checkpoint._id === latestActiveCheckpointId}
+                      isNextRedo={checkpoint._id === nextRedoCheckpointId}
                       isReverting={revertingCheckpointId === checkpoint._id}
-                      isDisabled={isLoading || Boolean(revertingCheckpointId)}
+                      isRedoing={redoingCheckpointId === checkpoint._id}
+                      isDisabled={
+                        isLoading ||
+                        Boolean(revertingCheckpointId) ||
+                        Boolean(redoingCheckpointId)
+                      }
                       onRevert={() => onRevertCheckpoint(checkpoint._id)}
+                      onRedo={
+                        onRedoCheckpoint
+                          ? () => onRedoCheckpoint(checkpoint._id)
+                          : undefined
+                      }
                     />
                   );
                 })()}

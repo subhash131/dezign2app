@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
+import { ChevronDown, ChevronRight, RotateCcw, RotateCw } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Spinner } from "@workspace/ui/components/spinner";
 import type { BaseAiCheckpoint } from "./types";
@@ -9,18 +9,24 @@ import type { BaseAiCheckpoint } from "./types";
 interface MessageCheckpointBarProps {
   checkpoint: BaseAiCheckpoint;
   isLatestActive: boolean;
+  isNextRedo?: boolean;
   isReverting: boolean;
+  isRedoing?: boolean;
   isDisabled: boolean;
   onRevert: () => void;
+  onRedo?: () => void;
   scopeLabel?: "canvas" | "studio";
 }
 
 export function MessageCheckpointBar({
   checkpoint,
   isLatestActive,
+  isNextRedo = false,
   isReverting,
+  isRedoing = false,
   isDisabled,
   onRevert,
+  onRedo,
   scopeLabel = "canvas",
 }: MessageCheckpointBarProps) {
   const [showDiff, setShowDiff] = useState(false);
@@ -140,10 +146,33 @@ export function MessageCheckpointBar({
             </Button>
           )}
           {isReverted ? (
-            <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground/80 font-medium shrink-0">
-              <RotateCcw className="w-2.5 h-2.5" />
-              Reverted
-            </span>
+            checkpoint.canRedo && onRedo ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isDisabled || isRedoing}
+                onClick={onRedo}
+                title={
+                  isNextRedo
+                    ? `Redo the ${scopeLabel} changes made by this message`
+                    : `Redo ${scopeLabel} through this message (also re-applies earlier undone AI changes)`
+                }
+                className="h-5 px-2 text-[10px] border-sidebar-border/80 bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1 rounded-md shrink-0"
+              >
+                {isRedoing ? (
+                  <Spinner className="size-2.5" />
+                ) : (
+                  <RotateCw className="w-2.5 h-2.5" />
+                )}
+                <span>Redo</span>
+              </Button>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground/80 font-medium shrink-0">
+                <RotateCcw className="w-2.5 h-2.5" />
+                Reverted
+              </span>
+            )
           ) : (
             <Button
               type="button"

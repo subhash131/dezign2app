@@ -121,6 +121,78 @@ describe("PageAiPanel Studio checkpoint undo UI", () => {
     expect(screen.getByText("~1 studio")).toBeTruthy();
   });
 
+  it("renders header Redo and per-message Redo instead of Reverted when canRedo is true", () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const msgId = "msg_studio_redo" as Id<"messages">;
+    const cpId = "scp_studio_redo" as Id<"studio_ai_checkpoints">;
+    const onRedoCheckpoint = vi.fn();
+
+    const messages: Message[] = [
+      {
+        id: msgId,
+        role: "assistant",
+        content: "Moved SignUp to footer.",
+        timestamp: new Date("2026-12-23T09:10:00Z"),
+      },
+    ];
+
+    const redoableCheckpoint: StudioAiCheckpoint = {
+      _id: cpId,
+      messageId: msgId,
+      targetNodeId: "page_signup",
+      changeSummary: {
+        nodesAdded: 0,
+        nodesModified: 1,
+        nodesDeleted: 0,
+        edgesAdded: 0,
+        edgesDeleted: 0,
+        endpointsChanged: 0,
+        eventsChanged: 0,
+        identityProvidersChanged: 0,
+        testCasesChanged: 0,
+        studioChanged: 3,
+      },
+      changedNodes: [
+        { nodeId: "page_signup", label: "/signup", type: "webPage", action: "modified" },
+      ],
+      revertedAt: 2000,
+      canRedo: true,
+      createdAt: 1000,
+    };
+
+    render(
+      <TooltipProvider>
+        <PageAiPanel
+          isOpen={true}
+          onToggle={vi.fn()}
+          messages={messages}
+          prompt=""
+          setPrompt={vi.fn()}
+          streaming={false}
+          streamingContent=""
+          isAiEditing={false}
+          outputDir=""
+          pageName="Signup"
+          onSend={vi.fn()}
+          viewMode="design"
+          checkpointsByMessageId={{ [msgId]: redoableCheckpoint }}
+          nextRedoCheckpoint={redoableCheckpoint}
+          onRevertCheckpoint={vi.fn()}
+          onRedoCheckpoint={onRedoCheckpoint}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(screen.queryByText("Reverted")).toBeNull();
+    const redoButtons = screen.getAllByRole("button", { name: /^Redo$/i });
+    expect(redoButtons).toHaveLength(2);
+    fireEvent.click(redoButtons[0]!);
+    fireEvent.click(redoButtons[1]!);
+    expect(onRedoCheckpoint).toHaveBeenCalledTimes(2);
+    expect(onRedoCheckpoint).toHaveBeenNthCalledWith(1, cpId);
+    expect(onRedoCheckpoint).toHaveBeenNthCalledWith(2, cpId);
+  });
+
   it("renders reasoning block, agent trace, and plan steps in PageAiPanel", () => {
     const msgId = "msg_studio_trace" as Id<"messages">;
     const traceJson = JSON.stringify({

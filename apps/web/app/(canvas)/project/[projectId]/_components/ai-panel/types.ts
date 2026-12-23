@@ -58,6 +58,7 @@ export interface BaseAiCheckpoint {
   changedNodes: AiCheckpointChangedNode[];
   changeDetails?: AiCheckpointChangeDetail[];
   revertedAt?: number;
+  canRedo?: boolean;
   createdAt: number;
 }
 

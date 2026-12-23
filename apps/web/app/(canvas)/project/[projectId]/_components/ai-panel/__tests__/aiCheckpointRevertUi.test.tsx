@@ -162,6 +162,86 @@ describe("AI per-message change tracking & revert UI", () => {
     const headerUndo = screen.getByRole("button", { name: /^Undo$/i });
     fireEvent.click(headerUndo);
     expect(onUndoLatestAiChange).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /^Redo$/i })).toBeNull();
+  });
+
+  it("renders header Redo button when a redoable checkpoint exists and triggers redo", () => {
+    const onUndoLatestAiChange = vi.fn();
+    const onRedoLatestAiChange = vi.fn();
+    const redoableCheckpoint: AiChatCheckpoint = {
+      ...checkpointsByMessageId[msg3Id]!,
+      canRedo: true,
+    };
+
+    render(
+      <TooltipProvider>
+        <AiPanelHeader
+          showHistory={false}
+          hasMessages={true}
+          isLoading={false}
+          latestActiveCheckpoint={checkpointsByMessageId[msg2Id]}
+          nextRedoCheckpoint={redoableCheckpoint}
+          onUndoLatestAiChange={onUndoLatestAiChange}
+          onRedoLatestAiChange={onRedoLatestAiChange}
+          onBackToChat={vi.fn()}
+          onOpenHistory={vi.fn()}
+          onNewChat={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </TooltipProvider>,
+    );
+
+    const headerRedo = screen.getByRole("button", { name: /^Redo$/i });
+    fireEvent.click(headerRedo);
+    expect(onRedoLatestAiChange).toHaveBeenCalledTimes(1);
+    expect(onUndoLatestAiChange).not.toHaveBeenCalled();
+  });
+
+  it("renders Redo button on reverted checkpoint bar only when canRedo is true", () => {
+    const onRedoCheckpoint = vi.fn();
+    const redoableCheckpoint: AiChatCheckpoint = {
+      ...checkpointsByMessageId[msg3Id]!,
+      canRedo: true,
+    };
+
+    const { rerender } = render(
+      <AiPanelChatView
+        messages={[messages[2]!]}
+        input=""
+        setInput={vi.fn()}
+        isLoading={false}
+        streamingStatus=""
+        checkpointsByMessageId={{ [msg3Id]: checkpointsByMessageId[msg3Id]! }}
+        onRevertCheckpoint={vi.fn()}
+        onRedoCheckpoint={onRedoCheckpoint}
+        onSubmit={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Reverted")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Redo$/i })).toBeNull();
+
+    rerender(
+      <AiPanelChatView
+        messages={[messages[2]!]}
+        input=""
+        setInput={vi.fn()}
+        isLoading={false}
+        streamingStatus=""
+        checkpointsByMessageId={{ [msg3Id]: redoableCheckpoint }}
+        nextRedoCheckpointId={cp3Id}
+        onRevertCheckpoint={vi.fn()}
+        onRedoCheckpoint={onRedoCheckpoint}
+        onSubmit={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText("Reverted")).toBeNull();
+    const redoBtn = screen.getByRole("button", { name: /^Redo$/i });
+    fireEvent.click(redoBtn);
+    expect(onRedoCheckpoint).toHaveBeenCalledWith(cp3Id);
   });
 
   it("expands previous vs now checkpoint diff and tool upsert body directly in the chat", () => {

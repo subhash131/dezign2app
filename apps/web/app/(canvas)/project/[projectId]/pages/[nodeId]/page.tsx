@@ -416,8 +416,11 @@ export default function PageEditorPage({
     setTransientMessages,
     checkpointsByMessageId,
     latestActiveCheckpoint,
+    nextRedoCheckpoint,
     revertingCheckpointId,
+    redoingCheckpointId,
     handleRevertCheckpoint,
+    handleRedoCheckpoint,
     captureStudioCheckpoint,
     finalizeStudioCheckpoint,
     discardStudioCheckpoint,
@@ -696,9 +699,14 @@ export default function PageEditorPage({
           onSelectStudioNode={handleSelectStudioNodeFromMention}
           checkpointsByMessageId={checkpointsByMessageId}
           latestActiveCheckpoint={latestActiveCheckpoint}
+          nextRedoCheckpoint={nextRedoCheckpoint}
           revertingCheckpointId={revertingCheckpointId}
+          redoingCheckpointId={redoingCheckpointId}
           onRevertCheckpoint={(checkpointId) => {
             void handleRevertCheckpoint(checkpointId);
+          }}
+          onRedoCheckpoint={(checkpointId) => {
+            void handleRedoCheckpoint(checkpointId);
           }}
         />
       </div>

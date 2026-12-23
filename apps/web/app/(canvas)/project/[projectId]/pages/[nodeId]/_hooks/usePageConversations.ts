@@ -25,6 +25,8 @@ export function usePageConversations({
   const [transientMessages, setTransientMessages] = useState<Message[]>([]);
   const [revertingCheckpointId, setRevertingCheckpointId] =
     useState<Id<"studio_ai_checkpoints"> | null>(null);
+  const [redoingCheckpointId, setRedoingCheckpointId] =
+    useState<Id<"studio_ai_checkpoints"> | null>(null);
 
   const getOrCreateConv = useMutation(api.ai.conversations.getOrCreateNodeConversation);
   const startConversationMutation = useMutation(api.ai.conversations.startConversation);
@@ -42,6 +44,9 @@ export function usePageConversations({
   );
   const revertStudioCheckpointMutation = useMutation(
     api.ai.studioCheckpoints.revertToStudioCheckpoint,
+  );
+  const redoStudioCheckpointMutation = useMutation(
+    api.ai.studioCheckpoints.redoStudioCheckpoint,
   );
 
   const convexMessages = useQuery(
@@ -162,9 +167,16 @@ export function usePageConversations({
     return undefined;
   }, [studioCheckpoints]);
 
+  const nextRedoCheckpoint = useMemo(() => {
+    if (!studioCheckpoints || studioCheckpoints.length === 0) return undefined;
+    return studioCheckpoints.find(
+      (cp) => cp.revertedAt !== undefined && cp.canRedo,
+    );
+  }, [studioCheckpoints]);
+
   const handleRevertCheckpoint = useCallback(
     async (checkpointId: Id<"studio_ai_checkpoints">) => {
-      if (revertingCheckpointId) return;
+      if (revertingCheckpointId || redoingCheckpointId) return;
       setRevertingCheckpointId(checkpointId);
       try {
         const res = await revertStudioCheckpointMutation({
@@ -188,6 +200,38 @@ export function usePageConversations({
       projectId,
       revertStudioCheckpointMutation,
       revertingCheckpointId,
+      redoingCheckpointId,
+      onCheckpointReverted,
+    ],
+  );
+
+  const handleRedoCheckpoint = useCallback(
+    async (checkpointId: Id<"studio_ai_checkpoints">) => {
+      if (revertingCheckpointId || redoingCheckpointId) return;
+      setRedoingCheckpointId(checkpointId);
+      try {
+        const res = await redoStudioCheckpointMutation({
+          projectId: projectId as Id<"projects">,
+          checkpointId,
+        });
+        onCheckpointReverted?.();
+        toast.success(
+          `Redid Studio AI changes (${res.restoredStudioNodesCount} Studio nodes). Safety snapshot saved as v${res.safetyVersionNumber}.`,
+        );
+      } catch (err) {
+        console.error("[usePageConversations] Failed to redo Studio checkpoint:", err);
+        toast.error(
+          err instanceof Error ? err.message : "Failed to redo Studio changes",
+        );
+      } finally {
+        setRedoingCheckpointId(null);
+      }
+    },
+    [
+      projectId,
+      redoStudioCheckpointMutation,
+      revertingCheckpointId,
+      redoingCheckpointId,
       onCheckpointReverted,
     ],
   );
@@ -201,8 +245,11 @@ export function usePageConversations({
     setTransientMessages,
     checkpointsByMessageId,
     latestActiveCheckpoint,
+    nextRedoCheckpoint,
     revertingCheckpointId,
+    redoingCheckpointId,
     handleRevertCheckpoint,
+    handleRedoCheckpoint,
     captureStudioCheckpoint,
     finalizeStudioCheckpoint,
     discardStudioCheckpoint,

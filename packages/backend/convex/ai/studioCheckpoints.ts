@@ -7,6 +7,7 @@ import {
   collectCanvasSnapshot,
   computeDetailedCanvasDiff,
   parseSnapshot,
+  saveAutoSafetyVersion,
 } from "../canvas/snapshotHelpers";
 
 export const captureStudioTurnCheckpoint = mutation({
@@ -85,6 +86,24 @@ export const finalizeStudioTurnCheckpoint = mutation({
       changeDetails: diff.changeDetails,
     });
 
+    // Clear stale redo snapshots from previously reverted checkpoints in this conversation
+    // now that the user has branched forward with a new Studio AI edit.
+    const convCheckpoints = await ctx.db
+      .query("studio_ai_checkpoints")
+      .withIndex("by_conversation", (q) =>
+        q.eq("conversationId", checkpoint.conversationId),
+      )
+      .collect();
+    for (const cp of convCheckpoints) {
+      if (
+        cp._id !== checkpoint._id &&
+        cp.revertedAt !== undefined &&
+        cp.redoSnapshotJson !== undefined
+      ) {
+        await ctx.db.patch(cp._id, { redoSnapshotJson: undefined });
+      }
+    }
+
     return {
       saved: true,
       messageId: resolvedMessageId,
@@ -132,6 +151,7 @@ export const getConversationCheckpoints = query({
         changedNodes: cp.changedNodes ?? [],
         changeDetails: cp.changeDetails ?? [],
         revertedAt: cp.revertedAt,
+        canRedo: cp.revertedAt !== undefined && cp.redoSnapshotJson !== undefined,
         createdAt: cp.createdAt,
       }));
   },
@@ -151,19 +171,13 @@ export const revertToStudioCheckpoint = mutation({
     if (!checkpoint || checkpoint.projectId !== args.projectId) {
       throw new ConvexError("Studio AI checkpoint not found for project");
     }
+    if (checkpoint.revertedAt !== undefined) {
+      throw new ConvexError("Studio AI checkpoint is already reverted");
+    }
 
     // Save a safety auto-snapshot of the current state before reverting
     const currentSnapshot = await collectCanvasSnapshot(ctx, args.projectId);
-    const latestVersion = await ctx.db
-      .query("project_versions")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .order("desc")
-      .first();
-    const nextVersionNumber = latestVersion ? latestVersion.versionNumber + 1 : 1;
-    const authorId = identity.subject;
-    const authorName =
-      identity.name ?? identity.nickname ?? identity.email ?? "Collaborator";
-    const authorAvatar = identity.pictureUrl;
+    const currentSnapshotJson = JSON.stringify(currentSnapshot);
 
     const targetSnapshot = parseSnapshot(checkpoint.snapshotJson);
     const {
@@ -174,25 +188,15 @@ export const revertToStudioCheckpoint = mutation({
     } = await applyCanvasSnapshot(ctx, args.projectId, targetSnapshot);
     await bumpCanvasRevision(ctx, args.projectId);
 
-    await ctx.db.insert("project_versions", {
+    const safetyVersionNumber = await saveAutoSafetyVersion(ctx, {
       projectId: args.projectId,
-      versionNumber: nextVersionNumber,
+      identity,
       title: "Studio AI Undo: Snapshot before revert",
       description:
         "Automatic safety snapshot saved before reverting a Webpage Studio AI edit.",
-      authorId,
-      authorName,
-      authorAvatar,
-      snapshotJson: JSON.stringify(currentSnapshot),
-      changeSummary: {
-        nodesAdded: currentSnapshot.nodes.length,
-        nodesModified: 0,
-        nodesDeleted: deletedNodesCount,
-        edgesAdded: currentSnapshot.edges.length,
-        edgesDeleted: deletedEdgesCount,
-      },
-      isAutoSave: true,
-      createdAt: Date.now(),
+      currentSnapshot,
+      deletedNodesCount,
+      deletedEdgesCount,
     });
 
     const now = Date.now();
@@ -201,14 +205,28 @@ export const revertToStudioCheckpoint = mutation({
       .withIndex("by_conversation", (q) =>
         q.eq("conversationId", checkpoint.conversationId),
       )
+      .order("asc")
       .collect();
 
+    const toRevert = convCheckpoints
+      .filter(
+        (cp) =>
+          cp.messageId !== undefined &&
+          cp.changeSummary !== undefined &&
+          cp.revertedAt === undefined &&
+          (cp._id === checkpoint._id || cp.createdAt >= checkpoint.createdAt),
+      )
+      .sort((a, b) => a.createdAt - b.createdAt || a._creationTime - b._creationTime);
+
     let revertedCount = 0;
-    for (const cp of convCheckpoints) {
-      if (cp.createdAt >= checkpoint.createdAt && cp.revertedAt === undefined) {
-        await ctx.db.patch(cp._id, { revertedAt: now });
-        revertedCount++;
-      }
+    for (let i = 0; i < toRevert.length; i++) {
+      const cp = toRevert[i]!;
+      const nextCp = toRevert[i + 1];
+      await ctx.db.patch(cp._id, {
+        revertedAt: now,
+        redoSnapshotJson: nextCp ? nextCp.snapshotJson : currentSnapshotJson,
+      });
+      revertedCount++;
     }
 
     return {
@@ -218,7 +236,85 @@ export const revertToStudioCheckpoint = mutation({
       restoredEdgesCount: targetSnapshot.edges.length,
       restoredStudioDocsCount,
       restoredStudioNodesCount,
-      safetyVersionNumber: nextVersionNumber,
+      safetyVersionNumber,
+    };
+  },
+});
+
+export const redoStudioCheckpoint = mutation({
+  args: {
+    projectId: v.id("projects"),
+    checkpointId: v.id("studio_ai_checkpoints"),
+  },
+  handler: async (ctx, args) => {
+    const { identity } = await assertActiveSubscriptionForProject(
+      ctx,
+      args.projectId,
+    );
+    const checkpoint = await ctx.db.get(args.checkpointId);
+    if (!checkpoint || checkpoint.projectId !== args.projectId) {
+      throw new ConvexError("Studio AI checkpoint not found for project");
+    }
+    if (checkpoint.revertedAt === undefined) {
+      throw new ConvexError("Studio AI checkpoint is not reverted");
+    }
+    if (!checkpoint.redoSnapshotJson) {
+      throw new ConvexError("No redo snapshot available for this Studio AI checkpoint");
+    }
+
+    const currentSnapshot = await collectCanvasSnapshot(ctx, args.projectId);
+    const targetSnapshot = parseSnapshot(checkpoint.redoSnapshotJson);
+    const {
+      deletedNodesCount,
+      deletedEdgesCount,
+      restoredStudioDocsCount,
+      restoredStudioNodesCount,
+    } = await applyCanvasSnapshot(ctx, args.projectId, targetSnapshot);
+    await bumpCanvasRevision(ctx, args.projectId);
+
+    const safetyVersionNumber = await saveAutoSafetyVersion(ctx, {
+      projectId: args.projectId,
+      identity,
+      title: "Studio AI Redo: Snapshot before redo",
+      description:
+        "Automatic safety snapshot saved before redoing an undone Webpage Studio AI edit.",
+      currentSnapshot,
+      deletedNodesCount,
+      deletedEdgesCount,
+    });
+
+    const convCheckpoints = await ctx.db
+      .query("studio_ai_checkpoints")
+      .withIndex("by_conversation", (q) =>
+        q.eq("conversationId", checkpoint.conversationId),
+      )
+      .order("asc")
+      .collect();
+
+    const toRedo = convCheckpoints.filter(
+      (cp) =>
+        cp.revertedAt !== undefined &&
+        cp.redoSnapshotJson !== undefined &&
+        (cp._id === checkpoint._id || cp.createdAt <= checkpoint.createdAt),
+    );
+
+    let redoneCount = 0;
+    for (const cp of toRedo) {
+      await ctx.db.patch(cp._id, {
+        revertedAt: undefined,
+        redoSnapshotJson: undefined,
+      });
+      redoneCount++;
+    }
+
+    return {
+      ok: true,
+      redoneCount,
+      restoredNodesCount: targetSnapshot.nodes.length,
+      restoredEdgesCount: targetSnapshot.edges.length,
+      restoredStudioDocsCount,
+      restoredStudioNodesCount,
+      safetyVersionNumber,
     };
   },
 });

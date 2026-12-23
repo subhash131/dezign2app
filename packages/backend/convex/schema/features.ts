@@ -158,6 +158,7 @@ export const featureTables = {
     changeSummary: v.optional(aiCheckpointChangeSummaryValidator),
     changedNodes: v.optional(v.array(aiCheckpointChangedNodeValidator)),
     changeDetails: v.optional(v.array(aiCheckpointChangeDetailValidator)),
+    redoSnapshotJson: v.optional(v.string()),
     revertedAt: v.optional(v.number()),
     createdAt: v.number(),
   })
@@ -174,6 +175,7 @@ export const featureTables = {
     changeSummary: v.optional(aiCheckpointChangeSummaryValidator),
     changedNodes: v.optional(v.array(aiCheckpointChangedNodeValidator)),
     changeDetails: v.optional(v.array(aiCheckpointChangeDetailValidator)),
+    redoSnapshotJson: v.optional(v.string()),
     revertedAt: v.optional(v.number()),
     createdAt: v.number(),
   })
