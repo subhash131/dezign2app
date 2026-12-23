@@ -136,7 +136,7 @@ import {
   invokeTextOnlyLLM,
   invokeWithToolsRecovery,
   sanitizeMessages,
-  sliceCurrentTurnMessages,
+  sliceCurrentSpecialistMessages,
 } from "../utils";
 import {
   formatFeatureRoadmapChecklist,
@@ -808,6 +808,70 @@ export function createSpecialistSwarmNodes(
     return `${liveCanvas.slice(0, 2400)}\n...`;
   }
 
+  function sliceCanvasStateForWebSocket(
+    topologyCanvas: string,
+    snapshot?: FetchedCanvasElements,
+    targetNodeIds?: readonly string[],
+  ): string {
+    if (!snapshot) return topologyCanvas;
+    const baseTypes = new Set(["websocket", "webrtc", "service", "webPage"]);
+    const keepNodeIds = new Set<string>(
+      (targetNodeIds ?? []).map((id) => id.trim()).filter(Boolean),
+    );
+    const realtimeSeedIds = new Set<string>();
+    for (const n of snapshot.rawNodes) {
+      if (baseTypes.has(String(n.type || ""))) {
+        keepNodeIds.add(n.nodeId);
+      }
+      if (n.type === "websocket" || n.type === "webrtc") {
+        realtimeSeedIds.add(n.nodeId);
+      }
+    }
+    const relevantEdges = snapshot.rawEdges.filter(
+      (e) =>
+        realtimeSeedIds.has(e.source) ||
+        realtimeSeedIds.has(e.target) ||
+        (keepNodeIds.has(e.source) && keepNodeIds.has(e.target)),
+    );
+    for (const e of relevantEdges) {
+      if (realtimeSeedIds.has(e.source)) keepNodeIds.add(e.target);
+      if (realtimeSeedIds.has(e.target)) keepNodeIds.add(e.source);
+    }
+    const selectedNodes = snapshot.rawNodes.filter((n) =>
+      keepNodeIds.has(n.nodeId),
+    );
+    if (selectedNodes.length === 0) {
+      return "The canvas has no WebSocket, WebRTC, Service, or WebPage nodes yet.";
+    }
+    return formatCanvasState(
+      {
+        nodes: selectedNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: snapshot.rawEdges
+          .filter((e) => keepNodeIds.has(e.source) && keepNodeIds.has(e.target))
+          .map((e) => ({
+            id: e.edgeId,
+            edgeId: e.edgeId,
+            source: e.source,
+            target: e.target,
+            type: e.type,
+            sourceHandle: e.sourceHandle,
+            targetHandle: e.targetHandle,
+          })),
+        endpoints: snapshot.endpoints.filter((ep) => keepNodeIds.has(ep.nodeId)),
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      },
+      { detail: "topology", includeToon: false },
+    );
+  }
+
   /**
    * Closed-loop Canvas Architect: invoked initially AND after EVERY specialist node completes.
    * Inspects the freshly updated live canvas, completed specialist steps, and any critic feedback,
@@ -1028,7 +1092,7 @@ ${topologyCanvas}`,
           ? `\nTarget Node IDs: ${task.targetNodeIds.join(", ")}`
           : "";
 
-      const turnMsgs = sliceCurrentTurnMessages(state.messages, 6);
+      const turnMsgs = sliceCurrentSpecialistMessages(state.messages, 4);
       const latestHumanMsg = [...turnMsgs]
         .reverse()
         .find((m) => m.type === "human");
@@ -1052,7 +1116,13 @@ ${topologyCanvas}`,
       const promptCanvasContext =
         kind === "webApp"
           ? sliceCanvasStateForWebApp(topologyCanvas, snapshot)
-          : topologyCanvas;
+          : kind === "websocket"
+            ? sliceCanvasStateForWebSocket(
+                topologyCanvas,
+                snapshot,
+                task.targetNodeIds,
+              )
+            : topologyCanvas;
       const targetDetails = formatTargetedNodesDetail(
         snapshot,
         task.targetNodeIds,

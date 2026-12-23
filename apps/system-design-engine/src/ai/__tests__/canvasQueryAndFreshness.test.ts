@@ -388,4 +388,66 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(sysPrompt).not.toContain("compiledCode:");
     expect(sysPrompt.length).toBeLessThan(8000);
   });
+
+  it("keeps websocketAgent prompt compact and free of prior specialists' tool chains", async () => {
+    const snapshot = buildRichSnapshot();
+    const capturedMessages: Array<Array<{ type: string; content: string }>> = [];
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: () => stubLlm,
+      invoke: async (msgs: Array<{ _getType?: () => string; type?: string; content: unknown }>) => {
+        capturedMessages.push(
+          msgs.map((m) => ({
+            type: m._getType ? m._getType() : String(m.type ?? ""),
+            content: String(m.content ?? ""),
+          })),
+        );
+        return new AIMessage({
+          content: "",
+          tool_calls: [{ id: "tc_ws", name: "upsert_websocket", args: { intent: "Configure chat ws" } }],
+        });
+      },
+    });
+
+    const { websocketAgent } = createAgentNodes(stubLlm);
+    const priorSpecialistBlob = "PRIOR_SPECIALIST_TOOL_BLOB_".repeat(400);
+    const state = {
+      projectId: "",
+      convexUrl: "",
+      canvasSnapshot: snapshot,
+      canvasRevision: 4,
+      canvasStateContext: formatSnapshotCanvasState(snapshot),
+      implementationPlan: {
+        status: "approved" as const,
+        content:
+          "### Design: Chat\n#### 4. Feature Implementation Roadmap\n- [ ] **Feature 1: Send Message** — WebPage -> WebSocket -> POST /messages",
+      },
+      activeSpecialistTask: {
+        specialist: "websocket" as const,
+        instruction: "Configure WebSocket chat.send listener and emitter",
+      },
+      messages: [
+        new HumanMessage("approve"),
+        new AIMessage({
+          content: "",
+          tool_calls: [{ id: "tc_prev_1", name: "design_web_app_and_pages", args: { blob: priorSpecialistBlob } }],
+        }),
+        new ToolMessage({ tool_call_id: "tc_prev_1", name: "design_web_app_and_pages", content: priorSpecialistBlob }),
+        new AIMessage("WebApp and pages created."),
+      ],
+    } as unknown as typeof GraphAnnotation.State;
+
+    await websocketAgent(state, {});
+    const sent = capturedMessages[0]!;
+    const totalChars = sent.reduce((sum, m) => sum + m.content.length, 0);
+
+    expect(sent.some((m) => m.content.includes("PRIOR_SPECIALIST_TOOL_BLOB_"))).toBe(false);
+    expect(sent[0]!.content).toContain("query_canvas_nodes");
+    expect(sent[0]!.content).toContain("page-chat");
+    expect(sent[0]!.content).toContain("svc-msg");
+    expect(sent[0]!.content).not.toContain("tr-sanitize");
+    expect(sent[0]!.content).not.toContain("ent-msg");
+    expect(sent[0]!.content).not.toContain("### FULL CANVAS DATA (TOON)");
+    expect(sent[0]!.content).not.toContain("compiledCode:");
+    expect(totalChars).toBeLessThan(12000);
+  });
 });

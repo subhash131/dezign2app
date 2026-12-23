@@ -71,7 +71,7 @@ import {
   getMessageToolCalls,
   invokeStructuredOutputLLM,
   invokeWithToolsRecovery,
-  sliceCurrentTurnMessages,
+  sliceCurrentSpecialistMessages,
 } from "../utils";
 import { getActiveFeatureProgress } from "../featureSlices";
 
@@ -810,7 +810,7 @@ export async function runWebPageCoordinatorStep({
       ? `\nTarget Node IDs: ${task.targetNodeIds.join(", ")}`
       : "";
 
-  const turnMsgs = sliceCurrentTurnMessages(state.messages, 6);
+  const turnMsgs = sliceCurrentSpecialistMessages(state.messages, 4);
   const latestHumanMsg = [...turnMsgs]
     .reverse()
     .find((m) => m.type === "human");

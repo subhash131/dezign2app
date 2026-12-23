@@ -221,6 +221,84 @@ export function sliceCurrentTurnMessages(
   return [...priorHistory, ...compactedTurn];
 }
 
+const QUERY_TOOL_NAMES = new Set([
+  "query_canvas_nodes",
+  "get_node_details",
+  "traverse_canvas_graph",
+]);
+
+function withPreservedLatestHuman(
+  messages: BaseMessage[],
+  sliced: BaseMessage[],
+): BaseMessage[] {
+  if (sliced.some((m) => m.type === "human")) return sliced;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m?.type === "human") {
+      return [m, ...sliced];
+    }
+  }
+  return sliced;
+}
+
+/**
+ * Slices messages for a single specialist dispatch so it NEVER inherits raw
+ * `ToolMessage` / `tool_calls` chains from earlier specialists in the same turn.
+ * - Fresh dispatch (`lastMsg.type !== "tool"`): returns sanitized text turns only (+ latest HumanMessage).
+ * - Tool-loop continuation (`lastMsg.type === "tool"`): preserves only the active
+ *   specialist's tool-call chain back to the preceding text AIMessage or HumanMessage.
+ */
+export function sliceCurrentSpecialistMessages(
+  messages: BaseMessage[],
+  maxPriorTextTurns = 4,
+): BaseMessage[] {
+  const lastMsg = messages[messages.length - 1];
+  if (!lastMsg || lastMsg.type !== "tool") {
+    const recent = sanitizeMessages(messages).slice(-maxPriorTextTurns);
+    return withPreservedLatestHuman(messages, recent);
+  }
+
+  let chainStart = messages.length - 1;
+  while (chainStart > 0) {
+    const prev = messages[chainStart - 1];
+    if (!prev) break;
+    if (prev.type === "tool") {
+      chainStart -= 1;
+      continue;
+    }
+    if (prev.type === "ai" && getMessageToolCalls(prev).length > 0) {
+      chainStart -= 1;
+      continue;
+    }
+    break;
+  }
+
+  const prefix = messages.slice(0, chainStart);
+  const priorHistory = withPreservedLatestHuman(
+    prefix,
+    chainStart > 0 ? sanitizeMessages(prefix).slice(-maxPriorTextTurns) : [],
+  );
+  const activeChain = messages.slice(chainStart).map((msg) => {
+    if (msg.type === "tool") {
+      const tm = msg as ToolMessage;
+      const limit = tm.name && QUERY_TOOL_NAMES.has(tm.name) ? 6000 : 1600;
+      const contentStr =
+        typeof msg.content === "string"
+          ? msg.content
+          : JSON.stringify(msg.content ?? "");
+      if (contentStr.length > limit) {
+        return new ToolMessage({
+          content: `${contentStr.slice(0, limit)}... [truncated; use get_node_details if needed]`,
+          tool_call_id: tm.tool_call_id,
+          name: tm.name,
+        });
+      }
+    }
+    return msg;
+  });
+  return [...priorHistory, ...activeChain];
+}
+
 function compactMessagesForContextOverflow(messages: BaseMessage[], maxSystemChars = 6000): BaseMessage[] {
   const systemHead = messages[0]?.type === "system" ? [messages[0]] : [];
   const restMessages = messages[0]?.type === "system" ? messages.slice(1) : messages;
