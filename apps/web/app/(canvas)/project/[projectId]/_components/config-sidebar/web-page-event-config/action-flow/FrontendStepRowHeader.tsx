@@ -10,7 +10,7 @@ import type { DraggableProvidedDragHandleProps } from "@hello-pangea/dnd";
 import type { BackendNode, Endpoint, SectionTypeMismatch } from "@workspace/canvas";
 import type { FrontendActionStepDraft } from "./types";
 import { FRONTEND_STEP_TYPE_META } from "./actionStepConstants";
-import { formatFieldSourceSummary } from "./fieldSourceUtils";
+import { formatFieldSourceSummary, sanitizeUseStateVarName } from "./fieldSourceUtils";
 
 export interface FrontendStepRowHeaderProps {
   step: FrontendActionStepDraft;
@@ -29,6 +29,24 @@ export function formatStepCodePreview(
   allNodes: BackendNode[],
   endpoints: (Endpoint & { nodeId: string })[],
 ): string {
+  const rawToCleanStateMap: Record<string, string> = {};
+  for (const node of allNodes) {
+    if (node.type !== "webPage") continue;
+    const sections = Array.isArray(node.data?.sections) ? node.data.sections : [];
+    for (const sec of sections) {
+      const hooks = Array.isArray(sec.localHooks) ? sec.localHooks : [];
+      for (const h of hooks) {
+        if (h.hookType === "useState" && h.name) {
+          const clean = sanitizeUseStateVarName(h.name);
+          if (clean && clean !== h.name.trim()) {
+            rawToCleanStateMap[h.name.trim()] = clean;
+          }
+        }
+      }
+    }
+  }
+  const summaryCtx = { rawToCleanStateMap };
+
   switch (step.type) {
     case "api_call": {
       const ep = endpoints.find((e) => e.id === step.endpointId);
@@ -248,26 +266,26 @@ export function formatStepCodePreview(
         if (!step.authEmailSource && !step.authPasswordSource) {
           return "await authClient.signIn.email({ email, password })";
         }
-        const e = step.authEmailSource ? `email: ${formatFieldSourceSummary(step.authEmailSource)}` : "email";
-        const p = step.authPasswordSource ? `password: ${formatFieldSourceSummary(step.authPasswordSource)}` : "password";
+        const e = step.authEmailSource ? `email: ${formatFieldSourceSummary(step.authEmailSource, "value", summaryCtx)}` : "email";
+        const p = step.authPasswordSource ? `password: ${formatFieldSourceSummary(step.authPasswordSource, "value", summaryCtx)}` : "password";
         return `await authClient.signIn.email({ ${e}, ${p} })`;
       }
       if (op === "signUpEmail") {
         if (!step.authEmailSource && !step.authPasswordSource && !step.authNameSource) {
           return "await authClient.signUp.email({ email, password, name })";
         }
-        const e = step.authEmailSource ? `email: ${formatFieldSourceSummary(step.authEmailSource)}` : "email";
-        const p = step.authPasswordSource ? `password: ${formatFieldSourceSummary(step.authPasswordSource)}` : "password";
-        const n = step.authNameSource ? `name: ${formatFieldSourceSummary(step.authNameSource)}` : "name";
+        const e = step.authEmailSource ? `email: ${formatFieldSourceSummary(step.authEmailSource, "value", summaryCtx)}` : "email";
+        const p = step.authPasswordSource ? `password: ${formatFieldSourceSummary(step.authPasswordSource, "value", summaryCtx)}` : "password";
+        const n = step.authNameSource ? `name: ${formatFieldSourceSummary(step.authNameSource, "value", summaryCtx)}` : "name";
         return `await authClient.signUp.email({ ${e}, ${p}, ${n} })`;
       }
       if (op === "setActiveOrg") {
         if (!step.authOrgIdSource) return "await authClient.organization.setActive({ organizationId })";
-        return `await authClient.organization.setActive({ organizationId: ${formatFieldSourceSummary(step.authOrgIdSource)} })`;
+        return `await authClient.organization.setActive({ organizationId: ${formatFieldSourceSummary(step.authOrgIdSource, "value", summaryCtx)} })`;
       }
       if (op === "leaveOrg") {
         if (!step.authOrgIdSource) return "await authClient.organization.leave({ organizationId })";
-        return `await authClient.organization.leave({ organizationId: ${formatFieldSourceSummary(step.authOrgIdSource)} })`;
+        return `await authClient.organization.leave({ organizationId: ${formatFieldSourceSummary(step.authOrgIdSource, "value", summaryCtx)} })`;
       }
       if (op === "getSession") return "await authClient.getSession()";
       return `await authClient.${op}()`;

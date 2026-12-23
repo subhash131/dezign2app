@@ -474,4 +474,97 @@ describe("AuthStep and frontendStepFactory", () => {
       }),
     );
   });
+
+  it("shows Section useState with sanitized variable names (e.g. email instead of useEmail) scoped to the active section", () => {
+    const pageNode: BackendNode = {
+      id: "wp-signup",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/signup",
+        path: "/signup",
+        sections: [
+          {
+            id: "sec-signup",
+            name: "Signup Form",
+            localHooks: [
+              { id: "hk-1", name: "useEmail", hookType: "useState", valueType: "string" },
+              { id: "hk-2", name: "usePassword", hookType: "useState", valueType: "string" },
+              { id: "hk-3", name: "useConfirmPassword", hookType: "useState", valueType: "string" },
+              { id: "hk-4", name: "useDisplayName", hookType: "useState", valueType: "string" },
+              { id: "hk-5", name: "useError", hookType: "useState", valueType: "string" },
+            ],
+            actions: [{ id: "act-signup", name: "signUp", event: "submit" }],
+          },
+          {
+            id: "sec-other",
+            name: "Other Section",
+            localHooks: [
+              { id: "hk-other", name: "otherSectionOnly", hookType: "useState", valueType: "string" },
+            ],
+            actions: [{ id: "act-other", name: "otherAction", event: "click" }],
+          },
+        ],
+      },
+    };
+
+    const signUpStep: FrontendActionStepDraft = {
+      id: "step-auth-signup",
+      order: 1,
+      type: "auth",
+      authOperation: "signUpEmail",
+      authNameSource: { kind: "state_var", sourceType: "local", stateKey: "useEmail" },
+      authEmailSource: { kind: "state_var", sourceType: "local", stateKey: "useEmail" },
+      authPasswordSource: { kind: "state_var", sourceType: "local", stateKey: "usePassword" },
+    };
+
+    const onUpdate = vi.fn();
+
+    render(
+      <AuthStep
+        draft={signUpStep}
+        allSteps={[signUpStep]}
+        stepIndex={0}
+        allNodes={[pageNode]}
+        webPageNodeId="wp-signup"
+        actionId="act-signup"
+        onChange={onUpdate}
+      />,
+    );
+
+    // Source selector shows "Section useState" instead of "Page / Section State"
+    expect(screen.getAllByText(/Section useState$/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Page \/ Section State/i)).toBeNull();
+    expect(screen.getAllByText("Section useState Variables").length).toBeGreaterThan(0);
+
+    // Available variables are sanitized (email, password, confirmPassword, displayName, error)
+    expect(screen.getAllByText("email (string)").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("password (string)").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("confirmPassword (string)").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("displayName (string)").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("error (string)").length).toBeGreaterThan(0);
+    expect(screen.queryByText("useEmail (string)")).toBeNull();
+    expect(screen.queryByText("usePassword (string)")).toBeNull();
+    expect(screen.queryByText("otherSectionOnly (string)")).toBeNull();
+
+    // Legacy stateKey "useEmail" displays normalized as "state.email"
+    expect(screen.getAllByText("state.email").length).toBeGreaterThan(0);
+    expect(screen.queryByText("state.useEmail")).toBeNull();
+
+    // Step header preview also displays normalized "state.email"
+    expect(formatStepCodePreview(signUpStep, [pageNode], [])).toBe(
+      "await authClient.signUp.email({ email: state.email, password: state.password, name: state.email })",
+    );
+
+    // Auto-map picks clean displayName, email, password
+    fireEvent.click(screen.getByText("Auto-map"));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authNameSource: { kind: "state_var", sourceType: "local", stateKey: "displayName" },
+        authEmailSource: { kind: "state_var", sourceType: "local", stateKey: "email" },
+        authPasswordSource: { kind: "state_var", sourceType: "local", stateKey: "password" },
+      }),
+    );
+  });
 });

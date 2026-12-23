@@ -115,8 +115,8 @@ export const AuthStep: React.FC<AuthStepProps> = ({
   const outputVariable = draft.authOutputVariable || "authResult";
 
   const mappingCtx = React.useMemo(
-    () => extractPageMappingContext(allNodes, webPageNodeId),
-    [allNodes, webPageNodeId],
+    () => extractPageMappingContext(allNodes, webPageNodeId, [], { actionId }),
+    [allNodes, webPageNodeId, actionId],
   );
   const priorSteps = React.useMemo(
     () => allSteps.slice(0, stepIndex),
@@ -382,7 +382,7 @@ export const AuthStep: React.FC<AuthStepProps> = ({
                         </span>
                       </div>
                       <span className="text-[9.5px] font-mono text-muted-foreground/80 truncate max-w-[140px]">
-                        {formatFieldSourceSummary(currentSource)}
+                        {formatFieldSourceSummary(currentSource, "value", mappingCtx)}
                       </span>
                     </div>
 
@@ -399,6 +399,7 @@ export const AuthStep: React.FC<AuthStepProps> = ({
                       stepIndex={stepIndex}
                       endpoints={endpoints}
                       webPageNodeId={webPageNodeId}
+                      actionId={actionId}
                       incomingPaths={incomingPaths}
                       isItemScoped={isItemScoped}
                       itemKeyField={itemKeyField}

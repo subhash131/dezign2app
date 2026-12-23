@@ -40,6 +40,7 @@ import type {
 import { ActionFlowCombobox, ComboboxOption } from "./ActionFlowCombobox";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
 import { StepCombobox } from "../../pipeline-step-editor/StepCombobox";
+import { extractPageMappingContext } from "./fieldSourceUtils";
 import { cn } from "@workspace/ui/lib/utils";
 
 export interface NavigationStepProps {
@@ -130,6 +131,7 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
   stepIndex = 0,
   endpoints = [],
   webPageNodeId,
+  actionId,
   isItemScoped = false,
   itemKeyField,
   itemPropSuggestions = [],
@@ -285,27 +287,22 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
     return list;
   }, [stateStores]);
 
-  // Available local state objects on the current page
+  // Available section useState & local state variables on the current page/section
+  const mappingCtx = useMemo(
+    () => extractPageMappingContext(allNodes, webPageNodeId, [], { actionId }),
+    [allNodes, webPageNodeId, actionId],
+  );
+
   const localStateSuggestions: ComboboxOption[] = useMemo(() => {
-    const list: ComboboxOption[] = [];
-    const sections = currentPageNode?.data?.sections;
-    if (Array.isArray(sections)) {
-      sections.forEach((sec: PageSection) => {
-        const stateObjects = sec.stateObjects;
-        if (Array.isArray(stateObjects)) {
-          stateObjects.forEach((st: PageStateObject) => {
-            list.push({
-              value: st.name || st.id,
-              label: st.name || st.id,
-              type: st.type || "string",
-              description: sec.name || "Local State",
-            });
-          });
-        }
-      });
-    }
-    return list;
-  }, [currentPageNode]);
+    return mappingCtx.sectionStateVars
+      .filter((st) => !st.storeId && !st.storeName)
+      .map((st) => ({
+        value: st.name,
+        label: st.name,
+        type: st.type || "string",
+        description: mappingCtx.activeSectionName || "Section useState",
+      }));
+  }, [mappingCtx]);
 
   // Item prop suggestions
   const itemPropOptions: ComboboxOption[] = useMemo(() => {
@@ -934,8 +931,8 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
                               })
                             }
                             options={localStateSuggestions}
-                            placeholder="Local State Key (e.g. selectedId)"
-                            headerLabel="Page Local State"
+                            placeholder="Section useState variable (e.g. selectedId)"
+                            headerLabel="Section useState Variables"
                           />
                         </div>
                       )}

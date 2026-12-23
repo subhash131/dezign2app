@@ -33,6 +33,7 @@ export const EarlyReturnStep: React.FC<EarlyReturnStepProps> = ({
   allNodes = [],
   endpoints = [],
   webPageNodeId,
+  actionId,
   incomingPaths = [],
   isItemScoped = false,
   itemKeyField,
@@ -84,6 +85,7 @@ export const EarlyReturnStep: React.FC<EarlyReturnStepProps> = ({
           stepIndex={stepIndex}
           endpoints={endpoints}
           webPageNodeId={webPageNodeId}
+          actionId={actionId}
           incomingPaths={incomingPaths}
           isItemScoped={isItemScoped}
           itemKeyField={itemKeyField}

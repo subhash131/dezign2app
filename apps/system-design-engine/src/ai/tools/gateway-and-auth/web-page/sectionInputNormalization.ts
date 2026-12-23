@@ -554,6 +554,23 @@ export function normalizeUpsertWebPageSectionInput(raw: unknown): unknown {
       if (name) nh.name = name;
       const hookType = pickNonEmptyString(nh.hookType, nh.type);
       if (hookType) nh.hookType = hookType;
+      const effectiveType = typeof nh.hookType === "string" ? nh.hookType : "useState";
+      if (
+        effectiveType === "useState" &&
+        typeof nh.name === "string" &&
+        /^use(?=[A-Z_])/.test(nh.name.trim())
+      ) {
+        const rawTrimmed = nh.name.trim();
+        const stripped = rawTrimmed.replace(/^use(?=[A-Z_])/, "").replace(/^_+/, "");
+        if (stripped) {
+          const cleanName = stripped.charAt(0).toLowerCase() + stripped.slice(1);
+          nh.name = cleanName;
+          const rawDerivedSetter = `set${rawTrimmed.charAt(0).toUpperCase()}${rawTrimmed.slice(1)}`;
+          if (typeof nh.setterName === "string" && nh.setterName.trim() === rawDerivedSetter) {
+            nh.setterName = `set${cleanName.charAt(0).toUpperCase()}${cleanName.slice(1)}`;
+          }
+        }
+      }
       return nh;
     });
   }

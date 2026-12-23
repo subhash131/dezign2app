@@ -34,6 +34,7 @@ export interface QueryParamsStepProps {
   stepIndex: number;
   allNodes: BackendNode[];
   webPageNodeId?: string;
+  actionId?: string;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -43,13 +44,14 @@ export const QueryParamsStep: React.FC<QueryParamsStepProps> = ({
   stepIndex,
   allNodes,
   webPageNodeId,
+  actionId,
   onChange,
 }) => {
   const priorSteps = allSteps.slice(0, stepIndex);
 
   const mappingCtx = React.useMemo(
-    () => extractPageMappingContext(allNodes, webPageNodeId),
-    [allNodes, webPageNodeId],
+    () => extractPageMappingContext(allNodes, webPageNodeId, [], { actionId }),
+    [allNodes, webPageNodeId, actionId],
   );
   const {
     queryParamSuggestions,

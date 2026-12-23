@@ -577,4 +577,63 @@ describe("ApiCallStep UI component", () => {
     expect(screen.getByText("Step 1: generateChatIdResult")).toBeDefined();
     expect(screen.getByTestId("combobox-item-id")).toBeDefined();
   });
+
+  it("shows Section useState and sanitized useState variable names (email instead of useEmail)", () => {
+    const pageNode: BackendNode = {
+      id: "wp-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/contact",
+        sections: [
+          {
+            id: "sec-1",
+            name: "Contact Form",
+            localHooks: [
+              { id: "hk-1", name: "useEmail", hookType: "useState", valueType: "string" },
+            ],
+            actions: [{ id: "act-1", name: "submit", event: "submit" }],
+          },
+        ],
+      },
+    };
+
+    const apiDraft: FrontendActionStepDraft = {
+      id: "step-1",
+      order: 1,
+      type: "api_call",
+      serviceNodeId: "service-1",
+      endpointId: "ep-1",
+      requestBindings: [
+        {
+          id: "bind-email",
+          slot: "body",
+          targetField: "username",
+          source: { kind: "state_var", sourceType: "local", stateKey: "useEmail" },
+        },
+      ],
+    };
+
+    render(
+      <ApiCallStep
+        draft={apiDraft}
+        stepIndex={0}
+        allSteps={[apiDraft]}
+        allCanvasSteps={[]}
+        serviceNodes={[serviceNode]}
+        allNodes={[serviceNode, pageNode]}
+        endpoints={[endpoint]}
+        webPageNodeId="wp-1"
+        actionId="act-1"
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText(/Section useState/).length).toBeGreaterThan(0);
+    expect(screen.getByText("📄 Section useState")).toBeDefined();
+    expect(screen.getByText("Section useState Variable")).toBeDefined();
+    expect(screen.getByTestId("option-email")).toBeDefined();
+    expect(screen.queryByTestId("option-useEmail")).toBeNull();
+  });
 });
