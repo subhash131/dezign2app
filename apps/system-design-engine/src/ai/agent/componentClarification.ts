@@ -14,6 +14,7 @@ import {
   resolveSemanticComponentMatchWithAI,
   type SemanticMatchCandidate,
 } from "./semanticNodeMatcher";
+import { isAssistantDesignProposalMessage } from "./proposalConfirmation";
 
 export interface ExistingCanvasEndpointInfo {
   id: string;
@@ -255,6 +256,9 @@ export function isTransformerDetailsQuestion(aiText: string): boolean {
 }
 
 export function isComponentClarificationQuestion(aiText: string): boolean {
+  if (isAssistantDesignProposalMessage(aiText)) {
+    return false;
+  }
   return (
     isExistingComponentConflictQuestion(aiText) ||
     isServiceDetailsQuestion(aiText) ||

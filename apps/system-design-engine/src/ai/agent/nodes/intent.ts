@@ -7,6 +7,7 @@ import { SupportedChatModel } from "../../llmFactory";
 import { hasLiveCanvasState } from "../../prompts";
 import { invokeStructuredOutputLLM, sanitizeMessages } from "../utils";
 import { rollCompletedRequestIntoPriorContext } from "./miniWorkflow";
+import { resolveProposalConfirmationContext } from "../proposalConfirmation";
 
 const intentClassificationSchema = z.object({
   route: z.enum([
@@ -137,9 +138,9 @@ Current State:
 - referencedEntities: ${refSummary}
 
 Routes:
-- "CHAT": Pure greetings, thanks, questions, or explanations asking about canvas state/errors WITHOUT asking to modify, fix, add, implement, or build anything. NEVER classify "Continue", "resume", or "try again" as "CHAT" when implementationPlan.status is "proposed" or "approved" (or when the user is continuing a build/edit).
-- "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, implement, complete, rename, delete, connect, wire, disconnect, or fix specific node(s), page UI/sections/components, sub-item(s), edge(s), or pipeline error(s) on the canvas right now (including follow-ups answering a clarification question about a specific node/page/endpoint/error, and @-mentioned targeted edits).
-- "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, answering requirements-discovery questions for a full design plan, or saying "Continue" / "next" / "proceed" / "resume" (or naming the next roadmap feature to build) when implementationPlan.status is "approved".
+- "CHAT": Pure greetings, thanks, questions, or explanations asking about canvas state/errors WITHOUT asking to modify, fix, add, implement, or build anything. NEVER classify "Continue", "resume", "try again", or confirmations like "yes proceed" / "proceed" / "go ahead" (when confirming a proposed design/flow) as "CHAT".
+- "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, implement, complete, rename, delete, connect, wire, disconnect, or fix specific node(s), page UI/sections/components, sub-item(s), edge(s), or pipeline error(s) on the canvas right now (including follow-ups answering a clarification question about a specific node/page/endpoint/error, @-mentioned targeted edits, AND confirmations such as "yes", "yes proceed", "proceed", "go ahead" accepting a concrete fix or design/flow proposed by the Architecture Assistant in the preceding message when implementationPlan.status is NOT "proposed").
+- "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, answering requirements-discovery questions for a full design plan, or saying "Continue" / "next" / "proceed" / "resume" (or naming the next roadmap feature to build) when implementationPlan.status is "approved" (unless confirming a targeted Architecture Assistant proposal from the immediately preceding message).
 - "APPROVE_PLAN": (Only when implementationPlan.status === "proposed") User approves/confirms/says to proceed with the proposed design plan to start building — including with minor build-time instructions (e.g. "approve", "proceed", "go ahead", "looks good", "approved, but take care of X while building").
 - "REVISE_PLAN": (Only when implementationPlan.status === "proposed") User asks to modify or re-draft the proposed design plan for review before building.
 
@@ -167,8 +168,20 @@ ${conversationContext}`,
         }
       : parseIntentFallback(structured.rawText);
 
+    const proposalConfirmation = resolveProposalConfirmationContext(state.messages);
+
     let route = classified.route;
-    if (plan.status !== "proposed" && (route === "APPROVE_PLAN" || route === "REVISE_PLAN")) {
+    if (
+      proposalConfirmation &&
+      ((plan.status !== "proposed" && route === "APPROVE_PLAN") ||
+        (plan.status === "approved" && route === "MINI_DESIGN") ||
+        route === "CHAT")
+    ) {
+      route = "DIRECT_CANVAS_EDIT";
+    } else if (
+      plan.status !== "proposed" &&
+      (route === "APPROVE_PLAN" || route === "REVISE_PLAN")
+    ) {
       route = "MINI_DESIGN";
     }
 

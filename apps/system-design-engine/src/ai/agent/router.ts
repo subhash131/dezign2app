@@ -90,7 +90,7 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   ) {
     return "verifyAgent";
   }
-  if (state.implementationPlan?.status === "approved") {
+  if (!state.directCanvasEdit && state.implementationPlan?.status === "approved") {
     return "verifyAgent";
   }
   if ((state.verifyRetries ?? 0) === 0 && didTurnTouchTransformerTools(state.messages)) {

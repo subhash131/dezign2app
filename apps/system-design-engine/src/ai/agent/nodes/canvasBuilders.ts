@@ -52,6 +52,7 @@ import {
   formatDirectEditPlanDirective,
   planDirectCanvasEdit,
 } from "../directEditPlanner";
+import { resolveProposalConfirmationContext } from "../proposalConfirmation";
 import { SPECIALIST_CONFIGS } from "./specialists";
 import {
   getWebPageSubagentPromptAndTools,
@@ -454,6 +455,13 @@ export function createCanvasBuilderNodes(
         ? lastHuman.content
         : JSON.stringify(lastHuman.content ?? "");
     })();
+    const proposalConfirmation = resolveProposalConfirmationContext(
+      state.messages ?? [],
+    );
+    const effectiveUserText =
+      state.activeSpecialistTask?.instruction?.trim() ||
+      proposalConfirmation?.effectiveInstruction ||
+      latestUserText;
     const isDirectZoneWireRequest =
       /\b(?:connect|move|wire|assign|attach|link|put)\b/i.test(latestUserText) &&
       /\b(?:private|protected|public|zone|webapp)\b/i.test(latestUserText) &&
@@ -520,7 +528,7 @@ export function createCanvasBuilderNodes(
     ) {
       const planResult = await planDirectCanvasEdit({
         llm,
-        userMessage: latestUserText,
+        userMessage: effectiveUserText,
         liveCanvasContext,
         referencedEntities: state.referencedEntities,
         config,
@@ -564,7 +572,7 @@ export function createCanvasBuilderNodes(
         .join("\n")}`
       : "";
 
-    const hasApprovedMiniDesign = plan.status === "approved";
+    const hasApprovedMiniDesign = !state.directCanvasEdit && plan.status === "approved";
     const req = state.requirements;
     const miniDesignPrefix = hasApprovedMiniDesign
       ? `MINI-DESIGN EXECUTION MODE: Implement the approved Mini-Design below completely and accurately on the live canvas, then verify all connections and rules.\n\n${NODE_BUILD_FLOW_DIRECTIVE}\n\nAPPROVED DESIGN:\n${plan.content}\n\nCONFIRMED REQUIREMENTS:\n- Functional: ${req?.functional?.join("; ") || "none"}\n- Non-Functional: ${req?.nonFunctional?.join("; ") || "none"}\n- Assumptions: ${req?.assumptions?.join("; ") || "none"}\n\n`
@@ -583,7 +591,7 @@ export function createCanvasBuilderNodes(
           (d) => d === "webApp" || d === "webPage" || d === "service",
         ),
       ) &&
-        DIRECT_EDIT_AUTH_SIGNAL_RE.test(latestUserText));
+        DIRECT_EDIT_AUTH_SIGNAL_RE.test(effectiveUserText));
     const domainScope =
       state.directCanvasEdit &&
       !isDirectZoneWireRequest &&
@@ -591,7 +599,7 @@ export function createCanvasBuilderNodes(
       !isDirectWebSocketSubItemEdit
         ? resolveDirectEditDomainScope(state.directEditDomains, {
             includeAuth: includeAuthInDirectScope,
-            userText: latestUserText,
+            userText: effectiveUserText,
             liveCanvas: liveCanvasContext,
           })
         : undefined;
@@ -650,7 +658,7 @@ export function createCanvasBuilderNodes(
         isVerificationRepair && state.verificationResult
           ? `\n\nFix verification gaps: ${(state.verificationResult.missingItems.length > 0 ? state.verificationResult.missingItems : [state.verificationResult.summary]).join("; ")}`
           : "";
-      const webPageInstruction = `${latestUserText || "Implement the requested WebPage changes."}${focusExtraSuffix}${directEditPlanDirective}${repairNotes}`.trim();
+      const webPageInstruction = `${effectiveUserText || "Implement the requested WebPage changes."}${focusExtraSuffix}${directEditPlanDirective}${repairNotes}`.trim();
       const coordinatorResult = await runWebPageCoordinatorStep({
         state: {
           ...state,
