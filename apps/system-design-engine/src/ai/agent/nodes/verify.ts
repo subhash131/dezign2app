@@ -36,10 +36,6 @@ import {
   getActiveFeatureProgress,
   markFeatureCompletedInPlan,
 } from "../featureSlices";
-import {
-  isConfirmationProceedReply,
-  resolveProposalConfirmationContext,
-} from "../proposalConfirmation";
 import { getReferenceParentNodeId } from "../../tools/nodes";
 import { snapshotToCanvasRecords } from "../../tools";
 import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
@@ -167,17 +163,6 @@ function isClarificationPromptAiMessage(msg: BaseMessage | undefined): boolean {
  * (e.g. "add private web pages /new and /chat/:id" -> AI asks -> "any signedin users").
  */
 export function getEffectiveUserRequestText(messages: BaseMessage[]): string {
-  const proposalCtx = resolveProposalConfirmationContext(messages);
-  if (proposalCtx) {
-    return [
-      proposalCtx.initiatingUserText,
-      `[AI proposed design/flow]: ${proposalCtx.proposalText}`,
-      `[User confirmation]: ${proposalCtx.confirmationText}`,
-    ]
-      .filter(Boolean)
-      .join("\n");
-  }
-
   let latestHumanIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i]?.type === "human") {
@@ -294,9 +279,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const req = state.requirements ?? DEFAULT_REQUIREMENTS;
     const rawEffectiveRequest = getEffectiveUserRequestText(state.messages);
     const latestUserMessage =
-      state.activeSpecialistTask?.instruction?.trim() &&
-      !rawEffectiveRequest.includes("[AI proposed design/flow]:") &&
-      isConfirmationProceedReply(rawEffectiveRequest)
+      state.directCanvasEdit && state.activeSpecialistTask?.instruction?.trim()
         ? state.activeSpecialistTask.instruction.trim()
         : rawEffectiveRequest;
 

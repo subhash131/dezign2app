@@ -462,11 +462,19 @@ export const getNodeDetailsSchema = z.object({
     .describe("Include 1-hop edges connected to the requested nodes (default true)."),
 });
 
+function unwrapRawNodeId(raw: string): string {
+  const trimmed = raw.trim();
+  const mdMatch = trimmed.match(/\(node:([^)]+)\)$/);
+  if (mdMatch?.[1]) return mdMatch[1].trim();
+  if (trimmed.startsWith("node:")) return trimmed.slice(5).trim();
+  return trimmed;
+}
+
 export const getNodeDetailsTool = tool(
   async (input, config) => {
     const { state, snapshot } = await resolveFreshSnapshotWithState(config);
     const requestedNodeIds = new Set(
-      (input.nodeIds ?? []).map((id) => id.trim()).filter(Boolean),
+      (input.nodeIds ?? []).map(unwrapRawNodeId).filter(Boolean),
     );
     const requestedEndpointIds = new Set(
       (input.endpointIds ?? []).map((id) => id.trim()).filter(Boolean),

@@ -11,7 +11,6 @@ import {
   resolveSemanticComponentMatchWithAI,
   type SemanticMatchCandidate,
 } from "./semanticNodeMatcher";
-import { isAssistantDesignProposalMessage } from "./proposalConfirmation";
 
 export type WebpageAccessType =
   | "public"
@@ -312,9 +311,6 @@ export function isWebPageDetailsQuestion(aiText: string): boolean {
 }
 
 export function isWebPageAccessClarificationPrompt(aiText: string): boolean {
-  if (isAssistantDesignProposalMessage(aiText)) {
-    return false;
-  }
   return (
     isWebPageAppSelectionQuestion(aiText) ||
     isWebPageExistingConflictQuestion(aiText) ||

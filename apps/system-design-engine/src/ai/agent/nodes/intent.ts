@@ -7,17 +7,22 @@ import { SupportedChatModel } from "../../llmFactory";
 import { hasLiveCanvasState } from "../../prompts";
 import { invokeStructuredOutputLLM, sanitizeMessages } from "../utils";
 import { rollCompletedRequestIntoPriorContext } from "./miniWorkflow";
-import { resolveProposalConfirmationContext } from "../proposalConfirmation";
+import {
+  buildConfirmedProposalInstruction,
+  extractPrecedingAssistantContext,
+} from "../proposalConfirmation";
 
 const intentClassificationSchema = z.object({
   route: z.enum([
     "CHAT",
     "DIRECT_CANVAS_EDIT",
+    "CONFIRM_ASSISTANT_PROPOSAL",
     "MINI_DESIGN",
     "APPROVE_PLAN",
     "REVISE_PLAN",
   ]),
   targetDomains: z.array(z.enum(SPECIALIST_AGENT_KINDS)).optional(),
+  resolvedInstruction: z.string().optional(),
 });
 
 type IntentRoute = z.infer<typeof intentClassificationSchema>["route"];
@@ -48,6 +53,7 @@ const DOMAIN_DIRECTORY = [
 function parseIntentFallback(rawText: string): {
   route: IntentRoute;
   targetDomains: SpecialistAgentKind[];
+  resolvedInstruction?: string;
 } {
   const cleaned = rawText.replace(/```json|```/g, "").trim();
   const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
@@ -56,6 +62,7 @@ function parseIntentFallback(rawText: string): {
       route?: unknown;
       intent?: unknown;
       targetDomains?: unknown;
+      resolvedInstruction?: unknown;
     };
     const rawRoute =
       typeof parsed.route === "string"
@@ -69,14 +76,26 @@ function parseIntentFallback(rawText: string): {
           (SPECIALIST_AGENT_KINDS as readonly string[]).includes(String(d)),
         )
       : [];
+    const resolvedInstruction =
+      typeof parsed.resolvedInstruction === "string" &&
+      parsed.resolvedInstruction.trim()
+        ? parsed.resolvedInstruction.trim()
+        : undefined;
     if (validRoute.success) {
-      return { route: validRoute.data, targetDomains: validDomains };
+      return {
+        route: validRoute.data,
+        targetDomains: validDomains,
+        resolvedInstruction,
+      };
     }
   } catch {
     // Fall through to keyword inspection
   }
 
   const upper = rawText.toUpperCase();
+  if (upper.includes("CONFIRM_ASSISTANT_PROPOSAL")) {
+    return { route: "CONFIRM_ASSISTANT_PROPOSAL", targetDomains: [] };
+  }
   if (upper.includes("APPROVE_PLAN")) return { route: "APPROVE_PLAN", targetDomains: [] };
   if (upper.includes("REVISE_PLAN")) return { route: "REVISE_PLAN", targetDomains: [] };
   if (upper.includes("DIRECT_CANVAS_EDIT")) {
@@ -138,16 +157,19 @@ Current State:
 - referencedEntities: ${refSummary}
 
 Routes:
-- "CHAT": Pure greetings, thanks, questions, or explanations asking about canvas state/errors WITHOUT asking to modify, fix, add, implement, or build anything. NEVER classify "Continue", "resume", "try again", or confirmations like "yes proceed" / "proceed" / "go ahead" (when confirming a proposed design/flow) as "CHAT".
-- "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, implement, complete, rename, delete, connect, wire, disconnect, or fix specific node(s), page UI/sections/components, sub-item(s), edge(s), or pipeline error(s) on the canvas right now (including follow-ups answering a clarification question about a specific node/page/endpoint/error, @-mentioned targeted edits, AND confirmations such as "yes", "yes proceed", "proceed", "go ahead" accepting a concrete fix or design/flow proposed by the Architecture Assistant in the preceding message when implementationPlan.status is NOT "proposed").
-- "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, answering requirements-discovery questions for a full design plan, or saying "Continue" / "next" / "proceed" / "resume" (or naming the next roadmap feature to build) when implementationPlan.status is "approved" (unless confirming a targeted Architecture Assistant proposal from the immediately preceding message).
-- "APPROVE_PLAN": (Only when implementationPlan.status === "proposed") User approves/confirms/says to proceed with the proposed design plan to start building — including with minor build-time instructions (e.g. "approve", "proceed", "go ahead", "looks good", "approved, but take care of X while building").
+- "CHAT": Pure greetings, thanks, questions, or explanations asking about canvas state/errors WITHOUT asking to modify, fix, add, implement, or build anything, AND without confirming an assistant proposal.
+- "CONFIRM_ASSISTANT_PROPOSAL": The user is confirming, accepting, or saying yes/proceed/please/go ahead to a concrete fix, design, or canvas edit proposed by the Architecture Assistant in the immediately preceding ASSISTANT message (not a Design Card with implementationPlan.status === "proposed").
+- "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, implement, complete, rename, delete, connect, wire, disconnect, or fix specific node(s), page UI/sections/components, sub-item(s), edge(s), or pipeline error(s) on the canvas right now (including follow-ups answering a clarification question about a specific node/page/endpoint/error, and @-mentioned targeted edits).
+- "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, answering requirements-discovery questions for a full design plan, or saying "Continue" / "next" / "proceed" / "resume" (or naming the next roadmap feature to build) when implementationPlan.status is "approved" (unless confirming an Architecture Assistant proposal from the immediately preceding message).
+- "APPROVE_PLAN": (Only when implementationPlan.status === "proposed") User approves/confirms/says to proceed with the proposed Design Card plan to start building — including with minor build-time instructions (e.g. "approve", "proceed", "go ahead", "looks good", "approved, but take care of X while building").
 - "REVISE_PLAN": (Only when implementationPlan.status === "proposed") User asks to modify or re-draft the proposed design plan for review before building.
 
-When route is "DIRECT_CANVAS_EDIT", also select 1-5 relevant \`targetDomains\` from:
+When route is "DIRECT_CANVAS_EDIT" or "CONFIRM_ASSISTANT_PROPOSAL":
+- Select 1-5 relevant \`targetDomains\` from:
 ${DOMAIN_DIRECTORY}
+- When route is "CONFIRM_ASSISTANT_PROPOSAL" (or a short follow-up), also set \`resolvedInstruction\` to a concise, concrete summary of the exact canvas edits to implement from the conversation (including any extra tweaks in the user's latest message).
 
-Return ONLY JSON: { "route": "...", "targetDomains": ["..."] }
+Return ONLY JSON: { "route": "...", "targetDomains": ["..."], "resolvedInstruction": "..." }
 
 Conversation:
 ${conversationContext}`,
@@ -165,23 +187,16 @@ ${conversationContext}`,
       ? {
           route: structured.parsed.route,
           targetDomains: structured.parsed.targetDomains ?? [],
+          resolvedInstruction: structured.parsed.resolvedInstruction?.trim() || undefined,
         }
       : parseIntentFallback(structured.rawText);
 
-    const proposalConfirmation = resolveProposalConfirmationContext(state.messages);
+    const precedingContext = extractPrecedingAssistantContext(state.messages);
 
     let route = classified.route;
-    if (
-      proposalConfirmation &&
-      ((plan.status !== "proposed" && route === "APPROVE_PLAN") ||
-        (plan.status === "approved" && route === "MINI_DESIGN") ||
-        route === "CHAT")
-    ) {
-      route = "DIRECT_CANVAS_EDIT";
-    } else if (
-      plan.status !== "proposed" &&
-      (route === "APPROVE_PLAN" || route === "REVISE_PLAN")
-    ) {
+    if (plan.status !== "proposed" && route === "APPROVE_PLAN") {
+      route = precedingContext ? "CONFIRM_ASSISTANT_PROPOSAL" : "MINI_DESIGN";
+    } else if (plan.status !== "proposed" && route === "REVISE_PLAN") {
       route = "MINI_DESIGN";
     }
 
@@ -191,6 +206,7 @@ ${conversationContext}`,
         planDecision: "not_applicable" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeSpecialistTask: null,
       };
     }
 
@@ -200,6 +216,7 @@ ${conversationContext}`,
         planDecision: "approve" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeSpecialistTask: null,
       };
     }
 
@@ -209,6 +226,7 @@ ${conversationContext}`,
         planDecision: "revise" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeSpecialistTask: null,
       };
     }
 
@@ -217,6 +235,30 @@ ${conversationContext}`,
         ? await rollCompletedRequestIntoPriorContext(state, { llm, config })
         : {};
 
+    if (route === "CONFIRM_ASSISTANT_PROPOSAL") {
+      const instruction = buildConfirmedProposalInstruction({
+        ctx: precedingContext,
+        resolvedInstruction: classified.resolvedInstruction,
+        latestUserText:
+          typeof lastMessage.content === "string" ? lastMessage.content : "",
+      });
+      return {
+        ...rolledUpdate,
+        intent: "EDIT_SYSTEM",
+        planDecision: "not_applicable" as const,
+        directCanvasEdit: true,
+        directEditDomains: classified.targetDomains,
+        ...(instruction
+          ? {
+              activeSpecialistTask: {
+                specialist: classified.targetDomains[0] ?? "webPage",
+                instruction,
+              },
+            }
+          : { activeSpecialistTask: null }),
+      };
+    }
+
     if (route === "DIRECT_CANVAS_EDIT") {
       return {
         ...rolledUpdate,
@@ -224,6 +266,14 @@ ${conversationContext}`,
         planDecision: "not_applicable" as const,
         directCanvasEdit: true,
         directEditDomains: classified.targetDomains,
+        ...(classified.resolvedInstruction
+          ? {
+              activeSpecialistTask: {
+                specialist: classified.targetDomains[0] ?? "webPage",
+                instruction: classified.resolvedInstruction,
+              },
+            }
+          : { activeSpecialistTask: null }),
       };
     }
 
@@ -233,6 +283,7 @@ ${conversationContext}`,
       planDecision: "not_applicable" as const,
       directCanvasEdit: false,
       directEditDomains: [],
+      activeSpecialistTask: null,
     };
   };
 

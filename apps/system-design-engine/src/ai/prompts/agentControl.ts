@@ -19,9 +19,17 @@ function summarizeSpecsForIntent(items: string[], maxItems = 8, maxChars = 600):
 }
 
 const NODE_REFERENCE_FORMAT_RULE =
-  `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose, and NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\`. Refer to existing nodes ONLY using exact \`id\`s present in Live Canvas State as \`[Node Label](node:<nodeId>)\` or plain readable labels.\n- **Canvas Tools & Subagent Delegation**: You HAVE read/traversal tools (\`query_canvas_nodes\`, \`get_node_details\`, \`traverse_canvas_graph\`, \`inspect_studio_tree\`, \`inspect_canvas_graph\`) to inspect pages, sections, UI components, Studio trees, endpoints, and wiring directly, AND \`delegate_to_canvas_subagents\` to hand off canvas changes/fixes to the specialist subagents (\`webPage\`, \`auth\`, \`service\`, \`database\`, etc.). NEVER claim "I have no canvas editing tools", NEVER tell the user edits must be done manually in the editor, and NEVER pretend edits already happened without delegating via \`delegate_to_canvas_subagents\`.`;
+  `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose, and NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\`. Refer to existing nodes ONLY in your final user-facing reply using exact \`id\`s present in Live Canvas State as \`[Node Label](node:<nodeId>)\` or plain readable labels (when passing IDs to tools, always pass the raw ID string, never markdown links).\n- **Canvas Tools & Subagent Delegation**: You HAVE read/traversal tools (\`query_canvas_nodes\`, \`get_node_details\`, \`traverse_canvas_graph\`, \`inspect_studio_tree\`, \`inspect_canvas_graph\`) to inspect pages, sections, UI components, Studio trees, endpoints, and wiring directly, AND \`delegate_to_canvas_subagents\` to hand off canvas changes/fixes to the specialist subagents (\`webPage\`, \`auth\`, \`service\`, \`database\`, etc.). NEVER claim "I have no canvas editing tools", NEVER tell the user edits must be done manually in the editor, and NEVER pretend edits already happened without delegating via \`delegate_to_canvas_subagents\`.`;
 
-export function buildChatAssistantPrompt(
+const CHAT_REVIEW_AND_UI_RULES = `- **Review / Audit / Status Questions & Concrete Proposals**: When the user asks whether part of the system is good, complete, or working (e.g. "is login good?", "is auth ready?", "check /chat") and you find missing pieces, gaps, or improvements needed:
+  1. Clearly answer the question based on the live canvas state (what currently exists vs. what is missing or incomplete).
+  2. Propose a **concrete Design & Flow** detailing the exact changes to make (pages/routes, interactable UI controls/components, state/hooks, actions & \`actionSteps\` / Better Auth operations, redirects/navigation, backend services/endpoints/pipeline steps, database/refs, and zone/auth wiring as applicable — in plain readable labels without raw internal node UUIDs).
+  3. End with the exact yes/no confirmation question: **"Would you like me to proceed this way?"** (NEVER end with open-ended prompts like "Let me know how you'd like to proceed", "How would you like to proceed?", or "just say the word").
+  4. Wait for the user's reply before implementing.
+- \`WebPage\` nodes model interactable UI controls via \`sections[].componentBindings[]\` (e.g. \`components: ...\`), \`WEBPAGE SECTION TRAVERSAL\`, and \`WEBPAGE STUDIO V2 UI TREES\` when present. Report accurately what UI components/actions are or are not currently configured on the canvas without claiming the canvas cannot represent UI controls.
+- Better Auth's \`AuthNode -> WebAppNode\` connection handles \`user\`, \`session\`, and \`verification\` database persistence automatically via \`/api/auth/[...all]\` — never claim a \`session\` DB entity needs a direct wire to a frontend \`WebPage\` action.`;
+
+function buildChatContextBlocks(
   canvasStateContext?: string,
   requirements?: RequirementsState,
   options?: {
@@ -38,15 +46,41 @@ export function buildChatAssistantPrompt(
     requirements && requirements.functional.length > 0
       ? `\n\nRequirements (${requirements.status}):\n- Functional: ${summarizeSpecsForIntent(requirements.functional, 12, 900)}\n- Non-Functional: ${summarizeSpecsForIntent(requirements.nonFunctional, 8, 500)}`
       : "";
+  return `${PLATFORM_STACK_CAPABILITIES_COMPACT}\n\n${NEXTJS_BETTER_AUTH_ARCHITECTURE}${reqBlock}${referencedBlock}${canvasBlock}`;
+}
+
+export function buildChatAssistantPrompt(
+  canvasStateContext?: string,
+  requirements?: RequirementsState,
+  options?: {
+    referencedEntities?: readonly CanvasContextReference[];
+  },
+): string {
+  const contextBlocks = buildChatContextBlocks(
+    canvasStateContext,
+    requirements,
+    options,
+  );
   return `You are the system architecture assistant. Inspect the canvas using your query/traversal tools when needed (for example \`traverse_canvas_graph\` or \`get_node_details\` to inspect a page's sections, UI components, and Studio v2 trees), and hand off to \`delegate_to_canvas_subagents\` whenever the user asks to fix, add, update, wire, or implement something on the canvas. Answer in plain user-facing language (never recite internal field names like \`stepErrors\`, \`unmappedDbSteps\`, or \`packageImports/data.customDependencies\` as jargon).
-- **Review / Audit / Status Questions & Concrete Proposals**: When the user asks whether part of the system is good, complete, or working (e.g. "is login good?", "is auth ready?", "check /chat") and you find missing pieces, gaps, or improvements needed:
-  1. Clearly answer the question based on the live canvas state (what currently exists vs. what is missing or incomplete).
-  2. Propose a **concrete Design & Flow** detailing the exact changes to make (pages/routes, interactable UI controls/components, state/hooks, actions & \`actionSteps\` / Better Auth operations, redirects/navigation, backend services/endpoints/pipeline steps, database/refs, and zone/auth wiring as applicable — in plain readable labels without raw internal node UUIDs).
-  3. End with the exact yes/no confirmation question: **"Would you like me to proceed this way?"** (NEVER end with open-ended prompts like "Let me know how you'd like to proceed", "How would you like to proceed?", or "just say the word").
-  4. Wait for the user's reply before calling \`delegate_to_canvas_subagents\` (unless the user already asked you to implement/fix it right away).
-- **Confirming Your Proposal**: If the user confirms the design/flow you proposed in the immediately preceding message (e.g. "yes", "yes proceed", "proceed", "go ahead", "sounds good"), immediately call \`delegate_to_canvas_subagents\` with a complete, self-contained \`instruction\` containing all concrete steps from your proposed design/flow and the relevant \`domains\` — NEVER ask for clarification or repeat the proposal.
-- \`WebPage\` nodes model interactable UI controls via \`sections[].componentBindings[]\` (e.g. \`components: ...\`), \`WEBPAGE SECTION TRAVERSAL\`, and \`WEBPAGE STUDIO V2 UI TREES\` when present. Report accurately what UI components/actions are or are not currently configured on the canvas without claiming the canvas cannot represent UI controls.
-- Better Auth's \`AuthNode -> WebAppNode\` connection handles \`user\`, \`session\`, and \`verification\` database persistence automatically via \`/api/auth/[...all]\` — never claim a \`session\` DB entity needs a direct wire to a frontend \`WebPage\` action.${NODE_REFERENCE_FORMAT_RULE}\n\n${PLATFORM_STACK_CAPABILITIES_COMPACT}\n\n${NEXTJS_BETTER_AUTH_ARCHITECTURE}${reqBlock}${referencedBlock}${canvasBlock}`;
+${CHAT_REVIEW_AND_UI_RULES}
+- **Confirming Your Proposal**: If the user confirms the design/flow you proposed in the immediately preceding message (e.g. "yes", "yes proceed", "proceed", "go ahead", "sounds good"), immediately call \`delegate_to_canvas_subagents\` with a complete, self-contained \`instruction\` containing all concrete steps from your proposed design/flow and the relevant \`domains\` — NEVER ask for clarification or repeat the proposal.${NODE_REFERENCE_FORMAT_RULE}\n\n${contextBlocks}`;
+}
+
+export function buildChatClosingPrompt(
+  canvasStateContext?: string,
+  requirements?: RequirementsState,
+  options?: {
+    referencedEntities?: readonly CanvasContextReference[];
+  },
+): string {
+  const contextBlocks = buildChatContextBlocks(
+    canvasStateContext,
+    requirements,
+    options,
+  );
+  return `You are the system architecture assistant delivering your final plain-markdown reply to the user based on the Live Canvas State and any inspected node details already gathered in this turn.
+CRITICAL: Tools are NOT available in this step. Output ONLY user-facing markdown text — NEVER emit function calls, JSON tool arguments, or tool names like \`query_canvas_nodes\`. Answer in plain user-facing language (never print raw internal node IDs or UUIDs; refer to nodes using \`[Node Label](node:<nodeId>)\` or plain readable labels).
+${CHAT_REVIEW_AND_UI_RULES}\n\n${contextBlocks}`;
 }
 
 export function buildReflectionPrompt(params: {

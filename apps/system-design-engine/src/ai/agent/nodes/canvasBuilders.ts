@@ -52,7 +52,6 @@ import {
   formatDirectEditPlanDirective,
   planDirectCanvasEdit,
 } from "../directEditPlanner";
-import { resolveProposalConfirmationContext } from "../proposalConfirmation";
 import { SPECIALIST_CONFIGS } from "./specialists";
 import {
   getWebPageSubagentPromptAndTools,
@@ -271,8 +270,12 @@ export function createCanvasBuilderNodes(
       (state.verifyRetries ?? 0) > 0 &&
       Boolean(state.verificationResult && !state.verificationResult.passed);
 
+    const hasDelegatedInstruction = Boolean(
+      state.activeSpecialistTask?.instruction?.trim(),
+    );
+
     let focusDirective = state.directCanvasEdit ? DIRECT_CANVAS_EDIT_FOCUS : undefined;
-    if (state.directCanvasEdit && !isVerificationRepair) {
+    if (state.directCanvasEdit && !isVerificationRepair && !hasDelegatedInstruction) {
       const errorFixAnalysis = analyzeErrorFixRequest(
         state.messages,
         liveCanvasContext,
@@ -455,12 +458,8 @@ export function createCanvasBuilderNodes(
         ? lastHuman.content
         : JSON.stringify(lastHuman.content ?? "");
     })();
-    const proposalConfirmation = resolveProposalConfirmationContext(
-      state.messages ?? [],
-    );
     const effectiveUserText =
       state.activeSpecialistTask?.instruction?.trim() ||
-      proposalConfirmation?.effectiveInstruction ||
       latestUserText;
     const isDirectZoneWireRequest =
       /\b(?:connect|move|wire|assign|attach|link|put)\b/i.test(latestUserText) &&
@@ -531,6 +530,7 @@ export function createCanvasBuilderNodes(
         userMessage: effectiveUserText,
         liveCanvasContext,
         referencedEntities: state.referencedEntities,
+        recentMessages: state.messages,
         config,
       });
       if (!planResult.isValid) {

@@ -1,11 +1,11 @@
 import { RunnableConfig } from "@langchain/core/runnables";
-import { AIMessage, type BaseMessage, SystemMessage } from "@langchain/core/messages";
+import { AIMessage, type BaseMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { tool } from "@langchain/core/tools";
 import { SPECIALIST_AGENT_KINDS, type SpecialistAgentKind } from "@workspace/types";
 import { z } from "zod";
 import { GraphAnnotation } from "../../state";
 import { SupportedChatModel } from "../../llmFactory";
-import { buildChatAssistantPrompt } from "../../prompts";
+import { buildChatAssistantPrompt, buildChatClosingPrompt } from "../../prompts";
 import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import {
   CANVAS_QUERY_TOOLS,
@@ -106,9 +106,41 @@ export function createChatNode(llm: SupportedChatModel) {
 
     if (!llm.bindTools || toolTurnsSinceLastHuman >= MAX_CHAT_TOOL_TURNS) {
       const recentHistory = sanitizeMessages(state.messages).slice(-8);
+      const currentTurnTools: string[] = [];
+      for (let i = state.messages.length - 1; i >= 0; i--) {
+        const msg = state.messages[i];
+        if (!msg) continue;
+        if (msg.type === "human") break;
+        if (msg.type === "tool") {
+          const tName =
+            typeof (msg as { name?: string }).name === "string"
+              ? (msg as { name?: string }).name
+              : "tool";
+          const raw =
+            typeof msg.content === "string"
+              ? msg.content
+              : JSON.stringify(msg.content ?? "");
+          const trimmed =
+            raw.length > 2200 ? `${raw.slice(0, 2200)}\n... [truncated]` : raw;
+          currentTurnTools.unshift(`[${tName}]:\n${trimmed}`);
+        }
+      }
+      const closingSystemMsg = new SystemMessage(
+        buildChatClosingPrompt(canvasText, state.requirements, {
+          referencedEntities: state.referencedEntities,
+        }),
+      );
+      const gatheredContextMessages =
+        currentTurnTools.length > 0
+          ? [
+              new HumanMessage(
+                `Inspected canvas results from this turn:\n\n${currentTurnTools.join("\n\n").slice(0, 8000)}\n\nAnswer the user's question directly in plain markdown now (no tool calls).`,
+              ),
+            ]
+          : [];
       const response = await invokeTextOnlyLLM(
         llm,
-        [systemMsg, ...recentHistory],
+        [closingSystemMsg, ...recentHistory, ...gatheredContextMessages],
         config,
       );
       return {

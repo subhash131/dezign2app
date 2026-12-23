@@ -1,5 +1,5 @@
 import type { RunnableConfig } from "@langchain/core/runnables";
-import { HumanMessage, SystemMessage } from "@langchain/core/messages";
+import { BaseMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
 import type {
   CanvasContextReference,
   DirectEditPlanStep,
@@ -8,7 +8,7 @@ import type {
 import { z } from "zod";
 import type { SupportedChatModel } from "../llmFactory";
 import { compactCanvasTextToTopology } from "../utils";
-import { invokeStructuredOutputLLM } from "./utils";
+import { invokeStructuredOutputLLM, sanitizeMessages } from "./utils";
 
 const directEditStepSchema = z.object({
   title: z.string().min(1),
@@ -59,6 +59,34 @@ function formatReferencedEntitiesSummary(
     .join("\n");
 }
 
+function formatRecentConversationForPlanner(
+  recentMessages?: readonly BaseMessage[],
+): string {
+  if (!Array.isArray(recentMessages) || recentMessages.length === 0) {
+    return "";
+  }
+  const cleaned = sanitizeMessages([...recentMessages]).slice(-6);
+  if (cleaned.length <= 1) return "";
+  // Include turns prior to the latest message so confirmations/follow-ups resolve against history
+  const prior = cleaned.slice(0, -1);
+  const lines = prior
+    .map((m, idx) => {
+      const role = m.type === "human" ? "USER" : "ASSISTANT";
+      const raw =
+        typeof m.content === "string"
+          ? m.content
+          : JSON.stringify(m.content ?? "");
+      const maxChars = idx === prior.length - 1 ? 3000 : 800;
+      const body =
+        raw.length > maxChars ? `${raw.slice(0, maxChars)}\n...` : raw;
+      return `${role}: ${body.trim()}`;
+    })
+    .filter((line) => line.length > 10);
+  return lines.length > 0
+    ? `\n\nRecent Conversation History:\n${lines.join("\n\n")}`
+    : "";
+}
+
 /**
  * Validates a direct canvas edit request against the live canvas state and
  * produces an ordered list of execution steps (e.g. create target -> copy item -> delete source).
@@ -68,23 +96,31 @@ export async function planDirectCanvasEdit(params: {
   userMessage: string;
   liveCanvasContext: string;
   referencedEntities?: readonly CanvasContextReference[];
+  recentMessages?: readonly BaseMessage[];
   config?: RunnableConfig;
 }): Promise<DirectEditPlanResult> {
-  const { llm, userMessage, liveCanvasContext, referencedEntities, config } =
-    params;
+  const {
+    llm,
+    userMessage,
+    liveCanvasContext,
+    referencedEntities,
+    recentMessages,
+    config,
+  } = params;
 
   if (!userMessage.trim()) {
     return { isValid: true, steps: [] };
   }
 
   const systemPrompt = `You are a Direct Canvas Edit Validator & Planner.
-Inspect the user's request against the Live Canvas State and Referenced Entities.
+Inspect the user's request (and Recent Conversation History, if provided) against the Live Canvas State and Referenced Entities.
 
 1. VALIDATION:
 - Check whether the request is valid and actionable against the Live Canvas State:
+  - If the User Request is a confirmation or follow-up (e.g. "yes", "yes please", "yes proceed", "go ahead", "do option 1") to an Assistant proposal or question in Recent Conversation History, resolve the concrete target and actions from that history and set "isValid": true.
   - If the user asks to modify, move, rename, connect, or delete an existing node, section, component, action, endpoint, or table, verify that the referenced source element exists in Live Canvas State (or Referenced Entities).
   - Creating a NEW destination section, node, endpoint, or table that does not exist yet is VALID.
-  - If the source element to move/modify/delete is missing from the canvas, or the request is ambiguous/contradictory, set "isValid": false and provide a clear, concise "validationMessage" explaining what is missing or unclear.
+  - Only if the source element to move/modify/delete is missing from the canvas, or the request remains genuinely ambiguous/contradictory EVEN WITH Recent Conversation History, set "isValid": false and provide a clear, concise "validationMessage" explaining what is missing or unclear.
   - If the request is valid, set "isValid": true.
 
 2. ORDERED EXECUTION STEPS (when isValid is true):
@@ -104,9 +140,10 @@ Inspect the user's request against the Live Canvas State and Referenced Entities
 - Keep each step title short and specific (3-10 words).`;
 
   const compactTopology = compactCanvasTextToTopology(liveCanvasContext);
+  const recentHistoryBlock = formatRecentConversationForPlanner(recentMessages);
 
   const userPrompt = `User Request:
-${userMessage}
+${userMessage}${recentHistoryBlock}
 
 Referenced Entities:
 ${formatReferencedEntitiesSummary(referencedEntities)}
