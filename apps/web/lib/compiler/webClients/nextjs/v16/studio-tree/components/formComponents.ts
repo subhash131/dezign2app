@@ -1,4 +1,5 @@
 import { StudioComponentNode } from "@workspace/canvas";
+import { hasButtonStyleTokens } from "../cssModuleGenerator";
 import { ComponentSharedAttrs, StudioJsxContext } from "../uiContext";
 import { toCamelCase } from "../utils";
 
@@ -68,12 +69,22 @@ export function renderFormComponentJsx(
           ? `${spinnerJsx}${labelJsx}${iconJsx}`
           : `${spinnerJsx}${iconJsx}${labelJsx}`;
       const extraClass = extraProps.className;
+      const hasBtnStyle =
+        hasButtonStyleTokens(item);
+      const classExprParts = [
+        hasBtnStyle ? `styles.node_${safeId}_btn` : "",
+        ...(extraClass?.mode === "inline" && extraClass.value.trim()
+          ? [JSON.stringify(extraClass.value.trim())]
+          : []),
+      ].filter(Boolean);
       const classAttr =
         extraClass?.mode === "store_var" && extraClass.value
-          ? ` className={["cursor-pointer gap-1.5", ctrl.values.${toCamelCase(extraClass.value)}].filter(Boolean).join(" ")}`
+          ? ` className={[${hasBtnStyle ? `styles.node_${safeId}_btn, ` : ""}"cursor-pointer gap-1.5", ctrl.values.${toCamelCase(extraClass.value)}].filter(Boolean).join(" ")}`
           : extraClass?.mode === "expression" && extraClass.value
-            ? ` className={["cursor-pointer gap-1.5", ${extraClass.value}].filter(Boolean).join(" ")}`
-            : ` className=${JSON.stringify(["cursor-pointer gap-1.5", extraClass?.mode === "inline" ? extraClass.value.trim() : ""].filter(Boolean).join(" "))}`;
+            ? ` className={[${hasBtnStyle ? `styles.node_${safeId}_btn, ` : ""}"cursor-pointer gap-1.5", ${extraClass.value}].filter(Boolean).join(" ")}`
+            : hasBtnStyle
+              ? ` className={[${["\"cursor-pointer gap-1.5\"", ...classExprParts].join(", ")}].join(" ")}`
+              : ` className=${JSON.stringify(["cursor-pointer gap-1.5", extraClass?.mode === "inline" ? extraClass.value.trim() : ""].filter(Boolean).join(" "))}`;
       return `<Button${variantAttr} size="${btnSize}"${disabledAttr}${clickAttr}${extraAttrs}${classAttr}>${innerJsx}</Button>`;
     }
     case "button-group": {

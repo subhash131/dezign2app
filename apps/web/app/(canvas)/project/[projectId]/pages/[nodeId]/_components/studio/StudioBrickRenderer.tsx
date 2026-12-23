@@ -57,6 +57,8 @@ export interface StudioBrickRendererProps {
   motionReplayKey?: number;
   fillSidebarWidth?: boolean;
   disableSidebarWidthTransition?: boolean;
+  styleAppliedByParent?: boolean;
+  inlineStyleOverride?: React.CSSProperties;
   readOnly?: boolean;
   devicePreview?: boolean;
   renderSlotFrame?: (slotFrame: StudioFrameNode, slotKey: string) => React.ReactNode;
@@ -77,6 +79,8 @@ export function StudioBrickRenderer({
   motionReplayKey = 0,
   fillSidebarWidth,
   disableSidebarWidthTransition = false,
+  styleAppliedByParent = false,
+  inlineStyleOverride,
   readOnly = false,
   devicePreview = false,
   renderSlotFrame,
@@ -104,8 +108,17 @@ export function StudioBrickRenderer({
     binding.label || binding.name || binding.componentType,
   );
   const labelText = labelPrev.text;
+  const isButtonComponent = binding.componentType === "button";
   const inlineStyle =
     binding.componentType === "separator" ? undefined : styleConfigToReactStyle(binding.style);
+  const wrapperStyle = styleAppliedByParent || isButtonComponent ? undefined : inlineStyle;
+  const mergedButtonStyle = isButtonComponent
+    ? { ...(inlineStyle ?? {}), ...(inlineStyleOverride ?? {}) }
+    : undefined;
+  const buttonInlineStyle =
+    mergedButtonStyle && Object.keys(mergedButtonStyle).length > 0
+      ? mergedButtonStyle
+      : undefined;
   const hasMotion = Boolean(binding.motionPreset && binding.motionPreset.preset !== "none");
   const motionProps = hasMotion ? resolveMotionAnimation(binding.motionPreset) : {};
   const buttonJustifyClass =
@@ -193,6 +206,7 @@ export function StudioBrickRenderer({
     studioNode,
     source,
     labelText,
+    buttonInlineStyle,
     devicePreview,
     readOnly,
     buttonJustifyClass,
@@ -242,7 +256,7 @@ export function StudioBrickRenderer({
       <motion.div
         key={`${binding.id}-${motionReplayKey}`}
         className={cn("w-full h-full min-w-0 min-h-0 overflow-visible", extraClassName)}
-        style={inlineStyle}
+        style={wrapperStyle}
         {...motionProps}
       >
         {body}
@@ -253,7 +267,7 @@ export function StudioBrickRenderer({
   return (
     <div
       className={cn("w-full h-full min-w-0 min-h-0 overflow-visible", extraClassName)}
-      style={inlineStyle}
+      style={wrapperStyle}
     >
       {body}
     </div>

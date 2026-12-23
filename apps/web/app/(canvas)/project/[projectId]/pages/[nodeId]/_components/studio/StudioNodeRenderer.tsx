@@ -496,8 +496,10 @@ export function StudioNodeRenderer({
     }
   }
 
+  const isButtonComponent =
+    node.nodeType === "component" && node.componentType === "button";
   const combinedStyle: React.CSSProperties = {
-    ...tokenStyle,
+    ...(isButtonComponent ? {} : tokenStyle),
     ...boxStyle,
     ...frameStyle,
     ...(isSelected
@@ -780,6 +782,8 @@ export function StudioNodeRenderer({
         studioNode={node}
         customComponents={customComponents}
         motionReplayKey={motionReplayKey}
+        styleAppliedByParent={!isButtonComponent}
+        inlineStyleOverride={isButtonComponent ? tokenStyle : undefined}
         fillSidebarWidth={
           effective.box.widthMode !== "hug" ||
           Boolean(isLiveTarget && activeLiveBox?.width !== undefined)
