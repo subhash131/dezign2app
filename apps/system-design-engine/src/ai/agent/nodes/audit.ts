@@ -23,6 +23,7 @@ import {
 } from "../../tools/routeNaming";
 import {
   isHookNodeAccessibleToPage,
+  isTrivialStateWrapperHook,
   validateHookActionSteps,
 } from "../../tools/hookHelpers";
 import {
@@ -866,6 +867,10 @@ export function auditCanvasInvariants(
         if (!canUseHookInScope(h.hookType, hookScope)) {
           warnings.push(
             `HookNode "${n.id}" (${hookScope} scope) contains component-local hook "${h.name}" (${h.hookType}) which is disallowed at ${hookScope} scope; move it to WebPage or PageSection \`localHooks\`.`,
+          );
+        } else if (isTrivialStateWrapperHook(h)) {
+          warnings.push(
+            `HookNode "${n.id}" (${hookScope} scope) contains unnecessary simple state wrapper "${h.name}" (no custom steps/code/prompt/actions); replace it with a built-in \`useState\` hook inside WebPage or PageSection \`localHooks\`.`,
           );
         }
         if (Array.isArray(h.actionSteps) && h.actionSteps.length > 0) {

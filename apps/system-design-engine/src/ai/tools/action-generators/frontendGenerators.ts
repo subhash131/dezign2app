@@ -10,12 +10,7 @@ import {
   parameterInputSchema,
   reactHookTypeSchema,
   stateStoreNodeDataSchema,
-  studioAlignItemsSchema,
   studioFrameDisplaySchema,
-  studioHtmlTagSchema,
-  studioJustifyContentSchema,
-  studioPaddingSchema,
-  studioSizingModeSchema,
   themeDesignTokensSchema,
   webAppDataSchema,
 } from "@workspace/canvas";
@@ -59,7 +54,7 @@ import {
   invokeSemanticGenerator,
   normalizeRoute,
 } from "./generatorRuntime";
-import { defineActionGenerator, type ActionBodyGenerator } from "./types";
+import { defineActionGenerator, type ActionBodyGenerator, type BaseActionGeneratorContext } from "./types";
 import {
   extractHumanConversationText,
   sanitizeServiceEndpointRoute,
@@ -1622,116 +1617,136 @@ export const inspectStudioTreeGenerator = defineActionGenerator({
 
 // ─── 12. upsert_studio_tree ───────────────────────────────────────────────────
 
-const studioSemanticFrameLayoutSchema = z.object({
-  display: studioFrameDisplaySchema.optional(),
-  gap: z.number().optional(),
-  wrap: z.boolean().optional(),
-  padding: studioPaddingSchema.optional(),
-  alignItems: studioAlignItemsSchema.optional(),
-  justifyContent: studioJustifyContentSchema.optional(),
-  gridColumns: z.number().optional(),
-  gridMinColWidthPx: z.number().optional(),
-});
+function buildStudioSemanticLayoutFields() {
+  return {
+    frameLayout: z
+      .object({
+        display: z.enum(["stack-v", "stack-h", "grid", "free"]).optional(),
+        gap: z.number().optional(),
+        wrap: z.boolean().optional(),
+        padding: z
+          .object({
+            top: z.number(),
+            right: z.number(),
+            bottom: z.number(),
+            left: z.number(),
+          })
+          .optional(),
+        alignItems: z.enum(["start", "center", "end", "stretch"]).optional(),
+        justifyContent: z.enum(["start", "center", "end", "between", "around"]).optional(),
+        gridColumns: z.number().optional(),
+        gridMinColWidthPx: z.number().optional(),
+      })
+      .optional(),
+    layout: z
+      .object({
+        widthMode: z.enum(["fill", "hug", "fixed", "relative", "viewport"]).optional(),
+        widthValue: z.string().optional(),
+        heightMode: z.enum(["fill", "hug", "fixed", "relative", "viewport"]).optional(),
+        heightValue: z.string().optional(),
+        minWidth: z.string().optional(),
+        maxWidth: z.string().optional(),
+        minHeight: z.string().optional(),
+        maxHeight: z.string().optional(),
+      })
+      .optional(),
+  };
+}
 
-const studioSemanticBoxLayoutSchema = z.object({
-  widthMode: studioSizingModeSchema.optional(),
-  widthValue: z.string().optional(),
-  heightMode: studioSizingModeSchema.optional(),
-  heightValue: z.string().optional(),
-  minWidth: z.string().optional(),
-  maxWidth: z.string().optional(),
-  minHeight: z.string().optional(),
-  maxHeight: z.string().optional(),
-});
+function buildStudioSemanticNodeBaseFields() {
+  return {
+    id: z.string().optional(),
+    nodeType: z.enum(["frame", "component", "children-slot"]).optional(),
+    componentType: z
+      .string()
+      .optional()
+      .describe(
+        "Shadcn/Studio componentType (e.g. 'card', 'input', 'button', 'alert', 'text', 'label', 'form', 'field', 'badge', 'table', 'tabs', 'sidebar', 'topbar', 'children-slot')",
+      ),
+    name: z.string(),
+    label: z.string().optional(),
+    variant: z.string().optional(),
+    placeholder: z.string().optional(),
+    description: z.string().optional(),
+    href: z.string().optional(),
+    src: z.string().optional(),
+    alt: z.string().optional(),
+    htmlTag: z
+      .enum(["div", "section", "header", "main", "aside", "footer", "nav"])
+      .optional(),
+    renderMode: z.enum(["server", "client"]).optional(),
+    valueStateName: z.string().optional(),
+    valueSourceType: z.enum(["store", "local"]).optional(),
+    valueStoreName: z.string().optional(),
+    disabledStateName: z.string().optional(),
+    loadingStateName: z.string().optional(),
+    triggerEvent: z.string().optional(),
+    actionId: z.string().optional(),
+    actionName: z.string().optional(),
+    ...buildStudioSemanticLayoutFields(),
+    style: z.record(z.string(), z.unknown()).optional(),
+    propMappings: z.record(z.string(), z.unknown()).optional(),
+    visibilityRule: z
+      .object({
+        mode: z.enum([
+          "always",
+          "state_truthy",
+          "state_falsy",
+          "equals",
+          "not_equals",
+          "expression",
+        ]),
+        stateName: z.string().optional(),
+        storeName: z.string().optional(),
+        compareValue: z.string().optional(),
+        expression: z.string().optional(),
+      })
+      .optional(),
+  };
+}
 
-const studioSemanticVisibilitySchema = z.object({
-  mode: z.enum([
-    "always",
-    "state_truthy",
-    "state_falsy",
-    "equals",
-    "not_equals",
-    "expression",
-  ]),
-  stateName: z.string().optional(),
-  storeName: z.string().optional(),
-  compareValue: z.string().optional(),
-  expression: z.string().optional(),
-});
+// Fresh non-recursive Zod instances per level so `toJsonSchema` emits zero `$ref` pointers.
+function buildStudioSemanticNodeSchema(depth: number): z.ZodObject<z.ZodRawShape> {
+  if (depth <= 0) {
+    return z.object(buildStudioSemanticNodeBaseFields());
+  }
+  return z.object({
+    ...buildStudioSemanticNodeBaseFields(),
+    children: z.array(buildStudioSemanticNodeSchema(depth - 1)).optional(),
+    slots: z.record(z.string(), z.array(buildStudioSemanticNodeSchema(depth - 1))).optional(),
+  });
+}
 
-const studioSemanticBaseNodeFields = {
-  id: z.string().optional(),
-  nodeType: z.enum(["frame", "component", "children-slot"]).optional(),
-  componentType: z
-    .string()
-    .optional()
-    .describe(
-      "Shadcn/Studio componentType (e.g. 'card', 'input', 'button', 'alert', 'text', 'label', 'form', 'field', 'badge', 'table', 'tabs', 'sidebar', 'topbar', 'children-slot')",
-    ),
-  name: z.string(),
-  label: z.string().optional(),
-  variant: z.string().optional(),
-  placeholder: z.string().optional(),
-  description: z.string().optional(),
-  href: z.string().optional(),
-  src: z.string().optional(),
-  alt: z.string().optional(),
-  htmlTag: studioHtmlTagSchema.optional(),
-  renderMode: z.enum(["server", "client"]).optional(),
-  valueStateName: z.string().optional(),
-  valueSourceType: z.enum(["store", "local"]).optional(),
-  valueStoreName: z.string().optional(),
-  disabledStateName: z.string().optional(),
-  loadingStateName: z.string().optional(),
-  triggerEvent: z.string().optional(),
-  actionId: z.string().optional(),
-  actionName: z.string().optional(),
-  frameLayout: studioSemanticFrameLayoutSchema.optional(),
-  layout: studioSemanticBoxLayoutSchema.optional(),
-  style: z.record(z.string(), z.unknown()).optional(),
-  propMappings: z.record(z.string(), z.unknown()).optional(),
-  visibilityRule: studioSemanticVisibilitySchema.optional(),
-};
-
-// Bounded non-recursive schemas so OpenAI/Gemini/Groq tool calling never sees `$ref` pointers.
-const studioSemanticLeafNodeSchema = z.object(studioSemanticBaseNodeFields);
-const studioSemanticLevel2NodeSchema = z.object({
-  ...studioSemanticBaseNodeFields,
-  children: z.array(studioSemanticLeafNodeSchema).optional(),
-  slots: z.record(z.string(), z.array(studioSemanticLeafNodeSchema)).optional(),
-});
-const studioSemanticLevel1NodeSchema = z.object({
-  ...studioSemanticBaseNodeFields,
-  children: z.array(studioSemanticLevel2NodeSchema).optional(),
-  slots: z.record(z.string(), z.array(studioSemanticLevel2NodeSchema)).optional(),
-});
-const studioSemanticNodeSchema = z.object({
-  ...studioSemanticBaseNodeFields,
-  children: z.array(studioSemanticLevel1NodeSchema).optional(),
-  slots: z.record(z.string(), z.array(studioSemanticLevel1NodeSchema)).optional(),
-});
-
-const studioSemanticPatchSchema = z
-  .object({
-    ...studioSemanticBaseNodeFields,
-    display: studioFrameDisplaySchema.optional(),
-    gap: z.number().optional(),
-    wrap: z.boolean().optional(),
-    padding: studioPaddingSchema.optional(),
-    alignItems: studioAlignItemsSchema.optional(),
-    justifyContent: studioJustifyContentSchema.optional(),
-    gridColumns: z.number().optional(),
-    widthMode: studioSizingModeSchema.optional(),
-    widthValue: z.string().optional(),
-    heightMode: studioSizingModeSchema.optional(),
-    heightValue: z.string().optional(),
-    maxWidth: z.string().optional(),
-    minHeight: z.string().optional(),
-  })
-  .partial();
+function buildStudioSemanticPatchSchema() {
+  return z
+    .object({
+      ...buildStudioSemanticNodeBaseFields(),
+      display: z.enum(["stack-v", "stack-h", "grid", "free"]).optional(),
+      gap: z.number().optional(),
+      wrap: z.boolean().optional(),
+      padding: z
+        .object({
+          top: z.number(),
+          right: z.number(),
+          bottom: z.number(),
+          left: z.number(),
+        })
+        .optional(),
+      alignItems: z.enum(["start", "center", "end", "stretch"]).optional(),
+      justifyContent: z.enum(["start", "center", "end", "between", "around"]).optional(),
+      gridColumns: z.number().optional(),
+      widthMode: z.enum(["fill", "hug", "fixed", "relative", "viewport"]).optional(),
+      widthValue: z.string().optional(),
+      heightMode: z.enum(["fill", "hug", "fixed", "relative", "viewport"]).optional(),
+      heightValue: z.string().optional(),
+      maxWidth: z.string().optional(),
+      minHeight: z.string().optional(),
+    })
+    .partial();
+}
 
 async function loadStudioTreeContextForGenerator(
-  ctx: { state: Parameters<typeof getConvexClient>[0]; nodes: readonly Parameters<typeof resolveStudioRootForNode>[0][] },
+  ctx: Pick<BaseActionGeneratorContext, "state" | "nodes">,
   page: Parameters<typeof resolveStudioRootForNode>[0] | undefined,
 ): Promise<string> {
   if (!page || !ctx.state.projectId || !ctx.state.convexUrl) {
@@ -1766,7 +1781,7 @@ const upsertStudioTreeSemanticSchema = z.object({
   route: z.string().optional(),
   mode: z.enum(["replace_root", "append_children"]).optional(),
   targetFrameId: z.string().optional(),
-  rootFrame: studioSemanticNodeSchema,
+  rootFrame: buildStudioSemanticNodeSchema(3),
 });
 
 const upsertStudioTreeOutputSchema = z.object({
@@ -1859,16 +1874,26 @@ const mutateStudioOperationSchema = z.enum([
 
 const mutateStudioNodeSemanticSchema = z.object({
   route: z.string().optional(),
-  operation: mutateStudioOperationSchema,
+  operation: z.enum([
+    "insert",
+    "update",
+    "move",
+    "reorder",
+    "wrap",
+    "unwrap",
+    "group",
+    "duplicate",
+    "delete",
+  ]),
   targetNodeId: z.string().optional(),
   targetNodeIds: z.array(z.string()).optional(),
   orderedChildIds: z.array(z.string()).min(1).optional(),
   parentFrameId: z.string().optional(),
   slotKey: z.string().optional(),
   index: z.number().int().min(0).optional(),
-  wrapDisplay: studioFrameDisplaySchema.optional(),
-  node: studioSemanticNodeSchema.optional(),
-  patch: studioSemanticPatchSchema.optional(),
+  wrapDisplay: z.enum(["stack-v", "stack-h", "grid", "free"]).optional(),
+  node: buildStudioSemanticNodeSchema(2).optional(),
+  patch: buildStudioSemanticPatchSchema().optional(),
 });
 
 const mutateStudioNodeOutputSchema = z.object({

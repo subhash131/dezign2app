@@ -30,6 +30,7 @@ import { enrichActionSteps } from "./frontendStepConfig";
 import {
   buildHookNodeDataPayload,
   buildNormalizedHookItem,
+  isTrivialStateWrapperHook,
   syncHookRefToPageSection,
   type HookItemDraftInput,
 } from "./hookHelpers";
@@ -537,6 +538,13 @@ export const upsertCustomHookTool = tool(
     const removedHooks = existingHooks.filter((h) => !workingHooks.some((w) => w.id === h.id));
 
     for (const draft of requestedDrafts) {
+      if (isTrivialStateWrapperHook(draft)) {
+        return JSON.stringify({
+          ok: false,
+          error: "prefer_local_hook",
+          message: `Do NOT create a HookNode item for simple state "${draft.name}". Use a built-in \`useState\` (or \`useReducer\`) hook directly inside \`WebPageNode\` \`section.localHooks[]\` (or \`page.localHooks[]\`) via \`upsert_web_page_section\` / \`upsert_web_page\`, and update it with a \`hook_call\` step (\`hookNodeId: "local:section:<sectionId>"\`, \`hookCallMode: "setter"\`). Reserve \`HookNode\` (\`upsert_custom_hook\`) ONLY for complex, reusable custom hooks shared across multiple pages/sections.`,
+        });
+      }
       const existingHook = workingHooks.find(
         (h) =>
           (draft.id && h.id === draft.id) ||
@@ -767,7 +775,7 @@ export const upsertCustomHookTool = tool(
   {
     name: "upsert_custom_hook",
     description:
-      "Add, update, or remove React hook items inside an app-scoped or zone-scoped HookNode (`hook`, supporting 'custom', 'useSyncExternalStore', and 'useContext' only — component-local hooks like useState/useEffect belong in WebPage or PageSection localHooks) and optionally attach them to WebPage sections (`section.hookRefs` + `hook-reference` edges).",
+      "Add, update, or remove COMPLEX reusable React hooks inside an app-scoped or zone-scoped HookNode (`hook`, supporting 'custom', 'useSyncExternalStore', and 'useContext' only) and optionally attach them to WebPage sections (`section.hookRefs` + `hook-reference` edges). NEVER use this tool for simple state updates or form fields (e.g. email, password, error, isLoading, isOpen, activeTab) — put those directly in WebPageNode `section.localHooks[]` or `page.localHooks[]` as `useState`/`useReducer` via `upsert_web_page_section`/`upsert_web_page`.",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z.string().optional(),

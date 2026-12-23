@@ -305,6 +305,80 @@ export const getTargetedBackendElements = query({
         for (const doc of neighborDocs) {
           if (doc) nodeMap.set(doc.nodeId, doc);
         }
+
+        // For any 1-hop parent WebApp neighbor (e.g. when the user @-references a WebPage),
+        // also include its auth/payments/email integration edges and nodes so callers never
+        // conclude that AuthNode is disconnected from the WebApp.
+        const neighborWebApps = neighborDocs.filter(
+          (doc): doc is Doc<"canvas_backend_nodes"> =>
+            doc !== null && doc.type === "webApp",
+        );
+        if (neighborWebApps.length > 0) {
+          const [webAppOutLists, webAppInLists] = await Promise.all([
+            Promise.all(
+              neighborWebApps.map((app) =>
+                ctx.db
+                  .query("canvas_backend_edges")
+                  .withIndex("by_project_source", (q) =>
+                    q.eq("projectId", args.projectId).eq("source", app.nodeId),
+                  )
+                  .collect(),
+              ),
+            ),
+            Promise.all(
+              neighborWebApps.map((app) =>
+                ctx.db
+                  .query("canvas_backend_edges")
+                  .withIndex("by_project_target", (q) =>
+                    q.eq("projectId", args.projectId).eq("target", app.nodeId),
+                  )
+                  .collect(),
+              ),
+            ),
+          ]);
+          const webAppNodeIds = new Set(neighborWebApps.map((w) => w.nodeId));
+          const candidateEdges = [...webAppOutLists.flat(), ...webAppInLists.flat()];
+          const secondHopNodeIds = new Set<string>();
+          for (const edge of candidateEdges) {
+            const otherId = webAppNodeIds.has(edge.source) ? edge.target : edge.source;
+            if (!nodeMap.has(otherId)) secondHopNodeIds.add(otherId);
+          }
+          const integrationTypes = new Set([
+            "auth",
+            "payments",
+            "email",
+            "identity_provider",
+          ]);
+          const includedSecondHopIds = new Set<string>();
+          if (secondHopNodeIds.size > 0) {
+            const secondHopDocs = await Promise.all(
+              Array.from(secondHopNodeIds).map((nodeId) =>
+                ctx.db
+                  .query("canvas_backend_nodes")
+                  .withIndex("by_project_node", (q) =>
+                    q.eq("projectId", args.projectId).eq("nodeId", nodeId),
+                  )
+                  .unique(),
+              ),
+            );
+            for (const doc of secondHopDocs) {
+              if (doc && integrationTypes.has(String(doc.type || ""))) {
+                nodeMap.set(doc.nodeId, doc);
+                includedSecondHopIds.add(doc.nodeId);
+              }
+            }
+          }
+          for (const edge of candidateEdges) {
+            const otherId = webAppNodeIds.has(edge.source) ? edge.target : edge.source;
+            const existingOther = nodeMap.get(otherId);
+            if (
+              includedSecondHopIds.has(otherId) ||
+              (existingOther && integrationTypes.has(String(existingOther.type || "")))
+            ) {
+              edgeMap.set(edge.edgeId, edge);
+            }
+          }
+        }
       }
     }
 

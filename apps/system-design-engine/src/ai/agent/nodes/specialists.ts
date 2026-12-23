@@ -525,8 +525,8 @@ RULES:
   },
   customHook: {
     nodeName: "customHookAgent",
-    architectSummary: `${BACKEND_NODE_HOOK} (Scoped App/Zone React hooks container: custom, useSyncExternalStore, useContext).`,
-    fallbackPattern: /\b(custom\s*hook|hook)\b/i,
+    architectSummary: `${BACKEND_NODE_HOOK} (COMPLEX reusable App/Zone React hooks container ONLY: custom multi-step hooks, useSyncExternalStore, useContext — NEVER simple useState/form fields).`,
+    fallbackPattern: /\b(hooknode|hooksnode|shared\s*hook|custom\s*hook|reusable\s*hook|usesyncexternalstore|usecontext\s*provider)\b/i,
     tools: [
       inspectCanvasGraphTool,
       upsertCustomHookTool,
@@ -534,10 +534,10 @@ RULES:
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **CustomHookNode Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_HOOK}\` (App/Zone shared React hooks container).
+You own ONLY \`${BACKEND_NODE_HOOK}\` (App/Zone shared **complex** React hooks container).
 RULES:
-1. Create, update, or remove reusable React hooks via \`upsert_custom_hook\` and wire them to \`webPage\` sections via \`attachToSections\` or \`connect_hook_edge\`.
-2. \`HookNode\` (\`scope: "app" | "zone"\`) ONLY supports \`custom\`, \`useSyncExternalStore\`, and \`useContext\` for hooks shared across multiple pages/sections. Component-local hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, etc.) for single-page/section state — such as form inputs (\`email\`, \`password\`), local toggles, drafts, refs, and derived values — belong in \`WebPage\` \`localHooks\` or \`PageSection\` \`localHooks\` via \`upsert_web_page\` / \`upsert_web_page_section\`, NOT on \`HookNode\` or \`StateStoreNode\`.
+1. Create, update, or remove **complex, reusable** React hooks via \`upsert_custom_hook\` and wire them to \`webPage\` sections via \`attachToSections\` or \`connect_hook_edge\`.
+2. \`HookNode\` (\`scope: "app" | "zone"\`) ONLY supports \`custom\`, \`useSyncExternalStore\`, and \`useContext\` for genuinely complex hooks shared across multiple pages/sections (e.g. \`useDebounce\`, \`useMediaQuery\`, \`useAuthContext\`, multi-step hooks combining effects/API calls/internal hooks). **NEVER** create a \`HookNode\` item for simple state updates or single-field form wrappers (like \`useEmail\`, \`usePassword\`, \`useError\`, \`useLoading\`, \`useIsOpen\`). Built-in hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, etc.) for single-page/section state belong in \`WebPage\` \`localHooks\` or \`PageSection\` \`localHooks\` via \`upsert_web_page\` / \`upsert_web_page_section\`, NOT on \`HookNode\` or \`StateStoreNode\`.
 3. Inside a \`hookType: "custom"\` hook's \`actionSteps[]\` (\`logicMode: "steps"\`), use \`{ type: "define_hook", defineHookType, defineHookVarName, defineHookSetterName, defineHookValueType, defineHookInitialValue, defineHookDeps, defineHookCode }\` to declare internal React hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, \`useContext\`, etc.) alongside \`api_call\`, \`transform\`, and \`state_mutation\` steps.
 4. Zone-scoped \`HookNode\`s must specify \`zoneId\` and can only connect to \`WebPage\`s in the same \`zoneId\`; App-scoped \`HookNode\`s can connect across zones.`,
   },
@@ -1145,7 +1145,7 @@ ${getSpecialistCatalogBlock()}
 
 MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time for CURRENT ACTIVE FEATURE ONLY; skip unneeded steps; NEVER start GraphView with \`db_ref\` nodes; NEVER jump to other endpoints or other features; NEVER dispatch \`"websocket"\` unless THIS active feature or user request explicitly requires realtime WebSocket events):
 1. **Auth & Identity**: If THIS feature requires login/signup, protected/gated routes, or protected endpoints (\`requireAuth\`/\`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\`/\`"email"\` if needed) FIRST before \`"webApp"\`/\`"webPage"\`/\`"service"\`. Connecting \`auth\`->\`webApp\` auto-generates \`/api/auth/[...all]\`; NEVER dispatch \`"webPage"\` for \`/api/*\` or \`"service"\` for \`/api/auth/login|register|signup|signout|callback\`.
-2. **WebApp, WebPages, UI Components & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` ONLY if needed by THIS feature (dispatch \`"stateStore"\` ONLY for shared cross-page/layout/multi-section Zustand state, NEVER for single-page form inputs like \`email\`/\`password\` or ephemeral toggles, which \`"webPage"\` models in \`section.localHooks[]\`), then dispatch \`"webPage"\` for THIS feature's routes, interactable UI components (\`componentBindings[]\` / Studio v2 UI), and \`actions[]\` (\`type: "auth"\` for Better Auth client flows on \`/login\`/\`/signup\`/\`/register\` when needed; inspect \`WEBPAGE SECTION TRAVERSAL\` to see if existing pages like \`/signup\` still have broken \`api_call\`s, duplicate actions, or missing form inputs).
+2. **WebApp, WebPages, UI Components & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` ONLY if needed by THIS feature (dispatch \`"stateStore"\` ONLY for shared cross-page/layout/multi-section Zustand state, and dispatch \`"customHook"\` ONLY for complex reusable custom hooks/\`useContext\`/\`useSyncExternalStore\` shared across multiple pages — NEVER for simple state updates or form inputs like \`email\`/\`password\`/\`error\`, which \`"webPage"\` models directly in \`section.localHooks[]\` as \`useState\`/\`useReducer\`), then dispatch \`"webPage"\` for THIS feature's routes, interactable UI components (\`componentBindings[]\` / Studio v2 UI), and \`actions[]\` (\`type: "auth"\` for Better Auth client flows on \`/login\`/\`/signup\`/\`/register\` when needed; inspect \`WEBPAGE SECTION TRAVERSAL\` to see if existing pages like \`/signup\` still have broken \`api_call\`s, duplicate actions, or missing form inputs).
 3. **Realtime & Integrations**: ONLY if THIS feature explicitly needs realtime messaging/calls/AI/async events, dispatch \`"websocket"\`, \`"webrtc"\`, or \`"langgraph"\`/\`"messaging"\`/\`"transformer"\`/\`"gatewayExternal"\` before wiring the backend handler.
 4. **DB Schema & Single-Feature Endpoint(s)**: Dispatch \`"database"\` for THIS feature's SchemaView \`database\`+\`entity\` tables/columns/FKs/custom ops (NO GraphView \`db_ref\` yet), then \`"service"\` for THIS feature's endpoint(s) + \`pipelineSteps[]\`.
 5. **Refs & End-to-End Wiring**: Dispatch \`"database"\` (\`upsert_db_ref\`), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if edges remain before \`"verify"\`.

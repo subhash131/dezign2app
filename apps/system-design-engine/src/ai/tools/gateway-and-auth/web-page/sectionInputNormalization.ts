@@ -642,7 +642,7 @@ export const webPageActionStepInputSchema = z
     hookNodeId: z
       .string()
       .optional()
-      .describe("Source HookNode ID, 'local:section:<sectionId>', or 'local:page:<pageId>'"),
+      .describe("Prefer 'local:section:<sectionId>' (or 'local:page:<pageId>') for WebPage localHooks; use a shared HookNode ID ONLY for complex reusable custom hooks on a HookNode"),
     hookId: z.string().optional(),
     hookName: z.string().optional(),
     hookScope: z.enum(["app", "zone"]).optional(),

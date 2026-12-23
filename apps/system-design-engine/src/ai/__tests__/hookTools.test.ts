@@ -590,4 +590,73 @@ describe("HookNode and WebPageNode hooks section support", () => {
     });
     expect(warnings.filter((w) => w.includes("HookNode"))).toEqual([]);
   });
+
+  it("rejects trivial single-field state wrappers on HookNode and falls back to localHooks on stale hookNodeId", async () => {
+    for (const badName of ["useEmail", "usePassword", "useError", "useIsLoading"]) {
+      const res = parseResult(
+        await upsertCustomHookTool.invoke(
+          {
+            hookName: badName,
+            hookType: "custom",
+            scope: "app",
+            targetWebAppId: "webapp-1",
+          },
+          RUN_CONFIG,
+        ),
+      );
+      expect(res.ok).toBe(false);
+      expect(res.error).toBe("prefer_local_hook");
+    }
+
+    // Even if a stale/wrong hookNodeId is passed, hook_call resolves to section localHooks when present
+    const secRes = parseResult(
+      await upsertWebPageSectionTool.invoke(
+        {
+          webPageNodeId: "page-pub",
+          sectionId: "sec-main",
+          name: "LoginSection",
+          localHooks: [
+            {
+              name: "password",
+              hookType: "useState",
+              valueType: "string",
+              initialValue: '""',
+            },
+          ],
+          actions: [
+            {
+              name: "setPassword",
+              event: "change",
+              actionSteps: [
+                {
+                  type: "hook_call",
+                  hookNodeId: "hook-deleted-123",
+                  hookName: "password",
+                  hookValueSource: { kind: "user_input" },
+                },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(secRes.ok).toBe(true);
+    const pubData = mockStore.nodes.get("page-pub")?.data as {
+      sections: Array<{
+        actions: Array<{
+          actionSteps: Array<Record<string, unknown>>;
+        }>;
+      }>;
+    };
+    const step = pubData.sections[0]!.actions[0]!.actionSteps[0]!;
+    expect(step).toMatchObject({
+      type: "hook_call",
+      hookNodeId: "local:section:sec-main",
+      hookName: "password",
+      hookCallMode: "setter",
+      hookSetterName: "setPassword",
+    });
+    expect(step.hookScope).toBeUndefined();
+  });
 });

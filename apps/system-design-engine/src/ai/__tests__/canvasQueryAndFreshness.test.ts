@@ -828,4 +828,81 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(pageDetails).toContain("Chat WebApp");
     expect(pageDetails).toContain("Messaging Service");
   });
+
+  it("surfaces parent WebApp->Auth edge when inspecting a WebPage or formatting WebApp without data.authNodeId", async () => {
+    const snapshot = buildRichSnapshot();
+    const webAppNode = snapshot.rawNodes.find((n) => n.nodeId === "webapp-1")!;
+    webAppNode.data = {
+      ...webAppNode.data,
+      label: "Main WebApp",
+      authMode: "better_auth",
+      authNodeId: undefined,
+    };
+    snapshot.rawNodes.push({
+      nodeId: "auth-1",
+      type: "auth",
+      data: { label: "BetterAuth Server", framework: "better_auth" },
+      position: { x: 0, y: 0 },
+    });
+    snapshot.rawEdges.push({
+      edgeId: "edge-auth-webapp",
+      source: "auth-1",
+      target: "webapp-1",
+      type: "identity-connection",
+      sourceHandle: "auth-out",
+      targetHandle: "auth-in",
+    });
+
+    const formatted = formatCanvasState({
+      nodes: snapshot.rawNodes.map((n) => ({
+        id: n.nodeId,
+        nodeId: n.nodeId,
+        type: n.type,
+        data: n.data,
+        position: n.position,
+      })),
+      edges: snapshot.rawEdges.map((e) => ({
+        id: e.edgeId,
+        edgeId: e.edgeId,
+        source: e.source,
+        target: e.target,
+        type: e.type,
+        sourceHandle: e.sourceHandle,
+        targetHandle: e.targetHandle,
+      })),
+      endpoints: snapshot.endpoints,
+      events: snapshot.events,
+      testCases: [],
+    });
+    expect(formatted).toContain("authNodeId=auth-1, authConnected=true");
+    expect(formatted).not.toContain("authNodeId=none");
+
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: snapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+    const pageDetails = await getNodeDetailsTool.invoke(
+      { nodeIds: ["page-chat"] },
+      cfg,
+    );
+    expect(pageDetails).toContain("webApp integration: `auth` \"BetterAuth Server\"");
+    expect(pageDetails).toContain("auth-out --> `Main WebApp` auth-in");
+
+    const { formatWebPageSectionTraversal } = await import("../tools/canvasQuery");
+    const traversal = formatWebPageSectionTraversal(
+      snapshot.rawNodes.map((n) => ({
+        id: n.nodeId,
+        type: n.type,
+        data: n.data as Record<string, unknown>,
+      })),
+      snapshot.rawEdges,
+    );
+    expect(traversal).toContain('webApp="Main WebApp"(auth=CONNECTED:"BetterAuth Server")');
+  });
 });

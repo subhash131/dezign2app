@@ -50,7 +50,7 @@ const dbOperationParamInputSchema = z.object({
   defaultValue: z.string().optional(),
 });
 
-const dbOperationInputSchema = z.object({
+export const dbOperationInputSchema = z.object({
   id: z.string().optional(),
   name: z
     .string()

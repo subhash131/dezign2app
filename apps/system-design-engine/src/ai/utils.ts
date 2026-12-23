@@ -1419,10 +1419,23 @@ export function formatCanvasState(
     if (!isTopology && data.description) lines.push(`  desc: ${data.description}`);
 
     if (type === "webApp") {
+      const connectedAuthEdge = rawEdges.find((e) => {
+        if (e.source !== nid && e.target !== nid) return false;
+        const otherId = e.source === nid ? e.target : e.source;
+        const otherNode = allKnownNodes.find((kn) => (kn.nodeId || kn.id) === otherId);
+        return otherNode?.type === "auth";
+      });
+      const connectedAuthId = connectedAuthEdge
+        ? connectedAuthEdge.source === nid
+          ? connectedAuthEdge.target
+          : connectedAuthEdge.source
+        : undefined;
+      const effectiveAuthNodeId = data.authNodeId || connectedAuthId || "none";
+      const connectedAuthNote = connectedAuthId ? `, authConnected=true` : "";
       lines.push(
         isTopology
-          ? `  port=${data.port ?? "3000"}, authNodeId=${data.authNodeId ?? "none"}`
-          : `  [WebAppNode - Next.js v16 Frontend] port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${data.authNodeId ?? "none"}, authMode=${data.authMode ?? "none"}`,
+          ? `  port=${data.port ?? "3000"}, authNodeId=${effectiveAuthNodeId}${connectedAuthNote}`
+          : `  [WebAppNode - Next.js v16 Frontend] port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${effectiveAuthNodeId}${connectedAuthNote}, authMode=${data.authMode ?? "none"}`,
       );
       const zones = data.zones || [];
       if (zones.length > 0) {

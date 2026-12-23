@@ -65,8 +65,41 @@ export function formatWebPageSectionTraversal(
     const accessType = String(page.data?.accessType || "public");
     const zoneId = String(page.data?.zoneId || "public");
     const requireAuth = Boolean(page.data?.requireAuth);
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    const parentWebAppEdge = edges.find((e) => {
+      if (e.source !== page.id && e.target !== page.id) return false;
+      const otherId = e.source === page.id ? e.target : e.source;
+      return nodeById.get(otherId)?.type === "webApp";
+    });
+    const parentWebAppId = parentWebAppEdge
+      ? parentWebAppEdge.source === page.id
+        ? parentWebAppEdge.target
+        : parentWebAppEdge.source
+      : undefined;
+    const parentWebApp = parentWebAppId ? nodeById.get(parentWebAppId) : undefined;
+    let webAppAuthPart = "";
+    if (parentWebApp) {
+      const webAppLabel = String(parentWebApp.data?.label || parentWebApp.id);
+      const authEdge = edges.find((e) => {
+        if (e.source !== parentWebApp.id && e.target !== parentWebApp.id) return false;
+        const otherId = e.source === parentWebApp.id ? e.target : e.source;
+        return nodeById.get(otherId)?.type === "auth";
+      });
+      const authId = authEdge
+        ? authEdge.source === parentWebApp.id
+          ? authEdge.target
+          : authEdge.source
+        : typeof parentWebApp.data?.authNodeId === "string" &&
+            nodeById.get(parentWebApp.data.authNodeId)?.type === "auth"
+          ? parentWebApp.data.authNodeId
+          : undefined;
+      const authLabel = authId
+        ? String(nodeById.get(authId)?.data?.label || authId)
+        : undefined;
+      webAppAuthPart = `, webApp="${webAppLabel}"(${authId ? `auth=CONNECTED:"${authLabel}"` : "auth=NONE"})`;
+    }
     const lines: string[] = [
-      `Page "${pageTitle}" (${page.id}, access=${accessType}, zone=${zoneId}, requireAuth=${requireAuth}):`,
+      `Page "${pageTitle}" (${page.id}, access=${accessType}, zone=${zoneId}, requireAuth=${requireAuth}${webAppAuthPart}):`,
     ];
     if (pageLocalHooks.length > 0) {
       lines.push(
@@ -287,6 +320,36 @@ function formatAssociatedConnectedNodes(params: {
       lines.push(
         `  connection: \`${srcLabel}\` (${srcHandleLbl}) --> \`${tgtLabel}\` (${tgtHandleLbl})`,
       );
+    }
+
+    // Surface non-webPage integration connections (e.g. auth, payments, email) attached to a
+    // connected parent WebApp so inspecting a WebPage never falsely implies WebApp->Auth is missing.
+    if (neighbor.type === "webApp") {
+      const appIntegrationEdges = snapshot.rawEdges.filter((e) => {
+        if (e.source !== neighbor.nodeId && e.target !== neighbor.nodeId) return false;
+        const otherId = e.source === neighbor.nodeId ? e.target : e.source;
+        if (primaryNodeIds.has(otherId)) return false;
+        const otherNode = allNodeMap.get(otherId);
+        return (
+          otherNode !== undefined &&
+          otherNode.type !== "webPage" &&
+          ["auth", "payments", "email", "identity_provider"].includes(
+            String(otherNode.type || ""),
+          )
+        );
+      });
+      for (const edge of appIntegrationEdges.slice(0, 6)) {
+        const otherId = edge.source === neighbor.nodeId ? edge.target : edge.source;
+        const otherNode = allNodeMap.get(otherId);
+        const otherLabel = String(otherNode?.data?.label || otherId);
+        const srcHandle = edge.sourceHandle || "default";
+        const tgtHandle = edge.targetHandle || "default";
+        const srcLabel = String(allNodeMap.get(edge.source)?.data?.label || edge.source);
+        const tgtLabel = String(allNodeMap.get(edge.target)?.data?.label || edge.target);
+        lines.push(
+          `  webApp integration: \`${otherNode?.type || "node"}\` "${otherLabel}" [id: \`${otherId}\`] (\`${srcLabel}\` ${srcHandle} --> \`${tgtLabel}\` ${tgtHandle})`,
+        );
+      }
     }
   }
 

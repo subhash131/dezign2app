@@ -422,6 +422,31 @@ export function configureHookCallStep(
     }
   }
 
+  // 4. Fallback: if a wrong/stale hookNodeId was passed, still resolve against section/page localHooks
+  if (!resolvedHook && rawHookNodeId && !rawHookNodeId.startsWith("local:")) {
+    const secMatch =
+      (rawHookId ? sectionHooks.find((h) => h.id === rawHookId) : undefined) ||
+      (rawHookName
+        ? sectionHooks.find((h) => h.name.trim().toLowerCase() === rawHookName)
+        : undefined);
+    if (secMatch && ctx.sectionId) {
+      resolvedHook = secMatch;
+      resolvedHookNodeId = `local:section:${ctx.sectionId}`;
+      resolvedScope = undefined;
+    } else {
+      const pageMatch =
+        (rawHookId ? pageHooks.find((h) => h.id === rawHookId) : undefined) ||
+        (rawHookName
+          ? pageHooks.find((h) => h.name.trim().toLowerCase() === rawHookName)
+          : undefined);
+      if (pageMatch && ctx.pageNodeId) {
+        resolvedHook = pageMatch;
+        resolvedHookNodeId = `local:page:${ctx.pageNodeId}`;
+        resolvedScope = undefined;
+      }
+    }
+  }
+
   const effectiveHookName = resolvedHook?.name || (typeof step.hookName === "string" ? step.hookName : undefined);
   const effectiveHookType = resolvedHook?.hookType || (typeof step.hookType === "string" ? step.hookType : undefined);
   const callMode =

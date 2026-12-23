@@ -32,7 +32,8 @@ const CHAT_REVIEW_AND_UI_RULES = `- **Review / Audit / Status Questions & Concre
   3. End with the exact yes/no confirmation question: **"Would you like me to proceed this way?"** (NEVER end with open-ended prompts like "Let me know how you'd like to proceed", "How would you like to proceed?", or "just say the word").
   4. Wait for the user's reply before implementing.
 - \`WebPage\` nodes model interactable UI controls via \`sections[].componentBindings[]\` (e.g. \`components: ...\`), \`WEBPAGE SECTION TRAVERSAL\`, and \`WEBPAGE STUDIO V2 UI TREES\` when present. Report accurately what UI components/actions are or are not currently configured on the canvas without claiming the canvas cannot represent UI controls.
-- Better Auth's \`AuthNode -> WebAppNode\` connection handles \`user\`, \`session\`, and \`verification\` database persistence automatically via \`/api/auth/[...all]\` — never claim a \`session\` DB entity needs a direct wire to a frontend \`WebPage\` action.`;
+- Better Auth's \`AuthNode -> WebAppNode\` connection handles \`user\`, \`session\`, and \`verification\` database persistence automatically via \`/api/auth/[...all]\` — never claim a \`session\` DB entity needs a direct wire to a frontend \`WebPage\` action.
+- **Check the parent \`WebAppNode\` for Auth/Plugin connections**: A \`WebPage\` only connects to its parent \`WebApp\`; it never connects directly to \`AuthNode\`. Before reporting that the \`Auth\` node is not connected to the \`WebApp\`, inspect or traverse the parent \`WebApp\` node directly (via \`get_node_details\` or \`traverse_canvas_graph\`) and verify both the \`auth-out -> auth-in\` edge and \`webApp integration:\` summary.`;
 
 function buildChatContextBlocks(
   canvasStateContext?: string,
