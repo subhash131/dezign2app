@@ -1,4 +1,4 @@
-import { BaseMessage, AIMessage, SystemMessage, ToolMessage, isAIMessage } from "@langchain/core/messages";
+import { BaseMessage, AIMessage, HumanMessage, SystemMessage, ToolMessage, isAIMessage } from "@langchain/core/messages";
 import { dispatchCustomEvent } from "@langchain/core/callbacks/dispatch";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { tool } from "@langchain/core/tools";
@@ -352,19 +352,37 @@ function extractVisibleMessageText(msg: BaseMessage | undefined): string {
   return "";
 }
 
+function readFinishReason(msg: BaseMessage | undefined): string | undefined {
+  if (!msg || !("response_metadata" in msg)) return undefined;
+  const meta = msg.response_metadata;
+  if (!meta || typeof meta !== "object") return undefined;
+  const reason = (meta as Record<string, unknown>).finish_reason;
+  return typeof reason === "string" ? reason : undefined;
+}
+
+function extractSilentToolContent(msg: BaseMessage | undefined): AIMessage | null {
+  const silentCalls = getMessageToolCalls(msg);
+  const firstSilentArgs = silentCalls[0]?.args;
+  if (
+    firstSilentArgs &&
+    typeof firstSilentArgs === "object" &&
+    typeof (firstSilentArgs as Record<string, unknown>).content === "string" &&
+    String((firstSilentArgs as Record<string, unknown>).content).trim()
+  ) {
+    return new AIMessage(String((firstSilentArgs as Record<string, unknown>).content));
+  }
+  return null;
+}
+
 function logEmptyTextResponseDiag(context: string, msg: BaseMessage | undefined): void {
   if (!msg) return;
   const toolCalls = getMessageToolCalls(msg);
-  const meta =
-    "response_metadata" in msg && msg.response_metadata && typeof msg.response_metadata === "object"
-      ? (msg.response_metadata as Record<string, unknown>)
-      : undefined;
   const kwargs =
     "additional_kwargs" in msg && msg.additional_kwargs && typeof msg.additional_kwargs === "object"
       ? (msg.additional_kwargs as Record<string, unknown>)
       : undefined;
   logger.warn(
-    `[${context}] Model returned empty visible text (toolCalls=${toolCalls.length}, finishReason=${String(meta?.finish_reason ?? "unknown")}, kwargsKeys=${kwargs ? Object.keys(kwargs).join(",") : "none"})`,
+    `[${context}] Model returned empty visible text (toolCalls=${toolCalls.length}, finishReason=${readFinishReason(msg) ?? "unknown"}, kwargsKeys=${kwargs ? Object.keys(kwargs).join(",") : "none"})`,
   );
 }
 
@@ -423,47 +441,70 @@ export async function invokeTextOnlyLLM(
     }
 
     logEmptyTextResponseDiag("invokeTextOnlyLLM", initial);
-    const silentCalls = getMessageToolCalls(initial);
-    const firstSilentArgs = silentCalls[0]?.args;
-    if (
-      firstSilentArgs &&
-      typeof firstSilentArgs === "object" &&
-      typeof (firstSilentArgs as Record<string, unknown>).content === "string" &&
-      String((firstSilentArgs as Record<string, unknown>).content).trim()
-    ) {
-      return new AIMessage(String((firstSilentArgs as Record<string, unknown>).content));
+    const initialSilentContent = extractSilentToolContent(initial);
+    if (initialSilentContent) {
+      return initialSilentContent;
     }
 
     const cleanedHistory = sanitizeMessages(messages);
-    try {
+    let hadSilentToolCalls = getMessageToolCalls(initial).length > 0;
+    const maxEmptyRetries = 2;
+
+    for (let emptyAttempt = 1; emptyAttempt <= maxEmptyRetries && !config?.signal?.aborted; emptyAttempt += 1) {
       await emitLlmRetryEventSafe(
         {
           operationName: "invokeTextOnlyLLM(emptyRetry)",
-          attempt: 1,
-          maxRetries: 1,
-          message: "Model unavailable, trying again...",
+          attempt: emptyAttempt,
+          maxRetries: maxEmptyRetries,
+          message: `Model unavailable, trying again (${emptyAttempt}/${maxEmptyRetries})...`,
         },
         config,
       );
-      const retryRes = await invokeWithTransientRetry(
-        "invokeTextOnlyLLM(emptyRetry)",
-        () => llm.invoke([plainReminder, ...cleanedHistory], config),
-        config,
-      );
-      if (extractVisibleMessageText(retryRes)) {
-        return retryRes;
+
+      if (hadSilentToolCalls && llm.bindTools) {
+        const delivered = await runDeliverFallback(cleanedHistory);
+        if (extractVisibleMessageText(delivered)) {
+          return delivered;
+        }
+        continue;
       }
-      logEmptyTextResponseDiag("invokeTextOnlyLLM(emptyRetry)", retryRes);
-    } catch (retryErr) {
-      const retryMsg = extractErrorMessage(retryErr);
-      if (!TOOL_CHOICE_NONE_ERROR_RE.test(retryMsg)) {
-        throw retryErr;
+
+      const retryMessages =
+        emptyAttempt === 1
+          ? [plainReminder, ...cleanedHistory]
+          : [
+              ...compactMessagesForContextOverflow([plainReminder, ...cleanedHistory], 4500),
+              new HumanMessage(
+                "Your previous response contained no visible text. Reply concisely in plain text now.",
+              ),
+            ];
+
+      try {
+        const retryRes = await invokeWithTransientRetry(
+          `invokeTextOnlyLLM(emptyRetry-${emptyAttempt})`,
+          () => llm.invoke(retryMessages, config),
+          config,
+        );
+        if (extractVisibleMessageText(retryRes)) {
+          return retryRes;
+        }
+        const retrySilentContent = extractSilentToolContent(retryRes);
+        if (retrySilentContent) {
+          return retrySilentContent;
+        }
+        hadSilentToolCalls ||= getMessageToolCalls(retryRes).length > 0;
+        logEmptyTextResponseDiag(`invokeTextOnlyLLM(emptyRetry-${emptyAttempt})`, retryRes);
+      } catch (retryErr) {
+        const retryMsg = extractErrorMessage(retryErr);
+        if (!TOOL_CHOICE_NONE_ERROR_RE.test(retryMsg)) {
+          throw retryErr;
+        }
+        if (llm.bindTools) {
+          hadSilentToolCalls = true;
+        }
       }
     }
 
-    if (silentCalls.length > 0 && llm.bindTools) {
-      return await runDeliverFallback(cleanedHistory);
-    }
     return initial;
   } catch (err) {
     const msg = extractErrorMessage(err);
@@ -765,6 +806,9 @@ export async function invokeWithToolsRecovery(
     );
     let outCalls = getMessageToolCalls(res);
     const maxEmptyToolRetries = 2;
+    const emptyNudge = new HumanMessage(
+      "Your previous response returned no visible text and no tool calls. Call the appropriate tool(s) now, or reply concisely in plain text.",
+    );
     for (
       let emptyAttempt = 1;
       emptyAttempt <= maxEmptyToolRetries &&
@@ -788,9 +832,24 @@ export async function invokeWithToolsRecovery(
         config,
       );
       await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const useCompactedSequential = emptyAttempt >= 2;
+      const coreTools = useCompactedSequential
+        ? selectReducedCoreTools(tools, messages, true)
+        : [];
+      const retryTools =
+        useCompactedSequential && coreTools.length > 0 && coreTools.length < tools.length
+          ? coreTools
+          : tools;
+      const retryModel = useCompactedSequential
+        ? bindToolsSequential(llm, retryTools)
+        : model;
+      const baseRetryMessages =
+        useCompactedSequential && (readFinishReason(res) === "length" || messages.length > 6)
+          ? compactMessagesForContextOverflow(messages, 5500)
+          : messages;
       res = await invokeWithTransientRetry(
         `invokeWithToolsRecovery(emptyRetry-${emptyAttempt})`,
-        () => model.invoke(messages, config),
+        () => retryModel.invoke([...baseRetryMessages, emptyNudge], config),
         config,
       );
       outCalls = getMessageToolCalls(res);

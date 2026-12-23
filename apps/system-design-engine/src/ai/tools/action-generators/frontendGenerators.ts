@@ -13,8 +13,11 @@ import {
   studioFrameDisplaySchema,
   themeDesignTokensSchema,
   webAppDataSchema,
-  webPageDataSchema,
 } from "@workspace/canvas";
+import {
+  safeParseAuthoritativeNodeData,
+  safeParseWebPageData,
+} from "../convexSchemaAdapter";
 import { z } from "zod";
 import {
   authRedirectsSchema,
@@ -179,7 +182,9 @@ export const designWebAppAndPagesGenerator = defineActionGenerator({
     const existingWebApp =
       findNodeByIdOrName(nodes, "webApp", intentArgs.webAppNodeId, intentArgs.appName) ??
       nodes.find((n) => n.type === "webApp");
-    const parsedApp = existingWebApp ? webAppDataSchema.safeParse(existingWebApp.data) : undefined;
+    const parsedApp = existingWebApp
+      ? safeParseAuthoritativeNodeData("webApp", existingWebApp.data, webAppDataSchema)
+      : undefined;
     const existingAuth = nodes.find((n) => n.type === "auth");
 
     const semantic = await invokeSemanticGenerator({
@@ -280,7 +285,9 @@ export const upsertWebAppGenerator = defineActionGenerator({
     const existing =
       findNodeByIdOrName(nodes, "webApp", intentArgs.nodeId, intentArgs.label) ??
       nodes.find((n) => n.type === "webApp");
-    const parsedApp = existing ? webAppDataSchema.safeParse(existing.data) : undefined;
+    const parsedApp = existing
+      ? safeParseAuthoritativeNodeData("webApp", existing.data, webAppDataSchema)
+      : undefined;
     const authNode =
       findNodeByIdOrName(nodes, "auth", intentArgs.authNodeId) ??
       nodes.find((n) => n.type === "auth");
@@ -361,7 +368,9 @@ export const manageWebAppZoneGenerator = defineActionGenerator({
     const zoneId = semantic?.zoneId ?? intentArgs.zoneId ?? "private";
     const accessType =
       semantic?.accessType ?? (zoneId === "public" ? "public" : "protected");
-    const parsedWebApp = webApp ? webAppDataSchema.safeParse(webApp.data) : undefined;
+    const parsedWebApp = webApp
+      ? safeParseAuthoritativeNodeData("webApp", webApp.data, webAppDataSchema)
+      : undefined;
     const existingZones = parsedWebApp?.success ? parsedWebApp.data.zones ?? [] : [];
     let parentId = semantic?.parentId;
 
@@ -459,7 +468,7 @@ export const upsertWebPageGenerator = defineActionGenerator({
       nodes.find((n) => n.type === "webApp");
     const existingPage =
       findNodeByIdOrName(nodes, "webPage", intentArgs.nodeId, intentArgs.route ?? intentArgs.label);
-    const parsedPage = existingPage ? webPageDataSchema.safeParse(existingPage.data) : undefined;
+    const parsedPage = existingPage ? safeParseWebPageData(existingPage.data) : undefined;
 
     const semantic = await invokeSemanticGenerator({
       llm,
@@ -1131,7 +1140,7 @@ export const upsertPageRefGenerator = defineActionGenerator({
       directPage ??
       findNodeByIdOrName(nodes, "webPage", semantic?.targetPageId) ??
       nodes.find((n) => n.type === "webPage");
-    const parsedTarget = targetPage ? webPageDataSchema.safeParse(targetPage.data) : undefined;
+    const parsedTarget = targetPage ? safeParseWebPageData(targetPage.data) : undefined;
     const existingRef =
       findNodeByIdOrName(nodes, "page_ref", intentArgs.nodeId) ??
       nodes.find((n) => n.type === "page_ref" && n.data?.targetPageId === targetPage?.id);
@@ -1217,7 +1226,9 @@ export const upsertStateStoreGenerator = defineActionGenerator({
       intentArgs.nodeId,
       intentArgs.storeName ?? intentArgs.label,
     );
-    const parsedExisting = existing ? stateStoreNodeDataSchema.safeParse(existing.data) : undefined;
+    const parsedExisting = existing
+      ? safeParseAuthoritativeNodeData("state_store", existing.data, stateStoreNodeDataSchema)
+      : undefined;
     const webApp = nodes.find((n) => n.type === "webApp");
 
     const semantic = await invokeSemanticGenerator({
@@ -1287,7 +1298,11 @@ export const upsertBrowserStorageGenerator = defineActionGenerator({
       intentArgs.storageName,
     );
     const parsedExisting = existing
-      ? browserStorageNodeDataSchema.safeParse(existing.data)
+      ? safeParseAuthoritativeNodeData(
+          "browser_storage",
+          existing.data,
+          browserStorageNodeDataSchema,
+        )
       : undefined;
     const webApp = nodes.find((n) => n.type === "webApp");
 
@@ -1377,7 +1392,9 @@ export const upsertCustomHookGenerator = defineActionGenerator({
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
     const existing = findNodeByIdOrName(nodes, "hook", intentArgs.nodeId, intentArgs.hookName);
-    const parsedExisting = existing ? hookNodeDataSchema.safeParse(existing.data) : undefined;
+    const parsedExisting = existing
+      ? safeParseAuthoritativeNodeData("hook", existing.data, hookNodeDataSchema)
+      : undefined;
     const webApp = nodes.find((n) => n.type === "webApp");
 
     const semantic = await invokeSemanticGenerator({

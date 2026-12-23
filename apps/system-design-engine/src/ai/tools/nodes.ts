@@ -11,10 +11,7 @@ import {
   validateUniqueTransformerName,
   WEB_PAGE_IN_HANDLE,
 } from "@workspace/canvas";
-import {
-  targetedCanvasElementsInputSchema,
-  webPageDataSchema,
-} from "@workspace/canvas/schemas";
+import { targetedCanvasElementsInputSchema } from "@workspace/canvas/schemas";
 import {
   convexPatchNodeData,
   convexRemoveEdge,
@@ -25,7 +22,10 @@ import {
   formatToolErrorSummary,
 } from "../utils";
 import { applyConnectionWithEffects, resolveToolContext } from "./shared";
-import { validateNodePatchAgainstSchema } from "./nodeSchemaContext";
+import {
+  getAllowedNodePatchKeys,
+  validateNodePatchAgainstSchema,
+} from "./nodeSchemaContext";
 
 export const inspectCanvasGraphTool = tool(
   async (input, config) => {
@@ -85,17 +85,6 @@ const READONLY_ENTITY_PROTECTED_KEYS = new Set([
   "systemBadge",
   "databaseId",
   "dbType",
-]);
-
-const WEB_PAGE_ALLOWED_PATCH_KEYS = new Set<string>([
-  ...Object.keys((webPageDataSchema as z.AnyZodObject).shape),
-  "summary",
-  "isWebPage",
-  "targetServiceId",
-  "targetServiceName",
-  "pageStores",
-  "websocketEnabled",
-  "websocketListeners",
 ]);
 
 const VALID_WEB_PAGE_ACCESS_TYPES = new Set([
@@ -174,9 +163,8 @@ function normalizeWebPagePatch(
     }
   }
 
-  const unknownKeys = Object.keys(patch).filter(
-    (k) => !WEB_PAGE_ALLOWED_PATCH_KEYS.has(k),
-  );
+  const allowedKeys = getAllowedNodePatchKeys("webPage");
+  const unknownKeys = Object.keys(patch).filter((k) => !allowedKeys.has(k));
   if (unknownKeys.length > 0) {
     return {
       ok: false,

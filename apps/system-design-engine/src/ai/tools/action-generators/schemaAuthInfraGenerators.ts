@@ -44,6 +44,7 @@ import {
   traverseCanvasGraphSchema,
 } from "../canvasQuery";
 import { defineActionGenerator, type ActionBodyGenerator } from "./types";
+import { safeParseAuthoritativeNodeData } from "../convexSchemaAdapter";
 
 // ─── 1. inspect_canvas_graph ──────────────────────────────────────────────────
 
@@ -165,10 +166,12 @@ export const upsertDatabaseAndEntityGenerator = defineActionGenerator({
       findNodeByIdOrName(nodes, "database", intentArgs.databaseNodeId, intentArgs.databaseLabel) ??
       nodes.find((n) => {
         if (n.type !== "database") return false;
-        const parsed = databaseDataSchema.safeParse(n.data);
+        const parsed = safeParseAuthoritativeNodeData("database", n.data, databaseDataSchema);
         return !parsed.success || parsed.data.dbEngine !== "redis";
       });
-    const parsedDb = existingDb ? databaseDataSchema.safeParse(existingDb.data) : undefined;
+    const parsedDb = existingDb
+      ? safeParseAuthoritativeNodeData("database", existingDb.data, databaseDataSchema)
+      : undefined;
     const defaultEngine =
       intentArgs.dbEngine ??
       (parsedDb?.success &&
@@ -199,7 +202,9 @@ export const upsertDatabaseAndEntityGenerator = defineActionGenerator({
 
     const fallbackEntities = (intentArgs.tableNames ?? []).map((name) => {
       const matched = findNodeByIdOrName(nodes, "entity", undefined, name);
-      const parsedEnt = matched ? entityDataSchema.safeParse(matched.data) : undefined;
+      const parsedEnt = matched
+        ? safeParseAuthoritativeNodeData("entity", matched.data, entityDataSchema)
+        : undefined;
       return {
         ...(matched ? { nodeId: matched.id } : {}),
         label: name,
@@ -370,12 +375,12 @@ export const upsertTypesNodeGenerator = defineActionGenerator({
       (scope === "global"
         ? nodes.find((n) => {
             if (n.type !== "types") return false;
-            const parsed = typesNodeDataSchema.safeParse(n.data);
+            const parsed = safeParseAuthoritativeNodeData("types", n.data, typesNodeDataSchema);
             return parsed.success && !parsed.data.isPackageNode && n.id !== "types-entity-schemas";
           })
         : undefined);
     const parsedExisting = existingTypesNode
-      ? typesNodeDataSchema.safeParse(existingTypesNode.data)
+      ? safeParseAuthoritativeNodeData("types", existingTypesNode.data, typesNodeDataSchema)
       : undefined;
 
     const semantic = await invokeSemanticGenerator({
@@ -743,7 +748,9 @@ export const upsertDbRefGenerator = defineActionGenerator({
       findNodeByIdOrName(nodes, "entity", semantic?.entityNodeId ?? matchedEntity?.id, intentArgs.tableName) ??
       matchedEntity ??
       nodes.find((n) => n.type === "entity");
-    const parsedEntity = finalEntity ? entityDataSchema.safeParse(finalEntity.data) : undefined;
+    const parsedEntity = finalEntity
+      ? safeParseAuthoritativeNodeData("entity", finalEntity.data, entityDataSchema)
+      : undefined;
     const entityLabel = parsedEntity?.success ? parsedEntity.data.label : "Table Ref";
     const databaseId = parsedEntity?.success ? parsedEntity.data.databaseId : undefined;
 
@@ -801,7 +808,9 @@ export const upsertRedisCacheRefGenerator = defineActionGenerator({
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
     const existing = findNodeByIdOrName(nodes, "redis-cache", intentArgs.nodeId);
-    const parsedExisting = existing ? redisCacheDataSchema.safeParse(existing.data) : undefined;
+    const parsedExisting = existing
+      ? safeParseAuthoritativeNodeData("redis-cache", existing.data, redisCacheDataSchema)
+      : undefined;
     const schemaNode =
       findNodeByIdOrName(nodes, "redis_schema", intentArgs.redisSchemaNodeId) ??
       nodes.find((n) => n.type === "redis_schema");
@@ -860,12 +869,14 @@ export const upsertVectorDbRefGenerator = defineActionGenerator({
   generate: async (ctx) => {
     const { intentArgs, nodes, llm, config } = ctx;
     const existing = findNodeByIdOrName(nodes, "vector_db_ref", intentArgs.nodeId);
-    const parsedExisting = existing ? vectorDbRefDataSchema.safeParse(existing.data) : undefined;
+    const parsedExisting = existing
+      ? safeParseAuthoritativeNodeData("vector_db_ref", existing.data, vectorDbRefDataSchema)
+      : undefined;
     const vectorEntity =
       findNodeByIdOrName(nodes, "entity", intentArgs.collectionEntityId) ??
       nodes.find((n) => {
         if (n.type !== "entity") return false;
-        const p = entityDataSchema.safeParse(n.data);
+        const p = safeParseAuthoritativeNodeData("entity", n.data, entityDataSchema);
         return p.success && p.data.dbType === "vector";
       });
 
@@ -935,7 +946,9 @@ export const upsertStorageAndOpRefGenerator = defineActionGenerator({
     const existing =
       findNodeByIdOrName(nodes, "storage", intentArgs.storageNodeId, intentArgs.label) ??
       nodes.find((n) => n.type === "storage");
-    const parsedExisting = existing ? storageDataSchema.safeParse(existing.data) : undefined;
+    const parsedExisting = existing
+      ? safeParseAuthoritativeNodeData("storage", existing.data, storageDataSchema)
+      : undefined;
 
     const semantic = await invokeSemanticGenerator({
       llm,
@@ -1028,7 +1041,9 @@ export const upsertKafkaAndEventsGenerator = defineActionGenerator({
     const existing =
       findNodeByIdOrName(nodes, "kafka", intentArgs.nodeId, intentArgs.label) ??
       nodes.find((n) => n.type === "kafka");
-    const parsedExisting = existing ? kafkaDataSchema.safeParse(existing.data) : undefined;
+    const parsedExisting = existing
+      ? safeParseAuthoritativeNodeData("kafka", existing.data, kafkaDataSchema)
+      : undefined;
 
     const semantic = await invokeSemanticGenerator({
       llm,

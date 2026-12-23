@@ -40,6 +40,7 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+import { stripAndParseAuthoritativeNodeData } from "./convexSchemaAdapter";
 
 const payloadFieldSchema = z.object({
   id: z.string().optional(),
@@ -831,7 +832,11 @@ export const upsertWebSocketTool = tool(
       clientListeners,
     };
 
-    const validatedWsData = webSocketNodeDataSchema.strip().safeParse(rawWsData);
+    const validatedWsData = stripAndParseAuthoritativeNodeData(
+      "websocket",
+      rawWsData,
+      webSocketNodeDataSchema,
+    );
     if (!validatedWsData.success) {
       const issueMsg = validatedWsData.error.issues
         .map((iss) => `${iss.path.join(".") || "data"}: ${iss.message}`)

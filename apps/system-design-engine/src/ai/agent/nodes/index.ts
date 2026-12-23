@@ -45,6 +45,7 @@ export const FALLBACK_TEXT_NODES = new Set([
   "miniDesignAgent",
   "summarizeAgent",
   "verifyAgent",
+  "canvasAgent",
 ]);
 
 function normalizeModels(

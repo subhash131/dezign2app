@@ -16,7 +16,6 @@ import {
   storageDataSchema,
   typesNodeDataSchema,
   webAppDataSchema,
-  webPageDataSchema,
   WEBSOCKET_HANDLE_PREFIXES,
   WEBSOCKET_SECTION_METADATA,
   type EdgeLike,
@@ -24,6 +23,11 @@ import {
   type EventLikeRecord,
   type NodeLike,
 } from "@workspace/canvas";
+import {
+  safeParseAuthoritativeEndpoint,
+  safeParseAuthoritativeNodeData,
+  safeParseWebPageData,
+} from "../convexSchemaAdapter";
 
 function truncate(text: unknown, max = 140): string {
   if (typeof text !== "string") return "";
@@ -36,7 +40,7 @@ export function sliceSchemaContext(nodes: readonly NodeLike[]): string {
   const dbs = nodes.filter((n) => n.type === "database");
   if (dbs.length > 0) {
     const dbParts = dbs.map((d) => {
-      const parsed = databaseDataSchema.safeParse(d.data);
+      const parsed = safeParseAuthoritativeNodeData("database", d.data, databaseDataSchema);
       const label = parsed.success ? parsed.data.label : "DB";
       const engine = parsed.success ? parsed.data.dbEngine ?? parsed.data.dbType ?? "postgres" : "postgres";
       return `${d.id} ("${label}", engine=${engine})`;
@@ -48,7 +52,7 @@ export function sliceSchemaContext(nodes: readonly NodeLike[]): string {
   if (entities.length > 0) {
     lines.push("Entities:");
     for (const e of entities) {
-      const parsed = entityDataSchema.safeParse(e.data);
+      const parsed = safeParseAuthoritativeNodeData("entity", e.data, entityDataSchema);
       const tableName = parsed.success ? parsed.data.tableName || parsed.data.label : e.id;
       const dbId = parsed.success ? parsed.data.databaseId ?? "" : "";
       const cols = parsed.success
@@ -81,7 +85,7 @@ export function sliceAuthAndWebAppContext(nodes: readonly NodeLike[]): string {
   const lines: string[] = [];
   for (const n of relevant) {
     if (n.type === "webApp") {
-      const parsed = webAppDataSchema.safeParse(n.data);
+      const parsed = safeParseAuthoritativeNodeData("webApp", n.data, webAppDataSchema);
       const label = parsed.success ? parsed.data.label : n.id;
       const zones = parsed.success && parsed.data.zones
         ? parsed.data.zones
@@ -90,14 +94,14 @@ export function sliceAuthAndWebAppContext(nodes: readonly NodeLike[]): string {
         : "";
       lines.push(`- webApp ${n.id} "${label}" zones=[${zones}]`);
     } else if (n.type === "webPage") {
-      const parsed = webPageDataSchema.safeParse(n.data);
+      const parsed = safeParseWebPageData(n.data);
       const label = parsed.success ? parsed.data.label : n.id;
       const route = parsed.success ? parsed.data.route ?? "" : "";
       const zoneId = parsed.success ? parsed.data.zoneId ?? "" : "";
       const isLayout = parsed.success ? Boolean(parsed.data.isLayout) : false;
       lines.push(`- webPage ${n.id} "${label}" route="${route}" zone=${zoneId} isLayout=${isLayout}`);
     } else if (n.type === "auth") {
-      const parsed = authDataSchema.safeParse(n.data);
+      const parsed = safeParseAuthoritativeNodeData("auth", n.data, authDataSchema);
       if (!parsed.success) {
         lines.push(`- auth ${n.id} "${truncate(n.data?.label, 60)}"`);
       } else {
@@ -126,7 +130,7 @@ export function sliceFrontendContext(
   const shownPages = targetPage ? [targetPage] : pages;
 
   for (const p of shownPages) {
-    const parsed = webPageDataSchema.safeParse(p.data);
+    const parsed = safeParseWebPageData(p.data);
     const label = parsed.success ? parsed.data.label : p.id;
     const route = parsed.success ? parsed.data.route ?? "" : "";
     const sections = parsed.success && parsed.data.sections
@@ -186,7 +190,7 @@ export function sliceFrontendContext(
   if (hookNodes.length > 0) {
     lines.push("HookNodes:");
     for (const h of hookNodes) {
-      const parsed = hookNodeDataSchema.safeParse(h.data);
+      const parsed = safeParseAuthoritativeNodeData("hook", h.data, hookNodeDataSchema);
       const scope = parsed.success ? parsed.data.scope ?? "zone" : "zone";
       const zoneId = parsed.success ? parsed.data.zoneId ?? "" : "";
       const items = parsed.success && parsed.data.reactHooks
@@ -202,7 +206,7 @@ export function sliceFrontendContext(
   if (stores.length > 0) {
     lines.push("StateStores:");
     for (const s of stores) {
-      const parsed = stateStoreNodeDataSchema.safeParse(s.data);
+      const parsed = safeParseAuthoritativeNodeData("state_store", s.data, stateStoreNodeDataSchema);
       const storeName = parsed.success ? parsed.data.storeName : s.id;
       const fields = parsed.success && parsed.data.fields
         ? parsed.data.fields.map((f) => `${f.id}:${f.name}:${f.type}`).join(", ")
@@ -213,7 +217,7 @@ export function sliceFrontendContext(
 
   const typesNode = nodes.find((n) => n.type === "types");
   if (typesNode) {
-    const parsed = typesNodeDataSchema.safeParse(typesNode.data);
+    const parsed = safeParseAuthoritativeNodeData("types", typesNode.data, typesNodeDataSchema);
     if (parsed.success && parsed.data.types && parsed.data.types.length > 0) {
       const items = parsed.data.types.slice(0, 20).map((t) => `${t.id}:${t.name}`).join(", ");
       lines.push(`TypesNode ${typesNode.id}: [${items}]`);
@@ -225,7 +229,7 @@ export function sliceFrontendContext(
   if (svcEndpoints.length > 0) {
     lines.push("Service Endpoints:");
     for (const ep of svcEndpoints.slice(0, 30)) {
-      const parsedEp = endpointSchema.safeParse(ep);
+      const parsedEp = safeParseAuthoritativeEndpoint(ep);
       const pathParams = parsedEp.success ? (parsedEp.data.pathParams ?? []).map((f) => f.name).join(",") : "";
       const queryParams = parsedEp.success ? (parsedEp.data.queryParams ?? []).map((f) => f.name).join(",") : "";
       const bodyFields = parsedEp.success ? (parsedEp.data.requestBody?.fields ?? []).map((f) => f.name).join(",") : "";
@@ -279,7 +283,7 @@ export function sliceBackendContext(
   if (eps.length > 0) {
     lines.push("Existing Endpoints:");
     for (const ep of eps.slice(0, 25)) {
-      const parsedEp = endpointSchema.safeParse(ep);
+      const parsedEp = safeParseAuthoritativeEndpoint(ep);
       const stepCount = parsedEp.success ? parsedEp.data.pipelineSteps?.length ?? 0 : 0;
       lines.push(`- ${ep.id} (svc=${ep.nodeId}) ${ep.type} ${ep.name} steps=${stepCount}`);
     }
@@ -289,7 +293,7 @@ export function sliceBackendContext(
   if (entities.length > 0) {
     lines.push("Schema Entities:");
     for (const e of entities) {
-      const parsed = entityDataSchema.safeParse(e.data);
+      const parsed = safeParseAuthoritativeNodeData("entity", e.data, entityDataSchema);
       const tableName = parsed.success ? parsed.data.tableName || parsed.data.label : e.id;
       const dbId = parsed.success ? parsed.data.databaseId ?? "" : "";
       const cols = parsed.success
@@ -326,7 +330,7 @@ export function sliceBackendContext(
         const dbId = typeof n.data?.databaseId === "string" ? n.data.databaseId : "";
         extra = `${tableRef ? ` tableRef=${tableRef}` : ""}${dbId ? ` db=${dbId}` : ""}`;
       } else if (n.type === "webPage") {
-        const parsed = webPageDataSchema.safeParse(n.data);
+        const parsed = safeParseWebPageData(n.data);
         if (parsed.success) {
           const routePart = parsed.data.route ? ` route="${parsed.data.route}"` : "";
           const actionSummaries = (parsed.data.sections ?? []).flatMap((sec) =>
@@ -337,12 +341,12 @@ export function sliceBackendContext(
           extra = `${routePart}${actionsPart}`;
         }
       } else if (n.type === "storage") {
-        const parsed = storageDataSchema.safeParse(n.data);
+        const parsed = safeParseAuthoritativeNodeData("storage", n.data, storageDataSchema);
         if (parsed.success && parsed.data.buckets?.length) {
           extra = ` buckets=[${parsed.data.buckets.map((b) => `${b.id}:${b.name}`).join(",")}]`;
         }
       } else if (n.type === "kafka") {
-        const parsed = kafkaDataSchema.safeParse(n.data);
+        const parsed = safeParseAuthoritativeNodeData("kafka", n.data, kafkaDataSchema);
         if (parsed.success && parsed.data.topics?.length) {
           extra = ` topics=[${parsed.data.topics.map((t) => `${t.id}:${t.name}`).join(",")}]`;
         }
@@ -388,7 +392,7 @@ export function sliceGraphTopologyContext(
       `- ${n.id} [${n.type ?? "unknown"}] "${truncate(n.data?.label || n.data?.tableName || n.data?.route, 50)}"${routeSuffix}`,
     );
     if (n.type === "webApp") {
-      const parsed = webAppDataSchema.safeParse(n.data);
+      const parsed = safeParseAuthoritativeNodeData("webApp", n.data, webAppDataSchema);
       if (parsed.success && parsed.data.zones?.length) {
         for (const z of parsed.data.zones) {
           webAppZoneLines.push(
@@ -397,7 +401,7 @@ export function sliceGraphTopologyContext(
         }
       }
     } else if (n.type === "webPage") {
-      const parsed = webPageDataSchema.safeParse(n.data);
+      const parsed = safeParseWebPageData(n.data);
       if (parsed.success) {
         for (const sec of parsed.data.sections ?? []) {
           const actParts = (sec.actions ?? []).map((a) => {
@@ -463,7 +467,7 @@ export function sliceGraphTopologyContext(
       if (se) lines.push(`  serverEmitters: ${se}`);
       if (cl) lines.push(`  clientListeners: ${cl}`);
     } else if (n.type === "state_store") {
-      const parsed = stateStoreNodeDataSchema.safeParse(n.data);
+      const parsed = safeParseAuthoritativeNodeData("state_store", n.data, stateStoreNodeDataSchema);
       if (parsed.success && parsed.data.fields?.length) {
         lines.push(
           `  fields: ${parsed.data.fields
@@ -475,21 +479,21 @@ export function sliceGraphTopologyContext(
         );
       }
     } else if (n.type === "storage") {
-      const parsed = storageDataSchema.safeParse(n.data);
+      const parsed = safeParseAuthoritativeNodeData("storage", n.data, storageDataSchema);
       if (parsed.success && parsed.data.buckets?.length) {
         lines.push(
           `  buckets: ${parsed.data.buckets.map((b) => `${b.name}(out="buckets:out:${b.id}")`).join(", ")}`,
         );
       }
     } else if (n.type === "kafka") {
-      const parsed = kafkaDataSchema.safeParse(n.data);
+      const parsed = safeParseAuthoritativeNodeData("kafka", n.data, kafkaDataSchema);
       if (parsed.success && parsed.data.topics?.length) {
         lines.push(
           `  topics: ${parsed.data.topics.map((t) => `${t.name}(in="topics:in:${t.id}", out="topics:out:${t.id}")`).join(", ")}`,
         );
       }
     } else if (n.type === "types") {
-      const parsed = typesNodeDataSchema.safeParse(n.data);
+      const parsed = safeParseAuthoritativeNodeData("types", n.data, typesNodeDataSchema);
       if (parsed.success && parsed.data.types?.length) {
         lines.push(
           `  types: ${parsed.data.types.slice(0, 20).map((t) => `${t.name}(out="type-out-${t.id}")`).join(", ")}`,

@@ -43,6 +43,10 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+import {
+  safeParseAuthoritativeNodeData,
+  stripAndParseAuthoritativeNodeData,
+} from "./convexSchemaAdapter";
 
 const payloadFieldSchema = z.object({
   id: z.string().optional(),
@@ -336,7 +340,11 @@ export const upsertWebRtcTool = tool(
             String(n.data?.label || "").toLowerCase() === input.label.toLowerCase(),
         );
     const parsedExisting = existing?.data
-      ? webRtcNodeDataSchema.partial().safeParse(existing.data)
+      ? safeParseAuthoritativeNodeData(
+          "webrtc",
+          existing.data,
+          webRtcNodeDataSchema.partial(),
+        )
       : undefined;
     const existingData = parsedExisting?.success ? parsedExisting.data : undefined;
     const rtcNodeId = existing?.id || generateCanvasId("webrtc");
@@ -573,7 +581,11 @@ export const upsertWebRtcTool = tool(
       rtcClientListeners,
     };
 
-    const validatedRtcData = webRtcNodeDataSchema.strip().safeParse(rawRtcData);
+    const validatedRtcData = stripAndParseAuthoritativeNodeData(
+      "webrtc",
+      rawRtcData,
+      webRtcNodeDataSchema,
+    );
     if (!validatedRtcData.success) {
       const issueMsg = validatedRtcData.error.issues
         .map((iss) => `${iss.path.join(".") || "data"}: ${iss.message}`)

@@ -36,6 +36,7 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "../shared";
+import { safeParseAuthoritativeNodeData } from "../convexSchemaAdapter";
 import {
   authRedirectsSchema,
   detectEmailAuthRequirements,
@@ -610,7 +611,7 @@ export async function runUpsertAuth(
         ...built,
         ...extraAuthConfig,
       };
-  const schemaCheck = authDataSchema.safeParse(mergedData);
+  const schemaCheck = safeParseAuthoritativeNodeData("auth", mergedData, authDataSchema);
   if (!schemaCheck.success) {
     return JSON.stringify({
       ok: false,

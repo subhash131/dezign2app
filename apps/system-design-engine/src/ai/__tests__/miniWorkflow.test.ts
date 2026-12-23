@@ -8,6 +8,7 @@ import {
   compressPriorPhasesContext,
   createAgentNodes,
   createRequirementsAndPlanNodes,
+  FALLBACK_TEXT_NODES,
   filterUnsupportedClarificationQuestions,
   MAX_PRIOR_CONTEXT_CHARS,
   rollCompletedRequestIntoPriorContext,
@@ -1305,5 +1306,128 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
       }),
     ).rejects.toThrow(/503 Service Unavailable/);
     expect(midStreamAttempts).toBe(1);
+  });
+
+  it("caps empty visible response retries at 3 attempts at most with progressive step recovery and keeps canvasAgent in FALLBACK_TEXT_NODES", async () => {
+    expect(FALLBACK_TEXT_NODES.has("canvasAgent")).toBe(true);
+
+    // invokeTextOnlyLLM: recovers on attempt 3 (1 initial + 2 retries) with explicit nudge
+    let textThreeAttempts = 0;
+    const thirdTryTextLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async (msgs: Array<{ content?: unknown }>) => {
+        textThreeAttempts += 1;
+        if (textThreeAttempts < 3) {
+          return new AIMessage("<think>only reasoning</think>");
+        }
+        const lastMsgText = String(msgs[msgs.length - 1]?.content ?? "");
+        expect(lastMsgText).toMatch(/no visible text/i);
+        return new AIMessage("Recovered on attempt 3");
+      },
+    });
+    const thirdTryRes = await invokeTextOnlyLLM(thirdTryTextLlm, [
+      new HumanMessage("summarize"),
+    ]);
+    expect(textThreeAttempts).toBe(3);
+    expect(thirdTryRes.content).toBe("Recovered on attempt 3");
+
+    // invokeTextOnlyLLM: stops at 3 attempts total when always empty
+    let alwaysEmptyTextCount = 0;
+    const alwaysEmptyTextLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => {
+        alwaysEmptyTextCount += 1;
+        return new AIMessage("");
+      },
+    });
+    const stillEmptyTextRes = await invokeTextOnlyLLM(alwaysEmptyTextLlm, [
+      new HumanMessage("summarize"),
+    ]);
+    expect(alwaysEmptyTextCount).toBe(3);
+    expect(stillEmptyTextRes.content).toBe("");
+
+    // invokeTextOnlyLLM: recovers via deliver_response on attempt 3 when retry 1 emits a silent tool call
+    let deliverCalls = 0;
+    const silentRetryThenDeliverLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => {
+        deliverCalls += 1;
+        if (deliverCalls === 1) return new AIMessage("");
+        return new AIMessage({
+          content: "",
+          tool_calls: [{ id: "tc_silent", name: "other_tool", args: {} }],
+        });
+      },
+      bindTools: () => ({
+        invoke: async () => {
+          deliverCalls += 1;
+          return new AIMessage({
+            content: "",
+            tool_calls: [
+              {
+                id: "tc_deliver",
+                name: "deliver_response",
+                args: { content: "Delivered on attempt 3" },
+              },
+            ],
+          });
+        },
+      }),
+    });
+    const deliveredRes = await invokeTextOnlyLLM(silentRetryThenDeliverLlm, [
+      new HumanMessage("reply"),
+    ]);
+    expect(deliverCalls).toBe(3);
+    expect(deliveredRes.content).toBe("Delivered on attempt 3");
+
+    // invokeWithToolsRecovery: recovers on attempt 3 (1 initial + 2 retries) with sequential binding + nudge, and caps at 3 when always empty
+    let toolThreeAttempts = 0;
+    const bindOptsLog: Array<Record<string, unknown> | undefined> = [];
+    const thirdTryToolLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage("unused"),
+      bindTools: (_tools: unknown, opts?: Record<string, unknown>) => {
+        bindOptsLog.push(opts);
+        return {
+          invoke: async (msgs: Array<{ content?: unknown }>) => {
+            toolThreeAttempts += 1;
+            if (toolThreeAttempts < 3) {
+              return new AIMessage({
+                content: "",
+                response_metadata: { finish_reason: "length" },
+              });
+            }
+            const lastMsgText = String(msgs[msgs.length - 1]?.content ?? "");
+            expect(lastMsgText).toMatch(/no visible text and no tool calls/i);
+            return new AIMessage({
+              content: "",
+              tool_calls: [{ id: "tc_3", name: "upsert_service", args: { label: "API" } }],
+            });
+          },
+        };
+      },
+    });
+    const thirdTryToolRes = await invokeWithToolsRecovery(
+      thirdTryToolLlm,
+      [],
+      [new HumanMessage("add service")],
+    );
+    expect(toolThreeAttempts).toBe(3);
+    expect(bindOptsLog[bindOptsLog.length - 1]).toEqual({ parallel_tool_calls: false });
+    expect((thirdTryToolRes as AIMessage).tool_calls).toHaveLength(1);
+
+    let alwaysEmptyToolCount = 0;
+    const alwaysEmptyToolLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async () => new AIMessage("unused"),
+      bindTools: () => ({
+        invoke: async () => {
+          alwaysEmptyToolCount += 1;
+          return new AIMessage("");
+        },
+      }),
+    });
+    const stillEmptyToolRes = await invokeWithToolsRecovery(
+      alwaysEmptyToolLlm,
+      [],
+      [new HumanMessage("add service")],
+    );
+    expect(alwaysEmptyToolCount).toBe(3);
+    expect(stillEmptyToolRes.content).toBe("");
   });
 });

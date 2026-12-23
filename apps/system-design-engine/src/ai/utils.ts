@@ -6,7 +6,6 @@ import {
   DEFAULT_AUTH_FRAMEWORK,
   DEFAULT_BETTER_AUTH_VERSION,
   canUseHookInScope,
-  endpointSchema,
   flattenAllPipelineSteps,
   generateCanvasId,
   getEmailTemplateOutHandle,
@@ -44,7 +43,12 @@ import {
   type RawTestCaseRecord,
   type TransformerTestCase,
 } from "@workspace/canvas";
-import { edgeDataSchema, nodeDataSchemas } from "@workspace/canvas/schemas";
+import {
+  getAuthoritativeEdgeDataSchema,
+  getAuthoritativeEndpointSchema,
+  getAuthoritativeNodeSchema,
+  isKnownConvexOrCanvasNodeType,
+} from "./tools/convexSchemaAdapter";
 import { buildGraph } from "../graph/engine/builder";
 import { resolveHandleLabel } from "../graph/engine/formatters";
 import type { TargetedCanvasElementsInput } from "@workspace/types";
@@ -470,10 +474,10 @@ export async function convexUpsertNode(
   data: Record<string, unknown>,
   fractionalIndex?: string,
 ) {
-  if (!isBackendNode(type)) {
+  if (!isBackendNode(type) && !isKnownConvexOrCanvasNodeType(type)) {
     throw new Error(`Invalid backend node type "${type}" for node "${nodeId}".`);
   }
-  const schema = nodeDataSchemas[type];
+  const schema = getAuthoritativeNodeSchema(type);
   if (schema) {
     const parsed = schema.safeParse(data);
     if (!parsed.success) {
@@ -632,7 +636,7 @@ export async function convexUpsertEdge(
       ? { ...(edge.data || {}), label: edge.label }
       : edge.data;
   if (mergedData !== undefined) {
-    const parsedEdgeData = edgeDataSchema.safeParse(mergedData);
+    const parsedEdgeData = getAuthoritativeEdgeDataSchema().safeParse(mergedData);
     if (!parsedEdgeData.success) {
       const details = parsedEdgeData.error.issues
         .slice(0, 4)
@@ -680,7 +684,7 @@ export async function convexRemoveEdge(
 }
 
 function diagnoseEndpointSchemaIssues(data: Record<string, unknown>): string | undefined {
-  const parsed = endpointSchema.safeParse(data);
+  const parsed = getAuthoritativeEndpointSchema().safeParse(data);
   if (parsed.success) return undefined;
   const issues = parsed.error.issues
     .slice(0, 4)
