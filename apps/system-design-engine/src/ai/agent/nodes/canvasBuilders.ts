@@ -72,7 +72,7 @@ const DIRECT_CANVAS_EDIT_FOCUS =
 const DIRECT_EDIT_AUTH_SIGNAL_RE =
   /\b(?:auth|betterauth|better-auth|oauth|rbac|login|signin|sign-in|signup|sign-up|register|session|private|protected|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|requireauth|auth_verify)\b/i;
 
-function resolveDirectEditDomainScope(
+export function resolveDirectEditDomainScope(
   domains?: readonly SpecialistAgentKind[],
   options?: { includeAuth?: boolean; userText?: string; liveCanvas?: string },
 ) {

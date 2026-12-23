@@ -70,30 +70,21 @@ export function buildReflectionPrompt(params: {
   }
 
   if (isDirectCanvasEdit) {
-    return `Verify the live Canvas State against the user's latest direct edit request (do NOT rebuild unrelated parts of any prior plan and do NOT ask for confirmation).
-If the requested component(s) and their sub-configs are complete — for example:
-- if the user asked to add a server/service for an action like creating a conversation, verify BOTH the \`service\` node (\`upsert_service\`) AND its endpoint(s) (\`upsert_service_endpoint\`) exist;
-- if the user asked to add a button/control or action on a page to invoke/call a service endpoint (or connect a page to an endpoint), verify BOTH that the \`webPage\` component section contains the action with its \`api_call\` step (and \`componentBindings[]\` such as a \`button\` bound to \`actionName\` when a UI control was requested) via \`add_web_page_action\` or \`upsert_web_page_section\` (reusing the existing \`secId\` and existing \`endpointId\` — never duplicating an existing \`service\` endpoint or \`webPage\`) AND that ONE edge in \`EXISTING CONNECTIONS\` connects \`webPage\` (\`events-<actId>\`) to \`service\` (\`endpoint-in-<epId>\`) (\`connect_graph_nodes\`) —
-- if the user asked to connect a WebPage action to a WebSocket client emitter, verify BOTH that \`webPage\` has \`websocketEnabled: true\` + a \`websocket_emit\` step on that action AND that ONE edge in \`EXISTING CONNECTIONS\` connects \`webPage\` (\`events-<actId>\`) to \`websocket\` (\`ws-client-emit-in-<emId>\`) —
-- if the user asked to rename an action on a \`webPage\`, verify that \`rename_web_page_action\` renamed ONLY that action in-place (preserving its \`actionId\`, \`actionSteps\`, and connected edges) —
-- if the user asked to delete/remove an action from a \`webPage\`, verify that \`remove_web_page_action\` removed ONLY that action (and NOT the \`webPage\` node itself!) —
-- if the user asked to delete/remove a UI component from a \`webPage\` or layout section, verify that \`remove_web_page_component\` actually removed that component from \`sections[].componentBindings[]\` (NEVER accept merely updating \`section.description\` or \`renderMode\` via \`upsert_web_page_section\`) —
-- if the user asked to **move** a UI component or action from one section to another on a \`webPage\` or layout, verify BOTH that it was removed from the source section (\`remove_web_page_component\` / \`remove_web_page_action\`) AND that it was added to the destination section (\`upsert_web_page_section\` / \`add_web_page_action\`) with its \`componentBindings[]\` and \`actions[]\` intact —
-- if the user asked to add a new \`webPage\`, verify its \`accessType\` (\`public\` vs \`private\`/\`role-gated\`/\`org-gated\`/\`payment-gated\`) and \`webApp\` zone handle match what the user confirmed, and when protected, verify an \`auth\` node (\`AuthNode\`) is configured and wired (\`auth-out -> auth-in\`) with any required RBAC/Org/Payments config —
-- if the user asked to add or update a \`webApp\` with auth/protected zones or a protected \`service\` endpoint (\`requireAuth: true\` / \`auth_verify\`), verify an \`auth\` node (\`AuthNode\` BetterAuth) exists on the canvas and is wired (\`auth-out -> auth-in\` for \`webApp\`) —
-respond concisely WITHOUT calling tools.
-If a requested action, endpoint, DB ref, or connection from the user's edit request is still missing, call the exact modern tools now.${auditBlock}${canvasBlock}
+    return `Verify the live Canvas State against the user's latest direct edit request (do NOT rebuild unrelated parts of any prior plan or ask for confirmation).
+- Ensure requested parent nodes AND sub-configs/wirings are complete (e.g. \`service\` + \`upsert_service_endpoint\`; \`webPage\` action/control + \`connect_graph_nodes\` edge \`events-<actId>\` -> \`endpoint-in-<epId>\` / \`ws-client-emit-in-<emId>\`; protected routes/endpoints backed by a wired \`auth\` node; renames via \`rename_web_page_action\`; deletes via \`remove_web_page_action\` / \`remove_web_page_component\` without deleting parent nodes; moves remove from source AND add to destination).
+If complete, respond concisely WITHOUT calling tools. If anything requested is still missing or disconnected, call the exact modern tools now.${auditBlock}${canvasBlock}
 
 Recent tool results:
 ${recentToolOutput}`;
   }
 
+  const planBlock = omitCanvasState
+    ? ""
+    : `\n\nApproved Implementation Plan:\n${approvedPlanContent || "none"}`;
+
   return `Verify the live Canvas State against the approved plan for the CURRENT STAGE ONLY.
 If everything required for this stage is created and properly wired (no missing entities, zones, layouts, sections, state stores, endpoints, or connections), respond concisely WITHOUT calling tools.
-If anything is still missing or disconnected for the current stage, call the exact modern tools now.${auditBlock}${canvasBlock}
-
-Approved Implementation Plan:
-${approvedPlanContent || "none"}
+If anything is still missing or disconnected for the current stage, call the exact modern tools now.${auditBlock}${canvasBlock}${planBlock}
 
 Recent tool results:
 ${recentToolOutput}${stageClosingInstruction}`;

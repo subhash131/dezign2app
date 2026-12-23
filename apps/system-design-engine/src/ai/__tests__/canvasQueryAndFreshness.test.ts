@@ -541,4 +541,123 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(sent[0]!.content).not.toContain("page-chat");
     expect(totalChars).toBeLessThan(9500);
   });
+
+  it("scopes reflectAgent prompt, tools, and bounded history when directEditDomains is set and avoids duplicate plan dump", async () => {
+    const snapshot = buildRichSnapshot();
+    const capturedMessages: Array<Array<{ type: string; content: string }>> = [];
+    const boundToolNamesByCall: string[][] = [];
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: (tools: Array<{ name?: string }>) => {
+        boundToolNamesByCall.push(tools.map((t) => String(t.name ?? "")));
+        return stubLlm;
+      },
+      invoke: async (msgs: Array<{ _getType?: () => string; type?: string; content: unknown }>) => {
+        capturedMessages.push(
+          msgs.map((m) => ({
+            type: m._getType ? m._getType() : String(m.type ?? ""),
+            content: String(m.content ?? ""),
+          })),
+        );
+        return new AIMessage({ content: "WebSocket updates verified." });
+      },
+    });
+
+    const { reflectAgent } = createAgentNodes(stubLlm);
+    const hugeToolResult = "LARGE_REFLECT_TOOL_PAYLOAD_".repeat(500);
+
+    await reflectAgent(
+      {
+        projectId: "",
+        convexUrl: "",
+        canvasSnapshot: snapshot,
+        canvasRevision: 5,
+        canvasStateContext: formatSnapshotCanvasState(snapshot),
+        directCanvasEdit: true,
+        directEditDomains: ["websocket"],
+        implementationPlan: {
+          status: "approved",
+          content: "UNIQUE_PLAN_MARKER_DO_NOT_DUPLICATE",
+        },
+        messages: [
+          new HumanMessage("update websocket events"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "tc_ws", name: "upsert_websocket", args: { nodeId: "ws-1" } }],
+          }),
+          new ToolMessage({
+            tool_call_id: "tc_ws",
+            name: "upsert_websocket",
+            content: hugeToolResult,
+          }),
+        ],
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+
+    const sent = capturedMessages[0]!;
+    const boundTools = boundToolNamesByCall[0] ?? [];
+    const totalChars = sent.reduce((sum, m) => sum + m.content.length, 0);
+
+    expect(sent[0]!.content).not.toContain("STRICT HANDLE & SCHEMA RULES");
+    expect(sent[0]!.content).toContain("DIRECT EDIT RULES:");
+    expect(boundTools).toContain("upsert_websocket");
+    expect(boundTools).toContain("query_canvas_nodes");
+    expect(boundTools).not.toContain("upsert_transformer");
+    expect(boundTools).not.toContain("upsert_langgraph_agent");
+    expect(boundTools.length).toBeLessThan(20);
+    expect(sent[sent.length - 1]!.content).toContain("... [truncated]");
+    expect(totalChars).toBeLessThan(12000);
+
+    // Also verify non-direct-edit mode does not duplicate Approved Implementation Plan when omitCanvasState=true
+    const cleanSnapshot = {
+      rawNodes: [
+        {
+          nodeId: "svc-1",
+          type: "service",
+          position: { x: 0, y: 0 },
+          data: { label: "ChatAPI", port: 3001, endpoints: [] },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+    await reflectAgent(
+      {
+        projectId: "",
+        convexUrl: "",
+        canvasSnapshot: cleanSnapshot,
+        canvasRevision: 5,
+        canvasStateContext: formatSnapshotCanvasState(cleanSnapshot),
+        directCanvasEdit: false,
+        implementationPlan: {
+          status: "approved",
+          content: "UNIQUE_PLAN_MARKER_DO_NOT_DUPLICATE",
+        },
+        messages: [
+          new HumanMessage("build phase"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "tc_ws2", name: "upsert_websocket", args: { nodeId: "ws-1" } }],
+          }),
+          new ToolMessage({
+            tool_call_id: "tc_ws2",
+            name: "upsert_websocket",
+            content: JSON.stringify({ ok: true }),
+          }),
+        ],
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+
+    const planSent = capturedMessages[1]!;
+    const planMatches = planSent
+      .map((m) => m.content)
+      .join("\n")
+      .match(/UNIQUE_PLAN_MARKER_DO_NOT_DUPLICATE/g);
+    expect(planMatches).toHaveLength(1);
+    expect((boundToolNamesByCall[1] ?? []).length).toBeLessThan(20);
+  });
 });

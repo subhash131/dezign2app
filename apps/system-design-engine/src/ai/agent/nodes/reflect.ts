@@ -4,8 +4,12 @@ import {
   HumanMessage,
   SystemMessage,
 } from "@langchain/core/messages";
+import type { StructuredToolInterface } from "@langchain/core/tools";
 import { findAndRemoveOrphanedGraphEdges } from "@workspace/canvas";
-import { groupContextReferencesToQueryInput } from "@workspace/types";
+import {
+  groupContextReferencesToQueryInput,
+  type SpecialistAgentKind,
+} from "@workspace/types";
 import {
   DEFAULT_PLAN,
   GraphAnnotation,
@@ -13,6 +17,10 @@ import {
 import {
   allTools,
   CANVAS_QUERY_TOOLS,
+  connectGraphNodesTool,
+  deleteEdgeTool,
+  patchNodeDataTool,
+  removeGraphElementTool,
   snapshotToCanvasRecords,
   toActionIntentTools,
 } from "../../tools";
@@ -34,8 +42,9 @@ import {
   invokeTextOnlyLLM,
   invokeWithToolsRecovery,
   sanitizeMessages,
-  sliceCurrentTurnMessages,
+  sliceCurrentSpecialistMessages,
 } from "../utils";
+import { resolveDirectEditDomainScope } from "./canvasBuilders";
 import {
   auditCanvasInvariants,
   filterAuditWarningsForDirectEdit,
@@ -46,6 +55,65 @@ import {
   formatDirectEditPlanDirective,
   reconcileDirectEditStepsWithToolOutcomes,
 } from "../directEditPlanner";
+
+function resolveReflectTools(params: {
+  directEditDomains?: readonly SpecialistAgentKind[];
+  recentToolNames: readonly string[];
+  hasFailure: boolean;
+  hasAuditWarnings: boolean;
+  hasVerificationFeedback: boolean;
+  hasAnySuccessTool: boolean;
+  latestUserText?: string;
+  topologyCanvasState: string;
+}): StructuredToolInterface[] {
+  const recentToolSet = new Set(params.recentToolNames);
+  const recentMatchedTools = allTools.filter((t) => recentToolSet.has(t.name));
+  const repairAndQueryTools: StructuredToolInterface[] = [
+    connectGraphNodesTool,
+    deleteEdgeTool,
+    patchNodeDataTool,
+    removeGraphElementTool,
+    ...CANVAS_QUERY_TOOLS,
+  ];
+
+  const dedupeTools = (list: StructuredToolInterface[]): StructuredToolInterface[] => {
+    const seen = new Set<string>();
+    const out: StructuredToolInterface[] = [];
+    for (const tool of list) {
+      if (!seen.has(tool.name)) {
+        seen.add(tool.name);
+        out.push(tool);
+      }
+    }
+    return out;
+  };
+
+  if (params.directEditDomains && params.directEditDomains.length > 0) {
+    const scoped = resolveDirectEditDomainScope(params.directEditDomains, {
+      userText: params.latestUserText,
+      liveCanvas: params.topologyCanvasState,
+    });
+    if (scoped) {
+      return dedupeTools([
+        ...scoped.tools,
+        ...recentMatchedTools,
+        ...repairAndQueryTools,
+      ]);
+    }
+  }
+
+  if (
+    !params.hasFailure &&
+    !params.hasAuditWarnings &&
+    !params.hasVerificationFeedback &&
+    params.hasAnySuccessTool &&
+    recentMatchedTools.length > 0
+  ) {
+    return dedupeTools([...recentMatchedTools, ...repairAndQueryTools]);
+  }
+
+  return dedupeTools([...allTools, ...CANVAS_QUERY_TOOLS]);
+}
 
 export function createReflectNode(llm: SupportedChatModel) {
   if (!llm.bindTools) {
@@ -67,7 +135,6 @@ export function createReflectNode(llm: SupportedChatModel) {
     );
 
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
-    const convex = getConvexClient(state);
     const hasTargetedRefs =
       Array.isArray(state.referencedEntities) &&
       state.referencedEntities.length > 0;
@@ -79,6 +146,7 @@ export function createReflectNode(llm: SupportedChatModel) {
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
     const healed = findAndRemoveOrphanedGraphEdges({ nodes, edges });
     if (healed.changed && healed.orphanedEdgeIds.length > 0) {
+      const convex = getConvexClient(state);
       for (const orphanId of healed.orphanedEdgeIds) {
         await convexRemoveEdge(convex, state.projectId, orphanId);
       }
@@ -178,6 +246,13 @@ export function createReflectNode(llm: SupportedChatModel) {
 
     let response: BaseMessage;
     if (allowMoreToolCalls) {
+      const latestHumanMsg = [...state.messages]
+        .reverse()
+        .find((m) => m.type === "human");
+      const latestUserText =
+        typeof latestHumanMsg?.content === "string"
+          ? latestHumanMsg.content
+          : undefined;
       const systemMsg = new SystemMessage(
         systemPromptTemplate(
           topologyCanvasState,
@@ -188,14 +263,9 @@ export function createReflectNode(llm: SupportedChatModel) {
           undefined,
           state.directCanvasEdit,
           state.referencedEntities,
+          state.directEditDomains,
         ),
       );
-      const baseReflectTools = [
-        ...allTools,
-        ...CANVAS_QUERY_TOOLS.filter(
-          (qt) => !allTools.some((at) => at.name === qt.name),
-        ),
-      ];
       // Fresh canvas state is already in SystemMessage (unless targeted refs narrowed it);
       // disallow repeated inspect_canvas_graph loops once full canvas is present,
       // already inspected, or a mutation already succeeded with 0 audit warnings.
@@ -205,6 +275,16 @@ export function createReflectNode(llm: SupportedChatModel) {
           typeof m.name === "string" &&
           m.name !== "inspect_canvas_graph",
       );
+      const baseReflectTools = resolveReflectTools({
+        directEditDomains: state.directEditDomains,
+        recentToolNames,
+        hasFailure,
+        hasAuditWarnings: auditWarnings.length > 0,
+        hasVerificationFeedback: verificationFeedbackItems.length > 0,
+        hasAnySuccessTool,
+        latestUserText,
+        topologyCanvasState,
+      });
       const effectiveReflectTools =
         !hasTargetedRefs ||
         alreadyInspectedThisTurn ||
@@ -214,7 +294,7 @@ export function createReflectNode(llm: SupportedChatModel) {
       response = await invokeWithToolsRecovery(
         llm,
         toActionIntentTools(effectiveReflectTools),
-        [systemMsg, ...sliceCurrentTurnMessages(state.messages), reflectionPrompt],
+        [systemMsg, ...sliceCurrentSpecialistMessages(state.messages, 4), reflectionPrompt],
         config,
       );
     } else {
