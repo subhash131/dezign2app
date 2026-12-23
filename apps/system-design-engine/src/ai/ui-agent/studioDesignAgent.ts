@@ -8,6 +8,7 @@ import {
 import type { StructuredToolInterface } from "@langchain/core/tools";
 import { logger } from "@workspace/logger";
 import { createChatModel } from "../llmFactory";
+import { extractVisibleTextFromMessage } from "../reasoningStream";
 import {
   getMessageToolCalls,
   invokeTextOnlyLLM,
@@ -230,7 +231,6 @@ export async function runStudioDesignPipeline(
   const planner = createChatModel({
     role: "planner",
     temperature: 0.2,
-    maxTokens: 1200,
     streaming: false,
   });
 
@@ -243,8 +243,7 @@ User Request: ${prompt}`;
     [new SystemMessage(systemPrompt), new HumanMessage(planPrompt)],
     { signal },
   );
-  const planText =
-    typeof planMsg.content === "string" ? planMsg.content.trim() : "";
+  const planText = extractVisibleTextFromMessage(planMsg);
   if (planText) {
     onPlan?.(planText);
   }
@@ -254,7 +253,6 @@ User Request: ${prompt}`;
   const builder = createChatModel({
     role: "builder",
     temperature: 0.15,
-    maxTokens: 6144,
     streaming: false,
   });
 

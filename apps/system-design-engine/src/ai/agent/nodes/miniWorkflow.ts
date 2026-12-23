@@ -15,7 +15,10 @@ import {
   type LlmRuntimeOverride,
   type SupportedChatModel,
 } from "../../llmFactory";
-import { stripInlineThinkTags } from "../../reasoningStream";
+import {
+  extractVisibleTextFromMessage,
+  stripInlineThinkTags,
+} from "../../reasoningStream";
 import { formatLiveCanvasBlock, formatReferencedEntitiesBlock, PLATFORM_STACK_CAPABILITIES } from "../../prompts/canvasContext";
 import { getConvexClient } from "../../utils";
 import { invokeStructuredOutputLLM, invokeTextOnlyLLM, sanitizeMessages } from "../utils";
@@ -166,6 +169,8 @@ const miniClarifyResponseSchema = z.object({
 
 function extractTextContent(msg: BaseMessage | undefined): string {
   if (!msg) return "";
+  const visible = extractVisibleTextFromMessage(msg);
+  if (visible) return visible;
   return (
     typeof msg.content === "string"
       ? msg.content
@@ -649,7 +654,6 @@ Keep each bullet concise (1–2 lines) and readable. End with a blank line follo
         fallbackLlm = createChatModel({
           role: "planner",
           temperature: 0,
-          maxTokens: 8192,
           streaming: false,
           thinkingEnabled: false,
           llmOverride,

@@ -3,6 +3,10 @@ import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
 import { createUiEditorGraph, runStudioDesignPipeline } from "../ai/ui-agent";
 import { getConfiguredModelInfo } from "../ai/llmFactory";
+import {
+  extractChunkReasoningAndText,
+  ThinkTagStreamSplitter,
+} from "../ai/reasoningStream";
 import { createRequestUsageCollector } from "../ai/usageTracker";
 import {
   pageEditorRequestBodySchema,
@@ -412,6 +416,15 @@ pageEditorRouter.post("/", async (req, res) => {
     let generatedCode = "";
     let currentPlan = "";
     let activeNode = "";
+    const thinkSplitters = new Map<string, ThinkTagStreamSplitter>();
+    const getSplitter = (key: string) => {
+      let s = thinkSplitters.get(key);
+      if (!s) {
+        s = new ThinkTagStreamSplitter();
+        thinkSplitters.set(key, s);
+      }
+      return s;
+    };
 
     res.write(JSON.stringify({ type: "status", message: "Planning UI architecture & components..." }) + "\n");
 
@@ -498,7 +511,10 @@ pageEditorRouter.post("/", async (req, res) => {
       if (event.event === "on_chat_model_stream") {
         const nodeName = event.metadata?.langgraph_node;
         const chunk = event.data?.chunk;
-        const text = typeof chunk?.content === "string" ? chunk.content : "";
+        const { rawText } = extractChunkReasoningAndText(chunk);
+        const text = rawText
+          ? getSplitter(nodeName || "__default__").push(rawText).text
+          : "";
 
         if (text) {
           if (nodeName === "uiPlanner") {
@@ -507,6 +523,20 @@ pageEditorRouter.post("/", async (req, res) => {
           } else if (nodeName === "uiCodeGenerator" || nodeName === "uiRepair") {
             generatedCode += text;
             res.write(JSON.stringify({ type: "token", content: text }) + "\n");
+          }
+        }
+      } else if (event.event === "on_chat_model_end") {
+        const nodeName = event.metadata?.langgraph_node;
+        const splitterKey = nodeName || "__default__";
+        const leftover = thinkSplitters.get(splitterKey)?.flush();
+        thinkSplitters.delete(splitterKey);
+        if (leftover?.text) {
+          if (nodeName === "uiPlanner") {
+            currentPlan += leftover.text;
+            res.write(JSON.stringify({ type: "plan", content: leftover.text }) + "\n");
+          } else if (nodeName === "uiCodeGenerator" || nodeName === "uiRepair") {
+            generatedCode += leftover.text;
+            res.write(JSON.stringify({ type: "token", content: leftover.text }) + "\n");
           }
         }
       }

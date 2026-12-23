@@ -242,6 +242,10 @@ function extractMessageTextContent(rawMsg: MessageFieldValue): string {
       .map((part) => {
         if (typeof part === "string") return part;
         if (part && typeof part === "object") {
+          const partType = getMessageProp(part, "type");
+          if (partType === "thinking" || partType === "reasoning") {
+            return "";
+          }
           const textVal = getMessageProp(part, "text");
           if (typeof textVal === "string") return textVal;
         }
@@ -719,7 +723,6 @@ canvasAiRouter.post("/", async (req, res) => {
             llm: createChatModel({
               role: "router",
               temperature: 0,
-              maxTokens: 768,
               thinkingEnabled: false,
               llmOverride,
             }),

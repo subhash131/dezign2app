@@ -5,7 +5,10 @@ import { tool } from "@langchain/core/tools";
 import { logger } from "@workspace/logger";
 import { z } from "zod";
 import { SupportedChatModel } from "../llmFactory";
-import { stripInlineThinkTags } from "../reasoningStream";
+import {
+  extractVisibleTextFromMessage,
+  stripInlineThinkTags,
+} from "../reasoningStream";
 
 const TOOL_CHOICE_NONE_ERROR_RE = /tool choice is none|model called a tool/i;
 const TOOL_CALL_ARGS_ERROR_RE =
@@ -330,26 +333,7 @@ function compactMessagesForContextOverflow(messages: BaseMessage[], maxSystemCha
 }
 
 function extractVisibleMessageText(msg: BaseMessage | undefined): string {
-  if (!msg) return "";
-  if (typeof msg.content === "string") {
-    return stripInlineThinkTags(msg.content).trim();
-  }
-  if (Array.isArray(msg.content)) {
-    const joined = msg.content
-      .map((part) => {
-        if (typeof part === "string") return part;
-        if (part && typeof part === "object") {
-          const rec = part as Record<string, unknown>;
-          if (rec.type === "text" && typeof rec.text === "string") {
-            return rec.text;
-          }
-        }
-        return "";
-      })
-      .join("");
-    return stripInlineThinkTags(joined).trim();
-  }
-  return "";
+  return extractVisibleTextFromMessage(msg);
 }
 
 function readFinishReason(msg: BaseMessage | undefined): string | undefined {
@@ -548,6 +532,8 @@ function extractRawTextFromMessage(raw: unknown): string {
   if (!raw) return "";
   if (typeof raw === "string") return raw;
   if (typeof raw === "object" && "content" in raw) {
+    const visible = extractVisibleTextFromMessage(raw);
+    if (visible) return visible;
     const c = (raw as { content?: unknown }).content;
     return typeof c === "string" ? c : JSON.stringify(c ?? "");
   }

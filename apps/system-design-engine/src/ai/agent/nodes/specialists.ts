@@ -142,6 +142,7 @@ import {
   sanitizeMessages,
   sliceCurrentSpecialistMessages,
 } from "../utils";
+import { extractVisibleTextFromMessage } from "../../reasoningStream";
 import {
   formatFeatureRoadmapChecklist,
   getActiveFeatureProgress,
@@ -1410,10 +1411,7 @@ ${topologyCanvas}`,
       [prompt, ...sanitizeMessages(state.messages).slice(-3)],
       config,
     );
-    const text =
-      typeof response.content === "string"
-        ? response.content.trim()
-        : JSON.stringify(response.content ?? "");
+    const text = extractVisibleTextFromMessage(response);
 
     return {
       messages: [

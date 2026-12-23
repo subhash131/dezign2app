@@ -28,7 +28,6 @@ async function invokeLlmWithUsage(params: {
           apiKey,
           model,
           temperature: 0.1,
-          maxTokens: 1500,
           streaming: false,
         });
         const response = await llm.invoke([params.systemPrompt, params.humanPrompt]);
