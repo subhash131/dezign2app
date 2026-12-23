@@ -84,10 +84,6 @@ export default function PageEditorPage({
         if (modeParam === "design" || modeParam === "code" || modeParam === "preview" || modeParam === "split") {
           return modeParam;
         }
-        const saved = localStorage.getItem(`page_editor_view_mode_${projectId}`);
-        if (saved === "design" || saved === "code" || saved === "preview" || saved === "split") {
-          return saved;
-        }
       } catch (e) {}
     }
     return "design";
