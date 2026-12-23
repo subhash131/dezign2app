@@ -184,6 +184,20 @@ export function InspectorAppearanceSection({
         </div>
       </div>
 
+      {!isSeparator && (
+        <div className="space-y-1">
+          <Label className="text-[10px] text-muted-foreground">Padding</Label>
+          <Input
+            value={style.padding || ""}
+            onChange={(e) =>
+              onPatchStyle({ padding: e.target.value || undefined })
+            }
+            placeholder="e.g. 12px 24px"
+            className="h-7 text-xs font-mono"
+          />
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
           <Label className="text-[10px] text-muted-foreground">Border Width</Label>
