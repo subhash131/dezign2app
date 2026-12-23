@@ -831,43 +831,146 @@ export function createSpecialistSwarmNodes(
     return `${liveCanvas.slice(0, 2400)}\n...`;
   }
 
-  function sliceCanvasStateForRealtime(
-    kind: "websocket" | "webrtc",
+  const SPECIALIST_TOPOLOGY_SCOPE: Partial<
+    Record<
+      SpecialistAgentKind,
+      {
+        seedTypes: readonly string[];
+        associatedTypes: readonly string[];
+        emptyMessage: string;
+        includeIdentityProviders?: boolean;
+      }
+    >
+  > = {
+    auth: {
+      seedTypes: ["auth", "identity_provider"],
+      associatedTypes: ["webApp", "payments", "email", "database", "redis_instance"],
+      emptyMessage: "The canvas has no Auth, Identity Provider, or WebApp nodes yet.",
+      includeIdentityProviders: true,
+    },
+    payments: {
+      seedTypes: ["payments"],
+      associatedTypes: ["auth", "webApp", "service"],
+      emptyMessage: "The canvas has no Payments or Auth nodes yet.",
+    },
+    email: {
+      seedTypes: ["email"],
+      associatedTypes: ["auth", "service"],
+      emptyMessage: "The canvas has no Email or Auth nodes yet.",
+    },
+    websocket: {
+      seedTypes: ["websocket"],
+      associatedTypes: ["service", "webPage"],
+      emptyMessage: "The canvas has no WebSocket, Service, or WebPage nodes yet.",
+    },
+    webrtc: {
+      seedTypes: ["webrtc"],
+      associatedTypes: ["service", "webPage"],
+      emptyMessage: "The canvas has no WebRTC, Service, or WebPage nodes yet.",
+    },
+    database: {
+      seedTypes: ["database", "entity", "db_ref"],
+      associatedTypes: ["service", "auth"],
+      emptyMessage: "The canvas has no Database, Entity, or Service nodes yet.",
+    },
+    cache: {
+      seedTypes: ["redis_instance", "redis_schema", "redis-cache", "vector_db_ref", "search_index"],
+      associatedTypes: ["service", "auth", "entity"],
+      emptyMessage: "The canvas has no Cache, Vector, or Search nodes yet.",
+    },
+    storage: {
+      seedTypes: ["storage", "storage_operation_ref"],
+      associatedTypes: ["service", "webPage"],
+      emptyMessage: "The canvas has no Storage nodes yet.",
+    },
+    messaging: {
+      seedTypes: ["kafka", "sqs", "pubsub", "queue", "eventstream", "redis-pubsub", "redis-streams"],
+      associatedTypes: ["service", "worker"],
+      emptyMessage: "The canvas has no Messaging or Queue nodes yet.",
+    },
+    transformer: {
+      seedTypes: ["transformer", "transformer_ref"],
+      associatedTypes: ["service", "webPage"],
+      emptyMessage: "The canvas has no Transformer nodes yet.",
+    },
+    langgraph: {
+      seedTypes: ["langgraph", "langgraph_step", "llm", "mcp_server"],
+      associatedTypes: ["service", "webPage", "database", "redis_instance"],
+      emptyMessage: "The canvas has no LangGraph or AI nodes yet.",
+    },
+    service: {
+      seedTypes: ["service", "worker", "serverless"],
+      associatedTypes: ["entity", "db_ref", "auth", "websocket", "webrtc", "webPage"],
+      emptyMessage: "The canvas has no Service, Worker, or Serverless nodes yet.",
+    },
+    gatewayExternal: {
+      seedTypes: ["api_gateway", "load_balancer", "webhook", "external"],
+      associatedTypes: ["service", "auth"],
+      emptyMessage: "The canvas has no Gateway or External API nodes yet.",
+    },
+    stateStore: {
+      seedTypes: ["state_store"],
+      associatedTypes: ["webPage", "types"],
+      emptyMessage: "The canvas has no StateStore nodes yet.",
+    },
+    browserStorage: {
+      seedTypes: ["browser_storage"],
+      associatedTypes: ["webPage"],
+      emptyMessage: "The canvas has no BrowserStorage nodes yet.",
+    },
+    types: {
+      seedTypes: ["types"],
+      associatedTypes: ["entity", "service", "state_store", "webPage"],
+      emptyMessage: "The canvas has no Types nodes yet.",
+    },
+    customHook: {
+      seedTypes: ["hook"],
+      associatedTypes: ["webApp", "webPage", "service"],
+      emptyMessage: "The canvas has no Hook nodes yet.",
+    },
+  };
+
+  function sliceCanvasTopologyByScope(
+    kind: SpecialistAgentKind,
     topologyCanvas: string,
     snapshot?: FetchedCanvasElements,
     targetNodeIds?: readonly string[],
   ): string {
-    if (!snapshot) return topologyCanvas;
-    const baseTypes = new Set([kind, "service", "webPage"]);
+    const scopeCfg = SPECIALIST_TOPOLOGY_SCOPE[kind];
+    if (!snapshot || !scopeCfg) return topologyCanvas;
+    const seedTypeSet = new Set(scopeCfg.seedTypes);
+    const allowedTypeSet = new Set([
+      ...scopeCfg.seedTypes,
+      ...scopeCfg.associatedTypes,
+    ]);
     const keepNodeIds = new Set<string>(
       (targetNodeIds ?? []).map((id) => id.trim()).filter(Boolean),
     );
-    const realtimeSeedIds = new Set<string>();
+    const seedNodeIds = new Set<string>();
     for (const n of snapshot.rawNodes) {
-      if (baseTypes.has(String(n.type || ""))) {
+      const nType = String(n.type || "");
+      if (allowedTypeSet.has(nType)) {
         keepNodeIds.add(n.nodeId);
       }
-      if (n.type === kind) {
-        realtimeSeedIds.add(n.nodeId);
+      if (seedTypeSet.has(nType)) {
+        seedNodeIds.add(n.nodeId);
       }
     }
     const relevantEdges = snapshot.rawEdges.filter(
       (e) =>
-        realtimeSeedIds.has(e.source) ||
-        realtimeSeedIds.has(e.target) ||
+        seedNodeIds.has(e.source) ||
+        seedNodeIds.has(e.target) ||
         (keepNodeIds.has(e.source) && keepNodeIds.has(e.target)),
     );
     for (const e of relevantEdges) {
-      if (realtimeSeedIds.has(e.source)) keepNodeIds.add(e.target);
-      if (realtimeSeedIds.has(e.target)) keepNodeIds.add(e.source);
+      if (seedNodeIds.has(e.source)) keepNodeIds.add(e.target);
+      if (seedNodeIds.has(e.target)) keepNodeIds.add(e.source);
     }
     const selectedNodes = snapshot.rawNodes.filter((n) =>
       keepNodeIds.has(n.nodeId),
     );
     if (selectedNodes.length === 0) {
-      return kind === "webrtc"
-        ? "The canvas has no WebRTC, Service, or WebPage nodes yet."
-        : "The canvas has no WebSocket, Service, or WebPage nodes yet.";
+      return scopeCfg.emptyMessage;
     }
     return formatCanvasState(
       {
@@ -891,7 +994,9 @@ export function createSpecialistSwarmNodes(
           })),
         endpoints: snapshot.endpoints.filter((ep) => keepNodeIds.has(ep.nodeId)),
         events: [],
-        identityProviders: [],
+        identityProviders: scopeCfg.includeIdentityProviders
+          ? snapshot.identityProviders.filter((p) => keepNodeIds.has(p.nodeId))
+          : [],
         testCases: [],
       },
       { detail: "topology", includeToon: false },
@@ -1142,14 +1247,12 @@ ${topologyCanvas}`,
       const promptCanvasContext =
         kind === "webApp"
           ? sliceCanvasStateForWebApp(topologyCanvas, snapshot)
-          : kind === "websocket" || kind === "webrtc"
-            ? sliceCanvasStateForRealtime(
-                kind,
-                topologyCanvas,
-                snapshot,
-                task.targetNodeIds,
-              )
-            : topologyCanvas;
+          : sliceCanvasTopologyByScope(
+              kind,
+              topologyCanvas,
+              snapshot,
+              task.targetNodeIds,
+            );
       const targetDetails = formatTargetedNodesDetail(
         snapshot,
         task.targetNodeIds,

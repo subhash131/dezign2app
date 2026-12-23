@@ -483,4 +483,62 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(sentRtc[0]!.content).not.toContain("ent-msg");
     expect(rtcChars).toBeLessThan(10000);
   });
+
+  it("slices authAgent prompt to auth + associated webApp/db/payments/email nodes and strips prior tool chains", async () => {
+    const snapshot = buildRichSnapshot();
+    const capturedMessages: Array<Array<{ type: string; content: string }>> = [];
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: () => stubLlm,
+      invoke: async (msgs: Array<{ _getType?: () => string; type?: string; content: unknown }>) => {
+        capturedMessages.push(
+          msgs.map((m) => ({
+            type: m._getType ? m._getType() : String(m.type ?? ""),
+            content: String(m.content ?? ""),
+          })),
+        );
+        return new AIMessage({
+          content: "",
+          tool_calls: [{ id: "tc_auth", name: "configure_auth", args: { intent: "Configure BetterAuth" } }],
+        });
+      },
+    });
+
+    const { authAgent } = createAgentNodes(stubLlm);
+    const priorBlob = "UNRELATED_TOOL_OUTPUT_".repeat(300);
+    await authAgent(
+      {
+        projectId: "",
+        convexUrl: "",
+        canvasSnapshot: snapshot,
+        canvasRevision: 5,
+        canvasStateContext: formatSnapshotCanvasState(snapshot),
+        implementationPlan: {
+          status: "approved",
+          content: "### Design: Chat\n- [ ] **Feature 1: Auth** — BetterAuth + WebApp",
+        },
+        activeSpecialistTask: {
+          specialist: "auth",
+          instruction: "Configure BetterAuth with RBAC and Org",
+        },
+        messages: [
+          new HumanMessage("approve"),
+          new AIMessage({ content: "", tool_calls: [{ id: "tc0", name: "upsert_service", args: { blob: priorBlob } }] }),
+          new ToolMessage({ tool_call_id: "tc0", name: "upsert_service", content: priorBlob }),
+          new AIMessage("Service updated."),
+        ],
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+
+    const sent = capturedMessages[0]!;
+    const totalChars = sent.reduce((sum, m) => sum + m.content.length, 0);
+    expect(sent.some((m) => m.content.includes("UNRELATED_TOOL_OUTPUT_"))).toBe(false);
+    expect(sent[0]!.content).toContain("auth-1");
+    expect(sent[0]!.content).toContain("webapp-1");
+    expect(sent[0]!.content).not.toContain("tr-sanitize");
+    expect(sent[0]!.content).not.toContain("ent-msg");
+    expect(sent[0]!.content).not.toContain("svc-msg");
+    expect(sent[0]!.content).not.toContain("page-chat");
+    expect(totalChars).toBeLessThan(9500);
+  });
 });
