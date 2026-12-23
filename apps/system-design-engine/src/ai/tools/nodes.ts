@@ -182,6 +182,26 @@ export const patchNodeDataTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const targetNode = snapshot.rawNodes.find((n) => n.nodeId === input.nodeId);
     if (!targetNode) {
+      const owningSectionPage = input.nodeId
+        ? snapshot.rawNodes.find(
+            (n) =>
+              n.type === "webPage" &&
+              Array.isArray(n.data?.sections) &&
+              n.data.sections.some(
+                (sec: unknown) =>
+                  sec &&
+                  typeof sec === "object" &&
+                  (sec as { id?: unknown }).id === input.nodeId,
+              ),
+          )
+        : undefined;
+      if (owningSectionPage) {
+        return JSON.stringify({
+          ok: false,
+          error: "section_id_not_node_id",
+          message: `"${input.nodeId}" is a WebPage section ID inside WebPage "${owningSectionPage.nodeId}" (${String(owningSectionPage.data?.route || owningSectionPage.data?.label || owningSectionPage.nodeId)}), NOT a canvas node ID. Do NOT call \`patch_node_data\` with a section ID — call \`upsert_web_page_action\`, \`add_web_page_action\`, \`upsert_web_page_state\`, \`upsert_web_page_component\`, or \`upsert_web_page_section\` with \`webPageNodeId: "${owningSectionPage.nodeId}"\` and \`sectionId: "${input.nodeId}"\`.`,
+        });
+      }
       return JSON.stringify({
         ok: false,
         error: "node_not_found",

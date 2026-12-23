@@ -82,6 +82,7 @@ import {
   addWebPageActionTool,
   configureWebPageRealtimeAndCleanupTool,
   getActionBodyGenerator,
+  patchNodeDataTool,
   upsertWebPageActionTool,
   upsertWebPageComponentTool,
   upsertWebPageSectionTool,
@@ -1025,6 +1026,39 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(stateRes.ok).toBe(true);
     expect(stateRes.stateObject.defaultValue).toBe("idle");
     expect(stateRes.stateObject.description).toBe("Status badge");
+  });
+
+  it("redirects patch_node_data when given a sectionId and skips routeAndAccess on @/signup sub-item hook/action edits", async () => {
+    mockStore.nodes.set("page-signup", {
+      nodeId: "page-signup",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "/signup",
+        route: "/signup",
+        sections: [{ id: "sec-signup-main", name: "Main Content", actions: [], stateObjects: [] }],
+      },
+    });
+
+    const patchRes = JSON.parse(
+      String(
+        await patchNodeDataTool.invoke(
+          { nodeId: "sec-signup-main", dataPatch: { actions: [] } },
+          toolCfg,
+        ),
+      ),
+    );
+    expect(patchRes.ok).toBe(false);
+    expect(patchRes.error).toBe("section_id_not_node_id");
+    expect(patchRes.message).toContain("page-signup");
+    expect(patchRes.message).toContain("sec-signup-main");
+
+    expect(
+      planWebPageSubagents({
+        instruction: "@/signup:Sections:Main-Content:Hooks do not have the proper actions to handle the updates",
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/signup** [id: `page-signup`, type: `webPage`]",
+      }),
+    ).toEqual(["pageLocalHooks", "actionsAndEvents"]);
   });
 
   it("audits broken auth/signup pages with placeholder /api calls, duplicate signUpEmail actions, and card placeholders without input bindings", () => {

@@ -382,7 +382,7 @@ const ROUTE_AND_ACCESS_RE =
   /\b(route|path|url|page|islayout|zone\s+layout|page\s+layout|layout\.tsx|pathparam|queryparam|param|access|protect|private|public|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|redirect|zone|membership|page_ref|pageref|login|register|signup|landing|dashboard|create\s+(?:the\s+)?web\s*page|add\s+(?:the\s+)?web\s*page|rename\s+(?:the\s+)?(?:page|route))\b/i;
 
 const PAGE_LOCAL_HOOKS_RE =
-  /\b(hooknode|shared\s*hook|custom\s*hook|localhook|hookref|usesyncexternalstore|usecontext|usestate|usememo|usecallback|useref|usereducer|useeffect|page\s*hook|section\s*hook)\b/i;
+  /\b(hooknode|shared\s*hook|custom\s*hook|localhook|hookref|usesyncexternalstore|usecontext|usestate|usememo|usecallback|useref|usereducer|useeffect|page\s*hook|section\s*hook|hooks?)\b/i;
 
 const STATE_AND_TYPES_RE =
   /\b(state_store|statestore|zustand|typesnode|custom\s*type|dto|interface|enum|type\s*mapping|browser_storage|localstorage|sessionstorage)\b/i;
@@ -428,6 +428,7 @@ export function planWebPageSubagents(params: {
 }): WebPageSubagentKind[] {
   const { instruction, userText = "", liveCanvas = "" } = params;
   const combined = `${instruction}\n${userText}`.trim();
+  const combinedWithoutPageRouteRefs = combined.replace(/@\/[^\s:]+/g, " ");
 
   if (AUTH_ONLY_ROUTE_CREATION_RE.test(instruction.trim())) {
     return ["routeAndAccess"];
@@ -437,7 +438,8 @@ export function planWebPageSubagents(params: {
   const hasAnyWebPageOnCanvas =
     hasLiveCanvasState(liveCanvas) && /\bwebPage\b/i.test(liveCanvas);
 
-  if (ROUTE_AND_ACCESS_RE.test(combined) || !hasAnyWebPageOnCanvas) {
+  const routeText = hasAnyWebPageOnCanvas ? combinedWithoutPageRouteRefs : combined;
+  if (ROUTE_AND_ACCESS_RE.test(routeText) || !hasAnyWebPageOnCanvas) {
     chosen.push("routeAndAccess");
   }
   if (STATE_AND_TYPES_RE.test(combined)) {
