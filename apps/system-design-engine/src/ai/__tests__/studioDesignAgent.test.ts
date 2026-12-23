@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { StudioFrameNode } from "@workspace/canvas";
+import { buildDefaultStudioNode, type StudioFrameNode } from "@workspace/canvas";
 import {
   auditStudioTreeInvariants,
+  findDefaultPlaceholderNodes,
   formatStudioToolSummary,
   inferStudioPlanFromHistory,
 } from "../ui-agent/studioDesignAgent";
@@ -117,5 +118,86 @@ describe("studioDesignAgent helpers", () => {
     expect(formatStudioToolSummary("upsert_studio_tree")).toBe(
       "Updating Studio layout tree",
     );
+  });
+
+  it("detects unedited default card placeholder nodes and clears when updated", () => {
+    const defaultCard = buildDefaultStudioNode({
+      id: "card-1",
+      name: "SignUp Card",
+      componentType: "card",
+    });
+    const root = makeRoot([defaultCard]);
+
+    const initialFindings = findDefaultPlaceholderNodes(root);
+    const values = initialFindings.map((f) => f.value);
+    expect(values).toContain("Card Title");
+    expect(values).toContain("Card Description");
+    expect(values).toContain(
+      "Add your card content here. Edit this text or drop components into the body.",
+    );
+    expect(values.filter((v) => v === "Action").length).toBe(2);
+
+    // Updating only label while leaving static bindings.text still gets flagged
+    if (defaultCard.nodeType === "component" && defaultCard.slots?.content) {
+      const contentText = defaultCard.slots.content.children[0];
+      if (contentText?.nodeType === "component") {
+        contentText.label = "Create your account";
+      }
+    }
+    const staleBindingFindings = findDefaultPlaceholderNodes(root);
+    expect(
+      staleBindingFindings.some(
+        (f) => f.nodeId === "card-1-content-text",
+      ),
+    ).toBe(true);
+
+    // Replacing/clearing all default card slots eliminates placeholder findings
+    if (defaultCard.nodeType === "component" && defaultCard.slots) {
+      defaultCard.slots.header = {
+        ...defaultCard.slots.header!,
+        children: [
+          {
+            id: "card-1-hdr-title",
+            nodeType: "component",
+            name: "Title",
+            label: "Create Account",
+            componentType: "card-title",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          },
+        ],
+      };
+      defaultCard.slots.content = {
+        ...defaultCard.slots.content!,
+        children: [
+          {
+            id: "card-1-btn-submit",
+            nodeType: "component",
+            name: "SignUp",
+            label: "SignUp",
+            componentType: "button",
+            layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+          },
+        ],
+      };
+      defaultCard.slots.footer = {
+        ...defaultCard.slots.footer!,
+        children: [],
+      };
+    }
+    expect(findDefaultPlaceholderNodes(root)).toEqual([]);
+  });
+
+  it("does not flag a user-authored button named Action outside card defaults", () => {
+    const root = makeRoot([
+      {
+        id: "custom-cta",
+        nodeType: "component",
+        name: "Action",
+        label: "Action",
+        componentType: "button",
+        layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+      },
+    ]);
+    expect(findDefaultPlaceholderNodes(root)).toEqual([]);
   });
 });
