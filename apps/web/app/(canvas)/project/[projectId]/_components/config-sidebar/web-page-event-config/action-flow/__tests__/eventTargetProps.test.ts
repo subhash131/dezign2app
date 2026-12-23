@@ -44,6 +44,16 @@ describe("eventTargetProps", () => {
     expect(formatEventTargetExpr("event", "key")).toBe("e.key");
   });
 
+  it("groups suggestions with event-specific picks first", () => {
+    const changeOpts = getEventTargetPropSuggestions("change", "currentTarget");
+    expect(changeOpts[0]?.group).toBe("Suggested (change)");
+    expect(changeOpts.some((o) => o.group === "Element & DOM")).toBe(true);
+
+    const keyOpts = getEventTargetPropSuggestions("keydown", "event");
+    expect(keyOpts[0]?.group).toBe("Suggested (keydown)");
+    expect(keyOpts.some((o) => o.group === "Event Meta")).toBe(true);
+  });
+
   it("marks event_target as a client-only SSR blocker", () => {
     const blockers = getClientOnlySsrBlockers([
       {

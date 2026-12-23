@@ -114,7 +114,7 @@ export const EventHandlerOptionsSection: React.FC<EventHandlerOptionsSectionProp
           </SelectContent>
         </Select>
         <p className="text-[10.5px] text-muted-foreground leading-relaxed">
-          Pre-selected when adding a <span className="font-medium text-foreground">Current Element</span> mapping in pipeline steps. Values are captured synchronously before any <code className="font-mono">await</code> or debounce.
+          Pre-selected when adding a <span className="font-medium text-foreground">This Element / Event (e)</span> mapping in pipeline steps. Values are captured synchronously before any <code className="font-mono">await</code> or debounce.
         </p>
       </div>
 

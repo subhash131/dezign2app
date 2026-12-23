@@ -99,7 +99,7 @@ export function formatStepCodePreview(
           hookItem?.setterName?.trim() ||
           step.hookSetterName ||
           `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`;
-        return `${setter}(${formatFieldSourceSummary(step.hookValueSource)})`;
+        return `${setter}(${formatFieldSourceSummary(step.hookValueSource, "value", summaryCtx)})`;
       }
       if (mode === "dispatch") {
         const actionType = step.hookActionName || "ACTION";
@@ -107,7 +107,7 @@ export function formatStepCodePreview(
       }
       const out = step.outputVariable?.trim();
       const args = (step.hookBindings || [])
-        .map((b) => formatFieldSourceSummary(b.source))
+        .map((b) => formatFieldSourceSummary(b.source, "value", summaryCtx))
         .join(", ");
       return out ? `const ${out} = ${hookName}(${args})` : `${hookName}(${args})`;
     }

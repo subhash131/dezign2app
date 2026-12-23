@@ -4,7 +4,6 @@ import {
   NavigationPathParamBinding,
   NavigationQueryParamBinding,
   EventHandlerConfig,
-  FrontendFieldSource,
 } from "@workspace/canvas/types";
 import { ResolvedEventParameters } from "../types";
 import {
@@ -19,6 +18,8 @@ import {
   renderTransformerInvocationList,
   renderActionStepNavigation,
   resolveApiRequestBindings,
+  collectEventTargetRefs,
+  buildEventTargetSnapshotCode,
 } from "../transformerStepResolver";
 import {
   partitionWebSocketEmitSteps,
@@ -61,43 +62,6 @@ function resolveActionLibImports(libraries?: string[]): string {
 function escapeJsxAttr(val: string | number | boolean | null | undefined): string {
   if (val === null || val === undefined) return "";
   return String(val).replace(/"/g, "&quot;");
-}
-
-function collectEventTargetRefs(
-  steps?: FrontendActionStepDraft[],
-): Array<{ targetRef: "currentTarget" | "target" | "event"; propPath: string; key: string }> {
-  const seen = new Set<string>();
-  const out: Array<{ targetRef: "currentTarget" | "target" | "event"; propPath: string; key: string }> = [];
-  const visitSource = (src?: FrontendFieldSource) => {
-    if (!src || src.kind !== "event_target") return;
-    const targetRef = src.targetRef || "currentTarget";
-    const propPath = (src.propPath || "value").trim();
-    const key = `${targetRef}.${propPath}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push({ targetRef, propPath, key });
-  };
-  const visitStep = (step: FrontendActionStepDraft) => {
-    (step.requestBindings || []).forEach((b) => visitSource(b.source));
-    (step.transformBindings || []).forEach((b) => visitSource(b.source));
-    (step.pathParamBindings || []).forEach((b) => visitSource(b.source));
-    (step.queryParamBindings || []).forEach((b) => visitSource(b.source));
-    visitSource(step.stateValueSource);
-    visitSource(step.storageValueSource);
-    visitSource(step.variableSource);
-    visitSource(step.returnValueSource);
-    visitSource(step.loopSource);
-    (step.thenSteps || []).forEach(visitStep);
-    (step.elseSteps || []).forEach(visitStep);
-    (step.loopSteps || []).forEach(visitStep);
-    (step.trySteps || []).forEach(visitStep);
-    (step.catchSteps || []).forEach(visitStep);
-    (step.onSuccessSteps || []).forEach(visitStep);
-    (step.onErrorSteps || []).forEach(visitStep);
-    (step.parallelBranches || []).forEach((br) => (br.steps || []).forEach(visitStep));
-  };
-  (steps || []).forEach(visitStep);
-  return out;
 }
 
 function buildEventHandlerControlLines(
@@ -158,30 +122,6 @@ function buildEventHandlerControlLines(
     lines.push("    if (pendingRef.current) return;");
   }
   return { guardLines: lines, usesOnceRef, usesPendingRef };
-}
-
-function buildEventTargetSnapshotCode(
-  refs: Array<{ targetRef: "currentTarget" | "target" | "event"; propPath: string; key: string }>,
-): string {
-  if (refs.length === 0) return "";
-  const needsFormData = refs.some((r) => r.targetRef !== "event" && r.propPath.startsWith("formData."));
-  const lines: string[] = [];
-  if (needsFormData) {
-    lines.push("    const _formData = e.currentTarget instanceof HTMLFormElement ? new FormData(e.currentTarget) : undefined;");
-  }
-  lines.push("    const eventTarget: Record<string, unknown> = {");
-  for (const r of refs) {
-    if (r.targetRef !== "event" && r.propPath.startsWith("formData.")) {
-      const field = r.propPath.slice("formData.".length);
-      lines.push(`      ${JSON.stringify(r.key)}: _formData?.get(${JSON.stringify(field)}) ?? "",`);
-    } else if (r.targetRef === "event") {
-      lines.push(`      ${JSON.stringify(r.key)}: (e as unknown as Record<string, unknown>)?.${r.propPath},`);
-    } else {
-      lines.push(`      ${JSON.stringify(r.key)}: (e.${r.targetRef} as unknown as Record<string, unknown>)?.${r.propPath},`);
-    }
-  }
-  lines.push("    };");
-  return lines.join("\n") + "\n";
 }
 
 export function generateInteractiveFormEventTemplate({

@@ -42,6 +42,7 @@ export const ActionFlowCombobox: React.FC<ActionFlowComboboxProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [localValue, setLocalValue] = useState(value || "");
+  const [filterQuery, setFilterQuery] = useState("");
   const isFocusedRef = useRef(false);
 
   useEffect(() => {
@@ -56,14 +57,29 @@ export const ActionFlowCombobox: React.FC<ActionFlowComboboxProps> = ({
     );
   }, [options]);
 
+  const filteredOptions: ComboboxOption[] = useMemo(() => {
+    const q = filterQuery.trim().toLowerCase();
+    if (!q) return normalizedOptions;
+    return normalizedOptions.filter(
+      (opt) =>
+        opt.value.toLowerCase().includes(q) ||
+        Boolean(opt.label && opt.label.toLowerCase().includes(q)) ||
+        Boolean(opt.description && opt.description.toLowerCase().includes(q)) ||
+        Boolean(opt.group && opt.group.toLowerCase().includes(q)),
+    );
+  }, [normalizedOptions, filterQuery]);
+
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setLocalValue(val);
+    setFilterQuery(val);
     onChange(val);
+    if (!disabled && !open) setOpen(true);
   };
 
   const handleSelect = (val: string, option?: ComboboxOption) => {
     setLocalValue(val);
+    setFilterQuery("");
     if (option && onSelectOption) {
       onSelectOption(option);
     } else {
@@ -74,7 +90,14 @@ export const ActionFlowCombobox: React.FC<ActionFlowComboboxProps> = ({
 
   return (
     <div className="relative flex items-center w-full min-w-0">
-      <Popover open={open} onOpenChange={(val) => !disabled && setOpen(val)}>
+      <Popover
+        open={open}
+        onOpenChange={(val) => {
+          if (disabled) return;
+          setOpen(val);
+          if (!val) setFilterQuery("");
+        }}
+      >
         <PopoverTrigger asChild>
           <div className="relative flex items-center w-full">
             <input
@@ -83,10 +106,12 @@ export const ActionFlowCombobox: React.FC<ActionFlowComboboxProps> = ({
               onChange={handleInputChange}
               onFocus={() => {
                 isFocusedRef.current = true;
+                setFilterQuery("");
                 if (!disabled) setOpen(true);
               }}
               onBlur={() => {
                 isFocusedRef.current = false;
+                setFilterQuery("");
               }}
               placeholder={placeholder}
               disabled={disabled}
@@ -102,7 +127,10 @@ export const ActionFlowCombobox: React.FC<ActionFlowComboboxProps> = ({
               className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground/60 hover:text-foreground p-0.5 rounded transition-colors disabled:opacity-40"
               onClick={(e) => {
                 e.stopPropagation();
-                if (!disabled) setOpen((prev) => !prev);
+                if (!disabled) {
+                  setFilterQuery("");
+                  setOpen((prev) => !prev);
+                }
               }}
               title="Choose from suggestions"
             >
@@ -130,14 +158,23 @@ export const ActionFlowCombobox: React.FC<ActionFlowComboboxProps> = ({
             </div>
           )}
 
-          {normalizedOptions.length === 0 ? (
+          {filteredOptions.length === 0 ? (
             <div className="px-2 py-2 text-center text-[11px] text-muted-foreground">
-              No suggestions available
+              {filterQuery.trim() ? (
+                <span>
+                  Keep typing or click outside to use custom{" "}
+                  <code className="font-mono text-foreground">
+                    {filterQuery.trim()}
+                  </code>
+                </span>
+              ) : (
+                "No suggestions available"
+              )}
             </div>
           ) : (
-            normalizedOptions.map((opt, idx) => {
+            filteredOptions.map((opt, idx) => {
               const isSelected = localValue === opt.value;
-              const prevGroup = idx > 0 ? normalizedOptions[idx - 1]?.group : undefined;
+              const prevGroup = idx > 0 ? filteredOptions[idx - 1]?.group : undefined;
               const showGroupHeader = Boolean(opt.group && opt.group !== prevGroup);
               return (
                 <React.Fragment key={`${opt.group || "default"}-${opt.label || opt.value}-${idx}`}>
@@ -148,17 +185,18 @@ export const ActionFlowCombobox: React.FC<ActionFlowComboboxProps> = ({
                   )}
                   <button
                     type="button"
+                    title={opt.description}
                     className={cn(
                       "w-full text-left px-2 py-1 text-xs font-mono rounded hover:bg-accent text-foreground flex items-center justify-between transition-colors",
                       isSelected && "bg-accent/60 font-medium text-primary",
                     )}
                     onClick={() => handleSelect(opt.value, opt)}
                   >
-                    <span className="truncate flex items-center gap-1.5">
+                    <span className="truncate flex items-center gap-1.5 min-w-0">
                       {isSelected && (
                         <Check size={11} className="text-primary shrink-0" />
                       )}
-                      <span>{opt.label || opt.value}</span>
+                      <span className="truncate">{opt.label || opt.value}</span>
                     </span>
                     {opt.type && (
                       <span className="text-[9px] text-muted-foreground/60 px-1 py-0.2 rounded bg-muted/40 font-sans shrink-0 ml-1">

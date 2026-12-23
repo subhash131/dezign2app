@@ -152,14 +152,14 @@ const SCROLL_ELEMENT_PROPS: ComboboxOption[] = [
   { value: "clientWidth", label: "clientWidth", type: "number", description: "Visible inner width (px)" },
 ];
 
-function dedupeOptions(lists: ComboboxOption[][]): ComboboxOption[] {
+function dedupeOptions(lists: Array<{ group?: string; items: ComboboxOption[] }>): ComboboxOption[] {
   const seen = new Set<string>();
   const out: ComboboxOption[] = [];
-  for (const list of lists) {
-    for (const opt of list) {
+  for (const { group, items } of lists) {
+    for (const opt of items) {
       if (!seen.has(opt.value)) {
         seen.add(opt.value);
-        out.push(opt);
+        out.push(group && !opt.group ? { ...opt, group } : opt);
       }
     }
   }
@@ -175,28 +175,44 @@ export function getEventTargetPropSuggestions(
   targetRef: EventTargetRef = "currentTarget",
 ): ComboboxOption[] {
   const evt = (eventType || "click").toLowerCase();
+  const suggestedGroup = `Suggested (${eventType || "click"})`;
 
   if (targetRef === "event") {
     if (evt === "keydown" || evt === "keyup") {
-      return dedupeOptions([KEYBOARD_EVENT_PROPS, BASE_EVENT_PROPS]);
+      return dedupeOptions([
+        { group: suggestedGroup, items: KEYBOARD_EVENT_PROPS },
+        { group: "Event Meta", items: BASE_EVENT_PROPS },
+      ]);
     }
     if (evt === "submit") {
-      return dedupeOptions([SUBMIT_EVENT_PROPS, BASE_EVENT_PROPS]);
+      return dedupeOptions([
+        { group: suggestedGroup, items: SUBMIT_EVENT_PROPS },
+        { group: "Event Meta", items: BASE_EVENT_PROPS },
+      ]);
     }
     if (evt === "focus" || evt === "blur") {
-      return dedupeOptions([FOCUS_EVENT_PROPS, BASE_EVENT_PROPS]);
+      return dedupeOptions([
+        { group: suggestedGroup, items: FOCUS_EVENT_PROPS },
+        { group: "Event Meta", items: BASE_EVENT_PROPS },
+      ]);
     }
     if (evt === "drag") {
-      return dedupeOptions([DRAG_EVENT_PROPS, BASE_EVENT_PROPS]);
+      return dedupeOptions([
+        { group: suggestedGroup, items: DRAG_EVENT_PROPS },
+        { group: "Event Meta", items: BASE_EVENT_PROPS },
+      ]);
     }
     if (evt === "change" || evt === "input") {
       return dedupeOptions([
-        [
-          { value: "nativeEvent.data", label: "nativeEvent.data", type: "string", description: "Inserted character/data" },
-          { value: "nativeEvent.inputType", label: "nativeEvent.inputType", type: "string", description: "Input edit type" },
-          { value: "nativeEvent.isComposing", label: "nativeEvent.isComposing", type: "boolean", description: "IME composition active" },
-        ],
-        BASE_EVENT_PROPS,
+        {
+          group: suggestedGroup,
+          items: [
+            { value: "nativeEvent.data", label: "nativeEvent.data", type: "string", description: "Inserted character/data" },
+            { value: "nativeEvent.inputType", label: "nativeEvent.inputType", type: "string", description: "Input edit type" },
+            { value: "nativeEvent.isComposing", label: "nativeEvent.isComposing", type: "boolean", description: "IME composition active" },
+          ],
+        },
+        { group: "Event Meta", items: BASE_EVENT_PROPS },
       ]);
     }
     if (
@@ -207,32 +223,53 @@ export function getEventTargetPropSuggestions(
       evt === "mouseenter" ||
       evt === "mouseleave"
     ) {
-      return dedupeOptions([MOUSE_EVENT_PROPS, BASE_EVENT_PROPS]);
+      return dedupeOptions([
+        { group: suggestedGroup, items: MOUSE_EVENT_PROPS },
+        { group: "Event Meta", items: BASE_EVENT_PROPS },
+      ]);
     }
-    return [...BASE_EVENT_PROPS];
+    return dedupeOptions([{ group: "Event Meta", items: BASE_EVENT_PROPS }]);
   }
 
   if (evt === "change" || evt === "input") {
-    return dedupeOptions([INPUT_ELEMENT_PROPS, BASE_ELEMENT_PROPS]);
+    return dedupeOptions([
+      { group: suggestedGroup, items: INPUT_ELEMENT_PROPS },
+      { group: "Element & DOM", items: BASE_ELEMENT_PROPS },
+    ]);
   }
   if (evt === "submit") {
-    return dedupeOptions([SUBMIT_ELEMENT_PROPS, BASE_ELEMENT_PROPS]);
+    return dedupeOptions([
+      { group: suggestedGroup, items: SUBMIT_ELEMENT_PROPS },
+      { group: "Input & Form", items: INPUT_ELEMENT_PROPS },
+      { group: "Element & DOM", items: BASE_ELEMENT_PROPS },
+    ]);
   }
   if (evt === "scroll") {
-    return dedupeOptions([SCROLL_ELEMENT_PROPS, BASE_ELEMENT_PROPS]);
+    return dedupeOptions([
+      { group: suggestedGroup, items: SCROLL_ELEMENT_PROPS },
+      { group: "Element & DOM", items: BASE_ELEMENT_PROPS },
+    ]);
   }
   if (evt === "keydown" || evt === "keyup" || evt === "focus" || evt === "blur") {
     return dedupeOptions([
-      [
-        { value: "value", label: "value", type: "string", description: "Current field value" },
-        { value: "name", label: "name", type: "string", description: "Field name attribute" },
-        { value: "id", label: "id", type: "string", description: "Element id attribute" },
-        { value: "dataset.id", label: "dataset.id", type: "string", description: "data-id attribute" },
-      ],
-      BASE_ELEMENT_PROPS,
+      {
+        group: suggestedGroup,
+        items: [
+          { value: "value", label: "value", type: "string", description: "Current field value" },
+          { value: "name", label: "name", type: "string", description: "Field name attribute" },
+          { value: "id", label: "id", type: "string", description: "Element id attribute" },
+          { value: "dataset.id", label: "dataset.id", type: "string", description: "data-id attribute" },
+        ],
+      },
+      { group: "Element & DOM", items: BASE_ELEMENT_PROPS },
     ]);
   }
-  return dedupeOptions([MOUSE_ELEMENT_PROPS, BASE_ELEMENT_PROPS]);
+  return dedupeOptions([
+    { group: suggestedGroup, items: MOUSE_ELEMENT_PROPS },
+    { group: "Element & DOM", items: BASE_ELEMENT_PROPS },
+    { group: "Input & Form", items: INPUT_ELEMENT_PROPS },
+    { group: "Scroll", items: SCROLL_ELEMENT_PROPS },
+  ]);
 }
 
 export function getDefaultEventTargetProp(

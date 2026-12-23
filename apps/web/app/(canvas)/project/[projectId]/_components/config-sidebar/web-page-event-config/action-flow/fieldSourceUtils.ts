@@ -701,12 +701,16 @@ export function formatFieldSourceSummary(
       return `"${src.value || ""}"`;
     case "state_var": {
       if (src.fieldPath) return src.fieldPath;
-      if (src.storeName) return `${src.storeName}.${src.stateKey}`;
+      if (src.storeName) return `${src.storeName}.${src.stateKey || "value"}`;
       const cleanKey = (ctx && src.stateKey && ctx.rawToCleanStateMap[src.stateKey]) || src.stateKey;
-      return `state.${cleanKey}`;
+      return cleanKey ? `state.${cleanKey}` : "state";
     }
-    case "user_input":
-      return `input.${src.fieldName}`;
+    case "user_input": {
+      const cleanName = (src.fieldName || "").trim();
+      if (!cleanName) return "state";
+      const mapped = ctx?.rawToCleanStateMap[cleanName];
+      return mapped ? `state.${mapped}` : `input.${cleanName}`;
+    }
     case "prev_response":
       return src.fieldPath ? `step.${src.fieldPath}` : "step";
     case "route_param":

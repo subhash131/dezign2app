@@ -182,7 +182,7 @@ export const FrontendFieldSourceInput: React.FC<
 
     const kindLabels: Partial<Record<FrontendFieldSource["kind"], string>> = {
       realtime_payload: "Incoming Stream Data",
-      event_target: "Current Element (e.currentTarget)",
+      event_target: "This Element / Event (e)",
       auth_token: "Auth Session Token",
       state_var: "State Variable",
       literal: "Static Literal",
@@ -203,7 +203,7 @@ export const FrontendFieldSourceInput: React.FC<
         group: "Page / Context",
         keywords:
           kind === "event_target"
-            ? "event_target currentTarget target element e.target e.currentTarget dataset value"
+            ? "this element event target currentTarget e.target e.currentTarget e.key value checked dataset files formData"
             : kind,
       });
     }
@@ -243,6 +243,11 @@ export const FrontendFieldSourceInput: React.FC<
         }
       >
         {/* Source Type Selector — unified grouped searchable shadcn Combobox */}
+        {isMultiRowDetail && (
+          <Label className="text-[9.5px] font-medium text-muted-foreground/80">
+            Value Source
+          </Label>
+        )}
         <StepCombobox
           value={currentSourceOptionId}
           onValueChange={handleSourceSelect}
@@ -414,7 +419,7 @@ export const FrontendFieldSourceInput: React.FC<
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10.5px] font-medium text-violet-400 flex items-center gap-1">
                 <Crosshair size={11} />
-                Current Element
+                This Element / Event
               </span>
               <Badge
                 variant="outline"
@@ -521,7 +526,13 @@ export const FrontendFieldSourceInput: React.FC<
           return (
             <div className="space-y-1.5">
               <div className="grid grid-cols-2 gap-1.5">
-                <Select
+                <div className="space-y-0.5 min-w-0">
+                  {!compact && (
+                    <Label className="text-[9.5px] text-muted-foreground/80">
+                      Store / Scope
+                    </Label>
+                  )}
+                  <Select
                   value={isLocal ? "__local__" : activeStore?.id || "__local__"}
                   onValueChange={(val) => {
                     if (val === "__local__") {
@@ -578,8 +589,15 @@ export const FrontendFieldSourceInput: React.FC<
                     </SelectItem>
                   </SelectContent>
                 </Select>
+                </div>
 
-                <ActionFlowCombobox
+                <div className="space-y-0.5 min-w-0">
+                  {!compact && (
+                    <Label className="text-[9.5px] text-muted-foreground/80">
+                      Variable
+                    </Label>
+                  )}
+                  <ActionFlowCombobox
                   value={effectiveSource.stateKey || ""}
                   onChange={(key) => {
                     if (isLocal) {
@@ -615,6 +633,7 @@ export const FrontendFieldSourceInput: React.FC<
                   }
                   className={compact ? "h-6 text-[11px]" : undefined}
                 />
+                </div>
               </div>
 
               {isArrayField && (

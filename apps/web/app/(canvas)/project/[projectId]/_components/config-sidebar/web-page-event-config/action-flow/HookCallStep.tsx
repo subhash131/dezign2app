@@ -690,7 +690,7 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
               )}
               {stepIndex === 0 && (
                 <p className="text-[10px] text-muted-foreground/80">
-                  Add a step above this one (e.g. Request, Transformer, or Variable) to bind its output here.
+                  Choose <span className="font-medium text-foreground/90">This Element / Event (e)</span> for <code className="font-mono">e.currentTarget.value</code> / <code className="font-mono">e.target.value</code>, pick a State Variable or Static Literal, or add a step above to bind its output.
                 </p>
               )}
             </div>
