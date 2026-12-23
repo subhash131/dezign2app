@@ -284,6 +284,16 @@ export function auditAuthWebPageStructure(
           `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" component "${compName}" is not wired to any submit action (\`actionName\`/\`actionId\`).`,
         );
       }
+      const pm =
+        cb.propMappings && typeof cb.propMappings === "object" && !Array.isArray(cb.propMappings)
+          ? (cb.propMappings as Record<string, unknown>)
+          : undefined;
+      const valBinding = typeof pm?.valueBinding === "string" ? pm.valueBinding.trim() : "";
+      if (/^(?:hook|st)-[a-f0-9-]{8,}$/i.test(valBinding)) {
+        warnings.push(
+          `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" component "${compName}" binds raw UUID "${valBinding}" in \`propMappings.valueBinding\` instead of the hook/state variable name (e.g. "email", "password").`,
+        );
+      }
     }
   }
 

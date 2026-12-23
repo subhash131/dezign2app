@@ -346,6 +346,14 @@ export const patchNodeDataTool = tool(
     }
 
     if (targetNode.type === "webPage") {
+      if ("sections" in effectivePatch) {
+        return JSON.stringify({
+          ok: false,
+          error: "use_upsert_web_page_section",
+          message:
+            "Do NOT use `patch_node_data` to modify `sections` on a `webPage` node (raw partial/summarized sections fail Convex schema validation). Use `upsert_web_page_section`, `upsert_web_page_action`, `add_web_page_action`, `upsert_web_page_component`, or `upsert_web_page_state` instead.",
+        });
+      }
       const normalized = normalizeWebPagePatch(
         (targetNode.data || {}) as Record<string, unknown>,
         effectivePatch,

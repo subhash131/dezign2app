@@ -126,6 +126,10 @@ Inspect the user's request (and Recent Conversation History, if provided) agains
 
 2. ORDERED EXECUTION STEPS (when isValid is true):
 - List ALL exact ordered operations needed to fully satisfy the request (no artificial cap — they will be executed automatically in batches of ${DIRECT_EDIT_BATCH_SIZE}, verified after each batch until 100% complete).
+- Respect canonical graph topology & Better Auth rules (NEVER plan illegal edges):
+  - \`auth\` connects ONLY to \`webApp\` (\`auth-out\` -> \`auth-in\`), **NEVER** directly to a \`webPage\` (\`auth <-> webPage\` is INVALID).
+  - \`webApp\` connects to \`webPage\` via a zone handle (\`public-in\` / \`protected-in\` / \`<zoneId>-in\` -> \`page-in\`). Auth pages (\`/login\`, \`/signin\`, \`/register\`, \`/signup\`) MUST stay in \`public\`.
+  - Better Auth client actions (\`type: "auth"\`, e.g. \`signInEmail\`, \`signUpEmail\`, \`signOut\`) call \`/api/auth/[...all]\` automatically with **NO** graph edge to \`auth\` or any backend endpoint.
 - Think through ALL linked items required by the request and include them in dependency order:
   - For WebPage UI / feature edits, plan linked frontend dependencies as needed:
     1. \`TypesNode\` custom interfaces/DTOs/enums (when non-primitive/structured data is needed)

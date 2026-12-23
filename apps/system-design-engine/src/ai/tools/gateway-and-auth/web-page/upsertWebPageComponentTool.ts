@@ -151,6 +151,13 @@ export const upsertWebPageComponentTool = tool(
         actionSteps: [],
       })),
       [...sectionLocalHooks, ...pageLocalHooks],
+      {
+        sectionId,
+        sectionName,
+        pageId: page.id,
+        pageLabel: String(page.data?.route || page.data?.label || page.id),
+        sectionLocalHookIds: new Set(sectionLocalHooks.map((h) => h.id)),
+      },
     );
     const builtComponent = builtComponents[0]!;
     const mergedComponents = [

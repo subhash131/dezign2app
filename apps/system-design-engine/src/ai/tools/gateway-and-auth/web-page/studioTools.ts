@@ -784,6 +784,31 @@ export const upsertStudioTreeTool = tool(
     const catalog = collectPageBindingCatalog(page, nodes);
     const isLayout = isLayoutWebPageNode(page);
 
+    const hydratedChildrenCount = Array.isArray(input.rootFrame.children)
+      ? input.rootFrame.children.length
+      : 0;
+    if (
+      hydratedChildrenCount === 0 &&
+      input.mode === "replace_root" &&
+      (!input.targetFrameId || input.targetFrameId === existingRoot.id) &&
+      existingRoot.children.length > 0
+    ) {
+      return JSON.stringify({
+        ok: false,
+        error: "empty_studio_tree_rejected",
+        message:
+          "Refused to replace a populated Studio root frame with an empty `children: []` array. Provide the full `children[]` components/frames (e.g. Card -> EmailInput, PasswordInput, ErrorAlert, LoginButton) or use `mode: 'append_children'` / `mutate_studio_node`.",
+      });
+    }
+    if (hydratedChildrenCount === 0 && input.mode === "append_children") {
+      return JSON.stringify({
+        ok: false,
+        error: "empty_children_rejected",
+        message:
+          "`mode: 'append_children'` requires non-empty `rootFrame.children[]` containing the actual frame/component nodes to append.",
+      });
+    }
+
     let nextRoot: StudioFrameNode;
     if (input.targetFrameId) {
       const targetFrame = findStudioNodeById(existingRoot, input.targetFrameId);

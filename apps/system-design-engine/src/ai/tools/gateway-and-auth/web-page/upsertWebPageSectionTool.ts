@@ -741,19 +741,38 @@ export function buildSectionComponents(
   builtStates: ReturnType<typeof buildSectionStates>,
   builtActions: ReturnType<typeof buildSectionActions>,
   localHooks: readonly HookItem[] = [],
+  sectionContext?: {
+    sectionId?: string;
+    sectionName?: string;
+    pageId?: string;
+    pageLabel?: string;
+    sectionLocalHookIds?: ReadonlySet<string>;
+  },
 ) {
   return (inputComponents || []).map((comp) => {
     const isButton = comp.component === "button";
-    const matchedState =
-      !isButton && comp.stateName
-        ? builtStates.find(
-            (s) => s.name.trim().toLowerCase() === comp.stateName!.trim().toLowerCase(),
-          )
+    const pmRaw = isPlainObject(comp.propMappings) ? comp.propMappings : undefined;
+    const rawValueBinding =
+      pmRaw && typeof pmRaw.valueBinding === "string" && pmRaw.valueBinding.trim()
+        ? pmRaw.valueBinding.trim()
         : undefined;
+    const rawLookupRef =
+      !isButton ? (comp.stateName?.trim() || rawValueBinding) : undefined;
+    const rawLookupLower = rawLookupRef?.toLowerCase();
+
+    const matchedState = rawLookupRef
+      ? builtStates.find(
+          (s) =>
+            s.id === rawLookupRef ||
+            s.name.trim().toLowerCase() === rawLookupLower,
+        )
+      : undefined;
     const matchedLocalHook =
-      !isButton && !matchedState && comp.stateName
+      !matchedState && rawLookupRef
         ? localHooks.find(
-            (h) => h.name.trim().toLowerCase() === comp.stateName!.trim().toLowerCase(),
+            (h) =>
+              h.id === rawLookupRef ||
+              h.name.trim().toLowerCase() === rawLookupLower,
           )
         : undefined;
     const matchedAction = comp.actionName
@@ -761,7 +780,49 @@ export function buildSectionComponents(
           (a) => a.name.trim().toLowerCase() === comp.actionName!.trim().toLowerCase(),
         )
       : undefined;
-    const pm = isPlainObject(comp.propMappings) ? comp.propMappings : undefined;
+    const isMatchedHookFromSection = Boolean(
+      matchedLocalHook &&
+        sectionContext?.sectionId &&
+        (!sectionContext.sectionLocalHookIds ||
+          sectionContext.sectionLocalHookIds.has(matchedLocalHook.id)),
+    );
+    const localHookSourceId = isMatchedHookFromSection
+      ? `local:section:${sectionContext!.sectionId}`
+      : matchedLocalHook && sectionContext?.pageId
+        ? `local:page:${sectionContext.pageId}`
+        : undefined;
+    const localHookSourceName = isMatchedHookFromSection
+      ? `${sectionContext?.sectionName || "Section"} Hooks`
+      : matchedLocalHook && sectionContext?.pageId
+        ? `${sectionContext?.pageLabel || "Page"} Hooks`
+        : undefined;
+    const pm = (() => {
+      if (!pmRaw && !matchedLocalHook && !matchedState) return undefined;
+      const nextPm: Record<string, unknown> = pmRaw ? { ...pmRaw } : {};
+      if (matchedLocalHook) {
+        // Always bind the hook variable NAME (never a raw hook-<uuid> ID)
+        // so StateStoreVariablePicker matches hookSources instead of falling back to "Expression".
+        nextPm.valueBinding = matchedLocalHook.name;
+        if (localHookSourceId && !nextPm.valueStoreId) {
+          nextPm.valueStoreId = localHookSourceId;
+        }
+        if (localHookSourceName && !nextPm.valueStoreName) {
+          nextPm.valueStoreName = localHookSourceName;
+        }
+      } else if (matchedState) {
+        if (
+          typeof nextPm.valueBinding === "string" &&
+          (nextPm.valueBinding.trim() === matchedState.id ||
+            /^st-[a-f0-9-]{8,}$/i.test(nextPm.valueBinding.trim()))
+        ) {
+          nextPm.valueBinding = matchedState.name;
+        }
+        if (matchedState.storeName && !nextPm.valueStoreName) {
+          nextPm.valueStoreName = matchedState.storeName;
+        }
+      }
+      return Object.keys(nextPm).length > 0 ? nextPm : undefined;
+    })();
     const extraProps = pm && isPlainObject(pm.extraProps) ? pm.extraProps : undefined;
     const extraDisabled = extraProps && isPlainObject(extraProps.disabled) ? extraProps.disabled : undefined;
     const extraLoading = extraProps && isPlainObject(extraProps.loading) ? extraProps.loading : undefined;
@@ -795,14 +856,17 @@ export function buildSectionComponents(
     const resolvedValueStoreName =
       comp.valueStoreName ||
       matchedState?.storeName ||
+      localHookSourceName ||
       (pm && typeof pm.valueStoreName === "string" ? pm.valueStoreName : undefined);
     const resolvedValueSourceType: "store" | "local" | undefined =
-      comp.valueSourceType ||
-      (resolvedValueStoreName
-        ? "store"
-        : matchedState || matchedLocalHook
-          ? "local"
-          : undefined);
+      matchedLocalHook
+        ? "local"
+        : comp.valueSourceType ||
+          (resolvedValueStoreName
+            ? "store"
+            : matchedState
+              ? "local"
+              : undefined);
     const resolvedTriggerEvent = comp.triggerEvent || matchedAction?.event;
 
     return {
@@ -1294,6 +1358,13 @@ export const upsertWebPageSectionTool = tool(
       builtStates,
       builtActions,
       [...workingLocalHooks, ...pageLocalHooks],
+      {
+        sectionId,
+        sectionName: input.name,
+        pageId: page.id,
+        pageLabel: String(page.data?.route || page.data?.label || page.id),
+        sectionLocalHookIds: new Set(workingLocalHooks.map((h) => h.id)),
+      },
     );
 
     const replacedActionIds = new Set(builtActions.map((a) => a.id));
@@ -1547,7 +1618,7 @@ export const upsertWebPageSectionTool = tool(
       ...(provisionedStores.length > 0 ? { provisionedStores } : {}),
       ...(unmatchedApiCalls.length > 0 ? { unmatchedApiCalls } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
-      message: `Updated section "${effectiveSectionName}" on WebPage "${pageLabel}" (${page.id}): ${builtActions.length} action(s), ${builtStates.length} state(s)${removedStateCount > 0 ? `, ${removedStateCount} removed state(s)` : ""}, ${mergedHookRefs.length} hookRef(s), ${workingLocalHooks.length} localHook(s), ${builtComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,
+      message: `Updated section "${effectiveSectionName}" on WebPage "${pageLabel}" (${page.id}): ${mergedActions.length} action(s), ${mergedStates.length} state(s)${removedStateCount > 0 ? `, ${removedStateCount} removed state(s)` : ""}, ${mergedHookRefs.length} hookRef(s), ${workingLocalHooks.length} localHook(s), ${mergedComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,
     });
   },
   {

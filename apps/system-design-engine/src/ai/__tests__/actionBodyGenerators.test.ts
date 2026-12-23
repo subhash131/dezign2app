@@ -811,4 +811,206 @@ describe("Action Body Generators", () => {
     expect(capturedSystemPrompt).not.toContain("entity tbl_79");
     expect(capturedSystemPrompt).toContain("[truncated for webApp scope]");
   });
+
+  it("expands incomplete mutate_studio_node insert calls, upsert_studio_tree append_children, upsert_web_page_action steps without type, and blocks page self-loops", async () => {
+    const mutateGen = getActionBodyGenerator("mutate_studio_node")!;
+    const studioTreeGen = getActionBodyGenerator("upsert_studio_tree")!;
+    const upsertActionGen = getActionBodyGenerator("upsert_web_page_action")!;
+    const connectGen = getActionBodyGenerator("connect_graph_nodes")!;
+
+    // mutate_studio_node must require operation-specific payload
+    expect(
+      mutateGen.hasRequiredStructure({
+        webPageNodeId: "page-1",
+        operation: "insert",
+        parentFrameId: "sec-frame-sec-1",
+      }),
+    ).toBe(false);
+    expect(
+      mutateGen.hasRequiredStructure({
+        webPageNodeId: "page-1",
+        operation: "insert",
+        parentFrameId: "sec-frame-sec-1",
+        node: { name: "EmailInput", nodeType: "component", componentType: "input" },
+      }),
+    ).toBe(true);
+    expect(
+      mutateGen.hasRequiredStructure({
+        webPageNodeId: "page-1",
+        operation: "reorder",
+        parentFrameId: "sec-frame-sec-1",
+        orderedChildIds: ["n1", "n2"],
+      }),
+    ).toBe(true);
+    expect(
+      mutateGen.hasRequiredStructure({
+        webPageNodeId: "page-1",
+        operation: "reorder",
+        parentFrameId: "sec-frame-sec-1",
+      }),
+    ).toBe(false);
+
+    // upsert_studio_tree append_children must require non-empty children[]
+    expect(
+      studioTreeGen.hasRequiredStructure({
+        webPageNodeId: "page-1",
+        mode: "append_children",
+        rootFrame: { name: "Root", nodeType: "frame", children: [] },
+      }),
+    ).toBe(false);
+    expect(
+      studioTreeGen.hasRequiredStructure({
+        webPageNodeId: "page-1",
+        mode: "append_children",
+        rootFrame: {
+          name: "Root",
+          nodeType: "frame",
+          children: [{ name: "EmailInput", nodeType: "component", componentType: "input" }],
+        },
+      }),
+    ).toBe(true);
+
+    // upsert_web_page_action must require explicit type on every actionStep
+    expect(
+      upsertActionGen.hasRequiredStructure({
+        webPageNodeId: "page-1",
+        name: "submitLogin",
+        event: "submit",
+        actionSteps: [{ authOperation: "signInEmail" }],
+      }),
+    ).toBe(false);
+    expect(
+      upsertActionGen.hasRequiredStructure({
+        webPageNodeId: "page-1",
+        name: "submitLogin",
+        event: "submit",
+        actionSteps: [{ type: "auth", authOperation: "signInEmail" }],
+      }),
+    ).toBe(true);
+
+    // connect_graph_nodes must reject self-loops so generator/guard intercepts them
+    expect(
+      connectGen.hasRequiredStructure({
+        sourceNodeId: "page-1",
+        targetNodeId: "page-1",
+        sourceHandle: "events-act-1",
+        targetHandle: "page-in",
+      }),
+    ).toBe(false);
+    expect(
+      connectGen.hasRequiredStructure({
+        sourceNodeId: "webapp-1",
+        targetNodeId: "page-1",
+        sourceHandle: "public-in",
+        targetHandle: "page-in",
+      }),
+    ).toBe(true);
+
+    // Also verify upsert_web_page_action normalizes actionSteps aliases & inferred types
+    const { upsertWebPageActionTool } = await import(
+      "../tools/gateway-and-auth/web-page/upsertWebPageActionTool"
+    );
+    const parsed = upsertWebPageActionTool.schema.safeParse({
+      webPageNodeId: "page-1",
+      name: "submitLogin",
+      event: "submit",
+      actionSteps: [{ authOperation: "signInEmail" }],
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.actionSteps?.[0]?.type).toBe("auth");
+    }
+
+    // Verify bounded non-recursive Studio generator schemas have no `$ref` pointers
+    const { toJsonSchema } = await import("@langchain/core/utils/json_schema");
+    let capturedMutateSchema: unknown;
+    let capturedTreeSchema: unknown;
+    const fakeLlm = {
+      bindTools: (tools: Array<{ name: string; schema: z.ZodTypeAny }>) => ({
+        invoke: async () => {
+          const toolName = tools[0]?.name ?? "";
+          if (toolName.includes("mutate_studio_node")) {
+            capturedMutateSchema = toJsonSchema(tools[0]!.schema);
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "tc_m",
+                  name: toolName,
+                  args: {
+                    operation: "insert",
+                    parentFrameId: "sec-frame-sec-1",
+                    node: {
+                      name: "EmailInput",
+                      nodeType: "component",
+                      componentType: "input",
+                      placeholder: "Email",
+                    },
+                  },
+                },
+              ],
+            });
+          }
+          capturedTreeSchema = toJsonSchema(tools[0]!.schema);
+          return new AIMessage({
+            content: "",
+            tool_calls: [
+              {
+                id: "tc_t",
+                name: toolName,
+                args: {
+                  mode: "append_children",
+                  rootFrame: {
+                    name: "Page Root",
+                    nodeType: "frame",
+                    children: [
+                      {
+                        name: "PasswordInput",
+                        nodeType: "component",
+                        componentType: "input",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          });
+        },
+      }),
+      invoke: async () => new AIMessage({ content: "{}" }),
+    } as unknown as SupportedChatModel;
+
+    const expanded = await expandToolCallsWithActionGenerators({
+      toolCalls: [
+        {
+          id: "1",
+          name: "mutate_studio_node",
+          args: {
+            webPageNodeId: "page-1",
+            operation: "insert",
+            parentFrameId: "sec-frame-sec-1",
+          },
+        },
+        {
+          id: "2",
+          name: "upsert_studio_tree",
+          args: {
+            webPageNodeId: "page-1",
+            mode: "append_children",
+            intent: "Add password input",
+          },
+        },
+      ],
+      state: makeBaseState([new HumanMessage("Add email and password input")]),
+      generatorLlm: fakeLlm,
+    });
+
+    expect((expanded[0]?.args as { node?: { name?: string } }).node?.name).toBe("EmailInput");
+    expect(
+      ((expanded[1]?.args as { rootFrame?: { children?: unknown[] } }).rootFrame?.children ?? [])
+        .length,
+    ).toBe(1);
+    expect(JSON.stringify(capturedMutateSchema)).not.toContain('"$ref"');
+    expect(JSON.stringify(capturedTreeSchema)).not.toContain('"$ref"');
+  });
 });

@@ -16,7 +16,7 @@ function normalizeStepKey(raw: string): string {
     .replace(/_+/g, "_");
 }
 
-function parseJsonIfString(val: unknown): unknown {
+export function parseJsonIfString(val: unknown): unknown {
   if (typeof val !== "string") return val;
   const trimmed = val.trim();
   if (
@@ -259,7 +259,7 @@ function normalizeRequestBinding(raw: unknown): unknown {
   return nb;
 }
 
-function normalizeActionStepItem(raw: unknown): unknown {
+export function normalizeActionStepItem(raw: unknown): unknown {
   if (!isPlainObject(raw)) return raw;
   const next = stripNullishFields(raw);
   const resolvedType = normalizeActionStepType(next);

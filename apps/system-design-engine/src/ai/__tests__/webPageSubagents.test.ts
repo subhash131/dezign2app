@@ -1276,4 +1276,55 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(warnings.some((w) => w.includes('unrecognized componentType "signinform"'))).toBe(true);
     expect(warnings.some((w) => w.includes('invalid triggerEvent "add SignInForm"'))).toBe(true);
   });
+
+  it("resolves raw hook UUIDs in buildSectionComponents into local hook variable names and hook source IDs", async () => {
+    const { buildSectionComponents } = await import(
+      "../tools/gateway-and-auth/web-page/upsertWebPageSectionTool"
+    );
+    const emailHookId = "hook-9855c135-839e-4636-be46-6c7cb1234567";
+    const components = buildSectionComponents(
+      [
+        {
+          name: "EmailInput",
+          label: "EmailInput",
+          component: "input",
+          stateName: emailHookId,
+          propMappings: {
+            valueBinding: emailHookId,
+            labelBinding: "Email",
+          },
+        },
+      ],
+      [],
+      [],
+      [
+        {
+          id: emailHookId,
+          name: "email",
+          hookType: "useState",
+          initialValue: '""',
+        },
+      ],
+      {
+        sectionId: "sec-main",
+        sectionName: "Main Content",
+        pageId: "page-login",
+        pageLabel: "/login",
+        sectionLocalHookIds: new Set([emailHookId]),
+      },
+    );
+
+    const emailComp = components[0] as {
+      valueStateId?: string;
+      valueStateName?: string;
+      valueSourceType?: string;
+      propMappings?: Record<string, unknown>;
+    };
+    expect(emailComp.valueStateId).toBe(emailHookId);
+    expect(emailComp.valueStateName).toBe("email");
+    expect(emailComp.valueSourceType).toBe("local");
+    expect(emailComp.propMappings?.valueBinding).toBe("email");
+    expect(emailComp.propMappings?.valueStoreId).toBe("local:section:sec-main");
+    expect(emailComp.propMappings?.valueStoreName).toBe("Main Content Hooks");
+  });
 });

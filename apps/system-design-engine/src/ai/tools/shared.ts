@@ -499,9 +499,18 @@ export async function applyConnectionWithEffects({
         createdNodeIds: [],
       };
     }
+    const isAuthToPageAttempt =
+      (sourceNode.type === "auth" && targetNode.type === "webPage") ||
+      (sourceNode.type === "webPage" && targetNode.type === "auth");
+    const isWebPageSelfLoop =
+      sourceNodeId === targetNodeId && sourceNode.type === "webPage";
     return {
       ok: false,
-      message: `Invalid connection (${sourceNodeId} -> ${targetNodeId}): ${effects.reason || "Rule rejected"}`,
+      message: isAuthToPageAttempt
+        ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): AuthNode connects ONLY to WebAppNode (\`auth-out\` -> \`auth-in\`), NEVER directly to a WebPage node. Better Auth client actions (\`signInEmail\`, \`signUpEmail\`, \`signOut\`) use declarative \`type: "auth"\` steps inside \`sections[].actions[]\` with NO graph edge to AuthNode.`
+        : isWebPageSelfLoop
+          ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): A WebPage action (\`events-<actId>\`) CANNOT connect to its own \`page-in\` handle (\`page-in\` is ONLY for \`webApp\` zone -> \`webPage\` via \`connect_web_page_to_zone\`). Configure the action's behavior declaratively inside \`upsert_web_page_action\` (\`actionSteps[]\` with \`type: "auth"\` for Better Auth, \`type: "navigation"\` for routing, \`type: "hook_call"\` / \`"state_mutation"\` for state updates) with NO self-edge.`
+          : `Invalid connection (${sourceNodeId} -> ${targetNodeId}): ${effects.reason || "Rule rejected"}`,
       createdNodeIds: [],
     };
   }

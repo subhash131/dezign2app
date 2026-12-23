@@ -138,7 +138,8 @@ STRICT RULES:
 2. NEVER create \`WebPageNode\`s for \`/api/*\` paths (\`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/callback\`, \`/api/auth/signout\`) — Better Auth's \`/api/auth/[...all]\` handles them automatically.
 3. Configure dynamic segments (\`"/c/[id]"\`), query strings (\`"/search?q="\`), \`pathParams[]\`, and \`queryParams[]\` explicitly via \`upsert_web_page\`.
 4. Protection & zone membership: set \`zoneId\`, \`accessType\`, \`requireAuth\`, \`allowedRoles\` / \`allowedOrgRoles\` / \`requiredPlans\`, \`redirectTo\`, and \`isAuthPage\` (true for \`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).
-5. Do NOT create sections, localHooks, actions, stateObjects, componentBindings, realtime listeners, unmount cleanup, or Studio trees — sibling WebPage subagents own those.`,
+5. NEVER call \`patch_node_data\` with a section ID (\`sec-...\`) or action ID (\`act-...\`) — those are sub-items inside \`WebPageNode.data.sections[]\`, NOT canvas node IDs.
+6. Do NOT create sections, localHooks, actions, stateObjects, componentBindings, realtime listeners, unmount cleanup, or Studio trees — sibling WebPage subagents own those.`,
   },
 
   pageLocalHooks: {
@@ -246,7 +247,7 @@ STRICT RULES:
 You own ONLY \`section.componentBindings[]\` (single components or multi-element \`elements[]\`, Shadcn props, state/hook bindings, action bindings, and \`visibilityRule\`).
 STRICT RULES:
 1. Prefer \`upsert_web_page_component\` so sibling actions, hooks, and states stay untouched; use \`remove_web_page_component\` to delete bindings.
-2. Inspect the section first so \`stateName\` matches an existing \`stateObjects[].name\` OR \`localHooks[].name\` (NEVER bind \`stateName\`/\`valueStateName\` on \`button\`), and \`actionName\` matches an existing \`actions[].name\`.
+2. Inspect the section first so \`stateName\` matches an existing \`stateObjects[].name\` OR \`localHooks[].name\` (NEVER bind \`stateName\`/\`valueStateName\` on \`button\`), and \`actionName\` matches an existing \`actions[].name\`. **NEVER put a raw hook UUID (\`hook-...\`) or state UUID (\`st-...\`) in \`stateName\`, \`valueStateName\`, or \`propMappings.valueBinding\`** — always use the hook/state **variable name** (e.g. \`"email"\`, \`"password"\`). For section-local hooks, set \`valueSourceType: "local"\`, \`stateName: "<hookName>"\`, \`propMappings: { valueBinding: "<hookName>", valueStoreId: "local:section:<sectionId>", valueStoreName: "<sectionName> Hooks" }\` so the editor binds the variable cleanly instead of rendering an Expression UUID.
 3. Use PascalCase component names (e.g. \`EmailInput\`, \`SignupCard\`, \`SubmitButton\`). Set \`triggerEvent: "change"\` on inputs/selects/switches and \`"click"\` on buttons.
 4. On auth pages (\`/login\`, \`/signup\`, \`/register\`), bind actual \`input\` components to form fields (email, password, confirmPassword, displayName) — never placeholder cards alone.`,
   },
@@ -276,7 +277,8 @@ STRICT RULES:
    - Page lifecycle & reactive effects: \`onMount\` (+ \`mountConfig: { strategy: "client" | "ssr", cacheMode? }\`), \`effect\` (+ \`effectConfig: { dependencies, variableMappings, debounceMs }\`), \`interval\` (+ \`intervalConfig: { intervalMs, runImmediately }\`), \`paramChange\` (+ \`paramChangeConfig: { watchPathParams, watchQueryParams }\`), \`visibilityChange\`, \`beforeUnload\`, \`unmount\` (+ \`unmountConfig: { scope: "page" | "section", keepalive, resetStoreNodeIds }\`).
    - Element context bindings in \`actionSteps[]\`: use \`{ kind: "event_target", targetRef: "currentTarget" | "target" | "event", propPath }\` (e.g. \`e.currentTarget.dataset.id\`, \`e.currentTarget.value\`, \`e.key\`).
 3. **TOOL CHOICE**:
-   - Prefer \`upsert_web_page_action\` for full \`WebPageEventConfig\` objects (\`eventHandlerConfig\`, \`mountConfig\`, \`effectConfig\`, \`intervalConfig\`, \`paramChangeConfig\`, \`unmountConfig\`, control-flow \`actionSteps[]\`, multi-step pipelines, or any \`onChange\`/\`state_mutation\`/\`hook_call\` action).
+   - Prefer \`upsert_web_page_action\` for full \`WebPageEventConfig\` objects (\`eventHandlerConfig\`, \`mountConfig\`, \`effectConfig\`, \`intervalConfig\`, \`paramChangeConfig\`, \`unmountConfig\`, control-flow \`actionSteps[]\`, multi-step pipelines, or any \`onChange\`/\`state_mutation\`/\`hook_call\` action). Every entry in \`actionSteps[]\` MUST specify an explicit \`type\` (e.g. \`"auth"\`, \`"hook_call"\`, \`"state_mutation"\`, \`"api_call"\`, \`"navigation"\`, \`"notification"\`).
+   - NEVER call \`patch_node_data\` with an action ID (\`act-...\`) or wire \`events-<actId>\` to the same page's \`page-in\` handle (\`page-in\` is only for \`webApp\` zone -> \`webPage\`).
    - Use \`add_web_page_action\` only for quick single-step additions (explicitly passing \`event\`, e.g. \`event: "change"\` + \`hookName\`/\`hookCallMode\`).
    - Use \`rename_web_page_action\` to rename in-place (preserving edges/steps) and \`remove_web_page_action\` to delete.`,
   },
@@ -373,7 +375,7 @@ Own ONLY Studio v2 trees, Shadcn components/slots, semantic HTML containers (\`h
 RULES:
 1. Call \`inspect_studio_tree\` first to see existing node IDs and available \`actions[]\` / \`stateObjects[]\` bindings.
 2. When unsure of a Shadcn \`componentType\`, \`variant\`, composite \`slotKeys\`, or HTML tag, call \`inspect_studio_components\` (never guess component names or slot keys).
-3. Use \`upsert_studio_tree\` for full tree/subtree builds, \`mutate_studio_node\` for targeted edits (\`insert\`/\`update\`/\`move\`/\`reorder\`/\`wrap\`/\`unwrap\`/\`group\`/\`duplicate\`/\`delete\` — prefer \`reorder\` with \`orderedChildIds\` to reorder siblings), and \`upsert_studio_theme_and_components\` for theme/custom components.
+3. Use \`upsert_studio_tree\` for full tree/subtree builds (when using \`mode: "append_children"\`, always include non-empty \`rootFrame.children[]\`), \`mutate_studio_node\` for targeted edits (\`insert\` — MUST include \`node\` / \`update\` / \`move\` / \`reorder\` / \`wrap\` / \`unwrap\` / \`group\` / \`duplicate\` / \`delete\` — prefer \`reorder\` with \`orderedChildIds\` to reorder siblings), and \`upsert_studio_theme_and_components\` for theme/custom components.
 4. Preserve \`children-slot\` on \`isLayout: true\` layouts, and only bind \`actionName\` / \`valueStateName\` values that exist on the page/stores.`,
   },
 };

@@ -10,7 +10,12 @@ import {
   parameterInputSchema,
   reactHookTypeSchema,
   stateStoreNodeDataSchema,
+  studioAlignItemsSchema,
   studioFrameDisplaySchema,
+  studioHtmlTagSchema,
+  studioJustifyContentSchema,
+  studioPaddingSchema,
+  studioSizingModeSchema,
   themeDesignTokensSchema,
   webAppDataSchema,
 } from "@workspace/canvas";
@@ -37,6 +42,12 @@ import {
   studioDraftNodePatchSchema,
   studioDraftNodeSchema,
 } from "../gateway-and-auth/web-page/studioTools";
+import {
+  fetchProjectStudioState,
+  resolveStudioRootForNode,
+  summarizeStudioNodesForPrompt,
+} from "../gateway-and-auth/web-page/studioHelpers";
+import { getConvexClient } from "../../utils";
 import { sliceAuthAndWebAppContext, sliceFrontendContext } from "./canvasSlice";
 import { hookActionStepSchema } from "../frontendState";
 import {
@@ -1611,6 +1622,153 @@ export const inspectStudioTreeGenerator = defineActionGenerator({
 
 // ─── 12. upsert_studio_tree ───────────────────────────────────────────────────
 
+const studioSemanticFrameLayoutSchema = z.object({
+  display: studioFrameDisplaySchema.optional(),
+  gap: z.number().optional(),
+  wrap: z.boolean().optional(),
+  padding: studioPaddingSchema.optional(),
+  alignItems: studioAlignItemsSchema.optional(),
+  justifyContent: studioJustifyContentSchema.optional(),
+  gridColumns: z.number().optional(),
+  gridMinColWidthPx: z.number().optional(),
+});
+
+const studioSemanticBoxLayoutSchema = z.object({
+  widthMode: studioSizingModeSchema.optional(),
+  widthValue: z.string().optional(),
+  heightMode: studioSizingModeSchema.optional(),
+  heightValue: z.string().optional(),
+  minWidth: z.string().optional(),
+  maxWidth: z.string().optional(),
+  minHeight: z.string().optional(),
+  maxHeight: z.string().optional(),
+});
+
+const studioSemanticVisibilitySchema = z.object({
+  mode: z.enum([
+    "always",
+    "state_truthy",
+    "state_falsy",
+    "equals",
+    "not_equals",
+    "expression",
+  ]),
+  stateName: z.string().optional(),
+  storeName: z.string().optional(),
+  compareValue: z.string().optional(),
+  expression: z.string().optional(),
+});
+
+const studioSemanticBaseNodeFields = {
+  id: z.string().optional(),
+  nodeType: z.enum(["frame", "component", "children-slot"]).optional(),
+  componentType: z
+    .string()
+    .optional()
+    .describe(
+      "Shadcn/Studio componentType (e.g. 'card', 'input', 'button', 'alert', 'text', 'label', 'form', 'field', 'badge', 'table', 'tabs', 'sidebar', 'topbar', 'children-slot')",
+    ),
+  name: z.string(),
+  label: z.string().optional(),
+  variant: z.string().optional(),
+  placeholder: z.string().optional(),
+  description: z.string().optional(),
+  href: z.string().optional(),
+  src: z.string().optional(),
+  alt: z.string().optional(),
+  htmlTag: studioHtmlTagSchema.optional(),
+  renderMode: z.enum(["server", "client"]).optional(),
+  valueStateName: z.string().optional(),
+  valueSourceType: z.enum(["store", "local"]).optional(),
+  valueStoreName: z.string().optional(),
+  disabledStateName: z.string().optional(),
+  loadingStateName: z.string().optional(),
+  triggerEvent: z.string().optional(),
+  actionId: z.string().optional(),
+  actionName: z.string().optional(),
+  frameLayout: studioSemanticFrameLayoutSchema.optional(),
+  layout: studioSemanticBoxLayoutSchema.optional(),
+  style: z.record(z.string(), z.unknown()).optional(),
+  propMappings: z.record(z.string(), z.unknown()).optional(),
+  visibilityRule: studioSemanticVisibilitySchema.optional(),
+};
+
+// Bounded non-recursive schemas so OpenAI/Gemini/Groq tool calling never sees `$ref` pointers.
+const studioSemanticLeafNodeSchema = z.object(studioSemanticBaseNodeFields);
+const studioSemanticLevel2NodeSchema = z.object({
+  ...studioSemanticBaseNodeFields,
+  children: z.array(studioSemanticLeafNodeSchema).optional(),
+  slots: z.record(z.string(), z.array(studioSemanticLeafNodeSchema)).optional(),
+});
+const studioSemanticLevel1NodeSchema = z.object({
+  ...studioSemanticBaseNodeFields,
+  children: z.array(studioSemanticLevel2NodeSchema).optional(),
+  slots: z.record(z.string(), z.array(studioSemanticLevel2NodeSchema)).optional(),
+});
+const studioSemanticNodeSchema = z.object({
+  ...studioSemanticBaseNodeFields,
+  children: z.array(studioSemanticLevel1NodeSchema).optional(),
+  slots: z.record(z.string(), z.array(studioSemanticLevel1NodeSchema)).optional(),
+});
+
+const studioSemanticPatchSchema = z
+  .object({
+    ...studioSemanticBaseNodeFields,
+    display: studioFrameDisplaySchema.optional(),
+    gap: z.number().optional(),
+    wrap: z.boolean().optional(),
+    padding: studioPaddingSchema.optional(),
+    alignItems: studioAlignItemsSchema.optional(),
+    justifyContent: studioJustifyContentSchema.optional(),
+    gridColumns: z.number().optional(),
+    widthMode: studioSizingModeSchema.optional(),
+    widthValue: z.string().optional(),
+    heightMode: studioSizingModeSchema.optional(),
+    heightValue: z.string().optional(),
+    maxWidth: z.string().optional(),
+    minHeight: z.string().optional(),
+  })
+  .partial();
+
+async function loadStudioTreeContextForGenerator(
+  ctx: { state: Parameters<typeof getConvexClient>[0]; nodes: readonly Parameters<typeof resolveStudioRootForNode>[0][] },
+  page: Parameters<typeof resolveStudioRootForNode>[0] | undefined,
+): Promise<string> {
+  if (!page || !ctx.state.projectId || !ctx.state.convexUrl) {
+    return "";
+  }
+  try {
+    const studioState = await fetchProjectStudioState(
+      getConvexClient(ctx.state),
+      ctx.state.projectId,
+    );
+    const { root } = resolveStudioRootForNode(page, studioState.studioDocsMap);
+    const summaryLines = summarizeStudioNodesForPrompt(root);
+    return summaryLines.length > 0
+      ? `\n\nExisting Studio Tree (${page.id}):\n${summaryLines.join("\n")}`
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+function hasNonEmptyStudioChildren(raw: object): boolean {
+  const rec = raw as Record<string, unknown>;
+  const rootFrame = rec.rootFrame;
+  if (!rootFrame || typeof rootFrame !== "object" || Array.isArray(rootFrame)) {
+    return false;
+  }
+  const children = (rootFrame as Record<string, unknown>).children;
+  return Array.isArray(children) && children.length > 0;
+}
+
+const upsertStudioTreeSemanticSchema = z.object({
+  route: z.string().optional(),
+  mode: z.enum(["replace_root", "append_children"]).optional(),
+  targetFrameId: z.string().optional(),
+  rootFrame: studioSemanticNodeSchema,
+});
+
 const upsertStudioTreeOutputSchema = z.object({
   webPageNodeId: z.string().optional(),
   route: z.string().optional(),
@@ -1633,8 +1791,17 @@ export const upsertStudioTreeGenerator = defineActionGenerator({
   toolName: "upsert_studio_tree",
   intentSchema: upsertStudioTreeIntentSchema,
   outputSchema: upsertStudioTreeOutputSchema,
-  hasRequiredStructure: (raw) =>
-    Boolean(raw && typeof raw === "object" && "rootFrame" in raw && (raw as Record<string, unknown>).rootFrame),
+  hasRequiredStructure: (raw) => {
+    const rec = raw as Record<string, unknown>;
+    const rootFrame = rec?.rootFrame;
+    if (!rootFrame || typeof rootFrame !== "object" || Array.isArray(rootFrame)) {
+      return false;
+    }
+    if (rec.mode === "append_children") {
+      return hasNonEmptyStudioChildren(raw);
+    }
+    return true;
+  },
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
     const page = findNodeByIdOrName(
@@ -1643,48 +1810,74 @@ export const upsertStudioTreeGenerator = defineActionGenerator({
       intentArgs.webPageNodeId,
       intentArgs.route,
     );
+    const studioTreeContext = await loadStudioTreeContextForGenerator(ctx, page);
     const semantic = await invokeSemanticGenerator({
       llm,
       toolName: "upsert_studio_tree",
-      semanticSchema: upsertStudioTreeOutputSchema.omit({ webPageNodeId: true }),
+      semanticSchema: upsertStudioTreeSemanticSchema,
       systemPrompt:
-        "Design a Webpage Studio v2 `rootFrame` (`nodeType: 'frame'`, `frameLayout: { display: 'stack-v'|'stack-h'|'grid', gap, padding }`, `children: [...]`) using Shadcn/Studio componentTypes (`card`, `button`, `input`, `table`, `tabs`, `sidebar`, `topbar`, `text`, `badge`, `children-slot` on layouts) and valid `actionName`/`valueStateName` bindings.",
-      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+        "Design a Webpage Studio v2 `rootFrame` (`nodeType: 'frame'`, `frameLayout: { display: 'stack-v'|'stack-h'|'grid', gap, padding }`, `children: [...]`) using Shadcn/Studio componentTypes (`card`, `button`, `input`, `alert`, `text`, `label`, `table`, `tabs`, `sidebar`, `topbar`, `badge`, `children-slot` on layouts) and valid `actionName`/`valueStateName` bindings. For `mode: 'append_children'`, `rootFrame.children[]` MUST be non-empty and contain the actual nodes to append.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}${studioTreeContext}`,
       config,
     });
+    const rawRootFrame = (intentArgs as Record<string, unknown>).rootFrame;
+    const fallbackRootFrame =
+      rawRootFrame && typeof rawRootFrame === "object" && !Array.isArray(rawRootFrame)
+        ? (rawRootFrame as z.infer<typeof studioDraftNodeSchema>)
+        : {
+            name: "Page Root",
+            nodeType: "frame" as const,
+            frameLayout: { display: "stack-v" as const, gap: 16 },
+            children: [],
+          };
     return {
       ...(page ? { webPageNodeId: page.id } : intentArgs.webPageNodeId ? { webPageNodeId: intentArgs.webPageNodeId } : {}),
       ...(intentArgs.route ? { route: intentArgs.route } : {}),
       ...(intentArgs.mode ? { mode: intentArgs.mode } : {}),
       ...(intentArgs.targetFrameId ? { targetFrameId: intentArgs.targetFrameId } : {}),
-      ...semantic,
-      rootFrame: semantic?.rootFrame ?? {
-        name: "Page Root",
-        nodeType: "frame",
-        frameLayout: { display: "stack-v", gap: 16 },
-        children: [],
-      },
+      ...(semantic ?? {}),
+      mode: semantic?.mode ?? intentArgs.mode,
+      targetFrameId: semantic?.targetFrameId ?? intentArgs.targetFrameId,
+      rootFrame: (semantic?.rootFrame as z.infer<typeof studioDraftNodeSchema> | undefined) ?? fallbackRootFrame,
     };
   },
 });
 
 // ─── 13. mutate_studio_node ───────────────────────────────────────────────────
 
+const mutateStudioOperationSchema = z.enum([
+  "insert",
+  "update",
+  "move",
+  "reorder",
+  "wrap",
+  "unwrap",
+  "group",
+  "duplicate",
+  "delete",
+]);
+
+const mutateStudioNodeSemanticSchema = z.object({
+  route: z.string().optional(),
+  operation: mutateStudioOperationSchema,
+  targetNodeId: z.string().optional(),
+  targetNodeIds: z.array(z.string()).optional(),
+  orderedChildIds: z.array(z.string()).min(1).optional(),
+  parentFrameId: z.string().optional(),
+  slotKey: z.string().optional(),
+  index: z.number().int().min(0).optional(),
+  wrapDisplay: studioFrameDisplaySchema.optional(),
+  node: studioSemanticNodeSchema.optional(),
+  patch: studioSemanticPatchSchema.optional(),
+});
+
 const mutateStudioNodeOutputSchema = z.object({
   webPageNodeId: z.string().optional(),
   route: z.string().optional(),
-  operation: z.enum([
-    "insert",
-    "update",
-    "move",
-    "wrap",
-    "unwrap",
-    "group",
-    "duplicate",
-    "delete",
-  ]),
+  operation: mutateStudioOperationSchema,
   targetNodeId: z.string().optional(),
   targetNodeIds: z.array(z.string()).optional(),
+  orderedChildIds: z.array(z.string()).min(1).optional(),
   parentFrameId: z.string().optional(),
   slotKey: z.string().optional(),
   index: z.number().int().min(0).optional(),
@@ -1697,21 +1890,11 @@ const mutateStudioNodeIntentSchema = z
   .object({
     webPageNodeId: z.string().optional(),
     route: z.string().optional(),
-    operation: z
-      .enum([
-        "insert",
-        "update",
-        "move",
-        "wrap",
-        "unwrap",
-        "group",
-        "duplicate",
-        "delete",
-      ])
-      .optional(),
+    operation: mutateStudioOperationSchema.optional(),
     targetNodeId: z.string().optional(),
     parentFrameId: z.string().optional(),
     slotKey: z.string().optional(),
+    orderedChildIds: z.array(z.string()).optional(),
     intent: z.string().optional(),
   })
   .passthrough();
@@ -1720,7 +1903,45 @@ export const mutateStudioNodeGenerator = defineActionGenerator({
   toolName: "mutate_studio_node",
   intentSchema: mutateStudioNodeIntentSchema,
   outputSchema: mutateStudioNodeOutputSchema,
-  hasRequiredStructure: (raw) => hasNonEmptyStringProp(raw, "operation"),
+  hasRequiredStructure: (raw) => {
+    const rec = raw as Record<string, unknown>;
+    if (!hasNonEmptyStringProp(raw, "operation")) return false;
+    switch (rec.operation) {
+      case "insert": {
+        const node = rec.node;
+        return Boolean(
+          node &&
+            typeof node === "object" &&
+            !Array.isArray(node) &&
+            hasNonEmptyStringProp(node, "name"),
+        );
+      }
+      case "update": {
+        const patch = rec.patch;
+        return (
+          hasNonEmptyStringProp(raw, "targetNodeId") &&
+          Boolean(
+            patch &&
+              typeof patch === "object" &&
+              !Array.isArray(patch) &&
+              Object.keys(patch).length > 0,
+          )
+        );
+      }
+      case "reorder":
+        return hasNonEmptyArrayProp(raw, "orderedChildIds");
+      case "group":
+        return hasNonEmptyArrayProp(raw, "targetNodeIds");
+      case "move":
+      case "wrap":
+      case "unwrap":
+      case "duplicate":
+      case "delete":
+        return hasNonEmptyStringProp(raw, "targetNodeId");
+      default:
+        return false;
+    }
+  },
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
     const page = findNodeByIdOrName(
@@ -1729,22 +1950,37 @@ export const mutateStudioNodeGenerator = defineActionGenerator({
       intentArgs.webPageNodeId,
       intentArgs.route,
     );
+    const studioTreeContext = await loadStudioTreeContextForGenerator(ctx, page);
     const semantic = await invokeSemanticGenerator({
       llm,
       toolName: "mutate_studio_node",
-      semanticSchema: mutateStudioNodeOutputSchema.omit({ webPageNodeId: true }),
+      semanticSchema: mutateStudioNodeSemanticSchema,
       systemPrompt:
-        "Specify the exact `operation` ('insert'|'update'|'move'|'wrap'|'unwrap'|'group'|'duplicate'|'delete') and target Studio node IDs/patch/node fields.",
-      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+        "Specify the exact `operation` ('insert'|'update'|'move'|'reorder'|'wrap'|'unwrap'|'group'|'duplicate'|'delete') and matching required fields using IDs from the Existing Studio Tree: for 'insert' you MUST return a complete `node` object (with `name`, `nodeType`, `componentType`, `label`, `placeholder`, `valueStateName`, `actionName`, etc.); for 'update' return `targetNodeId` + non-empty `patch`; for 'reorder' return `orderedChildIds`.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}${studioTreeContext}`,
       config,
     });
+    const rawArgs = intentArgs as Record<string, unknown>;
     return {
       ...(page ? { webPageNodeId: page.id } : intentArgs.webPageNodeId ? { webPageNodeId: intentArgs.webPageNodeId } : {}),
       ...(intentArgs.route ? { route: intentArgs.route } : {}),
       ...(intentArgs.targetNodeId ? { targetNodeId: intentArgs.targetNodeId } : {}),
       ...(intentArgs.parentFrameId ? { parentFrameId: intentArgs.parentFrameId } : {}),
       ...(intentArgs.slotKey ? { slotKey: intentArgs.slotKey } : {}),
-      ...semantic,
+      ...(Array.isArray(rawArgs.targetNodeIds)
+        ? { targetNodeIds: rawArgs.targetNodeIds as string[] }
+        : {}),
+      ...(Array.isArray(intentArgs.orderedChildIds) && intentArgs.orderedChildIds.length > 0
+        ? { orderedChildIds: intentArgs.orderedChildIds }
+        : {}),
+      ...(typeof rawArgs.index === "number" ? { index: rawArgs.index } : {}),
+      ...(rawArgs.node && typeof rawArgs.node === "object" && !Array.isArray(rawArgs.node)
+        ? { node: rawArgs.node as z.infer<typeof studioDraftNodeSchema> }
+        : {}),
+      ...(rawArgs.patch && typeof rawArgs.patch === "object" && !Array.isArray(rawArgs.patch)
+        ? { patch: rawArgs.patch as z.infer<typeof studioDraftNodePatchSchema> }
+        : {}),
+      ...((semantic ?? {}) as Partial<z.infer<typeof mutateStudioNodeOutputSchema>>),
       operation: semantic?.operation ?? intentArgs.operation ?? "update",
     };
   },
@@ -1872,11 +2108,22 @@ export const upsertWebPageActionGenerator = defineActionGenerator({
   toolName: "upsert_web_page_action",
   intentSchema: upsertWebPageActionFullIntentSchema,
   outputSchema: upsertWebPageActionFullOutputSchema,
-  hasRequiredStructure: (raw) =>
-    hasNonEmptyStringProp(raw, "webPageNodeId") &&
-    hasNonEmptyStringProp(raw, "name") &&
-    hasNonEmptyStringProp(raw, "event") &&
-    hasNonEmptyArrayProp(raw, "actionSteps"),
+  hasRequiredStructure: (raw) => {
+    if (
+      !hasNonEmptyStringProp(raw, "webPageNodeId") ||
+      !hasNonEmptyStringProp(raw, "name") ||
+      !hasNonEmptyStringProp(raw, "event") ||
+      !hasNonEmptyArrayProp(raw, "actionSteps")
+    ) {
+      return false;
+    }
+    const steps = (raw as Record<string, unknown>).actionSteps as unknown[];
+    return steps.every(
+      (step) =>
+        Boolean(step && typeof step === "object" && !Array.isArray(step)) &&
+        hasNonEmptyStringProp(step as object, "type"),
+    );
+  },
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
     const page = resolveWebPageForGenerator(nodes, {
@@ -1991,7 +2238,7 @@ export const upsertWebPageComponentGenerator = defineActionGenerator({
       toolName: "upsert_web_page_component",
       semanticSchema: upsertWebPageComponentFullOutputSchema.omit({ webPageNodeId: true }),
       systemPrompt:
-        "Configure ONE UI component binding mirroring WebPageComponentConfig.tsx: PascalCase `name`/`label`, `component` type, `variant`, `elements[]` (for multi-element cards/forms), `stateName` (matching `stateObjects[]` OR `localHooks[]`, never on buttons), `valueSourceType`/`valueStoreName`, `disabledStateName`/`loadingStateName`, `actionName` + `triggerEvent` (e.g. 'change' for inputs, 'click' for buttons), `visibilityRule` (`mode`, `stateName`, `compareValue`, `expression`), and `propMappings` (`labelBinding`, `valueBinding`, `onChangeActionId`, `extraProps`, sidebar/topbar/chat props).",
+        "Configure ONE UI component binding mirroring WebPageComponentConfig.tsx: PascalCase `name`/`label`, `component` type, `variant`, `elements[]` (for multi-element cards/forms), `stateName` (exact variable NAME matching `stateObjects[].name` OR `localHooks[].name`, e.g. 'email' — NEVER a raw `hook-...` or `st-...` UUID, and never on buttons), `valueSourceType` ('local' for localHooks, 'store' for Zustand stores)/`valueStoreName`, `disabledStateName`/`loadingStateName`, `actionName` + `triggerEvent` (e.g. 'change' for inputs, 'click' for buttons), `visibilityRule` (`mode`, `stateName`, `compareValue`, `expression`), and `propMappings` (`labelBinding`, `valueBinding` set to the exact variable name like 'email' — NEVER a `hook-...` UUID, `valueStoreId: 'local:section:<sectionId>'` for section-local hooks, `onChangeActionId`, `extraProps`, sidebar/topbar/chat props).",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
       config,
     });

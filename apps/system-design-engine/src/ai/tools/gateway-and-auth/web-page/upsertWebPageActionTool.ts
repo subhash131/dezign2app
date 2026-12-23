@@ -15,6 +15,8 @@ import { isPlainObject, readPlainObjectArray } from "../helpers";
 import { detectAuthPageDomainPollution } from "./authPageGuard";
 import { resolveTargetWebPage } from "./sectionHelpers";
 import {
+  normalizeActionStepItem,
+  parseJsonIfString,
   pickNonEmptyString,
   stripNullishFields,
   webPageActionInputSchema,
@@ -53,6 +55,12 @@ function normalizeUpsertWebPageActionInput(raw: unknown): unknown {
   if (actionName) next.name = actionName;
   const trigger = pickNonEmptyString(next.event, next.trigger, next.eventName, next.on);
   if (trigger) next.event = trigger;
+
+  let rawSteps = parseJsonIfString(next.actionSteps ?? next.steps);
+  if (isPlainObject(rawSteps)) rawSteps = [rawSteps];
+  if (Array.isArray(rawSteps)) {
+    next.actionSteps = rawSteps.map(normalizeActionStepItem);
+  }
   return next;
 }
 
@@ -150,7 +158,20 @@ export const upsertWebPageActionTool = tool(
       pageLocalHooks,
       sectionHookRefs,
     });
-    const builtAction = builtActions[0]!;
+    const builtActionRaw = builtActions[0]!;
+    const existingActionMatch = prevActions.find(
+      (pa) =>
+        pa.id === builtActionRaw.id ||
+        (typeof pa.name === "string" &&
+          pa.name.trim().toLowerCase() === builtActionRaw.name.trim().toLowerCase()),
+    );
+    const prevActionSteps = Array.isArray(existingActionMatch?.actionSteps)
+      ? existingActionMatch.actionSteps
+      : [];
+    const builtAction =
+      builtActionRaw.actionSteps.length === 0 && prevActionSteps.length > 0
+        ? { ...builtActionRaw, actionSteps: prevActionSteps }
+        : builtActionRaw;
     const mergedActions = [
       ...prevActions.filter((pa) => pa.id !== builtAction.id),
       builtAction,

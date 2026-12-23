@@ -63,6 +63,13 @@ function normalizeAddWebPageActionInput(raw: unknown): unknown {
     next.componentType = COMPONENT_TYPE_ALIASES[lower] ?? lower;
   }
 
+  const authEmail = pickNonEmptyString(next.authEmailSource, next.email);
+  if (authEmail) next.authEmailSource = authEmail;
+  const authPassword = pickNonEmptyString(next.authPasswordSource, next.password);
+  if (authPassword) next.authPasswordSource = authPassword;
+  const authName = pickNonEmptyString(next.authNameSource, next.name);
+  if (authName && next.authOperation) next.authNameSource = authName;
+
   return next;
 }
 
@@ -196,6 +203,26 @@ const addWebPageActionSchema = z.object({
     .describe("Better Auth client operation (`authClient.*`) for auth UI buttons (e.g. 'signOut', 'signInEmail', 'signUpEmail', 'signInSocial')"),
   authProvider: z.string().optional().describe("OAuth provider when authOperation='signInSocial' (e.g. 'google', 'github')"),
   authCallbackUrl: z.string().optional().describe("Optional callback/redirect URL for Better Auth client call"),
+  authEmailSource: z
+    .union([z.string(), z.object({ kind: z.string() }).passthrough()])
+    .optional()
+    .describe("Email field variable name or source object for signInEmail/signUpEmail (e.g. 'email'; raw hook UUIDs are auto-resolved)"),
+  authPasswordSource: z
+    .union([z.string(), z.object({ kind: z.string() }).passthrough()])
+    .optional()
+    .describe("Password field variable name or source object for signInEmail/signUpEmail (e.g. 'password'; raw hook UUIDs are auto-resolved)"),
+  authNameSource: z
+    .union([z.string(), z.object({ kind: z.string() }).passthrough()])
+    .optional()
+    .describe("Name field variable name or source object for signUpEmail (e.g. 'name')"),
+  onSuccess: z
+    .string()
+    .optional()
+    .describe("Optional post-auth success route or redirect (e.g. '/chat' or 'redirect:/chat')"),
+  onError: z
+    .string()
+    .optional()
+    .describe("Optional error hook variable/ID or error toast message on auth failure (e.g. 'error' or 'Invalid credentials')"),
   websocketNodeId: z.string().optional().describe("Target WebSocketNode ID for websocket_emit"),
   websocketEmitterId: z
     .string()
@@ -311,13 +338,90 @@ export const addWebPageActionTool = tool(
         message: `Blocked placeholder or built-in Better Auth api_call route "${sanitizedInputRoute}". Use \`authOperation\` for Better Auth flows, \`hookCallMode\`/\`hookName\` for local hook updates (\`onChange\`), \`stateKey\`/\`stateStoreNodeId\` for Zustand store updates, or a real domain Service endpoint route.`,
       });
     }
+    const parsedSectionHooks = z
+      .array(hookItemSchema)
+      .safeParse(existingIdx >= 0 ? prevSections[existingIdx]?.localHooks : undefined);
+    const sectionLocalHooks: HookItem[] = parsedSectionHooks.success
+      ? parsedSectionHooks.data
+      : [];
+    const parsedPageHooks = z.array(hookItemSchema).safeParse(page.data?.localHooks);
+    const pageLocalHooks: HookItem[] = parsedPageHooks.success ? parsedPageHooks.data : [];
+    const sectionHookRefs: SectionHookRef[] =
+      existingIdx >= 0 && Array.isArray(prevSections[existingIdx]?.hookRefs)
+        ? (prevSections[existingIdx]!.hookRefs as SectionHookRef[])
+        : [];
+    const allLocalHooks = [...sectionLocalHooks, ...pageLocalHooks];
+    const resolveHookOrVarSource = (raw: unknown): FrontendFieldSource | undefined => {
+      if (raw === undefined || raw === null) return undefined;
+      if (typeof raw === "object" && !Array.isArray(raw)) {
+        return raw as FrontendFieldSource;
+      }
+      if (typeof raw !== "string" || !raw.trim()) return undefined;
+      const trimmed = raw.trim();
+      const matchedHook = allLocalHooks.find(
+        (h) => h.id === trimmed || h.name.trim().toLowerCase() === trimmed.toLowerCase(),
+      );
+      if (matchedHook) {
+        return { kind: "state_var", stateKey: matchedHook.name } as FrontendFieldSource;
+      }
+      return { kind: "state_var", stateKey: trimmed } as FrontendFieldSource;
+    };
+
     const rawSteps: FrontendActionStepLike[] = [];
     if (input.authOperation) {
+      const emailSource = resolveHookOrVarSource(input.authEmailSource);
+      const passwordSource = resolveHookOrVarSource(input.authPasswordSource);
+      const nameSource = resolveHookOrVarSource(input.authNameSource);
+      const onSuccessRoute = input.onSuccess
+        ? input.onSuccess.trim().replace(/^redirect:\s*/i, "")
+        : undefined;
+      const onSuccessSteps: FrontendActionStepLike[] =
+        onSuccessRoute && onSuccessRoute.startsWith("/")
+          ? [{ type: "navigation", targetRoute: onSuccessRoute }]
+          : [];
+      const onErrorRaw = input.onError?.trim();
+      const matchedErrorHook = onErrorRaw
+        ? allLocalHooks.find(
+            (h) => h.id === onErrorRaw || h.name.trim().toLowerCase() === onErrorRaw.toLowerCase(),
+          )
+        : undefined;
+      const onErrorSteps: FrontendActionStepLike[] = matchedErrorHook
+        ? [
+            {
+              type: "hook_call",
+              hookNodeId: sectionLocalHooks.some((h) => h.id === matchedErrorHook.id)
+                ? `local:section:${sectionId}`
+                : `local:page:${page.id}`,
+              hookId: matchedErrorHook.id,
+              hookName: matchedErrorHook.name,
+              hookCallMode: "setter",
+              hookValueSource: {
+                kind: "prev_response",
+                stepId: input.authOperation,
+                fieldPath: "error.message",
+              },
+            },
+          ]
+        : onErrorRaw
+          ? [
+              {
+                type: "notification",
+                notifyType: "toast",
+                notifyLevel: "error",
+                notifyMessage: onErrorRaw,
+              },
+            ]
+          : [];
       rawSteps.push({
         type: "auth",
         authOperation: input.authOperation,
         ...(input.authProvider ? { authProvider: input.authProvider } : {}),
         ...(input.authCallbackUrl ? { authCallbackUrl: input.authCallbackUrl } : {}),
+        ...(emailSource ? { authEmailSource: emailSource } : {}),
+        ...(passwordSource ? { authPasswordSource: passwordSource } : {}),
+        ...(nameSource ? { authNameSource: nameSource } : {}),
+        ...(onSuccessSteps.length > 0 ? { enableOnSuccess: true, onSuccessSteps } : {}),
+        ...(onErrorSteps.length > 0 ? { enableOnError: true, onErrorSteps } : {}),
       });
     }
     if (
@@ -386,19 +490,6 @@ export const addWebPageActionTool = tool(
         notifyMessage: input.notifyMessage,
       });
     }
-
-    const parsedSectionHooks = z
-      .array(hookItemSchema)
-      .safeParse(existingIdx >= 0 ? prevSections[existingIdx]?.localHooks : undefined);
-    const sectionLocalHooks: HookItem[] = parsedSectionHooks.success
-      ? parsedSectionHooks.data
-      : [];
-    const parsedPageHooks = z.array(hookItemSchema).safeParse(page.data?.localHooks);
-    const pageLocalHooks: HookItem[] = parsedPageHooks.success ? parsedPageHooks.data : [];
-    const sectionHookRefs: SectionHookRef[] =
-      existingIdx >= 0 && Array.isArray(prevSections[existingIdx]?.hookRefs)
-        ? (prevSections[existingIdx]!.hookRefs as SectionHookRef[])
-        : [];
 
     const builtSteps = enrichActionSteps(rawSteps, {
       nodes,
