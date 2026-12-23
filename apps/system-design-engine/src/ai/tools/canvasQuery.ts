@@ -23,6 +23,144 @@ import { resolveHandleLabel } from "../../graph/engine/formatters";
 import { buildGraph } from "../../graph/engine/builder";
 import { fetchStudioSummaryBlock } from "./gateway-and-auth/web-page/studioHelpers";
 
+function formatSourcePreview(src: unknown): string {
+  if (!src || typeof src !== "object") return "?";
+  const s = src as Record<string, unknown>;
+  switch (s.kind) {
+    case "literal":
+      return JSON.stringify(String(s.value ?? ""));
+    case "event_target": {
+      const ref = String(s.targetRef || "currentTarget");
+      const prop = String(s.propPath || "value");
+      return ref === "event" ? `e.${prop}` : `e.${ref}.${prop}`;
+    }
+    case "state_var":
+      return s.storeName
+        ? `${String(s.storeName)}.${String(s.stateKey || "")}`
+        : `state.${String(s.stateKey || "")}`;
+    case "user_input":
+      return s.fieldName ? `input.${String(s.fieldName)}` : "state";
+    case "prev_response":
+      return s.fieldPath ? `step.${String(s.fieldPath)}` : "step";
+    case "route_param":
+      return `params.${String(s.paramName || "")}`;
+    case "query_param":
+      return `query.${String(s.paramName || "")}`;
+    case "local_storage":
+      return `localStorage.${String(s.key || "")}`;
+    case "session_storage":
+      return `sessionStorage.${String(s.key || "")}`;
+    case "cookie":
+      return `cookie.${String(s.cookieName || "")}`;
+    case "auth_token":
+      return "auth.token";
+    case "realtime_payload":
+      return s.fieldPath ? `stream.${String(s.fieldPath)}` : "stream";
+    default:
+      return String(s.kind || "?");
+  }
+}
+
+function formatActionStepSummary(step: unknown): string {
+  if (!step || typeof step !== "object") return "step";
+  const st = step as Record<string, unknown>;
+  const type = String(st.type || "step");
+
+  if (type === "auth") {
+    const op = typeof st.authOperation === "string" ? st.authOperation : "auth";
+    const hasSuccess =
+      (Array.isArray(st.onSuccessSteps) && st.onSuccessSteps.length > 0) ||
+      Boolean(st.authCallbackUrl);
+    const hasError = Array.isArray(st.onErrorSteps) && st.onErrorSteps.length > 0;
+    const detailParts = [`op=${op}`];
+    if (op === "signInEmail" || op === "signUpEmail") {
+      detailParts.push(
+        `email=${st.authEmailSource ? formatSourcePreview(st.authEmailSource) : "MISSING"}`,
+      );
+      detailParts.push(
+        `password=${st.authPasswordSource ? formatSourcePreview(st.authPasswordSource) : "MISSING"}`,
+      );
+      if (op === "signUpEmail") {
+        detailParts.push(
+          `name=${st.authNameSource ? formatSourcePreview(st.authNameSource) : "MISSING"}`,
+        );
+      }
+    } else if (op === "signInSocial") {
+      detailParts.push(`provider=${String(st.authProvider || "google")}`);
+    } else if (op === "setActiveOrg" || op === "leaveOrg") {
+      detailParts.push(
+        `orgId=${st.authOrgIdSource ? formatSourcePreview(st.authOrgIdSource) : "MISSING"}`,
+      );
+    }
+    detailParts.push(`onSuccess=${hasSuccess ? "configured" : "MISSING"}`);
+    detailParts.push(`onError=${hasError ? "configured" : "MISSING"}`);
+    return `auth(${detailParts.join(", ")})`;
+  }
+
+  if (type === "hook_call") {
+    const hookName = String(st.hookName || "hook");
+    const mode = String(st.hookCallMode || "call");
+    if (mode === "setter") {
+      const setter =
+        (typeof st.hookSetterName === "string" && st.hookSetterName.trim()) ||
+        `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`;
+      return `hook_call(${setter}(${formatSourcePreview(st.hookValueSource)}))`;
+    }
+    if (mode === "dispatch") {
+      return `hook_call(dispatch:${String(st.hookActionName || "ACTION")})`;
+    }
+    const argCount = Array.isArray(st.hookBindings) ? st.hookBindings.length : 0;
+    return `hook_call(${hookName}(${argCount} args))`;
+  }
+
+  if (type === "state_mutation") {
+    const key = String(st.stateKey || "state");
+    const op = String(st.stateActionName || st.stateUpdateType || "set");
+    return `state_mutation(${key}.${op}${st.stateValueSource ? `(${formatSourcePreview(st.stateValueSource)})` : ""})`;
+  }
+
+  if (type === "api_call") {
+    const ep = String(st.endpointId || "endpoint");
+    const count = Array.isArray(st.requestBindings) ? st.requestBindings.length : 0;
+    return `api_call(${ep}, bindings=${count})`;
+  }
+
+  if (type === "navigation") {
+    return `navigation(${String(st.targetRoute || "/")})`;
+  }
+
+  if (type === "notification") {
+    return `notification(${String(st.notifyLevel || "info")})`;
+  }
+
+  if (type === "variable") {
+    const varName = String(st.outputVariable || "var");
+    return `variable(${varName}=${formatSourcePreview(st.variableSource)})`;
+  }
+
+  if (type === "transform") {
+    const fn = String(st.transformerName || (st.functionRef as Record<string, unknown> | undefined)?.name || "transform");
+    return `transform(${fn})`;
+  }
+
+  if (type === "browser_storage") {
+    return `browser_storage(${String(st.storageEngine || "localStorage")}.${String(st.storageOperation || "set")}(${String(st.storageKey || "")}))`;
+  }
+
+  if (type === "update_query_params") {
+    const updates = Array.isArray(st.queryParamsUpdates) ? st.queryParamsUpdates.length : 0;
+    return updates > 1
+      ? `update_query_params(${updates} params)`
+      : `update_query_params(${String(st.queryParamKey || "param")})`;
+  }
+
+  if (type === "condition") {
+    return `condition(${String(st.conditionExpr || "expr")})`;
+  }
+
+  return type;
+}
+
 /**
  * Traverses `webPage` nodes' `sections[]` to produce a compact structural
  * breakdown of stateObjects, hooks, componentBindings, actions, and wired edges
@@ -172,26 +310,7 @@ export function formatWebPageSectionTraversal(
           `      actions: ${sec.actions
             .map((a) => {
               const steps = (a.actionSteps || [])
-                .map((s) => {
-                  if (s.type === "auth") {
-                    const st = s as Record<string, unknown>;
-                    const op = typeof st.authOperation === "string" ? st.authOperation : "auth";
-                    const hasSuccess =
-                      (Array.isArray(st.onSuccessSteps) && st.onSuccessSteps.length > 0) ||
-                      Boolean(st.authCallbackUrl);
-                    const hasError =
-                      Array.isArray(st.onErrorSteps) && st.onErrorSteps.length > 0;
-                    const detailParts = [
-                      `op=${op}`,
-                      `email=${st.authEmailSource ? "bound" : "MISSING"}`,
-                      `password=${st.authPasswordSource ? "bound" : "MISSING"}`,
-                      `onSuccess=${hasSuccess ? "configured" : "MISSING"}`,
-                      `onError=${hasError ? "configured" : "MISSING"}`,
-                    ];
-                    return `auth(${detailParts.join(", ")})`;
-                  }
-                  return s.type;
-                })
+                .map((s) => formatActionStepSummary(s))
                 .join("->");
               const outHandle = getWebPageActionOutHandle(a.id);
               const targets = edges

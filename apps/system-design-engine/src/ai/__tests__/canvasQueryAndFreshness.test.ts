@@ -335,7 +335,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(traversed).toContain('Section "Message Composer"');
     expect(traversed).toContain("states: messages:ChatMessage[]");
     expect(traversed).toContain("components: input");
-    expect(traversed).toContain("actions: sendMessage[click](api_call->state_mutation)");
+    expect(traversed).toContain("actions: sendMessage[click](api_call(ep-send, bindings=0)->state_mutation(messages.set))");
     expect(traversed).not.toContain("svc-msg");
 
     const pageTraversed = await traverseCanvasGraphTool.invoke(
@@ -904,5 +904,74 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       snapshot.rawEdges,
     );
     expect(traversal).toContain('webApp="Main WebApp"(auth=CONNECTED:"BetterAuth Server")');
+  });
+
+  it("formats hook_call, navigation, and auth step details accurately in formatWebPageSectionTraversal and recognizes upsert_web_page_action as a WebPage/Auth batch tool", async () => {
+    const { formatWebPageSectionTraversal } = await import("../tools/canvasQuery");
+    const { isWebPageOrAuthToolBatch } = await import("../agent/nodes/audit");
+
+    const traversal = formatWebPageSectionTraversal([
+      {
+        id: "page-login",
+        type: "webPage",
+        data: {
+          route: "/login",
+          accessType: "public",
+          zoneId: "public",
+          sections: [
+            {
+              id: "sec-1",
+              name: "Login Form",
+              actions: [
+                {
+                  id: "act-email",
+                  name: "onEmailChange",
+                  event: "change",
+                  actionSteps: [
+                    {
+                      id: "st-1",
+                      order: 1,
+                      type: "hook_call",
+                      hookName: "email",
+                      hookCallMode: "setter",
+                      hookSetterName: "setEmail",
+                      hookValueSource: {
+                        kind: "event_target",
+                        targetRef: "currentTarget",
+                        propPath: "value",
+                      },
+                    },
+                  ],
+                },
+                {
+                  id: "act-oauth",
+                  name: "googleLogin",
+                  event: "click",
+                  actionSteps: [
+                    {
+                      id: "st-2",
+                      order: 1,
+                      type: "auth",
+                      authOperation: "signInSocial",
+                      authProvider: "google",
+                      authCallbackUrl: "/dashboard",
+                      onErrorSteps: [{ id: "err-1", order: 1, type: "notification" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+
+    expect(traversal).toContain("hook_call(setEmail(e.currentTarget.value))");
+    expect(traversal).toContain(
+      "auth(op=signInSocial, provider=google, onSuccess=configured, onError=configured)",
+    );
+    expect(traversal).not.toContain("email=MISSING");
+    expect(isWebPageOrAuthToolBatch(["upsert_web_page_action"])).toBe(true);
+    expect(isWebPageOrAuthToolBatch(["upsert_web_page_component"])).toBe(true);
   });
 });

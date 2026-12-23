@@ -224,6 +224,15 @@ export const upsertWebPageActionTool = tool(
       removedHookRefs: [],
     });
 
+    const prevBindings =
+      existingIdx >= 0 ? readPlainObjectArray(prevSection?.componentBindings) : [];
+    const hasBoundComponent = prevBindings.some(
+      (cb) =>
+        cb.actionId === builtAction.id ||
+        (typeof cb.actionName === "string" &&
+          cb.actionName.trim().toLowerCase() === builtAction.name.trim().toLowerCase()),
+    );
+
     return JSON.stringify({
       ok: true,
       webPageNodeId: page.id,
@@ -236,13 +245,18 @@ export const upsertWebPageActionTool = tool(
       },
       wiredEndpoints,
       ...(unmatchedApiCalls.length > 0 ? { unmatchedApiCalls } : {}),
+      ...(!hasBoundComponent
+        ? {
+            unboundComponentHint: `No componentBindings[] entry in section "${sectionName}" references action "${builtAction.name}" (${builtAction.id}). If you are adding a UI control (e.g. a login button), call \`upsert_web_page_component\` to bind it to \`actionId: "${builtAction.id}"\` — do NOT remove and recreate this action.`,
+          }
+        : {}),
       message: `Upserted action "${builtAction.name}" (${builtAction.event}, steps=${builtAction.actionSteps.length}) in section "${sectionName}" on WebPage "${String(page.data?.label || page.id)}".`,
     });
   },
   {
     name: "upsert_web_page_action",
     description:
-      "Full-fidelity single-action upsert mirroring WebPageEventConfig.tsx. Supports every trigger event (onMount, unmount, effect, interval, paramChange, visibilityChange, beforeUnload, click, submit, change, input, focus, blur, hover, keydown, keyup, navigateToPage), eventHandlerConfig (preventDefault, stopPropagation, stopImmediatePropagation, capture, passive, once, onlySelf, primaryButtonOnly, ignoreWhilePending, ignoreComposing, keyFilter, modifiers, defaultTargetRef), mountConfig, effectConfig, intervalConfig, paramChangeConfig, unmountConfig, sseConfig/wsConfig/webRtcConfig/pollingConfig, navigationCondition/conditionCode, and all 19 declarative actionSteps[] types without touching sibling states or components.",
+      "Full-fidelity single-action upsert mirroring WebPageEventConfig.tsx. Updates `sections[].actions[]` in-place (pass `id` to update an existing action rather than removing and recreating it; UI buttons/inputs are bound separately via `upsert_web_page_component`). Supports every trigger event (onMount, unmount, effect, interval, paramChange, visibilityChange, beforeUnload, click, submit, change, input, focus, blur, hover, keydown, keyup, navigateToPage), eventHandlerConfig (preventDefault, stopPropagation, stopImmediatePropagation, capture, passive, once, onlySelf, primaryButtonOnly, ignoreWhilePending, ignoreComposing, keyFilter, modifiers, defaultTargetRef), mountConfig, effectConfig, intervalConfig, paramChangeConfig, unmountConfig, sseConfig/wsConfig/webRtcConfig/pollingConfig, navigationCondition/conditionCode, and all 19 declarative actionSteps[] types without touching sibling states or components.",
     schema: z.preprocess(normalizeUpsertWebPageActionInput, upsertWebPageActionBaseSchema),
   },
 );
