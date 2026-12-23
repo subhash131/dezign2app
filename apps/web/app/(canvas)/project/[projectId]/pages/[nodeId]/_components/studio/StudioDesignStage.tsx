@@ -436,6 +436,7 @@ export function StudioDesignStage({
         label: `${effectiveSelectedIds.length} selected`,
         meta: "Cmd/Ctrl+G to Group",
         locked: false,
+        showInteraction: false,
       };
     }
     if (!selectedStudioNode) return null;
@@ -468,8 +469,11 @@ export function StudioDesignStage({
       label: selectedStudioNode.label || selectedStudioNode.name,
       meta: `${kindLabel} (${wMode}×${hMode})`,
       locked: Boolean(selectedStudioNode.locked),
+      showInteraction:
+        selectedStudioNode.id !== studioRoot.id &&
+        (selectedStudioNode.nodeType === "component" || Boolean(selectedStudioNode.linkTo)),
     };
-  }, [isMultiSelected, effectiveSelectedIds.length, selectedStudioNode, viewport]);
+  }, [isMultiSelected, effectiveSelectedIds.length, selectedStudioNode, studioRoot.id, viewport]);
 
   const queryArtboardNodeElement = useCallback(
     (artboardId: string, nodeId: string): HTMLElement | null => {
@@ -1877,6 +1881,13 @@ export function StudioDesignStage({
               selectedLabel={selectedOverlayInfo?.label}
               selectedMeta={selectedOverlayInfo?.meta}
               selectedLocked={selectedOverlayInfo?.locked}
+              selectedShowInteraction={!showInlineSelection && Boolean(selectedOverlayInfo?.showInteraction)}
+              onClickInteraction={(rect) => {
+                const target = findStudioNodeById(studioRoot, rect.nodeId);
+                if (target?.nodeType === "component" && target.interactionKind === "overlay") {
+                  onOpenOverlay(target.id);
+                }
+              }}
               canResize={canResizeSelected}
               activeLiveBox={activeLiveBox}
               dropTarget={dropTarget}

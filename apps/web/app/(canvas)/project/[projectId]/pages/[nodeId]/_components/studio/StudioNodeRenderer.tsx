@@ -987,8 +987,9 @@ export function StudioNodeRenderer({
         </div>
       )}
 
-      {/* Interaction Lightning Pill (positioned away from East resize handle) */}
-      {isSelected &&
+      {/* Interaction Lightning Pill (legacy inline mode; overlay mode renders it on the selection box) */}
+      {showInlineSelection &&
+        isSelected &&
         !isRoot &&
         (node.nodeType === "component" || Boolean(node.linkTo)) && (
           <button

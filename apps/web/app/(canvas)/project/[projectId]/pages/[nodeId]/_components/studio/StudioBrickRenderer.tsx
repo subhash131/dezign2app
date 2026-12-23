@@ -255,6 +255,7 @@ export function StudioBrickRenderer({
     return (
       <motion.div
         key={`${binding.id}-${motionReplayKey}`}
+        data-studio-brick-root="true"
         className={cn("w-full h-full min-w-0 min-h-0 overflow-visible", extraClassName)}
         style={wrapperStyle}
         {...motionProps}
@@ -266,6 +267,7 @@ export function StudioBrickRenderer({
 
   return (
     <div
+      data-studio-brick-root="true"
       className={cn("w-full h-full min-w-0 min-h-0 overflow-visible", extraClassName)}
       style={wrapperStyle}
     >

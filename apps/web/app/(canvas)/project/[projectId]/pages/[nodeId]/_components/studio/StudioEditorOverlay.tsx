@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Lock } from "lucide-react";
+import { Lock, Zap } from "lucide-react";
 import type { MeasuredOverlayRect } from "./useStudioOverlayMeasurements";
 import type {
   ActiveLiveBoxOverride,
@@ -16,6 +16,8 @@ export interface StudioEditorOverlayProps {
   selectedLabel?: string | null;
   selectedMeta?: string | null;
   selectedLocked?: boolean;
+  selectedShowInteraction?: boolean;
+  onClickInteraction?: (rect: MeasuredOverlayRect) => void;
   canResize?: boolean;
   activeLiveBox?: ActiveLiveBoxOverride | null;
   dropTarget?: StudioDropTarget | null;
@@ -119,6 +121,8 @@ export function StudioEditorOverlay({
   selectedLabel,
   selectedMeta,
   selectedLocked = false,
+  selectedShowInteraction = false,
+  onClickInteraction,
   canResize = false,
   activeLiveBox = null,
   dropTarget = null,
@@ -278,6 +282,20 @@ export function StudioEditorOverlay({
               >
                 {liveHudText}
               </div>
+            )}
+
+            {selectedShowInteraction && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClickInteraction?.(rect);
+                }}
+                title="Interaction / Link / Motion"
+                className="pointer-events-auto absolute -top-2.5 right-2 z-[10035] w-5 h-5 rounded-full bg-background border border-violet-500 text-violet-400 shadow flex items-center justify-center hover:bg-violet-600 hover:text-white transition-colors cursor-pointer"
+              >
+                <Zap className="w-2.5 h-2.5" />
+              </button>
             )}
 
             {showHandles &&
