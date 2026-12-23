@@ -225,22 +225,24 @@ export function ProjectCanvasLayout({
               />
             </div>
 
-            {/* Right: AI Assistant Sidebar in GraphView, or spacer matching AiPanel in LangGraph */}
-            {!isLangGraph && !isPageEditor ? (
+            {/* Right: AI Assistant Sidebar (kept mounted across sub-routes so active streams aren't aborted), or spacer matching AiPanel in LangGraph */}
+            <div
+              className={!isLangGraph && !isPageEditor ? "contents" : "hidden"}
+              aria-hidden={isLangGraph || isPageEditor || undefined}
+            >
               <AiPanel
                 projectId={projectId}
                 isOpen={aiPanelOpen}
                 onClose={() => setAiPanelOpen(false)}
                 setView={handleAiSetView}
               />
-            ) : isLangGraph ? (
-              aiPanelOpen && (
-                <div
-                  style={{ width: `${aiPanelWidth}px` }}
-                  className="shrink-0 pointer-events-none"
-                />
-              )
-            ) : null}
+            </div>
+            {isLangGraph && aiPanelOpen && (
+              <div
+                style={{ width: `${aiPanelWidth}px` }}
+                className="shrink-0 pointer-events-none"
+              />
+            )}
           </div>
         </div>
 

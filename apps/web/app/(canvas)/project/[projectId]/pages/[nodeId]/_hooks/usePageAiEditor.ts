@@ -6,6 +6,7 @@ import { api } from "@workspace/backend/_generated/api";
 import { Id, Doc } from "@workspace/backend/_generated/dataModel";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { normalizeSystemDesignEngineUrl } from "@/lib/ai/engineUrl";
+import { authClient } from "@/lib/auth-client";
 import { toast } from "sonner";
 import {
   JSONValue,
@@ -16,6 +17,17 @@ import {
 import { Message } from "../_components/PageAiPanel";
 import { ResolvedCodeResult } from "./usePageCodeSync";
 import { log } from "@/lib/logger";
+
+async function getConvexAuthToken(): Promise<string | undefined> {
+  try {
+    const tokenRes = await authClient.convex.token({
+      fetchOptions: { throw: false },
+    });
+    return tokenRes?.data?.token || undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 interface UsePageAiEditorOptions {
   projectId: string;
@@ -85,16 +97,7 @@ export function usePageAiEditor({
     if (engineBaseUrl) {
       void (async () => {
         try {
-          let token: string | undefined;
-          try {
-            const tokenRes = await fetch("/api/auth/token");
-            if (tokenRes.ok) {
-              const tokenData = await tokenRes.json();
-              token = tokenData.token;
-            }
-          } catch {
-            // Non-blocking token fetch
-          }
+          const token = await getConvexAuthToken();
           const res = await fetch(`${engineBaseUrl}/page-editor/stop`, {
             method: "POST",
             headers: {
@@ -195,17 +198,8 @@ export function usePageAiEditor({
               ? node.data.pageSourceCode
               : "");
 
-      // 2. Fetch Better Auth token for authenticated Convex operations in engine
-      let token: string | undefined = undefined;
-      try {
-        const tokenRes = await fetch("/api/auth/token");
-        if (tokenRes.ok) {
-          const tokenData = await tokenRes.json();
-          token = tokenData.token;
-        }
-      } catch (e) {
-        console.warn("[PageEditor] Non-blocking auth token fetch skipped:", e);
-      }
+      // 2. Fetch Convex Better Auth JWT for engine and Convex operations
+      const token = await getConvexAuthToken();
 
       // 3. Format chat history for context
       const chatHistory = (convexMessages || []).map((m) => ({
@@ -238,7 +232,10 @@ export function usePageAiEditor({
 
       const response = await fetch(engineUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         signal: abortController.signal,
         body: JSON.stringify({
           nodeId,
@@ -258,7 +255,12 @@ export function usePageAiEditor({
       });
 
       if (!response.ok || !response.body) {
-        throw new Error(`Engine error: ${response.status} ${response.statusText}`);
+        const errorText = await response.text().catch(() => "");
+        throw new Error(
+          errorText
+            ? `Engine error: ${response.status} ${response.statusText} - ${errorText}`
+            : `Engine error: ${response.status} ${response.statusText}`,
+        );
       }
 
       const reader = response.body.getReader();
