@@ -55,6 +55,7 @@ import {
   formatDirectEditPlanDirective,
   reconcileDirectEditStepsWithToolOutcomes,
 } from "../directEditPlanner";
+import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
 
 function resolveReflectTools(params: {
   directEditDomains?: readonly SpecialistAgentKind[];
@@ -167,10 +168,21 @@ export function createReflectNode(llm: SupportedChatModel) {
           isWebPageOrAuthEdit,
         })
       : auditCanvasInvariants(snapshot);
-    const currentCanvasState = formatSnapshotCanvasState(snapshot, {
+    const studioSummary = await fetchStudioSummaryBlock({
+      convex: state.convexUrl ? getConvexClient(state) : null,
+      projectId: state.projectId,
+      nodes,
+    });
+    const baseCanvasState = formatSnapshotCanvasState(snapshot, {
       includeToon: false,
     });
-    const topologyCanvasState = formatSnapshotTopologyState(snapshot);
+    const currentCanvasState = studioSummary
+      ? `${baseCanvasState}${studioSummary}`
+      : baseCanvasState;
+    const baseTopologyState = formatSnapshotTopologyState(snapshot);
+    const topologyCanvasState = studioSummary
+      ? `${baseTopologyState}${studioSummary}`
+      : baseTopologyState;
 
     const stageClosingInstruction = "";
 

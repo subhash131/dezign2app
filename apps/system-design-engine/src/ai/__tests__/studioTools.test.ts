@@ -98,6 +98,9 @@ import {
   upsertStudioTreeTool,
 } from "../tools";
 import { formatStudioComponentCatalog } from "../ui-agent/componentRegistry";
+import { fetchStudioSummaryBlock } from "../tools/gateway-and-auth/web-page/studioHelpers";
+import { formatCanvasState } from "../utils";
+import { ConvexHttpClient } from "convex/browser";
 
 const toolConfig = {
   configurable: {
@@ -475,5 +478,89 @@ describe("Webpage Studio v2 AI Tools", () => {
     if (cardNode?.nodeType === "component") {
       expect(cardNode.slots?.content?.children.some((c) => c.id === "btn_1")).toBe(true);
     }
+  });
+
+  it("exposes Studio v2 components via fetchStudioSummaryBlock and section componentBindings in topology mode", async () => {
+    await upsertStudioTreeTool.invoke(
+      {
+        webPageNodeId: "page_home",
+        mode: "replace_root",
+        rootFrame: {
+          name: "Auth Card",
+          nodeType: "frame",
+          children: [
+            {
+              id: "input_email",
+              name: "Email Input",
+              nodeType: "component",
+              componentType: "input",
+              valueStateName: "email",
+            },
+            {
+              id: "btn_signin",
+              name: "Sign In",
+              nodeType: "component",
+              componentType: "button",
+              actionName: "signIn",
+            },
+          ],
+        },
+      },
+      toolConfig,
+    );
+
+    const studioSummary = await fetchStudioSummaryBlock({
+      convex: new ConvexHttpClient("https://mock.convex.cloud"),
+      projectId: "proj_1",
+      nodes: [
+        {
+          id: "page_home",
+          type: "webPage",
+          data: { label: "/login", route: "/login" },
+        },
+      ],
+    });
+
+    expect(studioSummary).toContain("WEBPAGE STUDIO V2 UI TREES");
+    expect(studioSummary).toContain('[input:input_email]');
+    expect(studioSummary).toContain('state=email');
+    expect(studioSummary).toContain('[button:btn_signin]');
+    expect(studioSummary).toContain('action=signIn');
+
+    const topology = formatCanvasState(
+      {
+        nodes: [
+          {
+            id: "page_home",
+            nodeId: "page_home",
+            type: "webPage",
+            position: { x: 0, y: 0 },
+            data: {
+              label: "/login",
+              route: "/login",
+              sections: [
+                {
+                  id: "sec_main",
+                  name: "Main Content",
+                  actions: [{ id: "act_1", name: "signIn", event: "submit", actionSteps: [] }],
+                  stateObjects: [],
+                  componentBindings: [
+                    { id: "c1", name: "emailInput", componentType: "input" },
+                    { id: "c2", name: "submitBtn", componentType: "button" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+        edges: [],
+        endpoints: [],
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      },
+      { detail: "topology", includeToon: false },
+    );
+    expect(topology).toContain("components=[input:emailInput,button:submitBtn]");
   });
 });

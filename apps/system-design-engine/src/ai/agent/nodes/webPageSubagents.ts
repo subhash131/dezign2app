@@ -59,7 +59,9 @@ import {
   fetchProjectStudioState,
   isLayoutWebPageNode,
   resolveStudioRootForNode,
+  summarizeStudioNodesForPrompt,
 } from "../../tools/gateway-and-auth/web-page/studioHelpers";
+import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
 import type { fetchCanvasElements } from "../../utils";
 import {
   compactCanvasTextToTopology,
@@ -199,7 +201,7 @@ STRICT RULES:
     systemPrompt: `You are the **WebPage Actions, Sections, State Mapping & Component Bindings Subagent**.
 You own ONLY \`sections[]\` (\`stateObjects[]\`, \`componentBindings[]\`, \`actions[]\`/\`actionSteps[]\`, \`localHooks[]\`, \`hookRefs[]\`) and page \`localHooks[]\` on \`${BACKEND_NODE_WEB_PAGE}\`.
 STRICT RULES:
-1. **TARGET THE EXACT WEBPAGE**: Always pass the exact \`webPageNodeId\` of the page you are editing. NEVER mix state, hooks, or actions from one page onto another page!
+1. **INSPECT & TRAVERSE SECTIONS FIRST**: When editing an existing \`webPage\`, call \`get_node_details\` or \`traverse_canvas_graph\` on \`webPageNodeId\` first to traverse its existing \`sections[]\` (\`stateObjects[]\`, \`localHooks[]\`, \`hookRefs[]\`, \`componentBindings[]\`, \`actions[]\`, and connected stores/hooks/endpoints) so you understand what is already on the page and reuse existing section IDs cleanly. Always pass the exact \`webPageNodeId\` of the page you are editing and NEVER mix state, hooks, or actions from one page onto another page!
 2. **AUTH PAGE RULES (CRITICAL)**:
    - On \`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`, or \`isAuthPage: true\`: ALWAYS ensure a working auth submit action exists with declarative \`type: "auth"\` \`actionSteps[]\` (\`authOperation: "signInEmail"\` on login, \`"signUpEmail"\` on signup/register, plus \`"signInSocial"\` if OAuth is used) bound to auth fields (\`email\`, \`password\`, \`name\`). NEVER use \`api_call\` to \`/api/auth/*\`.
    - NEVER add chat/messaging or unrelated domain state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages — and remove any stray non-auth hooks/state if present.
@@ -405,38 +407,6 @@ const webPageVerifyResponseSchema = z.object({
   summary: z.string().optional(),
 });
 
-function summarizeStudioNodesForArchitect(
-  node: StudioNode,
-  depth = 0,
-  lines: string[] = [],
-): string[] {
-  if (lines.length >= 40) return lines;
-  const indent = "  ".repeat(depth);
-  if (node.nodeType === "frame") {
-    lines.push(
-      `${indent}- [frame:${node.id}] "${node.name || node.label || "Frame"}" (${node.frameLayout?.display || "stack-v"})`,
-    );
-    for (const child of node.children || []) {
-      summarizeStudioNodesForArchitect(child, depth + 1, lines);
-    }
-  } else if (node.nodeType === "children-slot") {
-    lines.push(`${indent}- [children-slot:${node.id}]`);
-  } else if (node.nodeType === "component") {
-    const bindings = [
-      node.actionName ? `action=${node.actionName}` : "",
-      node.valueStateName ? `state=${node.valueStateName}` : "",
-      node.disabledStateName ? `disabled=${node.disabledStateName}` : "",
-      node.loadingStateName ? `loading=${node.loadingStateName}` : "",
-    ]
-      .filter(Boolean)
-      .join(", ");
-    lines.push(
-      `${indent}- [${node.componentType}:${node.id}] "${node.label || node.name || node.componentType}"${bindings ? ` (${bindings})` : ""}`,
-    );
-  }
-  return lines;
-}
-
 function collectStudioComponentBindings(
   node: StudioNode,
   out: Array<{
@@ -495,6 +465,7 @@ function isPrimitiveTsTypeName(rawType: string | undefined): boolean {
 
 interface WebPageAuditReport {
   issues: string[];
+  sectionSummaryBlock: string;
   studioSummaryBlock: string;
 }
 
@@ -505,10 +476,10 @@ async function runProgrammaticWebPageAudit(params: {
 }): Promise<WebPageAuditReport> {
   const { state, snapshot, targetNodeIds } = params;
   if (!snapshot) {
-    return { issues: [], studioSummaryBlock: "" };
+    return { issues: [], sectionSummaryBlock: "", studioSummaryBlock: "" };
   }
 
-  const { nodes } = snapshotToCanvasRecords(snapshot);
+  const { nodes, edges } = snapshotToCanvasRecords(snapshot);
   const webPages = nodes.filter((n) => n.type === "webPage");
   const targetPages =
     targetNodeIds && targetNodeIds.length > 0
@@ -719,15 +690,21 @@ async function runProgrammaticWebPageAudit(params: {
           );
         }
       }
-      const lines = summarizeStudioNodesForArchitect(root);
+      const lines = summarizeStudioNodesForPrompt(root);
       studioSummaries.push(
         `Studio Tree for "${pageLabel}" (${page.id}):\n${lines.join("\n")}`,
       );
     }
   }
 
+  const sectionTraversal = formatWebPageSectionTraversal(
+    targetPages.length > 0 ? [...targetPages, ...nodes.filter((n) => n.type !== "webPage")] : nodes,
+    edges,
+  );
+
   return {
     issues,
+    sectionSummaryBlock: sectionTraversal ? `\n\n${sectionTraversal}` : "",
     studioSummaryBlock:
       studioSummaries.length > 0 ? `\n\n${studioSummaries.join("\n\n")}` : "",
   };
@@ -887,13 +864,13 @@ export async function runWebPageCoordinatorStep({
             `You are the **WebPage Architect**, supervising a closed-loop team of focused WebPage subagents.
 Your job is to:
 1. Understand the user / system-architect requirement for the WebPage(s).
-2. Think through ALL linked items needed for a complete, type-safe, interactive page:
+2. Think through ALL linked items needed for a complete, type-safe, interactive page (deciding which interactable UI components and bindings are warranted for the feature, including auth pages like \`/login\` or \`/signup\` when custom form inputs/buttons/actions should be modeled on the canvas):
    - \`routeAndAccess\`: Page route/params/access/layout/\`page_ref\`
    - \`stateAndTypes\`: \`TypesNode\` custom DTOs/interfaces/enums, \`StateStoreNode\` variables & store actions, \`BrowserStorageNode\`, and state/type edges
    - \`hooks\`: App/Zone \`HookNode\` or page/section \`localHooks[]\`
-   - \`sectionsAndActions\`: \`sections[]\`, rendered \`stateObjects[]\` bound to \`storeId\`+\`fieldId\`+\`customTypeId\`, \`componentBindings[]\`, and declarative \`actions[]\` + \`actionSteps[]\` (\`onMount\`, \`effect\`, \`interval\`, \`paramChange\`, \`unmount\`, \`click\`, \`submit\`, \`scope: "item"\`)
+   - \`sectionsAndActions\`: \`sections[]\`, rendered \`stateObjects[]\` bound to \`storeId\`+\`fieldId\`+\`customTypeId\`, interactable \`componentBindings[]\` (inputs, buttons, cards, tables, forms, etc.), and declarative \`actions[]\` + \`actionSteps[]\` (\`onMount\`, \`effect\`, \`interval\`, \`paramChange\`, \`unmount\`, \`click\`, \`submit\`, \`scope: "item"\`)
    - \`realtimeAndCleanup\`: \`websocketListeners[]\`, \`webrtcListeners[]\`, \`realtimeConnections[]\`, \`unmountCleanup\`
-   - \`studioDesign\`: Webpage Studio v2 UI (\`WebpageStudioWorkspace\` layout frames, components, responsive styles, bindings, themeTokens)
+   - \`studioDesign\`: Webpage Studio v2 UI (\`WebpageStudioWorkspace\` layout frames, interactable components, responsive styles, bindings, themeTokens)
 3. Dispatch ONE subagent at a time with exact node IDs, routes, store/type names, and clear instructions.
 4. Choose \`"action": "verify"\` once all required subagents have implemented the linked items and any programmatic audit issues are resolved.
 
@@ -909,7 +886,7 @@ Completed WebPage Subagent Steps:
 ${priorSummaries.length > 0 ? priorSummaries.map((s, i) => `${i + 1}. ${s}`).join("\n") : "(none yet)"}
 
 Live Canvas Topology:
-${activeTopology}${audit.studioSummaryBlock}
+${activeTopology}${audit.sectionSummaryBlock}${audit.studioSummaryBlock}
 
 Return ONLY valid JSON:
 {
@@ -1009,7 +986,7 @@ Inspect the user requirement, WebPage Architect Plan, programmatic audit finding
 Verify that:
 1. All requested routes/access rules are configured cleanly.
 2. Required TypesNode schemas, StateStoreNode variables, and section \`stateObjects[]\` type mappings are consistent.
-3. Required hooks, UI \`componentBindings[]\`, and declarative \`actions[]\` + \`actionSteps[]\` (\`onMount\`/\`effect\`/\`click\`/\`submit\`/etc.) are complete and wired.
+3. Required hooks, interactable UI \`componentBindings[]\`, and declarative \`actions[]\` + \`actionSteps[]\` (\`onMount\`/\`effect\`/\`click\`/\`submit\`/etc.) match what is needed for this feature/page and are wired cleanly.
 4. Realtime listeners / unmount cleanup and Studio v2 UI (\`WebpageStudioWorkspace\`) match the request when applicable.
 
 Assigned Task: ${task.instruction}${targetHint}
@@ -1022,7 +999,7 @@ Programmatic Audit Findings:
 ${audit.issues.length > 0 ? audit.issues.map((i) => `- ${i}`).join("\n") : "- none"}
 
 Live Canvas Topology:
-${activeTopology}${audit.studioSummaryBlock}
+${activeTopology}${audit.sectionSummaryBlock}${audit.studioSummaryBlock}
 
 Return ONLY valid JSON:
 {

@@ -415,3 +415,93 @@ export function summarizeStudioTree(
   }
   return base;
 }
+
+/**
+ * Formats a Studio v2 node tree as concise indented lines for LLM architect,
+ * verifier, and chat prompts.
+ */
+export function summarizeStudioNodesForPrompt(
+  node: StudioNode,
+  depth = 0,
+  lines: string[] = [],
+  maxLines = 40,
+): string[] {
+  if (lines.length >= maxLines) return lines;
+  const indent = "  ".repeat(depth);
+  if (node.nodeType === "frame") {
+    lines.push(
+      `${indent}- [frame:${node.id}] "${node.name || node.label || "Frame"}" (${node.frameLayout?.display || "stack-v"})`,
+    );
+    for (const child of node.children || []) {
+      summarizeStudioNodesForPrompt(child, depth + 1, lines, maxLines);
+    }
+  } else if (node.nodeType === "children-slot") {
+    lines.push(`${indent}- [children-slot:${node.id}]`);
+  } else if (node.nodeType === "component") {
+    const bindings = [
+      node.actionName ? `action=${node.actionName}` : "",
+      node.valueStateName ? `state=${node.valueStateName}` : "",
+      node.disabledStateName ? `disabled=${node.disabledStateName}` : "",
+      node.loadingStateName ? `loading=${node.loadingStateName}` : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    lines.push(
+      `${indent}- [${node.componentType}:${node.id}] "${node.label || node.name || node.componentType}"${bindings ? ` (${bindings})` : ""}`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * Formats a concise summary block of all persisted Webpage Studio v2 trees on
+ * the given WebPage nodes so agents can inspect UI components alongside sections.
+ */
+export async function fetchStudioSummaryBlock(params: {
+  convex?: ConvexHttpClient | null;
+  projectId?: string;
+  nodes: readonly NodeLike[];
+  targetNodeIds?: readonly string[];
+  maxPages?: number;
+}): Promise<string> {
+  const { convex, projectId, nodes, targetNodeIds, maxPages = 8 } = params;
+  const webPages = nodes.filter((n) => n.type === "webPage");
+  if (webPages.length === 0) return "";
+
+  const targetPages =
+    targetNodeIds && targetNodeIds.length > 0
+      ? webPages.filter((p) => targetNodeIds.includes(p.id))
+      : webPages;
+  if (targetPages.length === 0) return "";
+
+  let studioDocsMap: Record<string, StudioDocumentRecord> = {};
+  if (convex && projectId) {
+    try {
+      const studioState = await fetchProjectStudioState(convex, projectId);
+      studioDocsMap = studioState.studioDocsMap;
+    } catch {
+      // Mock Convex clients in tests may not implement studio queries
+    }
+  }
+
+  const summaries: string[] = [];
+  for (const page of targetPages) {
+    if (summaries.length >= maxPages) break;
+    const hasStudioDoc =
+      Boolean(studioDocsMap[page.id]?.studioRoot) ||
+      Boolean(page.data?.studioSchemaVersion === 2 && page.data?.studioRoot);
+    if (!hasStudioDoc) continue;
+
+    const { root } = resolveStudioRootForNode(page, studioDocsMap);
+    const pageLabel =
+      (typeof page.data?.route === "string" && page.data.route) ||
+      (typeof page.data?.label === "string" && page.data.label) ||
+      page.id;
+    const lines = summarizeStudioNodesForPrompt(root);
+    summaries.push(`Studio Tree for "${pageLabel}" (${page.id}):\n${lines.join("\n")}`);
+  }
+
+  return summaries.length > 0
+    ? `\n\n### WEBPAGE STUDIO V2 UI TREES (${summaries.length})\n${summaries.join("\n\n")}`
+    : "";
+}

@@ -330,7 +330,18 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(traversed).toContain("Hop 0: `auth-1`");
     expect(traversed).toContain("Hop 1: `webapp-1`");
     expect(traversed).toContain("Hop 2: `page-chat`");
+    expect(traversed).toContain("### WEBPAGE SECTION TRAVERSAL");
+    expect(traversed).toContain('Section "Message Composer"');
+    expect(traversed).toContain("states: messages:ChatMessage[]");
+    expect(traversed).toContain("components: input");
+    expect(traversed).toContain("actions: sendMessage[click](api_call->state_mutation)");
     expect(traversed).not.toContain("svc-msg");
+
+    const pageTraversed = await traverseCanvasGraphTool.invoke(
+      { startNodeId: "page-chat", direction: "downstream", maxDepth: 1 },
+      cfg,
+    );
+    expect(pageTraversed).toContain("-> [Messaging Service(endpoint-in-ep-send)]");
   });
 
   it("keeps architectOrchestrator prompt compact, static-first for caching, and free of ToolMessage payloads", async () => {

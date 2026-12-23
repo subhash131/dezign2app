@@ -4,7 +4,9 @@ import { GraphAnnotation } from "../../state";
 import { SupportedChatModel } from "../../llmFactory";
 import { buildChatAssistantPrompt } from "../../prompts";
 import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
-import { formatSnapshotCanvasState } from "../../utils";
+import { snapshotToCanvasRecords } from "../../tools";
+import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
+import { formatSnapshotCanvasState, getConvexClient } from "../../utils";
 import { invokeTextOnlyLLM, sanitizeMessages } from "../utils";
 
 export function createChatNode(llm: SupportedChatModel) {
@@ -20,6 +22,14 @@ export function createChatNode(llm: SupportedChatModel) {
           canvasText = formatSnapshotCanvasState(fresh.snapshot, {
             includeToon: false,
           });
+          const studioSummary = await fetchStudioSummaryBlock({
+            convex: getConvexClient(state),
+            projectId: state.projectId,
+            nodes: snapshotToCanvasRecords(fresh.snapshot).nodes,
+          });
+          if (studioSummary) {
+            canvasText = `${canvasText}${studioSummary}`;
+          }
         }
       } catch {
         // Fallback to existing state context

@@ -37,6 +37,8 @@ import {
   markFeatureCompletedInPlan,
 } from "../featureSlices";
 import { getReferenceParentNodeId } from "../../tools/nodes";
+import { snapshotToCanvasRecords } from "../../tools";
+import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
 
 export const MAX_VERIFY_RETRIES = 2;
 
@@ -322,6 +324,14 @@ export function createVerifyNode(llm: SupportedChatModel) {
       currentCanvasState = formatSnapshotCanvasState(snapshot, {
         includeToon: false,
       });
+      const studioSummary = await fetchStudioSummaryBlock({
+        convex,
+        projectId: state.projectId,
+        nodes: snapshotToCanvasRecords(snapshot).nodes,
+      });
+      if (studioSummary) {
+        currentCanvasState = `${currentCanvasState}${studioSummary}`;
+      }
       const liveNodeIds = new Set(snapshot.rawNodes.map((n) => n.nodeId));
       for (const ref of refs) {
         const parentId = getReferenceParentNodeId(ref);

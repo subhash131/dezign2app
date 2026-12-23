@@ -1,15 +1,140 @@
 import { tool } from "@langchain/core/tools";
+import { getWebPageActionOutHandle, type NodeLike, type PageSection } from "@workspace/canvas";
 import { z } from "zod";
 import type { GraphAnnotation } from "../state";
 import { ensureFreshCanvasSnapshot } from "../canvasFreshness";
 import {
   formatCanvasState,
+  getConvexClient,
   type FetchedCanvasElements,
 } from "../utils";
+import { fetchStudioSummaryBlock } from "./gateway-and-auth/web-page/studioHelpers";
 
-async function resolveFreshSnapshotForQuery(config: {
+/**
+ * Traverses `webPage` nodes' `sections[]` to produce a compact structural
+ * breakdown of stateObjects, hooks, componentBindings, actions, and wired edges
+ * so agents understand existing page sections before editing or verifying.
+ */
+export function formatWebPageSectionTraversal(
+  nodes: ReadonlyArray<{
+    id: string;
+    type?: string;
+    data?: Record<string, unknown>;
+  }>,
+  edges: ReadonlyArray<{
+    source: string;
+    target: string;
+    sourceHandle?: string | null;
+    targetHandle?: string | null;
+  }> = [],
+): string {
+  const webPages = nodes.filter((n) => n.type === "webPage");
+  if (webPages.length === 0) return "";
+
+  const nodeLabelById = new Map(
+    nodes.map((n) => [
+      n.id,
+      String(n.data?.route || n.data?.label || n.id),
+    ]),
+  );
+
+  const pageBlocks: string[] = [];
+  for (const page of webPages) {
+    const sections = Array.isArray(page.data?.sections)
+      ? (page.data.sections as PageSection[])
+      : [];
+    const pageLocalHooks = Array.isArray(page.data?.localHooks)
+      ? (page.data.localHooks as Array<{ name?: string; hookType?: string }>)
+      : [];
+    if (sections.length === 0 && pageLocalHooks.length === 0) continue;
+
+    const pageTitle = String(page.data?.route || page.data?.label || page.id);
+    const lines: string[] = [`Page "${pageTitle}" (${page.id}):`];
+    if (pageLocalHooks.length > 0) {
+      lines.push(
+        `  pageLocalHooks: ${pageLocalHooks.map((h) => `${h.name || "hook"}:${h.hookType || "useState"}`).join(", ")}`,
+      );
+    }
+
+    for (const sec of sections) {
+      lines.push(
+        `  - Section "${sec.name || sec.id}" (id="${sec.id}", renderMode=${sec.renderMode || "client"})`,
+      );
+      if (sec.stateObjects?.length) {
+        lines.push(
+          `      states: ${sec.stateObjects
+            .map(
+              (st) =>
+                `${st.name}:${st.type || "any"}${st.storeId ? `(store=${nodeLabelById.get(st.storeId) || st.storeId})` : ""}`,
+            )
+            .join(", ")}`,
+        );
+      }
+      const hooks = [
+        ...(sec.hookRefs || []).map(
+          (r) => `ref:${r.hookName || r.hookId}@${nodeLabelById.get(r.hookNodeId) || r.hookNodeId}`,
+        ),
+        ...(sec.localHooks || []).map(
+          (h) => `local:${h.name}:${h.hookType || "useState"}`,
+        ),
+      ];
+      if (hooks.length > 0) {
+        lines.push(`      hooks: ${hooks.join(", ")}`);
+      }
+      if (sec.componentBindings?.length) {
+        lines.push(
+          `      components: ${sec.componentBindings
+            .map((c) => {
+              const kind = c.componentType || c.name || "component";
+              const pm = c.propMappings as Record<string, unknown> | undefined;
+              const lbl =
+                typeof pm?.labelBinding === "string" && pm.labelBinding.trim()
+                  ? pm.labelBinding.trim()
+                  : c.name;
+              const extras = [
+                lbl && lbl !== kind ? `label="${lbl}"` : "",
+                c.valueStateName ? `value=${c.valueStateName}` : "",
+                c.actionName || c.actionId
+                  ? `action=${c.actionName || c.actionId}`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(", ");
+              return `${kind}(${extras || c.id})`;
+            })
+            .join("; ")}`,
+        );
+      }
+      if (sec.actions?.length) {
+        lines.push(
+          `      actions: ${sec.actions
+            .map((a) => {
+              const steps = (a.actionSteps || []).map((s) => s.type).join("->");
+              const outHandle = getWebPageActionOutHandle(a.id);
+              const targets = edges
+                .filter((e) => e.source === page.id && e.sourceHandle === outHandle)
+                .map((e) => `${nodeLabelById.get(e.target) || e.target}${e.targetHandle ? `(${e.targetHandle})` : ""}`);
+              return `${a.name}[${a.event || "click"}]${steps ? `(${steps})` : ""}${targets.length > 0 ? ` -> [${targets.join(",")}]` : ""}`;
+            })
+            .join("; ")}`,
+        );
+      }
+    }
+
+    pageBlocks.push(lines.join("\n"));
+  }
+
+  return pageBlocks.length > 0
+    ? `### WEBPAGE SECTION TRAVERSAL (${pageBlocks.length})\n${pageBlocks.join("\n\n")}`
+    : "";
+}
+
+async function resolveFreshSnapshotWithState(config: {
   configurable?: Record<string, unknown>;
-}): Promise<FetchedCanvasElements> {
+}): Promise<{
+  state: typeof GraphAnnotation.State;
+  snapshot: FetchedCanvasElements;
+}> {
   const state = config.configurable?.state as
     | typeof GraphAnnotation.State
     | undefined;
@@ -19,17 +144,24 @@ async function resolveFreshSnapshotForQuery(config: {
   const fresh = await ensureFreshCanvasSnapshot(state, {
     ignoreTargetedRefs: true,
   });
-  if (!fresh.snapshot) {
-    return {
+  return {
+    state,
+    snapshot: fresh.snapshot ?? {
       rawNodes: [],
       rawEdges: [],
       endpoints: [],
       events: [],
       identityProviders: [],
       testCases: [],
-    };
-  }
-  return fresh.snapshot;
+    },
+  };
+}
+
+async function resolveFreshSnapshotForQuery(config: {
+  configurable?: Record<string, unknown>;
+}): Promise<FetchedCanvasElements> {
+  const { snapshot } = await resolveFreshSnapshotWithState(config);
+  return snapshot;
 }
 
 export const queryCanvasNodesSchema = z.object({
@@ -64,7 +196,7 @@ export const queryCanvasNodesSchema = z.object({
 
 export const queryCanvasNodesTool = tool(
   async (input, config) => {
-    const snapshot = await resolveFreshSnapshotForQuery(config);
+    const { state, snapshot } = await resolveFreshSnapshotWithState(config);
     const typeSet = input.types?.length
       ? new Set(input.types.map((t) => t.trim().toLowerCase()))
       : null;
@@ -184,7 +316,7 @@ export const getNodeDetailsSchema = z.object({
 
 export const getNodeDetailsTool = tool(
   async (input, config) => {
-    const snapshot = await resolveFreshSnapshotForQuery(config);
+    const { state, snapshot } = await resolveFreshSnapshotWithState(config);
     const requestedNodeIds = new Set(
       (input.nodeIds ?? []).map((id) => id.trim()).filter(Boolean),
     );
@@ -260,14 +392,24 @@ export const getNodeDetailsTool = tool(
       { detail: "full", includeToon: false },
     );
 
+    const studioSummary = await fetchStudioSummaryBlock({
+      convex: state.convexUrl ? getConvexClient(state) : null,
+      projectId: state.projectId,
+      nodes: selectedNodes.map((n) => ({
+        id: n.nodeId,
+        type: n.type,
+        data: n.data,
+      })) as NodeLike[],
+    });
+
     if (neighborNodes.length === 0) {
-      return fullSelected;
+      return `${fullSelected}${studioSummary}`;
     }
 
     const neighborLines = neighborNodes
       .map((n) => `- \`${n.nodeId}\` (${n.type}: "${String(n.data?.label || n.nodeId)}")`)
       .join("\n");
-    return `${fullSelected}\n\n### 1-HOP CONNECTED NEIGHBORS (${neighborNodes.length})\n${neighborLines}`;
+    return `${fullSelected}${studioSummary}\n\n### 1-HOP CONNECTED NEIGHBORS (${neighborNodes.length})\n${neighborLines}`;
   },
   {
     name: "get_node_details",
@@ -302,7 +444,7 @@ export const traverseCanvasGraphSchema = z.object({
 
 export const traverseCanvasGraphTool = tool(
   async (input, config) => {
-    const snapshot = await resolveFreshSnapshotForQuery(config);
+    const { state, snapshot } = await resolveFreshSnapshotWithState(config);
     const startId = input.startNodeId.trim();
     const startNode = snapshot.rawNodes.find((n) => n.nodeId === startId);
     if (!startNode) {
@@ -406,12 +548,32 @@ export const traverseCanvasGraphTool = tool(
       },
     );
 
-    return `### GRAPH TRAVERSAL (start=${startId}, direction=${direction}, maxDepth=${maxDepth})\n${hopSummary}\n\n${formatted}`;
+    const sectionTraversal = formatWebPageSectionTraversal(
+      traversedNodes.map((n) => ({
+        id: n.nodeId,
+        type: n.type,
+        data: n.data as Record<string, unknown> | undefined,
+      })),
+      traversedEdges,
+    );
+    const studioSummary = input.includeNodeDetails
+      ? await fetchStudioSummaryBlock({
+          convex: state.convexUrl ? getConvexClient(state) : null,
+          projectId: state.projectId,
+          nodes: traversedNodes.map((n) => ({
+            id: n.nodeId,
+            type: n.type,
+            data: n.data,
+          })) as NodeLike[],
+        })
+      : "";
+
+    return `### GRAPH TRAVERSAL (start=${startId}, direction=${direction}, maxDepth=${maxDepth})\n${hopSummary}\n\n${formatted}${sectionTraversal ? `\n\n${sectionTraversal}` : ""}${studioSummary}`;
   },
   {
     name: "traverse_canvas_graph",
     description:
-      "Traverse upstream/downstream edges (1-3 hops) from a startNodeId to discover connected pages, services, databases, stores, or brokers and their exact edge handles.",
+      "Traverse upstream/downstream edges (1-3 hops) from a startNodeId to discover connected pages, services, databases, stores, or brokers and their exact edge handles, and traverse through WebPage sections (states, hooks, componentBindings, actions, and action wires).",
     schema: traverseCanvasGraphSchema,
   },
 );

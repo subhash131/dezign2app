@@ -121,6 +121,7 @@ import {
   upsertWebSocketTool,
 } from "../../tools";
 import { sliceAuthAndWebAppContext } from "../../tools/action-generators/canvasSlice";
+import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
 import { snapshotToCanvasRecords } from "../../tools/shared";
 import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import {
@@ -128,6 +129,7 @@ import {
   formatCanvasState,
   formatSnapshotCanvasState,
   formatSnapshotTopologyState,
+  getConvexClient,
   type FetchedCanvasElements,
 } from "../../utils";
 import {
@@ -431,7 +433,7 @@ STRICT RULES:
   },
   webPage: {
     nodeName: "webPageAgent",
-  architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (WebPage Architect + Verifier managing Route/Access, State/Types, Hooks, Sections/Actions, Realtime/Cleanup, and Studio UI subagents).`,
+    architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (WebPage Architect + Verifier managing Route/Access, State/Types, Hooks, Sections/Actions, Realtime/Cleanup, and Studio UI subagents).`,
     fallbackPattern: /\b(webpage|web\s*page|page|layout|section|button|action|ui|click|submit|form|studio|frame|responsive|sidebar|topbar|unmount|cleanup)\b/i,
     tools: [
       inspectCanvasGraphTool,
@@ -1021,6 +1023,16 @@ export function createSpecialistSwarmNodes(
 
     const { liveCanvas, topologyCanvas, snapshot, revision } =
       await loadFreshCanvasContext(state);
+    const studioSummaryForArchitect = snapshot
+      ? await fetchStudioSummaryBlock({
+        convex: state.convexUrl ? getConvexClient(state) : null,
+        projectId: state.projectId,
+        nodes: snapshotToCanvasRecords(snapshot).nodes,
+      })
+      : "";
+    const architectTopologyCanvas = studioSummaryForArchitect
+      ? `${topologyCanvas}${studioSummaryForArchitect}`
+      : topologyCanvas;
 
     if (dispatchCount >= MAX_ARCHITECT_DISPATCHES) {
       return {
@@ -1052,12 +1064,12 @@ export function createSpecialistSwarmNodes(
     const completedBlock =
       completedSteps.length > 0
         ? completedSteps
-            .slice(-6)
-            .map(
-              (s, i) =>
-                `${i + 1}. [${s.specialist}] ${truncateSummary(s.instruction, 90)} -> ${s.outcomeSummary || "done"}`,
-            )
-            .join("\n")
+          .slice(-6)
+          .map(
+            (s, i) =>
+              `${i + 1}. [${s.specialist}] ${truncateSummary(s.instruction, 90)} -> ${s.outcomeSummary || "done"}`,
+          )
+          .join("\n")
         : "(none yet)";
 
     const recentTextMsgs = sanitizeMessages(state.messages).slice(-3);
@@ -1079,13 +1091,12 @@ export function createSpecialistSwarmNodes(
     const activeFeatureBlock = activeFeature
       ? `CURRENT ACTIVE FEATURE TO IMPLEMENT END-TO-END (Feature ${activeFeature.order} of ${featureProgress.features.length}):
 - **${activeFeature.title}**${activeFeature.description ? `: ${activeFeature.description}` : ""}
-CRITICAL SCOPE RULE: Implement ONLY this 1 feature end-to-end right now. Instruct every specialist to work ONLY on THIS feature — NEVER jump to endpoints, pages, tables, or nodes belonging to other features.${
-          featureProgress.remainingFeatures.length > 0
-            ? `\n\nDEFERRED FEATURES (DO NOT IMPLEMENT YET):\n${featureProgress.remainingFeatures
-                .map((f) => `- Feature ${f.order}: ${f.title}`)
-                .join("\n")}`
-            : ""
-        }`
+CRITICAL SCOPE RULE: Implement ONLY this 1 feature end-to-end right now. Instruct every specialist to work ONLY on THIS feature — NEVER jump to endpoints, pages, tables, or nodes belonging to other features.${featureProgress.remainingFeatures.length > 0
+        ? `\n\nDEFERRED FEATURES (DO NOT IMPLEMENT YET):\n${featureProgress.remainingFeatures
+          .map((f) => `- Feature ${f.order}: ${f.title}`)
+          .join("\n")}`
+        : ""
+      }`
       : "";
 
     const boundedPlanContext = (() => {
@@ -1107,7 +1118,7 @@ ${getSpecialistCatalogBlock()}
 
 MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time for CURRENT ACTIVE FEATURE ONLY; skip unneeded steps; NEVER start GraphView with \`db_ref\` nodes; NEVER jump to other endpoints or other features):
 1. **Auth & Identity**: If THIS feature requires login/signup, protected/gated routes, or protected endpoints (\`requireAuth\`/\`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\`/\`"email"\` if needed) FIRST before \`"webApp"\`/\`"webPage"\`/\`"service"\`. Connecting \`auth\`->\`webApp\` auto-generates \`/api/auth/[...all]\`; NEVER dispatch \`"webPage"\` for \`/api/*\` or \`"service"\` for \`/api/auth/login|register|signup|signout|callback\`.
-2. **WebApp, WebPages & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` only if needed by THIS feature, then dispatch \`"webPage"\` for THIS feature's UI/actions (\`type: "auth"\` for Better Auth client flows; always dispatch \`"webPage"\` for \`/login\`/\`/signup\`/\`/register\` if missing explicit \`type: "auth"\` actions).
+2. **WebApp, WebPages, UI Components & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` only if needed by THIS feature, then dispatch \`"webPage"\` for THIS feature's routes, interactable UI components (\`componentBindings[]\` / Studio v2 UI), and \`actions[]\` (\`type: "auth"\` for Better Auth client flows on \`/login\`/\`/signup\`/\`/register\` when needed; let \`"webPage"\` decide which UI controls and Studio layout components should be implemented for the feature).
 3. **Realtime & Integrations**: Dispatch \`"websocket"\`, \`"webrtc"\` (for P2P audio/video/data channels), or \`"langgraph"\`/\`"messaging"\`/\`"transformer"\`/\`"gatewayExternal"\` needed by THIS feature before wiring the backend handler.
 4. **DB Schema & Single-Feature Endpoint(s)**: Dispatch \`"database"\` for THIS feature's SchemaView \`database\`+\`entity\` tables/columns/FKs/custom ops (NO GraphView \`db_ref\` yet), then \`"service"\` for THIS feature's endpoint(s) + \`pipelineSteps[]\`.
 5. **Refs & End-to-End Wiring**: Dispatch \`"database"\` (\`upsert_db_ref\`), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if edges remain before \`"verify"\`.
@@ -1129,7 +1140,7 @@ Completed Specialist Steps So Far:
 ${completedBlock}
 
 Live Canvas Topology:
-${topologyCanvas}`,
+${architectTopologyCanvas}`,
     );
 
     const structured = await invokeStructuredOutputLLM(
@@ -1142,14 +1153,14 @@ ${topologyCanvas}`,
     const parsed: ArchitectStepDecision | null = structured.parsed
       ? structured.parsed.action === "verify" || !structured.parsed.task
         ? {
-            action: "verify",
-            rationale: structured.parsed.rationale,
-          }
+          action: "verify",
+          rationale: structured.parsed.rationale,
+        }
         : {
-            action: "dispatch",
-            task: structured.parsed.task,
-            rationale: structured.parsed.rationale,
-          }
+          action: "dispatch",
+          task: structured.parsed.task,
+          rationale: structured.parsed.rationale,
+        }
       : parseArchitectDecision(structured.rawText, completedKinds);
     const decision =
       parsed ??
@@ -1212,11 +1223,11 @@ ${topologyCanvas}`,
         state.activeSpecialistTask?.specialist === kind
           ? state.activeSpecialistTask
           : {
-              specialist: kind,
-              instruction:
-                state.implementationPlan?.content ||
-                "Execute your part of the approved design.",
-            };
+            specialist: kind,
+            instruction:
+              state.implementationPlan?.content ||
+              "Execute your part of the approved design.",
+          };
       const plan = state.implementationPlan ?? DEFAULT_PLAN;
       const req = state.requirements ?? DEFAULT_REQUIREMENTS;
       const targetHint =
@@ -1249,11 +1260,11 @@ ${topologyCanvas}`,
         kind === "webApp"
           ? sliceCanvasStateForWebApp(topologyCanvas, snapshot)
           : sliceCanvasTopologyByScope(
-              kind,
-              topologyCanvas,
-              snapshot,
-              task.targetNodeIds,
-            );
+            kind,
+            topologyCanvas,
+            snapshot,
+            task.targetNodeIds,
+          );
       const targetDetails = formatTargetedNodesDetail(
         snapshot,
         task.targetNodeIds,
@@ -1385,9 +1396,8 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
 Verification PASSED. Write a concise, accurate summary of what was implemented and verified for the user.
 Only state nodes, handles, events, endpoints, and checks present in the Verified Summary and Live Canvas Topology.
 NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\` or claim any node/endpoint exists unless its exact ID is present in Live Canvas Topology.
-${
-  hasMoreFeatures && nextFeature
-    ? `\nINCREMENTAL FEATURE PROGRESS:
+${hasMoreFeatures && nextFeature
+        ? `\nINCREMENTAL FEATURE PROGRESS:
 - Just completed & verified: **Feature ${justCompleted?.order ?? "?"}: ${justCompleted?.title ?? "Current Feature"}**
 - Summarize ONLY what was built for this feature (do NOT claim unbuilt future features are implemented).
 - Include the updated Feature Roadmap checklist below and end with:
@@ -1395,8 +1405,8 @@ ${
 
 Roadmap Checklist:
 ${roadmapChecklist}`
-    : ""
-}
+        : ""
+      }
 
 Verified Summary: ${verification?.summary || "Verified against approved design."}
 Approved Design:

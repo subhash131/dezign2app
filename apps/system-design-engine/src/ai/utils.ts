@@ -1471,7 +1471,15 @@ export function formatCanvasState(
             `  sections: ${sections
               .map((sec) => {
                 const acts = (sec.actions || []).map((a) => `${a.name}:${a.event || "click"}`).join(",");
-                return `${sec.name}(id="${sec.id}", states=${sec.stateObjects?.length ?? 0}, actions=[${acts}])`;
+                const comps = (sec.componentBindings || [])
+                  .map((c) => {
+                    const compKind = c.componentType || c.name || "component";
+                    const compLabel =
+                      c.name && c.name !== compKind ? `:${c.name}` : "";
+                    return `${compKind}${compLabel}`;
+                  })
+                  .join(",");
+                return `${sec.name}(id="${sec.id}", states=${sec.stateObjects?.length ?? 0}, actions=[${acts}]${comps ? `, components=[${comps}]` : ""})`;
               })
               .join("; ")}`,
           );
