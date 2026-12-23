@@ -39,8 +39,10 @@ import {
 import { getReferenceParentNodeId } from "../../tools/nodes";
 import { snapshotToCanvasRecords } from "../../tools";
 import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
+import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
 
 export const MAX_VERIFY_RETRIES = 2;
+export const MAX_VERIFY_BATCHES = 12;
 
 export interface VerifyNodeResult {
   messages: BaseMessage[];
@@ -323,19 +325,26 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const convex = hasConvex ? getConvexClient(state) : null;
 
     if (convex && state.projectId) {
-      const fresh = await ensureFreshCanvasSnapshot(state);
+      const fresh = await ensureFreshCanvasSnapshot(state, {
+        ignoreTargetedRefs: true,
+      });
       const snapshot = fresh.snapshot!;
       currentCanvasState = formatSnapshotCanvasState(snapshot, {
         includeToon: false,
       });
+      const snapshotRecords = snapshotToCanvasRecords(snapshot);
+      const sectionTraversal = formatWebPageSectionTraversal(
+        snapshotRecords.nodes,
+        snapshotRecords.edges,
+      );
       const studioSummary = await fetchStudioSummaryBlock({
         convex,
         projectId: state.projectId,
-        nodes: snapshotToCanvasRecords(snapshot).nodes,
+        nodes: snapshotRecords.nodes,
       });
-      if (studioSummary) {
-        currentCanvasState = `${currentCanvasState}${studioSummary}`;
-      }
+      currentCanvasState = [currentCanvasState, sectionTraversal, studioSummary]
+        .filter(Boolean)
+        .join("\n\n");
       const liveNodeIds = new Set(snapshot.rawNodes.map((n) => n.nodeId));
       for (const ref of refs) {
         const parentId = getReferenceParentNodeId(ref);
@@ -643,10 +652,31 @@ export function createVerifyNode(llm: SupportedChatModel) {
         (lastMsg?.type === "ai" && getMessageToolCalls(lastMsg).length > 0);
       const gaveUpWithoutTools =
         (state.verifyRetries ?? 0) > 0 && !repairAttemptedTools;
+      const prevVerify = state.verificationResult;
+      const doneStepCount = (state.directEditPlan ?? []).filter(
+        (s) => s.status === "done" || s.status === "skipped",
+      ).length;
+      const madePlanProgress =
+        doneStepCount > (prevVerify?.lastDoneStepCount ?? 0);
+      const madeGapProgress =
+        prevVerify?.lastMissingCount !== undefined &&
+        missingItems.length < prevVerify.lastMissingCount;
+      const madeProgress =
+        mutatingSuccessCount > 0 && (madePlanProgress || madeGapProgress);
+      const nextStalledCount = madeProgress
+        ? 0
+        : (prevVerify?.stalledVerifyCount ?? 0) + 1;
+      const totalVerifyRounds = state.verifyRetries ?? 0;
+      const hasMoreBatches =
+        madeProgress &&
+        totalVerifyRounds < MAX_VERIFY_BATCHES;
+      const hasRetryBudget =
+        totalVerifyRounds < MAX_VERIFY_RETRIES ||
+        (hasMoreBatches && nextStalledCount < MAX_VERIFY_RETRIES);
       const canRetry =
         !parentMissingFromLiveCanvas &&
         !gaveUpWithoutTools &&
-        (state.verifyRetries ?? 0) < MAX_VERIFY_RETRIES;
+        hasRetryBudget;
       if (canRetry) {
         return {
           messages: [],
@@ -666,6 +696,9 @@ export function createVerifyNode(llm: SupportedChatModel) {
             missingItems,
             auditWarnings,
             summary,
+            lastDoneStepCount: doneStepCount,
+            lastMissingCount: missingItems.length,
+            stalledVerifyCount: nextStalledCount,
           },
         };
       }
@@ -695,6 +728,9 @@ export function createVerifyNode(llm: SupportedChatModel) {
           missingItems,
           auditWarnings,
           summary,
+          lastDoneStepCount: doneStepCount,
+          lastMissingCount: missingItems.length,
+          stalledVerifyCount: nextStalledCount,
         },
       };
     }

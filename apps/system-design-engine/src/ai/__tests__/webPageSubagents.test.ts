@@ -1161,4 +1161,119 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(directFiltered.some((w) => w.includes("duplicate `signUpEmail` actions"))).toBe(true);
     expect(directFiltered.some((w) => w.includes("no `input` component bindings"))).toBe(true);
   });
+
+  it("flags incomplete signInEmail action, locked /login page, missing local hooks, and bogus SignInForm bindings in audit + section traversal", async () => {
+    const { formatWebPageSectionTraversal } = await import("../tools/canvasQuery");
+    const brokenLoginNode = {
+      nodeId: "page-login",
+      id: "page-login",
+      type: "webPage",
+      position: { x: 250, y: 0 },
+      data: {
+        label: "/login",
+        route: "/login",
+        accessType: "private" as const,
+        requireAuth: true,
+        zoneId: "protected",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Content",
+            actions: [
+              {
+                id: "act-1",
+                name: "signInEmail",
+                event: "submit",
+                actionSteps: [
+                  {
+                    id: "astep-1",
+                    order: 1,
+                    type: "auth" as const,
+                    authNodeId: "auth-1",
+                    authOperation: "signInEmail" as const,
+                  },
+                ],
+              },
+            ],
+            componentBindings: [
+              {
+                id: "comp-1",
+                name: "SignInForm",
+                label: "SignInForm",
+                componentType: "signinform",
+                triggerEvent: "add SignInForm",
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const traversal = formatWebPageSectionTraversal([brokenLoginNode], []);
+    expect(traversal).toContain("access=private, zone=protected, requireAuth=true");
+    expect(traversal).toContain("states: (none)");
+    expect(traversal).toContain("hooks: (none)");
+    expect(traversal).toContain("value=UNBOUND, action=UNBOUND");
+    expect(traversal).toContain('trigger="add SignInForm"');
+    expect(traversal).toContain("email=MISSING");
+    expect(traversal).toContain("password=MISSING");
+    expect(traversal).toContain("onSuccess=MISSING");
+    expect(traversal).toContain("onError=MISSING");
+
+    const warnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "webapp-1",
+          type: "webApp",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "WhatsApp WebApp",
+            authNodeId: "auth-1",
+            zones: [
+              { id: "public", name: "Public", handleId: "public-in", accessType: "public" as const },
+              { id: "protected", name: "Protected", handleId: "protected-in", accessType: "protected" as const },
+            ],
+          },
+        },
+        {
+          nodeId: "auth-1",
+          type: "auth",
+          position: { x: -200, y: 0 },
+          data: { label: "WhatsApp Auth", tableMappings: { userEntityId: "ent-user" } },
+        },
+        brokenLoginNode,
+      ],
+      rawEdges: [
+        {
+          edgeId: "e-auth",
+          source: "auth-1",
+          target: "webapp-1",
+          sourceHandle: "auth-out",
+          targetHandle: "auth-in",
+          type: "connection",
+        },
+        {
+          edgeId: "e-login",
+          source: "webapp-1",
+          target: "page-login",
+          sourceHandle: "protected-in",
+          targetHandle: "page-in",
+          type: "connection",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    expect(warnings.some((w) => w.includes("MUST be public"))).toBe(true);
+    expect(warnings.some((w) => w.includes("email field binding"))).toBe(true);
+    expect(warnings.some((w) => w.includes("password field binding"))).toBe(true);
+    expect(warnings.some((w) => w.includes("success redirect"))).toBe(true);
+    expect(warnings.some((w) => w.includes("error handling"))).toBe(true);
+    expect(warnings.some((w) => w.includes("no local hooks/state"))).toBe(true);
+    expect(warnings.some((w) => w.includes('unrecognized componentType "signinform"'))).toBe(true);
+    expect(warnings.some((w) => w.includes('invalid triggerEvent "add SignInForm"'))).toBe(true);
+  });
 });

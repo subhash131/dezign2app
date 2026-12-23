@@ -52,10 +52,12 @@ import {
 } from "./audit";
 import { analyzeWebPageAdditionConversation } from "../webpageClarification";
 import {
+  DIRECT_EDIT_BATCH_SIZE,
   formatDirectEditPlanDirective,
   reconcileDirectEditStepsWithToolOutcomes,
 } from "../directEditPlanner";
 import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
+import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
 
 function resolveReflectTools(params: {
   directEditDomains?: readonly SpecialistAgentKind[];
@@ -141,7 +143,9 @@ export function createReflectNode(llm: SupportedChatModel) {
     const hasTargetedRefs =
       Array.isArray(state.referencedEntities) &&
       state.referencedEntities.length > 0;
-    const initialFresh = await ensureFreshCanvasSnapshot(state);
+    const initialFresh = await ensureFreshCanvasSnapshot(state, {
+      ignoreTargetedRefs: true,
+    });
     let snapshot = initialFresh.snapshot!;
     let resolvedRevision = initialFresh.revision;
 
@@ -153,7 +157,10 @@ export function createReflectNode(llm: SupportedChatModel) {
       for (const orphanId of healed.orphanedEdgeIds) {
         await convexRemoveEdge(convex, state.projectId, orphanId);
       }
-      const postHealFresh = await ensureFreshCanvasSnapshot(state, { force: true });
+      const postHealFresh = await ensureFreshCanvasSnapshot(state, {
+        force: true,
+        ignoreTargetedRefs: true,
+      });
       snapshot = postHealFresh.snapshot!;
       resolvedRevision = postHealFresh.revision;
     }
@@ -175,16 +182,17 @@ export function createReflectNode(llm: SupportedChatModel) {
       projectId: state.projectId,
       nodes,
     });
+    const sectionTraversal = formatWebPageSectionTraversal(nodes, edges);
     const baseCanvasState = formatSnapshotCanvasState(snapshot, {
       includeToon: false,
     });
-    const currentCanvasState = studioSummary
-      ? `${baseCanvasState}${studioSummary}`
-      : baseCanvasState;
+    const currentCanvasState = [baseCanvasState, sectionTraversal, studioSummary]
+      .filter(Boolean)
+      .join("\n\n");
     const baseTopologyState = formatSnapshotTopologyState(snapshot);
-    const topologyCanvasState = studioSummary
-      ? `${baseTopologyState}${studioSummary}`
-      : baseTopologyState;
+    const topologyCanvasState = [baseTopologyState, sectionTraversal, studioSummary]
+      .filter(Boolean)
+      .join("\n\n");
 
     const stageClosingInstruction = "";
 
@@ -232,11 +240,13 @@ export function createReflectNode(llm: SupportedChatModel) {
       }
     }
     const effectiveReflectTurns = toolCallsSinceLastHuman;
-    const baseToolTurnBudget =
+    const batchTurnBudget =
       state.directCanvasEdit && (state.directEditPlan?.length ?? 0) > 2
-        ? Math.min(6, state.directEditPlan!.length + 1)
-        : 3;
-    const maxAllowedToolTurns = baseToolTurnBudget + (state.verifyRetries ?? 0) * 2;
+        ? DIRECT_EDIT_BATCH_SIZE + 2
+        : 4;
+    // Grant a fresh batchTurnBudget for every verify/batch round so later batches
+    // never get starved after Batch 1 consumes tool turns.
+    const maxAllowedToolTurns = (1 + (state.verifyRetries ?? 0)) * batchTurnBudget;
     const allowMoreToolCalls = effectiveReflectTurns < maxAllowedToolTurns;
 
     const compactToolOutput = recentToolMsgs
@@ -273,7 +283,32 @@ export function createReflectNode(llm: SupportedChatModel) {
           : undefined;
       const effectiveTaskText =
         state.activeSpecialistTask?.instruction?.trim() || latestUserText;
+      const hasExistingWiredAuth = (() => {
+        const rawNodes = snapshot?.rawNodes ?? [];
+        const authNodes = rawNodes.filter((n) => n.type === "auth");
+        if (authNodes.length === 0) return false;
+        const authIds = new Set(authNodes.map((n) => n.nodeId));
+        const webApps = rawNodes.filter((n) => n.type === "webApp");
+        if (webApps.length === 0) return true;
+        const rawEdges = snapshot?.rawEdges ?? [];
+        return webApps.some(
+          (app) =>
+            (typeof app.data?.authNodeId === "string" && authIds.has(app.data.authNodeId)) ||
+            rawEdges.some(
+              (e) =>
+                (e.target === app.nodeId && authIds.has(e.source)) ||
+                (e.source === app.nodeId && authIds.has(e.target)),
+            ),
+        );
+      })();
+      const authNodeExplicitlyRequested = Boolean(
+        effectiveTaskText &&
+          /\b(?:oauth|google|github|facebook|discord|apple|rbac|roles?|org(?:anization)?|multi[\s-]?tenant|passkey|two[\s-]?factor|2fa|magic[\s-]?link|session|jwt|jwks|trusted[\s-]?origins?|secondary[\s-]?storage|revocation|configure_auth|upsert_auth_node|auth\s+node|better\s*auth\s+config|rename\s+(?:the\s+)?auth)\b/i.test(
+            effectiveTaskText,
+          ),
+      );
       const includeAuthInReflect =
+        (!hasExistingWiredAuth || authNodeExplicitlyRequested) &&
         Boolean(
           state.directEditDomains?.some(
             (d) => d === "webApp" || d === "webPage" || d === "service",
@@ -285,6 +320,13 @@ export function createReflectNode(llm: SupportedChatModel) {
               effectiveTaskText,
             ),
         );
+      const effectiveReflectDomains =
+        hasExistingWiredAuth &&
+        !authNodeExplicitlyRequested &&
+        state.directEditDomains?.includes("webPage") &&
+        state.directEditDomains?.includes("auth")
+          ? state.directEditDomains.filter((d) => d !== "auth")
+          : state.directEditDomains;
       const reflectFocusDirective = state.activeSpecialistTask?.instruction?.trim()
         ? `ACTIVE TASK TO FINISH COMPLETELY:\n${state.activeSpecialistTask.instruction.trim()}`
         : undefined;
@@ -311,7 +353,7 @@ export function createReflectNode(llm: SupportedChatModel) {
           m.name !== "inspect_canvas_graph",
       );
       const baseReflectTools = resolveReflectTools({
-        directEditDomains: state.directEditDomains,
+        directEditDomains: effectiveReflectDomains,
         recentToolNames,
         hasFailure,
         hasAuditWarnings: auditWarnings.length > 0,

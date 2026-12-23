@@ -1374,9 +1374,22 @@ export const upsertWebPageSectionTool = tool(
     const effectiveImages = input.images ?? prevImages;
     const effectivePrimaryImageUrl =
       input.primaryImageUrl ?? prevPrimaryImageUrl ?? effectiveImages?.[0];
+    const COMPONENT_LIKE_SECTION_NAME_RE =
+      /^[A-Z][a-zA-Z0-9]*(?:Input|Button|Form|Field|Select|Switch|Checkbox|Textarea|Badge|Alert)$/;
+    const prevSectionName =
+      typeof prevSection?.name === "string" && prevSection.name.trim()
+        ? prevSection.name.trim()
+        : undefined;
+    const effectiveSectionName =
+      existingIdx >= 0 &&
+      prevSectionName &&
+      !COMPONENT_LIKE_SECTION_NAME_RE.test(prevSectionName) &&
+      COMPONENT_LIKE_SECTION_NAME_RE.test(input.name.trim())
+        ? prevSectionName
+        : input.name;
     const newSection = {
       id: sectionId,
-      name: input.name,
+      name: effectiveSectionName,
       renderMode: effectiveRenderMode,
       loadStrategy: input.loadStrategy || prevLoadStrategy || "eager",
       ...(effectiveDescription !== undefined ? { description: effectiveDescription } : {}),
@@ -1534,7 +1547,7 @@ export const upsertWebPageSectionTool = tool(
       ...(provisionedStores.length > 0 ? { provisionedStores } : {}),
       ...(unmatchedApiCalls.length > 0 ? { unmatchedApiCalls } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
-      message: `Updated section "${input.name}" on WebPage "${pageLabel}" (${page.id}): ${builtActions.length} action(s), ${builtStates.length} state(s)${removedStateCount > 0 ? `, ${removedStateCount} removed state(s)` : ""}, ${mergedHookRefs.length} hookRef(s), ${workingLocalHooks.length} localHook(s), ${builtComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,
+      message: `Updated section "${effectiveSectionName}" on WebPage "${pageLabel}" (${page.id}): ${builtActions.length} action(s), ${builtStates.length} state(s)${removedStateCount > 0 ? `, ${removedStateCount} removed state(s)` : ""}, ${mergedHookRefs.length} hookRef(s), ${workingLocalHooks.length} localHook(s), ${builtComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,
     });
   },
   {

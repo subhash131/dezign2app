@@ -414,12 +414,57 @@ export const addWebPageActionTool = tool(
       sectionHookRefs,
     });
 
+    const VALID_TRIGGER_EVENTS = new Set([
+      "click",
+      "submit",
+      "change",
+      "input",
+      "onMount",
+      "unmount",
+      "effect",
+      "interval",
+      "paramChange",
+      "visibilityChange",
+      "beforeUnload",
+      "focus",
+      "blur",
+      "hover",
+      "drag",
+      "dblclick",
+      "keydown",
+      "keyup",
+      "mouseenter",
+      "mouseleave",
+      "navigateToPage",
+      "sse",
+      "websocket",
+      "webrtc",
+      "polling",
+    ]);
+    const normalizeTriggerEvent = (rawEvent: string | undefined): string | undefined => {
+      if (!rawEvent) return undefined;
+      const trimmed = rawEvent.trim();
+      if (!trimmed) return undefined;
+      if (VALID_TRIGGER_EVENTS.has(trimmed)) return trimmed;
+      const lower = trimmed.toLowerCase();
+      for (const valid of VALID_TRIGGER_EVENTS) {
+        if (valid.toLowerCase() === lower) return valid;
+      }
+      if (/^on\s*submit$|^onsubmit$/.test(lower)) return "submit";
+      if (/^on\s*click$|^onclick$/.test(lower)) return "click";
+      if (/^on\s*change$|^onchange$/.test(lower)) return "change";
+      if (/^on\s*input$|^oninput$/.test(lower)) return "input";
+      if (/^on\s*mount$|^mount$/.test(lower)) return "onMount";
+      return undefined;
+    };
     const resolvedEvent =
-      input.event ||
-      ((input.hookCallMode || input.hookName || input.stateKey) &&
-      /^(?:on?change|handle.*change|update|set)/i.test(input.actionName.trim())
-        ? "change"
-        : "click");
+      normalizeTriggerEvent(input.event) ||
+      (input.authOperation && /signInEmail|signUpEmail/i.test(input.authOperation)
+        ? "submit"
+        : (input.hookCallMode || input.hookName || input.stateKey) &&
+            /^(?:on?change|handle.*change|update|set)/i.test(input.actionName.trim())
+          ? "change"
+          : "click");
     const builtAction = {
       id: actionId,
       name: input.actionName,

@@ -11,6 +11,7 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "../shared";
+import { isAuthRoutePage } from "../gateway-and-auth/web-page/authPageGuard";
 import type { RegisteredEdgeTool } from "./registry";
 
 type WebAppZoneRecord = {
@@ -113,6 +114,15 @@ export const connectWebPageToZoneTool = tool(
     }
 
     const targetHandleId = matchedZone.handleId || getWebAppZoneHandleId(matchedZone.id);
+
+    if (matchedZone.accessType === "protected" && isAuthRoutePage(webPageNode)) {
+      const publicZone = zones.find((z) => z.accessType === "public");
+      return JSON.stringify({
+        ok: false,
+        error: "auth_page_must_be_public",
+        message: `Cannot move authentication WebPage "${webPageNode.data?.route || webPageNode.data?.label || webPageNode.id}" into protected zone "${matchedZone.id}". Authentication pages (/login, /signin, /register, /signup, password reset) MUST remain in the public zone${publicZone ? ` ("${publicZone.id}" / "${publicZone.handleId || getWebAppZoneHandleId(publicZone.id)}")` : ""} so unauthenticated users can access them.`,
+      });
+    }
 
     // If the page is currently wired to a different WebApp zone, remove the old zone edge(s) first
     const staleZoneEdges = edges.filter(

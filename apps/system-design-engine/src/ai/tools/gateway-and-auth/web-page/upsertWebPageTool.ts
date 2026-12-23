@@ -44,6 +44,7 @@ import {
   readSectionSummaries,
   readStringArray,
 } from "../helpers";
+import { isAuthRoutePage } from "./authPageGuard";
 import { waitForInFlightAuth } from "../authAndPluginsTools";
 
 function resolveAuthNodeForWebApp(
@@ -257,6 +258,22 @@ export const upsertWebPageTool = tool(
       effectiveAccessType !== "public" ||
       effectiveRequireAuth ||
       requestedZone?.accessType === "protected";
+
+    if (
+      !input.isLayout &&
+      isProtectedPage &&
+      isAuthRoutePage({
+        id: nodeId,
+        type: "webPage",
+        data: { route: effectiveInputRoute, label: effectiveInputLabel },
+      })
+    ) {
+      return JSON.stringify({
+        ok: false,
+        error: "auth_page_must_be_public",
+        message: `Authentication WebPage "${effectiveInputRoute || effectiveInputLabel}" MUST remain public (accessType="public", requireAuth=false, zoneId="public") so unauthenticated users can sign in or register.`,
+      });
+    }
 
     if (
       requestedZone?.accessType === "public" &&

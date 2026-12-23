@@ -870,7 +870,7 @@ canvasAiRouter.post("/", async (req, res) => {
           requirements: passRequirements,
           implementationPlan: passPlan,
         },
-        { version: "v2", recursionLimit: 100 },
+        { version: "v2", recursionLimit: 250 },
       );
 
       const streamedTextNodes = new Set<string>();

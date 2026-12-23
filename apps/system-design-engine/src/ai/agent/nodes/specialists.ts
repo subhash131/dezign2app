@@ -156,7 +156,7 @@ import {
 import { runWebPageCoordinatorStep } from "./webPageSubagents";
 import type { StructuredToolInterface } from "@langchain/core/tools";
 
-export const MAX_ARCHITECT_DISPATCHES = 16;
+export const MAX_ARCHITECT_DISPATCHES = 40;
 
 interface SpecialistNodeDefinition {
   nodeName: string;
@@ -726,7 +726,9 @@ export function createSpecialistSwarmNodes(
 
     if (state.projectId && state.convexUrl) {
       try {
-        const fresh = await ensureFreshCanvasSnapshot(state);
+        const fresh = await ensureFreshCanvasSnapshot(state, {
+          ignoreTargetedRefs: true,
+        });
         if (fresh.snapshot) {
           fetchedSnapshot = fresh.snapshot;
           resolvedRevision = fresh.revision;

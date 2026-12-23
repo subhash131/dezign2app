@@ -157,7 +157,9 @@ export function createCanvasBuilderNodes(
 
     if (!opts.usePreloadedContext && state.projectId && state.convexUrl) {
       try {
-        const fresh = await ensureFreshCanvasSnapshot(state);
+        const fresh = await ensureFreshCanvasSnapshot(state, {
+          ignoreTargetedRefs: true,
+        });
         if (fresh.snapshot) {
           resolvedSnapshot = fresh.snapshot;
           resolvedRevision = fresh.revision;
@@ -217,7 +219,7 @@ export function createCanvasBuilderNodes(
       isVerificationRepair && feedbackItems.length > 0
         ? [
           new HumanMessage(
-            `Verification failed on the previous attempt. Fix ONLY the following issues on the live canvas now using tool calls (update existing nodes/edges in place; do not create duplicates):\n- ${feedbackItems.join("\n- ")}`,
+            `Continue executing the next batch / remaining gaps on the live canvas now using tool calls (update existing nodes/edges in place; do not create duplicates; do not stop until all items below are implemented):\n- ${feedbackItems.join("\n- ")}`,
           ),
         ]
         : [];
@@ -251,7 +253,9 @@ export function createCanvasBuilderNodes(
       state.referencedEntities.length > 0;
     if (state.projectId && state.convexUrl) {
       try {
-        const fresh = await ensureFreshCanvasSnapshot(state);
+        const fresh = await ensureFreshCanvasSnapshot(state, {
+          ignoreTargetedRefs: true,
+        });
         if (fresh.snapshot) {
           fullSnapshot = fresh.snapshot;
           const fetchedState = formatSnapshotCanvasState(fresh.snapshot, {
@@ -585,25 +589,58 @@ export function createCanvasBuilderNodes(
       ? `\n\n${directConnectionResolution.directive}`
       : "";
     const userTextWithoutRefs = effectiveUserText.replace(/@[^\s]+/g, " ");
-    const includeAuthInDirectScope =
-      Boolean(focusDirective && /\b(?:configure_auth|upsert_auth_node|AuthNode)\b/.test(focusDirective)) ||
-      (Boolean(
-        state.directEditDomains?.some(
-          (d) => d === "webApp" || d === "webPage" || d === "service",
+  const includeAuthInDirectScope =
+    Boolean(focusDirective && /\b(?:configure_auth|upsert_auth_node|AuthNode)\b/.test(focusDirective)) ||
+    (Boolean(
+      state.directEditDomains?.some(
+        (d) => d === "webApp" || d === "webPage" || d === "service",
+      ),
+    ) &&
+      DIRECT_EDIT_AUTH_SIGNAL_RE.test(userTextWithoutRefs));
+  const hasExistingWiredAuth = (() => {
+    const rawNodes = fullSnapshot?.rawNodes ?? [];
+    const authNodes = rawNodes.filter((n) => n.type === "auth");
+    if (authNodes.length === 0) return false;
+    const authIds = new Set(authNodes.map((n) => n.nodeId));
+    const webApps = rawNodes.filter((n) => n.type === "webApp");
+    if (webApps.length === 0) return true;
+    const rawEdges = fullSnapshot?.rawEdges ?? [];
+    return webApps.some(
+      (app) =>
+        (typeof app.data?.authNodeId === "string" && authIds.has(app.data.authNodeId)) ||
+        rawEdges.some(
+          (e) =>
+            (e.target === app.nodeId && authIds.has(e.source)) ||
+            (e.source === app.nodeId && authIds.has(e.target)),
         ),
-      ) &&
-        DIRECT_EDIT_AUTH_SIGNAL_RE.test(userTextWithoutRefs));
-    const domainScope =
-      state.directCanvasEdit &&
-      !isDirectZoneWireRequest &&
-      !directConnectionResolution?.resolvedAllEndpoints &&
-      !isDirectWebSocketSubItemEdit
-        ? resolveDirectEditDomainScope(state.directEditDomains, {
-            includeAuth: includeAuthInDirectScope,
-            userText: effectiveUserText,
-            liveCanvas: liveCanvasContext,
-          })
-        : undefined;
+    );
+  })();
+  const AUTH_NODE_CONFIG_CHANGE_RE =
+    /\b(?:oauth|google|github|facebook|discord|apple|rbac|roles?|org(?:anization)?|multi[\s-]?tenant|passkey|two[\s-]?factor|2fa|magic[\s-]?link|session|jwt|jwks|trusted[\s-]?origins?|secondary[\s-]?storage|revocation|configure_auth|upsert_auth_node|auth\s+node|better\s*auth\s+config|rename\s+(?:the\s+)?auth)\b/i;
+  const authNodeExplicitlyRequested =
+    Boolean(focusDirective && /\b(?:configure_auth|upsert_auth_node)\b/.test(focusDirective)) ||
+    AUTH_NODE_CONFIG_CHANGE_RE.test(userTextWithoutRefs);
+  const effectiveIncludeAuth =
+    includeAuthInDirectScope && (!hasExistingWiredAuth || authNodeExplicitlyRequested);
+  const effectiveDirectEditDomains =
+    hasExistingWiredAuth &&
+    !authNodeExplicitlyRequested &&
+    Array.isArray(state.directEditDomains) &&
+    state.directEditDomains.includes("webPage") &&
+    state.directEditDomains.includes("auth")
+      ? state.directEditDomains.filter((d) => d !== "auth")
+      : state.directEditDomains;
+  const domainScope =
+    state.directCanvasEdit &&
+    !isDirectZoneWireRequest &&
+    !directConnectionResolution?.resolvedAllEndpoints &&
+    !isDirectWebSocketSubItemEdit
+      ? resolveDirectEditDomainScope(effectiveDirectEditDomains, {
+          includeAuth: effectiveIncludeAuth,
+          userText: effectiveUserText,
+          liveCanvas: liveCanvasContext,
+        })
+      : undefined;
 
     const focusExtraSuffix =
       domainScope && focusDirective && focusDirective.startsWith(DIRECT_CANVAS_EDIT_FOCUS)
@@ -635,12 +672,12 @@ export function createCanvasBuilderNodes(
     ]);
     const isPureWebPageDirectEdit =
       state.directCanvasEdit &&
-      Array.isArray(state.directEditDomains) &&
-      state.directEditDomains.includes("webPage") &&
-      state.directEditDomains.every((d) =>
+      Array.isArray(effectiveDirectEditDomains) &&
+      effectiveDirectEditDomains.includes("webPage") &&
+      effectiveDirectEditDomains.every((d) =>
         WEBPAGE_COORDINATOR_COMPATIBLE_DOMAINS.has(d),
       ) &&
-      !includeAuthInDirectScope &&
+      !effectiveIncludeAuth &&
       !isDirectZoneWireRequest &&
       !directConnectionResolution?.resolvedAllEndpoints &&
       !isDirectWebSocketSubItemEdit;

@@ -62,7 +62,12 @@ export function formatWebPageSectionTraversal(
     if (sections.length === 0 && pageLocalHooks.length === 0) continue;
 
     const pageTitle = String(page.data?.route || page.data?.label || page.id);
-    const lines: string[] = [`Page "${pageTitle}" (${page.id}):`];
+    const accessType = String(page.data?.accessType || "public");
+    const zoneId = String(page.data?.zoneId || "public");
+    const requireAuth = Boolean(page.data?.requireAuth);
+    const lines: string[] = [
+      `Page "${pageTitle}" (${page.id}, access=${accessType}, zone=${zoneId}, requireAuth=${requireAuth}):`,
+    ];
     if (pageLocalHooks.length > 0) {
       lines.push(
         `  pageLocalHooks: ${pageLocalHooks.map((h) => `${h.name || "hook"}:${h.hookType || "useState"}`).join(", ")}`,
@@ -82,6 +87,8 @@ export function formatWebPageSectionTraversal(
             )
             .join(", ")}`,
         );
+      } else {
+        lines.push("      states: (none)");
       }
       const hooks = [
         ...(sec.hookRefs || []).map(
@@ -93,6 +100,8 @@ export function formatWebPageSectionTraversal(
       ];
       if (hooks.length > 0) {
         lines.push(`      hooks: ${hooks.join(", ")}`);
+      } else {
+        lines.push("      hooks: (none)");
       }
       if (sec.componentBindings?.length) {
         lines.push(
@@ -104,12 +113,17 @@ export function formatWebPageSectionTraversal(
                 typeof pm?.labelBinding === "string" && pm.labelBinding.trim()
                   ? pm.labelBinding.trim()
                   : c.name;
+              const rawTrigger =
+                typeof c.triggerEvent === "string" && c.triggerEvent.trim()
+                  ? c.triggerEvent.trim()
+                  : "";
               const extras = [
                 lbl && lbl !== kind ? `label="${lbl}"` : "",
-                c.valueStateName ? `value=${c.valueStateName}` : "",
+                c.valueStateName ? `value=${c.valueStateName}` : "value=UNBOUND",
                 c.actionName || c.actionId
                   ? `action=${c.actionName || c.actionId}`
-                  : "",
+                  : "action=UNBOUND",
+                rawTrigger ? `trigger="${rawTrigger}"` : "",
               ]
                 .filter(Boolean)
                 .join(", ");
@@ -117,20 +131,45 @@ export function formatWebPageSectionTraversal(
             })
             .join("; ")}`,
         );
+      } else {
+        lines.push("      components: (none)");
       }
       if (sec.actions?.length) {
         lines.push(
           `      actions: ${sec.actions
             .map((a) => {
-              const steps = (a.actionSteps || []).map((s) => s.type).join("->");
+              const steps = (a.actionSteps || [])
+                .map((s) => {
+                  if (s.type === "auth") {
+                    const st = s as Record<string, unknown>;
+                    const op = typeof st.authOperation === "string" ? st.authOperation : "auth";
+                    const hasSuccess =
+                      (Array.isArray(st.onSuccessSteps) && st.onSuccessSteps.length > 0) ||
+                      Boolean(st.authCallbackUrl);
+                    const hasError =
+                      Array.isArray(st.onErrorSteps) && st.onErrorSteps.length > 0;
+                    const detailParts = [
+                      `op=${op}`,
+                      `email=${st.authEmailSource ? "bound" : "MISSING"}`,
+                      `password=${st.authPasswordSource ? "bound" : "MISSING"}`,
+                      `onSuccess=${hasSuccess ? "configured" : "MISSING"}`,
+                      `onError=${hasError ? "configured" : "MISSING"}`,
+                    ];
+                    return `auth(${detailParts.join(", ")})`;
+                  }
+                  return s.type;
+                })
+                .join("->");
               const outHandle = getWebPageActionOutHandle(a.id);
               const targets = edges
                 .filter((e) => e.source === page.id && e.sourceHandle === outHandle)
                 .map((e) => `${nodeLabelById.get(e.target) || e.target}${e.targetHandle ? `(${e.targetHandle})` : ""}`);
-              return `${a.name}[${a.event || "click"}]${steps ? `(${steps})` : ""}${targets.length > 0 ? ` -> [${targets.join(",")}]` : ""}`;
+              return `${a.name}[${a.event || "click"}]${steps ? `(${steps})` : "(no steps)"}${targets.length > 0 ? ` -> [${targets.join(",")}]` : ""}`;
             })
             .join("; ")}`,
         );
+      } else {
+        lines.push("      actions: (none)");
       }
     }
 

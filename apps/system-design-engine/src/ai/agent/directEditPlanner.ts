@@ -3,7 +3,6 @@ import { BaseMessage, HumanMessage, SystemMessage } from "@langchain/core/messag
 import type {
   CanvasContextReference,
   DirectEditPlanStep,
-  DirectEditStepOperation,
 } from "@workspace/types";
 import { z } from "zod";
 import type { SupportedChatModel } from "../llmFactory";
@@ -16,10 +15,12 @@ const directEditStepSchema = z.object({
   target: z.string().optional(),
 });
 
+export const DIRECT_EDIT_BATCH_SIZE = 10;
+
 const directEditPlanResponseSchema = z.object({
   isValid: z.boolean(),
   validationMessage: z.string().optional(),
-  steps: z.array(directEditStepSchema).max(10).optional(),
+  steps: z.array(directEditStepSchema).optional(),
 });
 
 export interface DirectEditPlanResult {
@@ -124,7 +125,7 @@ Inspect the user's request (and Recent Conversation History, if provided) agains
   - If the request is valid, set "isValid": true.
 
 2. ORDERED EXECUTION STEPS (when isValid is true):
-- List the exact ordered operations to perform (1 to 10 concise steps).
+- List ALL exact ordered operations needed to fully satisfy the request (no artificial cap — they will be executed automatically in batches of ${DIRECT_EDIT_BATCH_SIZE}, verified after each batch until 100% complete).
 - Think through ALL linked items required by the request and include them in dependency order:
   - For WebPage UI / feature edits, plan linked frontend dependencies as needed:
     1. \`TypesNode\` custom interfaces/DTOs/enums (when non-primitive/structured data is needed)
@@ -190,16 +191,53 @@ ${compactTopology || "(empty)"}`;
   }
 }
 
+export function getActiveDirectEditBatch(
+  steps: readonly DirectEditPlanStep[],
+  batchSize = DIRECT_EDIT_BATCH_SIZE,
+): {
+  completedSteps: DirectEditPlanStep[];
+  activeBatch: DirectEditPlanStep[];
+  queuedCount: number;
+  totalRemaining: number;
+} {
+  const completedSteps = steps.filter(
+    (s) => s.status === "done" || s.status === "skipped",
+  );
+  const remaining = steps.filter(
+    (s) => s.status !== "done" && s.status !== "skipped",
+  );
+  const activeBatch = remaining.slice(0, batchSize);
+  return {
+    completedSteps,
+    activeBatch,
+    queuedCount: Math.max(0, remaining.length - activeBatch.length),
+    totalRemaining: remaining.length,
+  };
+}
+
 export function formatDirectEditPlanDirective(
   steps: readonly DirectEditPlanStep[],
 ): string {
   if (!Array.isArray(steps) || steps.length === 0) return "";
-  const lines = steps.map((s) => {
+  const { completedSteps, activeBatch, queuedCount, totalRemaining } =
+    getActiveDirectEditBatch(steps);
+  if (totalRemaining === 0) {
+    return `\n\nDIRECT EDIT EXECUTION PLAN (ALL ${steps.length} step(s) completed):\n${steps.map((s) => `${s.order}. [${s.status.toUpperCase()}] (${s.operation}) ${s.title}${s.target ? ` [target: ${s.target}]` : ""}`).join("\n")}`;
+  }
+  const doneSummary =
+    completedSteps.length > 0
+      ? `\nCompleted so far: ${completedSteps.length}/${steps.length} step(s).`
+      : "";
+  const batchHeader =
+    queuedCount > 0
+      ? `CURRENT BATCH (${activeBatch.length} of ${totalRemaining} remaining steps — ${queuedCount} more queued for the next batch after verification):`
+      : `REMAINING STEPS (${activeBatch.length} of ${steps.length}):`;
+  const lines = activeBatch.map((s) => {
     const tag = s.status.toUpperCase();
     const target = s.target ? ` [target: ${s.target}]` : "";
     return `${s.order}. [${tag}] (${s.operation}) ${s.title}${target}`;
   });
-  return `\n\nDIRECT EDIT EXECUTION PLAN (execute ALL pending/in_progress steps in order; do NOT stop until every step is complete):\n${lines.join("\n")}`;
+  return `\n\nDIRECT EDIT EXECUTION PLAN — ${batchHeader}${doneSummary}\nExecute ALL steps in this batch before finishing (do NOT stop early):\n${lines.join("\n")}`;
 }
 
 const CREATE_UPDATE_TOOLS = new Set([
@@ -258,15 +296,111 @@ interface ToolOutcomeRecord {
   isError: boolean;
 }
 
+const AUTH_TOOLS = new Set(["upsert_auth_node", "configure_auth"]);
+const STUDIO_TOOLS = new Set([
+  "upsert_studio_tree",
+  "mutate_studio_node",
+  "upsert_studio_theme_and_components",
+]);
+const COMPONENT_TOOLS = new Set([
+  "upsert_web_page_component",
+  "upsert_web_page_section",
+  "add_web_page_action",
+]);
+const THEME_OR_STUDIO_STEP_RE = /\b(?:theme|style|styling|studio|tailwind|css|palette|responsive|spacing|padding)\b/i;
+const REDIRECT_STEP_RE = /\b(?:redirect|navigate|navigation)\b/i;
+const ERROR_HANDLING_STEP_RE = /\b(?:error\s*handling|error\s*message|display.*error|show.*error|validation\s*error)\b/i;
+const LOCAL_STATE_OR_HOOK_STEP_RE = /\b(?:local\s*state|local\s*hook|usestate|usereducer|bind.*state)\b/i;
+const ADD_COMPONENT_STEP_RE = /\b(?:add|create|insert|replace|bind)\b[\s\S]{0,40}\b(?:component|input|button|form|card|field)\b/i;
+const WEBPAGE_UI_OR_ACTION_STEP_RE =
+  /\b(?:form|input|button|component|action|submit|click|hook|state|redirect|error|theme|style|styling|studio)\b/i;
+const STOP_TITLE_TOKENS = new Set([
+  "the", "and", "for", "with", "into", "from", "that", "this", "add", "create",
+  "update", "set", "make", "wire", "bind", "connect", "move", "put", "new",
+  "component", "section", "page", "action", "state", "hook", "hooks", "local",
+  "main", "content", "existing", "placeholder", "remove", "delete", "missing",
+]);
+
+function extractKeyStepTokens(title: string): string[] {
+  const tokens = title
+    .toLowerCase()
+    .replace(/[`"'()[\]{},.;:!?/\\]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 4 && !STOP_TITLE_TOKENS.has(t));
+  // Prefer specific PascalCase/camelCase identifiers (e.g. EmailInput, PasswordInput, SignInButton, signInEmail)
+  const identifiers = title.match(/\b(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[a-z]+[A-Z][A-Za-z0-9]*)\b/g);
+  if (identifiers && identifiers.length > 0) {
+    return Array.from(new Set(identifiers.map((id) => id.toLowerCase())));
+  }
+  return Array.from(new Set(tokens)).slice(0, 3);
+}
+
 function isStepOperationMatchedByTool(
-  operation: DirectEditStepOperation,
+  step: DirectEditPlanStep,
   toolName: string,
   content: string,
 ): boolean {
+  const { operation, title } = step;
+  const lowerContent = content.toLowerCase();
+  if (THEME_OR_STUDIO_STEP_RE.test(title) && !STUDIO_TOOLS.has(toolName)) {
+    return false;
+  }
+  if (
+    AUTH_TOOLS.has(toolName) &&
+    WEBPAGE_UI_OR_ACTION_STEP_RE.test(title) &&
+    !/\b(?:auth\s*node|betterauth|oauth|rbac|organization|trusted\s*origin|jwt|session\s*config)\b/i.test(
+      title,
+    )
+  ) {
+    return false;
+  }
+  if (REDIRECT_STEP_RE.test(title) && !/\b(?:onSuccessSteps|navigation|redirect|targetRoute)\b/i.test(content)) {
+    return false;
+  }
+  if (ERROR_HANDLING_STEP_RE.test(title) && !/\b(?:onErrorSteps|notification|notifyMessage|error\s*handling|errorState)\b/i.test(content)) {
+    return false;
+  }
+  if (
+    LOCAL_STATE_OR_HOOK_STEP_RE.test(title) &&
+    toolName !== "upsert_web_page_section" &&
+    toolName !== "upsert_web_page" &&
+    toolName !== "upsert_web_page_state" &&
+    toolName !== "upsert_state_store" &&
+    toolName !== "upsert_custom_hook"
+  ) {
+    return false;
+  }
+  if (
+    operation === "create" &&
+    ADD_COMPONENT_STEP_RE.test(title) &&
+    !COMPONENT_TOOLS.has(toolName)
+  ) {
+    return false;
+  }
+  // When a create/update/wire step names specific identifiers (e.g. EmailInput,
+  // PasswordInput, SignInButton, signInEmail), require ALL of them to appear in
+  // the tool output so updating one item never marks sibling items done.
+  if (operation === "create" || operation === "update" || operation === "wire") {
+    const keyTokens = extractKeyStepTokens(title);
+    if (keyTokens.length > 0 && !keyTokens.every((tok) => lowerContent.includes(tok))) {
+      return false;
+    }
+    // Never let a section update with 0 componentBindings satisfy a component creation step
+    if (
+      operation === "create" &&
+      ADD_COMPONENT_STEP_RE.test(title) &&
+      toolName === "upsert_web_page_section" &&
+      /(?:"?componentbindings"?\s*[:=]\s*\[\s*\]|0\s+component|\bcomponents\s*[:=]\s*0\b)/i.test(
+        content,
+      )
+    ) {
+      return false;
+    }
+  }
   switch (operation) {
     case "create":
     case "update":
-      return CREATE_UPDATE_TOOLS.has(toolName);
+      return CREATE_UPDATE_TOOLS.has(toolName) || STUDIO_TOOLS.has(toolName);
     case "delete":
       return (
         DELETE_TOOLS.has(toolName) ||
@@ -327,7 +461,7 @@ export function reconcileDirectEditStepsWithToolOutcomes(
     }
     const matchedSuccess = succeeded.some(
       (o) =>
-        isStepOperationMatchedByTool(step.operation, o.name, o.content) &&
+        isStepOperationMatchedByTool(step, o.name, o.content) &&
         doesToolOutputMentionTarget(step.target, o.content),
     );
     if (matchedSuccess) {

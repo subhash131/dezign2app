@@ -221,7 +221,11 @@ export function auditCanvasInvariants(
           `WebPage "${page.id}" (${page.data?.route || page.data?.label}) has accessType "public" but requireAuth is true; set requireAuth to false.`,
         );
       }
-      if (pageProtected && zone.accessType === "public") {
+      if (isAuthRoutePage(page) && (pageProtected || zone.accessType === "protected")) {
+        warnings.push(
+          `Authentication WebPage "${page.id}" (${page.data?.route || page.data?.label}) MUST be public (accessType: "public", requireAuth: false) and wired to public zone "public-in"; otherwise unauthenticated users cannot reach it.`,
+        );
+      } else if (pageProtected && zone.accessType === "public") {
         warnings.push(
           `Protected WebPage "${page.id}" (${page.data?.route || page.data?.label}) is wired to public zone "${zone.id}"; wire it to a protected zone handle instead.`,
         );
@@ -298,6 +302,15 @@ export function auditCanvasInvariants(
       );
     }
     const pageAccess = String(page.data?.accessType || "public");
+    if (
+      !page.data?.isLayout &&
+      isAuthRoutePage(page) &&
+      (Boolean(page.data?.requireAuth) || pageAccess !== "public")
+    ) {
+      warnings.push(
+        `Authentication WebPage "${page.id}" (${pageRoute}) must be public (accessType: "public", requireAuth: false) and wired to "public-in"; otherwise unauthenticated users cannot sign in.`,
+      );
+    }
     if ((Boolean(page.data?.requireAuth) || pageAccess !== "public") && authNodes.length === 0) {
       warnings.push(
         `Protected WebPage "${page.id}" (${page.data?.route || page.data?.label || ""}) requires authentication (${pageAccess}), but no \`auth\` node (BetterAuth) exists on the canvas; call \`configure_auth\` or \`upsert_auth_node\`.`,
@@ -1217,6 +1230,7 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("has protected zones") ||
       w.includes("requires authentication (protected zones") ||
       w.includes("Protected WebPage") ||
+      w.includes("Authentication WebPage") ||
       w.includes("role-gated pages") ||
       w.includes("org-gated pages") ||
       w.includes("not connected to any WebApp zone handle") ||

@@ -146,7 +146,10 @@ export function createToolExecutorNode(generatorLlm?: SupportedChatModel) {
     let snapshotUpdate: Partial<typeof GraphAnnotation.State> = {};
     if (hasMutatingSuccess && state.projectId && state.convexUrl) {
       try {
-        const fresh = await ensureFreshCanvasSnapshot(state, { force: true });
+        const fresh = await ensureFreshCanvasSnapshot(state, {
+          force: true,
+          ignoreTargetedRefs: true,
+        });
         if (fresh.snapshot) {
           snapshotUpdate = {
             canvasSnapshot: fresh.snapshot,

@@ -148,9 +148,16 @@ export function isPlaceholderApiCallRoute(route: unknown): boolean {
   );
 }
 
+const VALID_TRIGGER_EVENT_RE =
+  /^(?:click|submit|change|input|onMount|unmount|effect|interval|paramChange|visibilityChange|beforeUnload|focus|blur|hover|drag|dblclick|keydown|keyup|mouseenter|mouseleave|navigateToPage|sse|websocket|webrtc|polling)$/i;
+
+const KNOWN_FORM_CONTROL_COMPONENT_RE =
+  /^(?:input|textarea|password|select|checkbox|switch|radio|button|submit|form|card|field|label|alert|badge|link|separator|text|heading|avatar|tabs|dialog|modal|drawer|toast)$/i;
+
 /**
- * Validates auth page sections for duplicate auth operations and missing input bindings
- * when form hooks/state and non-input UI components are already configured.
+ * Validates auth page sections for duplicate auth operations, incomplete `auth` steps
+ * (missing email/password sources, success redirect, or error handling), missing local
+ * state/hooks, missing `input` bindings, and malformed component bindings.
  */
 export function auditAuthWebPageStructure(
   page: NodeLike | undefined,
@@ -165,8 +172,11 @@ export function auditAuthWebPageStructure(
   const warnings: string[] = [];
 
   // 1. Detect duplicate auth submit actions (e.g. both signUpSubmit and signUpEmail)
+  // and incomplete signInEmail / signUpEmail auth steps.
   const actionsByAuthOp = new Map<string, string[]>();
+  let hasEmailPasswordAuthOp = false;
   for (const sec of sections) {
+    const secName = String(sec.name || sec.id || "Main Content");
     const actions = Array.isArray(sec.actions)
       ? (sec.actions as Array<Record<string, unknown>>)
       : [];
@@ -182,6 +192,29 @@ export function auditAuthWebPageStructure(
           const list = actionsByAuthOp.get(op) ?? [];
           if (!list.includes(actName)) list.push(actName);
           actionsByAuthOp.set(op, list);
+
+          if (op === "signInEmail" || op === "signUpEmail") {
+            hasEmailPasswordAuthOp = true;
+            const missingStepParts: string[] = [];
+            if (!st.authEmailSource) missingStepParts.push("email field binding (`authEmailSource`)");
+            if (!st.authPasswordSource) missingStepParts.push("password field binding (`authPasswordSource`)");
+            if (op === "signUpEmail" && !st.authNameSource) {
+              missingStepParts.push("name field binding (`authNameSource`)");
+            }
+            const successSteps = Array.isArray(st.onSuccessSteps) ? st.onSuccessSteps : [];
+            if (successSteps.length === 0 && !st.authCallbackUrl) {
+              missingStepParts.push("success redirect (`onSuccessSteps` navigation or `authCallbackUrl`)");
+            }
+            const errorSteps = Array.isArray(st.onErrorSteps) ? st.onErrorSteps : [];
+            if (errorSteps.length === 0) {
+              missingStepParts.push("error handling (`onErrorSteps` notification/error state)");
+            }
+            if (missingStepParts.length > 0) {
+              warnings.push(
+                `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" action "${actName}" (${op}) is incomplete — missing: ${missingStepParts.join(", ")}.`,
+              );
+            }
+          }
         }
       }
     }
@@ -194,14 +227,12 @@ export function auditAuthWebPageStructure(
     }
   }
 
-  // 2. Detect auth sections with form hooks/state and UI components (e.g. cards) but 0 input bindings
+  // 2. Detect auth sections missing local state/hooks, missing input bindings, or malformed bindings
   for (const sec of sections) {
     const secName = String(sec.name || sec.id || "Main Content");
     const bindings = Array.isArray(sec.componentBindings)
       ? (sec.componentBindings as Array<Record<string, unknown>>)
       : [];
-    if (bindings.length === 0) continue;
-
     const localHooks = Array.isArray(sec.localHooks)
       ? (sec.localHooks as Array<Record<string, unknown>>)
       : [];
@@ -213,17 +244,46 @@ export function auditAuthWebPageStructure(
       ...stateObjects.map((s) => String(s.name || "")),
     ].filter((name) => AUTH_INPUT_VAR_RE.test(name.trim()));
 
-    if (authFieldNames.length === 0) continue;
+    if (hasEmailPasswordAuthOp && authFieldNames.length === 0) {
+      warnings.push(
+        `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" has no local hooks/state for form inputs (e.g. \`email\`, \`password\` via \`section.localHooks[]\`).`,
+      );
+    }
+
+    if (bindings.length === 0) continue;
 
     const hasInputBinding = bindings.some((cb) =>
       AUTH_INPUT_COMPONENT_RE.test(
         String(cb.componentType || cb.component || "").trim(),
       ),
     );
-    if (!hasInputBinding) {
+    if (!hasInputBinding && (authFieldNames.length > 0 || hasEmailPasswordAuthOp)) {
       warnings.push(
-        `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" defines auth form hooks/state (${authFieldNames.join(", ")}) and ${bindings.length} UI component(s) but no \`input\` component bindings; bind \`input\` components to the form fields instead of placeholder cards.`,
+        `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" defines ${bindings.length} UI component(s) but no \`input\` component bindings for email/password fields; bind real \`input\` components (and a submit \`button\`) instead of placeholder components.`,
       );
+    }
+
+    for (const cb of bindings) {
+      const compName = String(cb.name || cb.label || cb.id || "component");
+      const rawType = String(cb.componentType || cb.component || "").trim().toLowerCase();
+      const rawTrigger = String(cb.triggerEvent || "").trim();
+      const isActionBound = Boolean(cb.actionId || cb.actionName);
+
+      if (rawType && !KNOWN_FORM_CONTROL_COMPONENT_RE.test(rawType)) {
+        warnings.push(
+          `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" component "${compName}" uses unrecognized componentType "${rawType}" instead of standard controls (\`input\`, \`button\`, \`card\`, etc.).`,
+        );
+      }
+      if (rawTrigger && rawTrigger !== "always" && !VALID_TRIGGER_EVENT_RE.test(rawTrigger)) {
+        warnings.push(
+          `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" component "${compName}" has invalid triggerEvent "${rawTrigger}".`,
+        );
+      }
+      if (rawType === "signinform" && !isActionBound) {
+        warnings.push(
+          `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" component "${compName}" is not wired to any submit action (\`actionName\`/\`actionId\`).`,
+        );
+      }
     }
   }
 

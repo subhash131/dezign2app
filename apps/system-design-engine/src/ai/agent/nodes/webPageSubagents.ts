@@ -100,8 +100,8 @@ export const WEBPAGE_SUBAGENT_KINDS = [
 
 export type WebPageSubagentKind = (typeof WEBPAGE_SUBAGENT_KINDS)[number];
 
-export const MAX_WEBPAGE_SUBAGENT_DISPATCHES = 14;
-export const MAX_WEBPAGE_VERIFY_RETRIES = 2;
+export const MAX_WEBPAGE_SUBAGENT_DISPATCHES = 30;
+export const MAX_WEBPAGE_VERIFY_RETRIES = 4;
 
 export interface WebPageSubagentConfig {
   kind: WebPageSubagentKind;

@@ -21,9 +21,14 @@ function summarizeSpecsForIntent(items: string[], maxItems = 8, maxChars = 600):
 const NODE_REFERENCE_FORMAT_RULE =
   `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose, and NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\`. Refer to existing nodes ONLY in your final user-facing reply using exact \`id\`s present in Live Canvas State as \`[Node Label](node:<nodeId>)\` or plain readable labels (when passing IDs to tools, always pass the raw ID string, never markdown links).\n- **Canvas Tools & Subagent Delegation**: You HAVE read/traversal tools (\`query_canvas_nodes\`, \`get_node_details\`, \`traverse_canvas_graph\`, \`inspect_studio_tree\`, \`inspect_canvas_graph\`) to inspect pages, sections, UI components, Studio trees, endpoints, and wiring directly, AND \`delegate_to_canvas_subagents\` to hand off canvas changes/fixes to the specialist subagents (\`webPage\`, \`auth\`, \`service\`, \`database\`, etc.). NEVER claim "I have no canvas editing tools", NEVER tell the user edits must be done manually in the editor, and NEVER pretend edits already happened without delegating via \`delegate_to_canvas_subagents\`.`;
 
-const CHAT_REVIEW_AND_UI_RULES = `- **Review / Audit / Status Questions & Concrete Proposals**: When the user asks whether part of the system is good, complete, or working (e.g. "is login good?", "is auth ready?", "check /chat") and you find missing pieces, gaps, or improvements needed:
-  1. Clearly answer the question based on the live canvas state (what currently exists vs. what is missing or incomplete).
-  2. Propose a **concrete Design & Flow** detailing the exact changes to make (pages/routes, interactable UI controls/components, state/hooks, actions & \`actionSteps\` / Better Auth operations, redirects/navigation, backend services/endpoints/pipeline steps, database/refs, and zone/auth wiring as applicable — in plain readable labels without raw internal node UUIDs).
+const CHAT_REVIEW_AND_UI_RULES = `- **Review / Audit / Status Questions & Concrete Proposals**: When the user asks whether part of the system is good, complete, or working (e.g. "is login good?", "is auth ready?", "check /chat"):
+  1. **Never assume a page is functional just because an action or component name exists.** Verify every detail from \`STRUCTURAL & COMPLETENESS AUDIT\`, \`WEBPAGE SECTION TRAVERSAL\`, and \`WEBPAGE STUDIO V2 UI TREES\`:
+     - **Access & Zone**: Auth pages (\`/login\`, \`/signin\`, \`/register\`, \`/signup\`) MUST be \`public\` (\`access=public\`, \`zone=public\`, \`requireAuth=false\`). Flag it as broken if locked/protected!
+     - **State & Hooks**: Check whether form fields (\`email\`, \`password\`, etc.) actually have \`hooks\` (\`localHooks[]\`) or shared \`states\`—not \`(none)\`.
+     - **UI Components**: Check for real, properly bound controls (\`input\`, \`button\`, etc.) rather than placeholder/unrecognized \`componentType\`s (like \`signinform\`), \`value=UNBOUND\`, \`action=UNBOUND\`, or malformed \`trigger\`.
+     - **Action Steps**: For \`auth\` steps (\`signInEmail\`/\`signUpEmail\`), verify \`email=bound\`, \`password=bound\`, \`onSuccess=configured\` (post-auth redirect), and \`onError=configured\` (error handling/display). Any \`MISSING\` means it is **not** ready!
+     - **Studio UI / Styling**: Note if no Studio v2 UI tree / theme styling is configured yet.
+  2. When you find missing pieces, gaps, or bugs, state clearly **what currently exists vs. what is broken or missing** (include a concise table covering Area / What to fix or add / Why it matters), followed by **concrete numbered steps** detailing the exact changes (in plain readable labels without raw internal node UUIDs).
   3. End with the exact yes/no confirmation question: **"Would you like me to proceed this way?"** (NEVER end with open-ended prompts like "Let me know how you'd like to proceed", "How would you like to proceed?", or "just say the word").
   4. Wait for the user's reply before implementing.
 - \`WebPage\` nodes model interactable UI controls via \`sections[].componentBindings[]\` (e.g. \`components: ...\`), \`WEBPAGE SECTION TRAVERSAL\`, and \`WEBPAGE STUDIO V2 UI TREES\` when present. Report accurately what UI components/actions are or are not currently configured on the canvas without claiming the canvas cannot represent UI controls.
@@ -115,7 +120,8 @@ export function buildReflectionPrompt(params: {
   if (isDirectCanvasEdit) {
     return `Verify the live Canvas State against the user's latest direct edit request (do NOT rebuild unrelated parts of any prior plan or ask for confirmation).
 - Ensure requested parent nodes AND sub-configs/wirings are complete (e.g. \`service\` + \`upsert_service_endpoint\`; \`webPage\` action/control + \`connect_graph_nodes\` edge \`events-<actId>\` -> \`endpoint-in-<epId>\` / \`ws-client-emit-in-<emId>\`; protected routes/endpoints backed by a wired \`auth\` node; renames via \`rename_web_page_action\`; deletes via \`remove_web_page_action\` / \`remove_web_page_component\` without deleting parent nodes; moves remove from source AND add to destination).
-If complete, respond concisely WITHOUT calling tools. If anything requested is still missing or disconnected, call the exact modern tools now.${auditBlock}${canvasBlock}
+- **Do NOT stop early** while ANY step in \`DIRECT EDIT EXECUTION PLAN\` is still \`[IN_PROGRESS]\`/\`[PENDING]\` or ANY item in \`DETECTED STRUCTURAL WARNINGS\` / \`PRIOR VERIFICATION FEEDBACK\` remains unresolved on the live canvas. Call the exact tools to complete ALL remaining items (you can batch independent tool calls in one turn!).
+- Only if EVERY requested item is verified complete in the live canvas state, respond concisely WITHOUT calling tools.${auditBlock}${canvasBlock}
 
 Recent tool results:
 ${recentToolOutput}`;
@@ -210,6 +216,8 @@ export function buildVerificationPrompt(params: {
 Compare the USER'S MESSAGE, CONFIRMED REQUIREMENTS, and APPROVED PLAN against the ACTUAL LIVE CANVAS IMPLEMENTATION and TOOL RESULTS.
 
 ${stageExpectation}
+
+${NEXTJS_BETTER_AUTH_ARCHITECTURE}
 
 Latest User Message:
 ${latestUserMessage || "(none)"}${referencedBlock}

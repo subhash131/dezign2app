@@ -17,6 +17,7 @@ import {
 import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
 import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
 import { formatSnapshotCanvasState, getConvexClient } from "../../utils";
+import { auditCanvasInvariants } from "./audit";
 import {
   getMessageToolCalls,
   invokeTextOnlyLLM,
@@ -64,25 +65,35 @@ export function createChatNode(llm: SupportedChatModel) {
     let canvasText = state.canvasStateContext;
     if (state.projectId && state.convexUrl) {
       try {
-        const fresh = await ensureFreshCanvasSnapshot(state);
+        const fresh = await ensureFreshCanvasSnapshot(state, {
+          ignoreTargetedRefs: true,
+        });
         if (fresh.snapshot) {
           const { nodes, edges } = snapshotToCanvasRecords(fresh.snapshot);
           const baseCanvas = formatSnapshotCanvasState(fresh.snapshot, {
             includeToon: false,
           });
+          const auditWarnings = auditCanvasInvariants(fresh.snapshot);
+          const auditBlock =
+            auditWarnings.length > 0
+              ? `### STRUCTURAL & COMPLETENESS AUDIT (${auditWarnings.length})\n${auditWarnings.map((w) => `- ${w}`).join("\n")}`
+              : "";
           const sectionTraversal = formatWebPageSectionTraversal(nodes, edges);
           const studioSummary = await fetchStudioSummaryBlock({
             convex: getConvexClient(state),
             projectId: state.projectId,
             nodes,
           });
+          // Put audit warnings & page section traversal BEFORE baseCanvas so
+          // prompt truncation never drops critical page completeness gaps.
           canvasText = [
-            baseCanvas,
-            sectionTraversal ? `\n\n${sectionTraversal}` : "",
+            auditBlock,
+            sectionTraversal,
             studioSummary,
+            baseCanvas,
           ]
             .filter(Boolean)
-            .join("");
+            .join("\n\n");
         }
       } catch {
         // Fallback to existing state context
