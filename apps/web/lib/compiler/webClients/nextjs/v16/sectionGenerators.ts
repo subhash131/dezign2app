@@ -10,6 +10,7 @@ import {
   injectExtraPropsIntoRootTag,
   injectExtraPropsIntoSubTag,
 } from "./extraPropsHelper";
+import { createEventTimingEmitter, resolveEventTiming } from "./eventTiming";
 
 const getHookCtxProp = (actionSteps?: Parameters<typeof collectHookCallCallbacks>[0]): string => {
   const keys = collectHookCallCallbacks(actionSteps).map((c) => c.key);
@@ -287,6 +288,7 @@ export function generateSectionComponent(
   };
 
   const usedHandleActionComponents = new Set<string>();
+  const timingEmitter = createEventTimingEmitter();
 
   const isActionBound = (c: EventComponentMeta) => {
     if (c.eventItem?.scope === "item") return true;
@@ -1117,9 +1119,17 @@ export default ${sectionCompName};
             const matchedTriggerAct = findMatchingEventComponent(cfg.targetActionId, actName);
             if (matchedTriggerAct && (matchedTriggerAct.eventItem?.actionSteps || []).length > 0) {
               usedHandleActionComponents.add(matchedTriggerAct.componentName);
-              clickAttr = ` onClick={async () => { await handle${matchedTriggerAct.componentName}({ onTrigger${getHookCtxProp(matchedTriggerAct.eventItem?.actionSteps)} }); }}`;
+              const rawCall = `handle${matchedTriggerAct.componentName}({ onTrigger${getHookCtxProp(matchedTriggerAct.eventItem?.actionSteps)} })`;
+              const timing = resolveEventTiming(act);
+              clickAttr = timing
+                ? ` onClick={() => { ${timingEmitter.wrapCall(act?.id || cfg.targetActionId, act, rawCall)} }}`
+                : ` onClick={async () => { await ${rawCall}; }}`;
             } else {
-              clickAttr = ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")}`;
+              const rawCall = `onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")`;
+              const timing = resolveEventTiming(act);
+              clickAttr = timing
+                ? ` onClick={() => { ${timingEmitter.wrapCall(act?.id || cfg.targetActionId, act, rawCall)} }}`
+                : ` onClick={() => ${rawCall}}`;
             }
           } else if (cfg?.clickAction === "navigate" && cfg.targetRoute) {
             clickAttr = ` onClick={() => { window.location.href = "${cfg.targetRoute}"; }}`;
@@ -1147,13 +1157,19 @@ export default ${sectionCompName};
             const actUrl = primaryItemAct.url || "";
             const actMethod = primaryItemAct.method || "POST";
             const matchedItemAct = findMatchingEventComponent(primaryItemAct.id, actName);
+            const itemTiming = resolveEventTiming(primaryItemAct);
             const itemClickAttr =
               matchedItemAct && (matchedItemAct.eventItem?.actionSteps || []).length > 0
                 ? (() => {
                     usedHandleActionComponents.add(matchedItemAct.componentName);
-                    return ` onClick={async () => { await handle${matchedItemAct.componentName}({ onTrigger, payload: { ${keyField}: item?.${keyField} ?? item }${getHookCtxProp(matchedItemAct.eventItem?.actionSteps)} }); }}`;
+                    const rawCall = `handle${matchedItemAct.componentName}({ onTrigger, payload: { ${keyField}: item?.${keyField} ?? item }${getHookCtxProp(matchedItemAct.eventItem?.actionSteps)} })`;
+                    return itemTiming
+                      ? ` onClick={() => { const _itemKey = item?.${keyField} ?? item; ${timingEmitter.wrapCall(primaryItemAct.id, primaryItemAct, `handle${matchedItemAct.componentName}({ onTrigger, payload: { ${keyField}: _itemKey }${getHookCtxProp(matchedItemAct.eventItem?.actionSteps)} })`)} }}`
+                      : ` onClick={async () => { await ${rawCall}; }}`;
                   })()
-                : ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { ${keyField}: item?.${keyField} ?? item })}`;
+                : itemTiming
+                  ? ` onClick={() => { const _itemKey = item?.${keyField} ?? item; ${timingEmitter.wrapCall(primaryItemAct.id, primaryItemAct, `onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { ${keyField}: _itemKey })`)} }}`
+                  : ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { ${keyField}: item?.${keyField} ?? item })}`;
 
             if (comp === "badge") {
               neededShadcnImports.add('import { Badge } from "@workspace/ui/components/badge";');
@@ -1278,9 +1294,18 @@ export default ${sectionCompName};
               const actUrl = act?.url || "";
               const actMethod = act?.method || "POST";
               const matchedInputAct = findMatchingEventComponent(props.onChangeActionId, actName);
+              const inputTiming = resolveEventTiming(act);
               if (matchedInputAct && (matchedInputAct.eventItem?.actionSteps || []).length > 0) {
                 usedHandleActionComponents.add(matchedInputAct.componentName);
+                if (inputTiming) {
+                  const rawCall = `handle${matchedInputAct.componentName}({ onTrigger, payload: { value: _val }${getHookCtxProp(matchedInputAct.eventItem?.actionSteps)} })`;
+                  return `          <Input key="${st.id}" type="${inType}" value={${valExpr}} onChange={(e) => { const _val = e.target.value; ${timingEmitter.wrapCall(act?.id || props.onChangeActionId, act, rawCall)} }}${ph}${readOnlyAttr}${dis}${uxAttrs} className="h-8 text-xs max-w-xs" />`;
+                }
                 return `          <Input key="${st.id}" type="${inType}" value={${valExpr}} onChange={async (e) => { await handle${matchedInputAct.componentName}({ onTrigger, payload: { value: e.target.value }${getHookCtxProp(matchedInputAct.eventItem?.actionSteps)} }); }}${ph}${readOnlyAttr}${dis}${uxAttrs} className="h-8 text-xs max-w-xs" />`;
+              }
+              if (inputTiming) {
+                const rawCall = `onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { value: _val })`;
+                return `          <Input key="${st.id}" type="${inType}" value={${valExpr}} onChange={(e) => { const _val = e.target.value; ${timingEmitter.wrapCall(act?.id || props.onChangeActionId, act, rawCall)} }}${ph}${readOnlyAttr}${dis}${uxAttrs} className="h-8 text-xs max-w-xs" />`;
               }
               return `          <Input key="${st.id}" type="${inType}" value={${valExpr}} onChange={(e) => onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { value: e.target.value })}${ph}${readOnlyAttr}${dis}${uxAttrs} className="h-8 text-xs max-w-xs" />`;
             }
@@ -1367,11 +1392,21 @@ export default ${sectionCompName};
         ? `, payload: { ${Array.from(declaredLocalStateVars).join(", ")} }`
         : "";
     let clickAttr = "";
+    const matchedActObj = (section.actions || []).find(
+      (a) => a.id === item.actionId || a.name === item.actionName,
+    );
+    const clickTiming = resolveEventTiming(matchedActObj);
     if (matchedAct) {
       usedHandleActionComponents.add(matchedAct.componentName);
-      clickAttr = ` onClick={async () => { await handle${matchedAct.componentName}({ onTrigger${localStatePayloadExpr}${getHookCtxProp(matchedAct.eventItem?.actionSteps)} }); }}`;
+      const rawCall = `handle${matchedAct.componentName}({ onTrigger${localStatePayloadExpr}${getHookCtxProp(matchedAct.eventItem?.actionSteps)} })`;
+      clickAttr = clickTiming
+        ? ` onClick={() => { ${timingEmitter.wrapCall(matchedActObj?.id || item.actionId || item.id, matchedActObj, rawCall)} }}`
+        : ` onClick={async () => { await ${rawCall}; }}`;
     } else if (hasAction && isClickableType) {
-      clickAttr = ` onClick={() => onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")}`;
+      const rawCall = `onTrigger?.("${actName}", "${actEvent}", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}")`;
+      clickAttr = clickTiming
+        ? ` onClick={() => { ${timingEmitter.wrapCall(matchedActObj?.id || item.actionId || item.id, matchedActObj, rawCall)} }}`
+        : ` onClick={() => ${rawCall}}`;
     }
 
     const extraProps = item.propMappings?.extraProps;
@@ -1506,11 +1541,21 @@ export default ${sectionCompName};
         let changeAttr = ` onChange={(e) => ${setterVar}(e.target.value)}`;
         if (hasAction) {
           const inputAct = findMatchingEventComponent(item.actionId, item.actionName || item.name);
+          const inputActObj = (section.actions || []).find(
+            (a) => a.id === item.actionId || a.name === item.actionName,
+          );
+          const inputTiming = resolveEventTiming(inputActObj);
           if (inputAct) {
             usedHandleActionComponents.add(inputAct.componentName);
-            changeAttr = ` onChange={async (e) => { ${setterVar}(e.target.value); await handle${inputAct.componentName}({ onTrigger${getHookCtxProp(inputAct.eventItem?.actionSteps)} }); }}`;
+            const rawCall = `handle${inputAct.componentName}({ onTrigger${getHookCtxProp(inputAct.eventItem?.actionSteps)} })`;
+            changeAttr = inputTiming
+              ? ` onChange={(e) => { const _val = e.target.value; ${setterVar}(_val); ${timingEmitter.wrapCall(inputActObj?.id || item.actionId || item.id, inputActObj, rawCall)} }}`
+              : ` onChange={async (e) => { ${setterVar}(e.target.value); await ${rawCall}; }}`;
           } else {
-            changeAttr = ` onChange={(e) => { ${setterVar}(e.target.value); onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { value: e.target.value }); }}`;
+            const rawCall = `onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { value: _val })`;
+            changeAttr = inputTiming
+              ? ` onChange={(e) => { const _val = e.target.value; ${setterVar}(_val); ${timingEmitter.wrapCall(inputActObj?.id || item.actionId || item.id, inputActObj, rawCall)} }}`
+              : ` onChange={(e) => { ${setterVar}(e.target.value); onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { value: e.target.value }); }}`;
           }
         }
         inputJsx = `<Input${inFormCard ? "" : ` key="${item.id}"`}${typeAttr} placeholder="${ph}" value={String(${valVar} ?? "")}${changeAttr}${disabledAttr}${inputExtraAttrs}${inputClassAttr} />`;
@@ -1534,11 +1579,21 @@ export default ${sectionCompName};
         let changeAttr = ` onCheckedChange={(checked) => ${setterVar}(checked)}`;
         if (hasAction) {
           const switchAct = findMatchingEventComponent(item.actionId, item.actionName || item.name);
+          const switchActObj = (section.actions || []).find(
+            (a) => a.id === item.actionId || a.name === item.actionName,
+          );
+          const switchTiming = resolveEventTiming(switchActObj);
           if (switchAct) {
             usedHandleActionComponents.add(switchAct.componentName);
-            changeAttr = ` onCheckedChange={async (checked) => { ${setterVar}(checked); await handle${switchAct.componentName}({ onTrigger${getHookCtxProp(switchAct.eventItem?.actionSteps)} }); }}`;
+            const rawCall = `handle${switchAct.componentName}({ onTrigger${getHookCtxProp(switchAct.eventItem?.actionSteps)} })`;
+            changeAttr = switchTiming
+              ? ` onCheckedChange={(checked) => { ${setterVar}(checked); ${timingEmitter.wrapCall(switchActObj?.id || item.actionId || item.id, switchActObj, rawCall)} }}`
+              : ` onCheckedChange={async (checked) => { ${setterVar}(checked); await ${rawCall}; }}`;
           } else {
-            changeAttr = ` onCheckedChange={(checked) => { ${setterVar}(checked); onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { checked }); }}`;
+            const rawCall = `onTrigger?.("${actName}", "change", ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, "${actMethod}", false, undefined, undefined, { checked })`;
+            changeAttr = switchTiming
+              ? ` onCheckedChange={(checked) => { ${setterVar}(checked); ${timingEmitter.wrapCall(switchActObj?.id || item.actionId || item.id, switchActObj, rawCall)} }}`
+              : ` onCheckedChange={(checked) => { ${setterVar}(checked); ${rawCall}; }}`;
           }
         }
         return `<div key="${item.id}" className="flex items-center gap-2 text-xs"><Switch checked={Boolean(${valVar})}${changeAttr}${disabledAttr}${genericExtraAttrs}${switchClassAttr} /><span>${labelText}</span></div>`;
@@ -2412,7 +2467,14 @@ ${authButtonsJsx}
                   declaredLocalStateVars.size > 0
                     ? `, payload: { ${Array.from(declaredLocalStateVars).join(", ")} }`
                     : "";
-                formSubmitAttr = ` onSubmit={async (e) => { e.preventDefault(); await handle${formAction.componentName}({ onTrigger${payloadPart}${getHookCtxProp(formAction.eventItem?.actionSteps)} }); }}`;
+                const formActObj = (section.actions || []).find(
+                  (a) => a.id === comp.actionId || a.name === comp.actionName,
+                );
+                const formTiming = resolveEventTiming(formActObj);
+                const rawCall = `handle${formAction.componentName}({ onTrigger${payloadPart}${getHookCtxProp(formAction.eventItem?.actionSteps)} })`;
+                formSubmitAttr = formTiming
+                  ? ` onSubmit={(e) => { e.preventDefault(); ${timingEmitter.wrapCall(formActObj?.id || comp.actionId || comp.id, formActObj, rawCall)} }}`
+                  : ` onSubmit={async (e) => { e.preventDefault(); await ${rawCall}; }}`;
               } else if (comp.actionId || comp.actionName) {
                 const actObj = (section.actions || []).find(
                   (a) => a.id === comp.actionId || a.name === comp.actionName,
@@ -2421,7 +2483,11 @@ ${authButtonsJsx}
                 const aEvent = actObj?.event || "submit";
                 const aUrl = actObj?.url || "";
                 const aMethod = actObj?.method || "POST";
-                formSubmitAttr = ` onSubmit={(e) => { e.preventDefault(); onTrigger?.("${aName}", "${aEvent}", ${resolveActionTriggerUrl(aUrl, aName, eventComponents)}, "${aMethod}"); }}`;
+                const formTiming = resolveEventTiming(actObj);
+                const rawCall = `onTrigger?.("${aName}", "${aEvent}", ${resolveActionTriggerUrl(aUrl, aName, eventComponents)}, "${aMethod}")`;
+                formSubmitAttr = formTiming
+                  ? ` onSubmit={(e) => { e.preventDefault(); ${timingEmitter.wrapCall(actObj?.id || comp.actionId || comp.id, actObj, rawCall)} }}`
+                  : ` onSubmit={(e) => { e.preventDefault(); ${rawCall}; }}`;
               }
               const cardTitle = comp.label || comp.name || "Form";
               const cardDesc = comp.description
@@ -2495,7 +2561,30 @@ ${childElements.map((el) => `              ${el}`).join("\n")}
     .map((cName) => `import { handle${cName} } from "./${cName}";`)
     .join("\n");
 
-  return `${isClient ? `"use client";\n\n` : ""}${reactImport}
+  const finalReactHookNames = [...reactHookNames];
+  if (timingEmitter.needsUseRef() && !finalReactHookNames.includes("useRef")) {
+    finalReactHookNames.push("useRef");
+  }
+  if (timingEmitter.needsUseEffect() && !finalReactHookNames.includes("useEffect")) {
+    finalReactHookNames.push("useEffect");
+  }
+  const finalReactImport =
+    finalReactHookNames.length > 0
+      ? `import React, { ${finalReactHookNames.join(", ")} } from "react";`
+      : `import React from "react";`;
+  const timingRefLines = timingEmitter.getRefDeclarations("  ");
+  const timingCleanupLines = timingEmitter.getCleanupLines("      ");
+  const timingCleanupEffect =
+    timingCleanupLines.length > 0
+      ? `  useEffect(() => {\n    return () => {\n${timingCleanupLines.join("\n")}\n    };\n  }, []);`
+      : "";
+  const finalSetupLines = [
+    combinedSetupLines,
+    ...timingRefLines,
+    timingCleanupEffect,
+  ].filter(Boolean).join("\n");
+
+  return `${isClient ? `"use client";\n\n` : ""}${finalReactImport}
 ${reactDomImportLine}${sectionNavImportLine}${injectedHookImportBlock}${extraComponentImports ? `${extraComponentImports}\n` : ""}${toastImport}${libraryImports}${storeImports ? `${storeImports}\n` : ""}${actionImports ? `${actionImports}\n` : ""}${mappedActionImports ? `${mappedActionImports}\n` : ""}${sectionUnmountHandlerImports ? `${sectionUnmountHandlerImports}\n` : ""}${injectedHookHelperBlock}export interface ${sectionCompName}Props {
   onTrigger?: (
     eventName: string,
@@ -2510,7 +2599,7 @@ ${reactDomImportLine}${sectionNavImportLine}${injectedHookImportBlock}${extraCom
 }
 
 export function ${sectionCompName}({ onTrigger }: ${sectionCompName}Props) {
-${combinedSetupLines ? `${combinedSetupLines}\n\n` : ""}  return (
+${finalSetupLines ? `${finalSetupLines}\n\n` : ""}  return (
     <div className="${hasSidebarBinding ? "shrink-0" : hasChatBinding ? "w-full h-full flex-1 flex flex-col min-h-0" : "w-full space-y-4"}">
 ${contentJsx}
     </div>

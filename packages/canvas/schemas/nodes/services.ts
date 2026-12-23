@@ -252,6 +252,11 @@ export const effectConfigSchema = z.object({
   debounceMs: z.number().optional(),
 });
 
+export const eventTimingConfigSchema = z.object({
+  mode: z.enum(["none", "debounce", "throttle"]),
+  delayMs: z.number(),
+});
+
 export const clientEventInputSchema = z.object({
   id: z.string().optional().describe("Unique identifier for this event"),
   name: z
@@ -344,6 +349,7 @@ export const clientEventInputSchema = z.object({
     })
     .optional(),
   effectConfig: effectConfigSchema.optional(),
+  timingConfig: eventTimingConfigSchema.optional(),
   unmountConfig: z
     .object({
       scope: z.enum(["page", "section"]).optional(),

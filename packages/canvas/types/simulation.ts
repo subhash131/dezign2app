@@ -995,6 +995,11 @@ export interface EffectConfig {
   debounceMs?: number;
 }
 
+export interface EventTimingConfig {
+  mode: "none" | "debounce" | "throttle";
+  delayMs: number;
+}
+
 export interface MountConfig {
   strategy?: "client" | "ssr";
   cacheMode?: "no-store" | "force-cache" | "revalidate";
@@ -1093,6 +1098,7 @@ export type UIEventItem = {
     watchQueryParams?: string[];
   };
   effectConfig?: EffectConfig;
+  timingConfig?: EventTimingConfig;
   unmountConfig?: {
     scope?: "page" | "section";
     keepalive?: boolean;

@@ -8,7 +8,7 @@ import {
   AccordionTrigger,
 } from "@workspace/ui/components/accordion";
 import { BackendNode, UIEventItem, PageSection } from "@/types/canvas";
-import type { MountConfig } from "@workspace/canvas/types";
+import type { MountConfig, EventTimingConfig } from "@workspace/canvas/types";
 import {
   Endpoint,
   WEB_PAGE_EVENTS,
@@ -322,6 +322,9 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   const [effectConfig, setEffectConfig] = useState(
     item?.effectConfig || { dependencies: [], debounceMs: 0 },
   );
+  const [timingConfig, setTimingConfig] = useState<EventTimingConfig>(
+    item?.timingConfig || { mode: "none", delayMs: 300 },
+  );
   const [mountConfig, setMountConfig] = useState<MountConfig>(
     item?.mountConfig || { strategy: "client", cacheMode: "no-store" },
   );
@@ -362,6 +365,13 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
       setIntervalConfig(item.intervalConfig || { intervalMs: 5000, runImmediately: true });
       setParamChangeConfig(item.paramChangeConfig || { watchPathParams: [], watchQueryParams: [] });
       setEffectConfig(item.effectConfig || { dependencies: [], debounceMs: 0 });
+      setTimingConfig((prev) =>
+        item.timingConfig
+          ? item.timingConfig
+          : prev.mode !== "none" && prev.delayMs === 0
+            ? prev
+            : { mode: "none", delayMs: 300 },
+      );
       setMountConfig(item.mountConfig || { strategy: "client", cacheMode: "no-store" });
       setUnmountConfig(item.unmountConfig || { scope: "page", keepalive: true, resetStoreNodeIds: [] });
       setItemKeyField(item.itemContextFields?.[0] || "id");
@@ -605,6 +615,31 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   const isEffect = eventType === "effect";
   const isVisibilityChange = eventType === "visibilityChange";
   const isBeforeUnload = eventType === "beforeUnload";
+  const supportsTimingConfig =
+    !isMount &&
+    !isUnmount &&
+    !isInterval &&
+    !isEffect &&
+    !isBeforeUnload &&
+    !isNavigateToPage &&
+    !isSse &&
+    !isWebsocket &&
+    !isWebrtc &&
+    !isPolling;
+  const recommendedTimingMode: "debounce" | "throttle" =
+    eventType === "drag" ||
+    eventType === "hover" ||
+    eventType === "mouseenter" ||
+    eventType === "mouseleave" ||
+    eventType === "mouseEnter" ||
+    eventType === "mouseLeave" ||
+    eventType === "scroll" ||
+    eventType === "click" ||
+    eventType === "dblclick" ||
+    eventType === "doubleClick" ||
+    eventType === "submit"
+      ? "throttle"
+      : "debounce";
   const isLifecycleOrEffect =
     isMount ||
     isUnmount ||
@@ -1008,6 +1043,7 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                 "mount_config",
                 "interval_config",
                 "param_change_config",
+                "timing_config",
                 "effect_config",
                 "unmount_config",
               ]
@@ -1410,6 +1446,139 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                   </div>
                 )}
               </div>
+            </AccordionContent>
+          </AccordionItem>
+        )}
+
+        {supportsTimingConfig && (
+          <AccordionItem
+            value="timing_config"
+            className="border border-sky-500/30 rounded-xl bg-sky-500/5 overflow-hidden"
+          >
+            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-sky-600 dark:text-sky-400">
+              <span className="flex items-center gap-2">
+                <Timer size={14} /> Execution Timing (Debounce / Throttle)
+              </span>
+              <Badge
+                variant="outline"
+                className={cn(
+                  "text-[10px] font-mono ml-auto mr-2",
+                  timingConfig.mode === "throttle" && timingConfig.delayMs > 0
+                    ? "border-amber-500/40 text-amber-600 dark:text-amber-400"
+                    : "border-sky-500/30 text-sky-600 dark:text-sky-400",
+                )}
+              >
+                {timingConfig.mode !== "none" && timingConfig.delayMs > 0
+                  ? `${timingConfig.mode} ${timingConfig.delayMs}ms`
+                  : "Instant"}
+              </Badge>
+            </AccordionTrigger>
+            <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
+              <div className="space-y-1.5">
+                <Label className="text-[11px] font-medium text-foreground">
+                  Mode
+                </Label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(["none", "debounce", "throttle"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => {
+                        const next: EventTimingConfig = {
+                          mode,
+                          delayMs:
+                            timingConfig.delayMs > 0
+                              ? timingConfig.delayMs
+                              : recommendedTimingMode === "throttle"
+                                ? 200
+                                : 300,
+                        };
+                        setTimingConfig(next);
+                        updateEventFields({
+                          timingConfig: mode === "none" ? undefined : next,
+                        });
+                      }}
+                      className={cn(
+                        "px-2.5 py-1.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer capitalize",
+                        timingConfig.mode === mode
+                          ? mode === "throttle"
+                            ? "bg-amber-500 text-amber-950 border-amber-500 font-semibold"
+                            : "bg-sky-500 text-white border-sky-500 font-semibold"
+                          : "bg-background hover:bg-secondary border-border text-muted-foreground",
+                      )}
+                    >
+                      {mode === "none" ? "Instant" : mode}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  {timingConfig.mode === "debounce"
+                    ? "Waits until events stop firing for the delay window before running once. Best for search/filter change, keydown/keyup, and paramChange."
+                    : timingConfig.mode === "throttle"
+                      ? "Runs immediately on the first trigger, then ignores subsequent triggers until the delay window passes. Best for drag, hover, click, and submit."
+                      : `Recommended for "${eventType}": ${recommendedTimingMode === "throttle" ? "Throttle" : "Debounce"}.`}
+                </p>
+              </div>
+
+              {timingConfig.mode !== "none" && (
+                <div className="space-y-2 pt-2 border-t border-sky-500/20">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs">Delay (ms)</Label>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      {timingConfig.delayMs >= 1000
+                        ? `${timingConfig.delayMs / 1000}s`
+                        : `${timingConfig.delayMs}ms`}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[100, 150, 200, 300, 500, 1000].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          const next: EventTimingConfig = {
+                            ...timingConfig,
+                            delayMs: preset,
+                          };
+                          setTimingConfig(next);
+                          updateEventFields({ timingConfig: next });
+                        }}
+                        className={cn(
+                          "px-2 py-0.5 rounded text-[10px] font-mono border transition-all cursor-pointer",
+                          timingConfig.delayMs === preset
+                            ? timingConfig.mode === "throttle"
+                              ? "bg-amber-500 text-amber-950 border-amber-500 font-bold"
+                              : "bg-sky-500 text-white border-sky-500 font-bold"
+                            : "bg-background border-border text-muted-foreground hover:bg-muted",
+                        )}
+                      >
+                        {preset}ms
+                      </button>
+                    ))}
+                  </div>
+
+                  <Input
+                    type="number"
+                    min={0}
+                    step={50}
+                    value={timingConfig.delayMs}
+                    onChange={(e) => {
+                      const ms = Math.max(0, parseInt(e.target.value, 10) || 0);
+                      const next: EventTimingConfig = {
+                        ...timingConfig,
+                        delayMs: ms,
+                      };
+                      setTimingConfig(next);
+                      updateEventFields({
+                        timingConfig: ms === 0 ? undefined : next,
+                      });
+                    }}
+                    className="h-8 text-xs bg-background font-mono"
+                    placeholder="e.g. 300"
+                  />
+                </div>
+              )}
             </AccordionContent>
           </AccordionItem>
         )}

@@ -150,6 +150,12 @@ export const effectConfigConvexValidator = v.object({
   debounceMs: v.optional(v.number()),
 });
 
+// Event Timing Config Validator (debounce / throttle)
+export const eventTimingConfigConvexValidator = v.object({
+  mode: v.union(v.literal("none"), v.literal("debounce"), v.literal("throttle")),
+  delayMs: v.number(),
+});
+
 // UI Event Item Validator
 export const webPageEventConvexValidator = v.object({
   id: v.optional(v.string()),
@@ -231,6 +237,7 @@ export const webPageEventConvexValidator = v.object({
     }),
   ),
   effectConfig: v.optional(effectConfigConvexValidator),
+  timingConfig: v.optional(eventTimingConfigConvexValidator),
   unmountConfig: v.optional(
     v.object({
       scope: v.optional(v.union(v.literal("page"), v.literal("section"))),

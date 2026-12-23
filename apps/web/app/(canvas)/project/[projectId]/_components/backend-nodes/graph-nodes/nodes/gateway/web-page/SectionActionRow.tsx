@@ -329,6 +329,12 @@ export const SectionActionRow = ({
       badgeClass = "bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20 font-semibold";
     }
 
+    const timing = action.timingConfig;
+    const timingLabel =
+      timing && timing.mode !== "none" && timing.delayMs > 0
+        ? `${timing.mode === "debounce" ? "debounce" : "throttle"} ${timing.delayMs}ms`
+        : null;
+
     return (
       <div className="flex items-center gap-1">
         <span
@@ -339,6 +345,19 @@ export const SectionActionRow = ({
         >
           {badgeText}
         </span>
+        {timingLabel && (
+          <span
+            className={cn(
+              "text-[7.5px] font-mono px-1 py-0.2 rounded border font-semibold shrink-0",
+              timing!.mode === "debounce"
+                ? "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30"
+                : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
+            )}
+            title={`Execution timing: ${timing!.mode} (${timing!.delayMs}ms)`}
+          >
+            {timingLabel}
+          </span>
+        )}
         {(() => {
           const rawBindings =
             Array.isArray(action.storeActionBindings) && action.storeActionBindings.length > 0

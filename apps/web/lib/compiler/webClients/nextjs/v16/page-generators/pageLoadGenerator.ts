@@ -1,5 +1,6 @@
 import type { PageInfo } from "../types";
 import type { UIEventItem } from "@workspace/canvas/types";
+import { resolveEventTiming, toTimingRefKey } from "../eventTiming";
 
 export interface LifecycleActionMeta {
   action: UIEventItem;
@@ -43,6 +44,30 @@ export function generateParamChangeEffects(paramChangeActions: LifecycleActionMe
       const triggerCall =
         handlerCall ||
         `handleTriggerAction("${actName}", "paramChange", ${actUrl ? `"${actUrl}"` : '""'}, "${actMethod || "GET"}");`;
+      const timing = resolveEventTiming(action);
+      if (timing?.mode === "debounce") {
+        return `  // Route parameter change watcher with ${timing.delayMs}ms debounce (${actName})
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      ${triggerCall}
+    }, ${timing.delayMs});
+    return () => clearTimeout(handler);
+  }, [${depStr}]);
+`;
+      }
+      if (timing?.mode === "throttle") {
+        const refName = `_throttleLast_${toTimingRefKey(action.id || actName)}`;
+        return `  // Route parameter change watcher with ${timing.delayMs}ms throttle (${actName})
+  const ${refName} = useRef<number>(0);
+  useEffect(() => {
+    const _now = Date.now();
+    if (_now - ${refName}.current >= ${timing.delayMs}) {
+      ${refName}.current = _now;
+      ${triggerCall}
+    }
+  }, [${depStr}]);
+`;
+      }
       return `  // Route parameter change watcher (${actName})
   useEffect(() => {
     ${triggerCall}
@@ -82,7 +107,11 @@ export function generateStateWatcherEffects(effectActions: LifecycleActionMeta[]
         (action.effectConfig?.dependencies || []).forEach((d) => deps.push(d));
       }
 
-      const debounceMs = action.effectConfig?.debounceMs || 0;
+      const resolvedTiming = resolveEventTiming(action);
+      const debounceMs =
+        resolvedTiming?.mode === "debounce"
+          ? resolvedTiming.delayMs
+          : action.effectConfig?.debounceMs || 0;
       const depStr = deps.length > 0 ? deps.join(", ") : "";
       const triggerCall =
         handlerCall ||
