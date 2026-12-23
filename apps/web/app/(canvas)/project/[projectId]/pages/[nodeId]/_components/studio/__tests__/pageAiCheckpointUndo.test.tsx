@@ -26,6 +26,11 @@ vi.mock("@/lib/stores/sidebarStore", () => ({
     selector({ aiPanelWidth: 360, setAiPanelWidth: vi.fn() }),
 }));
 
+vi.mock("../../../../../_components/ai-panel/AiModelSelector", () => ({
+  AiModelSelector: () => <div data-testid="mock-model-selector" />,
+  AiThinkingToggle: () => <div data-testid="mock-thinking-toggle" />,
+}));
+
 describe("PageAiPanel Studio checkpoint undo UI", () => {
   it("renders header Undo and per-message checkpoint bar and invokes onRevertCheckpoint", () => {
     Element.prototype.scrollIntoView = vi.fn();
@@ -114,5 +119,69 @@ describe("PageAiPanel Studio checkpoint undo UI", () => {
     expect(onRevertCheckpoint).toHaveBeenLastCalledWith(cpId);
 
     expect(screen.getByText("~1 studio")).toBeTruthy();
+  });
+
+  it("renders reasoning block, agent trace, and plan steps in PageAiPanel", () => {
+    const msgId = "msg_studio_trace" as Id<"messages">;
+    const traceJson = JSON.stringify({
+      steps: [
+        {
+          id: "studio_1_intent",
+          agent: "intentIdentifier",
+          label: "Understanding request",
+          status: "done",
+          summary: "Targeted Studio edit",
+        },
+      ],
+    });
+    const planJson = JSON.stringify({
+      steps: [
+        {
+          id: "step-1",
+          order: 1,
+          title: "Swap Display Name and SignUp",
+          operation: "update",
+          status: "done",
+        },
+      ],
+    });
+
+    const messages: Message[] = [
+      {
+        id: msgId,
+        role: "assistant",
+        reasoning: "Checking sibling order in Main Content before reordering.",
+        content: `<!-- AGENT_TRACE:${traceJson} -->\n<!-- PLAN_STEPS:${planJson} -->\nSwapped **Display Name** and **SignUp**.`,
+        timestamp: new Date("2026-12-23T09:05:00Z"),
+      },
+    ];
+
+    render(
+      <TooltipProvider>
+        <PageAiPanel
+          isOpen={true}
+          onToggle={vi.fn()}
+          messages={messages}
+          prompt=""
+          setPrompt={vi.fn()}
+          streaming={false}
+          streamingContent=""
+          isAiEditing={false}
+          outputDir=""
+          pageName="Signup"
+          onSend={vi.fn()}
+          viewMode="design"
+        />
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByText(/Thought process/i)).toBeTruthy();
+    expect(
+      screen.getByText(/Checking sibling order in Main Content/i),
+    ).toBeTruthy();
+    expect(screen.getByText(/Agent trace/i)).toBeTruthy();
+    expect(screen.getByText(/Swap Display Name and SignUp/i)).toBeTruthy();
+    expect(screen.getByTestId("mock-model-selector")).toBeTruthy();
+    expect(screen.getByTestId("mock-thinking-toggle")).toBeTruthy();
   });
 });

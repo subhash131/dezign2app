@@ -78,6 +78,8 @@ export function usePageConversations({
       id: m._id,
       role: (m.role === "USER" || m.role === "user") ? "user" : "assistant",
       content: m.content,
+      ...(m.thinking ? { reasoning: m.thinking } : {}),
+      ...(m.plan ? { plan: m.plan } : {}),
       timestamp: new Date(m.createdAt ?? m._creationTime),
     }));
     return [...persisted, ...transientMessages];

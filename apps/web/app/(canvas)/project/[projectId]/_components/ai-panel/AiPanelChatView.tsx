@@ -84,7 +84,7 @@ interface AiPanelChatViewProps {
   onStop: () => void;
 }
 
-function AssistantThinkingIndicator({ status }: { status: string }) {
+export function AssistantThinkingIndicator({ status }: { status: string }) {
   return (
     <div className="space-y-2 py-0.5">
       <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
@@ -101,7 +101,7 @@ function AssistantThinkingIndicator({ status }: { status: string }) {
   );
 }
 
-function AssistantReasoningBlock({
+export function AssistantReasoningBlock({
   reasoning,
   isActivelyThinking,
 }: {
@@ -171,7 +171,7 @@ function AssistantReasoningBlock({
   );
 }
 
-function CopyMessageButton({ text }: { text: string }) {
+export function CopyMessageButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {

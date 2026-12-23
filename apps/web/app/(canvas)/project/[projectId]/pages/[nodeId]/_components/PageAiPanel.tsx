@@ -18,13 +18,19 @@ import {
   Search,
   Clock,
   Layers,
-  Wand2,
-  Code2,
   X,
   RotateCcw,
 } from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
+import { Card, CardContent } from "@workspace/ui/components/card";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupTextarea,
+} from "@workspace/ui/components/input-group";
 import {
   Tooltip,
   TooltipContent,
@@ -35,9 +41,20 @@ import { useQuery } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
 import { formatDistanceToNow } from "date-fns";
-import { toast } from "sonner";
 import type { StudioBreakpoint, StudioFrameNode } from "@workspace/canvas";
-import { MessageCheckpointBar } from "../../../_components/ai-panel/MessageCheckpointBar";
+import {
+  AgentTraceCard,
+  AiModelSelector,
+  AiThinkingToggle,
+  AssistantReasoningBlock,
+  AssistantThinkingIndicator,
+  CopyMessageButton,
+  MermaidDiagram,
+  MessageCheckpointBar,
+  PlanStepsCard,
+  ToolActivityGroup,
+  parseAssistantMessageSegments,
+} from "../../../_components/ai-panel";
 import type { StudioAiCheckpoint } from "../../../_components/ai-panel/types";
 import { StudioComponentMentionPopover } from "./studio/StudioComponentMentionPopover";
 import {
@@ -52,7 +69,9 @@ export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  reasoning?: string;
   plan?: string;
+  isStreaming?: boolean;
   timestamp: Date;
 }
 
@@ -65,6 +84,7 @@ interface PageAiPanelProps {
   streaming: boolean;
   streamingContent: string;
   streamingStatus?: string;
+  streamingMessage?: Message | null;
   isAiEditing: boolean;
   outputDir: string;
   pageName: string;
@@ -96,29 +116,85 @@ interface PageAiPanelProps {
 const QUICK_ACTIONS = [
   {
     label: "Modern Dark Hero",
-    prompt: "Create a sleek dark modern hero section with glowing gradient accents, headline, CTA buttons, and feature badges.",
+    prompt:
+      "Create a sleek dark modern hero section with glowing gradient accents, headline, CTA buttons, and feature badges.",
   },
   {
     label: "Data Table & Filters",
-    prompt: "Build a responsive data table with status badges, search filter input, sorting controls, and pagination.",
+    prompt:
+      "Build a responsive data table with status badges, search filter input, sorting controls, and pagination.",
   },
   {
     label: "Card Grid & Stats",
-    prompt: "Add a grid of interactive metric cards with growth badges, trend icons, and smooth hover elevation.",
+    prompt:
+      "Add a grid of interactive metric cards with growth badges, trend icons, and smooth hover elevation.",
   },
   {
     label: "Form with Validation",
-    prompt: "Create an interactive input form with clean validation states, error messages, and a submit button with loading state.",
+    prompt:
+      "Create an interactive input form with clean validation states, error messages, and a submit button with loading state.",
   },
   {
     label: "Navbar & Footer",
-    prompt: "Add a modern sticky navbar with logo and navigation links, plus a clean footer with social links and copyright.",
+    prompt:
+      "Add a modern sticky navbar with logo and navigation links, plus a clean footer with social links and copyright.",
   },
   {
     label: "Fix Styling / Alignment",
-    prompt: "Review and refine the Tailwind layout, spacing, typography, and responsive breakpoints for a polished look.",
+    prompt:
+      "Review and refine the Tailwind layout, spacing, typography, and responsive breakpoints for a polished look.",
   },
 ];
+
+function AssistantMarkdownBody({ content }: { content: string }) {
+  return (
+    <div className="prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/95 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-pre:bg-sidebar-accent/70 prose-pre:border prose-pre:border-sidebar-border prose-headings:text-xs prose-headings:font-semibold prose-headings:mt-2 prose-headings:mb-1">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ href, children, ...props }) => (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary underline underline-offset-2 hover:opacity-80"
+              {...props}
+            >
+              {children}
+            </a>
+          ),
+          ol: ({ ...props }) => (
+            <ol className="list-decimal ml-4 space-y-1 my-1" {...props} />
+          ),
+          ul: ({ ...props }) => (
+            <ul className="list-disc ml-4 space-y-1 my-1" {...props} />
+          ),
+          li: ({ ...props }) => <li className="pl-0.5" {...props} />,
+          p: ({ ...props }) => <p className="mb-1.5 last:mb-0" {...props} />,
+          pre: ({ children, ...props }) => {
+            const child = React.Children.toArray(children)[0];
+            if (
+              React.isValidElement<{
+                className?: string;
+                children?: React.ReactNode;
+              }>(child) &&
+              typeof child.props.className === "string" &&
+              child.props.className.includes("language-mermaid")
+            ) {
+              const rawChart = Array.isArray(child.props.children)
+                ? child.props.children.join("")
+                : String(child.props.children ?? "");
+              return <MermaidDiagram chart={rawChart} />;
+            }
+            return <pre {...props}>{children}</pre>;
+          },
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+}
 
 export function PageAiPanel({
   isOpen,
@@ -128,11 +204,11 @@ export function PageAiPanel({
   setPrompt,
   streaming,
   streamingContent,
-  streamingStatus,
+  streamingStatus = "",
+  streamingMessage = null,
   isAiEditing,
   outputDir,
   pageName,
-  activeFilePath,
   onSend,
   onStop,
   onReset,
@@ -155,7 +231,7 @@ export function PageAiPanel({
   revertingCheckpointId,
   onRevertCheckpoint,
 }: PageAiPanelProps) {
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const aiPanelWidth = useSidebarStore((s) => s.aiPanelWidth);
   const setAiPanelWidth = useSidebarStore((s) => s.setAiPanelWidth);
@@ -168,25 +244,28 @@ export function PageAiPanel({
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [dismissedMentionKey, setDismissedMentionKey] = useState<string | null>(null);
 
+  const isLoading = streaming || isAiEditing;
+  const isDesignMode = viewMode === "design";
+  const agentTitle = isDesignMode ? "Studio Architect" : "AI Code Agent";
+
+  const displayMessages = useMemo<Message[]>(() => {
+    if (streaming && streamingMessage) {
+      return [...messages, streamingMessage];
+    }
+    return messages;
+  }, [messages, streaming, streamingMessage]);
+
   const studioMentionItems = useMemo(() => {
-    if (viewMode !== "design" || !studioRoot) return [];
+    if (!isDesignMode || !studioRoot) return [];
     return flattenStudioMentionItems(studioRoot, studioViewport);
-  }, [viewMode, studioRoot, studioViewport]);
+  }, [isDesignMode, studioRoot, studioViewport]);
 
   const activeMentionQuery = useMemo(() => {
-    if (
-      !isOpen ||
-      showHistory ||
-      viewMode !== "design" ||
-      !studioRoot ||
-      streaming ||
-      isAiEditing
-    ) {
+    if (!isOpen || showHistory || !isDesignMode || !studioRoot || isLoading) {
       return null;
     }
     const parsed = parseActiveMentionQuery(prompt, cursorIndex);
     if (!parsed) return null;
-    // Studio @mentions are flat component tokens (no nested ":" segments needed)
     if (parsed.segments.length > 1) return null;
     const key = `${parsed.startIndex}:${parsed.rawToken}`;
     if (dismissedMentionKey === key) return null;
@@ -194,10 +273,9 @@ export function PageAiPanel({
   }, [
     isOpen,
     showHistory,
-    viewMode,
+    isDesignMode,
     studioRoot,
-    streaming,
-    isAiEditing,
+    isLoading,
     prompt,
     cursorIndex,
     dismissedMentionKey,
@@ -220,7 +298,6 @@ export function PageAiPanel({
     setMentionActiveIndex(0);
   }, [activeMentionQuery?.key]);
 
-  // Highlight the currently hovered/active @mention item on the Studio canvas
   useEffect(() => {
     if (!onHoverStudioNode) return;
     if (!activeMentionQuery || filteredMentionItems.length === 0) {
@@ -236,6 +313,19 @@ export function PageAiPanel({
       onHoverStudioNode?.(null);
     };
   }, [onHoverStudioNode]);
+
+  useEffect(() => {
+    if (!showHistory && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [displayMessages, streamingContent, streamingStatus, showHistory]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [prompt]);
 
   const handleSelectStudioMention = (item: StudioMentionItem) => {
     if (!activeMentionQuery) return;
@@ -259,7 +349,6 @@ export function PageAiPanel({
     });
   };
 
-  // Fetch conversations for this page node
   const pageConversations = useQuery(
     api.ai.conversations.listNodeConversations,
     projectId && nodeId
@@ -268,10 +357,9 @@ export function PageAiPanel({
           nodeId,
           type: "ui_design",
         }
-      : "skip"
+      : "skip",
   );
 
-  // Fetch all UI design conversations in this project
   const allProjectConversations = useQuery(
     api.ai.conversations.listConversationsByProject,
     projectId
@@ -279,25 +367,18 @@ export function PageAiPanel({
           projectId: projectId as Id<"projects">,
           type: "ui_design",
         }
-      : "skip"
+      : "skip",
   );
 
-  const activeConvList = historyScope === "page" ? pageConversations : allProjectConversations;
+  const activeConvList =
+    historyScope === "page" ? pageConversations : allProjectConversations;
 
   const filteredConversations = useMemo(() => {
     if (!activeConvList) return [];
     if (!searchQuery.trim()) return activeConvList;
     const q = searchQuery.toLowerCase();
-    return activeConvList.filter((c) =>
-      c.title?.toLowerCase().includes(q)
-    );
+    return activeConvList.filter((c) => c.title?.toLowerCase().includes(q));
   }, [activeConvList, searchQuery]);
-
-  useEffect(() => {
-    if (!showHistory) {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [messages, streamingContent, showHistory]);
 
   const handleDeleteConv = async (e: React.MouseEvent, convId: string) => {
     e.stopPropagation();
@@ -313,523 +394,620 @@ export function PageAiPanel({
   };
 
   const handleSelectConv = (convId: string) => {
-    if (onSelectConversation) {
-      onSelectConversation(convId);
-    }
+    onSelectConversation?.(convId);
     setShowHistory(false);
   };
 
   const handleCreateNewConv = () => {
-    if (onNewConversation) {
-      onNewConversation();
-    }
+    onNewConversation?.();
     setShowHistory(false);
   };
 
-  const handleQuickAction = (quickPrompt: string) => {
-    setPrompt(quickPrompt);
-  };
+  const lastMessage = displayMessages[displayMessages.length - 1];
+  const hasStreamingAssistantPlaceholder = Boolean(
+    lastMessage?.role === "assistant" && lastMessage?.isStreaming,
+  );
 
   return (
-    <>
-      {/* Resizable Sidebar Panel */}
-      <Resizable
-        size={{ width: isOpen ? aiPanelWidth : 0, height: "100%" }}
-        minWidth={isOpen ? 300 : 0}
-        maxWidth={800}
-        enable={{ left: isOpen }}
-        onResizeStart={() => setIsResizing(true)}
-        onResizeStop={(e, direction, ref, d) => {
-          setIsResizing(false);
-          setAiPanelWidth(aiPanelWidth + d.width);
-        }}
-        handleClasses={{
-          left: "w-1.5 bg-sidebar-border hover:bg-primary/50 cursor-col-resize transition-colors z-30",
-        }}
-        className={`h-full pointer-events-auto shrink-0 flex flex-col bg-sidebar border-l border-sidebar-border shadow-lg z-20 select-none font-sans overflow-hidden ${
-          isResizing
-            ? ""
-            : "transition-[width,opacity] duration-200 ease-in-out"
-        } ${
-          isOpen ? "opacity-100" : "opacity-0 pointer-events-none border-l-0"
-        }`}
-      >
-        {/* ========================================================================= */}
-        {/* HEADER: Dynamic based on Chat vs History View                            */}
-        {/* ========================================================================= */}
-        <div className="h-10 px-3 border-b border-sidebar-border flex items-center justify-between shrink-0 bg-sidebar-accent/40">
-          {showHistory ? (
-            /* History Header */
-            <>
-              <div className="flex items-center gap-2 min-w-0">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
-                      onClick={() => setShowHistory(false)}
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Back to Chat</TooltipContent>
-                </Tooltip>
-                <div className="flex items-center gap-1.5 truncate">
-                  <History className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                  <span className="text-xs font-semibold tracking-wide text-sidebar-foreground truncate">
-                    Conversations
-                  </span>
-                  {activeConvList && (
-                    <Badge variant="secondary" className="text-[9px] px-1.5 py-0 h-4 bg-sidebar-accent text-muted-foreground border border-sidebar-border">
-                      {activeConvList.length}
-                    </Badge>
-                  )}
-                </div>
-              </div>
-              <div className="flex items-center gap-1">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 text-[11px] text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent px-2 gap-1"
-                      onClick={handleCreateNewConv}
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>New</span>
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Start new conversation</TooltipContent>
-                </Tooltip>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
-                  onClick={onToggle}
-                  title="Collapse AI Panel"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </Button>
-              </div>
-            </>
-          ) : (
-            /* Chat Header */
-            <>
-              <div className="flex items-center gap-2 min-w-0">
-                <Sparkles className="w-4 h-4 text-primary shrink-0" />
-                <span className="text-xs font-semibold tracking-wide uppercase text-sidebar-foreground truncate">
-                  AI Code Agent
-                </span>
-                <Badge variant="outline" className="text-[9px] px-1.5 py-0 bg-primary/10 text-primary border-primary/30 shrink-0 font-normal">
-                  Live Sync
-                </Badge>
-              </div>
-              <div className="flex items-center gap-1">
-                {/* Undo Last AI Studio Change */}
-                {latestActiveCheckpoint && onRevertCheckpoint && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={
-                          streaming ||
-                          isAiEditing ||
-                          Boolean(revertingCheckpointId)
-                        }
-                        className="h-6 px-2 text-[11px] border-sidebar-border bg-background/40 text-sidebar-foreground hover:bg-sidebar-accent gap-1 rounded"
-                        onClick={() => onRevertCheckpoint(latestActiveCheckpoint._id)}
-                      >
-                        {revertingCheckpointId === latestActiveCheckpoint._id ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <RotateCcw className="w-3 h-3" />
-                        )}
-                        <span>Undo</span>
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Undo last AI Studio changes</TooltipContent>
-                  </Tooltip>
-                )}
-
-                {/* Conversation History List Toggle */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
-                      onClick={() => setShowHistory(true)}
-                    >
-                      <History className="w-3.5 h-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Conversation History</TooltipContent>
-                </Tooltip>
-
-                {/* New Chat Button */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
-                      onClick={handleCreateNewConv}
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>New Conversation</TooltipContent>
-                </Tooltip>
-
-                {/* Clear Current Chat History */}
-                {messages.length > 0 && onClearHistory && !streaming && !isAiEditing && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded"
-                        onClick={onClearHistory}
-                      >
-                        <Trash className="w-3.5 h-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Clear current messages</TooltipContent>
-                  </Tooltip>
-                )}
-
-                {/* Collapse Panel */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded"
-                      onClick={onToggle}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Collapse AI Panel</TooltipContent>
-                </Tooltip>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* ========================================================================= */}
-        {/* BODY: History View OR Active Chat View                                   */}
-        {/* ========================================================================= */}
+    <Resizable
+      size={{ width: isOpen ? aiPanelWidth : 0, height: "100%" }}
+      minWidth={isOpen ? 300 : 0}
+      maxWidth={800}
+      enable={{ left: isOpen }}
+      onResizeStart={() => setIsResizing(true)}
+      onResizeStop={(e, direction, ref, d) => {
+        setIsResizing(false);
+        setAiPanelWidth(aiPanelWidth + d.width);
+      }}
+      handleClasses={{
+        left: "w-1.5 bg-sidebar-border hover:bg-muted-foreground/40 cursor-col-resize transition-colors z-30 hover:w-2",
+      }}
+      className={`h-full pointer-events-auto shrink-0 flex flex-col bg-sidebar border-l border-sidebar-border shadow-lg z-20 font-sans overflow-hidden ${
+        isResizing ? "" : "transition-[width,opacity] duration-200 ease-in-out"
+      } ${isOpen ? "opacity-100" : "opacity-0 pointer-events-none border-l-0"}`}
+    >
+      {/* Top Header (matches AiPanelHeader) */}
+      <div className="h-11 px-3 border-b border-sidebar-border/80 flex items-center justify-between gap-2 shrink-0 bg-sidebar/95 backdrop-blur-xs select-none">
         {showHistory ? (
-          /* CONVERSATION HISTORY LIST VIEW */
-          <div className="flex-1 flex flex-col min-h-0 bg-sidebar">
-            {/* Search & Scope Filter Bar */}
-            <div className="p-2.5 border-b border-sidebar-border space-y-2 bg-sidebar">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search conversations..."
-                  className="w-full text-xs bg-sidebar-accent border border-sidebar-border rounded-md pl-8 pr-3 py-1.5 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
-                />
-              </div>
-
-              {/* Scope Switcher Tabs */}
-              <div className="flex items-center gap-1 p-0.5 rounded-md bg-sidebar-accent border border-sidebar-border text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setHistoryScope("page")}
-                  className={`flex-1 py-1 px-2 rounded font-medium text-center transition-colors ${
-                    historyScope === "page"
-                      ? "bg-sidebar text-sidebar-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-sidebar-foreground"
-                  }`}
-                >
-                  This Page
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHistoryScope("all")}
-                  className={`flex-1 py-1 px-2 rounded font-medium text-center transition-colors ${
-                    historyScope === "all"
-                      ? "bg-sidebar text-sidebar-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-sidebar-foreground"
-                  }`}
-                >
-                  All Project Pages
-                </button>
+          <>
+            <div className="flex items-center gap-2 min-w-0">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded-md"
+                    onClick={() => setShowHistory(false)}
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Back to Chat</TooltipContent>
+              </Tooltip>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <History className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                <span className="text-xs font-semibold tracking-tight text-sidebar-foreground truncate">
+                  Conversations
+                </span>
+                {activeConvList && (
+                  <Badge
+                    variant="secondary"
+                    className="text-[10px] px-1.5 py-0 h-4 bg-sidebar-accent text-muted-foreground border border-sidebar-border/70 tabular-nums"
+                  >
+                    {activeConvList.length}
+                  </Badge>
+                )}
               </div>
             </div>
-
-            {/* Conversations List Scroll Area */}
-            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
-              {activeConvList === undefined ? (
-                <div className="flex flex-col items-center justify-center h-48 text-muted-foreground gap-2">
-                  <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
-                  <span className="text-xs">Loading conversations...</span>
-                </div>
-              ) : filteredConversations.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-52 text-center p-4 text-muted-foreground gap-2.5">
-                  <div className="w-10 h-10 rounded-full bg-sidebar-accent border border-sidebar-border flex items-center justify-center text-muted-foreground">
-                    <History className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-medium text-sidebar-foreground">No conversations found</p>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
-                      {searchQuery
-                        ? "Try matching different keywords"
-                        : "Start a conversation to design and generate your page"}
-                    </p>
-                  </div>
+            <div className="flex items-center gap-1">
+              <Tooltip>
+                <TooltipTrigger asChild>
                   <Button
-                    size="sm"
                     variant="outline"
-                    className="h-7 text-xs border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground mt-1"
+                    size="sm"
+                    className="h-7 text-[11px] border-sidebar-border/80 bg-background/40 text-sidebar-foreground hover:bg-sidebar-accent px-2 gap-1 rounded-md"
                     onClick={handleCreateNewConv}
                   >
-                    <Plus className="w-3.5 h-3.5 mr-1" /> Start New Conversation
+                    <Plus className="w-3 h-3" />
+                    <span>New</span>
                   </Button>
-                </div>
-              ) : (
-                filteredConversations.map((conv) => {
-                  const isActive = conv._id === activeConversationId;
-                  const isDeleting = deletingConvId === conv._id;
-
-                  return (
-                    <div
-                      key={conv._id}
-                      onClick={() => handleSelectConv(conv._id)}
-                      className={`group relative flex flex-col gap-1.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
-                        isActive
-                          ? "bg-sidebar-accent border-sidebar-border text-sidebar-foreground shadow-sm"
-                          : "bg-sidebar hover:bg-sidebar-accent/50 border-sidebar-border/70 hover:border-sidebar-border text-muted-foreground hover:text-sidebar-foreground"
-                      }`}
+                </TooltipTrigger>
+                <TooltipContent>Start new conversation</TooltipContent>
+              </Tooltip>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded-md"
+                onClick={onToggle}
+                title="Collapse AI Panel"
+              >
+                <X className="w-3.5 h-3.5" />
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="relative flex size-6 items-center justify-center rounded-md bg-primary/10 border border-primary/20 shrink-0">
+                <Sparkles className="w-3.5 h-3.5 text-primary" />
+                {isLoading && (
+                  <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-primary animate-ping" />
+                )}
+              </div>
+              <span className="text-xs font-semibold tracking-tight text-sidebar-foreground truncate">
+                {agentTitle}
+              </span>
+              <Badge
+                variant="secondary"
+                className="text-[10px] px-1.5 py-0 h-5 bg-sidebar-accent/70 text-muted-foreground border border-sidebar-border/70 shrink-0 font-medium gap-1.5 flex items-center rounded-md"
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    isLoading ? "bg-primary animate-pulse" : "bg-emerald-500"
+                  }`}
+                />
+                {isDesignMode ? "Studio" : "Live Sync"}
+              </Badge>
+            </div>
+            <div className="flex items-center gap-0.5 shrink-0">
+              {latestActiveCheckpoint && onRevertCheckpoint && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isLoading || Boolean(revertingCheckpointId)}
+                      className="h-7 px-2 text-[11px] border-sidebar-border/80 bg-background/40 text-sidebar-foreground hover:bg-sidebar-accent gap-1 rounded-md"
+                      onClick={() => onRevertCheckpoint(latestActiveCheckpoint._id)}
                     >
-                      <div className="flex items-center justify-between gap-2 min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                          <MessageSquare className="w-3.5 h-3.5 shrink-0 text-primary" />
-                          <span className={`text-xs truncate ${isActive ? "text-sidebar-foreground font-semibold" : "text-sidebar-foreground"}`}>
-                            {conv.title || "Untitled Conversation"}
-                          </span>
-                        </div>
+                      {revertingCheckpointId === latestActiveCheckpoint._id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <RotateCcw className="w-3 h-3" />
+                      )}
+                      <span>Undo</span>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Undo last AI Studio changes</TooltipContent>
+                </Tooltip>
+              )}
 
-                        <div className="flex items-center gap-1 shrink-0">
-                          {isActive && (
-                            <Badge
-                              variant="outline"
-                              className="text-[9px] px-1.5 py-0 h-4 bg-sidebar text-sidebar-foreground border-sidebar-border font-normal"
-                            >
-                              Current
-                            </Badge>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            disabled={isDeleting}
-                            onClick={(e) => handleDeleteConv(e, conv._id)}
-                            className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded"
-                            title="Delete conversation"
-                          >
-                            {isDeleting ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Trash className="w-3 h-3" />
-                            )}
-                          </Button>
-                        </div>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded-md"
+                    onClick={() => setShowHistory(true)}
+                  >
+                    <History className="w-3.5 h-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Conversation History</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded-md"
+                    onClick={handleCreateNewConv}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>New Conversation</TooltipContent>
+              </Tooltip>
+
+              {messages.length > 0 && onClearHistory && !isLoading && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md"
+                      onClick={onClearHistory}
+                    >
+                      <Trash className="w-3.5 h-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Clear current messages</TooltipContent>
+                </Tooltip>
+              )}
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent rounded-md"
+                    onClick={onToggle}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Collapse AI Panel</TooltipContent>
+              </Tooltip>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Body */}
+      {showHistory ? (
+        <div className="flex-1 flex flex-col min-h-0 bg-sidebar">
+          <div className="p-2.5 border-b border-sidebar-border space-y-2 bg-sidebar">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search conversations..."
+                className="w-full text-xs bg-sidebar-accent border border-sidebar-border rounded-md pl-8 pr-3 py-1.5 text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-sidebar-ring"
+              />
+            </div>
+
+            <div className="flex items-center gap-1 p-0.5 rounded-md bg-sidebar-accent border border-sidebar-border text-[11px]">
+              <button
+                type="button"
+                onClick={() => setHistoryScope("page")}
+                className={`flex-1 py-1 px-2 rounded font-medium text-center transition-colors ${
+                  historyScope === "page"
+                    ? "bg-sidebar text-sidebar-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-sidebar-foreground"
+                }`}
+              >
+                This Page
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryScope("all")}
+                className={`flex-1 py-1 px-2 rounded font-medium text-center transition-colors ${
+                  historyScope === "all"
+                    ? "bg-sidebar text-sidebar-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-sidebar-foreground"
+                }`}
+              >
+                All Project Pages
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+            {activeConvList === undefined ? (
+              <div className="flex flex-col items-center justify-center h-48 text-muted-foreground gap-2">
+                <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+                <span className="text-xs">Loading conversations...</span>
+              </div>
+            ) : filteredConversations.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-52 text-center p-4 text-muted-foreground gap-2.5">
+                <div className="w-10 h-10 rounded-full bg-sidebar-accent border border-sidebar-border flex items-center justify-center text-muted-foreground">
+                  <History className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-xs font-medium text-sidebar-foreground">
+                    No conversations found
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    {searchQuery
+                      ? "Try matching different keywords"
+                      : "Start a conversation to design and generate your page"}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs border-sidebar-border bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground mt-1"
+                  onClick={handleCreateNewConv}
+                >
+                  <Plus className="w-3.5 h-3.5 mr-1" /> Start New Conversation
+                </Button>
+              </div>
+            ) : (
+              filteredConversations.map((conv) => {
+                const isActive = conv._id === activeConversationId;
+                const isDeleting = deletingConvId === conv._id;
+
+                return (
+                  <div
+                    key={conv._id}
+                    onClick={() => handleSelectConv(conv._id)}
+                    className={`group relative flex flex-col gap-1.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                      isActive
+                        ? "bg-sidebar-accent border-sidebar-border text-sidebar-foreground shadow-sm"
+                        : "bg-sidebar hover:bg-sidebar-accent/50 border-sidebar-border/70 hover:border-sidebar-border text-muted-foreground hover:text-sidebar-foreground"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                        <MessageSquare className="w-3.5 h-3.5 shrink-0 text-primary" />
+                        <span
+                          className={`text-xs truncate ${
+                            isActive
+                              ? "text-sidebar-foreground font-semibold"
+                              : "text-sidebar-foreground"
+                          }`}
+                        >
+                          {conv.title || "Untitled Conversation"}
+                        </span>
                       </div>
-
-                      <div className="flex items-center justify-between text-[10px] text-muted-foreground pl-5">
-                        <div className="flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-muted-foreground" />
-                          <span>
-                            {formatDistanceToNow(new Date(conv.updatedAt || conv._creationTime), {
-                              addSuffix: true,
-                            })}
+                      <div className="flex items-center gap-1 shrink-0">
+                        {isActive && (
+                          <Badge
+                            variant="outline"
+                            className="text-[9px] px-1.5 py-0 h-4 bg-sidebar text-sidebar-foreground border-sidebar-border font-normal"
+                          >
+                            Current
+                          </Badge>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          disabled={isDeleting}
+                          onClick={(e) => handleDeleteConv(e, conv._id)}
+                          className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded"
+                          title="Delete conversation"
+                        >
+                          {isDeleting ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Trash className="w-3 h-3" />
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-muted-foreground pl-5">
+                      <div className="flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-muted-foreground" />
+                        <span>
+                          {formatDistanceToNow(
+                            new Date(conv.updatedAt || conv._creationTime),
+                            { addSuffix: true },
+                          )}
+                        </span>
+                      </div>
+                      {historyScope === "all" && conv.nodeId && (
+                        <div className="flex items-center gap-1 text-[9px] bg-sidebar-accent px-1.5 py-0.5 rounded border border-sidebar-border text-muted-foreground">
+                          <Layers className="w-2.5 h-2.5" />
+                          <span className="truncate max-w-[100px]">
+                            {conv.nodeId}
                           </span>
                         </div>
-                        {historyScope === "all" && conv.nodeId && (
-                          <div className="flex items-center gap-1 text-[9px] bg-sidebar-accent px-1.5 py-0.5 rounded border border-sidebar-border text-muted-foreground">
-                            <Layers className="w-2.5 h-2.5" />
-                            <span className="truncate max-w-[100px]">{conv.nodeId}</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="p-2.5 border-t border-sidebar-border bg-sidebar shrink-0">
+            <Button
+              type="button"
+              onClick={handleCreateNewConv}
+              className="w-full h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium flex items-center justify-center gap-1.5 shadow-sm"
+            >
+              <Plus className="w-3.5 h-3.5" /> Start New Conversation
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Messages Scroll Area (reuses AiPanelChatView components & styling) */}
+          <div
+            ref={scrollRef}
+            className="flex-1 overflow-y-auto px-3 py-3 space-y-4 text-xs bg-sidebar select-text"
+          >
+            {displayMessages.length === 0 && !isLoading && (
+              <div className="flex flex-col gap-2.5 py-0.5">
+                <Card
+                  size="sm"
+                  className="bg-sidebar-accent/35 border border-sidebar-border/80 ring-0 rounded-xl py-3 gap-1.5"
+                >
+                  <CardContent className="px-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-primary shrink-0" />
+                        <span className="text-xs font-semibold text-sidebar-foreground">
+                          {agentTitle}
+                        </span>
+                      </div>
+                      <Badge
+                        variant="secondary"
+                        className="text-[10px] px-1.5 py-0 h-4 bg-sidebar border border-sidebar-border/80 text-muted-foreground font-normal truncate max-w-[140px]"
+                      >
+                        {pageName}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      {isDesignMode
+                        ? "Ask a question, make a quick @mentioned edit, or request a full redesign to get clarifying questions, a roadmap, and verified Studio updates."
+                        : "Edit TSX code, build responsive UI components, or fix styling. Changes update the editor and sync to disk in real time."}
+                    </p>
+                  </CardContent>
+                </Card>
+
+                <div className="space-y-1.5 pt-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground px-0.5">
+                    Quick UI Actions
+                  </span>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {QUICK_ACTIONS.map((action) => (
+                      <button
+                        key={action.label}
+                        type="button"
+                        onClick={() => setPrompt(action.prompt)}
+                        className="w-full text-left p-2 rounded-lg border border-sidebar-border/80 bg-sidebar-accent/30 hover:bg-sidebar-accent hover:border-primary/40 text-sidebar-foreground transition-all group"
+                      >
+                        <div className="flex items-center justify-between text-xs font-medium">
+                          <span className="group-hover:text-primary transition-colors">
+                            {action.label}
+                          </span>
+                          <Sparkles className="w-3 h-3 text-muted-foreground group-hover:text-primary opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </div>
+                        <p className="text-[10px] text-muted-foreground line-clamp-1 mt-0.5">
+                          {action.prompt}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {!isDesignMode && !outputDir && (
+                  <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                    <span>
+                      No local folder selected. Pick your local repository folder in the terminal to enable instant file sync & HMR.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {displayMessages.map((msg) => {
+              if (msg.role === "user") {
+                return (
+                  <div
+                    key={msg.id}
+                    className="group/msg flex flex-col items-end gap-1"
+                  >
+                    <div className="max-w-[88%] px-3.5 py-2 rounded-2xl rounded-br-sm text-xs leading-relaxed border border-sidebar-border/90 bg-muted/90 dark:bg-white/[0.08] text-sidebar-foreground shadow-2xs whitespace-pre-wrap break-words">
+                      {msg.content}
+                    </div>
+                    <span className="text-[10px] text-muted-foreground/75 px-1 opacity-70 group-hover/msg:opacity-100 transition-opacity tabular-nums">
+                      {msg.timestamp.toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  </div>
+                );
+              }
+
+              const segments = parseAssistantMessageSegments(msg.content);
+              const hasTraceWithTools = segments.some(
+                (seg) =>
+                  seg.kind === "trace" &&
+                  seg.steps.some((s) => (s.tools?.length ?? 0) > 0),
+              );
+              const checkpoint =
+                !msg.isStreaming && onRevertCheckpoint
+                  ? checkpointsByMessageId?.[msg.id]
+                  : undefined;
+
+              return (
+                <div key={msg.id} className="group/msg flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="size-5 rounded-md border flex items-center justify-center shrink-0 bg-primary/10 border-primary/20">
+                        <Sparkles className="w-3 h-3 text-primary" />
+                      </div>
+                      <span className="text-[11px] font-semibold text-sidebar-foreground">
+                        {agentTitle}
+                      </span>
+                      {!msg.isStreaming && (
+                        <span className="text-[10px] text-muted-foreground/70 tabular-nums">
+                          {msg.timestamp.toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    {!msg.isStreaming && msg.content && (
+                      <CopyMessageButton text={msg.content} />
+                    )}
+                  </div>
+
+                  <div className="pl-7 space-y-2">
+                    {Boolean(msg.reasoning?.trim()) && (
+                      <AssistantReasoningBlock
+                        reasoning={msg.reasoning!.trim()}
+                        isActivelyThinking={Boolean(
+                          msg.isStreaming && segments.length === 0,
+                        )}
+                      />
+                    )}
+
+                    {msg.isStreaming && segments.length === 0 ? (
+                      !msg.reasoning?.trim() ? (
+                        <AssistantThinkingIndicator status={streamingStatus} />
+                      ) : null
+                    ) : (
+                      <div className="space-y-1.5">
+                        {segments.map((seg, sIdx) =>
+                          seg.kind === "trace" ? (
+                            <AgentTraceCard
+                              key={`trace-${sIdx}`}
+                              steps={seg.steps}
+                              isStreaming={Boolean(msg.isStreaming)}
+                            />
+                          ) : seg.kind === "plan" ? (
+                            <PlanStepsCard
+                              key={`plan-${sIdx}`}
+                              steps={seg.steps}
+                              isStreaming={Boolean(msg.isStreaming)}
+                            />
+                          ) : seg.kind === "tools" ? (
+                            hasTraceWithTools ? null : (
+                              <ToolActivityGroup
+                                key={`tools-${sIdx}`}
+                                items={seg.items}
+                                isStreaming={Boolean(
+                                  msg.isStreaming &&
+                                    sIdx === segments.length - 1,
+                                )}
+                              />
+                            )
+                          ) : (
+                            <AssistantMarkdownBody
+                              key={`text-${sIdx}`}
+                              content={seg.content}
+                            />
+                          ),
+                        )}
+                        {msg.isStreaming && streamingContent && (
+                          <pre className="font-mono text-[10px] text-sidebar-foreground bg-sidebar-accent/40 p-2 rounded-md border border-sidebar-border whitespace-pre-wrap line-clamp-8 overflow-hidden">
+                            {streamingContent.slice(-400)}
+                          </pre>
+                        )}
+                        {msg.isStreaming && (
+                          <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground">
+                            <span className="inline-block w-1.5 h-3.5 bg-primary/80 animate-pulse rounded-xs" />
+                            {streamingStatus && (
+                              <span className="truncate">{streamingStatus}</span>
+                            )}
                           </div>
                         )}
                       </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+                    )}
 
-            {/* Bottom New Chat Action Bar in History Mode */}
-            <div className="p-2.5 border-t border-sidebar-border bg-sidebar shrink-0">
-              <Button
-                type="button"
-                onClick={handleCreateNewConv}
-                className="w-full h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium flex items-center justify-center gap-1.5 shadow-sm"
-              >
-                <Plus className="w-3.5 h-3.5" /> Start New Conversation
-              </Button>
-            </div>
-          </div>
-        ) : (
-          /* ACTIVE CHAT VIEW */
-          <>
-            {/* Messages Scroll Area */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs bg-sidebar">
-              {messages.length === 0 && !streaming && (
-                <div className="flex flex-col gap-3 py-2">
-                  <div className="space-y-1">
-                    <p className="text-xs font-semibold text-sidebar-foreground flex items-center gap-1.5">
-                      <Wand2 className="w-3.5 h-3.5 text-primary" />
-                      AI Assistant for <span className="text-primary">{pageName}</span>
-                    </p>
-                    <p className="text-[11px] text-muted-foreground leading-relaxed">
-                      {viewMode === "design"
-                        ? "Instruct the AI agent to design Studio v2 layouts, Flexbox/Grid frames, Shadcn components, responsive overrides, or theme tokens in real time."
-                        : "Instruct the AI agent to edit TSX code, build responsive UI components, or fix styling. Changes will update the code editor and write to disk in real time."}
-                    </p>
+                    {checkpoint && onRevertCheckpoint && (
+                      <MessageCheckpointBar
+                        checkpoint={checkpoint}
+                        isLatestActive={
+                          checkpoint._id === latestActiveCheckpoint?._id
+                        }
+                        isReverting={revertingCheckpointId === checkpoint._id}
+                        isDisabled={isLoading || Boolean(revertingCheckpointId)}
+                        scopeLabel="studio"
+                        onRevert={() => onRevertCheckpoint(checkpoint._id)}
+                      />
+                    )}
                   </div>
+                </div>
+              );
+            })}
 
-                  {/* Preset Action Chips */}
-                  <div className="space-y-1.5 pt-1">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Quick UI Actions
-                    </span>
-                    <div className="grid grid-cols-1 gap-1.5">
-                      {QUICK_ACTIONS.map((action) => (
-                        <button
-                          key={action.label}
-                          type="button"
-                          onClick={() => handleQuickAction(action.prompt)}
-                          className="w-full text-left p-2 rounded-lg border border-sidebar-border bg-sidebar-accent/40 hover:bg-sidebar-accent hover:border-primary/40 text-sidebar-foreground transition-all group"
-                        >
-                          <div className="flex items-center justify-between text-xs font-medium">
-                            <span className="group-hover:text-primary transition-colors">
-                              {action.label}
-                            </span>
-                            <Sparkles className="w-3 h-3 text-muted-foreground group-hover:text-primary opacity-0 group-hover:opacity-100 transition-opacity" />
-                          </div>
-                          <p className="text-[10px] text-muted-foreground line-clamp-1 mt-0.5">
-                            {action.prompt}
-                          </p>
-                        </button>
-                      ))}
-                    </div>
+            {isLoading && !hasStreamingAssistantPlaceholder && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-2">
+                  <div className="size-5 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+                    <Sparkles className="w-3 h-3 text-primary" />
                   </div>
-
-                  {!outputDir && (
-                    <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
-                      <span>
-                        No local folder selected. Pick your local repository folder in the terminal to enable instant file sync & HMR.
-                      </span>
-                    </div>
+                  <span className="text-[11px] font-semibold text-sidebar-foreground">
+                    {agentTitle}
+                  </span>
+                </div>
+                <div className="pl-7 space-y-2">
+                  <AssistantThinkingIndicator status={streamingStatus} />
+                  {streamingContent && (
+                    <pre className="font-mono text-[10px] text-sidebar-foreground bg-sidebar-accent/40 p-2 rounded-md border border-sidebar-border whitespace-pre-wrap line-clamp-8 overflow-hidden">
+                      {streamingContent.slice(-400)}
+                    </pre>
                   )}
                 </div>
+              </div>
+            )}
+          </div>
+
+          {/* Unified Input Composer (reuses AiPanelChatView composer) */}
+          <div className="p-2.5 border-t border-sidebar-border/80 bg-sidebar shrink-0">
+            <form
+              className="relative"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!isLoading && prompt.trim()) {
+                  onHoverStudioNode?.(null);
+                  onSend();
+                }
+              }}
+            >
+              {activeMentionQuery && (
+                <StudioComponentMentionPopover
+                  items={filteredMentionItems}
+                  filterQuery={activeMentionQuery.parsed.rawToken}
+                  activeIndex={safeMentionIndex}
+                  onHoverIndex={setMentionActiveIndex}
+                  onHoverNode={onHoverStudioNode}
+                  onSelectItem={handleSelectStudioMention}
+                />
               )}
-
-              {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex flex-col gap-1 ${msg.role === "user" ? "items-end" : "items-start"}`}
-                >
-                  <div
-                    className={`max-w-[90%] px-3 py-2 rounded-xl text-xs leading-relaxed ${
-                      msg.role === "user"
-                        ? "bg-primary text-primary-foreground rounded-br-none"
-                        : "bg-sidebar-accent text-sidebar-foreground border border-sidebar-border rounded-bl-none shadow-sm"
-                    }`}
-                  >
-                    {msg.plan && (
-                      <div className="mb-2 p-2 rounded bg-sidebar/70 border border-sidebar-border/80 text-[11px] font-mono text-muted-foreground">
-                        <div className="flex items-center gap-1 text-primary font-semibold mb-1">
-                          <Code2 className="w-3 h-3" /> Plan:
-                        </div>
-                        <p className="whitespace-pre-wrap">{msg.plan}</p>
-                      </div>
-                    )}
-                    <p className="whitespace-pre-wrap">{msg.content}</p>
-                  </div>
-                  <span className="text-[10px] text-muted-foreground px-1 font-mono">
-                    {msg.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                  </span>
-                  {(() => {
-                    if (msg.role !== "assistant" || !onRevertCheckpoint) return null;
-                    const checkpoint = checkpointsByMessageId?.[msg.id];
-                    if (!checkpoint) return null;
-                    return (
-                      <div className="max-w-[95%] w-full">
-                        <MessageCheckpointBar
-                          checkpoint={checkpoint}
-                          isLatestActive={checkpoint._id === latestActiveCheckpoint?._id}
-                          isReverting={revertingCheckpointId === checkpoint._id}
-                          isDisabled={
-                            streaming ||
-                            isAiEditing ||
-                            Boolean(revertingCheckpointId)
-                          }
-                          scopeLabel="studio"
-                          onRevert={() => onRevertCheckpoint(checkpoint._id)}
-                        />
-                      </div>
-                    );
-                  })()}
-                </div>
-              ))}
-
-              {(streaming || isAiEditing) && (
-                <div className="flex flex-col items-start gap-1">
-                  <div className="max-w-[95%] w-full px-3 py-2.5 rounded-xl text-xs leading-relaxed bg-sidebar-accent text-sidebar-foreground border border-sidebar-border rounded-bl-none space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-sidebar-foreground font-medium text-[11px]">
-                      <div className="flex items-center gap-2 truncate">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-primary" />
-                        <span className="truncate">{streamingStatus || "AI agent is generating code..."}</span>
-                      </div>
-                      {onStop && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={onStop}
-                          className="h-5 px-1.5 text-[10px] text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0 font-normal"
-                          title="Stop generation"
-                        >
-                          <Square className="w-2.5 h-2.5 mr-1 fill-current" /> Stop
-                        </Button>
-                      )}
-                    </div>
-                    {streamingContent && (
-                      <pre className="font-mono text-[10px] text-sidebar-foreground bg-sidebar p-2 rounded-md border border-sidebar-border whitespace-pre-wrap line-clamp-8 overflow-hidden">
-                        {streamingContent.slice(-400)}
-                      </pre>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              <div ref={messagesEndRef} />
-            </div>
-
-            {/* Input Area */}
-            <div className="p-3 border-t border-sidebar-border bg-sidebar shrink-0 space-y-2">
-              <div className="relative flex flex-col gap-2">
-                {activeMentionQuery && (
-                  <StudioComponentMentionPopover
-                    items={filteredMentionItems}
-                    filterQuery={activeMentionQuery.parsed.rawToken}
-                    activeIndex={safeMentionIndex}
-                    onHoverIndex={setMentionActiveIndex}
-                    onHoverNode={onHoverStudioNode}
-                    onSelectItem={handleSelectStudioMention}
-                  />
-                )}
-                <textarea
+              <InputGroup className="h-auto rounded-xl border-sidebar-border/90 bg-background/50 dark:bg-sidebar-accent/35 shadow-sm focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
+                <InputGroupTextarea
                   ref={textareaRef}
                   value={prompt}
                   onChange={(e) => {
@@ -882,78 +1060,85 @@ export function PageAiPanel({
                     }
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
-                      if (!streaming && !isAiEditing && prompt.trim()) {
+                      if (!isLoading && prompt.trim()) {
                         onHoverStudioNode?.(null);
                         onSend();
                       }
                     }
                   }}
-                  disabled={isAiEditing || streaming}
+                  disabled={isLoading}
                   placeholder={
-                    isAiEditing
-                      ? "AI agent is editing... Click Stop to cancel."
-                      : viewMode === "design"
+                    isLoading
+                      ? `${agentTitle} is working...`
+                      : isDesignMode
                         ? `Describe changes for ${pageName}... Type @ to mention a component`
                         : `Describe code changes for ${pageName}... (Enter to send)`
                   }
-                  rows={3}
-                  className="w-full text-xs bg-sidebar-accent border border-sidebar-border rounded-lg px-3 py-2 resize-none focus:outline-none focus:ring-1 focus:ring-primary text-sidebar-foreground placeholder:text-muted-foreground disabled:opacity-50 disabled:cursor-not-allowed font-sans"
+                  rows={2}
+                  className="w-full text-xs px-3 pt-2.5 pb-1.5 text-sidebar-foreground placeholder:text-muted-foreground/80 min-h-[52px] max-h-[160px]"
                 />
-
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    {hasCustomCode && onReset && (
+                <InputGroupAddon
+                  align="block-end"
+                  className="px-2.5 pb-2 pt-1.5 justify-between gap-2 border-t border-sidebar-border/40"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <AiModelSelector disabled={isLoading} side="top" align="start" />
+                    <AiThinkingToggle disabled={isLoading} />
+                    {hasCustomCode && onReset && !isLoading && (
                       <Button
+                        type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-7 text-[11px] text-destructive hover:text-destructive hover:bg-destructive/10 px-2"
+                        className="h-6 text-[10px] text-destructive hover:text-destructive hover:bg-destructive/10 px-1.5"
                         onClick={onReset}
                         title="Reset to compiler-generated version"
                       >
-                        <RefreshCw className="w-3 h-3 mr-1" /> Reset
+                        <RefreshCw className="w-3 h-3 mr-0.5" /> Reset
                       </Button>
                     )}
                     {isAiEditing && onUnlock && (
                       <Button
+                        type="button"
                         variant="outline"
                         size="sm"
-                        className="h-7 text-[11px] text-sidebar-foreground border-sidebar-border hover:bg-sidebar-accent px-2"
+                        className="h-6 text-[10px] text-sidebar-foreground border-sidebar-border hover:bg-sidebar-accent px-1.5"
                         onClick={onUnlock}
                         title="Force unlock this node if generation is stuck"
                       >
-                        <Unlock className="w-3 h-3 mr-1" /> Unlock
+                        <Unlock className="w-3 h-3 mr-0.5" /> Unlock
                       </Button>
                     )}
                   </div>
 
-                  {streaming || isAiEditing ? (
+                  {isLoading ? (
                     <Button
                       type="button"
                       onClick={onStop}
                       size="sm"
                       variant="destructive"
-                      className="h-7 text-xs ml-auto flex items-center gap-1.5 shadow-sm"
+                      className="h-7 px-2.5 text-[11px] font-medium flex items-center gap-1.5 shadow-xs rounded-lg shrink-0"
                       title="Stop generation"
                     >
-                      <Square className="w-3 h-3 fill-current" /> Stop
+                      <Square className="w-2.5 h-2.5 fill-current" />
+                      Stop
                     </Button>
                   ) : (
                     <Button
-                      type="button"
-                      onClick={onSend}
+                      type="submit"
                       disabled={!prompt.trim()}
                       size="sm"
-                      className="h-7 text-xs bg-primary hover:bg-primary/90 text-primary-foreground ml-auto flex items-center gap-1.5 shadow-sm font-medium"
+                      className="h-7 px-2.5 text-[11px] font-medium flex items-center gap-1.5 shadow-xs rounded-lg shrink-0"
                     >
-                      <Send className="w-3 h-3" /> {viewMode === "design" ? "Update Studio" : "Update Code"}
+                      <Send className="w-3 h-3" />
+                      Send
                     </Button>
                   )}
-                </div>
-              </div>
-            </div>
-          </>
-        )}
-      </Resizable>
-    </>
+                </InputGroupAddon>
+              </InputGroup>
+            </form>
+          </div>
+        </>
+      )}
+    </Resizable>
   );
 }

@@ -440,6 +440,7 @@ export default function PageEditorPage({
     streaming,
     streamingContent,
     streamingStatus,
+    streamingMessage,
     isAiEditing,
     handleSend,
     handleStop,
@@ -671,6 +672,7 @@ export default function PageEditorPage({
           streaming={streaming}
           streamingContent={streamingContent}
           streamingStatus={streamingStatus}
+          streamingMessage={streamingMessage}
           isAiEditing={isAiEditing}
           outputDir={outputDir}
           pageName={effectiveAiPageName}
