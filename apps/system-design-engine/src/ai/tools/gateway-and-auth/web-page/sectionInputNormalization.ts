@@ -654,7 +654,7 @@ export const upsertWebPageSectionBaseSchema = z.object({
       }),
     )
     .optional()
-    .describe("Section-scoped React hooks (useState, useMemo, useCallback, useRef, useReducer, useEffect, useContext, etc.)"),
+    .describe("Section-scoped React hooks (useState, useMemo, useCallback, useRef, useReducer, useEffect, useContext, etc.) — prefer this for single-page form inputs, UI toggles, drafts, refs, and local effects"),
   removeLocalHookNames: z
     .array(z.string())
     .optional()
@@ -702,7 +702,8 @@ export const upsertWebPageSectionBaseSchema = z.object({
           .optional(),
       }),
     )
-    .optional(),
+    .optional()
+    .describe("UI-rendered slices of a shared cross-page/layout/multi-section Zustand StateStoreNode (do NOT use for single-page form inputs or ephemeral UI toggles)"),
   actions: z
     .array(
       z.object({

@@ -128,8 +128,8 @@ Inspect the user's request (and Recent Conversation History, if provided) agains
 - Think through ALL linked items required by the request and include them in dependency order:
   - For WebPage UI / feature edits, plan linked frontend dependencies as needed:
     1. \`TypesNode\` custom interfaces/DTOs/enums (when non-primitive/structured data is needed)
-    2. \`StateStoreNode\` / \`BrowserStorageNode\` variables and \`HooksNode\` / \`localHooks\`
-    3. \`WebPage\` route/access (if new) -> \`sections[]\` (\`stateObjects[]\` mapped to \`storeId\`+\`fieldId\`+\`customTypeId\`, \`componentBindings[]\`, \`actions[]\` + \`actionSteps[]\`)
+    2. \`StateStoreNode\` / \`BrowserStorageNode\` variables (ONLY for shared cross-page, layout-to-page, or multi-section state) and \`HooksNode\` (shared hooks) / \`localHooks\` (single-page/section \`useState\`/\`useReducer\` form inputs, toggles, refs, effects)
+    3. \`WebPage\` route/access (if new) -> \`sections[]\` (\`localHooks[]\` for local state or \`stateObjects[]\` mapped to shared \`storeId\`+\`fieldId\`+\`customTypeId\`, \`componentBindings[]\`, \`actions[]\` + \`actionSteps[]\`)
     4. Realtime listeners / \`unmountCleanup\` (if requested)
     5. Webpage Studio v2 UI (\`studioDesign\`) and end-to-end edges (actions -> endpoints/stores/hooks)
 - For MOVE requests (e.g. "move XYZ from ABC to PQR"):

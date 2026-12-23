@@ -1064,7 +1064,7 @@ export const upsertWebPageSectionGenerator = defineActionGenerator({
       toolName: "upsert_web_page_section",
       semanticSchema: upsertWebPageSectionBaseSchema.omit({ webPageNodeId: true, sectionId: true }),
       systemPrompt:
-        `Target WebPage: ${targetPageDesc}. Design ONLY THIS WebPage section's \`stateObjects[]\` (bind shared slices via \`storeId\`+\`fieldId\` and non-primitives via \`customTypeId\`), \`hookRefs[]\` (include shared App/Zone HookNode items by \`hookNodeId\`+\`hookId\`/\`hookName\`), \`localHooks[]\` (section-scoped React hooks like \`useState\`, \`useMemo\`, \`useCallback\`, \`useRef\`, \`useReducer\`, \`useEffect\`, \`useContext\`), declarative \`actions[]\` (\`onMount\`, \`submit\`, \`click\`, \`sse\`, \`websocket\` with \`actionSteps[]\`: \`api_call\`, \`websocket_emit\`, \`state_mutation\`, \`hook_call\`, \`navigation\`, \`notification\`, \`auth\`, \`browser_storage\`, \`storage_put\`, \`condition\`), and \`componentBindings[]\`. NEVER emit \`custom_code\` and NEVER copy state/hooks/actions belonging to other WebPages.`,
+        `Target WebPage: ${targetPageDesc}. Design ONLY THIS WebPage section's \`localHooks[]\` (section-scoped React hooks like \`useState\`, \`useReducer\`, \`useMemo\`, \`useCallback\`, \`useRef\`, \`useEffect\`, \`useContext\` — USE THIS for single-page form inputs like \`email\`/\`password\`, local UI toggles, drafts, refs, and derived values), \`stateObjects[]\` (ONLY for UI-rendered slices of a shared cross-page/layout/multi-section \`StateStoreNode\` via \`storeId\`+\`fieldId\` and \`customTypeId\`), \`hookRefs[]\` (shared App/Zone HookNode items by \`hookNodeId\`+\`hookId\`/\`hookName\`), declarative \`actions[]\` (\`onMount\`, \`submit\`, \`click\`, \`sse\`, \`websocket\` with \`actionSteps[]\`: \`api_call\`, \`websocket_emit\`, \`hook_call\` for local hooks, \`state_mutation\` for shared stores, \`navigation\`, \`notification\`, \`auth\`, \`browser_storage\`, \`storage_put\`, \`condition\`), and \`componentBindings[]\`. NEVER emit \`custom_code\` and NEVER copy state/hooks/actions belonging to other WebPages.`,
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
       config,
     });
@@ -1236,7 +1236,7 @@ export const upsertStateStoreGenerator = defineActionGenerator({
       toolName: "upsert_state_store",
       semanticSchema: stateStoreOutputSchema.omit({ nodeId: true, targetWebAppId: true }),
       systemPrompt:
-        "Design a domain-scoped Zustand StateStore (`storeName`, typed `fields[]` referencing `customTypeId` from TypesNode/entities when non-primitive, and reducer `actions[]`).",
+        "Design a domain-scoped Zustand StateStore ONLY for shared cross-page, layout-to-page, or multi-section client state (`storeName`, typed `fields[]` referencing `customTypeId` from TypesNode/entities when non-primitive, and reducer `actions[]`). Do NOT create stores for single-page form inputs or ephemeral UI toggles.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints)}`,
       config,
     });

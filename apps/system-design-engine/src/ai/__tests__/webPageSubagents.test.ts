@@ -830,4 +830,13 @@ describe("WebPage subagents and auth-page isolation", () => {
       warnings.some((w) => w.includes('Auth WebPage "/login"') && w.includes('type: "auth"')),
     ).toBe(true);
   });
+
+  it("instructs WebPage subagents when to use section.localHooks vs StateStoreNode", () => {
+    expect(WEBPAGE_SUBAGENT_CONFIGS.hooks.systemPrompt).toContain("section.localHooks[]");
+    expect(WEBPAGE_SUBAGENT_CONFIGS.hooks.systemPrompt).toContain("hook_call");
+    expect(WEBPAGE_SUBAGENT_CONFIGS.stateAndTypes.systemPrompt).toContain("useLoginStore");
+    expect(WEBPAGE_SUBAGENT_CONFIGS.stateAndTypes.systemPrompt).toContain("section.localHooks[]");
+    expect(WEBPAGE_SUBAGENT_CONFIGS.sectionsAndActions.systemPrompt).toContain("section.localHooks[]");
+    expect(WEBPAGE_SUBAGENT_CONFIGS.sectionsAndActions.systemPrompt).toContain("section.stateObjects[]");
+  });
 });

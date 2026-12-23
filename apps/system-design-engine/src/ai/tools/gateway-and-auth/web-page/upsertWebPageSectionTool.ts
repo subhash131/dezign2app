@@ -1457,7 +1457,7 @@ export const upsertWebPageSectionTool = tool(
   {
     name: "upsert_web_page_section",
     description:
-      "Add or update a PageSection inside a WebPage node OR zone layout node (`isLayout: true`) with modern UI actions (`click`, `submit`, `onMount`, `interval`, `sse`, `websocket`, including `hook_call` steps), `actionSteps`, `stateObjects`, section `hookRefs` (shared App/Zone HookNode items), section `localHooks` (useState, useMemo, useCallback, useRef, useReducer, useEffect, useContext, etc.), and Shadcn `componentBindings` (`sidebar`, `topbar`, `chat`, `table`, `card`, `input`, `button`, etc.). Automatically wires matching `api_call` steps (`events-<actionId>` -> `endpoint-in-<endpointId>`) and `hookRefs` (`hook-out-<hookId>` -> `section-hook-in:<sectionId>:<hookId>`).",
+      "Add or update a PageSection inside a WebPage node OR zone layout node (`isLayout: true`) with modern UI actions (`click`, `submit`, `onMount`, `interval`, `sse`, `websocket`, including `hook_call` steps for local hooks and `state_mutation` for shared stores), `actionSteps`, `localHooks` (useState, useMemo, useCallback, useRef, useReducer, useEffect, useContext — use for single-page form inputs, UI toggles, drafts, and refs), `stateObjects` (ONLY for UI-rendered fields of a shared cross-page/layout/multi-section StateStoreNode), section `hookRefs` (shared App/Zone HookNode items), and Shadcn `componentBindings` (`sidebar`, `topbar`, `chat`, `table`, `card`, `input`, `button`, etc.). Automatically wires matching `api_call` steps (`events-<actionId>` -> `endpoint-in-<endpointId>`) and `hookRefs` (`hook-out-<hookId>` -> `section-hook-in:<sectionId>:<hookId>`).",
     verboseParsingErrors: true,
     schema: z.preprocess(
       normalizeUpsertWebPageSectionInput,

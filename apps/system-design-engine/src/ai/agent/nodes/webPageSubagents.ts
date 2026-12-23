@@ -150,7 +150,7 @@ STRICT RULES:
 You own ONLY the data contracts consumed by \`${BACKEND_NODE_WEB_PAGE}\`: \`${BACKEND_NODE_CUSTOM_TYPES}\`, \`state_store\`, \`browser_storage\`, and their edges (\`connect_state_store_edge\`, \`connect_type_reference_edge\`).
 STRICT RULES:
 1. **Types FIRST**: Whenever a page needs non-primitive / structured data (entities, DTOs, form payloads, filters, table rows, enums), create or update the TypeScript interface/type/enum on the global \`TypesNode\` via \`upsert_types_node\` FIRST so \`StateStoreNode\` fields and \`section.stateObjects[]\` can bind \`customTypeId\` cleanly without type mismatches.
-2. **State Variables on StateStoreNode**: Reuse existing stores via \`upsert_state_store\` (never create duplicate stores). Define both UI-rendered fields (e.g., \`items\`, \`selectedItem\`, \`searchQuery\`) AND background state variables (e.g., \`isLoading\`, \`isSubmitting\`, \`error\`, \`activeTab\`) with accurate TypeScript types, \`customTypeId\` (when non-primitive), \`defaultValue\`, and store actions (\`populate\`/\`reset\`/custom).
+2. **Shared State Variables on StateStoreNode (ONLY for Cross-Page / Layout / Multi-Section State)**: ONLY create or update \`StateStoreNode\` via \`upsert_state_store\` when state is **shared across multiple pages**, shared between a **zone layout and child pages**, shared across **multiple distinct sections**, or needs **Zustand store actions / unmount cleanup** (e.g. \`useAuthStore\`, \`useLayoutStore\`, \`useChatStore\`, \`useCartStore\`). **NEVER create single-page form stores (like \`useLoginStore\` or \`useSignupStore\`) for local form fields (\`email\`, \`password\`, \`name\`) or ephemeral UI toggles/drafts** — those belong in \`section.localHooks[]\` (\`hooks\` subagent). Reuse existing stores (never create duplicate stores), and define both UI-rendered fields (e.g., \`items\`, \`selectedItem\`) AND background store flags (e.g., \`isLoading\`, \`error\`) with accurate TypeScript types, \`customTypeId\`, \`defaultValue\`, and store actions (\`populate\`/\`reset\`/custom).
 3. **Browser Persistence**: Use \`upsert_browser_storage\` for persisted client keys (\`localStorage\`/\`sessionStorage\`).
 4. **Wire Edges**: When a target \`webPageNodeId\` already exists on the canvas, wire \`connect_state_store_edge\` / \`connect_type_reference_edge\` as needed.`,
   },
@@ -173,9 +173,11 @@ STRICT RULES:
     systemPrompt: `You are the **WebPage Hooks Subagent**.
 You own ONLY React hooks for \`${BACKEND_NODE_WEB_PAGE}\`: shared App/Zone \`${BACKEND_NODE_HOOK}\` (\`upsert_custom_hook\` + \`connect_hook_edge\`) and page/section-scoped \`localHooks[]\` (\`upsert_web_page\` / \`upsert_web_page_section\`).
 STRICT RULES:
-1. **Shared vs Local Hooks**: Use \`upsert_custom_hook\` (\`scope: "app" | "zone"\`, \`hookType: "custom" | "useSyncExternalStore" | "useContext"\`) when a hook is shared across pages/sections, and wire it via \`connect_hook_edge\` (\`hook-out-<hookId>\` -> \`section-hook-in:<sectionId>:<hookId>\`).
-2. **Component-Local Hooks**: Put local \`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, and \`useContext\` on \`section.localHooks[]\` (\`renderMode: "client"\`) or \`page.localHooks[]\`.
-3. Inside a \`hookType: "custom"\` hook's \`actionSteps[]\`, use \`{ type: "define_hook", defineHookType, defineHookVarName, defineHookSetterName, defineHookValueType, defineHookInitialValue, defineHookDeps }\` alongside \`api_call\`, \`transform\`, and \`state_mutation\`.`,
+1. **When to Use Local Hooks vs. Shared \`HookNode\` vs. \`StateStoreNode\`**:
+   - **Component/Section-Local Hooks (\`section.localHooks[]\` / \`page.localHooks[]\`, \`renderMode: "client"\`)**: ALWAYS use local \`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, and \`useContext\` consumer for **single-page or single-section state & logic** — including form inputs and local validation/submission flags (\`email\`, \`password\`, \`name\`, \`isSubmitting\`, \`error\` on \`/login\` or \`/signup\`), modal/dropdown toggles (\`isOpen\`), active tab state, search/composer drafts (\`inputText\`, \`searchQuery\`), DOM refs, derived calculations, and local effects. These are mutated via \`hook_call\` (\`setter\`/\`dispatch\`), NOT \`StateStoreNode\`.
+   - **Shared \`HookNode\` (\`upsert_custom_hook\`, \`scope: "app" | "zone"\`, \`hookType: "custom" | "useSyncExternalStore" | "useContext"\`)**: Use ONLY when a custom hook or Context provider is **reused across multiple pages or sections**, and wire it via \`connect_hook_edge\` (\`hook-out-<hookId>\` -> \`section-hook-in:<sectionId>:<hookId>\`).
+   - Do NOT put cross-page shared application state (like \`useAuthStore\`, \`useLayoutStore\`, \`useChatStore\`) in \`localHooks[]\` — that belongs in \`StateStoreNode\`.
+2. Inside a \`hookType: "custom"\` hook's \`actionSteps[]\`, use \`{ type: "define_hook", defineHookType, defineHookVarName, defineHookSetterName, defineHookValueType, defineHookInitialValue, defineHookDeps }\` alongside \`api_call\`, \`transform\`, and \`state_mutation\`.`,
   },
 
   sectionsAndActions: {
@@ -205,7 +207,9 @@ STRICT RULES:
 2. **AUTH PAGE RULES (CRITICAL)**:
    - On \`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`, or \`isAuthPage: true\`: ALWAYS ensure a working auth submit action exists with declarative \`type: "auth"\` \`actionSteps[]\` (\`authOperation: "signInEmail"\` on login, \`"signUpEmail"\` on signup/register, plus \`"signInSocial"\` if OAuth is used) bound to auth fields (\`email\`, \`password\`, \`name\`). NEVER use \`api_call\` to \`/api/auth/*\`.
    - NEVER add chat/messaging or unrelated domain state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages — and remove any stray non-auth hooks/state if present.
-3. **Rendered State & Type Mapping**: \`section.stateObjects[]\` is ONLY for UI-rendered \`StateStoreNode\` variables (bind \`storeId\` + \`fieldId\`, and map non-primitive types via \`TypesNode\` \`customTypeId\`). Keep background state variables on \`StateStoreNode\` and mutate them in \`actions[]\` (\`state_mutation\`).
+3. **Local Hooks vs. Rendered Store State (\`StateStoreNode\`) & Type Mapping**:
+   - **Use \`section.localHooks[]\` (\`useState\`/\`useReducer\`/etc.) + \`hook_call\` steps** for single-page / single-section ephemeral state: form inputs (\`email\`, \`password\`, \`name\` on \`/login\`/\`/signup\`), local toggles (\`isOpen\`), active tabs, draft text, DOM refs, and derived \`useMemo\` values. Bind UI inputs directly to the hook variable name (\`stateName\` = hook \`name\`).
+   - **Use \`section.stateObjects[]\` (\`RENDER STATE\`) ONLY for UI-rendered fields of a shared \`StateStoreNode\`** (\`storeId\` + \`fieldId\`, plus \`customTypeId\` via \`TypesNode\` for non-primitives) when state is shared across pages, layouts, or multiple sections (e.g. \`useAuthStore\`, \`useLayoutStore\`, \`useChatStore\`). Keep background store variables on \`StateStoreNode\` and mutate them via \`state_mutation\` (\`stateTargetKind: "store"\`). NEVER create or reference one-off form \`StateStoreNode\`s (like \`useLoginStore\`) for single-page form inputs.
 4. **Action Triggers & WebPageEventConfig**:
    - Use the right trigger \`event\`: \`onMount\` (with \`mountConfig: { strategy: "client" | "ssr" }\` — use \`"client"\` if auth/store/browser steps exist), \`effect\` (\`effectConfig\` with watched variables), \`interval\` (\`intervalConfig\`), \`paramChange\` (\`paramChangeConfig\`), \`click\`/\`submit\`/\`change\`/\`input\`, \`navigateToPage\`, or \`unmount\` (\`unmountConfig\`).
    - For per-item list/table row actions, set \`scope: "item"\`, \`itemSourceStateId\`, and \`itemContextFields: ["id"]\` (or the item key).
@@ -864,11 +868,11 @@ export async function runWebPageCoordinatorStep({
             `You are the **WebPage Architect**, supervising a closed-loop team of focused WebPage subagents.
 Your job is to:
 1. Understand the user / system-architect requirement for the WebPage(s).
-2. Think through ALL linked items needed for a complete, type-safe, interactive page (deciding which interactable UI components and bindings are warranted for the feature, including auth pages like \`/login\` or \`/signup\` when custom form inputs/buttons/actions should be modeled on the canvas):
+2. Think through ALL linked items needed for a complete, type-safe, interactive page — **strictly separating page-local hooks from shared Zustand stores**:
    - \`routeAndAccess\`: Page route/params/access/layout/\`page_ref\`
-   - \`stateAndTypes\`: \`TypesNode\` custom DTOs/interfaces/enums, \`StateStoreNode\` variables & store actions, \`BrowserStorageNode\`, and state/type edges
-   - \`hooks\`: App/Zone \`HookNode\` or page/section \`localHooks[]\`
-   - \`sectionsAndActions\`: \`sections[]\`, rendered \`stateObjects[]\` bound to \`storeId\`+\`fieldId\`+\`customTypeId\`, interactable \`componentBindings[]\` (inputs, buttons, cards, tables, forms, etc.), and declarative \`actions[]\` + \`actionSteps[]\` (\`onMount\`, \`effect\`, \`interval\`, \`paramChange\`, \`unmount\`, \`click\`, \`submit\`, \`scope: "item"\`)
+   - \`hooks\`: Page/section-local \`localHooks[]\` (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`) for **single-page/section form inputs (\`email\`, \`password\` on \`/login\`/\`/signup\`), local toggles, drafts, refs, and derived state**, plus shared App/Zone \`HookNode\` when reused across multiple pages/sections
+   - \`stateAndTypes\`: \`TypesNode\` custom DTOs/interfaces/enums, \`BrowserStorageNode\`, and \`StateStoreNode\` (Zustand) **ONLY for shared cross-page, layout-to-page, multi-section, or store-reset client state** (e.g. \`useAuthStore\`, \`useLayoutStore\`, \`useChatStore\`, \`useCartStore\` — NEVER dispatch \`stateAndTypes\` to create a single-page form store like \`useLoginStore\`)
+   - \`sectionsAndActions\`: \`sections[]\`, \`localHooks[]\` (or \`stateObjects[]\` bound to shared \`storeId\`+\`fieldId\`+\`customTypeId\`), interactable \`componentBindings[]\` (inputs, buttons, cards, tables, forms, etc.), and declarative \`actions[]\` + \`actionSteps[]\` (\`hook_call\` for local \`useState\`/\`useReducer\`, \`state_mutation\` for shared \`StateStoreNode\`, \`onMount\`, \`effect\`, \`interval\`, \`paramChange\`, \`unmount\`, \`click\`, \`submit\`, \`scope: "item"\`)
    - \`realtimeAndCleanup\`: \`websocketListeners[]\`, \`webrtcListeners[]\`, \`realtimeConnections[]\`, \`unmountCleanup\`
    - \`studioDesign\`: Webpage Studio v2 UI (\`WebpageStudioWorkspace\` layout frames, interactable components, responsive styles, bindings, themeTokens)
 3. Dispatch ONE subagent at a time with exact node IDs, routes, store/type names, and clear instructions.
@@ -985,7 +989,7 @@ Return ONLY valid JSON:
 Inspect the user requirement, WebPage Architect Plan, programmatic audit findings, Live Canvas State, and Studio tree.
 Verify that:
 1. All requested routes/access rules are configured cleanly.
-2. Required TypesNode schemas, StateStoreNode variables, and section \`stateObjects[]\` type mappings are consistent.
+2. Required TypesNode schemas, \`localHooks[]\` vs. \`StateStoreNode\` placement (single-page form inputs and ephemeral UI state use \`section.localHooks[]\` \`useState\`/\`useReducer\` + \`hook_call\`, while shared cross-page/layout/multi-section state uses \`StateStoreNode\` + \`section.stateObjects[]\` with consistent type mappings).
 3. Required hooks, interactable UI \`componentBindings[]\`, and declarative \`actions[]\` + \`actionSteps[]\` (\`onMount\`/\`effect\`/\`click\`/\`submit\`/etc.) match what is needed for this feature/page and are wired cleanly.
 4. Realtime listeners / unmount cleanup and Studio v2 UI (\`WebpageStudioWorkspace\`) match the request when applicable.
 
