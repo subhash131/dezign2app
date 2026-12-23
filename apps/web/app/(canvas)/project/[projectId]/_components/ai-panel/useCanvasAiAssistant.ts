@@ -890,8 +890,8 @@ export function useCanvasAiAssistant({
 
             attachToolToAgentTrace("end", {
               id: typeof data.id === "string" ? data.id : undefined,
-              name,
-              summary: argsStr || name,
+              name: data.name,
+              summary: argsStr || data.name,
               agentStepId:
                 typeof data.agentStepId === "string" ? data.agentStepId : undefined,
               status: status === "error" ? "error" : "done",
