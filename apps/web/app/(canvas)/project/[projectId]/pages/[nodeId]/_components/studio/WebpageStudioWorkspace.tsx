@@ -1878,12 +1878,29 @@ export function WebpageStudioWorkspace({
           updatedAt: now,
         },
       }));
-      useBackendCanvasStore.getState().updateNode(effectiveWebAppNode.id, {
-        data: {
-          ...effectiveWebAppNode.data,
-          themeTokens: nextTokens,
-        },
-      });
+      const storeState = useBackendCanvasStore.getState();
+      const rawWebAppNode = storeState.nodes.find(
+        (n) => n.id === effectiveWebAppNode.id,
+      );
+      if (rawWebAppNode) {
+        // Strip Studio-document-only overlay fields so canvas_backend_nodes
+        // matches Convex's webApp validator (studioSchemaVersion lives in webpage_studio_documents).
+        const cleanWebAppData: BackendNode["data"] = {
+          ...(rawWebAppNode.data || { label: effectiveWebAppNode.data?.label || "Web App" }),
+        };
+        const cleanRecord = cleanWebAppData as Record<string, unknown>;
+        delete cleanRecord.studioSchemaVersion;
+        delete cleanRecord.studioRoot;
+        delete cleanRecord.studioEnabled;
+        delete cleanRecord.separateUiAndCode;
+        delete cleanRecord.layoutScope;
+        storeState.updateNode(rawWebAppNode.id, {
+          data: {
+            ...cleanWebAppData,
+            themeTokens: nextTokens,
+          },
+        });
+      }
       void upsertStudioDocument({
         projectId: projectId as Id<"projects">,
         nodeId: effectiveWebAppNode.id,
