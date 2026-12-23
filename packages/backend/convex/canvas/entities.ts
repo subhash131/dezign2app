@@ -7,6 +7,7 @@ import {
 } from "../schema/canvasValidators";
 import { log } from "../logger";
 import { assertActiveSubscriptionForProject } from "../auth_guards";
+import { bumpCanvasRevision } from "./snapshotHelpers";
 
 export const upsertBackendEndpoint = mutation({
   args: {
@@ -44,6 +45,7 @@ export const upsertBackendEndpoint = mutation({
         data: args.data,
       });
     }
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });
 
@@ -67,6 +69,7 @@ export const removeBackendEndpoint = mutation({
     if (existing) {
       log(`[removeBackendEndpoint] Deleting endpoint document ${existing._id}`);
       await ctx.db.delete(existing._id);
+      await bumpCanvasRevision(ctx, args.projectId);
     }
   },
 });
@@ -103,6 +106,7 @@ export const upsertBackendIdentityProvider = mutation({
         data: args.data,
       });
     }
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });
 
@@ -126,6 +130,7 @@ export const removeBackendIdentityProvider = mutation({
     if (existing) {
       log(`[removeBackendIdentityProvider] Deleting provider document ${existing._id}`);
       await ctx.db.delete(existing._id);
+      await bumpCanvasRevision(ctx, args.projectId);
     }
   },
 });
@@ -171,6 +176,7 @@ export const upsertBackendEvent = mutation({
         data: args.data,
       });
     }
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });
 
@@ -194,6 +200,7 @@ export const removeBackendEvent = mutation({
     if (existing) {
       log(`[removeBackendEvent] Deleting event document ${existing._id}`);
       await ctx.db.delete(existing._id);
+      await bumpCanvasRevision(ctx, args.projectId);
     }
   },
 });

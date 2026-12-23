@@ -247,6 +247,17 @@ function buildResponsivePatchDeclarations(
   return decls;
 }
 
+export function hasButtonStyleTokens(node: StudioNode): boolean {
+  if (node.nodeType !== "component" || node.componentType !== "button") return false;
+  if (buildStyleTokenCssDeclarations(node.style).length > 0) return true;
+  return Boolean(
+    node.responsive?.tablet?.fontSize ||
+      node.responsive?.tablet?.textAlign ||
+      node.responsive?.mobile?.fontSize ||
+      node.responsive?.mobile?.textAlign,
+  );
+}
+
 /**
  * Generates `<CompName>.module.css` containing base, tablet, and mobile CSS rules
  * for every node in the studio tree.
@@ -309,35 +320,80 @@ export function generateStudioCssModule(
           ? [`  display: flex;`, `  flex-direction: column;`, `  min-height: 0;`]
           : [];
     const styleDecls = buildStyleTokenCssDeclarations(node.style);
+    const isButtonNode =
+      node.nodeType === "component" && node.componentType === "button";
 
     cssBaseRules.push(
       `.${className} {`,
       ...(node.hidden ? [`  display: none;`] : []),
       ...boxDecls,
+      ...(isButtonNode ? [] : styleDecls),
       ...frameDecls,
-      ...styleDecls,
       `}`,
     );
 
-    const tabletPatch = isSidebar
-      ? stripSidebarFrozenPositionFromPatch(node.responsive?.tablet)
-      : node.responsive?.tablet;
-    if (tabletPatch) {
-      const tDecls = buildResponsivePatchDeclarations(tabletPatch, parentDisplay);
-      if (tDecls.length > 0) {
-        tabletMediaRules.push(`  .${className} {`, ...tDecls, `  }`);
+    if (isButtonNode && styleDecls.length > 0) {
+      const btnExtraDecls: string[] = [];
+      if (node.style?.padding && resolvedBoxLayout.heightMode === "hug") {
+        btnExtraDecls.push(`  height: auto;`);
+      } else if (
+        resolvedBoxLayout.heightMode === "fixed" ||
+        resolvedBoxLayout.heightMode === "fill"
+      ) {
+        btnExtraDecls.push(`  height: 100%;`);
       }
+      if (
+        resolvedBoxLayout.widthMode === "fixed" ||
+        resolvedBoxLayout.widthMode === "fill" ||
+        resolvedBoxLayout.widthMode === "relative"
+      ) {
+        btnExtraDecls.push(`  width: 100%;`);
+      }
+      cssBaseRules.push(
+        `.${className}_btn {`,
+        ...btnExtraDecls,
+        ...styleDecls,
+        `}`,
+      );
     }
 
-    const mobilePatch = isSidebar
-      ? stripSidebarFrozenPositionFromPatch(node.responsive?.mobile)
-      : node.responsive?.mobile;
-    if (mobilePatch) {
-      const mDecls = buildResponsivePatchDeclarations(mobilePatch, parentDisplay);
-      if (mDecls.length > 0) {
-        mobileMediaRules.push(`  .${className} {`, ...mDecls, `  }`);
+    const emitResponsiveRule = (
+      mediaRules: string[],
+      rawPatch: StudioNodeLayoutPatch | undefined,
+    ) => {
+      const patch = isSidebar
+        ? stripSidebarFrozenPositionFromPatch(rawPatch)
+        : rawPatch;
+      if (!patch) return;
+      if (isButtonNode) {
+        const { fontSize, textAlign, ...boxAndFramePatch } = patch;
+        const boxDeclsResponsive = buildResponsivePatchDeclarations(
+          boxAndFramePatch,
+          parentDisplay,
+        );
+        if (boxDeclsResponsive.length > 0) {
+          mediaRules.push(`  .${className} {`, ...boxDeclsResponsive, `  }`);
+        }
+        const btnRespDecls: string[] = [];
+        if (fontSize && FONT_SIZE_MAP[fontSize]) {
+          btnRespDecls.push(`    font-size: ${FONT_SIZE_MAP[fontSize]};`);
+        }
+        if (textAlign) {
+          btnRespDecls.push(`    text-align: ${textAlign};`);
+        }
+        if (btnRespDecls.length > 0) {
+          mediaRules.push(`  .${className}_btn {`, ...btnRespDecls, `  }`);
+        }
+        return;
       }
-    }
+      const rDecls = buildResponsivePatchDeclarations(patch, parentDisplay);
+      if (rDecls.length > 0) {
+        mediaRules.push(`  .${className} {`, ...rDecls, `  }`);
+      }
+    };
+
+    emitResponsiveRule(tabletMediaRules, node.responsive?.tablet);
+    emitResponsiveRule(mobileMediaRules, node.responsive?.mobile);
 
     if (node.nodeType === "frame") {
       node.children.forEach((child) => emitCssRecursive(child, node.frameLayout.display));

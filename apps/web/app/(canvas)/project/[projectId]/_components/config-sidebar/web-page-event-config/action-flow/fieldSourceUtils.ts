@@ -14,12 +14,17 @@ export interface StateVarOption extends ComboboxOption {
 
 export interface PageMappingContext {
   currentPageNode?: BackendNode;
+  activeSectionName?: string;
+  hasSectionUseState: boolean;
+  rawToCleanStateMap: Record<string, string>;
   stateStores: BackendNode[];
   sectionStateVars: Array<{
     name: string;
+    rawName?: string;
     type?: string;
     storeName?: string;
     storeId?: string;
+    sourceKind?: "useState" | "state" | "store";
   }>;
   allStateVarOptions: StateVarOption[];
   routeParamSuggestions: ComboboxOption[];
@@ -30,6 +35,19 @@ export interface PageMappingContext {
     session: ComboboxOption[];
   };
   pageRouteOptions: ComboboxOption[];
+}
+
+/**
+ * Normalizes a `useState` hook/state identifier to its state variable name
+ * (e.g. "useEmail" -> "email", "useDisplayName" -> "displayName"), while leaving
+ * normal identifiers like "userEmail" or "email" intact.
+ */
+export function sanitizeUseStateVarName(rawName?: string): string {
+  const trimmed = (rawName || "").trim();
+  if (!trimmed) return "";
+  const stripped = trimmed.replace(/^use(?=[A-Z_])/, "").replace(/^_+/, "");
+  if (!stripped) return trimmed;
+  return stripped.charAt(0).toLowerCase() + stripped.slice(1);
 }
 
 const DEFAULT_FORM_INPUT_SUGGESTIONS: ComboboxOption[] = [
@@ -79,6 +97,7 @@ export function extractPageMappingContext(
   allNodes: BackendNode[] = [],
   webPageNodeId?: string,
   extraInputSuggestions: ComboboxOption[] = [],
+  options?: { actionId?: string; sectionId?: string },
 ): PageMappingContext {
   const currentPageNode = webPageNodeId
     ? allNodes.find((n) => n.id === webPageNodeId)
@@ -86,68 +105,124 @@ export function extractPageMappingContext(
 
   const stateStores = allNodes.filter((n) => n.type === "state_store");
 
-  // 1. Local section state vars & state objects
-  const sectionStateVars: Array<{
-    name: string;
-    type?: string;
-    storeName?: string;
-    storeId?: string;
-  }> = [];
+  // 1. Local section state vars & state objects (scoped to active section when actionId/sectionId is known)
+  const sectionStateVars: PageMappingContext["sectionStateVars"] = [];
+  const rawToCleanStateMap: Record<string, string> = {};
   const sections: PageSection[] = currentPageNode?.data?.sections || [];
+  const targetSection = options?.sectionId
+    ? sections.find((s) => s.id === options.sectionId)
+    : options?.actionId
+    ? sections.find((s) => (s.actions || []).some((a) => a.id === options.actionId))
+    : undefined;
+  const scopedSections = targetSection ? [targetSection] : sections;
+  const activeSectionName =
+    targetSection?.name || (sections.length === 1 ? sections[0]?.name : undefined);
+  let hasSectionUseState = false;
 
   const pushSectionState = (
     name?: string,
     type?: string,
     storeName?: string,
     storeId?: string,
+    sourceKind: "useState" | "state" | "store" = storeName || storeId ? "store" : "state",
+    rawName?: string,
   ) => {
     const trimmed = name?.trim();
     if (!trimmed) return;
-    if (!sectionStateVars.some((s) => s.name === trimmed)) {
+    if (rawName && rawName.trim() && rawName.trim() !== trimmed) {
+      rawToCleanStateMap[rawName.trim()] = trimmed;
+    }
+    const existing = sectionStateVars.find((s) => s.name === trimmed);
+    if (!existing) {
       sectionStateVars.push({
         name: trimmed,
+        ...(rawName && rawName.trim() !== trimmed ? { rawName: rawName.trim() } : {}),
         type: type || "string",
         storeName,
         storeId,
+        sourceKind,
       });
+    } else if (sourceKind === "useState" && existing.sourceKind !== "useState") {
+      existing.sourceKind = "useState";
+      if (type) existing.type = type;
     }
   };
 
-    sections.forEach((sec) => {
-      (sec.states || []).forEach((st) => {
-        pushSectionState(st.name, st.type);
-      });
-      (sec.localHooks || []).forEach((h) => {
-        if (h.hookType === "useState") {
-          pushSectionState(h.name, h.valueType);
-        }
-      });
-      (sec.stateObjects || []).forEach((st) => {
-        pushSectionState(st.name, st.type, st.storeName, st.storeId);
-      });
-      (sec.componentBindings || []).forEach((comp) => {
-        const compVar = comp.valueStateName || comp.propMappings?.valueBinding;
-        if (compVar) {
+  scopedSections.forEach((sec) => {
+    (sec.localHooks || []).forEach((h) => {
+      if (h.hookType === "useState") {
+        hasSectionUseState = true;
+        const cleanName = sanitizeUseStateVarName(h.name);
+        pushSectionState(cleanName, h.valueType, undefined, undefined, "useState", h.name);
+      }
+    });
+    (sec.states || []).forEach((st) => {
+      pushSectionState(st.name, st.type, undefined, undefined, "state");
+    });
+    (sec.stateObjects || []).forEach((st) => {
+      const isHookObj = st.sourceType === "hook" || Boolean(st.hookId);
+      const isLocalHookUseState =
+        isHookObj &&
+        ((st.hookType === "useState" || !st.hookType) && /^use(?=[A-Z_])/.test(st.name || ""));
+      const resolvedName =
+        (st.name && rawToCleanStateMap[st.name.trim()]) ||
+        (isLocalHookUseState ? sanitizeUseStateVarName(st.name) : st.name);
+      pushSectionState(
+        resolvedName,
+        st.type,
+        isHookObj ? undefined : st.storeName,
+        isHookObj ? undefined : st.storeId,
+        isHookObj ? "useState" : st.storeName || st.storeId ? "store" : "state",
+        st.name,
+      );
+    });
+    (sec.componentBindings || []).forEach((comp) => {
+      const compVar = comp.valueStateName || comp.propMappings?.valueBinding;
+      if (compVar) {
+        const isStoreBound = Boolean(comp.valueStoreName);
+        const cleanCompVar = isStoreBound
+          ? compVar
+          : rawToCleanStateMap[compVar.trim()] ||
+            (/^use(?=[A-Z_])/.test(compVar.trim()) ? sanitizeUseStateVarName(compVar) : compVar);
+        pushSectionState(
+          cleanCompVar,
+          comp.propMappings?.inputType || "string",
+          comp.valueStoreName,
+          undefined,
+          isStoreBound ? "store" : /^use(?=[A-Z_])/.test(compVar.trim()) ? "useState" : "state",
+          isStoreBound ? undefined : compVar,
+        );
+      }
+      (comp.elements || []).forEach((el) => {
+        const elVar = el.valueStateName || el.propMappings?.valueBinding;
+        if (elVar) {
+          const storeName = el.valueStoreName || comp.valueStoreName;
+          const isStoreBound = Boolean(storeName);
+          const cleanElVar = isStoreBound
+            ? elVar
+            : rawToCleanStateMap[elVar.trim()] ||
+              (/^use(?=[A-Z_])/.test(elVar.trim()) ? sanitizeUseStateVarName(elVar) : elVar);
           pushSectionState(
-            compVar,
-            comp.propMappings?.inputType || "string",
-            comp.valueStoreName,
+            cleanElVar,
+            el.propMappings?.inputType || "string",
+            storeName,
             undefined,
+            isStoreBound ? "store" : /^use(?=[A-Z_])/.test(elVar.trim()) ? "useState" : "state",
+            isStoreBound ? undefined : elVar,
           );
         }
-        (comp.elements || []).forEach((el) => {
-          const elVar = el.valueStateName || el.propMappings?.valueBinding;
-          if (elVar) {
-            pushSectionState(
-              elVar,
-              el.propMappings?.inputType || "string",
-              el.valueStoreName || comp.valueStoreName,
-              undefined,
-            );
-          }
-        });
       });
     });
+  });
+
+  if (!targetSection && Array.isArray(currentPageNode?.data?.localHooks)) {
+    currentPageNode.data.localHooks.forEach((h) => {
+      if (h.hookType === "useState") {
+        const cleanName = sanitizeUseStateVarName(h.name);
+        pushSectionState(cleanName, h.valueType, undefined, undefined, "useState", h.name);
+      }
+    });
+  }
 
   // 2. Unified state var options (Zustand stores + local page/section state)
   const allStateVarOptions: StateVarOption[] = [];
@@ -174,9 +249,9 @@ export function extractPageMappingContext(
     if (!allStateVarOptions.some((o) => o.value === st.name && o.sourceType === "local")) {
       allStateVarOptions.push({
         value: st.name,
-        label: `Local: ${st.name}`,
+        label: st.sourceKind === "useState" ? `useState: ${st.name}` : `Local: ${st.name}`,
         type: st.type || "string",
-        group: st.storeId || st.storeName ? "Zustand Stores" : "Page Local State",
+        group: st.storeId || st.storeName ? "Zustand Stores" : "Section useState",
         storeName: st.storeName,
         storeId: st.storeId,
         sourceType: st.storeId || st.storeName ? "store" : "local",
@@ -282,6 +357,9 @@ export function extractPageMappingContext(
 
   return {
     currentPageNode,
+    activeSectionName,
+    hasSectionUseState,
+    rawToCleanStateMap,
     stateStores,
     sectionStateVars,
     allStateVarOptions,
@@ -485,8 +563,9 @@ export function autoMatchFieldSource(
   }
 
   // Prefer explicit page local state vars (e.g., Auth section forms bind name/email/password to local state)
-  const matchedLocalState = ctx.sectionStateVars.find(
-    (st) => st.name.toLowerCase() === lower && !st.storeId,
+  const localStateVars = ctx.sectionStateVars.filter((st) => !st.storeId && !st.storeName);
+  const matchedLocalState = localStateVars.find(
+    (st) => st.name.toLowerCase() === lower,
   );
   if (matchedLocalState) {
     return {
@@ -494,6 +573,20 @@ export function autoMatchFieldSource(
       sourceType: "local",
       stateKey: matchedLocalState.name,
     };
+  }
+
+  if (lower === "name") {
+    const nameAliases = ["displayname", "fullname", "username"];
+    const matchedNameAlias = localStateVars.find((st) =>
+      nameAliases.includes(st.name.toLowerCase()),
+    );
+    if (matchedNameAlias) {
+      return {
+        kind: "state_var",
+        sourceType: "local",
+        stateKey: matchedNameAlias.name,
+      };
+    }
   }
 
   // Next check Zustand state store fields
@@ -571,13 +664,29 @@ export function autoMatchFieldSource(
  */
 export function normalizeFieldSourceForUi(
   src?: FrontendFieldSource,
+  ctx?: PageMappingContext,
 ): FrontendFieldSource | undefined {
   if (!src) return src;
   if (src.kind === "user_input") {
+    const mapped = ctx?.rawToCleanStateMap[src.fieldName] || src.fieldName;
     return {
       kind: "state_var",
       sourceType: "local",
-      stateKey: src.fieldName,
+      stateKey: mapped,
+    };
+  }
+  if (
+    src.kind === "state_var" &&
+    ctx &&
+    src.sourceType !== "store" &&
+    !src.storeNodeId &&
+    !src.storeName &&
+    src.stateKey &&
+    ctx.rawToCleanStateMap[src.stateKey]
+  ) {
+    return {
+      ...src,
+      stateKey: ctx.rawToCleanStateMap[src.stateKey]!,
     };
   }
   return src;
@@ -589,15 +698,18 @@ export function normalizeFieldSourceForUi(
 export function formatFieldSourceSummary(
   src?: FrontendFieldSource,
   fallback = "value",
+  ctx?: Pick<PageMappingContext, "rawToCleanStateMap">,
 ): string {
   if (!src) return fallback;
   switch (src.kind) {
     case "literal":
       return `"${src.value || ""}"`;
-    case "state_var":
+    case "state_var": {
       if (src.fieldPath) return src.fieldPath;
       if (src.storeName) return `${src.storeName}.${src.stateKey}`;
-      return `state.${src.stateKey}`;
+      const cleanKey = (ctx && src.stateKey && ctx.rawToCleanStateMap[src.stateKey]) || src.stateKey;
+      return `state.${cleanKey}`;
+    }
     case "user_input":
       return `input.${src.fieldName}`;
     case "prev_response":

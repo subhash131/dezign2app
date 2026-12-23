@@ -51,6 +51,7 @@ export function ProjectCanvasLayout({
   const setPaletteOpen = useSidebarStore((s) => s.setPaletteOpen);
   const aiPanelOpen = useSidebarStore((s) => s.aiPanelOpen);
   const setAiPanelOpen = useSidebarStore((s) => s.setAiPanelOpen);
+  const pageAiPanelOpen = useSidebarStore((s) => s.pageAiPanelOpen);
   const aiPanelWidth = useSidebarStore((s) => s.aiPanelWidth);
   const setTerminalOpen = useSidebarStore((s) => s.setTerminalOpen);
   const topBannerHeight = useSidebarStore((s) => s.topBannerHeight);
@@ -225,22 +226,30 @@ export function ProjectCanvasLayout({
               />
             </div>
 
-            {/* Right: AI Assistant Sidebar in GraphView, or spacer matching AiPanel in LangGraph */}
-            {!isLangGraph && !isPageEditor ? (
+            {/* Right: AI Assistant Sidebar (kept mounted across sub-routes so active streams aren't aborted), or spacer matching AiPanel in LangGraph */}
+            <div
+              className={!isLangGraph && !isPageEditor ? "contents" : "hidden"}
+              aria-hidden={isLangGraph || isPageEditor || undefined}
+            >
               <AiPanel
                 projectId={projectId}
                 isOpen={aiPanelOpen}
                 onClose={() => setAiPanelOpen(false)}
                 setView={handleAiSetView}
               />
-            ) : isLangGraph ? (
-              aiPanelOpen && (
-                <div
-                  style={{ width: `${aiPanelWidth}px` }}
-                  className="shrink-0 pointer-events-none"
-                />
-              )
-            ) : null}
+            </div>
+            {isLangGraph && aiPanelOpen && (
+              <div
+                style={{ width: `${aiPanelWidth}px` }}
+                className="shrink-0 pointer-events-none"
+              />
+            )}
+            {isPageEditor && (
+              <div
+                style={{ width: pageAiPanelOpen ? `${aiPanelWidth}px` : "0px" }}
+                className="shrink-0 pointer-events-none transition-[width] duration-200 ease-in-out"
+              />
+            )}
           </div>
         </div>
 

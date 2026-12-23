@@ -5,7 +5,19 @@ import { logger } from "@workspace/logger";
 import type { SupportedChatModel } from "../../llmFactory";
 import { GraphAnnotation } from "../../state";
 import { allTools, expandToolCallsWithActionGenerators } from "../../tools";
+import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
+import { formatSnapshotCanvasState } from "../../utils";
 import { getMessageToolCalls } from "../utils";
+
+const READ_ONLY_CANVAS_TOOLS = new Set([
+  "inspect_canvas_graph",
+  "query_canvas_nodes",
+  "get_node_details",
+  "traverse_canvas_graph",
+  "search_npm_packages",
+  "inspect_studio_components",
+  "inspect_studio_tree",
+]);
 
 const SCHEMA_HINTS_BY_TOOL: Record<string, string> = {
   upsert_web_page_section:
@@ -115,7 +127,43 @@ export function createToolExecutorNode(generatorLlm?: SupportedChatModel) {
         })
       : [];
 
-    return { ...result, messages, toolCallCount: numCalls };
+    const hasMutatingSuccess = messages.some((msg) => {
+      if (!(msg instanceof ToolMessage)) return false;
+      const toolName = typeof msg.name === "string" ? msg.name : "";
+      if (!toolName || READ_ONLY_CANVAS_TOOLS.has(toolName)) return false;
+      const raw =
+        typeof msg.content === "string"
+          ? msg.content
+          : JSON.stringify(msg.content ?? "");
+      return !(
+        msg.status === "error" ||
+        raw.startsWith("Error:") ||
+        raw.startsWith("Failed") ||
+        /"ok"\s*:\s*false/.test(raw)
+      );
+    });
+
+    let snapshotUpdate: Partial<typeof GraphAnnotation.State> = {};
+    if (hasMutatingSuccess && state.projectId && state.convexUrl) {
+      try {
+        const fresh = await ensureFreshCanvasSnapshot(state, { force: true });
+        if (fresh.snapshot) {
+          snapshotUpdate = {
+            canvasSnapshot: fresh.snapshot,
+            ...(fresh.revision !== undefined
+              ? { canvasRevision: fresh.revision }
+              : {}),
+            canvasStateContext: formatSnapshotCanvasState(fresh.snapshot),
+          };
+        }
+      } catch (err) {
+        logger.warn(
+          `[customToolNode] Failed to refresh canvasSnapshot after tool mutation: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    return { ...result, messages, toolCallCount: numCalls, ...snapshotUpdate };
   };
 
   return { customToolNode };

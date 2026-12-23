@@ -71,8 +71,8 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
   const priorSteps = allSteps.slice(0, stepIndex);
 
   const mappingCtx = React.useMemo(
-    () => extractPageMappingContext(allNodes, webPageNodeId),
-    [allNodes, webPageNodeId],
+    () => extractPageMappingContext(allNodes, webPageNodeId, [], { actionId }),
+    [allNodes, webPageNodeId, actionId],
   );
   const {
     routeParamSuggestions,
@@ -321,12 +321,14 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
                 onChange({ ...draft, stateKey: val })
               }
               placeholder="e.g. currentUser, selectedItem, isSubmitting"
-              headerLabel="Suggested State Keys"
-              options={sectionStateVars.map((v) => ({
-                value: v.name,
-                label: `${v.name} (${v.type || "state"})`,
-                type: v.type || "string",
-              }))}
+              headerLabel="Section useState Variables"
+              options={sectionStateVars
+                .filter((v) => !v.storeId && !v.storeName)
+                .map((v) => ({
+                  value: v.name,
+                  label: `${v.name} (${v.type || "state"})`,
+                  type: v.type || "string",
+                }))}
             />
           </div>
         )}

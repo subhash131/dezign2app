@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { v, type GenericValidator } from "convex/values";
 import { zodToConvex } from "convex-helpers/server/zod";
 import {
   authDataSchema,
@@ -69,49 +69,137 @@ export const backendStorageOperationRefDataValidator = zodToConvex(
 export const backendStorageBucketRefDataValidator =
   backendStorageOperationRefDataValidator;
 
+const serviceConvexValidator = zodToConvex(safeServiceDataSchema);
+const pageRefConvexValidator = zodToConvex(pageRefDataSchema);
+const webAppConvexValidator = zodToConvex(webAppDataSchema);
+const externalConvexValidator = zodToConvex(externalDataSchema);
+const kafkaConvexValidator = zodToConvex(kafkaDataSchema);
+const sqsConvexValidator = zodToConvex(sqsDataSchema);
+const redisPubSubConvexValidator = zodToConvex(redisPubSubDataSchema);
+const redisStreamsConvexValidator = zodToConvex(redisStreamsDataSchema);
+const redisCacheConvexValidator = zodToConvex(redisCacheDataSchema);
+const storageConvexValidator = zodToConvex(storageDataSchema);
+const workerConvexValidator = zodToConvex(workerDataSchema);
+const serverlessConvexValidator = zodToConvex(safeServerlessDataSchema);
+const searchIndexConvexValidator = zodToConvex(searchIndexDataSchema);
+const apiGatewayConvexValidator = zodToConvex(safeApiGatewayDataSchema);
+const loadBalancerConvexValidator = zodToConvex(loadBalancerDataSchema);
+const webhookConvexValidator = zodToConvex(webhookDataSchema);
+const llmConvexValidator = zodToConvex(llmDataSchema);
+const mcpServerConvexValidator = zodToConvex(mcpServerDataSchema);
+const vectorDbRefConvexValidator = zodToConvex(vectorDbRefDataSchema);
+const identityProviderConvexValidator = zodToConvex(identityProviderDataSchema);
+const authConvexValidator = zodToConvex(authDataSchema);
+const paymentsConvexValidator = zodToConvex(paymentsDataSchema);
+const emailConvexValidator = zodToConvex(emailDataSchema);
+const webSocketConvexValidator = zodToConvex(safeWebSocketNodeDataSchema);
+const webRtcConvexValidator = zodToConvex(safeWebRtcNodeDataSchema);
+const langgraphStepConvexValidator = zodToConvex(langgraphStepDataSchema);
+const transformerConvexValidator = zodToConvex(transformerNodeDataSchema);
+const transformerRefConvexValidator = zodToConvex(transformerRefDataSchema);
+const hookConvexValidator = zodToConvex(hookNodeDataSchema);
+const stateStoreZodConvexValidator = zodToConvex(stateStoreNodeDataSchema);
+const browserStorageZodConvexValidator = zodToConvex(browserStorageNodeDataSchema);
+
+/**
+ * Authoritative per-node-type Convex validators shared with `system-design-engine`
+ * so Convex schema/validator updates apply automatically without duplicate definitions.
+ */
+export const convexNodeDataValidators: Record<string, GenericValidator> = {
+  queue: backendSimpleDataValidator,
+  pubsub: backendSimpleDataValidator,
+  eventstream: backendSimpleDataValidator,
+  group: backendGroupDataValidator,
+  kafka: kafkaConvexValidator,
+  sqs: sqsConvexValidator,
+  "redis-pubsub": redisPubSubConvexValidator,
+  "redis-streams": redisStreamsConvexValidator,
+  "redis-cache": redisCacheConvexValidator,
+  redis_instance: backendDatabaseDataValidator,
+  redis_schema: backendEntityDataValidator,
+  entity: backendEntityDataValidator,
+  database: backendDatabaseDataValidator,
+  service: serviceConvexValidator,
+  db_ref: backendDbRefDataValidator,
+  webApp: webAppConvexValidator,
+  webPage: webPageConvexDataValidator,
+  page_ref: pageRefConvexValidator,
+  types: backendTypesNodeDataValidator,
+  external: externalConvexValidator,
+  storage: storageConvexValidator,
+  storage_operation_ref: backendStorageOperationRefDataValidator,
+  storage_ref: backendStorageOperationRefDataValidator,
+  bucket_ref: backendStorageOperationRefDataValidator,
+  storage_bucket_ref: backendStorageOperationRefDataValidator,
+  StorageBucketRefNode: backendStorageOperationRefDataValidator,
+  StorageOperationRefNode: backendStorageOperationRefDataValidator,
+  worker: workerConvexValidator,
+  serverless: serverlessConvexValidator,
+  search_index: searchIndexConvexValidator,
+  api_gateway: apiGatewayConvexValidator,
+  load_balancer: loadBalancerConvexValidator,
+  webhook: webhookConvexValidator,
+  websocket: webSocketConvexValidator,
+  webrtc: webRtcConvexValidator,
+  llm: llmConvexValidator,
+  mcp_server: mcpServerConvexValidator,
+  vector_db_ref: vectorDbRefConvexValidator,
+  identity_provider: identityProviderConvexValidator,
+  auth: authConvexValidator,
+  payments: paymentsConvexValidator,
+  email: emailConvexValidator,
+  langgraph: langgraphConvexDataValidator,
+  langgraph_step: langgraphStepConvexValidator,
+  transformer: transformerConvexValidator,
+  transformer_ref: transformerRefConvexValidator,
+  hook: hookConvexValidator,
+  state_store: stateStoreConvexDataValidator,
+  browser_storage: browserStorageConvexDataValidator,
+};
+
 // Combined Node Data Union Validator (for polymorphic canvas_backend_nodes.data)
 export const backendNodeDataValidator = v.union(
-  zodToConvex(safeServiceDataSchema),
+  serviceConvexValidator,
   backendDbRefDataValidator,
   webPageConvexDataValidator,
-  zodToConvex(pageRefDataSchema),
-  zodToConvex(webAppDataSchema),
-  zodToConvex(externalDataSchema),
-  zodToConvex(simpleDataSchema),
-  zodToConvex(entityDataSchema),
-  zodToConvex(databaseDataSchema),
-  zodToConvex(kafkaDataSchema),
-  zodToConvex(sqsDataSchema),
-  zodToConvex(redisPubSubDataSchema),
-  zodToConvex(redisStreamsDataSchema),
-  zodToConvex(redisCacheDataSchema),
-  zodToConvex(storageDataSchema),
-  zodToConvex(storageOperationRefDataSchema),
-  zodToConvex(workerDataSchema),
-  zodToConvex(safeServerlessDataSchema),
-  zodToConvex(searchIndexDataSchema),
-  zodToConvex(safeApiGatewayDataSchema),
-  zodToConvex(loadBalancerDataSchema),
-  zodToConvex(webhookDataSchema),
-  zodToConvex(llmDataSchema),
-  zodToConvex(mcpServerDataSchema),
-  zodToConvex(vectorDbRefDataSchema),
-  zodToConvex(identityProviderDataSchema),
-  zodToConvex(authDataSchema),
-  zodToConvex(paymentsDataSchema),
-  zodToConvex(emailDataSchema),
-  zodToConvex(safeWebSocketNodeDataSchema),
-  zodToConvex(safeWebRtcNodeDataSchema),
+  pageRefConvexValidator,
+  webAppConvexValidator,
+  externalConvexValidator,
+  backendSimpleDataValidator,
+  backendEntityDataValidator,
+  backendDatabaseDataValidator,
+  kafkaConvexValidator,
+  sqsConvexValidator,
+  redisPubSubConvexValidator,
+  redisStreamsConvexValidator,
+  redisCacheConvexValidator,
+  storageConvexValidator,
+  backendStorageOperationRefDataValidator,
+  workerConvexValidator,
+  serverlessConvexValidator,
+  searchIndexConvexValidator,
+  apiGatewayConvexValidator,
+  loadBalancerConvexValidator,
+  webhookConvexValidator,
+  llmConvexValidator,
+  mcpServerConvexValidator,
+  vectorDbRefConvexValidator,
+  identityProviderConvexValidator,
+  authConvexValidator,
+  paymentsConvexValidator,
+  emailConvexValidator,
+  webSocketConvexValidator,
+  webRtcConvexValidator,
   langgraphConvexDataValidator,
-  zodToConvex(langgraphStepDataSchema),
-  zodToConvex(transformerNodeDataSchema),
-  zodToConvex(transformerRefDataSchema),
-  zodToConvex(hookNodeDataSchema),
-  zodToConvex(typesNodeDataSchema),
+  langgraphStepConvexValidator,
+  transformerConvexValidator,
+  transformerRefConvexValidator,
+  hookConvexValidator,
+  backendTypesNodeDataValidator,
   stateStoreConvexDataValidator,
-  zodToConvex(stateStoreNodeDataSchema),
+  stateStoreZodConvexValidator,
   browserStorageConvexDataValidator,
-  zodToConvex(browserStorageNodeDataSchema),
+  browserStorageZodConvexValidator,
   // Fallback for partial updates (label is always present on real nodes)
   v.object({
     label: v.string(),

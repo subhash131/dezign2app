@@ -21,6 +21,7 @@ export const BrowserStorageStep: React.FC<BrowserStorageStepProps> = ({
   allNodes = [],
   endpoints = [],
   webPageNodeId,
+  actionId,
   incomingPaths,
   isItemScoped,
   itemKeyField,
@@ -45,8 +46,8 @@ export const BrowserStorageStep: React.FC<BrowserStorageStepProps> = ({
   };
 
   const mappingCtx = React.useMemo(
-    () => extractPageMappingContext(allNodes, webPageNodeId),
-    [allNodes, webPageNodeId],
+    () => extractPageMappingContext(allNodes, webPageNodeId, [], { actionId }),
+    [allNodes, webPageNodeId, actionId],
   );
 
   return (
@@ -201,6 +202,7 @@ export const BrowserStorageStep: React.FC<BrowserStorageStepProps> = ({
             stepIndex={stepIndex}
             endpoints={endpoints}
             webPageNodeId={webPageNodeId}
+            actionId={actionId}
             incomingPaths={incomingPaths}
             isItemScoped={isItemScoped}
             itemKeyField={itemKeyField}

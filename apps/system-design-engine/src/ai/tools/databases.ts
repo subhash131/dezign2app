@@ -621,7 +621,7 @@ export const upsertDatabaseAndEntityTool = tool(
   {
     name: "upsert_database_and_entity",
     description:
-      "Create or update SchemaView `database` + `entity` tables (SQL/NoSQL tables with columns/PK/FK/unique/indexes OR Vector DB collections). Required before projecting `db_ref` or `vector_db_ref` nodes onto GraphView.",
+      "Create or update SchemaView PostgreSQL `database` + `entity` tables (use `dbEngine: 'postgres'` with columns/PK/FK/unique/indexes) OR Vector DB collections. Required before projecting `db_ref` or `vector_db_ref` nodes onto GraphView.",
     schema: z.object({
       databaseNodeId: z.string().optional(),
       databaseLabel: z.string().optional(),

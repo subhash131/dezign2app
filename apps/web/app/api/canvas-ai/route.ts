@@ -92,8 +92,17 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error("API error:", error);
-    const message =
+    const cause =
+      error instanceof Error &&
+      "cause" in error &&
+      error.cause &&
+      typeof error.cause === "object"
+        ? (error.cause as { code?: string; message?: string })
+        : undefined;
+    const causeDetail = [cause?.code, cause?.message].filter(Boolean).join(" ");
+    const baseMsg =
       error instanceof Error ? error.message : "Internal Server Error";
+    const message = causeDetail ? `${baseMsg} (${causeDetail})` : baseMsg;
     return new Response(message, { status: 500 });
   }
 }

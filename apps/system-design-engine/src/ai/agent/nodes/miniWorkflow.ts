@@ -10,10 +10,19 @@ import {
   ImplementationPlanState,
   RequirementsState,
 } from "../../state";
-import { SupportedChatModel } from "../../llmFactory";
-import { formatLiveCanvasBlock, formatReferencedEntitiesBlock } from "../../prompts/canvasContext";
+import {
+  createChatModel,
+  type LlmRuntimeOverride,
+  type SupportedChatModel,
+} from "../../llmFactory";
+import {
+  extractVisibleTextFromMessage,
+  stripInlineThinkTags,
+} from "../../reasoningStream";
+import { formatLiveCanvasBlock, formatReferencedEntitiesBlock, PLATFORM_STACK_CAPABILITIES } from "../../prompts/canvasContext";
 import { getConvexClient } from "../../utils";
 import { invokeStructuredOutputLLM, invokeTextOnlyLLM, sanitizeMessages } from "../utils";
+import { ensureFeatureRoadmapInPlan } from "../featureSlices";
 
 const CANON_PAGE_ROUTE_TOKEN = String.raw`(?:[^|\[\]]|\[[^\]]+\])+?`;
 const CANON_PAGE_ENTRY_RE = new RegExp(
@@ -125,6 +134,29 @@ export function canonicalizeRequirementsPayload(input: {
   };
 }
 
+const UNSUPPORTED_PLATFORM_QUESTION_RE =
+  /\b(?:web[\s-]*only|also\s+mobile|mobile\s+(?:app|apps|client|clients|platform|platforms|support|version)|ios|android|react\s+native|flutter|native\s+(?:mobile|app)|which\s+platform(?:\(s\)|s)?|target\s+platform(?:\(s\)|s)?)\b/i;
+
+const UNSUPPORTED_STACK_QUESTION_RE =
+  /\b(?:tech(?:nology)?\s*stack|specific\s+stack|programming\s+language|coding\s+language|(?:which|what|preferred)\s+(?:database|db\b|framework|language|runtime|tech\s*stack)|(?:frontend|ui|backend)\s+framework|(?:plain\s+)?react\s+(?:spa|app|only)|(?:react|next\.?js|vue|angular|svelte|typescript|javascript)\s*(?:,|\/|\bor\b|\bvs\.?\b)|(?:python|fastapi|django|flask|golang|java|spring|ruby|rails|php|laravel|rust|c#|\.net)|(?:firebase|firestore|mongodb|mysql|sqlite|dynamodb|couchdb|mariadb))\b/i;
+
+/**
+ * Strips clarifying questions about fixed platform/stack choices (web vs mobile,
+ * React vs Next.js, non-TypeScript languages, or non-PostgreSQL primary databases).
+ */
+export function filterUnsupportedClarificationQuestions(
+  questions: readonly string[],
+): string[] {
+  return questions
+    .map((q) => q.trim())
+    .filter(
+      (q) =>
+        Boolean(q) &&
+        !UNSUPPORTED_PLATFORM_QUESTION_RE.test(q) &&
+        !UNSUPPORTED_STACK_QUESTION_RE.test(q),
+    );
+}
+
 export const MAX_PRIOR_CONTEXT_CHARS = 1800;
 
 const miniClarifyResponseSchema = z.object({
@@ -137,6 +169,8 @@ const miniClarifyResponseSchema = z.object({
 
 function extractTextContent(msg: BaseMessage | undefined): string {
   if (!msg) return "";
+  const visible = extractVisibleTextFromMessage(msg);
+  if (visible) return visible;
   return (
     typeof msg.content === "string"
       ? msg.content
@@ -343,6 +377,7 @@ function parseMiniClarifyJson(raw: string): z.infer<typeof miniClarifyResponseSc
 export function createMiniWorkflowNodes(
   routerLlm: SupportedChatModel,
   plannerLlm: SupportedChatModel,
+  llmOverride?: LlmRuntimeOverride,
 ) {
   async function persistRequirements(
     state: typeof GraphAnnotation.State,
@@ -424,14 +459,20 @@ export function createMiniWorkflowNodes(
     const clarifyPrompt = new SystemMessage(
       `You are the Requirements Clarifier for an incremental system-design request (Normal Mode).
 Inspect the user's request, conversation history, live canvas state, and prior completed requests.
-Decide whether key mental-model / behavioral details are still ambiguous or missing:
-- Check target page/service/node (when multiple exist and none is specified or @-referenced),
-- Trigger & flow (e.g. button click vs submit vs onMount; for WebSocket: connection-first, client emit -> server listen -> server emit -> client listen, event names, and room IDs for room events),
-- Data/auth/contract details (fields, persistence, auth requirement) ONLY when genuinely ambiguous.
+
+${PLATFORM_STACK_CAPABILITIES}
+
+Decide whether key product / behavioral / architectural details are still ambiguous or missing:
+- Product scope & tenancy (e.g. single-tenant vs multi-tenant workspaces/orgs, core user flows/pages),
+- Target page/service/node (when multiple exist and none is specified or @-referenced),
+- Trigger & realtime flow (e.g. button click vs submit vs onMount; voice/video calls via WebRTC vs text messaging via WebSocket + file uploads via Object Storage; room IDs for room events),
+- Data/auth/contract details (fields, auth methods, role/org permissions) ONLY when genuinely ambiguous.
 
 Rules:
+- NEVER ask about target platform (e.g. web only vs mobile iOS/Android), frontend framework (e.g. React vs Next.js), programming language (e.g. TypeScript vs Python/Node/Go), primary database (e.g. PostgreSQL vs MongoDB/MySQL/Firebase/SQLite), or general "tech stack preference" — those are fixed by Dezign2App above.
+- Record the fixed stack in \`assumptions[]\` (e.g. "Web app built with Next.js (TypeScript), TypeScript backend services, and PostgreSQL") when designing a new app or stack layer.
 - If the user ALREADY provided clear details, answered a prior clarification question, or explicitly said "use defaults" / "proceed", set \`needsClarification: false\` and produce clean confirmed \`functional[]\`, \`nonFunctional[]\`, and \`assumptions[]\`.
-- Only set \`needsClarification: true\` when critical details are missing; ask 2-4 crisp, numbered questions (no fluff) AND populate draft \`functional[]\` / \`nonFunctional[]\` / \`assumptions[]\`.
+- Only set \`needsClarification: true\` when critical product/behavioral details are missing; ask 2-4 crisp, numbered questions (no fluff) AND populate draft \`functional[]\` / \`nonFunctional[]\` / \`assumptions[]\`.
 - Return ONLY valid JSON:
 {
   "needsClarification": boolean,
@@ -476,12 +517,15 @@ Existing Draft Requirements:
           : existingReq.assumptions,
     });
 
+    const filteredQuestions = Array.isArray(parsed?.questions)
+      ? filterUnsupportedClarificationQuestions(parsed.questions)
+      : [];
+
     const shouldAskQuestions =
       Boolean(parsed?.needsClarification) &&
       !hasDefaultsOrConfirm &&
       !prevAiWasClarification &&
-      Array.isArray(parsed?.questions) &&
-      parsed.questions.length > 0;
+      filteredQuestions.length > 0;
 
     if (shouldAskQuestions) {
       const pendingReqs: RequirementsState = {
@@ -489,7 +533,7 @@ Existing Draft Requirements:
         status: "pending",
       };
       await persistRequirements(state, pendingReqs, activePhase);
-      const qLines = parsed!.questions!
+      const qLines = filteredQuestions
         .slice(0, 4)
         .map((q, idx) => `${idx + 1}. ${q.replace(/^\d+[.)]\s*/, "").trim()}`)
         .join("\n");
@@ -531,8 +575,12 @@ Existing Draft Requirements:
       : "";
 
     const designPrompt = new SystemMessage(
-      `You are proposing a concise **Design** for a single incremental request (Normal Mode) before any canvas tools execute.
+      `You are proposing a concise **Design** before any canvas tools execute.
+- If the request is a full app or multi-feature system (e.g. "build a Slack-like app"), define the **entire architecture** across Sections 1–3, and break implementation into ordered **1-feature-at-a-time vertical slices** in Section 4.
+- If the request is a single incremental feature (e.g. "add send message flow"), define that feature's end-to-end design across Sections 1–3 and list that 1 vertical slice in Section 4.
 ${isRevision ? `The user requested revisions to the previous Design:\n${priorPlan.content}\n\nUpdate the Design to address their feedback.` : ""}
+
+${PLATFORM_STACK_CAPABILITIES}
 
 Confirmed Request Requirements:
 - Functional: ${req.functional.join("; ") || "none"}
@@ -550,10 +598,10 @@ Structure it exactly as:
 #### 1. Design and Flow
 
 ##### 1.1 Auth & Access
-- Auth provider, public vs. protected routes, and redirect rules.
+- Auth provider (\`AuthNode\` Better Auth connected to \`WebAppNode\` via \`auth-out -> auth-in\`, which auto-generates \`lib/auth.ts\`, \`app/api/auth/[...all]/route.ts\` via \`toNextJsHandler(auth)\`, \`lib/auth-client.ts\`, and server \`auth.api.getSession\` guards), public vs. protected routes, and redirect rules.
 
 ##### 1.2 API & Data Flow
-- UI triggers -> session-authenticated REST endpoints -> validation & DB read/write.
+- UI triggers (\`type: "auth"\` using \`authClient\` for login/signup/signout/OAuth; \`type: "api_call"\` for domain endpoints) -> session-authenticated REST endpoints (\`auth_verify\`) -> validation & DB read/write.
 
 ##### 1.3 Realtime Flow *(omit if not applicable)*
 - WebSocket connection, room scoping (e.g., \`conversation:<id>\`, \`user:<id>\`), and emit/broadcast flow.
@@ -566,11 +614,12 @@ Structure it exactly as:
 ##### 2.1 Reuse & Updates
 - Exact existing node IDs/labels/test cases to reuse or modify.
 
-##### 2.2 Web Pages
-- Cleanly grouped routes (e.g., Public vs. Private) and shared layouts/nav.
+##### 2.2 Web Pages & Linked Frontend Artifacts
+- Cleanly grouped Next.js UI page routes ONLY (e.g., Public \`/\`, \`/login\`, \`/register\` vs. Private \`/dashboard\`) and shared layouts/nav. NEVER list \`/api/*\` routes (like \`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/callback\`, \`/api/auth/signout\`) as Web Pages.
+- For each page where UI/interactivity is relevant (including auth/onboarding pages like \`/login\` or \`/signup\` when the design calls for custom controls or actions), consider and list the needed interactable UI components (\`componentBindings[]\` such as inputs, buttons, forms, cards, tables, and/or Studio v2 layout in \`WebpageStudioWorkspace\`) alongside \`localHooks\` (\`useState\`/\`useReducer\`/etc. for single-page form inputs, toggles, drafts, refs), \`TypesNode\` DTOs/enums, \`StateStoreNode\` (ONLY for shared cross-page/layout/multi-section state) / \`BrowserStorageNode\`, \`HooksNode\` (shared hooks), and \`actions[]\` (\`actionSteps[]\`).
 
 ##### 2.3 Data & Services
-- Database tables and backend services/endpoints.
+- Database tables and backend application/domain services/endpoints ONLY (protected via \`requireAuth\` + \`auth_verify\`). NEVER list custom \`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/signup\`, \`/api/auth/signout\`, or \`/api/auth/callback\` endpoints — Better Auth's auto-generated \`/api/auth/[...all]\` route handles them.
 
 ##### 2.4 WebSocket & Wiring *(omit if not applicable)*
 - WebSocket node, client/server events, and high-level wiring in plain terms (do NOT dump raw internal handle templates like \`events-<actId>\` or \`ws-listen-in-wsl-...\`).
@@ -578,17 +627,55 @@ Structure it exactly as:
 #### 3. Verification Criteria
 - Concrete, testable checks covering auth/guards, core features, and realtime/edge cases.
 
+#### 4. Feature Implementation Roadmap
+List ordered vertical end-to-end feature slices (each item implements 1 complete feature from Auth/UI -> Realtime/Integrations -> Backend Endpoint/DB -> Wiring before moving to the next; NEVER group by horizontal layer like "all tables" or "all endpoints"):
+- [ ] **Feature 1: <Short Feature Name>** — <Auth (if needed) -> TypesNode/StateStore/Hooks (if needed) -> WebApp/WebPage route, sections, interactable UI components/bindings, actions/actionSteps & Studio UI (as needed) -> WebSocket/realtime (if needed) -> Entity & specific Service endpoint(s)/pipelineSteps -> db_ref & wiring>
+- [ ] **Feature 2: <Short Feature Name>** — <only include additional items if the design has multiple distinct features>
+
 Keep each bullet concise (1–2 lines) and readable. End with a blank line followed by:
-"Reply **approve** to implement this design, or tell me what to adjust."`,
+"Reply **approve** to implement this design (1 feature end-to-end at a time), or tell me what to adjust."`,
     );
 
     const recentMsgs = sanitizeMessages(state.messages.slice(-8));
-    const response = await invokeTextOnlyLLM(
+    const cleanDesignContent = (raw: BaseMessage | undefined): string =>
+      stripInlineThinkTags(extractTextContent(raw))
+        .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
+        .trim();
+
+    let response = await invokeTextOnlyLLM(
       plannerLlm,
       [designPrompt, ...recentMsgs],
       config,
     );
-    const content = extractTextContent(response).replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "").trim();
+    let content = cleanDesignContent(response);
+    if (!content) {
+      let fallbackLlm: SupportedChatModel = routerLlm;
+      try {
+        fallbackLlm = createChatModel({
+          role: "planner",
+          temperature: 0,
+          streaming: false,
+          thinkingEnabled: false,
+          llmOverride,
+        });
+      } catch {
+        fallbackLlm = routerLlm;
+      }
+      const compactPrompt = new HumanMessage(
+        `Draft a concise Markdown system design for this request:\nFunctional: ${req.functional.join("; ") || "none"}\nNon-Functional: ${req.nonFunctional.join("; ") || "none"}\nAssumptions: ${req.assumptions.join("; ") || "none"}\n\nInclude Auth & Access, API & Data Flow, Planned Canvas Changes (Web Pages, PostgreSQL Data & TypeScript Services, Realtime/WebSocket if needed), and Verification Criteria. End with: "Reply **approve** to implement this design, or tell me what to adjust."`,
+      );
+      response = await invokeTextOnlyLLM(
+        fallbackLlm,
+        [designPrompt, compactPrompt],
+        config,
+      );
+      content = cleanDesignContent(response);
+    }
+    if (!content) {
+      throw new Error(
+        "Design Planner returned an empty response from the model. Please retry or check your model configuration.",
+      );
+    }
     const implementationPlan: ImplementationPlanState = {
       content,
       status: "proposed",
@@ -602,17 +689,49 @@ Keep each bullet concise (1–2 lines) and readable. End with a blank line follo
     };
   };
 
-  const approveMiniDesign = async (state: typeof GraphAnnotation.State) => {
+  const approveMiniDesign = async (
+    state: typeof GraphAnnotation.State,
+    config?: RunnableConfig,
+  ) => {
     const activePhase = state.phase ?? 1;
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
-    const content = plan.content.trim();
+    const req = state.requirements ?? DEFAULT_REQUIREMENTS;
+    const lastHuman = [...state.messages].reverse().find((m) => m.type === "human");
+    const approvalText = extractTextContent(lastHuman);
+    const hasExtraApprovalNotes =
+      Boolean(approvalText) &&
+      approvalText.split(/\s+/).length > 3 &&
+      !/^(?:please\s+)?(?:approve|proceed|go ahead|looks good|sounds good|build it|let'?s do it)[!.\s]*$/i.test(
+        approvalText,
+      );
+
+    const baseContent = plan.content.trim();
+    const withRoadmap = await ensureFeatureRoadmapInPlan({
+      planContent: baseContent,
+      llm: routerLlm,
+      config,
+    });
+    const updatedContent = hasExtraApprovalNotes
+      ? `${withRoadmap}\n\n#### Approval Notes\n- ${approvalText}`
+      : withRoadmap;
     const approved: ImplementationPlanState = {
-      content,
+      content: updatedContent,
       status: "approved",
     };
-    await persistPlan(state, "approved", content, activePhase);
+    await persistPlan(state, "approved", updatedContent, activePhase);
+
+    const updatedRequirements: RequirementsState | undefined = hasExtraApprovalNotes
+      ? {
+          ...req,
+          nonFunctional: dedupeTrimmed([...req.nonFunctional, approvalText]),
+        }
+      : undefined;
+    if (updatedRequirements) {
+      await persistRequirements(state, updatedRequirements, activePhase);
+    }
 
     return {
+      ...(updatedRequirements ? { requirements: updatedRequirements } : {}),
       implementationPlan: approved,
       activeSpecialistTask: null,
       specialistQueue: [],

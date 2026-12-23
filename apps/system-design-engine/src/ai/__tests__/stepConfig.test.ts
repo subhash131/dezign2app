@@ -194,7 +194,12 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
   it("configures api_call, auth, storage_put, state_mutation, browser_storage, navigation, notification, and nested condition", () => {
     const steps = enrichActionSteps(
       [
-        { type: "auth", authOperation: "signInEmail" },
+        {
+          type: "auth",
+          authOperation: "signInEmail",
+          onSuccessSteps: [{ type: "navigation", targetRoute: "/dashboard" }],
+          onErrorSteps: [{ type: "notification", notifyMessage: "Bad credentials" }],
+        },
         { type: "api_call", method: "POST", route: "/invoices" },
         { type: "storage_put", bucketId: "avatars" },
         { type: "state_mutation", stateTargetKind: "store", stateKey: "user" },
@@ -219,6 +224,10 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
     expect(steps[0]?.id).toMatch(/^astep-/);
     expect(steps[0]?.order).toBe(1);
     expect(steps[0]?.authNodeId).toBe("auth-1");
+    expect(steps[0]?.enableOnSuccess).toBe(true);
+    expect(steps[0]?.enableOnError).toBe(true);
+    expect(steps[0]?.onSuccessSteps?.[0]?.targetPageId).toBe("page-dash");
+    expect(steps[0]?.onErrorSteps?.[0]?.notifyType).toBe("toast");
 
     expect(steps[1]?.serviceNodeId).toBe("svc-billing");
     expect(steps[1]?.endpointId).toBe("ep-invoice");

@@ -1,5 +1,21 @@
 import type { CanvasContextReference } from "@workspace/types";
 
+export const NEXTJS_BETTER_AUTH_ARCHITECTURE = `NEXT.JS + BETTER AUTH:
+- \`AuthNode\` -> \`WebAppNode\` (\`auth-out\` -> \`auth-in\`) auto-generates \`lib/auth.ts\`, \`app/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`), \`lib/auth-client.ts\`, and server \`auth.api.getSession\` guards.
+- NEVER create \`WebPageNode\`s for \`/api/*\` or custom \`ServiceNode\` endpoints for \`/api/auth/login|register|signup|signout|callback|session\`; use \`ServiceNode\` only for domain APIs (\`requireAuth: true\` + \`auth_verify\`).
+- For client auth actions on \`WebPageNode\`s, use \`type: "auth"\` (\`signInEmail\`, \`signUpEmail\`, \`signOut\`, \`signInSocial\`, \`setActiveOrg\`, \`leaveOrg\`, \`getSession\`), NEVER \`api_call\` to \`/api/auth/*\`.`;
+
+export const PLATFORM_STACK_CAPABILITIES_COMPACT = `FIXED STACK: Web-only Next.js v16 (\`WebAppNode\`/\`WebPageNode\`, TypeScript) + TypeScript \`ServiceNode\` (Express/Next API) + PostgreSQL (\`DatabaseNode\` \`dbEngine: "postgres"\`, optional Redis/S3) + Better Auth (\`AuthNode\`). No mobile/desktop, Python/Go/Rust, or Mongo/MySQL/Firebase.`;
+
+export const PLATFORM_STACK_CAPABILITIES = `SUPPORTED PLATFORM & TECH STACK (FIXED — NEVER ASK ABOUT UNSUPPORTED OPTIONS):
+- Web application ONLY (Next.js v16 \`WebAppNode\` + \`WebPageNode\`; no mobile/desktop).
+- Next.js ONLY (v16, TypeScript; no standalone React/Vite/Vue/Angular/Svelte).
+- TypeScript ONLY (\`ServiceNode\` Express/Next API; no Python/Go/Java/Ruby/PHP/Rust).
+- Primary Database: PostgreSQL ONLY (\`DatabaseNode\` \`dbEngine: "postgres"\`, optional Redis/S3; no MySQL/SQLite/MongoDB/Firebase/DynamoDB).
+- Authentication: Better Auth (\`AuthNode\`) wired to \`WebAppNode\` (\`auth-out\` -> \`auth-in\`).
+
+${NEXTJS_BETTER_AUTH_ARCHITECTURE}`;
+
 /**
  * Returns true when `canvasStateContext` describes at least one existing node
  * on the live canvas rather than an empty-canvas placeholder.

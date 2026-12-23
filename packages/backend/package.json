@@ -10,6 +10,7 @@
   "exports": {
     "./auth.config": "./convex/auth.config.ts",
     "./ai/*": "./convex/ai/*.ts",
+    "./schema/*": "./convex/schema/*.ts",
     "./convex/*": "./convex/*",
     "./_generated/*": "./convex/_generated/*.js"
   },

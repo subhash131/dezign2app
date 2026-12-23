@@ -5,6 +5,7 @@ import { formatComponentCatalog } from "./componentRegistry";
 import { uiPlannerPrompt, uiCodeGeneratorPrompt, uiRepairPrompt } from "./prompts";
 import { validateTsxCode } from "./validator";
 import { SupportedChatModel } from "../llmFactory";
+import { extractVisibleTextFromMessage } from "../reasoningStream";
 
 export interface UiEditorModels {
   planner: SupportedChatModel;
@@ -40,7 +41,7 @@ export function createUiEditorNodes(llmOrModels: SupportedChatModel | UiEditorMo
 
     try {
       const response = await plannerLlm.invoke(messages, config);
-      const planContent = typeof response.content === "string" ? response.content : "";
+      const planContent = extractVisibleTextFromMessage(response);
       console.log(`[ui-agent:uiPlanner] Planning completed in ${Date.now() - start}ms. Plan length: ${planContent.length} chars`);
 
       return {
@@ -86,7 +87,7 @@ export function createUiEditorNodes(llmOrModels: SupportedChatModel | UiEditorMo
 
     try {
       const response = await generatorLlm.invoke(messages, config);
-      const rawContent = typeof response.content === "string" ? response.content : "";
+      const rawContent = extractVisibleTextFromMessage(response);
 
       const cleanCode = rawContent
         .replace(/^```(tsx?|typescript|jsx?)?[\r\n]*/gi, "")
@@ -151,7 +152,7 @@ export function createUiEditorNodes(llmOrModels: SupportedChatModel | UiEditorMo
 
     try {
       const response = await generatorLlm.invoke(messages, config);
-      const rawContent = typeof response.content === "string" ? response.content : "";
+      const rawContent = extractVisibleTextFromMessage(response);
 
       const cleanCode = rawContent
         .replace(/^```(tsx?|typescript|jsx?)?[\r\n]*/gi, "")

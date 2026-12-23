@@ -17,6 +17,7 @@ export const routeAfterArchitect = (state: typeof GraphAnnotation.State) => {
 
 export const shouldContinueSpecialist = (state: typeof GraphAnnotation.State) => {
   if (hasMessageToolCalls(state)) return "tools";
+  if (state.directCanvasEdit) return "verifyAgent";
   return "architectOrchestrator";
 };
 
@@ -89,7 +90,7 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   ) {
     return "verifyAgent";
   }
-  if (state.implementationPlan?.status === "approved") {
+  if (!state.directCanvasEdit && state.implementationPlan?.status === "approved") {
     return "verifyAgent";
   }
   if ((state.verifyRetries ?? 0) === 0 && didTurnTouchTransformerTools(state.messages)) {
@@ -98,7 +99,21 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   return "__end__";
 };
 
+export const routeAfterChat = (state: typeof GraphAnnotation.State) => {
+  if (hasMessageToolCalls(state)) return "tools";
+  if (state.activeBuilder === "architectOrchestrator") {
+    return "architectOrchestrator";
+  }
+  if (state.directCanvasEdit || state.activeBuilder === "canvasAgent") {
+    return "canvasAgent";
+  }
+  return "__end__";
+};
+
 export const afterTools = (state: typeof GraphAnnotation.State) => {
+  if (state.activeBuilder === "chatAgent") {
+    return "chatAgent";
+  }
   if (state.activeBuilder && SPECIALIST_NODE_NAMES.has(state.activeBuilder)) {
     return state.activeBuilder;
   }

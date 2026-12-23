@@ -20,6 +20,10 @@ import {
   STREAMING_TEXT_NODES,
 } from "../ai/agent";
 import {
+  extractErrorMessage,
+  isTransientModelOrNetworkError,
+} from "../ai/agent/utils";
+import {
   createChatModel,
   parseLlmRequestConfig,
   resolveLlmConfig,
@@ -33,13 +37,183 @@ import {
 import { createRequestUsageCollector } from "../ai/usageTracker";
 import {
   extractEditedLangGraphNodeId,
+  fetchCanvasRevision,
   formatToolCallLog,
   formatToolErrorSummary,
   formatCanvasState,
+  type FetchedCanvasElements,
+  type FetchedCanvasNode,
+  type FetchedCanvasEdge,
+  type CanvasSnapshotTestCaseRecord,
   type ToolCallLogArgs,
 } from "../ai/utils";
 
-const NON_MUTATION_TOOL_NAMES = new Set(["inspect_canvas_graph", "deliver_response"]);
+const NON_MUTATION_TOOL_NAMES = new Set([
+  "inspect_canvas_graph",
+  "query_canvas_nodes",
+  "get_node_details",
+  "traverse_canvas_graph",
+  "deliver_response",
+]);
+
+const AGENT_NODE_META: Record<string, { label: string; isSubagent: boolean }> = {
+  intentIdentifier: { label: "Understanding request", isSubagent: false },
+  chatAgent: { label: "Architecture Assistant", isSubagent: false },
+  miniClarifyAgent: { label: "Requirements Clarifier", isSubagent: false },
+  miniDesignAgent: { label: "Design Planner", isSubagent: false },
+  approveMiniDesign: { label: "Locking approved design", isSubagent: false },
+  architectOrchestrator: { label: "Canvas Architect", isSubagent: false },
+  databaseAgent: { label: "Database Specialist", isSubagent: true },
+  cacheAgent: { label: "Cache & Vector Specialist", isSubagent: true },
+  storageAgent: { label: "Object Storage Specialist", isSubagent: true },
+  messagingAgent: { label: "Messaging & Queue Specialist", isSubagent: true },
+  websocketAgent: { label: "WebSocket Specialist", isSubagent: true },
+  webrtcAgent: { label: "WebRTC Specialist", isSubagent: true },
+  transformerAgent: { label: "Transformer Specialist", isSubagent: true },
+  langgraphAgent: { label: "LangGraph AI Specialist", isSubagent: true },
+  serviceAgent: { label: "Backend Service Specialist", isSubagent: true },
+  authAgent: { label: "Auth & Identity Specialist", isSubagent: true },
+  paymentsAgent: { label: "Payments Specialist", isSubagent: true },
+  emailAgent: { label: "Email Specialist", isSubagent: true },
+  gatewayExternalAgent: { label: "Gateway & External API Specialist", isSubagent: true },
+  webAppAgent: { label: "WebApp Specialist", isSubagent: true },
+  webPageAgent: { label: "WebPage Specialist", isSubagent: true },
+  stateStoreAgent: { label: "State Store Specialist", isSubagent: true },
+  browserStorageAgent: { label: "Browser Storage Specialist", isSubagent: true },
+  typesAgent: { label: "Types Specialist", isSubagent: true },
+  customHookAgent: { label: "Custom Hook Specialist", isSubagent: true },
+  edgeWiringAgent: { label: "Edge Wiring Specialist", isSubagent: true },
+  canvasAgent: { label: "Canvas Builder", isSubagent: true },
+  reflectAgent: { label: "Reviewing canvas state", isSubagent: false },
+  verifyAgent: { label: "Architecture Verifier", isSubagent: false },
+  summarizeAgent: { label: "Implementation Summarizer", isSubagent: false },
+};
+
+const SPECIALIST_KIND_TO_NODE: Record<string, string> = {
+  database: "databaseAgent",
+  cache: "cacheAgent",
+  storage: "storageAgent",
+  messaging: "messagingAgent",
+  websocket: "websocketAgent",
+  webrtc: "webrtcAgent",
+  transformer: "transformerAgent",
+  langgraph: "langgraphAgent",
+  service: "serviceAgent",
+  auth: "authAgent",
+  payments: "paymentsAgent",
+  email: "emailAgent",
+  gatewayExternal: "gatewayExternalAgent",
+  webApp: "webAppAgent",
+  webPage: "webPageAgent",
+  stateStore: "stateStoreAgent",
+  browserStorage: "browserStorageAgent",
+  types: "typesAgent",
+  customHook: "customHookAgent",
+  edgeWiring: "edgeWiringAgent",
+};
+
+function summarizeAgentCompletion(
+  nodeName: string,
+  output: unknown,
+): { status: "done" | "error"; summary?: string } {
+  if (!output || typeof output !== "object") {
+    return { status: "done" };
+  }
+  const rec = output as Record<string, unknown>;
+  switch (nodeName) {
+    case "intentIdentifier": {
+      if (rec.directCanvasEdit) {
+        const domains = Array.isArray(rec.directEditDomains)
+          ? rec.directEditDomains.map(String).filter(Boolean)
+          : [];
+        return {
+          status: "done",
+          summary:
+            domains.length > 0
+              ? `Targeted canvas edit (${domains.slice(0, 3).join(", ")})`
+              : "Targeted canvas edit",
+        };
+      }
+      if (rec.intent === "CHAT" && rec.planDecision === "not_applicable") {
+        return { status: "done", summary: "Answering question" };
+      }
+      if (rec.planDecision === "approve") {
+        return { status: "done", summary: "Approved design — starting build" };
+      }
+      if (rec.planDecision === "revise") {
+        return { status: "done", summary: "Revising proposed design" };
+      }
+      return { status: "done", summary: "Routing to design workflow" };
+    }
+    case "miniClarifyAgent": {
+      const reqObj = rec.requirements as { status?: string } | undefined;
+      return {
+        status: "done",
+        summary:
+          reqObj?.status === "pending"
+            ? "Asked clarifying questions"
+            : "Confirmed requirements",
+      };
+    }
+    case "miniDesignAgent": {
+      const planObj = rec.implementationPlan as { content?: unknown } | undefined;
+      const planContent =
+        typeof planObj?.content === "string" ? planObj.content.trim() : "";
+      return planContent
+        ? { status: "done", summary: "Drafted architecture design" }
+        : { status: "error", summary: "Model returned an empty design" };
+    }
+    case "architectOrchestrator": {
+      if (rec.architectAction === "dispatch") {
+        const task = rec.activeSpecialistTask as
+          | { specialist?: string }
+          | undefined;
+        const targetNode = task?.specialist
+          ? SPECIALIST_KIND_TO_NODE[task.specialist]
+          : undefined;
+        const targetLabel =
+          (targetNode && AGENT_NODE_META[targetNode]?.label) ||
+          task?.specialist ||
+          "specialist";
+        return { status: "done", summary: `Delegating to ${targetLabel}` };
+      }
+      if (rec.architectAction === "verify") {
+        return { status: "done", summary: "Handing off to verifier" };
+      }
+      return { status: "done" };
+    }
+    case "verifyAgent": {
+      const vr = rec.verificationResult as
+        | { passed?: boolean; missingItems?: unknown[] }
+        | undefined;
+      if (vr?.passed) {
+        return { status: "done", summary: "All checks passed" };
+      }
+      const gapCount = Array.isArray(vr?.missingItems) ? vr.missingItems.length : 0;
+      return {
+        status: "done",
+        summary:
+          gapCount > 0
+            ? `Found ${gapCount} gap${gapCount === 1 ? "" : "s"} — repairing`
+            : "Requesting repair pass",
+      };
+    }
+    default: {
+      const steps = Array.isArray(rec.completedSpecialistSteps)
+        ? (rec.completedSpecialistSteps as Array<{ outcomeSummary?: string }>)
+        : undefined;
+      const lastSummary = steps?.[steps.length - 1]?.outcomeSummary;
+      if (typeof lastSummary === "string" && lastSummary.trim()) {
+        const clean = lastSummary.trim();
+        return {
+          status: "done",
+          summary: clean.length > 140 ? `${clean.slice(0, 137)}...` : clean,
+        };
+      }
+      return { status: "done" };
+    }
+  }
+}
 
 type MessageFieldValue = string | number | boolean | null | undefined | object;
 
@@ -68,6 +242,10 @@ function extractMessageTextContent(rawMsg: MessageFieldValue): string {
       .map((part) => {
         if (typeof part === "string") return part;
         if (part && typeof part === "object") {
+          const partType = getMessageProp(part, "type");
+          if (partType === "thinking" || partType === "reasoning") {
+            return "";
+          }
           const textVal = getMessageProp(part, "text");
           if (typeof textVal === "string") return textVal;
         }
@@ -207,6 +385,147 @@ function inspectToolOutcome(msg: MessageFieldValue): { isError: boolean; error?:
   return { isError: true, error: cleanError };
 }
 
+const TRANSIENT_FETCH_ERROR_RE =
+  /\b(?:terminated|fetch failed|econnreset|etimedout|econnrefused|epipe|enotfound|socket hang up|premature close|und_err_socket|und_err_body_timeout|und_err_headers_timeout|other side closed)\b/i;
+
+function formatDetailedErrorMessage(error: unknown): string {
+  if (!(error instanceof Error)) {
+    return typeof error === "string" ? error : "Unknown error";
+  }
+  const cause = "cause" in error ? error.cause : undefined;
+  let causeDetail = "";
+  if (cause instanceof Error) {
+    const code = "code" in cause && cause.code ? `[${String(cause.code)}] ` : "";
+    causeDetail = ` (${code}${cause.message})`;
+  } else if (cause && typeof cause === "object") {
+    const rec = cause as { code?: unknown; message?: unknown };
+    const detail = [
+      rec.code ? `[${String(rec.code)}]` : "",
+      typeof rec.message === "string" ? rec.message : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (detail) causeDetail = ` (${detail})`;
+  } else if (typeof cause === "string" && cause.trim()) {
+    causeDetail = ` (${cause.trim()})`;
+  }
+  return `${error.message}${causeDetail}`;
+}
+
+async function queryWithTransientRetry<T>(
+  label: string,
+  fn: () => Promise<T>,
+  maxRetries = 2,
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      const detail = formatDetailedErrorMessage(err);
+      if (attempt >= maxRetries || !TRANSIENT_FETCH_ERROR_RE.test(detail)) {
+        throw err;
+      }
+      attempt += 1;
+      const delayMs = 200 * attempt;
+      logger.warn(
+        `[canvas-ai] Transient query error during ${label} (attempt ${attempt}/${maxRetries}), retrying in ${delayMs}ms: ${detail}`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
+export function inferPendingDesignFromMessages(
+  messages: ReadonlyArray<{ role?: string; content: string }>,
+): {
+  content: string;
+  status: "proposed";
+} | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg || msg.role !== "assistant") continue;
+    if (
+      /Verified the live canvas|Implementation verified|Completed \d+ canvas update/i.test(
+        msg.content,
+      ) ||
+      /\*🔧 Tool used:/.test(msg.content)
+    ) {
+      return null;
+    }
+    const clean = msg.content
+      .replace(/<!--\s*(?:MINI_DESIGN_CARD|AGENT_TRACE:[\s\S]*?|PLAN_STEPS:[\s\S]*?)\s*-->/g, "")
+      .trim();
+    if (!clean) continue;
+    if (
+      msg.content.includes("<!-- MINI_DESIGN_CARD -->") ||
+      /Reply\s+\*{0,2}approve\*{0,2}\s+to\s+implement\s+this\s+design/i.test(clean) ||
+      /^###\s+Design:\s+/m.test(clean)
+    ) {
+      return { content: clean, status: "proposed" };
+    }
+  }
+  return null;
+}
+
+export class EmptyModelResponseError extends Error {
+  constructor(
+    message = "The AI model completed without returning a visible response. Please retry or check your model configuration.",
+  ) {
+    super(message);
+    this.name = "EmptyModelResponseError";
+  }
+}
+
+const EMPTY_PLANNER_ERROR_RE = /Design Planner returned an empty response/i;
+
+export function isRetryablePassError(error: unknown): boolean {
+  if (error instanceof EmptyModelResponseError) return true;
+  const msg = extractErrorMessage(error);
+  if (EMPTY_PLANNER_ERROR_RE.test(msg)) return true;
+  return isTransientModelOrNetworkError(error);
+}
+
+export async function runGraphPassWithRetry<T>(options: {
+  maxRetries?: number;
+  baseDelayMs?: number;
+  isDisconnected: () => boolean;
+  onBeforeRetry?: (attempt: number, maxRetries: number, error: unknown) => Promise<void> | void;
+  executePass: (passTracker: { markOutputOrTools: () => void }) => Promise<T>;
+}): Promise<T> {
+  const maxRetries = options.maxRetries ?? 2;
+  const baseDelayMs = options.baseDelayMs ?? 500;
+  let attempt = 0;
+  while (true) {
+    let hasOutputOrTools = false;
+    try {
+      return await options.executePass({
+        markOutputOrTools: () => {
+          hasOutputOrTools = true;
+        },
+      });
+    } catch (err) {
+      if (
+        attempt >= maxRetries ||
+        options.isDisconnected() ||
+        hasOutputOrTools ||
+        !isRetryablePassError(err)
+      ) {
+        throw err;
+      }
+      attempt += 1;
+      logger.warn(
+        `[canvas-ai] Graph pass failed with empty/unavailable model response (attempt ${attempt}/${maxRetries}), retrying: ${extractErrorMessage(err)}`,
+      );
+      await options.onBeforeRetry?.(attempt, maxRetries, err);
+      if (options.isDisconnected()) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
+    }
+  }
+}
+
 export const canvasAiRouter: ExpressRouter = Router();
 
 export function resolveReferencedEntitiesForTurn(
@@ -308,11 +627,10 @@ canvasAiRouter.post("/", async (req, res) => {
     }
 
     if (parsedLlmConfig.connectionId) {
-      const resolvedConn = await client.query(
-        api.ai.connections.resolveForExecution,
-        {
+      const resolvedConn = await queryWithTransientRetry("resolveForExecution", () =>
+        client.query(api.ai.connections.resolveForExecution, {
           connectionId: parsedLlmConfig.connectionId as Id<"user_ai_connections">,
-        },
+        }),
       );
       llmOverride = {
         provider: resolvedConn.provider,
@@ -326,9 +644,11 @@ canvasAiRouter.post("/", async (req, res) => {
       };
     }
 
-    const messages = await client.query(api.project_chat.getMessages, {
-      chatId: chatId as Id<"project_chats">,
-    });
+    const messages = await queryWithTransientRetry("getMessages", () =>
+      client.query(api.project_chat.getMessages, {
+        chatId: chatId as Id<"project_chats">,
+      }),
+    );
 
     const referencedEntities = resolveReferencedEntitiesForTurn(
       messages,
@@ -338,22 +658,32 @@ canvasAiRouter.post("/", async (req, res) => {
     const agent = createGraph(llmOverride);
 
     const typedProjectId = projectId as Id<"projects">;
-    const allPhases = await client.query(api.requirements.listPhases, {
-      projectId: typedProjectId,
-    });
-    const effectivePhase =
-      !body.phase && allPhases.length > 0
+    const allPhases = await queryWithTransientRetry("listPhases", () =>
+      client.query(api.requirements.listPhases, {
+        projectId: typedProjectId,
+      }),
+    );
+    const maxPersistedPhase =
+      allPhases.length > 0
         ? Math.max(...allPhases.map((p) => p.phase))
+        : 1;
+    const effectivePhase =
+      allPhases.length > 0 && (!body.phase || activePhase < maxPersistedPhase)
+        ? maxPersistedPhase
         : activePhase;
     const [existingRequirements, existingPlan] = await Promise.all([
-      client.query(api.requirements.get, {
-        projectId: typedProjectId,
-        phase: effectivePhase,
-      }),
-      client.query(api.requirements.getPlan, {
-        projectId: typedProjectId,
-        phase: effectivePhase,
-      }),
+      queryWithTransientRetry("requirements.get", () =>
+        client.query(api.requirements.get, {
+          projectId: typedProjectId,
+          phase: effectivePhase,
+        }),
+      ),
+      queryWithTransientRetry("requirements.getPlan", () =>
+        client.query(api.requirements.getPlan, {
+          projectId: typedProjectId,
+          phase: effectivePhase,
+        }),
+      ),
     ]);
 
     const rawPriorPhasesContext =
@@ -393,7 +723,6 @@ canvasAiRouter.post("/", async (req, res) => {
             llm: createChatModel({
               role: "router",
               temperature: 0,
-              maxTokens: 768,
               thinkingEnabled: false,
               llmOverride,
             }),
@@ -404,16 +733,31 @@ canvasAiRouter.post("/", async (req, res) => {
 
     // Fetch targeted canvas elements when user referenced specific entities, otherwise full project canvas
     const useTargetedFetch = referencedEntities.length > 0;
-    const elements = useTargetedFetch
-      ? await client.query(api.canvas.getTargetedBackendElements, {
-          projectId: typedProjectId,
-          ...groupContextReferencesToQueryInput(referencedEntities, {
-            includeConnectedEdges: true,
-          }),
-        })
-      : await client.query(api.canvas.getBackendElements, {
-          projectId: typedProjectId,
-        });
+    const [elements, initialCanvasRevision] = await Promise.all([
+      useTargetedFetch
+        ? queryWithTransientRetry("getTargetedBackendElements", () =>
+            client.query(api.canvas.getTargetedBackendElements, {
+              projectId: typedProjectId,
+              ...groupContextReferencesToQueryInput(referencedEntities, {
+                includeConnectedEdges: true,
+              }),
+            }),
+          )
+        : queryWithTransientRetry("getBackendElements", () =>
+            client.query(api.canvas.getBackendElements, {
+              projectId: typedProjectId,
+            }),
+          ),
+      fetchCanvasRevision(client, projectId),
+    ]);
+    const initialCanvasSnapshot: FetchedCanvasElements = {
+      rawNodes: (elements.nodes || []) as FetchedCanvasNode[],
+      rawEdges: (elements.edges || []) as FetchedCanvasEdge[],
+      endpoints: (elements.endpoints || []) as FetchedCanvasElements["endpoints"],
+      events: (elements.events || []) as FetchedCanvasElements["events"],
+      identityProviders: (elements.identityProviders || []) as FetchedCanvasElements["identityProviders"],
+      testCases: (elements.testCases || []) as CanvasSnapshotTestCaseRecord[],
+    };
     const backendCanvasState = formatCanvasState(elements);
 
     const nodeLabelLookup = new Map<string, string>();
@@ -481,10 +825,16 @@ canvasAiRouter.post("/", async (req, res) => {
     res.setHeader("Content-Type", "application/x-ndjson");
     res.setHeader("Cache-Control", "no-cache");
     res.setHeader("Connection", "keep-alive");
+    res.flushHeaders();
 
     let clientDisconnected = false;
-    req.on("close", () => {
+    req.on("aborted", () => {
       clientDisconnected = true;
+    });
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+      }
     });
 
     let emittedCanvasMutation = false;
@@ -500,7 +850,9 @@ canvasAiRouter.post("/", async (req, res) => {
     const runGraphPass = async (
       passMessages: Array<AIMessage | HumanMessage>,
       passCanvasState: string,
+      passRequirements: typeof baseRequirements,
       passPlan: { content: string; status: "none" | "proposed" | "approved" | "schema_built" | "schema_approved" | "nodes_built" | "nodes_approved" | "edges_built" },
+      passTracker?: { markOutputOrTools: () => void },
     ) => {
       const graphStream = await agent.streamEvents(
         {
@@ -512,11 +864,13 @@ canvasAiRouter.post("/", async (req, res) => {
           phase: effectivePhase,
           priorPhasesContext,
           canvasStateContext: passCanvasState,
+          canvasSnapshot: initialCanvasSnapshot,
+          canvasRevision: initialCanvasRevision ?? undefined,
           referencedEntities,
-          requirements: baseRequirements,
+          requirements: passRequirements,
           implementationPlan: passPlan,
         },
-        { version: "v2" },
+        { version: "v2", recursionLimit: 100 },
       );
 
       const streamedTextNodes = new Set<string>();
@@ -534,22 +888,56 @@ canvasAiRouter.post("/", async (req, res) => {
       const suppressedReasoningNodes = new Set<string>();
       const pendingToolCalls = new Map<
         string,
-        { name: string; message: string; args?: Record<string, unknown> }
+        { name: string; message: string; args?: Record<string, unknown>; agentStepId?: string }
       >();
       const executedArgsByToolName = new Map<string, Record<string, unknown>[]>();
       let emittedAnyText = false;
+      let passFailed = false;
       let lastEmittedPlanStepsJson = "";
+      let agentStepSeq = 0;
+      let activeAgentStep: {
+        id: string;
+        agent: string;
+        label: string;
+        isSubagent: boolean;
+      } | null = null;
+      const emitAgentEvent = (payload: Record<string, unknown>) => {
+        if (clientDisconnected || res.writableEnded) return;
+        res.write(JSON.stringify({ type: "agent_event", ...payload }) + "\n");
+      };
+      const closeActiveAgentStep = (opts?: {
+        status?: "done" | "error";
+        summary?: string;
+      }) => {
+        if (!activeAgentStep) return;
+        emitAgentEvent({
+          phase: "end",
+          id: activeAgentStep.id,
+          agent: activeAgentStep.agent,
+          label: activeAgentStep.label,
+          isSubagent: activeAgentStep.isSubagent,
+          status: opts?.status ?? "done",
+          ...(opts?.summary ? { summary: opts.summary } : {}),
+          finishedAt: Date.now(),
+        });
+        activeAgentStep = null;
+      };
       const toolOutcomes: Array<{
         name: string;
         message: string;
         isError: boolean;
         error?: string;
       }> = [];
-      const emitText = (content: string) => {
-        if (!content) return;
-        if (!emittedAnyText && !content.trim()) return;
+      const emitText = (content: string, sourceNode?: string) => {
+        if (!content) return false;
+        if (!emittedAnyText && !content.trim()) return false;
         emittedAnyText = true;
+        passTracker?.markOutputOrTools();
+        if (sourceNode) {
+          streamedTextNodes.add(sourceNode);
+        }
         res.write(JSON.stringify({ type: "text", content }) + "\n");
+        return true;
       };
 
       try {
@@ -563,6 +951,97 @@ canvasAiRouter.post("/", async (req, res) => {
             continue;
           }
           const nodeName = event.metadata?.langgraph_node;
+          if (
+            event.event === "on_chain_start" &&
+            nodeName &&
+            event.name === nodeName &&
+            AGENT_NODE_META[nodeName]
+          ) {
+            if (!activeAgentStep || activeAgentStep.agent !== nodeName) {
+              closeActiveAgentStep({ status: "done" });
+              const meta = AGENT_NODE_META[nodeName];
+              const stepId = `agent_${++agentStepSeq}_${nodeName}`;
+              const inputObj =
+                event.data?.input && typeof event.data.input === "object"
+                  ? (event.data.input as Record<string, unknown>)
+                  : undefined;
+              const taskObj =
+                inputObj?.activeSpecialistTask &&
+                typeof inputObj.activeSpecialistTask === "object"
+                  ? (inputObj.activeSpecialistTask as { instruction?: unknown })
+                  : undefined;
+              const rawDetail =
+                typeof taskObj?.instruction === "string"
+                  ? taskObj.instruction.trim()
+                  : undefined;
+              const detail =
+                rawDetail && rawDetail.length > 180
+                  ? `${rawDetail.slice(0, 177)}...`
+                  : rawDetail;
+              activeAgentStep = {
+                id: stepId,
+                agent: nodeName,
+                label: meta.label,
+                isSubagent: meta.isSubagent,
+              };
+              emitAgentEvent({
+                phase: "start",
+                id: stepId,
+                agent: nodeName,
+                label: meta.label,
+                isSubagent: meta.isSubagent,
+                status: "running",
+                ...(detail ? { detail } : {}),
+                startedAt: Date.now(),
+              });
+            }
+          }
+          if (
+            event.event === "on_custom_event" &&
+            event.name === "llm_retry" &&
+            event.data &&
+            typeof event.data === "object"
+          ) {
+            if (!clientDisconnected && !res.writableEnded) {
+              const retryMsg =
+                typeof (event.data as { message?: unknown }).message === "string"
+                  ? (event.data as { message: string }).message
+                  : "Model unavailable, trying again...";
+              res.write(
+                JSON.stringify({
+                  type: "status",
+                  message: retryMsg,
+                }) + "\n",
+              );
+            }
+            continue;
+          }
+          if (
+            event.event === "on_custom_event" &&
+            event.name === "webpage_subagent" &&
+            event.data &&
+            typeof event.data === "object"
+          ) {
+            const subData = event.data as Record<string, unknown>;
+            const subAgentName =
+              typeof subData.agent === "string" ? subData.agent : "webPageSubagent";
+            const subLabel =
+              typeof subData.label === "string" ? subData.label : "WebPage Subagent";
+            const subPhase = subData.phase === "end" ? "end" : "start";
+            emitAgentEvent({
+              phase: subPhase,
+              id: `sub_${subAgentName}_${activeAgentStep?.id ?? agentStepSeq}`,
+              agent: subAgentName,
+              label: subLabel,
+              isSubagent: true,
+              status: subPhase === "end" ? "done" : "running",
+              ...(typeof subData.detail === "string" ? { detail: subData.detail } : {}),
+              ...(typeof subData.summary === "string" ? { summary: subData.summary } : {}),
+              ...(typeof subData.startedAt === "number" ? { startedAt: subData.startedAt } : {}),
+              ...(typeof subData.finishedAt === "number" ? { finishedAt: subData.finishedAt } : {}),
+            });
+            continue;
+          }
           if (event.event === "on_chat_model_stream") {
             const chunk = event.data.chunk;
             const { reasoning: explicitReasoning, rawText } =
@@ -595,10 +1074,7 @@ canvasAiRouter.post("/", async (req, res) => {
             }
 
             if (split.text) {
-              if (nodeName) {
-                streamedTextNodes.add(nodeName);
-              }
-              emitText(split.text);
+              emitText(split.text, nodeName);
             }
           } else if (event.event === "on_chat_model_end") {
             const splitterKey = nodeName || "__default__";
@@ -625,14 +1101,15 @@ canvasAiRouter.post("/", async (req, res) => {
                 leftover.text &&
                 (!nodeName || STREAMING_TEXT_NODES.has(nodeName))
               ) {
-                emitText(leftover.text);
+                emitText(leftover.text, nodeName);
               }
             }
-            if (
-              nodeName &&
-              !STREAMING_TEXT_NODES.has(nodeName) &&
-              nodeName !== "reflectAgent"
-            ) {
+            const canEmitTools =
+              !nodeName ||
+              STREAMING_TEXT_NODES.has(nodeName) ||
+              nodeName === "reflectAgent" ||
+              Boolean(AGENT_NODE_META[nodeName]?.isSubagent);
+            if (!canEmitTools) {
               continue;
             }
             const output = event.data?.output;
@@ -641,26 +1118,31 @@ canvasAiRouter.post("/", async (req, res) => {
               : [];
             for (const call of toolCalls) {
               const name = call?.name;
-              if (!name || name === "deliver_response") continue;
+              if (!name || name === "deliver_response" || name === "delegate_to_canvas_subagents") continue;
               const callId = typeof call?.id === "string" ? call.id : undefined;
               const message = formatToolCallLog(name, call.args, nodeLabelLookup);
               const previewArgs = sanitizeToolPayloadPreview(call.args);
               logger.info(
                 `[canvas-ai] tool_call node=${nodeName || "unknown"} id=${callId || "none"} name=${name} summary="${message}"`,
               );
+              const currentAgentStepId = activeAgentStep?.id;
               if (callId) {
                 pendingToolCalls.set(callId, {
                   name,
                   message,
                   ...(previewArgs ? { args: previewArgs } : {}),
+                  ...(currentAgentStepId ? { agentStepId: currentAgentStepId } : {}),
                 });
               }
+              passTracker?.markOutputOrTools();
               res.write(
                 JSON.stringify({
                   type: "tool_call",
                   ...(callId ? { id: callId } : {}),
                   name,
                   message,
+                  ...(currentAgentStepId ? { agentStepId: currentAgentStepId } : {}),
+                  ...(activeAgentStep ? { agent: activeAgentStep.agent } : {}),
                   ...(previewArgs ? { args: previewArgs } : {}),
                 }) + "\n",
               );
@@ -729,12 +1211,14 @@ canvasAiRouter.post("/", async (req, res) => {
               if (!outcome.isError && !NON_MUTATION_TOOL_NAMES.has(name)) {
                 emittedCanvasMutation = true;
               }
+              passTracker?.markOutputOrTools();
               toolOutcomes.push({
                 name,
                 message,
                 isError: outcome.isError,
                 ...(outcome.error ? { error: outcome.error } : {}),
               });
+              const resultAgentStepId = pending?.agentStepId ?? activeAgentStep?.id;
               res.write(
                 JSON.stringify({
                   type: "tool_result",
@@ -742,6 +1226,8 @@ canvasAiRouter.post("/", async (req, res) => {
                   name,
                   message,
                   status: outcome.isError ? "error" : "success",
+                  ...(resultAgentStepId ? { agentStepId: resultAgentStepId } : {}),
+                  ...(activeAgentStep ? { agent: activeAgentStep.agent } : {}),
                   ...(outcome.error ? { error: outcome.error } : {}),
                   ...(finalArgs ? { args: finalArgs } : {}),
                   ...(outputPreview !== undefined ? { output: outputPreview } : {}),
@@ -770,11 +1256,14 @@ canvasAiRouter.post("/", async (req, res) => {
                 ? outMessages[outMessages.length - 1]
                 : undefined;
               const rawFallback = extractMessageTextContent(lastOut);
-              const fallbackText = rawFallback ? stripInlineThinkTags(rawFallback) : "";
+              const fallbackText = rawFallback
+                ? stripInlineThinkTags(rawFallback)
+                    .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
+                    .trim()
+                : "";
               if (!streamedTextNodes.has(nodeName)) {
                 if (fallbackText) {
-                  streamedTextNodes.add(nodeName);
-                  emitText(fallbackText);
+                  emitText(fallbackText, nodeName);
                 }
               }
             }
@@ -788,11 +1277,14 @@ canvasAiRouter.post("/", async (req, res) => {
               ? outMessages[outMessages.length - 1]
               : undefined;
             const rawFallback = extractMessageTextContent(lastOut);
-            const fallbackText = rawFallback ? stripInlineThinkTags(rawFallback) : "";
+            const fallbackText = rawFallback
+              ? stripInlineThinkTags(rawFallback)
+                  .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
+                  .trim()
+              : "";
             if (!streamedTextNodes.has(nodeName)) {
               if (fallbackText) {
-                streamedTextNodes.add(nodeName);
-                emitText(fallbackText);
+                emitText(fallbackText, nodeName);
               }
             }
           } else if (event.event === "on_tool_end") {
@@ -804,7 +1296,34 @@ canvasAiRouter.post("/", async (req, res) => {
               editedLangGraphNodeId = lgNodeId;
             }
           }
+          if (
+            event.event === "on_chain_end" &&
+            nodeName &&
+            event.name === nodeName &&
+            AGENT_NODE_META[nodeName] &&
+            activeAgentStep?.agent === nodeName
+          ) {
+            const outObj =
+              event.data?.output && typeof event.data.output === "object"
+                ? (event.data.output as Record<string, unknown>)
+                : undefined;
+            const outMsgs = Array.isArray(outObj?.messages)
+              ? outObj.messages
+              : [];
+            const lastOutMsg = outMsgs[outMsgs.length - 1];
+            const hasPendingToolCalls =
+              Boolean(
+                lastOutMsg &&
+                typeof lastOutMsg === "object" &&
+                Array.isArray((lastOutMsg as { tool_calls?: unknown[] }).tool_calls) &&
+                ((lastOutMsg as { tool_calls?: unknown[] }).tool_calls?.length ?? 0) > 0,
+              );
+            if (!hasPendingToolCalls) {
+              closeActiveAgentStep(summarizeAgentCompletion(nodeName, outObj));
+            }
+          }
         }
+        closeActiveAgentStep({ status: clientDisconnected ? "error" : "done" });
         if (!clientDisconnected && pendingToolCalls.size > 0) {
           logger.warn(
             `[canvas-ai] Flushing ${pendingToolCalls.size} unresolved pending tool call(s) at pass end`,
@@ -848,8 +1367,17 @@ canvasAiRouter.post("/", async (req, res) => {
               .join("\n");
             emitText(`Completed ${succeeded.length} canvas update(s):\n\n${summaryList}`);
           }
+        } else if (!clientDisconnected && !emittedAnyText && toolOutcomes.length === 0) {
+          passFailed = true;
+          throw new EmptyModelResponseError(
+            "The AI model completed without returning a visible response. Please retry or check your model configuration.",
+          );
         }
+      } catch (err) {
+        passFailed = true;
+        throw err;
       } finally {
+        closeActiveAgentStep({ status: clientDisconnected || passFailed ? "error" : "done" });
         if (suppressedReasoningChars > 0) {
           logger.info(
             `[canvas-ai] Model still emitted ${suppressedReasoningChars} reasoning chars while thinking=off (nodes=${Array.from(suppressedReasoningNodes).join(",") || "unknown"}, provider=${resolvedLlmConfig.provider}, model=${resolvedLlmConfig.model}, baseURL=${resolvedLlmConfig.baseURL ?? "default"})`,
@@ -860,43 +1388,87 @@ canvasAiRouter.post("/", async (req, res) => {
       return { editedLangGraphNodeId };
     };
 
-    const inferPendingDesignFromMessages = (): {
-      content: string;
-      status: "proposed";
-    } | null => {
-      for (let i = messages.length - 1; i >= 0; i--) {
-        const msg = messages[i];
-        if (!msg || msg.role !== "assistant") continue;
-        if (/Verified the live canvas/i.test(msg.content)) {
-          return null;
-        }
-        if (msg.content.includes("<!-- MINI_DESIGN_CARD -->")) {
-          const clean = msg.content
-            .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
-            .trim();
-          return clean ? { content: clean, status: "proposed" } : null;
-        }
-      }
-      return null;
-    };
-
+    const inferredPendingDesign = inferPendingDesignFromMessages(messages);
     const initialPlan =
-      existingPlan ??
-      inferPendingDesignFromMessages() ?? {
-        content: "",
-        status: "none" as const,
-      };
+      existingPlan && existingPlan.status !== "edges_built"
+        ? existingPlan
+        : (inferredPendingDesign ??
+          existingPlan ?? {
+            content: "",
+            status: "none" as const,
+          });
 
-    const initialPassResult = await runGraphPass(
-      formattedMessages,
-      backendCanvasState,
-      initialPlan,
-    );
+    const heartbeatTimer = setInterval(() => {
+      if (clientDisconnected || res.writableEnded) return;
+      try {
+        res.write('{"type":"heartbeat"}\n');
+      } catch {
+        clientDisconnected = true;
+      }
+    }, 15_000);
+
+    let passRequirements = baseRequirements;
+    let passPlan = initialPlan;
+    let initialPassResult: { editedLangGraphNodeId: string | null };
+    try {
+      initialPassResult = await runGraphPassWithRetry({
+        maxRetries: 2,
+        baseDelayMs: 500,
+        isDisconnected: () => clientDisconnected || res.writableEnded,
+        onBeforeRetry: async (attempt, maxRetries) => {
+          if (!clientDisconnected && !res.writableEnded) {
+            res.write(
+              JSON.stringify({
+                type: "status",
+                message: `Model unavailable, trying again (${attempt}/${maxRetries})...`,
+                resetTrace: true,
+              }) + "\n",
+            );
+          }
+          try {
+            const [latestReqs, latestPlan] = await Promise.all([
+              queryWithTransientRetry("requirements.get(retry)", () =>
+                client.query(api.requirements.get, {
+                  projectId: typedProjectId,
+                  phase: effectivePhase,
+                }),
+              ),
+              queryWithTransientRetry("requirements.getPlan(retry)", () =>
+                client.query(api.requirements.getPlan, {
+                  projectId: typedProjectId,
+                  phase: effectivePhase,
+                }),
+              ),
+            ]);
+            if (latestReqs) {
+              passRequirements = latestReqs;
+            }
+            if (latestPlan && latestPlan.status !== "edges_built") {
+              passPlan = latestPlan;
+            }
+          } catch {
+            // Keep existing requirements/plan snapshot if re-fetch fails.
+          }
+        },
+        executePass: (passTracker) =>
+          runGraphPass(
+            formattedMessages,
+            backendCanvasState,
+            passRequirements,
+            passPlan,
+            passTracker,
+          ),
+      });
+    } finally {
+      clearInterval(heartbeatTimer);
+    }
 
     if (emittedCanvasMutation && !clientDisconnected) {
-      const afterElements = await client.query(api.canvas.getBackendElements, {
-        projectId: typedProjectId,
-      });
+      const afterElements = await queryWithTransientRetry("getBackendElements(after)", () =>
+        client.query(api.canvas.getBackendElements, {
+          projectId: typedProjectId,
+        }),
+      );
       const addedNodeIds = (afterElements.nodes ?? [])
         .map((n) => n.nodeId)
         .filter((nodeId) => !beforeNodeIds.has(nodeId));
@@ -926,12 +1498,12 @@ canvasAiRouter.post("/", async (req, res) => {
     res.end();
   } catch (error) {
     logger.error("API error:", error);
-    const message = error instanceof Error ? error.message : "Unknown error";
+    const message = formatDetailedErrorMessage(error);
     if (!res.headersSent) {
       res
         .status(500)
         .send(`Internal Server Error: ${message}`);
-    } else {
+    } else if (!res.writableEnded) {
       res.write(
         JSON.stringify({
           type: "error",

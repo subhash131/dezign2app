@@ -887,7 +887,7 @@ export const webAppDataSchema = baseNodeDataSchema
     description: z.string().optional(),
     appSlug: z.string().optional(),
     framework: z.string().optional(),
-    port: z.string().optional(),
+    port: z.union([z.string(), z.number()]).optional(),
     skipDefaultPages: z.boolean().optional(),
     routes: z.array(webAppRouteSchema).optional(),
     zones: z.array(webAppZoneSchema).optional(),
@@ -895,6 +895,8 @@ export const webAppDataSchema = baseNodeDataSchema
       .enum(["none", "connected_auth_node", "custom_jwt", "better_auth"])
       .optional(),
     authNodeId: z.string().optional(),
+    paymentsNodeId: z.string().optional(),
+    emailNodeId: z.string().optional(),
     defaultLoginRoute: z.string().optional(),
     corsOrigins: z.string().optional(),
     showNav: z.boolean().optional(),
@@ -908,6 +910,7 @@ export const webAppDataSchema = baseNodeDataSchema
         }),
       )
       .optional(),
+    globalStores: z.array(z.any()).optional(),
     expandedZones: z.array(z.string()).optional(),
     expandedStoreZones: z.array(z.string()).optional(),
     themeTokens: z.any().optional(),

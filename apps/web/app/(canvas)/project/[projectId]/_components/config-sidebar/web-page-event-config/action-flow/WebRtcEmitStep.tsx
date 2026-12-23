@@ -120,8 +120,8 @@ export const WebRtcEmitStep: React.FC<WebRtcEmitStepProps> = ({
   );
 
   const mappingCtx = useMemo(
-    () => extractPageMappingContext(allNodes, webPageNodeId),
-    [allNodes, webPageNodeId],
+    () => extractPageMappingContext(allNodes, webPageNodeId, [], { actionId }),
+    [allNodes, webPageNodeId, actionId],
   );
 
   const rtcNodes = useMemo(
@@ -480,6 +480,7 @@ export const WebRtcEmitStep: React.FC<WebRtcEmitStepProps> = ({
                     allNodes={allNodes}
                     allSteps={priorSteps}
                     webPageNodeId={webPageNodeId}
+                    actionId={actionId}
                     incomingPaths={incomingPaths}
                     isItemScoped={isItemScoped}
                     itemKeyField={itemKeyField}

@@ -1092,6 +1092,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           <AlertBtn
             variant={btnVariant === "secondary" || btnVariant === "ghost" || btnVariant === "link" ? "outline" : btnVariant}
             size={btnSize === "lg" ? "default" : btnSize}
+            style={ctx.buttonInlineStyle}
             onClick={linkTo && onNavigateRoute ? () => onNavigateRoute(linkTo) : undefined}
             className={btnClassName}
           >
@@ -1105,6 +1106,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           type="button"
           variant={btnVariant}
           size={btnSize}
+          style={ctx.buttonInlineStyle}
           aria-label={isIconOnly ? labelText : undefined}
           onClick={
             devicePreview && linkTo && onNavigateRoute

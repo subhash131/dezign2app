@@ -6,6 +6,7 @@ import {
 } from "./nodes";
 import {
   routeAfterArchitect,
+  routeAfterChat,
   routeAfterIntent,
   routeAfterMiniClarify,
   shouldContinue,
@@ -20,7 +21,7 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
   const models = createTieredModels(llmOverride);
 
   const agentNodes = createAgentNodes(models);
-  const reqPlanNodes = createRequirementsAndPlanNodes(models);
+  const reqPlanNodes = createRequirementsAndPlanNodes(models, llmOverride);
 
   const workflow = new StateGraph(GraphAnnotation)
     .addNode("intentIdentifier", agentNodes.intentIdentifier)
@@ -34,6 +35,7 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
     .addNode("storageAgent", agentNodes.storageAgent)
     .addNode("messagingAgent", agentNodes.messagingAgent)
     .addNode("websocketAgent", agentNodes.websocketAgent)
+    .addNode("webrtcAgent", agentNodes.webrtcAgent)
     .addNode("transformerAgent", agentNodes.transformerAgent)
     .addNode("langgraphAgent", agentNodes.langgraphAgent)
     .addNode("serviceAgent", agentNodes.serviceAgent)
@@ -57,7 +59,7 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
     .addEdge("__start__", "intentIdentifier")
     .addConditionalEdges("intentIdentifier", routeAfterIntent)
 
-    .addEdge("chatAgent", "__end__")
+    .addConditionalEdges("chatAgent", routeAfterChat)
     .addConditionalEdges("miniClarifyAgent", routeAfterMiniClarify)
     .addEdge("miniDesignAgent", "__end__")
     .addEdge("approveMiniDesign", "architectOrchestrator")
@@ -67,6 +69,7 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
     .addConditionalEdges("storageAgent", shouldContinueSpecialist)
     .addConditionalEdges("messagingAgent", shouldContinueSpecialist)
     .addConditionalEdges("websocketAgent", shouldContinueSpecialist)
+    .addConditionalEdges("webrtcAgent", shouldContinueSpecialist)
     .addConditionalEdges("transformerAgent", shouldContinueSpecialist)
     .addConditionalEdges("langgraphAgent", shouldContinueSpecialist)
     .addConditionalEdges("serviceAgent", shouldContinueSpecialist)

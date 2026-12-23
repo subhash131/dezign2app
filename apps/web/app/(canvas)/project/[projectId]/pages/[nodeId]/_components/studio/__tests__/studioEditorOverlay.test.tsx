@@ -275,4 +275,122 @@ describe("StudioEditorOverlay & coordinate mapping", () => {
     expect(onSelectNode).not.toHaveBeenCalled();
     expect(screen.queryByTestId("overlay-hover-device-hero-btn")).toBeNull();
   });
+
+  it("fits the selection overlay to the inner rendered card element while keeping parent frame bounds intact", async () => {
+    const cardRoot = buildDefaultPageStudioRoot("Signup", false);
+    const cardNode = buildDefaultStudioNode({
+      id: "signup-card",
+      name: "Signup Card",
+      componentType: "card",
+    });
+    cardNode.style = { padding: "16" };
+    const tree = insertStudioNode(cardRoot, cardRoot.id, cardNode, 0);
+    const cardPageNode: BackendNode = {
+      id: "page-signup",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: "/signup",
+        studioSchemaVersion: 2,
+        studioRoot: tree,
+      },
+    };
+    const cardChain = resolveNextjsSegmentChain(
+      cardPageNode,
+      webAppNode,
+      [webAppNode, cardPageNode],
+      allEdges,
+    );
+
+    const { container, rerender } = render(
+      <StudioDesignStage
+        activeTargetNode={cardPageNode}
+        segmentChain={cardChain}
+        studioRoot={tree}
+        childPagesForLayout={[]}
+        selectedNodeId="signup-card"
+        activeOverlayNodeId={null}
+        viewport="desktop"
+        darkPreview={false}
+        motionReplayKey={0}
+        customComponents={[]}
+        onSelectTargetNode={vi.fn()}
+        onSelectNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+        onInsertIntoFrame={vi.fn()}
+        onMoveNode={vi.fn()}
+        onOpenOverlay={vi.fn()}
+        onCloseOverlay={vi.fn()}
+      />,
+    );
+
+    const stageEl = screen.getByTestId("studio-stage-viewport");
+    Object.defineProperty(stageEl, "clientWidth", { configurable: true, value: 1200 });
+    Object.defineProperty(stageEl, "clientHeight", { configurable: true, value: 800 });
+    mockRect(stageEl, { left: 0, top: 0, width: 1200, height: 800 });
+
+    const rootEl = container.querySelector(
+      `[data-artboard-id="single-desktop"][data-node-id="${tree.id}"]`,
+    )!;
+    const cardWrapperEl = container.querySelector(
+      '[data-artboard-id="single-desktop"][data-node-id="signup-card"]',
+    ) as HTMLElement;
+    const brickWrapperEl = cardWrapperEl.querySelector(
+      '[data-studio-brick-root="true"]',
+    ) as HTMLElement;
+    const cardVisualEl = brickWrapperEl.querySelector('[data-slot="card"]') as HTMLElement;
+
+    // Card's own outer wrapper keeps its padding untouched
+    expect(cardWrapperEl.style.padding).toBe("64px");
+    expect(cardVisualEl.style.padding).toBe("");
+
+    mockRect(rootEl, { left: 0, top: 0, width: 1100, height: 700 });
+    mockRect(cardWrapperEl, { left: 20, top: 20, width: 1000, height: 500 });
+    mockRect(brickWrapperEl, { left: 84, top: 84, width: 872, height: 372 });
+    mockRect(cardVisualEl, { left: 96, top: 96, width: 848, height: 348 });
+
+    await act(async () => {
+      fireEvent.scroll(stageEl);
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    const cardOverlay = screen.getByTestId("overlay-selection-single-desktop-signup-card");
+    expect(cardOverlay.style.transform).toBe("translate3d(96px, 96px, 0)");
+    expect(cardOverlay.style.width).toBe("848px");
+    expect(cardOverlay.style.height).toBe("348px");
+
+    // Selecting the parent frame must measure rootEl, not the child card's visual bounds
+    rerender(
+      <StudioDesignStage
+        activeTargetNode={cardPageNode}
+        segmentChain={cardChain}
+        studioRoot={tree}
+        childPagesForLayout={[]}
+        selectedNodeId={tree.id}
+        activeOverlayNodeId={null}
+        viewport="desktop"
+        darkPreview={false}
+        motionReplayKey={0}
+        customComponents={[]}
+        onSelectTargetNode={vi.fn()}
+        onSelectNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+        onInsertIntoFrame={vi.fn()}
+        onMoveNode={vi.fn()}
+        onOpenOverlay={vi.fn()}
+        onCloseOverlay={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.scroll(stageEl);
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    const rootOverlay = screen.getByTestId(`overlay-selection-single-desktop-${tree.id}`);
+    expect(rootOverlay.style.transform).toBe("translate3d(0px, 0px, 0)");
+    expect(rootOverlay.style.width).toBe("1100px");
+    expect(rootOverlay.style.height).toBe("700px");
+  });
 });

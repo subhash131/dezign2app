@@ -6,6 +6,7 @@ import { RULES_VERSION } from "@workspace/canvas/constants";
 import { backendEdgeDataValidator } from "../schema/canvasValidators";
 import { assertActiveSubscriptionForProject } from "../auth_guards";
 import { log } from "../logger";
+import { bumpCanvasRevision } from "./snapshotHelpers";
 
 // Validates and upserts canvas backend edges with strict connection taxonomy
 
@@ -140,6 +141,7 @@ export const upsertBackendEdge = mutation({
         rulesVersion: RULES_VERSION,
       });
     }
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });
 
@@ -159,6 +161,7 @@ export const removeBackendEdge = mutation({
     if (existing) {
       log(`[removeBackendEdge] Deleting edge document ${existing._id}`);
       await ctx.db.delete(existing._id);
+      await bumpCanvasRevision(ctx, args.projectId);
     }
   },
 });

@@ -8,6 +8,7 @@ import type {
   SpecialistTaskSpec,
   VerificationResultSummary,
 } from "@workspace/types";
+import type { FetchedCanvasElements } from "./utils";
 
 export const GraphAnnotation = Annotation.Root({
   ...MessagesAnnotation.spec,
@@ -17,6 +18,14 @@ export const GraphAnnotation = Annotation.Root({
   viewportCenter: Annotation<{ x: number; y: number }>(),
   intent: Annotation<string>(),
   canvasStateContext: Annotation<string>(),
+  canvasSnapshot: Annotation<FetchedCanvasElements | null | undefined>({
+    reducer: (_, y) => y,
+    default: () => null,
+  }),
+  canvasRevision: Annotation<number | undefined>({
+    reducer: (_, y) => y,
+    default: () => undefined,
+  }),
   referencedEntities: Annotation<CanvasContextReference[]>({
     reducer: (_, y) => y,
     default: () => [],

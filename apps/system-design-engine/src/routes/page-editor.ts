@@ -1,13 +1,18 @@
 import { Router, type Router as ExpressRouter } from "express";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
-import { createUiEditorGraph } from "../ai/ui-agent";
-import { getConfiguredModelInfo } from "../ai/llmFactory";
+import { createUiEditorGraph, runStudioDesignPipeline } from "../ai/ui-agent";
+import { getConfiguredModelInfo, parseLlmRequestConfig } from "../ai/llmFactory";
+import {
+  extractChunkReasoningAndText,
+  ThinkTagStreamSplitter,
+} from "../ai/reasoningStream";
 import { createRequestUsageCollector } from "../ai/usageTracker";
 import {
   pageEditorRequestBodySchema,
   type PageEditorStreamEvent,
 } from "@workspace/canvas";
+import type { AgentTraceStep, DirectEditPlanStep } from "@workspace/types";
 import { Id } from "@workspace/backend/_generated/dataModel";
 
 export const pageEditorRouter: ExpressRouter = Router();
@@ -183,6 +188,9 @@ pageEditorRouter.post("/", async (req, res) => {
     const {
       nodeId,
       projectId,
+      mode = "code",
+      targetNodeId: requestedTargetNodeId,
+      viewport,
       currentCode,
       prompt,
       pageName,
@@ -191,9 +199,12 @@ pageEditorRouter.post("/", async (req, res) => {
       token,
       conversationId: bodyConversationId,
       chatHistory: bodyChatHistory,
+      mentionedComponents,
+      llmConfig: rawLlmConfig,
     } = parseResult.data;
 
-    targetNodeId = nodeId;
+    const effectiveNodeId = requestedTargetNodeId || nodeId;
+    targetNodeId = effectiveNodeId;
 
     const convexUrl = bodyConvexUrl || process.env.CONVEX_URL;
     if (!convexUrl) {
@@ -204,6 +215,28 @@ pageEditorRouter.post("/", async (req, res) => {
     const convexClient = new ConvexHttpClient(convexUrl);
     if (token && typeof token === "string" && token.includes(".") && !token.startsWith("sk_")) {
       convexClient.setAuth(token);
+    }
+
+    const parsedLlmConfig = parseLlmRequestConfig(rawLlmConfig);
+    let llmOverride = parsedLlmConfig.override;
+    if (parsedLlmConfig.connectionId) {
+      try {
+        const resolvedConn = await convexClient.query(api.ai.connections.resolveForExecution, {
+          connectionId: parsedLlmConfig.connectionId as Id<"user_ai_connections">,
+        });
+        llmOverride = {
+          provider: resolvedConn.provider,
+          baseURL: resolvedConn.baseURL,
+          model: llmOverride?.model || resolvedConn.model,
+          fastModel: llmOverride?.fastModel || resolvedConn.fastModel,
+          ...(resolvedConn.apiKey ? { apiKey: resolvedConn.apiKey } : {}),
+          ...(llmOverride?.thinkingEnabled !== undefined
+            ? { thinkingEnabled: llmOverride.thinkingEnabled }
+            : {}),
+        };
+      } catch (connErr) {
+        console.warn("[page-editor] Could not resolve LLM connection override:", connErr);
+      }
     }
 
     // Resolve or initialize conversationId for UI design
@@ -222,9 +255,9 @@ pageEditorRouter.post("/", async (req, res) => {
       console.warn("[page-editor] Could not get or create node conversation:", convErr);
     }
 
-    // Resolve chat history
-    let chatHistory: Array<{ role: string; content: string }> = bodyChatHistory || [];
-    if (chatHistory.length === 0 && activeConversationId) {
+    // Resolve chat history (prefer Convex messages when available so plan/roadmap markers are preserved)
+    let chatHistory: Array<{ role: string; content: string; plan?: string }> = bodyChatHistory || [];
+    if (activeConversationId) {
       try {
         const convexMessages = await convexClient.query(api.ai.messages.getConversationMessages, {
           conversationId: activeConversationId as Id<"conversations">,
@@ -233,6 +266,7 @@ pageEditorRouter.post("/", async (req, res) => {
           chatHistory = convexMessages.map((m) => ({
             role: m.role,
             content: m.content,
+            ...(m.plan ? { plan: m.plan } : {}),
           }));
           console.log(`[page-editor] Loaded ${chatHistory.length} previous messages from Convex conversation ${activeConversationId}`);
         }
@@ -246,13 +280,34 @@ pageEditorRouter.post("/", async (req, res) => {
       try {
         // Check if user message is already latest in conversation to avoid duplicates
         const lastMsg = chatHistory[chatHistory.length - 1];
-        if (!lastMsg || lastMsg.content !== prompt || (lastMsg.role !== "user" && lastMsg.role !== "USER")) {
-          await convexClient.mutation(api.ai.messages.insertMessage, {
-            conversationId: activeConversationId as Id<"conversations">,
-            content: prompt,
-            role: "user",
-            createdAt: Date.now(),
-          });
+        const alreadyInHistory =
+          lastMsg !== undefined &&
+          lastMsg.content === prompt &&
+          (lastMsg.role === "user" || lastMsg.role === "USER");
+
+        if (!alreadyInHistory) {
+          // Re-check the actual latest message in Convex in case the client sent a stale chatHistory snapshot
+          const latestConvexMessages = await convexClient.query(
+            api.ai.messages.getLastNMessages,
+            {
+              conversationId: activeConversationId as Id<"conversations">,
+              n: 1,
+            },
+          );
+          const latestDbMsg = latestConvexMessages[latestConvexMessages.length - 1];
+          const alreadyInDb =
+            latestDbMsg !== undefined &&
+            latestDbMsg.content === prompt &&
+            (latestDbMsg.role === "user" || latestDbMsg.role === "USER");
+
+          if (!alreadyInDb) {
+            await convexClient.mutation(api.ai.messages.insertMessage, {
+              conversationId: activeConversationId as Id<"conversations">,
+              content: prompt,
+              role: "user",
+              createdAt: Date.now(),
+            });
+          }
         }
       } catch (userMsgErr) {
         console.warn("[page-editor] Could not record user message in Convex:", userMsgErr);
@@ -281,35 +336,239 @@ pageEditorRouter.post("/", async (req, res) => {
     res.setHeader("Connection", "keep-alive");
 
     // Initialize LangGraph UI Editor with AbortSignal
-    console.log("[page-editor] Creating UI Editor LangGraph pipeline...");
-    const graph = createUiEditorGraph();
     abortController = new AbortController();
 
     const currentSession: ActiveEditorSession = {
       abortController,
-      nodeId,
+      nodeId: effectiveNodeId,
       projectId,
       pageRoute,
       markDisconnected: () => {
         isClientDisconnected = true;
       },
     };
-    activeSessions.set(nodeId, currentSession);
+    activeSessions.set(effectiveNodeId, currentSession);
 
     const cleanupSession = () => {
-      if (activeSessions.get(nodeId) === currentSession) {
-        activeSessions.delete(nodeId);
+      if (activeSessions.get(effectiveNodeId) === currentSession) {
+        activeSessions.delete(effectiveNodeId);
       }
     };
 
+    const handleAbort = () => {
+      if (!res.writableEnded) {
+        isClientDisconnected = true;
+        console.log(`\n🛑 [page-editor] Client connection closed -> ABORTING generation for node: "${effectiveNodeId}" (${pageRoute || "/"})`);
+        abortController?.abort();
+        cleanupSession();
+      }
+    };
+
+    res.on("close", handleAbort);
+    req.on("close", handleAbort);
+    req.socket.on("close", handleAbort);
+
+    if (mode === "design") {
+      console.log(`[page-editor] Running Webpage Studio v2 Design pipeline for node: ${effectiveNodeId}...`);
+      const writeEvent = (evt: PageEditorStreamEvent) => {
+        if (!res.writableEnded && !isClientDisconnected) {
+          res.write(JSON.stringify(evt) + "\n");
+        }
+      };
+
+      const collectedTraceSteps: AgentTraceStep[] = [];
+      let latestPlanSteps: DirectEditPlanStep[] = [];
+
+      const studioResult = await runStudioDesignPipeline({
+        projectId,
+        nodeId: effectiveNodeId,
+        pageName: pageName || effectiveNodeId,
+        pageRoute: pageRoute || "/",
+        prompt,
+        convexUrl,
+        token: token || "",
+        viewport,
+        chatHistory,
+        mentionedComponents,
+        llmOverride,
+        signal: abortController.signal,
+        onStatus: (message) => writeEvent({ type: "status", message }),
+        onPlan: (chunk) => writeEvent({ type: "plan", content: chunk }),
+        onText: (chunk) => writeEvent({ type: "text", content: chunk }),
+        onReasoning: (chunk, node) =>
+          writeEvent({
+            type: "reasoning",
+            content: chunk,
+            ...(node ? { node } : {}),
+          }),
+        onPlanSteps: (steps) => {
+          latestPlanSteps = steps;
+          writeEvent({ type: "plan_steps", steps });
+        },
+        onAgentEvent: (evt) => {
+          const idx = collectedTraceSteps.findIndex((s) => s.id === evt.id);
+          if (evt.phase === "start") {
+            const nextStep: AgentTraceStep = {
+              id: evt.id,
+              agent: evt.agent,
+              label: evt.label,
+              status: "running",
+              isSubagent: evt.isSubagent,
+              ...(evt.detail ? { detail: evt.detail } : {}),
+              startedAt: evt.startedAt,
+            };
+            if (idx >= 0) {
+              collectedTraceSteps[idx] = { ...collectedTraceSteps[idx]!, ...nextStep };
+            } else {
+              collectedTraceSteps.push(nextStep);
+            }
+          } else {
+            const status = evt.status === "error" ? "error" : "done";
+            if (idx >= 0) {
+              collectedTraceSteps[idx] = {
+                ...collectedTraceSteps[idx]!,
+                status,
+                ...(evt.summary ? { summary: evt.summary } : {}),
+                finishedAt: evt.finishedAt,
+              };
+            } else {
+              collectedTraceSteps.push({
+                id: evt.id,
+                agent: evt.agent,
+                label: evt.label,
+                status,
+                isSubagent: evt.isSubagent,
+                ...(evt.summary ? { summary: evt.summary } : {}),
+                startedAt: evt.startedAt,
+                finishedAt: evt.finishedAt,
+              });
+            }
+          }
+          writeEvent({ type: "agent_event", ...evt });
+        },
+        onToolCall: (evt) => {
+          if (evt.agentStepId) {
+            const step = collectedTraceSteps.find((s) => s.id === evt.agentStepId);
+            if (step) {
+              step.tools = [
+                ...(step.tools ?? []),
+                {
+                  ...(evt.id ? { id: evt.id } : {}),
+                  name: evt.name,
+                  summary: evt.message || evt.name,
+                  status: "running",
+                },
+              ];
+            }
+          }
+          writeEvent({ type: "tool_call", ...evt });
+        },
+        onToolResult: (evt) => {
+          if (evt.agentStepId) {
+            const step = collectedTraceSteps.find((s) => s.id === evt.agentStepId);
+            if (step) {
+              const tools = [...(step.tools ?? [])];
+              let matchIdx = evt.id
+                ? tools.findIndex((t) => t.id === evt.id)
+                : -1;
+              if (matchIdx === -1) {
+                matchIdx = tools.findIndex(
+                  (t) => t.name === evt.name && t.status === "running",
+                );
+              }
+              const nextTool = {
+                ...(evt.id ? { id: evt.id } : {}),
+                name: evt.name,
+                summary: evt.message || evt.name,
+                status: (evt.status === "error" ? "error" : "done") as "error" | "done",
+                ...(evt.error ? { error: evt.error } : {}),
+              };
+              if (matchIdx >= 0) tools[matchIdx] = nextTool;
+              else tools.push(nextTool);
+              step.tools = tools;
+            }
+          }
+          writeEvent({ type: "tool_result", ...evt });
+        },
+      });
+
+      cleanupSession();
+
+      if (isClientDisconnected || abortController.signal.aborted) {
+        try {
+          await convexClient.mutation(api.canvas.patchNodeData, {
+            projectId: projectId as Id<"projects">,
+            nodeId: effectiveNodeId,
+            patch: { aiEditing: false },
+          });
+        } catch (e) { /* best effort */ }
+        return;
+      }
+
+      try {
+        await convexClient.mutation(api.canvas.patchNodeData, {
+          projectId: projectId as Id<"projects">,
+          nodeId: effectiveNodeId,
+          patch: { aiEditing: false },
+        });
+      } catch (e) { /* best effort */ }
+
+      const markerLines: string[] = [];
+      if (collectedTraceSteps.length > 0) {
+        const json = JSON.stringify({ steps: collectedTraceSteps }).replace(/-->/g, "--\\u003E");
+        markerLines.push(`<!-- AGENT_TRACE:${json} -->`);
+      }
+      if (latestPlanSteps.length > 0) {
+        const json = JSON.stringify({ steps: latestPlanSteps }).replace(/-->/g, "--\\u003E");
+        markerLines.push(`<!-- PLAN_STEPS:${json} -->`);
+      }
+      const persistedSummary =
+        markerLines.length > 0
+          ? `${markerLines.join("\n")}\n${studioResult.summary}`
+          : studioResult.summary;
+
+      let assistantMessageId: string | undefined;
+      if (activeConversationId) {
+        try {
+          assistantMessageId = await convexClient.mutation(api.ai.messages.insertMessage, {
+            conversationId: activeConversationId as Id<"conversations">,
+            content: persistedSummary,
+            role: "assistant",
+            thinking: studioResult.reasoning || undefined,
+            plan: studioResult.plan || undefined,
+            createdAt: Date.now(),
+          });
+        } catch (msgPersistErr) {
+          console.warn("[page-editor] Could not persist Studio assistant message:", msgPersistErr);
+        }
+      }
+
+      writeEvent({
+        type: "done",
+        code: "",
+        plan: studioResult.plan,
+        thinking: studioResult.reasoning || undefined,
+        conversationId: activeConversationId || undefined,
+        messageId: assistantMessageId,
+        mode: "design",
+        targetNodeId: studioResult.targetNodeId,
+        studioUpdated: studioResult.studioUpdated,
+      });
+      res.end();
+      return;
+    }
+
+    console.log("[page-editor] Creating UI Editor LangGraph pipeline...");
+    const graph = createUiEditorGraph();
+
     const initialState = {
-      nodeId,
+      nodeId: effectiveNodeId,
       projectId,
       convexUrl,
       token: token || "",
       conversationId: activeConversationId,
       chatHistory,
-      pageName: pageName || nodeId,
+      pageName: pageName || effectiveNodeId,
       pageRoute: pageRoute || "/",
       currentCode: currentCode || "",
       prompt,
@@ -319,19 +578,15 @@ pageEditorRouter.post("/", async (req, res) => {
     let generatedCode = "";
     let currentPlan = "";
     let activeNode = "";
-
-    const handleAbort = () => {
-      if (!res.writableEnded) {
-        isClientDisconnected = true;
-        console.log(`\n🛑 [page-editor] Client connection closed -> ABORTING generation for node: "${nodeId}" (${pageRoute || "/"})`);
-        abortController?.abort();
-        cleanupSession();
+    const thinkSplitters = new Map<string, ThinkTagStreamSplitter>();
+    const getSplitter = (key: string) => {
+      let s = thinkSplitters.get(key);
+      if (!s) {
+        s = new ThinkTagStreamSplitter();
+        thinkSplitters.set(key, s);
       }
+      return s;
     };
-
-    res.on("close", handleAbort);
-    req.on("close", handleAbort);
-    req.socket.on("close", handleAbort);
 
     res.write(JSON.stringify({ type: "status", message: "Planning UI architecture & components..." }) + "\n");
 
@@ -418,7 +673,10 @@ pageEditorRouter.post("/", async (req, res) => {
       if (event.event === "on_chat_model_stream") {
         const nodeName = event.metadata?.langgraph_node;
         const chunk = event.data?.chunk;
-        const text = typeof chunk?.content === "string" ? chunk.content : "";
+        const { rawText } = extractChunkReasoningAndText(chunk);
+        const text = rawText
+          ? getSplitter(nodeName || "__default__").push(rawText).text
+          : "";
 
         if (text) {
           if (nodeName === "uiPlanner") {
@@ -427,6 +685,20 @@ pageEditorRouter.post("/", async (req, res) => {
           } else if (nodeName === "uiCodeGenerator" || nodeName === "uiRepair") {
             generatedCode += text;
             res.write(JSON.stringify({ type: "token", content: text }) + "\n");
+          }
+        }
+      } else if (event.event === "on_chat_model_end") {
+        const nodeName = event.metadata?.langgraph_node;
+        const splitterKey = nodeName || "__default__";
+        const leftover = thinkSplitters.get(splitterKey)?.flush();
+        thinkSplitters.delete(splitterKey);
+        if (leftover?.text) {
+          if (nodeName === "uiPlanner") {
+            currentPlan += leftover.text;
+            res.write(JSON.stringify({ type: "plan", content: leftover.text }) + "\n");
+          } else if (nodeName === "uiCodeGenerator" || nodeName === "uiRepair") {
+            generatedCode += leftover.text;
+            res.write(JSON.stringify({ type: "token", content: leftover.text }) + "\n");
           }
         }
       }

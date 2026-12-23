@@ -7,7 +7,7 @@ export async function generateCacheConfig(
   trackingCtx: UsageTrackingContext = {},
 ) {
   const { model, provider } = getConfiguredModelInfo();
-  const llm = createChatModel({ temperature: 0, maxTokens: 1000, streaming: false });
+  const llm = createChatModel({ temperature: 0, streaming: false });
 
   const prompt = new SystemMessage(
     `You are an expert system architecture AI. Given a description for a Redis cache, generate a structured configuration.

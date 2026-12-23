@@ -3,6 +3,8 @@ import { ImplementationPlanState, RequirementsState } from "../state";
 import {
   formatLiveCanvasBlock,
   formatReferencedEntitiesBlock,
+  NEXTJS_BETTER_AUTH_ARCHITECTURE,
+  PLATFORM_STACK_CAPABILITIES_COMPACT,
 } from "./canvasContext";
 
 function summarizeSpecsForIntent(items: string[], maxItems = 8, maxChars = 600): string {
@@ -17,9 +19,17 @@ function summarizeSpecsForIntent(items: string[], maxItems = 8, maxChars = 600):
 }
 
 const NODE_REFERENCE_FORMAT_RULE =
-  `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose. Refer to nodes by their human-readable label as clickable links \`[Node Label](node:<nodeId>)\` (using the exact \`id\` from Live Canvas State inside the \`node:\` link target) or plain readable labels.`;
+  `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose, and NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\`. Refer to existing nodes ONLY in your final user-facing reply using exact \`id\`s present in Live Canvas State as \`[Node Label](node:<nodeId>)\` or plain readable labels (when passing IDs to tools, always pass the raw ID string, never markdown links).\n- **Canvas Tools & Subagent Delegation**: You HAVE read/traversal tools (\`query_canvas_nodes\`, \`get_node_details\`, \`traverse_canvas_graph\`, \`inspect_studio_tree\`, \`inspect_canvas_graph\`) to inspect pages, sections, UI components, Studio trees, endpoints, and wiring directly, AND \`delegate_to_canvas_subagents\` to hand off canvas changes/fixes to the specialist subagents (\`webPage\`, \`auth\`, \`service\`, \`database\`, etc.). NEVER claim "I have no canvas editing tools", NEVER tell the user edits must be done manually in the editor, and NEVER pretend edits already happened without delegating via \`delegate_to_canvas_subagents\`.`;
 
-export function buildChatAssistantPrompt(
+const CHAT_REVIEW_AND_UI_RULES = `- **Review / Audit / Status Questions & Concrete Proposals**: When the user asks whether part of the system is good, complete, or working (e.g. "is login good?", "is auth ready?", "check /chat") and you find missing pieces, gaps, or improvements needed:
+  1. Clearly answer the question based on the live canvas state (what currently exists vs. what is missing or incomplete).
+  2. Propose a **concrete Design & Flow** detailing the exact changes to make (pages/routes, interactable UI controls/components, state/hooks, actions & \`actionSteps\` / Better Auth operations, redirects/navigation, backend services/endpoints/pipeline steps, database/refs, and zone/auth wiring as applicable — in plain readable labels without raw internal node UUIDs).
+  3. End with the exact yes/no confirmation question: **"Would you like me to proceed this way?"** (NEVER end with open-ended prompts like "Let me know how you'd like to proceed", "How would you like to proceed?", or "just say the word").
+  4. Wait for the user's reply before implementing.
+- \`WebPage\` nodes model interactable UI controls via \`sections[].componentBindings[]\` (e.g. \`components: ...\`), \`WEBPAGE SECTION TRAVERSAL\`, and \`WEBPAGE STUDIO V2 UI TREES\` when present. Report accurately what UI components/actions are or are not currently configured on the canvas without claiming the canvas cannot represent UI controls.
+- Better Auth's \`AuthNode -> WebAppNode\` connection handles \`user\`, \`session\`, and \`verification\` database persistence automatically via \`/api/auth/[...all]\` — never claim a \`session\` DB entity needs a direct wire to a frontend \`WebPage\` action.`;
+
+function buildChatContextBlocks(
   canvasStateContext?: string,
   requirements?: RequirementsState,
   options?: {
@@ -36,7 +46,41 @@ export function buildChatAssistantPrompt(
     requirements && requirements.functional.length > 0
       ? `\n\nRequirements (${requirements.status}):\n- Functional: ${summarizeSpecsForIntent(requirements.functional, 12, 900)}\n- Non-Functional: ${summarizeSpecsForIntent(requirements.nonFunctional, 8, 500)}`
       : "";
-  return `You are a helpful, concise system architecture assistant. Answer the user's question directly based on the requirements and Live Canvas State below. When the user asks about errors, warnings, or unmapped fields, inspect \`DETECTED PIPELINE / STEP ERRORS\`, \`stepErrors=[...]\`, and \`unmappedDbSteps=[...]\` in Live Canvas State directly (never ask them to paste logs or code that is already shown in Live Canvas State), and offer clear next steps if relevant. When asked about installed packages on a \`TransformerNode\`, inspect BOTH \`installedPackages=[...]\` / \`data.customDependencies\` (packages installed via the UI Packages tab) AND \`packageImports\` (ES/TS imports wired into \`compiledCode\`). When updating a \`TransformerNode\`'s logic, use \`update_transformer_function\` (never \`patch_node_data\`) with \`functionBody\` containing ONLY the inner function body — never \`require(...)\`, \`import\`, \`function fn(input)\`, or \`input.<field>\`; reference destructured \`inputSchema\` params directly, call \`packageImports\` symbols directly, and ALWAYS return a plain object matching \`returnSchema\`. To inspect (\`action="list"\`), add, update, or remove npm packages or top-level imports (\`packageImports\`) on an existing \`TransformerNode\`, use \`configure_transformer_packages\`.${NODE_REFERENCE_FORMAT_RULE}${reqBlock}${referencedBlock}${canvasBlock}`;
+  return `${PLATFORM_STACK_CAPABILITIES_COMPACT}\n\n${NEXTJS_BETTER_AUTH_ARCHITECTURE}${reqBlock}${referencedBlock}${canvasBlock}`;
+}
+
+export function buildChatAssistantPrompt(
+  canvasStateContext?: string,
+  requirements?: RequirementsState,
+  options?: {
+    referencedEntities?: readonly CanvasContextReference[];
+  },
+): string {
+  const contextBlocks = buildChatContextBlocks(
+    canvasStateContext,
+    requirements,
+    options,
+  );
+  return `You are the system architecture assistant. Inspect the canvas using your query/traversal tools when needed (for example \`traverse_canvas_graph\` or \`get_node_details\` to inspect a page's sections, UI components, and Studio v2 trees), and hand off to \`delegate_to_canvas_subagents\` whenever the user asks to fix, add, update, wire, or implement something on the canvas. Answer in plain user-facing language (never recite internal field names like \`stepErrors\`, \`unmappedDbSteps\`, or \`packageImports/data.customDependencies\` as jargon).
+${CHAT_REVIEW_AND_UI_RULES}
+- **Confirming Your Proposal**: If the user confirms the design/flow you proposed in the immediately preceding message (e.g. "yes", "yes proceed", "proceed", "go ahead", "sounds good"), immediately call \`delegate_to_canvas_subagents\` with a complete, self-contained \`instruction\` containing all concrete steps from your proposed design/flow and the relevant \`domains\` — NEVER ask for clarification or repeat the proposal.${NODE_REFERENCE_FORMAT_RULE}\n\n${contextBlocks}`;
+}
+
+export function buildChatClosingPrompt(
+  canvasStateContext?: string,
+  requirements?: RequirementsState,
+  options?: {
+    referencedEntities?: readonly CanvasContextReference[];
+  },
+): string {
+  const contextBlocks = buildChatContextBlocks(
+    canvasStateContext,
+    requirements,
+    options,
+  );
+  return `You are the system architecture assistant delivering your final plain-markdown reply to the user based on the Live Canvas State and any inspected node details already gathered in this turn.
+CRITICAL: Tools are NOT available in this step. Output ONLY user-facing markdown text — NEVER emit function calls, JSON tool arguments, or tool names like \`query_canvas_nodes\`. Answer in plain user-facing language (never print raw internal node IDs or UUIDs; refer to nodes using \`[Node Label](node:<nodeId>)\` or plain readable labels).
+${CHAT_REVIEW_AND_UI_RULES}\n\n${contextBlocks}`;
 }
 
 export function buildReflectionPrompt(params: {
@@ -69,29 +113,21 @@ export function buildReflectionPrompt(params: {
   }
 
   if (isDirectCanvasEdit) {
-    return `Verify the live Canvas State against the user's latest direct edit request (do NOT rebuild unrelated parts of any prior plan and do NOT ask for confirmation).
-If the requested component(s) and their sub-configs are complete — for example:
-- if the user asked to add a server/service for an action like creating a conversation, verify BOTH the \`service\` node (\`upsert_service\`) AND its endpoint(s) (\`upsert_service_endpoint\`) exist;
-- if the user asked to add a button/control or action on a page to invoke/call a service endpoint (or connect a page to an endpoint), verify BOTH that the \`webPage\` component section contains the action with its \`api_call\` step (and \`componentBindings[]\` such as a \`button\` bound to \`actionName\` when a UI control was requested) via \`add_web_page_action\` or \`upsert_web_page_section\` (reusing the existing \`secId\` and existing \`endpointId\` — never duplicating an existing \`service\` endpoint or \`webPage\`) AND that ONE edge in \`EXISTING CONNECTIONS\` connects \`webPage\` (\`events-<actId>\`) to \`service\` (\`endpoint-in-<epId>\`) (\`connect_graph_nodes\`) —
-- if the user asked to connect a WebPage action to a WebSocket client emitter, verify BOTH that \`webPage\` has \`websocketEnabled: true\` + a \`websocket_emit\` step on that action AND that ONE edge in \`EXISTING CONNECTIONS\` connects \`webPage\` (\`events-<actId>\`) to \`websocket\` (\`ws-client-emit-in-<emId>\`) —
-- if the user asked to rename an action on a \`webPage\`, verify that \`rename_web_page_action\` renamed ONLY that action in-place (preserving its \`actionId\`, \`actionSteps\`, and connected edges) —
-- if the user asked to delete/remove an action from a \`webPage\`, verify that \`remove_web_page_action\` removed ONLY that action (and NOT the \`webPage\` node itself!) —
-- if the user asked to delete/remove a UI component from a \`webPage\` or layout section, verify that \`remove_web_page_component\` actually removed that component from \`sections[].componentBindings[]\` (NEVER accept merely updating \`section.description\` or \`renderMode\` via \`upsert_web_page_section\`) —
-- if the user asked to **move** a UI component or action from one section to another on a \`webPage\` or layout, verify BOTH that it was removed from the source section (\`remove_web_page_component\` / \`remove_web_page_action\`) AND that it was added to the destination section (\`upsert_web_page_section\` / \`add_web_page_action\`) with its \`componentBindings[]\` and \`actions[]\` intact —
-- if the user asked to add a new \`webPage\`, verify its \`accessType\` (\`public\` vs \`private\`/\`role-gated\`/\`org-gated\`/\`payment-gated\`) and \`webApp\` zone handle match what the user confirmed, and when protected, verify an \`auth\` node (\`AuthNode\`) is configured and wired (\`auth-out -> auth-in\`) with any required RBAC/Org/Payments config —
-respond concisely WITHOUT calling tools.
-If a requested action, endpoint, DB ref, or connection from the user's edit request is still missing, call the exact modern tools now.${auditBlock}${canvasBlock}
+    return `Verify the live Canvas State against the user's latest direct edit request (do NOT rebuild unrelated parts of any prior plan or ask for confirmation).
+- Ensure requested parent nodes AND sub-configs/wirings are complete (e.g. \`service\` + \`upsert_service_endpoint\`; \`webPage\` action/control + \`connect_graph_nodes\` edge \`events-<actId>\` -> \`endpoint-in-<epId>\` / \`ws-client-emit-in-<emId>\`; protected routes/endpoints backed by a wired \`auth\` node; renames via \`rename_web_page_action\`; deletes via \`remove_web_page_action\` / \`remove_web_page_component\` without deleting parent nodes; moves remove from source AND add to destination).
+If complete, respond concisely WITHOUT calling tools. If anything requested is still missing or disconnected, call the exact modern tools now.${auditBlock}${canvasBlock}
 
 Recent tool results:
 ${recentToolOutput}`;
   }
 
-  return `Verify the live Canvas State against the approved plan for the CURRENT STAGE ONLY.
-If everything required for this stage is created and properly wired (no missing entities, zones, layouts, sections, state stores, endpoints, or connections), respond concisely WITHOUT calling tools.
-If anything is still missing or disconnected for the current stage, call the exact modern tools now.${auditBlock}${canvasBlock}
+  const planBlock = omitCanvasState
+    ? ""
+    : `\n\nApproved Implementation Plan:\n${approvedPlanContent || "none"}`;
 
-Approved Implementation Plan:
-${approvedPlanContent || "none"}
+  return `Verify the live Canvas State against the approved plan for the CURRENT STAGE ONLY.
+If everything required for this stage is created and properly wired (no missing entities, zones, layouts, sections, interactable UI components/bindings, state stores, endpoints, or connections), respond concisely WITHOUT calling tools.
+If anything is still missing or disconnected for the current stage, call the exact modern tools now.${auditBlock}${canvasBlock}${planBlock}
 
 Recent tool results:
 ${recentToolOutput}${stageClosingInstruction}`;
@@ -123,6 +159,8 @@ export function buildVerificationPrompt(params: {
   isDirectCanvasEdit?: boolean;
   referencedEntities?: readonly CanvasContextReference[];
   directEditPlanDirective?: string;
+  activeFeature?: { order: number; title: string; description: string } | null;
+  remainingFeatures?: ReadonlyArray<{ order: number; title: string; description: string }>;
 }): string {
   const {
     latestUserMessage,
@@ -137,14 +175,26 @@ export function buildVerificationPrompt(params: {
     isDirectCanvasEdit,
     referencedEntities,
     directEditPlanDirective,
+    activeFeature,
+    remainingFeatures,
   } = params;
+
+  const isSingleFeatureSlice = Boolean(
+    !isDirectCanvasEdit &&
+      planStatus === "approved" &&
+      activeFeature &&
+      remainingFeatures &&
+      remainingFeatures.length > 0,
+  );
 
   const stageExpectation = isDirectCanvasEdit
     ? "INCREMENTAL / EDIT SCOPE: Verify ONLY that the specific canvas additions/changes requested in the user's latest message (e.g. added server/service, endpoint(s), table, WebPage with confirmed public/private access & auth protection, WebPage component section with action + UI component binding, or edge connecting a WebPage action to a Service endpoint) are accurately reflected in the live Canvas State without regressions. When the user asks to add a WebPage, verify its `accessType` (`public` vs `private`/`role-gated`/`org-gated`/`payment-gated`), zone wiring (`public-in` vs protected zone handle), and (when protected) connected `AuthNode` + RBAC/Org/Payments configuration match the user's confirmed choice. When the user asks to add a button/UI control or action on a page to invoke an endpoint/capability, verify that the WebPage's component section (`sections[]`) contains the action calling that endpoint, any requested UI control (e.g. `button` in `componentBindings[]` bound to that action), AND ONE edge in `EXISTING CONNECTIONS` connecting that WebPage action (`events-<actId>`) to the Service endpoint (`endpoint-in-<epId>`). When the user asks to connect a WebPage action to a WebSocket client emitter, verify that ONE edge in `EXISTING CONNECTIONS` connects `webPage` (`events-<actId>`) to `websocket` (`ws-client-emit-in-<emId>`), `websocketEnabled` is true on `webPage`, and the action contains the `websocket_emit` step. Do NOT fail for missing full-system components, Auth (unless adding a protected page), WebApp (unless adding a page), or unrelated sections of an earlier plan."
-    : planStatus === "approved"
-      ? "STAGE 1 SCOPE ONLY (SchemaView & shared Types): Verify that ALL domain/application entity tables needed for every `[Page ...]`, `[Client ...]`, and `[Webhook ...]` functionality in Confirmed Requirements (not just BetterAuth/Creem/LangGraph tables), plus canonical BetterAuth/Creem tables and LangGraph checkpointer tables (if applicable), Redis schemas, and shared Types nodes exist in SchemaView with columns, FK relations, and explicit indexes. Fail if only auth/billing tables were created (or only LangGraph checkpointer tables) when the app has domain features. Do NOT fail for GraphView nodes (WebApp, WebPages, Auth, Services, Edges) yet."
+    : isSingleFeatureSlice && activeFeature
+      ? `SINGLE-FEATURE END-TO-END SCOPE (Feature ${activeFeature.order}: ${activeFeature.title}): Verify ONLY that **Feature ${activeFeature.order}: ${activeFeature.title}** (${activeFeature.description || "per approved design"}) is implemented end-to-end and wired on the live canvas (auth if required by this feature -> webApp/webPage, its interactable UI components/bindings or Studio UI as appropriate for this feature, & actionSteps -> realtime/WebSocket if required -> SchemaView entity & Service endpoint(s)/pipelineSteps -> db_ref & all end-to-end edges for this feature). Evaluate whether the feature's pages have the interactable UI controls (\`componentBindings[]\` and/or Studio v2 components) needed for users to perform this feature, based on the approved design and requirements. DO NOT fail verification for unimplemented future features (${remainingFeatures!.map((f) => `Feature ${f.order}: ${f.title}`).join(", ")}).`
+      : planStatus === "approved"
+        ? "FULL APPROVED DESIGN SCOPE (SchemaView + GraphView Nodes + Wiring): Verify ALL layers included in the approved design and Confirmed Requirements are implemented and wired: (1) SchemaView entity tables/columns/FKs/indexes (including canonical BetterAuth tables when auth applies); (2) whenever authentication, login/signup, user accounts/sessions, protected/private/role-gated/org-gated/payment-gated routes, or protected endpoints (`requireAuth` / `auth_verify`) are required, an `auth` node (`AuthNode` BetterAuth) MUST exist on the canvas and be wired `auth-out -> auth-in` onto `webApp` (plus `email` / `payments` if needed); (3) `webApp` zones/layouts and all `webPage` routes with interactive `sections[]`, `actions[]`, and appropriate interactable UI components (`componentBindings[]` and/or Studio v2 components per the approved design); (4) backend `service` nodes, endpoints with declarative `pipelineSteps[]`, `db_ref`/cache/storage/messaging/realtime nodes; and (5) all end-to-end edges and structural invariants."
       : planStatus === "schema_approved"
-        ? "STAGE 2 SCOPE ONLY (GraphView Nodes): Verify that (1) Auth, Payments, Email (REQUIRED whenever Magic Link, email verification, email OTP, org invitations, or `email_send` steps are used, wired `injects-plugin-out -> email-plugin-in` onto AuthNode), WebApp zones/layouts, and all WebPages from Confirmed Requirements exist, AND interactive non-auth WebPages have `sections` with `actions` (`event` + declarative `actionSteps[]`, `steps > 0`, no raw `custom_code`) and `stateObjects` covering their stated page functionalities; (2) Backend Services expose ALL `METHOD /path` endpoints needed for every page functionality, external client, and inbound webhook (not just `/health`), each with structured `pipelineSteps[]` (e.g. `auth_verify`, `db_operation`, `return_response`, no raw `custom_code`); and (3) every domain entity table in SchemaView has a `db_ref` (plus Redis/Vector/Storage refs, Kafka, External APIs, LangGraph nodes where applicable). Do NOT fail solely for cross-node edges reserved for Stage 3."
+        ? "STAGE 2 SCOPE ONLY (GraphView Nodes): Verify that (1) Auth, Payments, Email (REQUIRED whenever Magic Link, email verification, email OTP, org invitations, or `email_send` steps are used, wired `injects-plugin-out -> email-plugin-in` onto AuthNode), WebApp zones/layouts, and all WebPages from Confirmed Requirements exist, AND interactive WebPages have `sections` with `actions` (`event` + declarative `actionSteps[]`, `steps > 0`, no raw `custom_code`), `localHooks` (for single-page/section form inputs & ephemeral UI state) and/or `stateObjects` (for shared Zustand `StateStoreNode` state), and appropriate interactable UI components (`componentBindings[]` / Studio v2 components) covering their stated page functionalities; (2) Backend Services expose ALL `METHOD /path` endpoints needed for every page functionality, external client, and inbound webhook (not just `/health`), each with structured `pipelineSteps[]` (e.g. `auth_verify`, `db_operation`, `return_response`, no raw `custom_code`); and (3) every domain entity table in SchemaView has a `db_ref` (plus Redis/Vector/Storage refs, Kafka, External APIs, LangGraph nodes where applicable). Do NOT fail solely for cross-node edges reserved for Stage 3."
         : planStatus === "nodes_approved"
           ? "STAGE 3 & FULL SYSTEM SCOPE (Wiring + End-to-End): Verify that all WebPages, WebPage action -> Service endpoint wires, Service <-> db_ref/Redis/Kafka connections, Auth <-> WebApp connections, and structural invariants are complete and aligned with the user request, requirements, and approved plan."
           : "INCREMENTAL / EDIT SCOPE: Verify that the specific changes requested in the user's latest message are accurately reflected in the live Canvas State without regressions.";

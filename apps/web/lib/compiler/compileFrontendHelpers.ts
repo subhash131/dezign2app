@@ -375,9 +375,11 @@ export function generateHookDeclarationLines(
   options?: { indent?: string; forProvider?: boolean },
 ): HookDeclarationResult {
   const indent = options?.indent ?? "  ";
-  const varName = options?.forProvider
-    ? sanitizeStateVarName(hook.name, "value")
-    : toVarName(hook.name || "hookValue");
+  const rawVarName = toVarName(hook.name || "hookValue");
+  const varName =
+    options?.forProvider || hook.hookType === "useState"
+      ? sanitizeStateVarName(hook.name, "value")
+      : rawVarName;
   const pascal = toPascalCase(varName);
   const tsType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
   const initVal = defaultLiteralForType(hook.valueType, hook.initialValue);
@@ -395,9 +397,12 @@ export function generateHookDeclarationLines(
   switch (hook.hookType) {
     case "useState": {
       reactImports.add("useState");
-      const setter = hook.setterName?.trim()
-        ? toVarName(hook.setterName.trim())
-        : `set${pascal}`;
+      const rawSetter = hook.setterName?.trim() ? toVarName(hook.setterName.trim()) : "";
+      const rawDerivedSetter = `set${toPascalCase(rawVarName)}`;
+      const setter =
+        rawSetter && (varName === rawVarName || rawSetter !== rawDerivedSetter)
+          ? rawSetter
+          : `set${pascal}`;
       const stateType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
       const typeArg = hook.valueType ? `<${stateType}>` : "<unknown>";
       const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "undefined";

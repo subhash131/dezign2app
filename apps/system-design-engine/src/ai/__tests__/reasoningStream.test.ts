@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   extractChunkReasoningAndText,
+  extractVisibleTextFromMessage,
   stripInlineThinkTags,
   ThinkTagStreamSplitter,
 } from "../reasoningStream";
@@ -60,5 +61,24 @@ describe("reasoningStream", () => {
     expect(
       stripInlineThinkTags("<think>hidden plan</think>\nVisible reply"),
     ).toBe("Visible reply");
+  });
+
+  it("extracts visible text from string and multi-block content arrays", () => {
+    expect(
+      extractVisibleTextFromMessage({
+        content: "<think>long reasoning</think>Final answer",
+      }),
+    ).toBe("Final answer");
+
+    expect(
+      extractVisibleTextFromMessage({
+        content: [
+          { type: "thinking", thinking: "Step 1", text: "ignored" },
+          { type: "reasoning", reasoning: "Step 2" },
+          { type: "text", text: "Visible " },
+          { type: "text", text: "output" },
+        ],
+      }),
+    ).toBe("Visible output");
   });
 });

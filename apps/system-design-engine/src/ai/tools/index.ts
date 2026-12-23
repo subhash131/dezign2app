@@ -1,5 +1,11 @@
 import { inspectCanvasGraphTool, patchNodeDataTool, removeGraphElementTool } from "./nodes";
 import {
+  CANVAS_QUERY_TOOLS,
+  getNodeDetailsTool,
+  queryCanvasNodesTool,
+  traverseCanvasGraphTool,
+} from "./canvasQuery";
+import {
   ALL_EDGE_TOOLS,
   connectActionFlowEdgeTool,
   connectDatabaseEdgeTool,
@@ -23,8 +29,12 @@ import {
 import {
   addWebPageActionTool,
   configureAuthTool,
+  configureWebPageRealtimeAndCleanupTool,
   designWebAppAndPagesTool,
+  inspectStudioComponentsTool,
+  inspectStudioTreeTool,
   manageWebAppZoneTool,
+  mutateStudioNodeTool,
   removeWebPageActionTool,
   removeWebPageComponentTool,
   renameWebPageActionTool,
@@ -32,6 +42,8 @@ import {
   upsertEmailNodeTool,
   upsertPageRefTool,
   upsertPaymentsNodeTool,
+  upsertStudioThemeAndComponentsTool,
+  upsertStudioTreeTool,
   upsertWebAppTool,
   upsertWebPageSectionTool,
   upsertWebPageTool,
@@ -71,6 +83,7 @@ import { upsertLangGraphInvokeStepTool } from "./langgraphInvokeStep";
 
 export * from "./shared";
 export * from "./nodes";
+export * from "./canvasQuery";
 export * from "./nodeSchemaContext";
 export * from "./edges";
 export * from "./gatewayAndAuth";
@@ -102,12 +115,18 @@ export const FRONTEND_AND_AUTH_TOOLS = [
   upsertWebAppTool,
   manageWebAppZoneTool,
   upsertWebPageTool,
+  configureWebPageRealtimeAndCleanupTool,
   addWebPageActionTool,
   removeWebPageActionTool,
   removeWebPageComponentTool,
   renameWebPageActionTool,
   upsertWebPageSectionTool,
   upsertPageRefTool,
+  inspectStudioComponentsTool,
+  inspectStudioTreeTool,
+  upsertStudioTreeTool,
+  mutateStudioNodeTool,
+  upsertStudioThemeAndComponentsTool,
   upsertTypesNodeTool,
   upsertStateStoreTool,
   upsertBrowserStorageTool,
@@ -130,6 +149,11 @@ export const FRONTEND_SECTIONS_TOOLS = [
   renameWebPageActionTool,
   upsertWebPageSectionTool,
   upsertPageRefTool,
+  inspectStudioComponentsTool,
+  inspectStudioTreeTool,
+  upsertStudioTreeTool,
+  mutateStudioNodeTool,
+  upsertStudioThemeAndComponentsTool,
   upsertStateStoreTool,
   upsertCustomHookTool,
   connectHookEdgeTool,
@@ -175,6 +199,7 @@ export const UNIVERSAL_WIRING_AND_EDIT_TOOLS = [
  */
 export const allTools = [
   inspectCanvasGraphTool,
+  ...CANVAS_QUERY_TOOLS,
   upsertDatabaseAndEntityTool,
   upsertEntityDbOperationTool,
   upsertRedisInstanceAndSchemaTool,
@@ -208,12 +233,18 @@ export const allTools = [
   upsertWebAppTool,
   manageWebAppZoneTool,
   upsertWebPageTool,
+  configureWebPageRealtimeAndCleanupTool,
   addWebPageActionTool,
   removeWebPageActionTool,
   removeWebPageComponentTool,
   renameWebPageActionTool,
   upsertWebPageSectionTool,
   upsertPageRefTool,
+  inspectStudioComponentsTool,
+  inspectStudioTreeTool,
+  upsertStudioTreeTool,
+  mutateStudioNodeTool,
+  upsertStudioThemeAndComponentsTool,
   upsertStateStoreTool,
   upsertBrowserStorageTool,
   upsertCustomHookTool,

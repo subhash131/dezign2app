@@ -106,6 +106,8 @@ function makeTestState(
     viewportCenter: { x: 0, y: 0 },
     intent: "CHAT",
     canvasStateContext: "",
+    canvasSnapshot: null,
+    canvasRevision: undefined,
     referencedEntities: [],
     phase: 1,
     priorPhasesContext: "",
@@ -3738,5 +3740,71 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     });
     expect(genSpy).not.toHaveBeenCalled();
     expect(expanded[0]?.args?.nodeId).toBe("");
+  });
+
+  it("verifies AuthNode in approved full-design scope, includes auth tools for auth-scoped direct edits, and preserves service missing-auth audit warnings", async () => {
+    const prompt = buildVerificationPrompt({
+      latestUserMessage: "approve",
+      functionalRequirements: ["Users must sign in with BetterAuth before accessing /dashboard"],
+      nonFunctionalRequirements: [],
+      assumptions: [],
+      planStatus: "approved",
+      approvedPlanContent: "### Design\n- BetterAuth + WebApp + /dashboard",
+      currentCanvasState: "WebApp webapp_1 (no auth node)",
+      recentToolOutput: "",
+      auditWarnings: [],
+      isDirectCanvasEdit: false,
+    });
+    expect(prompt).toContain("FULL APPROVED DESIGN SCOPE");
+    expect(prompt).toContain("AuthNode");
+    expect(prompt).not.toContain("STAGE 1 SCOPE ONLY");
+
+    const filteredServiceWarnings = filterAuditWarningsForDirectEdit(
+      [
+        'Service "svc_1" endpoint GET /me (`ep_1`) requires authentication (`requireAuth` / `auth_verify`), but no `auth` node (BetterAuth) exists on the canvas; call `configure_auth` or `upsert_auth_node`.',
+      ],
+      { isWebPageOrAuthEdit: false },
+    );
+    expect(filteredServiceWarnings).toHaveLength(1);
+
+    let boundToolNames: string[] = [];
+    const builderLlm = createStubChatModel();
+    vi.spyOn(builderLlm, "bindTools").mockImplementation((tools) => {
+      boundToolNames = Array.isArray(tools)
+        ? tools
+            .map((t) => ("name" in t && typeof t.name === "string" ? t.name : ""))
+            .filter(Boolean)
+        : [];
+      return builderLlm;
+    });
+    vi.spyOn(builderLlm, "invoke").mockResolvedValue(
+      new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "tc_auth",
+            name: "configure_auth",
+            args: { label: "BetterAuth" },
+          },
+        ],
+      }),
+    );
+
+    const nodes = createAgentNodes(builderLlm);
+    await nodes.canvasAgent(
+      makeTestState({
+        directCanvasEdit: true,
+        directEditDomains: ["webApp", "webPage"],
+        messages: [
+          new HumanMessage(
+            "add a private /dashboard page for any signed-in users showing user profile",
+          ),
+        ],
+      }),
+      {},
+    );
+    expect(boundToolNames).toContain("configure_auth");
+    expect(boundToolNames).toContain("upsert_auth_node");
+    expect(boundToolNames).toContain("upsert_web_app");
   });
 });

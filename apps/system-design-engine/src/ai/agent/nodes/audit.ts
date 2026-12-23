@@ -18,9 +18,20 @@ import {
   snapshotToCanvasRecords,
 } from "../../tools";
 import {
+  isApiRoutePath,
+  isBetterAuthBuiltinEndpointRoute,
+} from "../../tools/routeNaming";
+import {
   isHookNodeAccessibleToPage,
   validateHookActionSteps,
 } from "../../tools/hookHelpers";
+import {
+  auditAuthWebPageStructure,
+  detectAuthPageDomainPollution,
+  isAuthRoutePage,
+  isPlaceholderApiCallRoute,
+  readApiCallStepRoute,
+} from "../../tools/gateway-and-auth/web-page/authPageGuard";
 import { findUnmappedDbOperationArgs } from "../../tools/dbOperationBindings";
 import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
@@ -90,18 +101,27 @@ export function auditCanvasInvariants(
     }
   }
 
-  // 2. Check WebApp protected zones without AuthNode
+  // 2. Check WebApp protected zones / authMode without AuthNode
+  const authNodes = nodes.filter((n) => n.type === "auth");
+  const authNodeIds = new Set(authNodes.map((n) => n.id));
   for (const app of nodes.filter((n) => n.type === "webApp")) {
     const zones = readZonesFromData(app.data?.zones);
     const hasProtectedZone = zones.some((z) => z.accessType === "protected");
+    const appAuthMode = typeof app.data?.authMode === "string" ? app.data.authMode : "none";
+    const requiresAuth =
+      hasProtectedZone ||
+      appAuthMode === "better_auth" ||
+      appAuthMode === "connected_auth_node";
     const hasAuthEdge = edges.some(
       (e) =>
-        (e.target === app.id && nodes.find((n) => n.id === e.source)?.type === "auth") ||
-        (e.source === app.id && nodes.find((n) => n.id === e.target)?.type === "auth"),
+        (e.target === app.id && authNodeIds.has(e.source)) ||
+        (e.source === app.id && authNodeIds.has(e.target)),
     );
-    if (hasProtectedZone && !app.data?.authNodeId && !hasAuthEdge) {
+    const hasValidAuthNodeId =
+      typeof app.data?.authNodeId === "string" && authNodeIds.has(app.data.authNodeId);
+    if (requiresAuth && !hasValidAuthNodeId && !hasAuthEdge) {
       warnings.push(
-        `WebApp "${app.id}" has protected zones but no connected \`auth\` node (\`auth-out\` -> \`auth-in\`).`,
+        `WebApp "${app.id}" requires authentication (protected zones / authMode="${appAuthMode}") but has no connected \`auth\` node (\`auth-out\` -> \`auth-in\`); call \`configure_auth\` or \`upsert_auth_node\`.`,
       );
     }
 
@@ -271,6 +291,18 @@ export function auditCanvasInvariants(
     );
   }
   for (const page of webPages) {
+    const pageRoute = String(page.data?.route || page.data?.label || "");
+    if (!page.data?.isLayout && isApiRoutePath(pageRoute)) {
+      warnings.push(
+        `WebPage "${page.id}" (${pageRoute}) uses an \`/api/*\` path, which is an API route handler rather than a Next.js UI page; remove it with \`remove_graph_element\` (Better Auth automatically generates \`/api/auth/[...all]/route.ts\` when \`AuthNode\` connects to \`WebAppNode\`).`,
+      );
+    }
+    const pageAccess = String(page.data?.accessType || "public");
+    if ((Boolean(page.data?.requireAuth) || pageAccess !== "public") && authNodes.length === 0) {
+      warnings.push(
+        `Protected WebPage "${page.id}" (${page.data?.route || page.data?.label || ""}) requires authentication (${pageAccess}), but no \`auth\` node (BetterAuth) exists on the canvas; call \`configure_auth\` or \`upsert_auth_node\`.`,
+      );
+    }
     const connected = edges.some(
       (e) =>
         (e.target === page.id && nodes.find((n) => n.id === e.source)?.type === "webApp") ||
@@ -293,8 +325,22 @@ export function auditCanvasInvariants(
         const actLabel = typeof act.name === "string" && act.name ? act.name : act.id;
         for (const step of act.actionSteps) {
           if (!isObjectRecord(step) || step.type !== "api_call") continue;
+          const stepRoute = readApiCallStepRoute(step);
+          if (isPlaceholderApiCallRoute(stepRoute)) {
+            warnings.push(
+              `WebPage "${page.id}" action "${actLabel}" (${act.id}) has a placeholder or built-in \`api_call\` route "${String(stepRoute)}"; remove the stray \`api_call\` (Better Auth \`type: "auth"\` steps handle \`/api/auth/*\` automatically) or target a real Service endpoint route.`,
+            );
+            continue;
+          }
           const matchedEp = findMatchingServiceEndpointForApiCall(step, nodes, endpoints);
-          if (!matchedEp) continue;
+          if (!matchedEp) {
+            if (!step.endpointId && !step.serviceNodeId && !stepRoute) {
+              warnings.push(
+                `WebPage "${page.id}" action "${actLabel}" (${act.id}) has an unconfigured \`api_call\` step with no target \`endpointId\`/\`serviceNodeId\` or route; bind a real Service endpoint or remove the stray \`api_call\`.`,
+              );
+            }
+            continue;
+          }
           const expectedSrcHandle = getWebPageActionOutHandle(act.id);
           const expectedTgtHandle = getEndpointInHandle(matchedEp.id);
           const hasEdge = edges.some(
@@ -333,14 +379,29 @@ export function auditCanvasInvariants(
       );
     }
 
-    // 5. Check endpoint pipeline steps for unmapped args, missing EmailNode, and endpoint contract / LangGraph mismatches
+    // 5. Check endpoint pipeline steps for unmapped args, missing AuthNode/EmailNode, redundant Better Auth routes, and endpoint contract / LangGraph mismatches
+    const hasBetterAuthNode = authNodes.some(
+      (n) => typeof n.data?.framework !== "string" || n.data.framework === "better_auth",
+    );
     const svcEndpoints = (snapshot.endpoints || []).filter((ep) => ep.nodeId === svc.id);
     for (const ep of svcEndpoints) {
+      if (hasBetterAuthNode && isBetterAuthBuiltinEndpointRoute(ep.name)) {
+        warnings.push(
+          `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) duplicates Better Auth's built-in \`/api/auth/[...all]\` handler; remove it and use \`AuthNode\` + \`type: "auth"\` (\`authClient.*\`) WebPage steps instead.`,
+        );
+      }
       const steps = Array.isArray(ep.pipelineSteps)
         ? (ep.pipelineSteps as PipelineStepDraft[])
         : [];
-      for (const step of flattenAllPipelineSteps(steps)) {
-        if (step.enabled === false) continue;
+      const enabledSteps = flattenAllPipelineSteps(steps).filter((s) => s.enabled !== false);
+      const needsAuthNodeForEndpoint =
+        Boolean(ep.requireAuth) || enabledSteps.some((s) => s.type === "auth_verify");
+      if (needsAuthNodeForEndpoint && authNodes.length === 0) {
+        warnings.push(
+          `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) requires authentication (\`requireAuth\` / \`auth_verify\`), but no \`auth\` node (BetterAuth) exists on the canvas; call \`configure_auth\` or \`upsert_auth_node\`.`,
+        );
+      }
+      for (const step of enabledSteps) {
         if (step.type === "email_send") {
           const hasEmailNode = nodes.some((n) => n.type === "email");
           if (!hasEmailNode) {
@@ -726,6 +787,57 @@ export function auditCanvasInvariants(
           );
         }
       }
+
+      const authPollution = detectAuthPageDomainPollution({
+        page: n,
+        stateNames: (n.data?.sections ?? []).flatMap((sec) =>
+          (sec.stateObjects ?? []).map((st) => String(st.name || "")),
+        ),
+        hookNames: [
+          ...(Array.isArray(n.data?.localHooks) ? n.data.localHooks.map((h) => String(h.name || "")) : []),
+          ...(n.data?.sections ?? []).flatMap((sec) =>
+            Array.isArray(sec.localHooks) ? sec.localHooks.map((h) => String(h.name || "")) : [],
+          ),
+        ],
+        actionNames: (n.data?.sections ?? []).flatMap((sec) =>
+          (sec.actions ?? []).map((act) => String(act.name || "")),
+        ),
+        componentTypes: (n.data?.sections ?? []).flatMap((sec) =>
+          (sec.componentBindings ?? []).map((cb) => String(cb.componentType || "")),
+        ),
+        actionStepTypes: (n.data?.sections ?? []).flatMap((sec) =>
+          (sec.actions ?? []).flatMap((act) =>
+            (act.actionSteps ?? []).map((st) => String((st as { type?: unknown }).type || "")),
+          ),
+        ),
+      });
+      if (!authPollution.ok) {
+        warnings.push(authPollution.message);
+      }
+
+      if (isAuthRoutePage(n)) {
+        const authSections = n.data?.sections ?? [];
+        const hasAuthAction = authSections.some((sec) =>
+          (sec.actions ?? []).some((act) =>
+            (act.actionSteps ?? []).some(
+              (st) => (st as { type?: unknown }).type === "auth",
+            ),
+          ),
+        );
+        const hasCustomBindingsOrState = authSections.some(
+          (sec) =>
+            (sec.componentBindings?.length ?? 0) > 0 ||
+            (sec.localHooks?.length ?? 0) > 0 ||
+            (sec.stateObjects?.length ?? 0) > 0,
+        );
+        if (hasCustomBindingsOrState && !hasAuthAction) {
+          const authPageLabel = String(n.data?.route || n.data?.label || n.id);
+          warnings.push(
+            `Auth WebPage "${authPageLabel}" (${n.id}) defines section UI/state/hooks without any \`type: "auth"\` action (\`signInEmail\`, \`signUpEmail\`, \`signInSocial\`). Configure a declarative \`type: "auth"\` submit action via \`upsert_web_page_section\` or \`add_web_page_action\` (and remove stray non-auth hooks) so login/signup actually submits to Better Auth.`,
+          );
+        }
+        warnings.push(...auditAuthWebPageStructure(n));
+      }
     }
     if (n.type === "hook") {
       const hookScope = n.data?.scope === "app" ? "app" : "zone";
@@ -1085,16 +1197,25 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("webrtcEnabled") ||
       w.includes("webrtc_emit") ||
       w.includes("WebRTC listener") ||
+      w.includes("requires authentication (`requireAuth` / `auth_verify`)") ||
+      w.includes("no `auth` node (BetterAuth) exists") ||
+      w.includes("uses an `/api/*` path") ||
+      w.includes("duplicates Better Auth's built-in") ||
       w.includes("HookNode") ||
       w.includes("`hookRefs`") ||
       w.includes("`hook_call`") ||
-      w.includes("localHooks")
+      w.includes("localHooks") ||
+      w.includes("placeholder or built-in `api_call` route") ||
+      w.includes("unconfigured `api_call` step") ||
+      w.includes("duplicate `") ||
+      w.includes("no `input` component bindings")
     ) {
       return true;
     }
     if (!options.isWebPageOrAuthEdit) return false;
     return (
       w.includes("has protected zones") ||
+      w.includes("requires authentication (protected zones") ||
       w.includes("Protected WebPage") ||
       w.includes("role-gated pages") ||
       w.includes("org-gated pages") ||

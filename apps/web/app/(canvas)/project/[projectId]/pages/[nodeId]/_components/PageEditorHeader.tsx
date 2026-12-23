@@ -4,21 +4,13 @@ import React from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
-  ExternalLink,
-  RefreshCw,
   Sparkles,
   Pencil,
   Code2,
-  Globe,
-  Columns2,
   Terminal,
   FolderSync,
-  Play,
   Layers,
-  CheckCircle2,
-  XCircle,
   Folder,
-  LayoutGrid,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
@@ -58,22 +50,15 @@ export function PageEditorHeader({
   projectName,
   pageName,
   pageRoute,
-  previewUrl,
   hasCustomCode,
-  viewMode,
-  onChangeViewMode,
   outputDir,
   onPickDirectory,
-  isServerRunning,
-  onStartDevServer,
   explorerOpen,
   onToggleExplorer,
   terminalOpen,
   onToggleTerminal,
   aiPanelOpen,
   onToggleAiPanel,
-  onReloadPreview,
-  onReset,
 }: PageEditorHeaderProps) {
   const folderName = outputDir
     ? outputDir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || outputDir
@@ -138,116 +123,6 @@ export function PageEditorHeader({
               AI-Customized
             </Badge>
           )}
-        </div>
-      </div>
-
-      {/* Center: View Mode Segmented Controls + Dev Server Status */}
-      <div className="flex items-center gap-2">
-        {/* View Mode Toggle: Design | Code | Split | Preview */}
-        <div className="flex items-center bg-sidebar-accent/80 border border-sidebar-border rounded-lg p-0.5 text-xs">
-          <button
-            type="button"
-            onClick={() => onChangeViewMode("design")}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
-              viewMode === "design"
-                ? "bg-sidebar text-foreground shadow-sm font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Design</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onChangeViewMode("code")}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-all ${
-              viewMode === "code"
-                ? "bg-sidebar text-foreground shadow-sm font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Code2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Code</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onChangeViewMode("split")}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-all ${
-              viewMode === "split"
-                ? "bg-sidebar text-foreground shadow-sm font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Columns2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Split</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onChangeViewMode("preview")}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-all ${
-              viewMode === "preview"
-                ? "bg-sidebar text-foreground shadow-sm font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Globe className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Preview</span>
-          </button>
-        </div>
-
-        {/* Dev Server Status & Quick Run */}
-        <div className="hidden lg:flex items-center gap-1.5 pl-2 border-l border-sidebar-border">
-          {isServerRunning === true ? (
-            <div className="flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[11px]">
-              <CheckCircle2 className="w-3 h-3" />
-              <span>Dev Server Online</span>
-            </div>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onStartDevServer}
-              className="h-7 px-2 text-[11px] border-amber-500/30 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 hover:text-amber-300 gap-1.5"
-            >
-              <Play className="w-3 h-3 fill-current" />
-              <span>Start Server</span>
-            </Button>
-          )}
-
-          {/* Quick Preview Reload */}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 text-muted-foreground hover:text-foreground rounded"
-                onClick={onReloadPreview}
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Reload Live Preview</TooltipContent>
-          </Tooltip>
-
-          {/* Open Preview External */}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 text-muted-foreground hover:text-foreground rounded"
-                asChild
-              >
-                <a href={previewUrl} target="_blank" rel="noreferrer">
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Open Preview in New Tab ({previewUrl})</TooltipContent>
-          </Tooltip>
         </div>
       </div>
 

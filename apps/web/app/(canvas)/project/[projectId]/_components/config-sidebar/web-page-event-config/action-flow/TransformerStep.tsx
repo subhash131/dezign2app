@@ -78,8 +78,8 @@ export const TransformerStep: React.FC<TransformerStepProps> = ({
   const priorSteps = useMemo(() => allSteps.slice(0, stepIndex), [allSteps, stepIndex]);
 
   const mappingCtx = useMemo(
-    () => extractPageMappingContext(allNodes, webPageNodeId),
-    [allNodes, webPageNodeId],
+    () => extractPageMappingContext(allNodes, webPageNodeId, [], { actionId }),
+    [allNodes, webPageNodeId, actionId],
   );
 
   // Available canvas transformer nodes
@@ -686,6 +686,7 @@ export const TransformerStep: React.FC<TransformerStepProps> = ({
                     stepIndex={stepIndex}
                     endpoints={endpoints}
                     webPageNodeId={webPageNodeId}
+                    actionId={actionId}
                     incomingPaths={incomingPaths}
                     isItemScoped={isItemScoped}
                     itemKeyField={itemKeyField}

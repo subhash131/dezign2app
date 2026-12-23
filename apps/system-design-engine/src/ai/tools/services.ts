@@ -26,6 +26,7 @@ import {
 } from "./shared";
 import {
   extractHumanConversationText,
+  isBetterAuthBuiltinEndpointRoute,
   sanitizeServiceEndpointRoute,
 } from "./routeNaming";
 import type {
@@ -500,7 +501,7 @@ export const upsertServiceTool = tool(
   {
     name: "upsert_service",
     description:
-      "Create or update a backend API ServiceNode (`type: 'service'`: Express, FastAPI, Go, or a standalone headless Next.js API server) with automatic unique port allocation (3001+) and optional default `/health` endpoint. NEVER use this for the Next.js v16 WebApp frontend with public/private routing zones or WebPages — use `design_web_app_and_pages` or `upsert_web_app` (`type: 'webApp'`, port 3000) instead.",
+      "Create or update a TypeScript backend API ServiceNode (`type: 'service'`: Express.js or a standalone headless Next.js API server) with automatic unique port allocation (3001+) and optional default `/health` endpoint. NEVER use this for the Next.js v16 WebApp frontend with public/private routing zones or WebPages — use `design_web_app_and_pages` or `upsert_web_app` (`type: 'webApp'`, port 3000) instead.",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z
@@ -510,7 +511,7 @@ export const upsertServiceTool = tool(
       techStack: z
         .enum(["express", "fastapi", "nextjs", "go"])
         .optional()
-        .describe("Backend runtime. 'nextjs' here means a standalone Next.js API-only backend server, NOT a WebAppNode."),
+        .describe("TypeScript backend runtime (use 'express' or standalone 'nextjs' API-only server, NOT a WebAppNode)."),
       techVersion: z.enum(["4.x", "0.110.x", "16.x", "1.23"]).optional(),
       port: z.number().optional().describe("Backend HTTP port (auto-allocated from 3001+ if omitted)"),
       interServiceProtocol: z.enum(["http", "grpc"]).optional(),
@@ -544,6 +545,18 @@ export const upsertServiceEndpointTool = tool(
     const endpointRoute = sanitizedInputRoute || existingEp?.name;
     if (!endpointRoute) {
       return `Error: \`route\` is required when creating a new endpoint (or pass an existing \`endpointId\` to update).`;
+    }
+    const hasBetterAuthNode = nodes.some(
+      (n) =>
+        n.type === "auth" &&
+        (typeof n.data?.framework !== "string" || n.data.framework === "better_auth"),
+    );
+    if (hasBetterAuthNode && !existingEp && isBetterAuthBuiltinEndpointRoute(endpointRoute)) {
+      return JSON.stringify({
+        ok: false,
+        error: "redundant_better_auth_endpoint",
+        message: `Cannot create custom endpoint "${endpointRoute}" on ServiceNode "${serviceNode.id}" because Better Auth (\`AuthNode\`) already handles sign-in, sign-up, sign-out, OAuth callbacks, and session retrieval automatically via \`app/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`) and \`authClient.*\` (\`type: "auth"\` WebPage action steps). Only create \`ServiceNode\` endpoints for application/domain business APIs.`,
+      });
     }
     const endpointMethod = input.method || existingEp?.type || "GET";
 

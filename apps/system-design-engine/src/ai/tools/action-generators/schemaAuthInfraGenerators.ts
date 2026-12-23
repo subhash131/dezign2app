@@ -1,33 +1,50 @@
 import {
+  accountLinkingPolicySchema,
+  additionalAuthTableConfigSchema,
+  authHookConfigSchema,
+  authRevocationCheckSchema,
+  betterAuthJwtConfigSchema,
+  betterAuthSecondaryStorageSchema,
   customTypeItemSchema,
   databaseDataSchema,
   DEFAULT_AUTH_FRAMEWORK,
   DEFAULT_BETTER_AUTH_VERSION,
   emailCapabilitiesSchema,
+  emailPasswordConfigSchema,
   emailTemplateConfigSchema,
   entityColumnSchema,
   entityDataSchema,
   kafkaDataSchema,
+  orgInvitationsConfigSchema,
   paymentsCapabilitiesSchema,
   paymentsPlanConfigSchema,
   pipelineStepInputBindingSchema,
+  rbacConfigSchema,
   redisCacheDataSchema,
+  sessionConfigSchema,
   storageDataSchema,
   targetedCanvasElementsInputSchema,
   typesNodeDataSchema,
   vectorDbRefDataSchema,
 } from "@workspace/canvas";
 import { z } from "zod";
-import { sliceBackendContext, sliceSchemaContext } from "./canvasSlice";
+import { sliceAuthAndWebAppContext, sliceBackendContext, sliceSchemaContext } from "./canvasSlice";
 import {
   extractAnchorDetails,
   findEndpointOnCanvas,
   findNodeByIdOrName,
   hasNonEmptyArrayProp,
   hasNonEmptyStringProp,
+  hasObjectProp,
   invokeSemanticGenerator,
 } from "./generatorRuntime";
+import {
+  getNodeDetailsSchema,
+  queryCanvasNodesSchema,
+  traverseCanvasGraphSchema,
+} from "../canvasQuery";
 import { defineActionGenerator, type ActionBodyGenerator } from "./types";
+import { safeParseAuthoritativeNodeData } from "../convexSchemaAdapter";
 
 // ─── 1. inspect_canvas_graph ──────────────────────────────────────────────────
 
@@ -149,10 +166,12 @@ export const upsertDatabaseAndEntityGenerator = defineActionGenerator({
       findNodeByIdOrName(nodes, "database", intentArgs.databaseNodeId, intentArgs.databaseLabel) ??
       nodes.find((n) => {
         if (n.type !== "database") return false;
-        const parsed = databaseDataSchema.safeParse(n.data);
+        const parsed = safeParseAuthoritativeNodeData("database", n.data, databaseDataSchema);
         return !parsed.success || parsed.data.dbEngine !== "redis";
       });
-    const parsedDb = existingDb ? databaseDataSchema.safeParse(existingDb.data) : undefined;
+    const parsedDb = existingDb
+      ? safeParseAuthoritativeNodeData("database", existingDb.data, databaseDataSchema)
+      : undefined;
     const defaultEngine =
       intentArgs.dbEngine ??
       (parsedDb?.success &&
@@ -183,7 +202,9 @@ export const upsertDatabaseAndEntityGenerator = defineActionGenerator({
 
     const fallbackEntities = (intentArgs.tableNames ?? []).map((name) => {
       const matched = findNodeByIdOrName(nodes, "entity", undefined, name);
-      const parsedEnt = matched ? entityDataSchema.safeParse(matched.data) : undefined;
+      const parsedEnt = matched
+        ? safeParseAuthoritativeNodeData("entity", matched.data, entityDataSchema)
+        : undefined;
       return {
         ...(matched ? { nodeId: matched.id } : {}),
         label: name,
@@ -354,12 +375,12 @@ export const upsertTypesNodeGenerator = defineActionGenerator({
       (scope === "global"
         ? nodes.find((n) => {
             if (n.type !== "types") return false;
-            const parsed = typesNodeDataSchema.safeParse(n.data);
+            const parsed = safeParseAuthoritativeNodeData("types", n.data, typesNodeDataSchema);
             return parsed.success && !parsed.data.isPackageNode && n.id !== "types-entity-schemas";
           })
         : undefined);
     const parsedExisting = existingTypesNode
-      ? typesNodeDataSchema.safeParse(existingTypesNode.data)
+      ? safeParseAuthoritativeNodeData("types", existingTypesNode.data, typesNodeDataSchema)
       : undefined;
 
     const semantic = await invokeSemanticGenerator({
@@ -423,12 +444,16 @@ const authOutputSchema = z.object({
   plugins: z.array(z.string()).optional(),
   databaseId: z.string().optional(),
   dbAdapter: z.string().optional(),
+  additionalUserTables: z.array(additionalAuthTableConfigSchema).optional(),
+  additionalTables: z.array(additionalAuthTableConfigSchema).optional(),
   emailPasswordEnabled: z.boolean().optional(),
   emailPasswordRequireVerification: z.boolean().optional(),
+  emailPassword: emailPasswordConfigSchema.partial().optional(),
   oauthProviders: z.array(z.string()).optional(),
   magicLink: z.boolean().optional(),
   passkey: z.boolean().optional(),
   twoFactor: z.boolean().optional(),
+  accountLinking: accountLinkingPolicySchema.optional(),
   organization: z
     .object({
       enabled: z.boolean().optional(),
@@ -436,15 +461,15 @@ const authOutputSchema = z.object({
       teams: z.boolean().optional(),
       multiOrg: z.boolean().optional(),
       invitations: z.boolean().optional(),
+      invitationsConfig: orgInvitationsConfigSchema.optional(),
     })
     .optional(),
-  rbac: z
-    .object({
-      roles: z.array(z.string()).optional(),
-      defaultRole: z.string().optional(),
-      adminRoles: z.array(z.string()).optional(),
-    })
-    .optional(),
+  rbac: rbacConfigSchema.optional(),
+  session: sessionConfigSchema.optional(),
+  secondaryStorage: betterAuthSecondaryStorageSchema.optional(),
+  jwtConfig: betterAuthJwtConfigSchema.optional(),
+  revocationCheck: authRevocationCheckSchema.optional(),
+  hooks: z.array(authHookConfigSchema).optional(),
   redirects: authRedirectsSchema,
   serviceAuthStrategy: z.enum(["auto", "jwks", "db", "http"]).optional(),
   trustedOrigins: z.array(z.string()).optional(),
@@ -468,7 +493,11 @@ function makeAuthGenerator(toolName: "configure_auth" | "upsert_auth_node"): Act
     hasRequiredStructure: (raw) =>
       hasNonEmptyStringProp(raw, "framework") ||
       hasNonEmptyArrayProp(raw, "plugins") ||
-      hasNonEmptyArrayProp(raw, "oauthProviders"),
+      hasNonEmptyArrayProp(raw, "oauthProviders") ||
+      hasObjectProp(raw, "session") ||
+      hasObjectProp(raw, "rbac") ||
+      hasObjectProp(raw, "organization") ||
+      hasNonEmptyArrayProp(raw, "hooks"),
     generate: async (ctx) => {
       const { intentArgs, nodes, llm, config } = ctx;
       const existingAuth =
@@ -484,8 +513,8 @@ function makeAuthGenerator(toolName: "configure_auth" | "upsert_auth_node"): Act
         toolName,
         semanticSchema: authOutputSchema.omit({ nodeId: true, webAppNodeId: true, databaseId: true }),
         systemPrompt:
-          "Configure BetterAuth v1.6 settings (plugins, emailPassword, oauthProviders, rbac, organization, redirects, serviceAuthStrategy) from the requirements.",
-        userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceSchemaContext(nodes)}`,
+          "Configure BetterAuth v1.6 settings matching AuthConfig sections: plugins, emailPassword (enabled, requireVerification, password rules/rateLimit), oauthProviders, magicLink, passkey, twoFactor, accountLinking, rbac, organization (and invitationsConfig), session (lifetime, cookieCache, claims), secondaryStorage (Redis), jwtConfig, serviceAuthStrategy, revocationCheck, trustedOrigins, redirects, and hooks[].",
+        userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceAuthAndWebAppContext(nodes)}\n\n${sliceSchemaContext(nodes)}`,
         config,
       });
 
@@ -493,13 +522,21 @@ function makeAuthGenerator(toolName: "configure_auth" | "upsert_auth_node"): Act
         ...(existingAuth ? { nodeId: existingAuth.id } : {}),
         ...(existingWebApp ? { webAppNodeId: existingWebApp.id } : {}),
         ...(existingDb ? { databaseId: existingDb.id } : {}),
-        framework: DEFAULT_AUTH_FRAMEWORK,
-        version: DEFAULT_BETTER_AUTH_VERSION,
-        dbAdapter: "drizzle",
-        autoProvisionAuthTables: true,
-        emailPasswordEnabled: true,
+        ...(!existingAuth
+          ? {
+              framework: DEFAULT_AUTH_FRAMEWORK,
+              version: DEFAULT_BETTER_AUTH_VERSION,
+              dbAdapter: "drizzle",
+              autoProvisionAuthTables: true,
+              emailPasswordEnabled: true,
+            }
+          : {}),
         ...semantic,
-        label: semantic?.label ?? intentArgs.label ?? "BetterAuth",
+        label:
+          semantic?.label ??
+          intentArgs.label ??
+          (typeof existingAuth?.data?.label === "string" ? existingAuth.data.label : undefined) ??
+          "BetterAuth",
       };
     },
   });
@@ -711,7 +748,9 @@ export const upsertDbRefGenerator = defineActionGenerator({
       findNodeByIdOrName(nodes, "entity", semantic?.entityNodeId ?? matchedEntity?.id, intentArgs.tableName) ??
       matchedEntity ??
       nodes.find((n) => n.type === "entity");
-    const parsedEntity = finalEntity ? entityDataSchema.safeParse(finalEntity.data) : undefined;
+    const parsedEntity = finalEntity
+      ? safeParseAuthoritativeNodeData("entity", finalEntity.data, entityDataSchema)
+      : undefined;
     const entityLabel = parsedEntity?.success ? parsedEntity.data.label : "Table Ref";
     const databaseId = parsedEntity?.success ? parsedEntity.data.databaseId : undefined;
 
@@ -769,7 +808,9 @@ export const upsertRedisCacheRefGenerator = defineActionGenerator({
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
     const existing = findNodeByIdOrName(nodes, "redis-cache", intentArgs.nodeId);
-    const parsedExisting = existing ? redisCacheDataSchema.safeParse(existing.data) : undefined;
+    const parsedExisting = existing
+      ? safeParseAuthoritativeNodeData("redis-cache", existing.data, redisCacheDataSchema)
+      : undefined;
     const schemaNode =
       findNodeByIdOrName(nodes, "redis_schema", intentArgs.redisSchemaNodeId) ??
       nodes.find((n) => n.type === "redis_schema");
@@ -828,12 +869,14 @@ export const upsertVectorDbRefGenerator = defineActionGenerator({
   generate: async (ctx) => {
     const { intentArgs, nodes, llm, config } = ctx;
     const existing = findNodeByIdOrName(nodes, "vector_db_ref", intentArgs.nodeId);
-    const parsedExisting = existing ? vectorDbRefDataSchema.safeParse(existing.data) : undefined;
+    const parsedExisting = existing
+      ? safeParseAuthoritativeNodeData("vector_db_ref", existing.data, vectorDbRefDataSchema)
+      : undefined;
     const vectorEntity =
       findNodeByIdOrName(nodes, "entity", intentArgs.collectionEntityId) ??
       nodes.find((n) => {
         if (n.type !== "entity") return false;
-        const p = entityDataSchema.safeParse(n.data);
+        const p = safeParseAuthoritativeNodeData("entity", n.data, entityDataSchema);
         return p.success && p.data.dbType === "vector";
       });
 
@@ -903,7 +946,9 @@ export const upsertStorageAndOpRefGenerator = defineActionGenerator({
     const existing =
       findNodeByIdOrName(nodes, "storage", intentArgs.storageNodeId, intentArgs.label) ??
       nodes.find((n) => n.type === "storage");
-    const parsedExisting = existing ? storageDataSchema.safeParse(existing.data) : undefined;
+    const parsedExisting = existing
+      ? safeParseAuthoritativeNodeData("storage", existing.data, storageDataSchema)
+      : undefined;
 
     const semantic = await invokeSemanticGenerator({
       llm,
@@ -996,7 +1041,9 @@ export const upsertKafkaAndEventsGenerator = defineActionGenerator({
     const existing =
       findNodeByIdOrName(nodes, "kafka", intentArgs.nodeId, intentArgs.label) ??
       nodes.find((n) => n.type === "kafka");
-    const parsedExisting = existing ? kafkaDataSchema.safeParse(existing.data) : undefined;
+    const parsedExisting = existing
+      ? safeParseAuthoritativeNodeData("kafka", existing.data, kafkaDataSchema)
+      : undefined;
 
     const semantic = await invokeSemanticGenerator({
       llm,
@@ -1091,8 +1138,35 @@ export const upsertExternalApiGenerator = defineActionGenerator({
   },
 });
 
+export const queryCanvasNodesGenerator = defineActionGenerator({
+  toolName: "query_canvas_nodes",
+  intentSchema: queryCanvasNodesSchema,
+  outputSchema: queryCanvasNodesSchema,
+  hasRequiredStructure: () => true,
+  generate: async ({ intentArgs }) => intentArgs,
+});
+
+export const getNodeDetailsGenerator = defineActionGenerator({
+  toolName: "get_node_details",
+  intentSchema: getNodeDetailsSchema,
+  outputSchema: getNodeDetailsSchema,
+  hasRequiredStructure: () => true,
+  generate: async ({ intentArgs }) => intentArgs,
+});
+
+export const traverseCanvasGraphGenerator = defineActionGenerator({
+  toolName: "traverse_canvas_graph",
+  intentSchema: traverseCanvasGraphSchema,
+  outputSchema: traverseCanvasGraphSchema,
+  hasRequiredStructure: () => true,
+  generate: async ({ intentArgs }) => intentArgs,
+});
+
 export const SCHEMA_AUTH_INFRA_GENERATORS: ActionBodyGenerator[] = [
   inspectCanvasGraphGenerator,
+  queryCanvasNodesGenerator,
+  getNodeDetailsGenerator,
+  traverseCanvasGraphGenerator,
   upsertDatabaseAndEntityGenerator,
   upsertRedisInstanceAndSchemaGenerator,
   upsertTypesNodeGenerator,

@@ -95,6 +95,10 @@ const STEP_TYPE_ALIAS_MAP: Record<string, string> = {
   dispatch_hook: "hook_call",
   use_hook: "hook_call",
   hook_invoke: "hook_call",
+  better_auth: "auth",
+  betterauth: "auth",
+  auth_client: "auth",
+  auth_action: "auth",
   branch: "condition",
   if: "condition",
   check: "condition",
@@ -279,6 +283,19 @@ function normalizeActionStepItem(raw: unknown): unknown {
     const normalized = normalizeFieldSource(next.hookValueSource);
     if (normalized) next.hookValueSource = normalized;
     else delete next.hookValueSource;
+  }
+
+  for (const authSrcKey of [
+    "authEmailSource",
+    "authPasswordSource",
+    "authNameSource",
+    "authOrgIdSource",
+  ] as const) {
+    if (next[authSrcKey] !== undefined) {
+      const normalized = normalizeFieldSource(next[authSrcKey]);
+      if (normalized) next[authSrcKey] = normalized;
+      else delete next[authSrcKey];
+    }
   }
 
   const parsedHookBindings = parseJsonIfString(next.hookBindings);
@@ -475,6 +492,39 @@ export function normalizeUpsertWebPageSectionInput(raw: unknown): unknown {
       }
       const parsedProps = parseJsonIfString(nc.propMappings ?? nc.props);
       if (isPlainObject(parsedProps)) {
+        const rawExtra = parseJsonIfString(parsedProps.extraProps);
+        if (isPlainObject(rawExtra)) {
+          const normalizedExtra: Record<string, unknown> = {};
+          for (const [k, rawVal] of Object.entries(rawExtra)) {
+            const key = k.trim();
+            if (!key) continue;
+            if (isPlainObject(rawVal) && typeof rawVal.mode === "string") {
+              normalizedExtra[key] = {
+                ...rawVal,
+                value: rawVal.value !== undefined ? String(rawVal.value) : "",
+              };
+            } else if (typeof rawVal === "boolean") {
+              normalizedExtra[key] = {
+                mode: "inline",
+                value: rawVal ? "true" : "false",
+                valueType: "boolean",
+              };
+            } else if (typeof rawVal === "number") {
+              normalizedExtra[key] = {
+                mode: "inline",
+                value: String(rawVal),
+                valueType: "number",
+              };
+            } else if (typeof rawVal === "string") {
+              normalizedExtra[key] = {
+                mode: "inline",
+                value: rawVal,
+                valueType: "string",
+              };
+            }
+          }
+          parsedProps.extraProps = normalizedExtra;
+        }
         nc.propMappings = parsedProps;
       }
       return nc;
@@ -504,6 +554,23 @@ export function normalizeUpsertWebPageSectionInput(raw: unknown): unknown {
       if (name) nh.name = name;
       const hookType = pickNonEmptyString(nh.hookType, nh.type);
       if (hookType) nh.hookType = hookType;
+      const effectiveType = typeof nh.hookType === "string" ? nh.hookType : "useState";
+      if (
+        effectiveType === "useState" &&
+        typeof nh.name === "string" &&
+        /^use(?=[A-Z_])/.test(nh.name.trim())
+      ) {
+        const rawTrimmed = nh.name.trim();
+        const stripped = rawTrimmed.replace(/^use(?=[A-Z_])/, "").replace(/^_+/, "");
+        if (stripped) {
+          const cleanName = stripped.charAt(0).toLowerCase() + stripped.slice(1);
+          nh.name = cleanName;
+          const rawDerivedSetter = `set${rawTrimmed.charAt(0).toUpperCase()}${rawTrimmed.slice(1)}`;
+          if (typeof nh.setterName === "string" && nh.setterName.trim() === rawDerivedSetter) {
+            nh.setterName = `set${cleanName.charAt(0).toUpperCase()}${cleanName.slice(1)}`;
+          }
+        }
+      }
       return nh;
     });
   }
@@ -604,7 +671,7 @@ export const upsertWebPageSectionBaseSchema = z.object({
       }),
     )
     .optional()
-    .describe("Section-scoped React hooks (useState, useMemo, useCallback, useRef, useReducer, useEffect, useContext, etc.)"),
+    .describe("Section-scoped React hooks (useState, useMemo, useCallback, useRef, useReducer, useEffect, useContext, etc.) — prefer this for single-page form inputs, UI toggles, drafts, refs, and local effects"),
   removeLocalHookNames: z
     .array(z.string())
     .optional()
@@ -652,7 +719,8 @@ export const upsertWebPageSectionBaseSchema = z.object({
           .optional(),
       }),
     )
-    .optional(),
+    .optional()
+    .describe("UI-rendered slices of a shared cross-page/layout/multi-section Zustand StateStoreNode (do NOT use for single-page form inputs or ephemeral UI toggles)"),
   actions: z
     .array(
       z.object({
@@ -752,6 +820,16 @@ export const upsertWebPageSectionBaseSchema = z.object({
                   ])
                   .optional(),
                 authProvider: z.string().optional(),
+                authEmailSource: z.object({ kind: z.string() }).passthrough().optional(),
+                authPasswordSource: z.object({ kind: z.string() }).passthrough().optional(),
+                authNameSource: z.object({ kind: z.string() }).passthrough().optional(),
+                authOrgIdSource: z.object({ kind: z.string() }).passthrough().optional(),
+                authCallbackUrl: z.string().optional(),
+                authOutputVariable: z.string().optional(),
+                enableOnSuccess: z.boolean().optional(),
+                onSuccessSteps: z.array(z.any()).optional(),
+                enableOnError: z.boolean().optional(),
+                onErrorSteps: z.array(z.any()).optional(),
                 storageEngine: z.enum(["localStorage", "sessionStorage"]).optional(),
                 storageOperation: z.enum(["set", "remove", "clear", "toggle", "append"]).optional(),
                 storageKey: z.string().optional(),
@@ -802,13 +880,15 @@ export const upsertWebPageSectionBaseSchema = z.object({
             "Shadcn component type: 'badge', 'card', 'button', 'switch', 'checkbox', 'progress', 'input', 'alert', 'avatar', 'skeleton', 'table', 'code', 'text', 'sidebar', 'topbar', 'chat', 'spinner', 'textarea', 'select', 'tabs', 'label'",
           ),
         variant: z.string().optional(),
-        stateName: z.string().optional().describe("Matches stateObjects[].name in this section"),
+        stateName: z.string().optional().describe("Matches stateObjects[].name (not for buttons)"),
+        disabledStateName: z.string().optional().describe("Boolean state for disabled prop"),
+        loadingStateName: z.string().optional().describe("Boolean state for loading spinner"),
         actionName: z.string().optional().describe("Matches actions[].name in this section"),
         description: z.string().optional(),
         propMappings: z
           .record(z.string(), z.unknown())
           .optional()
-          .describe("Component props (e.g. sidebarTitle, sidebarStaticItems/sidebarGroups with itemType:'action' + actionName + actionId, topbarTitle, topbarStaticItems, showAuthButtons)"),
+          .describe("Props: labelBinding, buttonSize, extraProps ({ variant, className, disabled, loading, 'data-*', 'aria-*' }), sidebarTitle/sidebarGroups, topbarTitle"),
       }),
     )
     .optional(),

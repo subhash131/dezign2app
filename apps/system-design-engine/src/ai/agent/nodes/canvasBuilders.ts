@@ -9,16 +9,19 @@ import { DEFAULT_PLAN, GraphAnnotation } from "../../state";
 import {
   ALL_EDGE_TOOLS,
   allTools,
+  CANVAS_QUERY_TOOLS,
   connectWebPageToZoneTool,
   toActionIntentTools,
   upsertServiceWebSocketListenerTool,
   upsertWebSocketTool,
 } from "../../tools";
 import { hasLiveCanvasState, systemPromptTemplate } from "../../prompts";
+import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import {
+  compactCanvasTextToTopology,
   fetchCanvasElements,
-  fetchTargetedCanvasElements,
   formatSnapshotCanvasState,
+  formatSnapshotTopologyState,
   getConvexClient,
   type FetchedCanvasElements,
 } from "../../utils";
@@ -50,23 +53,54 @@ import {
   planDirectCanvasEdit,
 } from "../directEditPlanner";
 import { SPECIALIST_CONFIGS } from "./specialists";
+import {
+  getWebPageSubagentPromptAndTools,
+  planWebPageSubagents,
+  runWebPageCoordinatorStep,
+} from "./webPageSubagents";
 
-export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (follow this relative order for the layers included in the plan/request; skip any step not needed or omitted by the plan):
-1. **SchemaView (DB Schemas FIRST, if DB/Redis schemas are in plan)**: Build database schemas first via \`upsert_database_and_entity\` (tables, columns, primary/foreign keys, indexes, and optional custom \`dbOperations[]\` for complex queries/JOINs/aggregations) and \`upsert_redis_instance_and_schema\` (if Redis caching is needed), plus \`upsert_entity_db_operation\` to add/update custom DB operations on existing entities and \`upsert_types_node\` for shared DTOs if needed. Do NOT create GraphView \`db_ref\` nodes yet in Step 1.
-2. **GraphView Start — \`webApp\` & \`auth\` (NEVER start GraphView with \`db_ref\`)**: Start GraphView by creating/updating the \`webApp\` node (\`WebAppNode\`) and \`auth\` node (\`AuthNode\` via \`configure_auth\` / \`upsert_auth_node\`, plus \`payments\` / \`email\` if auth requires billing/email), and connect \`auth\` -> \`webApp\` (\`auth-out\` -> \`auth-in\`) when both are part of the plan.
-3. **WebApp Zones & WebPages (if frontend pages/zones are in plan)**: Once \`webApp\` is connected with \`auth\` (when auth is used), configure the \`webApp\` security zones (\`public\`, \`private\`, and any nested protected sub-zones like \`roles\`, \`org\`, \`billing\`) and create/connect the \`webPage\` nodes (plus zone layouts, \`sections[]\`, \`actions[]\`, \`stateObjects[]\`, and shared \`state_store\` if needed) into their target zones via \`design_web_app_and_pages\` / \`upsert_web_page\` + \`connect_web_page_to_zone\`.
-4. **Service Nodes, WebSockets & WebRTC (if backend services/realtime are in plan)**: Next, create/update backend \`service\` nodes (\`upsert_service\`) with their REST endpoints (\`upsert_service_endpoint\`), \`websocket\` nodes (\`upsert_websocket\` with \`attachMode: "attach"\` + \`hostServiceNodeId\`, \`upsert_service_websocket_listener\`) for WebSockets, and \`webrtc\` nodes (\`upsert_webrtc\` with \`attachMode: "attach"\` + \`hostServiceNodeId\`, \`upsert_service_webrtc_listener\`) for WebRTC peer media/data channels.
-5. **Configure Steps & Implement \`db_ref\` / Other Refs During Step 4 (if steps use them)**: While configuring the endpoint \`pipelineSteps[]\` (and WebSocket listener \`pipelineSteps[]\`) in Step 4, implement and wire only the GraphView data/integration ref nodes required by those steps — \`db_ref\` (\`upsert_db_ref\` with \`wireToService\` for \`db_operation\` steps), \`redis_cache_ref\` / \`vector_db_ref\` (for \`redis_operation\` / vector steps), \`storage\` / \`storage_operation_ref\` (for \`storage_operation\` steps), \`kafka\` (for \`kafka_publish\` / consumers), \`transformer\` (for \`transform\` steps), \`langgraph\` (for \`langgraph_invoke\` steps), and \`external\` (for \`external_call\` steps) — and verify all end-to-end edges.`;
+export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (1 feature end-to-end at a time — follow this vertical order for the CURRENT feature ONLY, skip any step not needed by this feature, NEVER start GraphView with \`db_ref\` nodes, and NEVER jump to other endpoints or other features):
+1. **Auth & Identity (if needed by THIS feature)**: Create/update the \`auth\` node (\`AuthNode\` via \`configure_auth\` / \`upsert_auth_node\`, plus \`payments\` / \`email\` if needed by this feature) FIRST whenever this feature requires auth, protected routes, or \`requireAuth\` / \`auth_verify\`.
+2. **WebApp, Zones, WebPages & Action Steps (if THIS feature has UI)**: Create/update the \`webApp\` node (\`WebAppNode\`), connect \`auth\` -> \`webApp\` (\`auth-out\` -> \`auth-in\`) when auth is used, configure the required security zone, and create/update ONLY this feature's \`webPage\` node(s) (with \`sections[]\`, \`localHooks[]\` for single-page/section form inputs & toggles, \`actions[]\` / \`actionSteps[]\`, and shared \`state_store\` + \`stateObjects[]\` ONLY if state is shared across pages/layouts/sections) wired to their zone via \`design_web_app_and_pages\` / \`upsert_web_page\` + \`connect_web_page_to_zone\`.
+3. **WebSockets & Realtime / Integrations (if needed by THIS feature)**: Create/update \`websocket\` (\`upsert_websocket\` with \`attachMode: "attach"\` + \`hostServiceNodeId\`, \`upsert_service_websocket_listener\`, plus \`webPage\` \`websocket_emit\` / \`websocketListeners[]\`), \`webrtc\`, or other integrations needed directly by this feature's flow.
+4. **Feature Schema & Single-Feature Server Endpoint(s) (if THIS feature has backend logic)**: Build ONLY the SchemaView \`entity\` tables/columns/custom ops needed by THIS feature via \`upsert_database_and_entity\` / \`upsert_entity_db_operation\` (do NOT create GraphView \`db_ref\` nodes yet), then create/update the backend \`service\` (\`upsert_service\`) and ONLY the specific endpoint(s) + declarative \`pipelineSteps[]\` for THIS feature (\`upsert_service_endpoint\` — NEVER jump to unrelated endpoints!).
+5. **Refs & End-to-End Wiring for THIS feature**: Implement and wire ONLY the GraphView ref nodes used by this feature's \`pipelineSteps[]\` — \`db_ref\` (\`upsert_db_ref\` with \`wireToService\`), \`redis_cache_ref\` / \`vector_db_ref\`, \`storage\` / \`storage_operation_ref\`, \`kafka\`, \`transformer\`, \`langgraph\`, \`external\` — and verify all end-to-end edges for this feature.`;
 
 const DIRECT_CANVAS_EDIT_FOCUS =
-  "Execute the user's targeted canvas edit immediately using dedicated node tools (`design_web_app_and_pages`, `upsert_web_app`, `manage_web_app_zone`, `connect_web_page_to_zone`, `upsert_web_page`, `upsert_web_page_section`, `add_web_page_action`, `rename_web_page_action`, `remove_web_page_action`, `remove_web_page_component`, `upsert_state_store`, `upsert_service`, `upsert_service_endpoint`, `upsert_endpoint_pipeline_steps`, `upsert_langgraph_invoke_step`, `upsert_websocket`, `upsert_service_websocket_listener`, `upsert_webrtc`, `upsert_service_webrtc_listener`, `upsert_transformer`, `update_transformer_function`, `configure_transformer_packages`, `upsert_database_and_entity`, `upsert_entity_db_operation`, `upsert_db_ref`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). RULES: (1) Inspect `Current Canvas State` first and REUSE existing `nodeId`s, `endpointId`s, and `sectionId`s — never create duplicates. (2) NEVER use `patch_node_data` to create a new node or with a guessed `nodeId`, and NEVER use `remove_graph_element` on a parent node when removing a sub-item (use `remove_web_page_action` / `remove_web_page_component`). When **moving** a UI component or action from one `WebPage`/layout section to another, you MUST do BOTH steps: remove it from the source section (`remove_web_page_component` / `remove_web_page_action`) AND add it (including its `componentBindings[]` and `actions[]`) to the destination section (`upsert_web_page_section` / `add_web_page_action`). (3) `webApp` (`WebAppNode`, port 3000) is distinct from `service` (`ServiceNode`, port 3001+); keep `webPage` routes/labels unified as clean paths (never `-page`) and endpoint routes clean (never `-endpoint`/`-route`). (4) On `WebPage` sections, `section.stateObjects[]` is ONLY for UI-rendered `StateStoreNode` variables (`storeId`/`fieldId`), while background state management vars stay on `StateStoreNode` and are mutated in `actions[]` (and `api_call` actions wire `events-<actId>` -> `endpoint-in-<endpointId>` via `add_web_page_action` / `upsert_web_page_section`). (5) Follow `NODE_BUILD_FLOW_DIRECTIVE` when creating multiple layers (SchemaView DB -> `webApp` + `auth` -> zones + `webPage` -> `service`/`websocket` -> `pipelineSteps[]` + `db_ref`s).";
+  "Execute the user's targeted canvas edit immediately using dedicated node tools (`design_web_app_and_pages`, `upsert_web_app`, `manage_web_app_zone`, `connect_web_page_to_zone`, `upsert_web_page`, `upsert_web_page_section`, `add_web_page_action`, `rename_web_page_action`, `remove_web_page_action`, `remove_web_page_component`, `upsert_state_store`, `upsert_service`, `upsert_service_endpoint`, `upsert_endpoint_pipeline_steps`, `upsert_langgraph_invoke_step`, `upsert_websocket`, `upsert_service_websocket_listener`, `upsert_webrtc`, `upsert_service_webrtc_listener`, `upsert_transformer`, `update_transformer_function`, `configure_transformer_packages`, `upsert_database_and_entity`, `upsert_entity_db_operation`, `upsert_db_ref`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). RULES: (1) Inspect `Current Canvas State` first and REUSE existing `nodeId`s, `endpointId`s, and `sectionId`s — never create duplicates. (2) NEVER use `patch_node_data` to create a new node or with a guessed `nodeId`, and NEVER use `remove_graph_element` on a parent node when removing a sub-item (use `remove_web_page_action` / `remove_web_page_component`). When **moving** a UI component or action from one `WebPage`/layout section to another, you MUST do BOTH steps: remove it from the source section (`remove_web_page_component` / `remove_web_page_action`) AND add it (including its `componentBindings[]` and `actions[]`) to the destination section (`upsert_web_page_section` / `add_web_page_action`). (3) `webApp` (`WebAppNode`, port 3000) is distinct from `service` (`ServiceNode`, port 3001+); keep `webPage` routes/labels unified as clean paths (never `-page`) and endpoint routes clean (never `-endpoint`/`-route`). (4) On `WebPage` sections, use `section.localHooks[]` (`useState`/`useReducer`/etc., mutated via `hook_call`) for single-page/section form inputs (`email`, `password`, etc.) and ephemeral UI state (toggles, drafts, refs, derived values); `StateStoreNode` + `section.stateObjects[]` (`RENDER STATE`) is ONLY for shared cross-page, layout-to-page, or multi-section Zustand state (with background store vars on `StateStoreNode` mutated via `state_mutation`, and `api_call` actions wired `events-<actId>` -> `endpoint-in-<endpointId>` via `add_web_page_action` / `upsert_web_page_section`). (5) Follow `NODE_BUILD_FLOW_DIRECTIVE` when creating multiple layers (SchemaView DB -> `webApp` + `auth` -> zones + `webPage` -> `service`/`websocket` -> `pipelineSteps[]` + `db_ref`s).";
 
-function resolveDirectEditDomainScope(domains?: readonly SpecialistAgentKind[]) {
+const DIRECT_EDIT_AUTH_SIGNAL_RE =
+  /\b(?:auth|betterauth|better-auth|oauth|rbac|login|signin|sign-in|signup|sign-up|register|session|private|protected|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|requireauth|auth_verify)\b/i;
+
+export function resolveDirectEditDomainScope(
+  domains?: readonly SpecialistAgentKind[],
+  options?: { includeAuth?: boolean; userText?: string; liveCanvas?: string },
+) {
   if (!Array.isArray(domains) || domains.length === 0) return undefined;
+  const effectiveDomains =
+    options?.includeAuth && !domains.includes("auth")
+      ? ([...domains, "auth"] as readonly SpecialistAgentKind[])
+      : domains;
   const seenToolNames = new Set<string>();
   const scopedTools: typeof allTools[number][] = [];
   const promptParts: string[] = [];
-  for (const domain of domains) {
+  for (const domain of effectiveDomains) {
+    if (domain === "webPage") {
+      const subagentKinds = planWebPageSubagents({
+        instruction: options?.userText ?? "",
+        userText: options?.userText,
+        liveCanvas: options?.liveCanvas,
+      });
+      const sub = getWebPageSubagentPromptAndTools(subagentKinds);
+      promptParts.push(sub.prompt);
+      for (const t of sub.tools) {
+        if (!seenToolNames.has(t.name)) {
+          seenToolNames.add(t.name);
+          scopedTools.push(t);
+        }
+      }
+      continue;
+    }
     const cfg = SPECIALIST_CONFIGS[domain as keyof typeof SPECIALIST_CONFIGS];
     if (!cfg) continue;
     promptParts.push(cfg.systemPrompt);
@@ -78,6 +112,12 @@ function resolveDirectEditDomainScope(domains?: readonly SpecialistAgentKind[]) 
     }
   }
   if (scopedTools.length === 0) return undefined;
+  for (const qt of CANVAS_QUERY_TOOLS) {
+    if (!seenToolNames.has(qt.name)) {
+      seenToolNames.add(qt.name);
+      scopedTools.push(qt);
+    }
+  }
   return {
     tools: scopedTools,
     focusPrompt: promptParts.join("\n\n"),
@@ -110,27 +150,30 @@ export function createCanvasBuilderNodes(
       opts.usePreloadedContext && opts.preloadedFullContext
         ? opts.preloadedFullContext
         : state.canvasStateContext ?? "";
-    const hasTargetedRefs =
-      Array.isArray(state.referencedEntities) &&
-      state.referencedEntities.length > 0;
+    let topologyCanvasContext = compactCanvasTextToTopology(liveCanvasContext);
+    let resolvedSnapshot: FetchedCanvasElements | undefined =
+      state.canvasSnapshot ?? undefined;
+    let resolvedRevision = state.canvasRevision;
+
     if (!opts.usePreloadedContext && state.projectId && state.convexUrl) {
       try {
-        const convex = getConvexClient(state);
-        const snapshot = hasTargetedRefs
-          ? await fetchTargetedCanvasElements(
-            convex,
-            state.projectId,
-            groupContextReferencesToQueryInput(state.referencedEntities),
-          )
-          : await fetchCanvasElements(convex, state.projectId);
-
-        const fetchedState = formatSnapshotCanvasState(snapshot);
-        if (hasLiveCanvasState(fetchedState) || !hasLiveCanvasState(liveCanvasContext)) {
-          liveCanvasContext = fetchedState;
+        const fresh = await ensureFreshCanvasSnapshot(state);
+        if (fresh.snapshot) {
+          resolvedSnapshot = fresh.snapshot;
+          resolvedRevision = fresh.revision;
+          const fetchedState = formatSnapshotCanvasState(fresh.snapshot, {
+            includeToon: false,
+          });
+          if (hasLiveCanvasState(fetchedState) || !hasLiveCanvasState(liveCanvasContext)) {
+            liveCanvasContext = fetchedState;
+            topologyCanvasContext = formatSnapshotTopologyState(fresh.snapshot);
+          }
         }
       } catch {
         // Fallback to initial context
       }
+    } else if (resolvedSnapshot && !opts.usePreloadedContext) {
+      topologyCanvasContext = formatSnapshotTopologyState(resolvedSnapshot);
     }
 
     const verification = state.verificationResult;
@@ -149,13 +192,17 @@ export function createCanvasBuilderNodes(
       isVerificationRepair && feedbackItems.length > 0
         ? `\n\nVERIFICATION FEEDBACK (fix ONLY these missing/broken items from the previous pass):\n- ${feedbackItems.join("\n- ")}`
         : "";
+    const delegatedDirective =
+      state.activeSpecialistTask?.instruction && opts.nodeName === "canvasAgent"
+        ? `\n\nDELEGATED SUBAGENT TASK:\n${state.activeSpecialistTask.instruction}`
+        : "";
     const combinedFocusDirective =
-      [opts.focusDirective, verificationDirective].filter(Boolean).join("") ||
+      [opts.focusDirective, delegatedDirective, verificationDirective].filter(Boolean).join("") ||
       undefined;
 
     const systemMsg = new SystemMessage(
       systemPromptTemplate(
-        liveCanvasContext,
+        opts.usePreloadedContext ? liveCanvasContext : topologyCanvasContext,
         state.requirements,
         plan,
         state.phase,
@@ -182,6 +229,9 @@ export function createCanvasBuilderNodes(
     );
     return {
       messages: [response],
+      ...(resolvedSnapshot ? { canvasSnapshot: resolvedSnapshot } : {}),
+      ...(resolvedRevision !== undefined ? { canvasRevision: resolvedRevision } : {}),
+      canvasStateContext: liveCanvasContext,
       activeBuilder: opts.nodeName,
       ...(opts.directEditPlan ? { directEditPlan: opts.directEditPlan } : {}),
     };
@@ -194,24 +244,22 @@ export function createCanvasBuilderNodes(
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
 
     let liveCanvasContext = state.canvasStateContext ?? "";
-    let fullSnapshot: FetchedCanvasElements | undefined;
+    let fullSnapshot: FetchedCanvasElements | undefined =
+      state.canvasSnapshot ?? undefined;
     const hasTargetedRefs =
       Array.isArray(state.referencedEntities) &&
       state.referencedEntities.length > 0;
     if (state.projectId && state.convexUrl) {
       try {
-        const convex = getConvexClient(state);
-        const snapshot = hasTargetedRefs
-          ? await fetchTargetedCanvasElements(
-            convex,
-            state.projectId,
-            groupContextReferencesToQueryInput(state.referencedEntities),
-          )
-          : await fetchCanvasElements(convex, state.projectId);
-        fullSnapshot = snapshot;
-        const fetchedState = formatSnapshotCanvasState(snapshot);
-        if (hasLiveCanvasState(fetchedState) || !hasLiveCanvasState(liveCanvasContext)) {
-          liveCanvasContext = fetchedState;
+        const fresh = await ensureFreshCanvasSnapshot(state);
+        if (fresh.snapshot) {
+          fullSnapshot = fresh.snapshot;
+          const fetchedState = formatSnapshotCanvasState(fresh.snapshot, {
+            includeToon: false,
+          });
+          if (hasLiveCanvasState(fetchedState) || !hasLiveCanvasState(liveCanvasContext)) {
+            liveCanvasContext = fetchedState;
+          }
         }
       } catch {
         // Fallback to state context
@@ -222,8 +270,12 @@ export function createCanvasBuilderNodes(
       (state.verifyRetries ?? 0) > 0 &&
       Boolean(state.verificationResult && !state.verificationResult.passed);
 
+    const hasDelegatedInstruction = Boolean(
+      state.activeSpecialistTask?.instruction?.trim(),
+    );
+
     let focusDirective = state.directCanvasEdit ? DIRECT_CANVAS_EDIT_FOCUS : undefined;
-    if (state.directCanvasEdit && !isVerificationRepair) {
+    if (state.directCanvasEdit && !isVerificationRepair && !hasDelegatedInstruction) {
       const errorFixAnalysis = analyzeErrorFixRequest(
         state.messages,
         liveCanvasContext,
@@ -406,6 +458,9 @@ export function createCanvasBuilderNodes(
         ? lastHuman.content
         : JSON.stringify(lastHuman.content ?? "");
     })();
+    const effectiveUserText =
+      state.activeSpecialistTask?.instruction?.trim() ||
+      latestUserText;
     const isDirectZoneWireRequest =
       /\b(?:connect|move|wire|assign|attach|link|put)\b/i.test(latestUserText) &&
       /\b(?:private|protected|public|zone|webapp)\b/i.test(latestUserText) &&
@@ -472,9 +527,10 @@ export function createCanvasBuilderNodes(
     ) {
       const planResult = await planDirectCanvasEdit({
         llm,
-        userMessage: latestUserText,
+        userMessage: effectiveUserText,
         liveCanvasContext,
         referencedEntities: state.referencedEntities,
+        recentMessages: state.messages,
         config,
       });
       if (!planResult.isValid) {
@@ -516,7 +572,7 @@ export function createCanvasBuilderNodes(
         .join("\n")}`
       : "";
 
-    const hasApprovedMiniDesign = plan.status === "approved";
+    const hasApprovedMiniDesign = !state.directCanvasEdit && plan.status === "approved";
     const req = state.requirements;
     const miniDesignPrefix = hasApprovedMiniDesign
       ? `MINI-DESIGN EXECUTION MODE: Implement the approved Mini-Design below completely and accurately on the live canvas, then verify all connections and rules.\n\n${NODE_BUILD_FLOW_DIRECTIVE}\n\nAPPROVED DESIGN:\n${plan.content}\n\nCONFIRMED REQUIREMENTS:\n- Functional: ${req?.functional?.join("; ") || "none"}\n- Non-Functional: ${req?.nonFunctional?.join("; ") || "none"}\n- Assumptions: ${req?.assumptions?.join("; ") || "none"}\n\n`
@@ -528,12 +584,24 @@ export function createCanvasBuilderNodes(
     const connectionResolutionSuffix = directConnectionResolution?.directive
       ? `\n\n${directConnectionResolution.directive}`
       : "";
+    const includeAuthInDirectScope =
+      Boolean(focusDirective && /\b(?:configure_auth|upsert_auth_node|AuthNode)\b/.test(focusDirective)) ||
+      (Boolean(
+        state.directEditDomains?.some(
+          (d) => d === "webApp" || d === "webPage" || d === "service",
+        ),
+      ) &&
+        DIRECT_EDIT_AUTH_SIGNAL_RE.test(effectiveUserText));
     const domainScope =
       state.directCanvasEdit &&
       !isDirectZoneWireRequest &&
       !directConnectionResolution?.resolvedAllEndpoints &&
       !isDirectWebSocketSubItemEdit
-        ? resolveDirectEditDomainScope(state.directEditDomains)
+        ? resolveDirectEditDomainScope(state.directEditDomains, {
+            includeAuth: includeAuthInDirectScope,
+            userText: effectiveUserText,
+            liveCanvas: liveCanvasContext,
+          })
         : undefined;
 
     const focusExtraSuffix =
@@ -556,6 +624,68 @@ export function createCanvasBuilderNodes(
         : undefined;
 
     const focusedEdgeTools = ALL_EDGE_TOOLS.filter((t) => t.name !== "delete_graph_edge");
+
+    const WEBPAGE_COORDINATOR_COMPATIBLE_DOMAINS = new Set<SpecialistAgentKind>([
+      "webPage",
+      "stateStore",
+      "types",
+      "customHook",
+      "browserStorage",
+    ]);
+    const isPureWebPageDirectEdit =
+      state.directCanvasEdit &&
+      Array.isArray(state.directEditDomains) &&
+      state.directEditDomains.includes("webPage") &&
+      state.directEditDomains.every((d) =>
+        WEBPAGE_COORDINATOR_COMPATIBLE_DOMAINS.has(d),
+      ) &&
+      !includeAuthInDirectScope &&
+      !isDirectZoneWireRequest &&
+      !directConnectionResolution?.resolvedAllEndpoints &&
+      !isDirectWebSocketSubItemEdit;
+
+    if (isPureWebPageDirectEdit) {
+      const targetWebPageIds = (state.referencedEntities ?? [])
+        .map((r) =>
+          "nodeType" in r && r.nodeType === "webPage"
+            ? r.id
+            : "parentNodeType" in r && r.parentNodeType === "webPage"
+              ? r.parentNodeId
+              : undefined,
+        )
+        .filter((id): id is string => Boolean(id));
+      const repairNotes =
+        isVerificationRepair && state.verificationResult
+          ? `\n\nFix verification gaps: ${(state.verificationResult.missingItems.length > 0 ? state.verificationResult.missingItems : [state.verificationResult.summary]).join("; ")}`
+          : "";
+      const webPageInstruction = `${effectiveUserText || "Implement the requested WebPage changes."}${focusExtraSuffix}${directEditPlanDirective}${repairNotes}`.trim();
+      const coordinatorResult = await runWebPageCoordinatorStep({
+        state: {
+          ...state,
+          canvasStateContext: liveCanvasContext,
+          activeSpecialistTask: {
+            specialist: "webPage",
+            instruction: webPageInstruction,
+            ...(targetWebPageIds.length > 0
+              ? { targetNodeIds: Array.from(new Set(targetWebPageIds)) }
+              : {}),
+          },
+        },
+        config,
+        builderLlm: llm,
+        architectLlm: semanticMatcherLlm,
+        loadFreshCanvasContext: async () => ({
+          liveCanvas: liveCanvasContext,
+          snapshot: fullSnapshot,
+        }),
+      });
+      return {
+        ...coordinatorResult,
+        ...(plannedDirectEditSteps
+          ? { directEditPlan: plannedDirectEditSteps }
+          : {}),
+      };
+    }
 
     return runCanvasBuilder(state, config, {
       nodeName: "canvasAgent",

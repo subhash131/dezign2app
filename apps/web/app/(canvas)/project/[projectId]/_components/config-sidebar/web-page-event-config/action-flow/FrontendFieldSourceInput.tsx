@@ -39,6 +39,7 @@ export interface FrontendFieldSourceInputProps {
   stepIndex?: number;
   endpoints?: (Endpoint & { nodeId: string })[];
   webPageNodeId?: string;
+  actionId?: string;
   incomingPaths?: AvailablePath[];
   isItemScoped?: boolean;
   itemKeyField?: string;
@@ -77,6 +78,7 @@ export const FrontendFieldSourceInput: React.FC<
   stepIndex = 0,
   endpoints = [],
   webPageNodeId,
+  actionId,
   incomingPaths = [],
   isItemScoped = false,
   itemKeyField,
@@ -99,8 +101,10 @@ export const FrontendFieldSourceInput: React.FC<
   const ctx = useMemo(
     () =>
       mappingContext ||
-      extractPageMappingContext(allNodes, webPageNodeId, userInputSuggestions),
-    [mappingContext, allNodes, webPageNodeId, userInputSuggestions],
+      extractPageMappingContext(allNodes, webPageNodeId, userInputSuggestions, {
+        actionId,
+      }),
+    [mappingContext, allNodes, webPageNodeId, userInputSuggestions, actionId],
   );
 
   const incomingFieldOptions = useMemo((): ComboboxOption[] => {
@@ -112,8 +116,8 @@ export const FrontendFieldSourceInput: React.FC<
   }, [incomingPaths]);
 
   const effectiveSource = useMemo(
-    () => normalizeFieldSourceForUi(source) || source,
-    [source],
+    () => normalizeFieldSourceForUi(source, ctx) || source,
+    [source, ctx],
   );
 
   const effectiveKinds = useMemo(() => {
@@ -419,6 +423,9 @@ export const FrontendFieldSourceInput: React.FC<
 
       {effectiveSource.kind === "state_var" &&
         (() => {
+          const localSectionVars = ctx.sectionStateVars.filter(
+            (v) => !v.storeId && !v.storeName,
+          );
           const selectedStore = ctx.stateStores.find(
             (s) =>
               s.id === effectiveSource.storeNodeId ||
@@ -430,7 +437,7 @@ export const FrontendFieldSourceInput: React.FC<
             effectiveSource.sourceType === "local" ||
             (!selectedStore &&
               !effectiveSource.storeName &&
-              (ctx.sectionStateVars.some((v) => v.name === effectiveSource.stateKey) ||
+              (localSectionVars.some((v) => v.name === effectiveSource.stateKey) ||
                 ctx.stateStores.length === 0 ||
                 source.kind === "user_input"));
 
@@ -447,7 +454,7 @@ export const FrontendFieldSourceInput: React.FC<
                 label: `${f.name} (${f.type || "string"})`,
                 type: f.type || "string",
               }))
-            : ctx.sectionStateVars.map((v) => ({
+            : localSectionVars.map((v) => ({
                 value: v.name,
                 label: `${v.name} (${v.type || "state"})`,
                 type: v.type || "string",
@@ -463,7 +470,7 @@ export const FrontendFieldSourceInput: React.FC<
               );
             }
             return (
-              ctx.sectionStateVars.find((v) => v.name === key)?.type || ""
+              localSectionVars.find((v) => v.name === key)?.type || ""
             );
           })();
 
@@ -480,8 +487,24 @@ export const FrontendFieldSourceInput: React.FC<
                   value={isLocal ? "__local__" : activeStore?.id || "__local__"}
                   onValueChange={(val) => {
                     if (val === "__local__") {
+                      const lowerDefault = defaultFieldName?.toLowerCase();
+                      const matchedDefault = lowerDefault
+                        ? localSectionVars.find(
+                            (v) => v.name.toLowerCase() === lowerDefault,
+                          )?.name ||
+                          (lowerDefault === "name"
+                            ? localSectionVars.find((v) =>
+                                ["displayname", "fullname", "username"].includes(
+                                  v.name.toLowerCase(),
+                                ),
+                              )?.name
+                            : undefined)
+                        : undefined;
                       const firstLocal =
-                        ctx.sectionStateVars[0]?.name || effectiveSource.stateKey || "";
+                        matchedDefault ||
+                        localSectionVars[0]?.name ||
+                        effectiveSource.stateKey ||
+                        "";
                       onChange({
                         kind: "state_var",
                         sourceType: "local",
@@ -513,7 +536,7 @@ export const FrontendFieldSourceInput: React.FC<
                       </SelectItem>
                     ))}
                     <SelectItem value="__local__">
-                      📄 Page / Section State
+                      📄 Section useState
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -544,11 +567,11 @@ export const FrontendFieldSourceInput: React.FC<
                   placeholder={userInputPlaceholder || "State variable..."}
                   headerLabel={
                     isLocal
-                      ? "Page / Section State Variables"
+                      ? "Section useState Variables"
                       : "Zustand Store Fields"
                   }
                   options={
-                    fieldOptions.length > 0
+                    isLocal || activeStore
                       ? fieldOptions
                       : ctx.allStateVarOptions
                   }

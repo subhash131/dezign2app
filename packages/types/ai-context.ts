@@ -287,6 +287,7 @@ export const SPECIALIST_AGENT_KINDS = [
   "storage",
   "messaging",
   "websocket",
+  "webrtc",
   "transformer",
   "langgraph",
   "service",
@@ -309,6 +310,14 @@ export interface SpecialistTaskSpec {
   specialist: SpecialistAgentKind;
   instruction: string;
   targetNodeIds?: string[];
+  activeWebPageSubagent?: string;
+  webPageSubagentQueue?: string[];
+  webPageSubagentSummaries?: string[];
+  webPageSubagentInstruction?: string;
+  webPageArchitectPlan?: string;
+  webPageDispatchCount?: number;
+  webPageVerifyRetries?: number;
+  webPageVerificationFeedback?: string[];
 }
 
 export interface ArchitectDispatchStepRecord {
@@ -359,4 +368,27 @@ export interface DirectEditPlanStep {
   operation: DirectEditStepOperation;
   target?: string;
   status: DirectEditStepStatus;
+}
+
+export type AgentTraceStatus = "running" | "done" | "error";
+
+export interface AgentTraceToolCall {
+  id?: string;
+  name: string;
+  summary: string;
+  status: AgentTraceStatus;
+  error?: string;
+}
+
+export interface AgentTraceStep {
+  id: string;
+  agent: string;
+  label: string;
+  status: AgentTraceStatus;
+  isSubagent?: boolean;
+  detail?: string;
+  summary?: string;
+  startedAt?: number;
+  finishedAt?: number;
+  tools?: AgentTraceToolCall[];
 }

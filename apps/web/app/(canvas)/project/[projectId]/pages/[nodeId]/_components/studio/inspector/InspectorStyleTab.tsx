@@ -36,6 +36,7 @@ import { StudioIconPicker } from "../StudioIconPicker";
 import { InspectorPositionSizeSection } from "./InspectorPositionSizeSection";
 import { InspectorFrameLayoutSection } from "./InspectorFrameLayoutSection";
 import { InspectorAppearanceSection } from "./InspectorAppearanceSection";
+import { InspectorCustomStylesSection } from "./InspectorCustomStylesSection";
 
 interface InspectorStyleTabProps {
   selectedNode: StudioNode;
@@ -132,6 +133,14 @@ export function InspectorStyleTab({
           className="h-7 text-xs"
         />
       </div>
+
+      <InspectorCustomStylesSection
+        selectedNode={selectedNode}
+        style={style}
+        onUpdateNode={onUpdateNode}
+        onPatchStyle={onPatchStyle}
+        onSwitchToDataTab={onSwitchToDataTab}
+      />
 
       {isOverlayComponent && (
         <div className="space-y-1">

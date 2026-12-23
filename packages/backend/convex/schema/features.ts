@@ -18,6 +18,57 @@ import {
   themeDesignTokensValidator,
 } from "./validators/studio";
 
+export const aiCheckpointChangeSummaryValidator = v.object({
+  nodesAdded: v.number(),
+  nodesModified: v.number(),
+  nodesDeleted: v.number(),
+  edgesAdded: v.number(),
+  edgesDeleted: v.number(),
+  endpointsChanged: v.number(),
+  eventsChanged: v.number(),
+  identityProvidersChanged: v.number(),
+  testCasesChanged: v.number(),
+  studioChanged: v.optional(v.number()),
+});
+
+export const aiCheckpointChangedNodeValidator = v.object({
+  nodeId: v.string(),
+  label: v.string(),
+  type: v.string(),
+  action: v.union(
+    v.literal("added"),
+    v.literal("modified"),
+    v.literal("deleted"),
+  ),
+});
+
+export const aiCheckpointChangeDetailValidator = v.object({
+  kind: v.union(
+    v.literal("node"),
+    v.literal("edge"),
+    v.literal("endpoint"),
+    v.literal("event"),
+    v.literal("identityProvider"),
+    v.literal("testCase"),
+    v.literal("studio"),
+  ),
+  targetId: v.string(),
+  label: v.string(),
+  subType: v.optional(v.string()),
+  action: v.union(
+    v.literal("added"),
+    v.literal("modified"),
+    v.literal("deleted"),
+  ),
+  entries: v.array(
+    v.object({
+      path: v.string(),
+      previous: v.optional(v.string()),
+      now: v.optional(v.string()),
+    }),
+  ),
+});
+
 export const featureTables = {
   conversations: defineTable({
     organizationId: v.string(),
@@ -104,67 +155,32 @@ export const featureTables = {
     chatId: v.id("project_chats"),
     messageId: v.optional(v.id("project_chat_messages")),
     snapshotJson: v.string(),
-    changeSummary: v.optional(
-      v.object({
-        nodesAdded: v.number(),
-        nodesModified: v.number(),
-        nodesDeleted: v.number(),
-        edgesAdded: v.number(),
-        edgesDeleted: v.number(),
-        endpointsChanged: v.number(),
-        eventsChanged: v.number(),
-        identityProvidersChanged: v.number(),
-        testCasesChanged: v.number(),
-      }),
-    ),
-    changedNodes: v.optional(
-      v.array(
-        v.object({
-          nodeId: v.string(),
-          label: v.string(),
-          type: v.string(),
-          action: v.union(
-            v.literal("added"),
-            v.literal("modified"),
-            v.literal("deleted"),
-          ),
-        }),
-      ),
-    ),
-    changeDetails: v.optional(
-      v.array(
-        v.object({
-          kind: v.union(
-            v.literal("node"),
-            v.literal("edge"),
-            v.literal("endpoint"),
-            v.literal("event"),
-            v.literal("identityProvider"),
-            v.literal("testCase"),
-          ),
-          targetId: v.string(),
-          label: v.string(),
-          subType: v.optional(v.string()),
-          action: v.union(
-            v.literal("added"),
-            v.literal("modified"),
-            v.literal("deleted"),
-          ),
-          entries: v.array(
-            v.object({
-              path: v.string(),
-              previous: v.optional(v.string()),
-              now: v.optional(v.string()),
-            }),
-          ),
-        }),
-      ),
-    ),
+    changeSummary: v.optional(aiCheckpointChangeSummaryValidator),
+    changedNodes: v.optional(v.array(aiCheckpointChangedNodeValidator)),
+    changeDetails: v.optional(v.array(aiCheckpointChangeDetailValidator)),
+    redoSnapshotJson: v.optional(v.string()),
     revertedAt: v.optional(v.number()),
     createdAt: v.number(),
   })
     .index("by_project", ["projectId"])
     .index("by_chat", ["chatId"])
+    .index("by_message", ["messageId"]),
+
+  studio_ai_checkpoints: defineTable({
+    projectId: v.id("projects"),
+    conversationId: v.id("conversations"),
+    messageId: v.optional(v.id("messages")),
+    targetNodeId: v.string(),
+    snapshotJson: v.string(),
+    changeSummary: v.optional(aiCheckpointChangeSummaryValidator),
+    changedNodes: v.optional(v.array(aiCheckpointChangedNodeValidator)),
+    changeDetails: v.optional(v.array(aiCheckpointChangeDetailValidator)),
+    redoSnapshotJson: v.optional(v.string()),
+    revertedAt: v.optional(v.number()),
+    createdAt: v.number(),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_conversation", ["conversationId"])
     .index("by_message", ["messageId"]),
 
   // Granular tldraw records — one row per shape/asset/camera

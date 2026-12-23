@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, session } from "electron";
+import { app, BrowserWindow, dialog, Menu, session } from "electron";
 import path from "path";
 import { APP_NAME, APP_USER_MODEL_ID } from "./constants";
 import { createMainWindow, getMainWindow } from "./window";
@@ -123,6 +123,9 @@ if (!gotTheLock) {
   //  App Lifecycle (Primary Instance Only)
   // ─────────────────────────────────────────────
   app.whenReady().then(async () => {
+    if (process.platform !== "darwin") {
+      Menu.setApplicationMenu(null);
+    }
     registerIpcHandlers();
     await createMainWindow();
     // Handle deep links if the app was launched directly from cold start via a protocol link

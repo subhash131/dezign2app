@@ -56,6 +56,7 @@ import {
   readOptionalString,
   readPlainObjectArray,
 } from "../helpers";
+import { detectAuthPageDomainPollution } from "./authPageGuard";
 import {
   buildWiredEdgeKeySet,
   resolveTargetWebPage,
@@ -63,6 +64,7 @@ import {
   wireActionWebRtcEmits,
   wireActionWebSocketEmits,
 } from "./sectionHelpers";
+import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import {
   normalizeUpsertWebPageSectionInput,
   upsertWebPageSectionBaseSchema,
@@ -725,19 +727,55 @@ function buildSectionComponents(
   builtActions: ReturnType<typeof buildSectionActions>,
 ) {
   return (inputComponents || []).map((comp) => {
-    const matchedState = comp.stateName
-      ? builtStates.find((s) => s.name === comp.stateName)
-      : undefined;
+    const isButton = comp.component === "button";
+    const matchedState =
+      !isButton && comp.stateName
+        ? builtStates.find((s) => s.name === comp.stateName)
+        : undefined;
     const matchedAction = comp.actionName
       ? builtActions.find((a) => a.name === comp.actionName)
       : undefined;
+    const pm = isPlainObject(comp.propMappings) ? comp.propMappings : undefined;
+    const extraProps = pm && isPlainObject(pm.extraProps) ? pm.extraProps : undefined;
+    const extraDisabled = extraProps && isPlainObject(extraProps.disabled) ? extraProps.disabled : undefined;
+    const extraLoading = extraProps && isPlainObject(extraProps.loading) ? extraProps.loading : undefined;
+    const extraVariant = extraProps && isPlainObject(extraProps.variant) ? extraProps.variant : undefined;
+
+    const disabledStateName =
+      comp.disabledStateName ||
+      (extraDisabled?.mode === "store_var" && typeof extraDisabled.value === "string"
+        ? extraDisabled.value
+        : undefined);
+    const disabledStoreName =
+      extraDisabled?.mode === "store_var" && typeof extraDisabled.storeName === "string"
+        ? extraDisabled.storeName
+        : undefined;
+    const loadingStateName =
+      comp.loadingStateName ||
+      (extraLoading?.mode === "store_var" && typeof extraLoading.value === "string"
+        ? extraLoading.value
+        : undefined);
+    const loadingStoreName =
+      extraLoading?.mode === "store_var" && typeof extraLoading.storeName === "string"
+        ? extraLoading.storeName
+        : undefined;
+    const resolvedVariant =
+      comp.variant ||
+      (extraVariant?.mode === "inline" && typeof extraVariant.value === "string"
+        ? extraVariant.value
+        : undefined);
+
     return {
       id: comp.id || generateCanvasId("comp"),
       name: comp.name || comp.component,
       label: comp.label || comp.name || comp.component,
       componentType: comp.component,
-      ...(comp.variant ? { variant: comp.variant } : {}),
+      ...(resolvedVariant ? { variant: resolvedVariant } : {}),
       ...(matchedState ? { valueStateId: matchedState.id, valueStateName: matchedState.name } : {}),
+      ...(disabledStateName ? { disabledStateName } : {}),
+      ...(disabledStoreName ? { disabledStoreName } : {}),
+      ...(loadingStateName ? { loadingStateName } : {}),
+      ...(loadingStoreName ? { loadingStoreName } : {}),
       ...(matchedAction
         ? {
             actionId: matchedAction.id,
@@ -746,7 +784,7 @@ function buildSectionComponents(
           }
         : {}),
       ...(comp.description ? { description: comp.description } : {}),
-      ...(comp.propMappings ? { propMappings: comp.propMappings } : {}),
+      ...(pm ? { propMappings: pm } : {}),
     };
   });
 }
@@ -950,6 +988,25 @@ export const upsertWebPageSectionTool = tool(
         .map((n) => `${n.id} (${String(n.data?.label || n.data?.route || "Page")})`)
         .join(", ");
       return `Error: webPage "${input.webPageNodeId}" not found.${available ? ` Available webPage nodeIds: ${available}` : ""}`;
+    }
+
+    const authGuard = detectAuthPageDomainPollution({
+      page,
+      stateNames: (input.stateObjects ?? []).map((s) => s.name),
+      hookNames: (input.localHooks ?? []).map((h) => h.name),
+      actionNames: (input.actions ?? []).map((a) => a.name),
+      componentTypes: (input.componentBindings ?? []).map((c) => c.component),
+      actionStepTypes: (input.actions ?? []).flatMap((a) =>
+        (a.actionSteps ?? []).map((st) => String(st.type || "")),
+      ),
+      userText,
+    });
+    if (!authGuard.ok) {
+      return JSON.stringify({
+        ok: false,
+        error: authGuard.error,
+        message: authGuard.message,
+      });
     }
 
     const prevSections = readPlainObjectArray(page.data?.sections);
@@ -1266,10 +1323,15 @@ export const upsertWebPageSectionTool = tool(
     );
 
     try {
-      await convexPatchNodeData(convex, projectId, page.id, {
-        sections: nextSections,
-        ...(hasWebSocketEmitStep ? { websocketEnabled: true } : {}),
-        ...(hasWebRtcEmitStep ? { webrtcEnabled: true } : {}),
+      await patchWebPageSectionsWithStudioSync({
+        convex,
+        projectId,
+        page,
+        nextSections,
+        extraPatch: {
+          ...(hasWebSocketEmitStep ? { websocketEnabled: true } : {}),
+          ...(hasWebRtcEmitStep ? { webrtcEnabled: true } : {}),
+        },
       });
     } catch (err) {
       logger.error(
@@ -1395,7 +1457,7 @@ export const upsertWebPageSectionTool = tool(
   {
     name: "upsert_web_page_section",
     description:
-      "Add or update a PageSection inside a WebPage node OR zone layout node (`isLayout: true`) with modern UI actions (`click`, `submit`, `onMount`, `interval`, `sse`, `websocket`, including `hook_call` steps), `actionSteps`, `stateObjects`, section `hookRefs` (shared App/Zone HookNode items), section `localHooks` (useState, useMemo, useCallback, useRef, useReducer, useEffect, useContext, etc.), and Shadcn `componentBindings` (`sidebar`, `topbar`, `chat`, `table`, `card`, `input`, `button`, etc.). Automatically wires matching `api_call` steps (`events-<actionId>` -> `endpoint-in-<endpointId>`) and `hookRefs` (`hook-out-<hookId>` -> `section-hook-in:<sectionId>:<hookId>`).",
+      "Add or update a PageSection inside a WebPage node OR zone layout node (`isLayout: true`) with modern UI actions (`click`, `submit`, `onMount`, `interval`, `sse`, `websocket`, including `hook_call` steps for local hooks and `state_mutation` for shared stores), `actionSteps`, `localHooks` (useState, useMemo, useCallback, useRef, useReducer, useEffect, useContext — use for single-page form inputs, UI toggles, drafts, and refs), `stateObjects` (ONLY for UI-rendered fields of a shared cross-page/layout/multi-section StateStoreNode), section `hookRefs` (shared App/Zone HookNode items), and Shadcn `componentBindings` (`sidebar`, `topbar`, `chat`, `table`, `card`, `input`, `button`, etc.). Automatically wires matching `api_call` steps (`events-<actionId>` -> `endpoint-in-<endpointId>`) and `hookRefs` (`hook-out-<hookId>` -> `section-hook-in:<sectionId>:<hookId>`).",
     verboseParsingErrors: true,
     schema: z.preprocess(
       normalizeUpsertWebPageSectionInput,

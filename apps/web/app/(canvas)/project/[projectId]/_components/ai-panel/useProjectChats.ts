@@ -22,6 +22,7 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
   const [searchQuery, setSearchQuery] = useState("");
   const [deletingChatId, setDeletingChatId] = useState<string | null>(null);
   const [revertingCheckpointId, setRevertingCheckpointId] = useState<Id<"project_ai_checkpoints"> | null>(null);
+  const [redoingCheckpointId, setRedoingCheckpointId] = useState<Id<"project_ai_checkpoints"> | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
 
   const activeSessionKey = activeChatId ?? draftSessionKey;
@@ -53,6 +54,7 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
   const finalizeAiCheckpoint = useMutation(api.project_chat.finalizeAiTurnCheckpoint);
   const discardAiCheckpoint = useMutation(api.project_chat.discardAiTurnCheckpoint);
   const revertToAiCheckpointMutation = useMutation(api.project_chat.revertToAiCheckpoint);
+  const redoAiCheckpointMutation = useMutation(api.project_chat.redoAiCheckpoint);
 
   // Initialize activeChatId with first chat if none is active
   useEffect(() => {
@@ -173,9 +175,16 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
     return undefined;
   }, [chatCheckpoints]);
 
+  const nextRedoCheckpoint = useMemo(() => {
+    if (!chatCheckpoints || chatCheckpoints.length === 0) return undefined;
+    return chatCheckpoints.find(
+      (cp) => cp.revertedAt !== undefined && cp.canRedo,
+    );
+  }, [chatCheckpoints]);
+
   const handleRevertCheckpoint = useCallback(
     async (checkpointId: Id<"project_ai_checkpoints">) => {
-      if (revertingCheckpointId) return;
+      if (revertingCheckpointId || redoingCheckpointId) return;
       setRevertingCheckpointId(checkpointId);
       try {
         const res = await revertToAiCheckpointMutation({
@@ -183,8 +192,12 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
           checkpointId,
         });
         useBackendCanvasStore.getState().setPreviewMode(false);
+        const studioSummary =
+          res.restoredStudioNodesCount > 0 || res.restoredStudioDocsCount > 0
+            ? `, ${res.restoredStudioNodesCount} studio nodes`
+            : "";
         toast.success(
-          `Reverted canvas to pre-edit state (${res.restoredNodesCount} nodes, ${res.restoredEdgesCount} edges). Safety snapshot saved as v${res.safetyVersionNumber}.`,
+          `Reverted canvas to pre-edit state (${res.restoredNodesCount} nodes, ${res.restoredEdgesCount} edges${studioSummary}). Safety snapshot saved as v${res.safetyVersionNumber}.`,
         );
       } catch (err) {
         console.error("[useProjectChats] Failed to revert AI checkpoint:", err);
@@ -195,7 +208,36 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
         setRevertingCheckpointId(null);
       }
     },
-    [projectId, revertToAiCheckpointMutation, revertingCheckpointId],
+    [projectId, revertToAiCheckpointMutation, revertingCheckpointId, redoingCheckpointId],
+  );
+
+  const handleRedoCheckpoint = useCallback(
+    async (checkpointId: Id<"project_ai_checkpoints">) => {
+      if (revertingCheckpointId || redoingCheckpointId) return;
+      setRedoingCheckpointId(checkpointId);
+      try {
+        const res = await redoAiCheckpointMutation({
+          projectId: projectId as Id<"projects">,
+          checkpointId,
+        });
+        useBackendCanvasStore.getState().setPreviewMode(false);
+        const studioSummary =
+          res.restoredStudioNodesCount > 0 || res.restoredStudioDocsCount > 0
+            ? `, ${res.restoredStudioNodesCount} studio nodes`
+            : "";
+        toast.success(
+          `Redid AI changes (${res.restoredNodesCount} nodes, ${res.restoredEdgesCount} edges${studioSummary}). Safety snapshot saved as v${res.safetyVersionNumber}.`,
+        );
+      } catch (err) {
+        console.error("[useProjectChats] Failed to redo AI checkpoint:", err);
+        toast.error(
+          err instanceof Error ? err.message : "Failed to redo AI changes",
+        );
+      } finally {
+        setRedoingCheckpointId(null);
+      }
+    },
+    [projectId, redoAiCheckpointMutation, revertingCheckpointId, redoingCheckpointId],
   );
 
   return {
@@ -208,8 +250,11 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
     setMessages,
     checkpointsByMessageId,
     latestActiveCheckpoint,
+    nextRedoCheckpoint,
     revertingCheckpointId,
+    redoingCheckpointId,
     handleRevertCheckpoint,
+    handleRedoCheckpoint,
     showHistory,
     setShowHistory,
     searchQuery,
