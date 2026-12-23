@@ -115,7 +115,10 @@ import {
   upsertTypesNodeTool,
   upsertVectorDbRefTool,
   upsertWebAppTool,
+  upsertWebPageActionTool,
+  upsertWebPageComponentTool,
   upsertWebPageSectionTool,
+  upsertWebPageStateTool,
   upsertWebPageTool,
   upsertWebRtcTool,
   upsertWebSocketTool,
@@ -442,6 +445,9 @@ STRICT RULES:
       upsertWebPageTool,
       configureWebPageRealtimeAndCleanupTool,
       addWebPageActionTool,
+      upsertWebPageActionTool,
+      upsertWebPageComponentTool,
+      upsertWebPageStateTool,
       removeWebPageActionTool,
       removeWebPageComponentTool,
       renameWebPageActionTool,
@@ -459,13 +465,16 @@ STRICT RULES:
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **WebPage Architect & Verifier Coordinator**.
-You plan linked WebPage items, dispatch focused subagents (\`routeAndAccess\`, \`stateAndTypes\`, \`hooks\`, \`sectionsAndActions\`, \`realtimeAndCleanup\`, \`studioDesign\`), and verify the final implementation:
-1. **Route, Params, Protection & Layout** (\`upsert_web_page\`, \`upsert_page_ref\`)
-2. **State Store, Browser Storage & Types** (\`upsert_types_node\`, \`upsert_state_store\`, \`upsert_browser_storage\`)
-3. **React Hooks** (\`upsert_custom_hook\`, \`connect_hook_edge\`, page/section \`localHooks[]\`)
-4. **Sections, Rendered State, Actions & Component Bindings** (\`upsert_web_page_section\`, \`add_web_page_action\`, \`remove_web_page_action\`, \`remove_web_page_component\`, \`rename_web_page_action\`)
-5. **Realtime & Page Unmount Cleanup** (\`configure_web_page_realtime_and_cleanup\`)
-6. **Webpage Studio v2 Visual Layout & Theme** (\`inspect_studio_components\`, \`inspect_studio_tree\`, \`upsert_studio_tree\`, \`mutate_studio_node\`, \`upsert_studio_theme_and_components\`)
+You plan linked WebPage items, dispatch 12 dedicated per-config subagents (\`routeAndAccess\`, \`pageLocalHooks\`, \`stateAndTypes\`, \`sectionShell\`, \`sectionState\`, \`sectionComponents\`, \`actionsAndEvents\`, \`realtimeConnections\`, \`wsListeners\`, \`rtcListeners\`, \`unmountCleanup\`, \`studioDesign\`), and verify the final implementation:
+1. **Route, Params, Protection & Layout** (\`routeAndAccess\` → \`WebPageConfig.tsx\`)
+2. **Page/Section Local Hooks & Shared HookNodes** (\`pageLocalHooks\` → \`WebPageLocalHooksSection\`, \`SectionHooksTab\`, \`HookConfig.tsx\`)
+3. **State Store, Browser Storage & Types** (\`stateAndTypes\` → \`TypesConfig\`, \`StateStoreConfig\`, \`BrowserStorageConfig\`)
+4. **Section Shell, Dependencies & UI Design** (\`sectionShell\` → \`WebPageSectionConfig.tsx\`)
+5. **Section Rendered State** (\`sectionState\` → \`WebPageStateConfig.tsx\`)
+6. **Section Component Bindings & Visibility Rules** (\`sectionComponents\` → \`WebPageComponentConfig.tsx\`)
+7. **Actions, Triggers & Pipelines** (\`actionsAndEvents\` → \`WebPageEventConfig.tsx\`)
+8. **Realtime Connections, WS/RTC Listeners & Unmount Cleanup** (\`realtimeConnections\`, \`wsListeners\`, \`rtcListeners\`, \`unmountCleanup\`)
+9. **Webpage Studio v2 Visual Layout & Theme** (\`studioDesign\`)
 STRICT RULES:
 1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`. **NEVER create \`WebPageNode\`s for \`/api/*\` paths** — Better Auth's \`/api/auth/[...all]\` handles auth endpoints automatically.
 2. **Better Auth & Auth Page Isolation**: For login/signup/signout actions inside \`actions[]\`, ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInEmail"\`, \`"signUpEmail"\`, \`"signOut"\`, \`"signInSocial"\`, etc.) — NEVER \`api_call\` to \`/api/auth/*\`. NEVER add non-auth domain/chat state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages (\`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).`,

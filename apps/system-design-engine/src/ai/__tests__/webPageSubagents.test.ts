@@ -82,7 +82,10 @@ import {
   addWebPageActionTool,
   configureWebPageRealtimeAndCleanupTool,
   getActionBodyGenerator,
+  upsertWebPageActionTool,
+  upsertWebPageComponentTool,
   upsertWebPageSectionTool,
+  upsertWebPageStateTool,
 } from "../tools";
 import { auditCanvasInvariants, filterAuditWarningsForDirectEdit } from "../agent/nodes/audit";
 import {
@@ -170,7 +173,7 @@ describe("WebPage subagents and auth-page isolation", () => {
         instruction: "Add unmount cleanup to reset useChatStore and subscribe to WebSocket message listener",
         liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/chat** [id: `page-chat`, type: `webPage`]",
       }),
-    ).toEqual(["realtimeAndCleanup"]);
+    ).toEqual(expect.arrayContaining(["wsListeners", "unmountCleanup"]));
 
     expect(
       planWebPageSubagents({
@@ -181,17 +184,50 @@ describe("WebPage subagents and auth-page isolation", () => {
 
     expect(
       planWebPageSubagents({
-        instruction: "Add sendMessage button and messages state to /chat section",
+        instruction: "Add sendMessage button and onChange action to /chat section",
         liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/chat** [id: `page-chat`, type: `webPage`]",
       }),
-    ).toEqual(["sectionsAndActions"]);
+    ).toEqual(expect.arrayContaining(["actionsAndEvents", "sectionComponents"]));
 
-    const { tools } = getWebPageSubagentPromptAndTools(["realtimeAndCleanup"]);
+    expect(
+      planWebPageSubagents({
+        instruction: "Configure visibilityRule and propMappings on EmailInput component",
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/login** [id: `page-login`, type: `webPage`]",
+      }),
+    ).toEqual(["sectionComponents"]);
+
+    expect(
+      planWebPageSubagents({
+        instruction: "Update section libraries, dynamic-no-ssr loadStrategy, and uiPrompt",
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/chat** [id: `page-chat`, type: `webPage`]",
+      }),
+    ).toEqual(["sectionShell"]);
+
+    expect(
+      planWebPageSubagents({
+        instruction: "Update stateObject defaultValue and renderConfig",
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/chat** [id: `page-chat`, type: `webPage`]",
+      }),
+    ).toEqual(["sectionState"]);
+
+    expect(
+      planWebPageSubagents({
+        instruction: "Add WebRTC listener subscription on /call",
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/call** [id: `page-call`, type: `webPage`]",
+      }),
+    ).toEqual(["rtcListeners"]);
+
+    expect(
+      planWebPageSubagents({
+        instruction: "Configure SSE realtimeConnection and subscriptionBindings",
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/chat** [id: `page-chat`, type: `webPage`]",
+      }),
+    ).toEqual(["realtimeConnections"]);
+
+    const { tools } = getWebPageSubagentPromptAndTools(["wsListeners"]);
     expect(tools.map((t) => t.name)).toEqual([
       "inspect_canvas_graph",
       "configure_web_page_realtime_and_cleanup",
-      "upsert_web_page",
-      "add_web_page_action",
     ]);
     expect(WEBPAGE_SUBAGENT_CONFIGS.routeAndAccess.tools.length).toBeLessThanOrEqual(5);
     expect(WEBPAGE_SUBAGENT_CONFIGS.studioDesign.tools.length).toBeLessThanOrEqual(6);
@@ -450,9 +486,9 @@ describe("WebPage subagents and auth-page isolation", () => {
           if (callCount === 2) {
             return new AIMessage("Created /chat page (page-chat).");
           }
-          expect(toolNames).toContain("upsert_web_page_section");
+          expect(toolNames).toContain("upsert_web_page_component");
           expect(toolNames).not.toContain("upsert_web_page");
-          return new AIMessage("Added section and sendMessage action on /chat.");
+          return new AIMessage("Added section component and button on /chat.");
         },
       }),
     });
@@ -472,7 +508,7 @@ describe("WebPage subagents and auth-page isolation", () => {
     });
 
     expect(step1.activeSpecialistTask?.activeWebPageSubagent).toBe("routeAndAccess");
-    expect(step1.activeSpecialistTask?.webPageSubagentQueue).toEqual(["sectionsAndActions"]);
+    expect(step1.activeSpecialistTask?.webPageSubagentQueue).toEqual(["sectionComponents"]);
 
     const step2 = await runWebPageCoordinatorStep({
       state: makeBaseState({
@@ -499,7 +535,7 @@ describe("WebPage subagents and auth-page isolation", () => {
         instruction: "Create OrderItem DTO type, useOrderStore Zustand store, and shared useOrderTotal custom hook for /orders",
         liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/orders** [id: `page-orders`, type: `webPage`]",
       }),
-    ).toEqual(expect.arrayContaining(["stateAndTypes", "hooks"]));
+    ).toEqual(expect.arrayContaining(["stateAndTypes", "pageLocalHooks"]));
 
     expect(
       shouldContinueSpecialist(
@@ -832,12 +868,163 @@ describe("WebPage subagents and auth-page isolation", () => {
   });
 
   it("instructs WebPage subagents when to use section.localHooks vs StateStoreNode", () => {
-    expect(WEBPAGE_SUBAGENT_CONFIGS.hooks.systemPrompt).toContain("section.localHooks[]");
-    expect(WEBPAGE_SUBAGENT_CONFIGS.hooks.systemPrompt).toContain("hook_call");
+    expect(WEBPAGE_SUBAGENT_CONFIGS.pageLocalHooks.systemPrompt).toContain("section.localHooks[]");
+    expect(WEBPAGE_SUBAGENT_CONFIGS.actionsAndEvents.systemPrompt).toContain("hook_call");
     expect(WEBPAGE_SUBAGENT_CONFIGS.stateAndTypes.systemPrompt).toContain("useLoginStore");
-    expect(WEBPAGE_SUBAGENT_CONFIGS.stateAndTypes.systemPrompt).toContain("section.localHooks[]");
-    expect(WEBPAGE_SUBAGENT_CONFIGS.sectionsAndActions.systemPrompt).toContain("section.localHooks[]");
-    expect(WEBPAGE_SUBAGENT_CONFIGS.sectionsAndActions.systemPrompt).toContain("section.stateObjects[]");
+    expect(WEBPAGE_SUBAGENT_CONFIGS.stateAndTypes.systemPrompt).toContain("pageLocalHooks");
+    expect(WEBPAGE_SUBAGENT_CONFIGS.sectionState.systemPrompt).toContain("section.stateObjects[]");
+    expect(WEBPAGE_SUBAGENT_CONFIGS.sectionComponents.systemPrompt).toContain("localHooks[]");
+  });
+
+  it("preserves event='change' and hook_call steps in add_web_page_action and dedicated per-config tools", async () => {
+    mockStore.nodes.set("page-signup", {
+      nodeId: "page-signup",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "/signup",
+        route: "/signup",
+        accessType: "public",
+        isAuthPage: true,
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Content",
+            localHooks: [
+              { id: "hook-email", name: "email", hookType: "useState", setterName: "setEmail", valueType: "string" },
+            ],
+            actions: [],
+            stateObjects: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    });
+
+    const addGen = getActionBodyGenerator("add_web_page_action")!;
+    const expanded = (await addGen.generateFromRaw(
+      {
+        webPageNodeId: "page-signup",
+        sectionId: "sec-main",
+        actionName: "onChangeEmail",
+        event: "change",
+        hookName: "email",
+        hookCallMode: "setter",
+        hookSetterName: "setEmail",
+        route: "/api/auth/updateEmail",
+      },
+      {
+        toolName: "add_web_page_action",
+        state: { messages: [] } as never,
+        snapshot: { rawNodes: [], rawEdges: [], endpoints: [], events: [], identityProviders: [], testCases: [] },
+        nodes: Array.from(mockStore.nodes.values()).map((n) => ({
+          id: String(n.nodeId),
+          type: typeof n.type === "string" ? n.type : undefined,
+          data: (n.data && typeof n.data === "object" ? n.data : undefined) as Record<string, unknown> | undefined,
+        })),
+        edges: [],
+        endpoints: [],
+        events: [],
+      },
+    )) as Record<string, unknown>;
+    expect(expanded.event).toBe("change");
+    expect(expanded.route).toBeUndefined();
+
+    const addRes = JSON.parse(
+      String(
+        await addWebPageActionTool.invoke(
+          {
+            webPageNodeId: "page-signup",
+            sectionId: "sec-main",
+            actionName: "onChangeEmail",
+            event: "change",
+            hookName: "email",
+            hookCallMode: "setter",
+            hookSetterName: "setEmail",
+          },
+          toolCfg,
+        ),
+      ),
+    );
+    expect(addRes.ok).toBe(true);
+    expect(addRes.action.event).toBe("change");
+
+    const blockedRes = JSON.parse(
+      String(
+        await addWebPageActionTool.invoke(
+          {
+            webPageNodeId: "page-signup",
+            sectionId: "sec-main",
+            actionName: "updateEmail",
+            route: "/api/auth/updateEmail",
+          },
+          toolCfg,
+        ),
+      ),
+    );
+    expect(blockedRes.ok).toBe(false);
+    expect(blockedRes.error).toBe("invalid_api_call_route");
+
+    const actionRes = JSON.parse(
+      String(
+        await upsertWebPageActionTool.invoke(
+          {
+            webPageNodeId: "page-signup",
+            sectionId: "sec-main",
+            name: "watchEmail",
+            event: "effect",
+            effectConfig: { dependencies: ["email"], debounceMs: 250 },
+            mountConfig: { strategy: "client", cacheMode: "no-store" },
+            actionSteps: [{ type: "variable", name: "trimmed" }],
+          },
+          toolCfg,
+        ),
+      ),
+    );
+    expect(actionRes.ok).toBe(true);
+    expect(actionRes.action.effectConfig).toEqual({ dependencies: ["email"], debounceMs: 250 });
+
+    const compRes = JSON.parse(
+      String(
+        await upsertWebPageComponentTool.invoke(
+          {
+            webPageNodeId: "page-signup",
+            sectionId: "sec-main",
+            name: "EmailInput",
+            component: "input",
+            stateName: "email",
+            actionName: "onChangeEmail",
+            visibilityRule: { mode: "always" },
+          },
+          toolCfg,
+        ),
+      ),
+    );
+    expect(compRes.ok).toBe(true);
+    expect(compRes.componentBinding.valueStateId).toBe("hook-email");
+    expect(compRes.componentBinding.valueStateName).toBe("email");
+    expect(compRes.componentBinding.valueSourceType).toBe("local");
+    expect(compRes.componentBinding.triggerEvent).toBe("change");
+    expect(compRes.componentBinding.visibilityRule).toEqual({ mode: "always" });
+
+    const stateRes = JSON.parse(
+      String(
+        await upsertWebPageStateTool.invoke(
+          {
+            webPageNodeId: "page-signup",
+            sectionId: "sec-main",
+            name: "signupStatus",
+            type: "string",
+            defaultValue: "idle",
+            description: "Status badge",
+          },
+          toolCfg,
+        ),
+      ),
+    );
+    expect(stateRes.ok).toBe(true);
+    expect(stateRes.stateObject.defaultValue).toBe("idle");
+    expect(stateRes.stateObject.description).toBe("Status badge");
   });
 
   it("audits broken auth/signup pages with placeholder /api calls, duplicate signUpEmail actions, and card placeholders without input bindings", () => {

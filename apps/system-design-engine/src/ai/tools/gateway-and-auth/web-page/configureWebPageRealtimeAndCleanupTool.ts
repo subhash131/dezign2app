@@ -51,6 +51,20 @@ const realtimeConnInputSchema = z.object({
   description: z.string().optional(),
   websocketNodeId: z.string().optional(),
   webrtcNodeId: z.string().optional(),
+  mediaMode: z.enum(["audio", "video", "audio_video", "data"]).optional(),
+  enableDataChannel: z.boolean().optional(),
+  enableMic: z.boolean().optional(),
+  enableSpeaker: z.boolean().optional(),
+  enableCamera: z.boolean().optional(),
+  enableScreenShare: z.boolean().optional(),
+  enableRemoteVideo: z.boolean().optional(),
+  iceServerUrl: z.string().optional(),
+  isLangGraph: z.boolean().optional(),
+  langGraphStreamModes: z.array(z.string()).optional(),
+  langGraphStreamingFields: z.array(z.string()).optional(),
+  langGraphStreamIncludeReasoning: z.boolean().optional(),
+  langGraphTargetNodeId: z.string().optional(),
+  subscriptionBindings: z.array(z.any()).optional(),
   actionSteps: z.array(z.any()).optional(),
 });
 
@@ -327,21 +341,38 @@ export const configureWebPageRealtimeAndCleanupTool = tool(
                 conn.eventName.trim().toLowerCase()),
         );
         const builtConn = {
+          ...(existingMatch || {}),
           id:
             conn.id ||
             (typeof existingMatch?.id === "string" ? existingMatch.id : undefined) ||
             generateCanvasId("rtc"),
           protocol: conn.protocol,
-          ...(conn.eventName ? { eventName: conn.eventName } : {}),
-          ...(conn.room ? { room: conn.room } : {}),
+          ...(conn.eventName !== undefined ? { eventName: conn.eventName } : {}),
+          ...(conn.room !== undefined ? { room: conn.room } : {}),
           ...(conn.pollingIntervalMs !== undefined
             ? { pollingIntervalMs: conn.pollingIntervalMs }
             : {}),
-          ...(conn.streamUrl ? { streamUrl: conn.streamUrl } : {}),
-          ...(conn.description ? { description: conn.description } : {}),
-          ...(conn.websocketNodeId ? { websocketNodeId: conn.websocketNodeId } : {}),
-          ...(conn.webrtcNodeId ? { webrtcNodeId: conn.webrtcNodeId } : {}),
-          ...(conn.actionSteps ? { actionSteps: conn.actionSteps } : {}),
+          ...(conn.streamUrl !== undefined ? { streamUrl: conn.streamUrl } : {}),
+          ...(conn.description !== undefined ? { description: conn.description } : {}),
+          ...(conn.websocketNodeId !== undefined ? { websocketNodeId: conn.websocketNodeId } : {}),
+          ...(conn.webrtcNodeId !== undefined ? { webrtcNodeId: conn.webrtcNodeId } : {}),
+          ...(conn.mediaMode !== undefined ? { mediaMode: conn.mediaMode } : {}),
+          ...(conn.enableDataChannel !== undefined ? { enableDataChannel: conn.enableDataChannel } : {}),
+          ...(conn.enableMic !== undefined ? { enableMic: conn.enableMic } : {}),
+          ...(conn.enableSpeaker !== undefined ? { enableSpeaker: conn.enableSpeaker } : {}),
+          ...(conn.enableCamera !== undefined ? { enableCamera: conn.enableCamera } : {}),
+          ...(conn.enableScreenShare !== undefined ? { enableScreenShare: conn.enableScreenShare } : {}),
+          ...(conn.enableRemoteVideo !== undefined ? { enableRemoteVideo: conn.enableRemoteVideo } : {}),
+          ...(conn.iceServerUrl !== undefined ? { iceServerUrl: conn.iceServerUrl } : {}),
+          ...(conn.isLangGraph !== undefined ? { isLangGraph: conn.isLangGraph } : {}),
+          ...(conn.langGraphStreamModes !== undefined ? { langGraphStreamModes: conn.langGraphStreamModes } : {}),
+          ...(conn.langGraphStreamingFields !== undefined ? { langGraphStreamingFields: conn.langGraphStreamingFields } : {}),
+          ...(conn.langGraphStreamIncludeReasoning !== undefined
+            ? { langGraphStreamIncludeReasoning: conn.langGraphStreamIncludeReasoning }
+            : {}),
+          ...(conn.langGraphTargetNodeId !== undefined ? { langGraphTargetNodeId: conn.langGraphTargetNodeId } : {}),
+          ...(conn.subscriptionBindings !== undefined ? { subscriptionBindings: conn.subscriptionBindings } : {}),
+          ...(conn.actionSteps !== undefined ? { actionSteps: conn.actionSteps } : {}),
         };
         nextConns = existingMatch
           ? nextConns.map((p) => (p.id === existingMatch.id ? builtConn : p))

@@ -1,0 +1,227 @@
+import { tool } from "@langchain/core/tools";
+import {
+  getWebPageActionInHandle,
+  getWebPageActionOutHandle,
+  generateCanvasId,
+  hookItemSchema,
+  type HookItem,
+  type SectionHookRef,
+} from "@workspace/canvas";
+import { z } from "zod";
+import { fetchCanvasElements } from "../../../utils";
+import { extractHumanConversationText } from "../../routeNaming";
+import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
+import { isPlainObject, readPlainObjectArray } from "../helpers";
+import { detectAuthPageDomainPollution } from "./authPageGuard";
+import { resolveTargetWebPage } from "./sectionHelpers";
+import {
+  pickNonEmptyString,
+  stripNullishFields,
+  webPageActionInputSchema,
+} from "./sectionInputNormalization";
+import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
+import {
+  buildSectionActions,
+  wireSectionEdges,
+} from "./upsertWebPageSectionTool";
+
+export const upsertWebPageActionBaseSchema = webPageActionInputSchema.extend({
+  webPageNodeId: z
+    .string()
+    .describe("Target WebPage node ID, label, or route (e.g. '/signup' or 'page-...')"),
+  sectionId: z
+    .string()
+    .optional()
+    .describe("Existing sectionId to target (defaults to first section)"),
+  sectionName: z
+    .string()
+    .optional()
+    .describe("Section title when matching by name or creating a new section (defaults to 'Main Content')"),
+});
+
+function normalizeUpsertWebPageActionInput(raw: unknown): unknown {
+  if (!isPlainObject(raw)) return raw;
+  const next = stripNullishFields(raw);
+  const pageRef = pickNonEmptyString(
+    next.webPageNodeId,
+    next.pageId,
+    next.nodeId,
+    next.webPageId,
+  );
+  if (pageRef) next.webPageNodeId = pageRef;
+  const actionName = pickNonEmptyString(next.name, next.actionName, next.title);
+  if (actionName) next.name = actionName;
+  const trigger = pickNonEmptyString(next.event, next.trigger, next.eventName, next.on);
+  if (trigger) next.event = trigger;
+  return next;
+}
+
+/**
+ * Full-fidelity single-action upsert mirroring `WebPageEventConfig.tsx`:
+ * supports every trigger event, item scoping, mount/effect/interval/paramChange/unmount configs,
+ * realtime configs, navigation condition/code, and all 19 declarative actionSteps[] types.
+ */
+export const upsertWebPageActionTool = tool(
+  async (input, config) => {
+    const { state, projectId, convex } = resolveToolContext(config);
+    const snapshot = await fetchCanvasElements(convex, projectId);
+    const { nodes, edges, endpoints } = snapshotToCanvasRecords(snapshot);
+    const userText = extractHumanConversationText(state);
+
+    const webPages = nodes.filter((n) => n.type === "webPage");
+    const page = resolveTargetWebPage(webPages, input.webPageNodeId);
+    if (!page) {
+      return `Error: webPage "${input.webPageNodeId}" not found.`;
+    }
+
+    const authGuard = detectAuthPageDomainPollution({
+      page,
+      actionNames: [input.name],
+      actionStepTypes: (input.actionSteps ?? []).map((st) => String(st.type || "")),
+      userText,
+    });
+    if (!authGuard.ok) {
+      return JSON.stringify({
+        ok: false,
+        error: authGuard.error,
+        message: authGuard.message,
+      });
+    }
+
+    const prevSections = readPlainObjectArray(page.data?.sections);
+    const matchedSection =
+      (input.sectionId ? prevSections.find((s) => s.id === input.sectionId) : undefined) ??
+      (input.sectionName
+        ? prevSections.find(
+            (s) =>
+              typeof s.name === "string" &&
+              s.name.trim().toLowerCase() === input.sectionName!.trim().toLowerCase(),
+          )
+        : undefined) ??
+      prevSections[0];
+
+    const sectionId =
+      input.sectionId ||
+      (typeof matchedSection?.id === "string" ? matchedSection.id : undefined) ||
+      generateCanvasId("sec");
+    const existingIdx = prevSections.findIndex((s) => s.id === sectionId);
+    const prevSection = existingIdx >= 0 ? prevSections[existingIdx] : undefined;
+    const sectionName =
+      (typeof prevSection?.name === "string" && prevSection.name) ||
+      input.sectionName ||
+      "Main Content";
+
+    const prevActions = existingIdx >= 0 ? readPlainObjectArray(prevSection?.actions) : [];
+    const prevStates = existingIdx >= 0 ? readPlainObjectArray(prevSection?.stateObjects) : [];
+    const parsedSectionHooks = z.array(hookItemSchema).safeParse(prevSection?.localHooks);
+    const sectionLocalHooks: HookItem[] = parsedSectionHooks.success
+      ? parsedSectionHooks.data
+      : [];
+    const parsedPageHooks = z.array(hookItemSchema).safeParse(page.data?.localHooks);
+    const pageLocalHooks: HookItem[] = parsedPageHooks.success ? parsedPageHooks.data : [];
+    const sectionHookRefs: SectionHookRef[] = Array.isArray(prevSection?.hookRefs)
+      ? (prevSection!.hookRefs as SectionHookRef[])
+      : [];
+
+    const stateStores = nodes.filter((n) => n.type === "state_store");
+    const {
+      webPageNodeId: _wp,
+      sectionId: _sid,
+      sectionName: _sname,
+      ...actionInput
+    } = input;
+
+    const builtActions = buildSectionActions({
+      inputActions: [actionInput],
+      prevActions,
+      builtStates: prevStates.map((st) => ({
+        id: String(st.id || ""),
+        name: String(st.name || ""),
+        type: String(st.type || "string"),
+        isArray: Boolean(st.isArray),
+      })),
+      nodes,
+      endpoints,
+      stateStores,
+      userText,
+      pageNodeId: page.id,
+      sectionId,
+      sectionLocalHooks,
+      pageLocalHooks,
+      sectionHookRefs,
+    });
+    const builtAction = builtActions[0]!;
+    const mergedActions = [
+      ...prevActions.filter((pa) => pa.id !== builtAction.id),
+      builtAction,
+    ];
+
+    const updatedSection = {
+      ...(prevSection || {}),
+      id: sectionId,
+      name: sectionName,
+      renderMode:
+        (typeof prevSection?.renderMode === "string" ? prevSection.renderMode : undefined) ||
+        "client",
+      loadStrategy:
+        (typeof prevSection?.loadStrategy === "string" ? prevSection.loadStrategy : undefined) ||
+        "eager",
+      actions: mergedActions,
+      stateObjects: prevStates,
+      componentBindings:
+        existingIdx >= 0 ? readPlainObjectArray(prevSection?.componentBindings) : [],
+    };
+    const nextSections =
+      existingIdx >= 0
+        ? prevSections.map((s, idx) => (idx === existingIdx ? updatedSection : s))
+        : [...prevSections, updatedSection];
+
+    const hasWsEmit = builtAction.actionSteps.some((s) => s.type === "websocket_emit");
+    const hasRtcEmit = builtAction.actionSteps.some((s) => s.type === "webrtc_emit");
+    await patchWebPageSectionsWithStudioSync({
+      convex,
+      projectId,
+      page,
+      nextSections,
+      extraPatch: {
+        ...(hasWsEmit ? { websocketEnabled: true } : {}),
+        ...(hasRtcEmit ? { webrtcEnabled: true } : {}),
+      },
+    });
+
+    const { wiredEndpoints, unmatchedApiCalls } = await wireSectionEdges({
+      convex,
+      projectId,
+      pageId: page.id,
+      sectionId,
+      nodes,
+      edges,
+      endpoints,
+      builtStates: [],
+      builtActions: [builtAction],
+      hookRefs: sectionHookRefs,
+      removedHookRefs: [],
+    });
+
+    return JSON.stringify({
+      ok: true,
+      webPageNodeId: page.id,
+      sectionId,
+      sectionName,
+      action: {
+        ...builtAction,
+        outHandle: getWebPageActionOutHandle(builtAction.id),
+        inHandle: getWebPageActionInHandle(builtAction.id, builtAction.event),
+      },
+      wiredEndpoints,
+      ...(unmatchedApiCalls.length > 0 ? { unmatchedApiCalls } : {}),
+      message: `Upserted action "${builtAction.name}" (${builtAction.event}, steps=${builtAction.actionSteps.length}) in section "${sectionName}" on WebPage "${String(page.data?.label || page.id)}".`,
+    });
+  },
+  {
+    name: "upsert_web_page_action",
+    description:
+      "Full-fidelity single-action upsert mirroring WebPageEventConfig.tsx. Supports every trigger event (onMount, unmount, effect, interval, paramChange, visibilityChange, beforeUnload, click, submit, change, input, focus, blur, hover, keydown, keyup, navigateToPage), scope='item' (itemSourceStateId, itemContextFields), mountConfig, effectConfig, intervalConfig, paramChangeConfig, unmountConfig, sseConfig/wsConfig/webRtcConfig/pollingConfig, navigationCondition/conditionCode, and all 19 declarative actionSteps[] types without touching sibling states or components.",
+    schema: z.preprocess(normalizeUpsertWebPageActionInput, upsertWebPageActionBaseSchema),
+  },
+);
