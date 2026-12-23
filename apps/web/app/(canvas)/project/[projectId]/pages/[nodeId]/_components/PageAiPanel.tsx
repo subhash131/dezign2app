@@ -35,6 +35,15 @@ import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
 import { formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
+import type { StudioBreakpoint, StudioFrameNode } from "@workspace/canvas";
+import { StudioComponentMentionPopover } from "./studio/StudioComponentMentionPopover";
+import {
+  applyStudioMentionSelection,
+  filterStudioMentionItems,
+  flattenStudioMentionItems,
+  parseActiveMentionQuery,
+  type StudioMentionItem,
+} from "./studio/studioMentionUtils";
 
 export interface Message {
   id: string;
@@ -71,6 +80,10 @@ interface PageAiPanelProps {
   onNewConversation?: () => void;
   onDeleteConversation?: (conversationId: string) => void;
   onApplyCodeToEditor?: (code: string) => void;
+  studioRoot?: StudioFrameNode | null;
+  studioViewport?: StudioBreakpoint;
+  onHoverStudioNode?: (nodeId: string | null) => void;
+  onSelectStudioNode?: (nodeId: string) => void;
 }
 
 const QUICK_ACTIONS = [
@@ -126,8 +139,13 @@ export function PageAiPanel({
   onSelectConversation,
   onNewConversation,
   onDeleteConversation,
+  studioRoot = null,
+  studioViewport = "desktop",
+  onHoverStudioNode,
+  onSelectStudioNode,
 }: PageAiPanelProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const aiPanelWidth = useSidebarStore((s) => s.aiPanelWidth);
   const setAiPanelWidth = useSidebarStore((s) => s.setAiPanelWidth);
   const [isResizing, setIsResizing] = useState(false);
@@ -135,6 +153,100 @@ export function PageAiPanel({
   const [searchQuery, setSearchQuery] = useState("");
   const [historyScope, setHistoryScope] = useState<"page" | "all">("page");
   const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
+  const [cursorIndex, setCursorIndex] = useState(0);
+  const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const [dismissedMentionKey, setDismissedMentionKey] = useState<string | null>(null);
+
+  const studioMentionItems = useMemo(() => {
+    if (viewMode !== "design" || !studioRoot) return [];
+    return flattenStudioMentionItems(studioRoot, studioViewport);
+  }, [viewMode, studioRoot, studioViewport]);
+
+  const activeMentionQuery = useMemo(() => {
+    if (
+      !isOpen ||
+      showHistory ||
+      viewMode !== "design" ||
+      !studioRoot ||
+      streaming ||
+      isAiEditing
+    ) {
+      return null;
+    }
+    const parsed = parseActiveMentionQuery(prompt, cursorIndex);
+    if (!parsed) return null;
+    // Studio @mentions are flat component tokens (no nested ":" segments needed)
+    if (parsed.segments.length > 1) return null;
+    const key = `${parsed.startIndex}:${parsed.rawToken}`;
+    if (dismissedMentionKey === key) return null;
+    return { parsed, key };
+  }, [
+    isOpen,
+    showHistory,
+    viewMode,
+    studioRoot,
+    streaming,
+    isAiEditing,
+    prompt,
+    cursorIndex,
+    dismissedMentionKey,
+  ]);
+
+  const filteredMentionItems = useMemo(() => {
+    if (!activeMentionQuery) return [];
+    return filterStudioMentionItems(
+      studioMentionItems,
+      activeMentionQuery.parsed.rawToken,
+    );
+  }, [activeMentionQuery, studioMentionItems]);
+
+  const safeMentionIndex =
+    filteredMentionItems.length > 0
+      ? Math.min(mentionActiveIndex, filteredMentionItems.length - 1)
+      : 0;
+
+  useEffect(() => {
+    setMentionActiveIndex(0);
+  }, [activeMentionQuery?.key]);
+
+  // Highlight the currently hovered/active @mention item on the Studio canvas
+  useEffect(() => {
+    if (!onHoverStudioNode) return;
+    if (!activeMentionQuery || filteredMentionItems.length === 0) {
+      onHoverStudioNode(null);
+      return;
+    }
+    const activeItem = filteredMentionItems[safeMentionIndex];
+    onHoverStudioNode(activeItem?.nodeId ?? null);
+  }, [activeMentionQuery, filteredMentionItems, safeMentionIndex, onHoverStudioNode]);
+
+  useEffect(() => {
+    return () => {
+      onHoverStudioNode?.(null);
+    };
+  }, [onHoverStudioNode]);
+
+  const handleSelectStudioMention = (item: StudioMentionItem) => {
+    if (!activeMentionQuery) return;
+    const { nextText, nextCursorIndex } = applyStudioMentionSelection({
+      text: prompt,
+      parsed: activeMentionQuery.parsed,
+      item,
+    });
+    setPrompt(nextText);
+    setCursorIndex(nextCursorIndex);
+    setDismissedMentionKey(null);
+    setMentionActiveIndex(0);
+    onHoverStudioNode?.(null);
+    onSelectStudioNode?.(item.nodeId);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursorIndex, nextCursorIndex);
+      }
+    });
+  };
 
   // Fetch conversations for this page node
   const pageConversations = useQuery(
@@ -646,14 +758,72 @@ export function PageAiPanel({
 
             {/* Input Area */}
             <div className="p-3 border-t border-sidebar-border bg-sidebar shrink-0 space-y-2">
-              <div className="flex flex-col gap-2">
+              <div className="relative flex flex-col gap-2">
+                {activeMentionQuery && (
+                  <StudioComponentMentionPopover
+                    items={filteredMentionItems}
+                    filterQuery={activeMentionQuery.parsed.rawToken}
+                    activeIndex={safeMentionIndex}
+                    onHoverIndex={setMentionActiveIndex}
+                    onHoverNode={onHoverStudioNode}
+                    onSelectItem={handleSelectStudioMention}
+                  />
+                )}
                 <textarea
+                  ref={textareaRef}
                   value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    const nextCursor = e.target.selectionStart ?? nextVal.length;
+                    setDismissedMentionKey(null);
+                    setCursorIndex(nextCursor);
+                    setPrompt(nextVal);
+                  }}
+                  onClick={(e) => {
+                    setCursorIndex(e.currentTarget.selectionStart ?? prompt.length);
+                  }}
+                  onKeyUp={(e) => {
+                    if (
+                      e.key === "ArrowDown" ||
+                      e.key === "ArrowUp" ||
+                      e.key === "Enter" ||
+                      e.key === "Tab" ||
+                      e.key === "Escape"
+                    ) {
+                      return;
+                    }
+                    setCursorIndex(e.currentTarget.selectionStart ?? prompt.length);
+                  }}
                   onKeyDown={(e) => {
+                    if (activeMentionQuery) {
+                      const count = filteredMentionItems.length;
+                      if (e.key === "ArrowDown" && count > 0) {
+                        e.preventDefault();
+                        setMentionActiveIndex((prev) => (prev + 1) % count);
+                        return;
+                      }
+                      if (e.key === "ArrowUp" && count > 0) {
+                        e.preventDefault();
+                        setMentionActiveIndex((prev) => (prev - 1 + count) % count);
+                        return;
+                      }
+                      if ((e.key === "Enter" || e.key === "Tab") && count > 0) {
+                        e.preventDefault();
+                        const chosen = filteredMentionItems[safeMentionIndex];
+                        if (chosen) handleSelectStudioMention(chosen);
+                        return;
+                      }
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setDismissedMentionKey(activeMentionQuery.key);
+                        onHoverStudioNode?.(null);
+                        return;
+                      }
+                    }
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
                       if (!streaming && !isAiEditing && prompt.trim()) {
+                        onHoverStudioNode?.(null);
                         onSend();
                       }
                     }
@@ -663,7 +833,7 @@ export function PageAiPanel({
                     isAiEditing
                       ? "AI agent is editing... Click Stop to cancel."
                       : viewMode === "design"
-                        ? `Describe Studio layout or theme changes for ${pageName}... (Enter to send)`
+                        ? `Describe changes for ${pageName}... Type @ to mention a component`
                         : `Describe code changes for ${pageName}... (Enter to send)`
                   }
                   rows={3}

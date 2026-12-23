@@ -364,6 +364,9 @@ interface WebpageStudioWorkspaceProps {
     pageRoute: string;
   }) => void;
   onViewportChange?: (viewport: StudioBreakpoint) => void;
+  highlightedNodeId?: string | null;
+  selectedNodeIdOverride?: { nodeId: string; version: number } | null;
+  onStudioTreeChange?: (info: { root: StudioFrameNode; targetNodeId: string }) => void;
 }
 
 export function WebpageStudioWorkspace({
@@ -378,6 +381,9 @@ export function WebpageStudioWorkspace({
   externalStudioSyncVersion,
   onActiveTargetChange,
   onViewportChange,
+  highlightedNodeId = null,
+  selectedNodeIdOverride = null,
+  onStudioTreeChange,
 }: WebpageStudioWorkspaceProps) {
   // Dedicated webpage_studio_documents + webpage_studio_nodes tables (never mutates canvas_backend_nodes)
   const dbStudioDocs = useQuery(api.canvas.getStudioDocumentsByProject, {
@@ -640,6 +646,20 @@ export function WebpageStudioWorkspace({
     onViewportChange?.(viewport);
   }, [viewport, onViewportChange]);
 
+  useEffect(() => {
+    onStudioTreeChange?.({ root: studioRoot, targetNodeId: activeTargetNode.id });
+  }, [studioRoot, activeTargetNode.id, onStudioTreeChange]);
+
+  const prevSelectedOverrideVersionRef = useRef(selectedNodeIdOverride?.version ?? 0);
+  useEffect(() => {
+    if (!selectedNodeIdOverride) return;
+    if (selectedNodeIdOverride.version === prevSelectedOverrideVersionRef.current) return;
+    prevSelectedOverrideVersionRef.current = selectedNodeIdOverride.version;
+    if (findStudioNodeById(studioRootRef.current, selectedNodeIdOverride.nodeId)) {
+      setSelectedNodeIds([selectedNodeIdOverride.nodeId]);
+    }
+  }, [selectedNodeIdOverride]);
+
   const prevExternalSyncVersionRef = useRef(externalStudioSyncVersion ?? 0);
   useEffect(() => {
     const version = externalStudioSyncVersion ?? 0;
@@ -655,6 +675,25 @@ export function WebpageStudioWorkspace({
       });
     }
   }, [externalStudioSyncVersion, activeTargetNode.id, effectiveWebAppNode?.id]);
+
+  const prevAiEditingRef = useRef<boolean>(Boolean(activeTargetNode.data?.aiEditing));
+  useEffect(() => {
+    const isEditing = Boolean(activeTargetNode.data?.aiEditing);
+    if (prevAiEditingRef.current && !isEditing) {
+      setLocalStudioDocs((prev) => {
+        if (!prev[activeTargetNode.id] && (!effectiveWebAppNode?.id || !prev[effectiveWebAppNode.id])) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[activeTargetNode.id];
+        if (effectiveWebAppNode?.id) {
+          delete next[effectiveWebAppNode.id];
+        }
+        return next;
+      });
+    }
+    prevAiEditingRef.current = isEditing;
+  }, [activeTargetNode.data?.aiEditing, activeTargetNode.id, effectiveWebAppNode?.id]);
 
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customSourceBinding, setCustomSourceBinding] =
@@ -886,6 +925,11 @@ export function WebpageStudioWorkspace({
   // Reconcile edits made on WebPageNode (`sections`, `actions`, `componentBindings`) into existing Studio tree
   useEffect(() => {
     const targetId = activeTargetNode.id;
+    // Never overwrite Studio tree from sections while an AI Studio edit is in flight
+    if (activeTargetNode.data?.aiEditing) {
+      return;
+    }
+
     const incomingSig = JSON.stringify(
       activeSections.map((s) => ({
         id: s.id,
@@ -910,13 +954,35 @@ export function WebpageStudioWorkspace({
       typeof activeTargetNode.data?.metadata?.sectionsUpdatedAt === "number"
         ? (activeTargetNode.data.metadata.sectionsUpdatedAt as number)
         : 0;
+    const sectionsProjectedFromStudioAt =
+      typeof activeTargetNode.data?.metadata?.sectionsProjectedFromStudioAt === "number"
+        ? (activeTargetNode.data.metadata.sectionsProjectedFromStudioAt as number)
+        : 0;
+    const isFromStudioProjection =
+      sectionsUpdatedAt > 0 && sectionsProjectedFromStudioAt === sectionsUpdatedAt;
+
     const hasPendingGraphTimestamp =
+      !isFromStudioProjection &&
       sectionsUpdatedAt > (studioDoc.updatedAt ?? 0) &&
       reconciledSectionsTsByTargetRef.current[targetId] !== sectionsUpdatedAt;
     const hasExternalSectionsChange =
       prevObservedSig !== undefined && prevObservedSig !== incomingSig;
 
     if (!hasExternalSectionsChange && !hasPendingGraphTimestamp) {
+      return;
+    }
+
+    // If the current Studio tree already projects identically to activeSections,
+    // this update came from Studio -> WebPage projection; do not re-persist Studio.
+    if (
+      !hasPendingGraphTimestamp &&
+      areSectionsComponentBindingsEqual(
+        activeSections,
+        projectStudioTreeToSectionBindings(studioRoot, activeSections, {
+          isLayout: isLayoutTarget,
+        }),
+      )
+    ) {
       return;
     }
 
@@ -949,7 +1015,9 @@ export function WebpageStudioWorkspace({
     }
   }, [
     activeTargetNode.id,
+    activeTargetNode.data?.aiEditing,
     activeTargetNode.data?.metadata?.sectionsUpdatedAt,
+    activeTargetNode.data?.metadata?.sectionsProjectedFromStudioAt,
     activeSections,
     studioDocsMap,
     studioRoot,
@@ -2594,6 +2662,7 @@ export function WebpageStudioWorkspace({
           childPagesForLayout={childPagesForLayout}
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}
+          externalHoveredNodeId={highlightedNodeId}
           activeOverlayNodeId={activeOverlayNodeId}
           viewport={viewport}
           darkPreview={darkPreview}

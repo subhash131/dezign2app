@@ -13,8 +13,13 @@ import {
   pageEditorStreamEventSchema,
   type PageEditorStreamEvent,
   type BackendNode,
+  type StudioFrameNode,
 } from "@workspace/canvas";
 import { Message } from "../_components/PageAiPanel";
+import {
+  flattenStudioMentionItems,
+  resolveStudioMentionsInText,
+} from "../_components/studio/studioMentionUtils";
 import { ResolvedCodeResult } from "./usePageCodeSync";
 import { log } from "@/lib/logger";
 
@@ -37,6 +42,7 @@ interface UsePageAiEditorOptions {
   mode?: "design" | "code";
   activeTargetNodeId?: string;
   viewport?: "desktop" | "tablet" | "mobile";
+  studioRoot?: StudioFrameNode | null;
   node: BackendNode | null | undefined;
   convexUrl: string;
   activeConversationId: Id<"conversations"> | null;
@@ -58,6 +64,7 @@ export function usePageAiEditor({
   mode = "code",
   activeTargetNodeId,
   viewport = "desktop",
+  studioRoot = null,
   node,
   convexUrl,
   activeConversationId,
@@ -207,6 +214,15 @@ export function usePageAiEditor({
         content: m.content,
       }));
 
+      // 4. Resolve @mentioned Studio components so the AI gets exact node IDs
+      const mentionedComponents =
+        mode === "design" && studioRoot
+          ? resolveStudioMentionsInText(
+              userPromptText,
+              flattenStudioMentionItems(studioRoot, viewport),
+            )
+          : undefined;
+
       if (!engineBaseUrl) {
         toast.error("System Design Engine is not configured (missing NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL)");
         setStreaming(false);
@@ -251,6 +267,9 @@ export function usePageAiEditor({
           token,
           conversationId: activeConversationId || undefined,
           chatHistory,
+          ...(mentionedComponents && mentionedComponents.length > 0
+            ? { mentionedComponents }
+            : {}),
         }),
       });
 
@@ -326,6 +345,9 @@ export function usePageAiEditor({
         log(`[PageEditor] Studio v2 design update completed (studioUpdated=${doneStudioUpdated})`);
         if (node) {
           updateNode(nodeId, { data: { ...node.data, aiEditing: false } });
+        }
+        if (!doneStudioUpdated) {
+          toast.warning("No Studio changes were applied by the AI agent.");
         }
         onStudioUpdated?.();
         if (onCodeUpdated) {
@@ -419,6 +441,7 @@ export function usePageAiEditor({
     mode,
     activeTargetNodeId,
     viewport,
+    studioRoot,
     updateNode,
     patchNodeData,
     projectId,

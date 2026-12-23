@@ -52,6 +52,18 @@ export const pageEditorChatMessageSchema = z.object({
 
 export type PageEditorChatMessage = z.infer<typeof pageEditorChatMessageSchema>;
 
+export const pageEditorMentionedComponentSchema = z.object({
+  nodeId: z.string(),
+  name: z.string(),
+  kind: z.enum(["frame", "component", "children-slot"]),
+  typeLabel: z.string().optional(),
+  pathLabel: z.string().optional(),
+});
+
+export type PageEditorMentionedComponent = z.infer<
+  typeof pageEditorMentionedComponentSchema
+>;
+
 export const pageEditorRequestBodySchema = z.object({
   nodeId: z.string(),
   projectId: z.string(),
@@ -66,6 +78,7 @@ export const pageEditorRequestBodySchema = z.object({
   token: z.string().optional(),
   conversationId: z.string().optional(),
   chatHistory: z.array(pageEditorChatMessageSchema).optional(),
+  mentionedComponents: z.array(pageEditorMentionedComponentSchema).optional(),
 });
 
 export type PageEditorRequestBody = z.infer<typeof pageEditorRequestBodySchema>;

@@ -223,11 +223,13 @@ export async function persistWebPageStudioRoot(
       const existingMeta = isPlainObject(pageNode.data?.metadata)
         ? pageNode.data.metadata
         : {};
+      const projectionTs = Date.now();
       await convexPatchNodeData(convex, projectId, pageNode.id, {
         sections: projectedSections,
         metadata: {
           ...existingMeta,
-          sectionsUpdatedAt: Date.now(),
+          sectionsUpdatedAt: projectionTs,
+          sectionsProjectedFromStudioAt: projectionTs,
         },
       });
     }

@@ -34,6 +34,7 @@ import {
   pageRouteToUrl,
   parsePageRoute,
   type StudioBreakpoint,
+  type StudioFrameNode,
 } from "@workspace/canvas";
 
 export default function PageEditorPage({
@@ -368,7 +369,27 @@ export default function PageEditorPage({
     pageRoute,
   });
   const [studioViewport, setStudioViewport] = useState<StudioBreakpoint>("desktop");
+  const [studioRoot, setStudioRoot] = useState<StudioFrameNode | null>(null);
+  const [highlightedStudioNodeId, setHighlightedStudioNodeId] = useState<string | null>(null);
+  const [selectedStudioNodeOverride, setSelectedStudioNodeOverride] = useState<{
+    nodeId: string;
+    version: number;
+  } | null>(null);
   const [externalStudioSyncVersion, setExternalStudioSyncVersion] = useState(0);
+
+  const handleStudioTreeChange = useCallback(
+    ({ root }: { root: StudioFrameNode; targetNodeId: string }) => {
+      setStudioRoot(root);
+    },
+    [],
+  );
+
+  const handleSelectStudioNodeFromMention = useCallback((targetNodeId: string) => {
+    setSelectedStudioNodeOverride((prev) => ({
+      nodeId: targetNodeId,
+      version: (prev?.version ?? 0) + 1,
+    }));
+  }, []);
 
   const effectiveAiNodeId = viewMode === "design" ? studioTarget.nodeId : nodeId;
   const effectiveAiPageName = viewMode === "design" ? studioTarget.pageName : pageName;
@@ -412,6 +433,7 @@ export default function PageEditorPage({
     mode: viewMode === "design" ? "design" : "code",
     activeTargetNodeId: studioTarget.nodeId,
     viewport: studioViewport,
+    studioRoot,
     node,
     convexUrl,
     activeConversationId,
@@ -520,6 +542,9 @@ export default function PageEditorPage({
                   externalStudioSyncVersion={externalStudioSyncVersion}
                   onActiveTargetChange={setStudioTarget}
                   onViewportChange={setStudioViewport}
+                  highlightedNodeId={highlightedStudioNodeId}
+                  selectedNodeIdOverride={selectedStudioNodeOverride}
+                  onStudioTreeChange={handleStudioTreeChange}
                   onFilesSynced={() => {
                     refreshFiles();
                     reloadPreview();
@@ -642,6 +667,10 @@ export default function PageEditorPage({
           onSelectConversation={handleSelectConversation}
           onNewConversation={handleNewConversation}
           onDeleteConversation={handleDeleteConversation}
+          studioRoot={studioRoot}
+          studioViewport={studioViewport}
+          onHoverStudioNode={setHighlightedStudioNodeId}
+          onSelectStudioNode={handleSelectStudioNodeFromMention}
         />
       </div>
     </div>

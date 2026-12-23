@@ -20,6 +20,7 @@ export interface StudioEditorOverlayProps {
   activeLiveBox?: ActiveLiveBoxOverride | null;
   dropTarget?: StudioDropTarget | null;
   hoveredLabel?: string | null;
+  hoverProminent?: boolean;
   visible?: boolean;
   onStartResize?: (
     e: React.MouseEvent,
@@ -122,6 +123,7 @@ export function StudioEditorOverlay({
   activeLiveBox = null,
   dropTarget = null,
   hoveredLabel,
+  hoverProminent = false,
   visible = true,
   onStartResize,
   onResetSizeAxis,
@@ -197,11 +199,19 @@ export function StudioEditorOverlay({
             width: `${rect.width}px`,
             height: `${rect.height}px`,
           }}
-          className="absolute top-0 left-0 border border-violet-400/80 bg-violet-500/5"
+          className={
+            hoverProminent
+              ? "absolute top-0 left-0 border-2 border-violet-500 bg-violet-500/10 shadow-[0_0_0_1px_rgba(139,92,246,0.35),0_0_14px_rgba(139,92,246,0.3)] transition-[transform,width,height] duration-75"
+              : "absolute top-0 left-0 border border-violet-400/80 bg-violet-500/5"
+          }
         >
           {hoveredLabel && rect.width >= 36 && (
             <div
-              className="absolute left-0 px-1 py-0.5 rounded bg-violet-500/90 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
+              className={
+                hoverProminent
+                  ? "absolute left-0 px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
+                  : "absolute left-0 px-1 py-0.5 rounded bg-violet-500/90 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
+              }
               style={{
                 top: rect.y < 20 ? 2 : -18,
               }}

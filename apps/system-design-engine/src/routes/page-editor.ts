@@ -198,6 +198,7 @@ pageEditorRouter.post("/", async (req, res) => {
       token,
       conversationId: bodyConversationId,
       chatHistory: bodyChatHistory,
+      mentionedComponents,
     } = parseResult.data;
 
     const effectiveNodeId = requestedTargetNodeId || nodeId;
@@ -333,6 +334,7 @@ pageEditorRouter.post("/", async (req, res) => {
         token: token || "",
         viewport,
         chatHistory,
+        mentionedComponents,
         signal: abortController.signal,
         onStatus: (message) => {
           if (!res.writableEnded && !isClientDisconnected) {

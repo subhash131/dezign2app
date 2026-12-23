@@ -563,4 +563,89 @@ describe("Webpage Studio v2 AI Tools", () => {
     );
     expect(topology).toContain("components=[input:emailInput,button:submitBtn]");
   });
+
+  it("updates a migrated Row frame from stack-h to stack-v via frameLayout or flat patch fields and stamps sectionsProjectedFromStudioAt", async () => {
+    mockStore.nodes.set("page_signup", {
+      nodeId: "page_signup",
+      type: "webPage",
+      position: { x: 300, y: 0 },
+      data: {
+        label: "/signup",
+        route: "/signup",
+        sections: [
+          {
+            id: "sec_signup",
+            name: "Signup",
+            renderMode: "client",
+            actions: [{ id: "act_signup", name: "signUp", event: "click", actionSteps: [] }],
+            stateObjects: [],
+            componentBindings: [
+              {
+                id: "btn_signup",
+                name: "SignUp",
+                componentType: "button",
+                grid: { colStart: 1, colSpan: 3, rowStart: 1, rowSpan: 1 },
+              },
+              {
+                id: "inp_email",
+                name: "Email",
+                componentType: "input",
+                grid: { colStart: 4, colSpan: 9, rowStart: 1, rowSpan: 1 },
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    // Empty patch should fail cleanly instead of returning a silent ok:true no-op
+    const emptyRes = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_signup",
+          operation: "update",
+          targetNodeId: "row-sec_signup-btn_signup",
+          patch: {},
+        },
+        toolConfig,
+      ),
+    );
+    expect(emptyRes.ok).toBe(false);
+    expect(emptyRes.error).toBe("empty_patch");
+
+    // Flat patch fields (e.g. display: "stack-v", gap: 12) and unique name fallback ("Row") work
+    const flatRes = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_signup",
+          operation: "update",
+          targetNodeId: "Row",
+          patch: {
+            display: "stack-v",
+            gap: 12,
+          },
+        },
+        toolConfig,
+      ),
+    );
+    expect(flatRes.ok).toBe(true);
+
+    const hydrated = hydrateStudioTreeFromRecords(
+      mockStore.studioNodes.get("page_signup") ?? [],
+    );
+    const sectionFrame = hydrated?.children[0];
+    expect(sectionFrame?.nodeType).toBe("frame");
+    const rowFrame =
+      sectionFrame?.nodeType === "frame" ? sectionFrame.children[0] : undefined;
+    expect(rowFrame?.nodeType).toBe("frame");
+    if (rowFrame?.nodeType === "frame") {
+      expect(rowFrame.frameLayout.display).toBe("stack-v");
+      expect(rowFrame.frameLayout.gap).toBe(12);
+    }
+
+    const pageData = mockStore.nodes.get("page_signup")?.data as Record<string, unknown>;
+    const meta = pageData.metadata as Record<string, unknown>;
+    expect(typeof meta.sectionsUpdatedAt).toBe("number");
+    expect(meta.sectionsProjectedFromStudioAt).toBe(meta.sectionsUpdatedAt);
+  });
 });

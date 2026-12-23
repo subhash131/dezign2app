@@ -43,6 +43,13 @@ export interface StudioDesignPipelineInput {
   token?: string;
   viewport?: "desktop" | "tablet" | "mobile";
   chatHistory?: Array<{ role: string; content: string }>;
+  mentionedComponents?: Array<{
+    nodeId: string;
+    name: string;
+    kind: "frame" | "component" | "children-slot";
+    typeLabel?: string;
+    pathLabel?: string;
+  }>;
   signal?: AbortSignal;
   onStatus?: (message: string) => void;
   onPlan?: (chunk: string) => void;
@@ -73,6 +80,18 @@ function formatHistory(history?: Array<{ role: string; content: string }>): stri
     .join("\n");
 }
 
+function formatMentionedComponents(
+  mentioned?: StudioDesignPipelineInput["mentionedComponents"],
+): string {
+  if (!mentioned || mentioned.length === 0) return "";
+  const lines = mentioned.map((m) => {
+    const kindInfo = m.typeLabel ? `${m.kind}:${m.typeLabel}` : m.kind;
+    const pathInfo = m.pathLabel ? ` (path: ${m.pathLabel})` : "";
+    return `- [${kindInfo}] "${m.name}" -> targetNodeId: \`${m.nodeId}\`${pathInfo}`;
+  });
+  return `### Explicitly @Mentioned Target Components\nFocus edits on these exact Studio node IDs unless the user says otherwise:\n${lines.join("\n")}\n`;
+}
+
 function buildStudioSystemPrompt(params: {
   pageId: string;
   pageName: string;
@@ -84,6 +103,7 @@ function buildStudioSystemPrompt(params: {
   sectionsSummaryJson: string;
   catalog: string;
   historyText: string;
+  mentionedText: string;
 }): string {
   const {
     pageId,
@@ -96,6 +116,7 @@ function buildStudioSystemPrompt(params: {
     sectionsSummaryJson,
     catalog,
     historyText,
+    mentionedText,
   } = params;
 
   return `You are a Principal Product Designer & Frontend Studio Architect editing a live **Webpage Studio v2** visual tree.
@@ -122,12 +143,12 @@ ${themeJson}
 ${sectionsSummaryJson}
 \`\`\`
 
-${historyText ? `### Recent Conversation\n${historyText}\n` : ""}
+${mentionedText}${historyText ? `### Recent Conversation\n${historyText}\n` : ""}
 ${catalog}
 
 ### Operating Rules
-1. Use real tool calls to mutate the Studio tree — never claim an edit without calling a Studio tool.
-2. For small, localized edits (changing text, styling, spacing, responsive tablet/mobile overrides, adding/moving/wrapping/deleting a node), prefer \`mutate_studio_node\`.
+1. Use real tool calls to mutate the Studio tree — never claim an edit without calling a Studio tool and verifying \`"ok": true\` in the tool result.
+2. For small, localized edits (changing text, styling, spacing, frame direction 'stack-v'/'stack-h'/'grid', responsive tablet/mobile overrides, adding/moving/wrapping/deleting a node), prefer \`mutate_studio_node\` with \`targetNodeId\` set to the node's exact \`id\` from the Studio tree and \`patch.frameLayout\` / \`patch.layout\` / \`patch.responsive\`. When changing a frame's stack direction (e.g., horizontal to vertical), update \`patch.frameLayout.display\` (desktop base) and also clear or update any conflicting \`patch.responsive.tablet.display\` / \`patch.responsive.mobile.display\` overrides if present.
 3. For full page/section layout builds or redesigns, use \`upsert_studio_tree\` with clean \`stack-v\` / \`stack-h\` / \`grid\` frames, semantic spacing (\`gap\`, \`padding\`), and \`fill\`/\`hug\` sizing.
 4. For theme palette, typography, border radius, or dark-mode changes, use \`upsert_studio_theme_and_components\`.
 5. If the user asks for new interactive behavior (new button action, API call, or new state variable), create/update the action or state via \`upsert_web_page_section\` / \`add_web_page_action\` / \`upsert_state_store\` FIRST, then bind \`actionName\`/\`actionId\`/\`valueStateName\`/\`bindings\`/\`eventBindings\` on the Studio component.
@@ -148,6 +169,7 @@ export async function runStudioDesignPipeline(
     token,
     viewport,
     chatHistory,
+    mentionedComponents,
     signal,
     onStatus,
     onPlan,
@@ -224,6 +246,7 @@ export async function runStudioDesignPipeline(
     sectionsSummaryJson: JSON.stringify(sectionsSummary, null, 2).slice(0, 4000),
     catalog,
     historyText: formatHistory(chatHistory),
+    mentionedText: formatMentionedComponents(mentionedComponents),
   });
 
   // 1. Plan the Studio edits concisely
@@ -264,6 +287,7 @@ User Request: ${prompt}`;
     configurable: {
       state: {
         projectId,
+        nodeId: targetPage.id,
         convexUrl,
         token: token || "",
       },
@@ -280,6 +304,7 @@ User Request: ${prompt}`;
   const MAX_TOOL_ROUNDS = 8;
   let studioUpdated = false;
   let finalSummary = "";
+  let nudgedForToolCall = false;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     if (signal?.aborted) break;
@@ -294,6 +319,15 @@ User Request: ${prompt}`;
 
     const toolCalls = getMessageToolCalls(aiResponse);
     if (toolCalls.length === 0) {
+      if (!studioUpdated && !nudgedForToolCall && round < MAX_TOOL_ROUNDS - 1) {
+        nudgedForToolCall = true;
+        messages.push(
+          new HumanMessage(
+            `You have NOT applied any Studio mutation tool yet. Call \`mutate_studio_node\`, \`upsert_studio_tree\`, or \`upsert_studio_theme_and_components\` for page "${targetPage.id}" to actually persist the requested change before summarizing.`,
+          ),
+        );
+        continue;
+      }
       finalSummary =
         typeof aiResponse.content === "string" ? aiResponse.content.trim() : "";
       break;
@@ -346,6 +380,16 @@ User Request: ${prompt}`;
         );
       }
     }
+  }
+
+  if (!studioUpdated && !signal?.aborted) {
+    return {
+      plan: planText,
+      summary:
+        "No Studio layout or theme mutation was applied. Please try again or check that the target frame/component exists in the Studio tree.",
+      studioUpdated: false,
+      targetNodeId: targetPage.id,
+    };
   }
 
   if (!finalSummary && !signal?.aborted) {

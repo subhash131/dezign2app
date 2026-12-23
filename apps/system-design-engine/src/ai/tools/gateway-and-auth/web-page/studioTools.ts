@@ -126,9 +126,33 @@ export const studioDraftNodeSchema: z.ZodType<StudioDraftNodeInput> = z.object(
   studioDraftNodeFields,
 );
 
-export const studioDraftNodePatchSchema: z.ZodType<
-  Partial<StudioDraftNodeInput>
-> = z.object(studioDraftNodeFields).partial();
+export const studioDraftNodePatchSchema = z
+  .object({
+    ...studioDraftNodeFields,
+    // Accept flat frameLayout / box layout convenience keys in case the LLM emits them directly on `patch`
+    display: studioFrameDisplaySchema.optional(),
+    gap: z.number().optional(),
+    wrap: z.boolean().optional(),
+    padding: studioFrameLayoutSchema.shape.padding.optional(),
+    alignItems: studioFrameLayoutSchema.shape.alignItems.optional(),
+    justifyContent: studioFrameLayoutSchema.shape.justifyContent.optional(),
+    gridColumns: z.number().optional(),
+    gridMinColWidthPx: z.number().optional(),
+    position: studioBoxLayoutSchema.shape.position.optional(),
+    pins: studioBoxLayoutSchema.shape.pins.optional(),
+    widthMode: studioBoxLayoutSchema.shape.widthMode.optional(),
+    widthValue: z.string().optional(),
+    heightMode: studioBoxLayoutSchema.shape.heightMode.optional(),
+    heightValue: z.string().optional(),
+    minWidth: z.string().optional(),
+    maxWidth: z.string().optional(),
+    minHeight: z.string().optional(),
+    maxHeight: z.string().optional(),
+    aspectRatio: z.string().optional(),
+    zIndex: z.number().optional(),
+    overflow: studioBoxLayoutSchema.shape.overflow.optional(),
+  })
+  .partial();
 
 interface StudioDraftNodeInput {
   id?: string;
@@ -589,7 +613,7 @@ function syncSidebarOrderIfNeeded(
 
 function findPageOrLayout(
   nodes: readonly NodeLike[],
-  opts: { webPageNodeId?: string; route?: string },
+  opts: { webPageNodeId?: string; route?: string; fallbackNodeId?: string },
 ): NodeLike | undefined {
   const webPages = nodes.filter((n) => n.type === "webPage");
   if (opts.webPageNodeId) {
@@ -597,8 +621,45 @@ function findPageOrLayout(
     if (exact) return exact;
   }
   const ref = (opts.webPageNodeId || opts.route || "").trim();
-  if (!ref) return undefined;
-  return resolveTargetWebPage(webPages, ref);
+  if (ref) {
+    return resolveTargetWebPage(webPages, ref);
+  }
+  if (opts.fallbackNodeId) {
+    return webPages.find((n) => n.id === opts.fallbackNodeId);
+  }
+  return undefined;
+}
+
+function resolveStudioNodeIdByIdOrUniqueName(
+  root: StudioFrameNode,
+  ref: string,
+): StudioNode | null {
+  const byId = findStudioNodeById(root, ref);
+  if (byId) return byId;
+  const key = ref.trim().toLowerCase();
+  if (!key) return null;
+  const matches: StudioNode[] = [];
+  const visit = (n: StudioNode) => {
+    if (
+      n.name.trim().toLowerCase() === key ||
+      (n.label && n.label.trim().toLowerCase() === key)
+    ) {
+      matches.push(n);
+    }
+    if (n.nodeType === "frame") {
+      n.children.forEach(visit);
+    } else if (n.nodeType === "component" && n.slots) {
+      Object.values(n.slots).forEach(visit);
+    }
+  };
+  visit(root);
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+function resolveFallbackNodeId(state: unknown): string | undefined {
+  if (!state || typeof state !== "object") return undefined;
+  const raw = (state as Record<string, unknown>).nodeId;
+  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
 }
 
 /**
@@ -607,12 +668,14 @@ function findPageOrLayout(
  */
 export const inspectStudioTreeTool = tool(
   async (input, config) => {
-    const { projectId, convex } = resolveToolContext(config);
+    const { state, projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+    const fallbackNodeId = resolveFallbackNodeId(state);
     const page = findPageOrLayout(nodes, {
       webPageNodeId: input.webPageNodeId,
       route: input.route,
+      fallbackNodeId: input.webAppNodeId ? undefined : fallbackNodeId,
     });
     const webApp = resolveParentWebApp(page, nodes, edges, input.webAppNodeId);
     const { studioDocsMap } = await fetchProjectStudioState(convex, projectId);
@@ -698,12 +761,13 @@ export const inspectStudioTreeTool = tool(
  */
 export const upsertStudioTreeTool = tool(
   async (input, config) => {
-    const { projectId, convex } = resolveToolContext(config);
+    const { state, projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
     const page = findPageOrLayout(nodes, {
       webPageNodeId: input.webPageNodeId,
       route: input.route,
+      fallbackNodeId: resolveFallbackNodeId(state),
     });
 
     if (!page) {
@@ -834,12 +898,13 @@ export const upsertStudioTreeTool = tool(
  */
 export const mutateStudioNodeTool = tool(
   async (input, config) => {
-    const { projectId, convex } = resolveToolContext(config);
+    const { state, projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
     const page = findPageOrLayout(nodes, {
       webPageNodeId: input.webPageNodeId,
       route: input.route,
+      fallbackNodeId: resolveFallbackNodeId(state),
     });
 
     if (!page) {
@@ -911,7 +976,10 @@ export const mutateStudioNodeTool = tool(
             message: "`targetNodeId` is required for operation='update'.",
           });
         }
-        const existingTarget = findStudioNodeById(existingRoot, input.targetNodeId);
+        const existingTarget = resolveStudioNodeIdByIdOrUniqueName(
+          existingRoot,
+          input.targetNodeId,
+        );
         if (!existingTarget) {
           return JSON.stringify({
             ok: false,
@@ -919,8 +987,68 @@ export const mutateStudioNodeTool = tool(
             message: `Studio node "${input.targetNodeId}" not found.`,
           });
         }
-        const patch = input.patch ?? {};
-        nextRoot = updateStudioNodeById(existingRoot, input.targetNodeId, (cur) => {
+        affectedNodeId = existingTarget.id;
+        const rawPatch = input.patch ?? {};
+        const flatFrameLayoutPatch: Partial<StudioFrameLayout> = {
+          ...(rawPatch.display !== undefined ? { display: rawPatch.display } : {}),
+          ...(rawPatch.gap !== undefined ? { gap: rawPatch.gap } : {}),
+          ...(rawPatch.wrap !== undefined ? { wrap: rawPatch.wrap } : {}),
+          ...(rawPatch.padding !== undefined ? { padding: rawPatch.padding } : {}),
+          ...(rawPatch.alignItems !== undefined ? { alignItems: rawPatch.alignItems } : {}),
+          ...(rawPatch.justifyContent !== undefined
+            ? { justifyContent: rawPatch.justifyContent }
+            : {}),
+          ...(rawPatch.gridColumns !== undefined ? { gridColumns: rawPatch.gridColumns } : {}),
+          ...(rawPatch.gridMinColWidthPx !== undefined
+            ? { gridMinColWidthPx: rawPatch.gridMinColWidthPx }
+            : {}),
+        };
+        const flatBoxLayoutPatch: Partial<StudioBoxLayout> = {
+          ...(rawPatch.position !== undefined ? { position: rawPatch.position } : {}),
+          ...(rawPatch.pins !== undefined ? { pins: rawPatch.pins } : {}),
+          ...(rawPatch.widthMode !== undefined ? { widthMode: rawPatch.widthMode } : {}),
+          ...(rawPatch.widthValue !== undefined ? { widthValue: rawPatch.widthValue } : {}),
+          ...(rawPatch.heightMode !== undefined ? { heightMode: rawPatch.heightMode } : {}),
+          ...(rawPatch.heightValue !== undefined ? { heightValue: rawPatch.heightValue } : {}),
+          ...(rawPatch.minWidth !== undefined ? { minWidth: rawPatch.minWidth } : {}),
+          ...(rawPatch.maxWidth !== undefined ? { maxWidth: rawPatch.maxWidth } : {}),
+          ...(rawPatch.minHeight !== undefined ? { minHeight: rawPatch.minHeight } : {}),
+          ...(rawPatch.maxHeight !== undefined ? { maxHeight: rawPatch.maxHeight } : {}),
+          ...(rawPatch.aspectRatio !== undefined ? { aspectRatio: rawPatch.aspectRatio } : {}),
+          ...(rawPatch.zIndex !== undefined ? { zIndex: rawPatch.zIndex } : {}),
+          ...(rawPatch.overflow !== undefined ? { overflow: rawPatch.overflow } : {}),
+        };
+        const mergedFrameLayoutPatch =
+          rawPatch.frameLayout !== undefined || Object.keys(flatFrameLayoutPatch).length > 0
+            ? {
+                ...flatFrameLayoutPatch,
+                ...(rawPatch.frameLayout ?? {}),
+              }
+            : undefined;
+        const mergedBoxLayoutPatch =
+          rawPatch.layout !== undefined || Object.keys(flatBoxLayoutPatch).length > 0
+            ? {
+                ...flatBoxLayoutPatch,
+                ...(rawPatch.layout ?? {}),
+              }
+            : undefined;
+        const patch = {
+          ...rawPatch,
+          ...(mergedFrameLayoutPatch ? { frameLayout: mergedFrameLayoutPatch } : {}),
+          ...(mergedBoxLayoutPatch ? { layout: mergedBoxLayoutPatch } : {}),
+        };
+        const hasAnyPatchKey = Object.entries(patch).some(
+          ([, v]) => v !== undefined,
+        );
+        if (!hasAnyPatchKey) {
+          return JSON.stringify({
+            ok: false,
+            error: "empty_patch",
+            message:
+              "`patch` contained no recognized fields to update. Pass `frameLayout`, `layout`, `responsive`, `style`, `label`, `bindings`, etc.",
+          });
+        }
+        nextRoot = updateStudioNodeById(existingRoot, existingTarget.id, (cur) => {
           const updatedBase: StudioNode = {
             ...cur,
             ...(patch.name !== undefined ? { name: patch.name } : {}),
