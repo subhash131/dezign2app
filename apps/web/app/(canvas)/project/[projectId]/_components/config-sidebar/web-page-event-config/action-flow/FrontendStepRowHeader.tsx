@@ -156,9 +156,10 @@ export function formatStepCodePreview(
             } else if (src.kind === "query_param") {
               hasDynamicExpr = true;
               placeholder = `query.${src.paramName}`;
-            } else if (src.kind === "item_prop") {
+            } else if (src.kind === "event_target") {
               hasDynamicExpr = true;
-              placeholder = `item.${src.propPath || src.fieldPath || "id"}`;
+              const ref = src.targetRef || "currentTarget";
+              placeholder = ref === "event" ? `e.${src.propPath || "type"}` : `e.${ref}.${src.propPath || "value"}`;
             }
           }
           if (hasDynamicExpr) {

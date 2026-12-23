@@ -164,7 +164,7 @@ export function sliceFrontendContext(
                   const stepTypes = Array.isArray(a.actionSteps)
                     ? a.actionSteps.map((st) => String((st as { type?: unknown }).type || "")).filter(Boolean).join("|")
                     : "";
-                  const meta = `event=${a.event || "click"}${a.scope === "item" ? ",scope=item" : ""}${stepTypes ? `,steps=[${stepTypes}]` : ""}`;
+                  const meta = `event=${a.event || "click"}${stepTypes ? `,steps=[${stepTypes}]` : ""}`;
                   return a.id
                     ? `${a.id}:${a.name}(${meta},out="${getWebPageActionOutHandle(a.id)}")`
                     : `${a.name}(${meta})`;

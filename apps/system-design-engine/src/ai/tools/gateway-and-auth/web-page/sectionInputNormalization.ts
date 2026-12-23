@@ -806,15 +806,6 @@ export const webPageActionInputSchema = z.object({
     .describe(
       "Trigger: 'click', 'submit', 'change', 'input', 'onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'focus', 'blur', 'hover', 'drag', 'dblclick', 'keydown', 'keyup', 'mouseenter', 'mouseleave', 'navigateToPage', 'sse', 'websocket', 'webrtc', 'polling'",
     ),
-  scope: z.enum(["section", "item"]).optional(),
-  itemSourceStateId: z
-    .string()
-    .optional()
-    .describe("Array state ID/name for per-item actions when scope='item'"),
-  itemContextFields: z
-    .array(z.string())
-    .optional()
-    .describe("Item identifier key field(s) passed when scope='item' (e.g. ['id'])"),
   description: z.string().optional(),
   navigationType: z.enum(["link", "router"]).optional(),
   navigationCondition: z.enum(["direct", "on_success", "on_condition", "on_error"]).optional(),

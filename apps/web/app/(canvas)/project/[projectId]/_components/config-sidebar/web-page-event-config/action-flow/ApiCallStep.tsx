@@ -30,6 +30,7 @@ import {
 import type {
   ApiCallStepProps,
   BindingSlot,
+  EventTargetRef,
   FrontendRequestFieldBinding,
   FrontendFieldSource,
   BackendNode,
@@ -42,7 +43,13 @@ import { ResponseFieldPicker } from "./ResponseFieldPicker";
 import { StepCombobox } from "../../pipeline-step-editor/StepCombobox";
 import { ActionFlowCombobox, ComboboxOption } from "./ActionFlowCombobox";
 import { ensureActionServiceConnection, cleanupActionStepEdge } from "./actionStepCanvasSync";
-import { isAuthHeaderName, buildInitialBindingsFromEndpoint, resolveItemPropsFromState } from "./utils";
+import { isAuthHeaderName, buildInitialBindingsFromEndpoint } from "./utils";
+import {
+  EVENT_TARGET_REF_OPTIONS,
+  getEventTargetPropSuggestions,
+  getDefaultEventTargetProp,
+  formatEventTargetExpr,
+} from "./eventTargetProps";
 import {
   buildStateVarSource,
   extractPageMappingContext,
@@ -51,7 +58,7 @@ import {
 
 type SourceKindOption =
   | "auth_token"
-  | "item_prop"
+  | "event_target"
   | "route_param"
   | "query_param"
   | "session_storage"
@@ -76,10 +83,8 @@ interface BindingSlotRowProps {
   sectionStateVars: Array<{ name: string; type?: string; storeName?: string; storeId?: string }>;
   rawToCleanStateMap?: Record<string, string>;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   endpoints?: (Endpoint & { nodeId: string })[];
   allNodes?: BackendNode[];
 }
@@ -98,10 +103,8 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
   sectionStateVars,
   rawToCleanStateMap = {},
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions,
+  eventType = "click",
+  defaultTargetRef = "currentTarget",
   endpoints = [],
   allNodes = [],
 }) => {
@@ -197,10 +200,10 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
                   </span>
                 </SelectItem>
               )}
-              <SelectItem value="item_prop">
+              <SelectItem value="event_target">
                 <span className="flex items-center gap-1.5 text-violet-400 font-medium">
                   <Box size={11} />
-                  Current item {!isItemScoped && "(Array Item)"}
+                  Current Element (e.currentTarget)
                 </span>
               </SelectItem>
               <SelectItem value="auth_token">
@@ -238,44 +241,72 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
 
       {/* Source Details Editor */}
       <div className="pt-0.5">
-        {binding.source.kind === "item_prop" && (
-          <div className="p-2.5 rounded border border-violet-500/25 bg-violet-500/5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-violet-400 flex items-center gap-1.5">
-                <Box size={12} />
-                Current item Property (Array Item)
-              </span>
-              <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-mono text-violet-400 border-violet-500/30 bg-violet-500/10">
-                {itemSourceStateName ? `${itemSourceStateName}[]` : "item context"}
-              </Badge>
-            </div>
-            <div className="grid grid-cols-2 gap-2 pt-0.5">
-              <div className="space-y-1">
-                <Label className="text-[10px] text-muted-foreground">Item Property Key</Label>
-                <ActionFlowCombobox
-                  value={binding.source.propPath || binding.source.fieldPath || ""}
-                  onChange={(val) =>
-                    onUpdate((prev) => ({
-                      ...prev,
-                      source: { kind: "item_prop", propPath: val, fieldPath: val },
-                    }))
-                  }
-                  placeholder={itemKeyField || binding.targetField || "id"}
-                  headerLabel="Suggested Item Properties"
-                  options={itemPropSuggestions || []}
-                />
-              </div>
-              <div className="flex flex-col justify-end text-[10px] text-muted-foreground leading-tight pb-0.5">
-                <span>
-                  Runtime value: <code className="text-violet-300 font-mono">item.{binding.source.propPath || binding.source.fieldPath || itemKeyField || binding.targetField || "id"}</code>
+        {binding.source.kind === "event_target" && (() => {
+          const ref: EventTargetRef = binding.source.targetRef || defaultTargetRef || "currentTarget";
+          const propPath = binding.source.propPath || "";
+          const suggestions = getEventTargetPropSuggestions(eventType, ref);
+          const displayProp = propPath || getDefaultEventTargetProp(eventType, ref);
+          return (
+            <div className="p-2.5 rounded border border-violet-500/25 bg-violet-500/5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-violet-400 flex items-center gap-1.5">
+                  <Box size={12} />
+                  Current Element
                 </span>
-                <span className="text-[9px] text-muted-foreground/80 mt-0.5">
-                  Passed into request when array item is clicked.
-                </span>
+                <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 font-mono text-violet-400 border-violet-500/30 bg-violet-500/10">
+                  {formatEventTargetExpr(ref, displayProp)}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-[150px_1fr] gap-2 pt-0.5">
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Reference</Label>
+                  <Select
+                    value={ref}
+                    onValueChange={(nextRef: EventTargetRef) =>
+                      onUpdate((prev) => ({
+                        ...prev,
+                        source: {
+                          kind: "event_target",
+                          targetRef: nextRef,
+                          propPath: propPath || getDefaultEventTargetProp(eventType, nextRef),
+                        },
+                      }))
+                    }
+                  >
+                    <SelectTrigger className="h-7 text-xs bg-background font-mono">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {EVENT_TARGET_REF_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value} className="text-xs font-mono">
+                          {opt.shortLabel}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-muted-foreground">Property Path</Label>
+                  <ActionFlowCombobox
+                    value={propPath}
+                    onChange={(val) =>
+                      onUpdate((prev) => ({
+                        ...prev,
+                        source: { kind: "event_target", targetRef: ref, propPath: val },
+                      }))
+                    }
+                    placeholder={getDefaultEventTargetProp(eventType, ref)}
+                    headerLabel={`${ref === "event" ? "Event (e)" : `Element (e.${ref})`} Properties`}
+                    options={suggestions}
+                  />
+                </div>
+              </div>
+              <div className="text-[9.5px] text-muted-foreground/80">
+                Captured synchronously as <code className="text-violet-300 font-mono">{formatEventTargetExpr(ref, displayProp)}</code> before any <code className="font-mono">await</code> or debounce.
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {binding.source.kind === "auth_token" && (
           <div className="p-2.5 rounded border border-amber-500/25 bg-amber-500/5 space-y-2">
@@ -819,10 +850,8 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
   actionItem,
   isProtected = false,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions,
+  eventType,
+  defaultTargetRef = "currentTarget",
   onChange,
 }) => {
   const bindings = draft.requestBindings || [];
@@ -902,84 +931,9 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
       .find((a) => a.id === actionId);
   }, [actionItem, currentPageNode, actionId]);
 
-  const effectiveIsItemScoped = isItemScoped ?? Boolean(
-    currentAction?.scope === "item" || currentAction?.itemSourceStateId,
-  );
-  const effectiveItemKeyField = itemKeyField || currentAction?.itemContextFields?.[0] || "id";
-
-  const targetArrayState = React.useMemo(() => {
-    const targetStateId = currentAction?.itemSourceStateId;
-    const storeNodes =
-      typeof useBackendCanvasStore?.getState === "function"
-        ? useBackendCanvasStore.getState().nodes || []
-        : [];
-    const pool = allNodes && allNodes.length > 0 ? allNodes : storeNodes;
-    if (targetStateId) {
-      for (const n of pool) {
-        const sections: PageSection[] = n.data?.sections || [];
-        for (const s of sections) {
-          const found = (s.stateObjects || []).find(
-            (st) => st.id === targetStateId || st.name === targetStateId,
-          );
-          if (found) return found;
-        }
-      }
-    }
-    const pageSections: PageSection[] = currentPageNode?.data?.sections || [];
-    return pageSections
-      .flatMap((s) => s.stateObjects || [])
-      .find(
-        (st) =>
-          st.type === "array" ||
-          st.type?.endsWith("[]") ||
-          st.type?.includes("[]"),
-      );
-  }, [allNodes, currentPageNode, currentAction?.itemSourceStateId]);
-
-  const effectiveItemSourceStateName = itemSourceStateName || targetArrayState?.name;
-
-  const effectiveItemPropSuggestions: ComboboxOption[] = React.useMemo(() => {
-    const list: ComboboxOption[] = [];
-    const seen = new Set<string>();
-
-    const addOption = (opt: ComboboxOption) => {
-      if (opt.value && !seen.has(opt.value)) {
-        seen.add(opt.value);
-        list.push(opt);
-      }
-    };
-
-    // 1. Suggestions from props if passed
-    (itemPropSuggestions || []).forEach(addOption);
-
-    // 2. Dynamically resolved properties from targetArrayState and canvas defined types
-    const fromState = resolveItemPropsFromState(targetArrayState, allNodes, effectiveItemKeyField, currentAction?.itemSourceStateId || effectiveItemSourceStateName);
-    fromState.forEach(addOption);
-
-    // 3. Current action context fields or identifier key
-    if (effectiveItemKeyField && !seen.has(effectiveItemKeyField)) {
-      list.unshift({
-        value: effectiveItemKeyField,
-        label: `${effectiveItemKeyField} (Key)`,
-        type: "identifier",
-      });
-      seen.add(effectiveItemKeyField);
-    }
-    (currentAction?.itemContextFields || []).forEach((f: string) => {
-      if (f && !seen.has(f)) {
-        addOption({ value: f, label: f, type: "field" });
-      }
-    });
-
-    // 4. Common identifier fallbacks if list is still empty
-    if (list.length === 0) {
-      ["id", "_id", "uuid", "name", "title", "slug", "key"].forEach((c) => {
-        addOption({ value: c, label: c, type: "string" });
-      });
-    }
-
-    return list;
-  }, [effectiveItemKeyField, currentAction?.itemContextFields, itemPropSuggestions, targetArrayState, allNodes]);
+  const effectiveEventType = eventType || currentAction?.event || "click";
+  const effectiveDefaultTargetRef: EventTargetRef =
+    defaultTargetRef || currentAction?.eventHandlerConfig?.defaultTargetRef || "currentTarget";
 
   // Slot-specific field suggestions
   const headerSuggestions: ComboboxOption[] = React.useMemo(() => {
@@ -1106,7 +1060,7 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
     }
 
     const updatedBindings = defaultEp
-      ? buildInitialBindingsFromEndpoint(defaultEp, isProtected, effectiveIsItemScoped, effectiveItemKeyField)
+      ? buildInitialBindingsFromEndpoint(defaultEp, isProtected)
       : [];
 
     onChange({
@@ -1151,7 +1105,7 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
 
     const newEndpoint = serviceEndpoints.find((ep) => ep.id === newEndpointId);
     const updatedBindings = newEndpoint
-      ? buildInitialBindingsFromEndpoint(newEndpoint, isProtected, effectiveIsItemScoped, effectiveItemKeyField)
+      ? buildInitialBindingsFromEndpoint(newEndpoint, isProtected)
       : [];
 
     onChange({
@@ -1164,7 +1118,7 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
 
   const handleResetToEndpointDefaults = () => {
     if (!selectedEndpoint) return;
-    const freshBindings = buildInitialBindingsFromEndpoint(selectedEndpoint, isProtected, effectiveIsItemScoped, effectiveItemKeyField);
+    const freshBindings = buildInitialBindingsFromEndpoint(selectedEndpoint, isProtected);
     onChange({
       ...draft,
       requestBindings: freshBindings,
@@ -1178,16 +1132,10 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
         ? { kind: "auth_token", tokenType: "session" }
         : { kind: "literal", value: "" };
     } else if (slot === "path_param") {
-      defaultSource = effectiveIsItemScoped
-        ? {
-            kind: "item_prop",
-            propPath: defaultTargetField || effectiveItemKeyField || "id",
-            fieldPath: defaultTargetField || effectiveItemKeyField || "id",
-          }
-        : {
-            kind: "route_param",
-            paramName: defaultTargetField || routeParamSuggestions[0]?.value || "",
-          };
+      defaultSource = {
+        kind: "route_param",
+        paramName: defaultTargetField || routeParamSuggestions[0]?.value || "",
+      };
     } else if (slot === "query_param") {
       defaultSource = {
         kind: "query_param",
@@ -1243,9 +1191,13 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
       const isAuth = isAuthHeaderName(b.targetField);
       if (newKind === "auth_token") {
         nextSource = { kind: "auth_token", tokenType: "session" };
-      } else if (newKind === "item_prop") {
-        const prop = effectiveItemKeyField || b.targetField || "id";
-        nextSource = { kind: "item_prop", propPath: prop, fieldPath: prop };
+      } else if (newKind === "event_target") {
+        const ref = effectiveDefaultTargetRef;
+        nextSource = {
+          kind: "event_target",
+          targetRef: ref,
+          propPath: getDefaultEventTargetProp(effectiveEventType, ref),
+        };
       } else if (newKind === "literal") {
         nextSource = { kind: "literal", value: "" };
       } else if (newKind === "state_var") {
@@ -1477,10 +1429,8 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
                       sectionStateVars={sectionStateVars}
                       rawToCleanStateMap={rawToCleanStateMap}
                       incomingPaths={incomingPaths}
-                      isItemScoped={effectiveIsItemScoped}
-                      itemKeyField={effectiveItemKeyField}
-                      itemSourceStateName={effectiveItemSourceStateName}
-                      itemPropSuggestions={effectiveItemPropSuggestions}
+                      eventType={effectiveEventType}
+                      defaultTargetRef={effectiveDefaultTargetRef}
                     />
                   ))
                 )}
@@ -1541,10 +1491,8 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
                       sectionStateVars={sectionStateVars}
                       rawToCleanStateMap={rawToCleanStateMap}
                       incomingPaths={incomingPaths}
-                      isItemScoped={effectiveIsItemScoped}
-                      itemKeyField={effectiveItemKeyField}
-                      itemSourceStateName={effectiveItemSourceStateName}
-                      itemPropSuggestions={effectiveItemPropSuggestions}
+                      eventType={effectiveEventType}
+                      defaultTargetRef={effectiveDefaultTargetRef}
                     />
                   ))
                 )}
@@ -1604,10 +1552,8 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
                       sectionStateVars={sectionStateVars}
                       rawToCleanStateMap={rawToCleanStateMap}
                       incomingPaths={incomingPaths}
-                      isItemScoped={effectiveIsItemScoped}
-                      itemKeyField={effectiveItemKeyField}
-                      itemSourceStateName={effectiveItemSourceStateName}
-                      itemPropSuggestions={effectiveItemPropSuggestions}
+                      eventType={effectiveEventType}
+                      defaultTargetRef={effectiveDefaultTargetRef}
                     />
                   ))
                 )}
@@ -1669,10 +1615,8 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
                       sectionStateVars={sectionStateVars}
                       rawToCleanStateMap={rawToCleanStateMap}
                       incomingPaths={incomingPaths}
-                      isItemScoped={effectiveIsItemScoped}
-                      itemKeyField={effectiveItemKeyField}
-                      itemSourceStateName={effectiveItemSourceStateName}
-                      itemPropSuggestions={effectiveItemPropSuggestions}
+                      eventType={effectiveEventType}
+                      defaultTargetRef={effectiveDefaultTargetRef}
                     />
                   ))
                 )}

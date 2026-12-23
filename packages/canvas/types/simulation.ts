@@ -1000,6 +1000,30 @@ export interface EventTimingConfig {
   delayMs: number;
 }
 
+export interface EventHandlerModifiers {
+  ctrl?: boolean;
+  meta?: boolean;
+  shift?: boolean;
+  alt?: boolean;
+  exact?: boolean;
+}
+
+export interface EventHandlerConfig {
+  preventDefault?: boolean;
+  stopPropagation?: boolean;
+  stopImmediatePropagation?: boolean;
+  capture?: boolean;
+  passive?: boolean;
+  once?: boolean;
+  onlySelf?: boolean;
+  primaryButtonOnly?: boolean;
+  ignoreWhilePending?: boolean;
+  ignoreComposing?: boolean;
+  keyFilter?: string[];
+  modifiers?: EventHandlerModifiers;
+  defaultTargetRef?: "currentTarget" | "target" | "event";
+}
+
 export interface MountConfig {
   strategy?: "client" | "ssr";
   cacheMode?: "no-store" | "force-cache" | "revalidate";
@@ -1099,16 +1123,13 @@ export type UIEventItem = {
   };
   effectConfig?: EffectConfig;
   timingConfig?: EventTimingConfig;
+  eventHandlerConfig?: EventHandlerConfig;
   unmountConfig?: {
     scope?: "page" | "section";
     keepalive?: boolean;
     resetStoreNodeIds?: string[];
     triggerEndpointId?: string;
   };
-  // Item-scoped event for array state fields
-  scope?: "section" | "item";
-  itemSourceStateId?: string;
-  itemContextFields?: string[];
 };
 
 /** A global simulation scenario. */

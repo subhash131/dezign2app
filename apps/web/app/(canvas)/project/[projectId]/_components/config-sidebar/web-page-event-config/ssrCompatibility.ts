@@ -79,8 +79,8 @@ function getClientOnlySourceReason(source?: FrontendFieldSource): string | null 
       return "reads browser form input";
     case "realtime_payload":
       return "reads a client realtime stream payload";
-    case "item_prop":
-      return "reads client array item context";
+    case "event_target":
+      return "reads browser DOM event target";
     case "state_var":
       if (source.stateKey?.trim()) {
         return "reads client state or Zustand store";

@@ -87,18 +87,6 @@ const addWebPageActionSchema = z.object({
     .describe(
       "Trigger event: 'click', 'submit', 'change', 'input', 'onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'focus', 'blur', 'hover', 'drag', 'dblclick', 'keydown', 'keyup', 'mouseenter', 'mouseleave', 'navigateToPage'",
     ),
-  scope: z
-    .enum(["section", "item"])
-    .optional()
-    .describe("Action scope: 'section' (default) or 'item' (per array row/item)"),
-  itemSourceStateId: z
-    .string()
-    .optional()
-    .describe("Target array state ID or name when scope='item'"),
-  itemContextFields: z
-    .array(z.string())
-    .optional()
-    .describe("Item identifier fields passed when scope='item' (e.g. ['id'])"),
   buttonLabel: z
     .string()
     .optional()
@@ -128,7 +116,7 @@ const addWebPageActionSchema = z.object({
       kind: z.enum([
         "auth_token",
         "cookie",
-        "item_prop",
+        "event_target",
         "literal",
         "local_storage",
         "prev_response",
@@ -169,7 +157,7 @@ const addWebPageActionSchema = z.object({
       kind: z.enum([
         "auth_token",
         "cookie",
-        "item_prop",
+        "event_target",
         "literal",
         "local_storage",
         "prev_response",
@@ -426,7 +414,6 @@ export const addWebPageActionTool = tool(
       sectionHookRefs,
     });
 
-    const actionScope: "section" | "item" = input.scope || "section";
     const resolvedEvent =
       input.event ||
       ((input.hookCallMode || input.hookName || input.stateKey) &&
@@ -437,9 +424,6 @@ export const addWebPageActionTool = tool(
       id: actionId,
       name: input.actionName,
       event: resolvedEvent,
-      scope: actionScope,
-      ...(input.itemSourceStateId ? { itemSourceStateId: input.itemSourceStateId } : {}),
-      ...(input.itemContextFields?.length ? { itemContextFields: input.itemContextFields } : {}),
       actionSteps: builtSteps,
     };
 

@@ -1235,7 +1235,7 @@ describe("compileNextjsV16WebClient - Page Lifecycle and Reactive Effects", () =
         sections: [
           {
             id: "sec-search",
-            name: "SearchSection",
+            name: "Search Section",
             renderMode: "client",
             stateObjects: [
               {
@@ -1246,7 +1246,7 @@ describe("compileNextjsV16WebClient - Page Lifecycle and Reactive Effects", () =
                 renderConfig: {
                   enabled: true,
                   component: "input",
-                  componentProps: {
+                  propMappings: {
                     onChangeMode: "action",
                     onChangeActionId: "act-search-change",
                   },
@@ -1332,7 +1332,7 @@ describe("compileNextjsV16WebClient - Page Lifecycle and Reactive Effects", () =
     expect(pageFile!.content).toContain("_throttleLast_act_param_throttle");
     expect(pageFile!.content).toContain(">= 400");
 
-    const sectionFile = result.files.find((f) => f.filename.includes("SearchSection") && f.filename.endsWith(".tsx"));
+    const sectionFile = result.files.find((f) => f.filename.includes("SearchSection.tsx"));
     expect(sectionFile).toBeDefined();
     expect(sectionFile!.content).toContain("useRef");
     expect(sectionFile!.content).toContain("useEffect");

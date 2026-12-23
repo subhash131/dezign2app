@@ -794,62 +794,13 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
   // Delete a state object
   const handleDeleteState = (stateId: string) => {
     const nextStates = configuredStates.filter((s) => s.id !== stateId);
-    const nextActions = (section.actions || []).filter(
-      (a) => !(a.scope === "item" && a.itemSourceStateId === stateId),
-    );
     const updated = sections.map((s) =>
-      s.id === section.id
-        ? { ...s, stateObjects: nextStates, actions: nextActions }
-        : s,
+      s.id === section.id ? { ...s, stateObjects: nextStates } : s,
     );
     updateSections(updated);
     const targetHandle = `section-state-in-${section.id}-${stateId}`;
     edges
       .filter((e) => e.target === nodeId && e.targetHandle === targetHandle)
-      .forEach((e) => deleteEdge(e.id));
-  };
-
-  // Handle adding an item-level event action for array states
-  const handleAddItemEvent = (stateId: string, stateName: string) => {
-    const newEventId = `item-evt-${Date.now()}`;
-    const newEvent: UIEventItem = {
-      id: newEventId,
-      name: `${stateName}ItemClick`,
-      event: "click",
-      scope: "item",
-      itemSourceStateId: stateId,
-      itemContextFields: ["id"],
-    };
-    const updated = sections.map((s) =>
-      s.id === section.id ? { ...s, actions: [...(s.actions || []), newEvent] } : s,
-    );
-    updateSections(updated);
-    setActiveConfigItem({
-      type: "pageEvent",
-      id: newEventId,
-      nodeId,
-      sectionId: section.id,
-    });
-  };
-
-  const handleDeleteItemEvent = (eventId: string) => {
-    const updated = sections.map((s) =>
-      s.id === section.id
-        ? {
-            ...s,
-            actions: (s.actions || []).filter((a) => a.id !== eventId),
-          }
-        : s,
-    );
-    updateSections(updated);
-    const targetHandle = `event-in-${eventId}`;
-    const sourceHandle = `events-${eventId}`;
-    edges
-      .filter(
-        (e) =>
-          (e.target === nodeId && e.targetHandle === targetHandle) ||
-          (e.source === nodeId && e.sourceHandle === sourceHandle),
-      )
       .forEach((e) => deleteEdge(e.id));
   };
 
@@ -1069,14 +1020,6 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                 );
               }
 
-              const isArrayState =
-                st.type === "array" ||
-                st.type?.endsWith("[]") ||
-                st.type?.includes("[]");
-              const itemActions = (section.actions || []).filter(
-                (act) => act.scope === "item" && act.itemSourceStateId === st.id,
-              );
-
               const rowErrors = typeMismatches.filter(
                 (m) => m.itemId === st.id || (!m.itemId && m.itemName === st.name),
               );
@@ -1197,94 +1140,6 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
                     </div>
                   </div>
                   </div>
-
-                  {/* Item-level Event Actions for Arrays */}
-                  {isArrayState && (
-                    <div className="px-2.5">
-                      <div className="ml-3 pl-2 border-l-2 border-violet-500/30 flex flex-col gap-1 py-0.5">
-                      <div className="flex items-center justify-between text-[8px]">
-                        <div className="flex items-center gap-1 text-violet-400 font-medium">
-                          <Zap size={9} className="text-violet-400" />
-                          <span>Item Events ({itemActions.length})</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleAddItemEvent(st.id, st.name)}
-                          className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-500/15 hover:bg-violet-500/25 text-violet-600 dark:text-violet-400 border border-violet-500/30 text-[7.5px] font-semibold transition-colors cursor-pointer"
-                          title={`Add item click action for each item in ${st.name}`}
-                        >
-                          <Plus size={8} />
-                          <span>Add Item Event</span>
-                        </button>
-                      </div>
-
-                      {itemActions.length > 0 && (
-                        <div className="flex flex-col gap-0.5">
-                          {itemActions.map((act) => (
-                            <div
-                              key={act.id}
-                              className="flex items-center justify-between px-1.5 py-0.5 rounded bg-violet-500/5 border border-violet-500/20 text-[8px] hover:bg-violet-500/10 transition-colors"
-                            >
-                              <div
-                                className="flex items-center gap-1 truncate cursor-pointer flex-1"
-                                onClick={() =>
-                                  setActiveConfigItem({
-                                    type: "pageEvent",
-                                    id: act.id,
-                                    nodeId,
-                                    sectionId: section.id,
-                                  })
-                                }
-                              >
-                                <span className="font-semibold text-foreground/90 truncate">
-                                  {act.name || "Item Click"}
-                                </span>
-                                <span className="text-[7px] px-1 py-0 rounded bg-violet-500/20 text-violet-300 border border-violet-500/30 font-mono">
-                                  {act.event || "click"}
-                                </span>
-                                {act.itemContextFields?.[0] && (
-                                  <span className="text-[7px] text-muted-foreground/70 font-mono">
-                                    [{act.itemContextFields[0]}]
-                                  </span>
-                                )}
-                                {act.url && (
-                                  <span className="text-[7px] text-emerald-500 truncate max-w-[80px]">
-                                    → {act.url}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-0.5 shrink-0 ml-1">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setActiveConfigItem({
-                                      type: "pageEvent",
-                                      id: act.id,
-                                      nodeId,
-                                      sectionId: section.id,
-                                    })
-                                  }
-                                  className="p-0.5 rounded hover:bg-violet-500/20 text-muted-foreground hover:text-foreground cursor-pointer"
-                                  title="Configure item action"
-                                >
-                                  <Settings size={9} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteItemEvent(act.id)}
-                                  className="p-0.5 rounded hover:bg-destructive/15 text-muted-foreground hover:text-destructive cursor-pointer"
-                                  title="Remove item action"
-                                >
-                                  <Trash2 size={9} />
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      </div>
-                    </div>
-                  )}
                 </div>
               );
             })}

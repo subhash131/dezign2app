@@ -101,10 +101,8 @@ export const AuthStep: React.FC<AuthStepProps> = ({
   actionItem,
   isProtected,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions,
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const authNodes = allNodes.filter((n) => n.type === "auth" || n.type === "identity_provider");
@@ -336,7 +334,6 @@ export const AuthStep: React.FC<AuthStepProps> = ({
             updates[spec.key] = autoMatchFieldSource(spec.argName, mappingCtx, {
               priorSteps,
               incomingPaths,
-              itemPropSuggestions,
               fallbackKind: "state_var",
             });
           });
@@ -401,10 +398,8 @@ export const AuthStep: React.FC<AuthStepProps> = ({
                       webPageNodeId={webPageNodeId}
                       actionId={actionId}
                       incomingPaths={incomingPaths}
-                      isItemScoped={isItemScoped}
-                      itemKeyField={itemKeyField}
-                      itemSourceStateName={itemSourceStateName}
-                      itemPropSuggestions={itemPropSuggestions}
+                      eventType={eventType}
+                      defaultTargetRef={defaultTargetRef}
                       defaultFieldName={spec.defaultUserField}
                       userInputPlaceholder={spec.placeholder}
                       literalPlaceholder={`Static ${spec.argName}...`}
@@ -524,10 +519,8 @@ export const AuthStep: React.FC<AuthStepProps> = ({
                 actionItem={actionItem}
                 isProtected={isProtected}
                 incomingPaths={incomingPaths}
-                isItemScoped={isItemScoped}
-                itemKeyField={itemKeyField}
-                itemSourceStateName={itemSourceStateName}
-                itemPropSuggestions={itemPropSuggestions}
+                eventType={eventType}
+                defaultTargetRef={defaultTargetRef}
               />
             </div>
           )}
@@ -588,10 +581,8 @@ export const AuthStep: React.FC<AuthStepProps> = ({
                 actionItem={actionItem}
                 isProtected={isProtected}
                 incomingPaths={incomingPaths}
-                isItemScoped={isItemScoped}
-                itemKeyField={itemKeyField}
-                itemSourceStateName={itemSourceStateName}
-                itemPropSuggestions={itemPropSuggestions}
+                eventType={eventType}
+                defaultTargetRef={defaultTargetRef}
               />
             </div>
           )}

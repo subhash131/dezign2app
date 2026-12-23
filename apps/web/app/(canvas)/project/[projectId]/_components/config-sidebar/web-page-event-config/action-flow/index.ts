@@ -29,3 +29,4 @@ export * from "./utils";
 export * from "./actionStepConstants";
 export * from "./actionStepCanvasSync";
 export * from "./frontendStepFactory";
+export * from "./eventTargetProps";

@@ -256,8 +256,8 @@ STRICT RULES:
     nodeName: "webPageEventAgent",
     label: "WebPage Actions & Events Subagent",
     sectionsCovered:
-      "WebPageEventConfig.tsx (all triggers, item scoping, mount/effect/interval/paramChange/unmount/realtime configs, navigation, full 19-type actionSteps[]), WebPageSectionConfig.tsx (SectionActionsTab)",
-    schemaSlice: `- \`${BACKEND_NODE_WEB_PAGE}.sections[].actions[]\` (\`upsert_web_page_action\` / \`add_web_page_action\` / \`rename_web_page_action\` / \`remove_web_page_action\`): { webPageNodeId, sectionId?, id?, name, event: "onMount" | "unmount" | "effect" | "interval" | "paramChange" | "visibilityChange" | "beforeUnload" | "click" | "submit" | "change" | "input" | "focus" | "blur" | "hover" | "drag" | "dblclick" | "keydown" | "keyup" | "mouseenter" | "mouseleave" | "navigateToPage" | "sse" | "websocket" | "webrtc" | "polling", scope?: "section" | "item", itemSourceStateId?, itemContextFields?, navigationType?, navigationCondition?, conditionCode?, targetRoute?, targetPageId?, mountConfig?, effectConfig?, intervalConfig?, paramChangeConfig?, unmountConfig?, sseConfig?, wsConfig?, webRtcConfig?, pollingConfig?, actionSteps: [{ type: "api_call" | "auth" | "state_mutation" | "hook_call" | "navigation" | "notification" | "reset_form" | "update_query_params" | "transform" | "browser_storage" | "storage_put" | "websocket_emit" | "webrtc_emit" | "condition" | "loop" | "parallel" | "try_catch" | "variable" | "early_return", ... }] }`,
+      "WebPageEventConfig.tsx (all triggers, eventHandlerConfig, mount/effect/interval/paramChange/unmount/realtime configs, navigation, full 19-type actionSteps[]), WebPageSectionConfig.tsx (SectionActionsTab)",
+    schemaSlice: `- \`${BACKEND_NODE_WEB_PAGE}.sections[].actions[]\` (\`upsert_web_page_action\` / \`add_web_page_action\` / \`rename_web_page_action\` / \`remove_web_page_action\`): { webPageNodeId, sectionId?, id?, name, event: "onMount" | "unmount" | "effect" | "interval" | "paramChange" | "visibilityChange" | "beforeUnload" | "click" | "submit" | "change" | "input" | "focus" | "blur" | "hover" | "drag" | "dblclick" | "keydown" | "keyup" | "mouseenter" | "mouseleave" | "navigateToPage" | "sse" | "websocket" | "webrtc" | "polling", eventHandlerConfig?: { preventDefault?, stopPropagation?, stopImmediatePropagation?, capture?, passive?, once?, onlySelf?, primaryButtonOnly?, ignoreWhilePending?, ignoreComposing?, keyFilter?, modifiers?, defaultTargetRef? }, navigationType?, navigationCondition?, conditionCode?, targetRoute?, targetPageId?, mountConfig?, effectConfig?, intervalConfig?, paramChangeConfig?, unmountConfig?, sseConfig?, wsConfig?, webRtcConfig?, pollingConfig?, actionSteps: [{ type: "api_call" | "auth" | "state_mutation" | "hook_call" | "navigation" | "notification" | "reset_form" | "update_query_params" | "transform" | "browser_storage" | "storage_put" | "websocket_emit" | "webrtc_emit" | "condition" | "loop" | "parallel" | "try_catch" | "variable" | "early_return", ... }] }`,
     tools: [
       inspectCanvasGraphTool,
       upsertWebPageActionTool,
@@ -274,9 +274,9 @@ STRICT RULES:
    - Input/select/switch updates (\`onChangeEmail\`, \`onChangePassword\`, etc.): \`event: "change"\` (or \`"input"\`) with \`hook_call\` (\`hookNodeId: "local:section:<sectionId>"\`, \`hookName\`, \`hookCallMode: "setter"\`, \`hookSetterName\`, \`hookValueSource: { kind: "user_input" }\`) for local \`useState\`/\`useReducer\` hooks, OR \`state_mutation\` (\`stateTargetKind: "store"\`, \`stateStoreNodeId\`, \`stateKey\`, \`stateUpdateType: "set"\`, \`stateValueSource: { kind: "user_input" }\`) for shared Zustand stores. **NEVER use \`api_call\` or \`/api/auth/*\` for state updates or onChange handlers!**
    - Form submits / auth buttons on \`/login\`, \`/signup\`, \`/register\`: \`event: "submit"\` or \`"click"\` with declarative \`type: "auth"\` (\`authOperation: "signInEmail" | "signUpEmail" | "signOut" | "signInSocial"\`). NEVER create duplicate auth submit actions or \`api_call\` to \`/api/auth/*\`.
    - Page lifecycle & reactive effects: \`onMount\` (+ \`mountConfig: { strategy: "client" | "ssr", cacheMode? }\`), \`effect\` (+ \`effectConfig: { dependencies, variableMappings, debounceMs }\`), \`interval\` (+ \`intervalConfig: { intervalMs, runImmediately }\`), \`paramChange\` (+ \`paramChangeConfig: { watchPathParams, watchQueryParams }\`), \`visibilityChange\`, \`beforeUnload\`, \`unmount\` (+ \`unmountConfig: { scope: "page" | "section", keepalive, resetStoreNodeIds }\`).
-   - Per-item list/row actions: set \`scope: "item"\`, \`itemSourceStateId\`, and \`itemContextFields: ["id"]\`.
+   - Element context bindings in \`actionSteps[]\`: use \`{ kind: "event_target", targetRef: "currentTarget" | "target" | "event", propPath }\` (e.g. \`e.currentTarget.dataset.id\`, \`e.currentTarget.value\`, \`e.key\`).
 3. **TOOL CHOICE**:
-   - Prefer \`upsert_web_page_action\` for full \`WebPageEventConfig\` objects (\`mountConfig\`, \`effectConfig\`, \`intervalConfig\`, \`paramChangeConfig\`, \`unmountConfig\`, \`scope: "item"\`, control-flow \`actionSteps[]\`, multi-step pipelines, or any \`onChange\`/\`state_mutation\`/\`hook_call\` action).
+   - Prefer \`upsert_web_page_action\` for full \`WebPageEventConfig\` objects (\`eventHandlerConfig\`, \`mountConfig\`, \`effectConfig\`, \`intervalConfig\`, \`paramChangeConfig\`, \`unmountConfig\`, control-flow \`actionSteps[]\`, multi-step pipelines, or any \`onChange\`/\`state_mutation\`/\`hook_call\` action).
    - Use \`add_web_page_action\` only for quick single-step additions (explicitly passing \`event\`, e.g. \`event: "change"\` + \`hookName\`/\`hookCallMode\`).
    - Use \`rename_web_page_action\` to rename in-place (preserving edges/steps) and \`remove_web_page_action\` to delete.`,
   },
@@ -800,16 +800,6 @@ async function runProgrammaticWebPageAudit(params: {
           );
         }
         if (
-          act.scope === "item" &&
-          (!act.itemSourceStateId ||
-            !Array.isArray(act.itemContextFields) ||
-            act.itemContextFields.length === 0)
-        ) {
-          issues.push(
-            `WebPage "${pageLabel}" action "${act.name}" has scope="item" but is missing itemSourceStateId or itemContextFields; configure via \`actionsAndEvents\`.`,
-          );
-        }
-        if (
           act.event === "effect" &&
           (!act.effectConfig ||
             (!(act.effectConfig.dependencies?.length) &&
@@ -1067,7 +1057,7 @@ Your job is to:
    - \`sectionShell\`: \`WebPageSectionConfig.tsx\` General/Dependencies/UI Design tabs (\`name\`, \`renderMode\`, \`loadStrategy\`, \`libraries[]\`, \`uiPrompt\`, \`images[]\`)
    - \`sectionState\`: \`WebPageStateConfig.tsx\` (\`section.stateObjects[]\` bound to shared \`storeId\`+\`fieldId\`+\`customTypeId\` + \`renderConfig\`)
    - \`sectionComponents\`: \`WebPageComponentConfig.tsx\` (\`componentBindings[]\`, \`elements[]\`, \`visibilityRule\`, \`propMappings\`, bindings to \`stateObjects[]\` or \`localHooks[]\` & \`actions[]\`)
-   - \`actionsAndEvents\`: \`WebPageEventConfig.tsx\` (\`actions[]\` with exact \`event\` trigger — \`change\`/\`input\` + \`hook_call\`/\`state_mutation\` for state updates, \`onMount\`, \`effect\`, \`interval\`, \`paramChange\`, \`unmount\`, \`submit\`, \`click\`, \`scope: "item"\`, and full 19-type \`actionSteps[]\`)
+   - \`actionsAndEvents\`: \`WebPageEventConfig.tsx\` (\`actions[]\` with exact \`event\` trigger — \`change\`/\`input\` + \`hook_call\`/\`state_mutation\` for state updates, \`onMount\`, \`effect\`, \`interval\`, \`paramChange\`, \`unmount\`, \`submit\`, \`click\`, \`eventHandlerConfig\`, and full 19-type \`actionSteps[]\`)
    - \`realtimeConnections\`: \`WebPageRealtimeConnectionConfig.tsx\` (\`realtimeConnections[]\`, \`subscriptionBindings[]\`, WebRTC media & LangGraph stream flags)
    - \`wsListeners\`: \`WebPageWebSocketListenerConfig.tsx\` (\`websocketEnabled\`, \`websocketListeners[]\`)
    - \`rtcListeners\`: \`WebPageWebRtcListenerConfig.tsx\` (\`webrtcEnabled\`, \`webrtcListeners[]\`)

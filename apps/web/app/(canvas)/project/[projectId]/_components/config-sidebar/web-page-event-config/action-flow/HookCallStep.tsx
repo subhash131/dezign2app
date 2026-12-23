@@ -25,7 +25,7 @@ import {
 import { cn } from "@workspace/ui/lib/utils";
 import type {
   AvailablePath,
-  FrontendActionStepDraft,
+  EventTargetRef, FrontendActionStepDraft,
   FrontendFieldSource,
   FrontendTransformBinding,
 } from "./types";
@@ -153,10 +153,8 @@ export interface HookCallStepProps {
   actionId?: string;
   actionItem?: UIEventItem;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -169,10 +167,8 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
   webPageNodeId,
   actionId,
   incomingPaths = [],
-  isItemScoped = false,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions = [],
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const edges = useBackendCanvasStore((s) => s.edges);
@@ -679,10 +675,8 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
                 webPageNodeId={webPageNodeId}
                 actionId={actionId}
                 incomingPaths={incomingPaths}
-                isItemScoped={isItemScoped}
-                itemKeyField={itemKeyField}
-                itemSourceStateName={itemSourceStateName}
-                itemPropSuggestions={itemPropSuggestions}
+                eventType={eventType}
+                defaultTargetRef={defaultTargetRef}
                 literalPlaceholder={
                   callMode === "setter"
                     ? getLiteralPlaceholderForType(selectedHook.valueType)
@@ -769,10 +763,8 @@ export const HookCallStep: React.FC<HookCallStepProps> = ({
                         webPageNodeId={webPageNodeId}
                         actionId={actionId}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                       />
                     </div>
                     );

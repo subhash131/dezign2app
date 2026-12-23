@@ -31,12 +31,18 @@ import type {
 } from "@workspace/canvas";
 import { parseRouteWithQueryParams, pageRouteToUrl } from "@workspace/canvas";
 import type {
+  EventTargetRef,
   FrontendActionStepDraft,
   FrontendFieldSource,
   NavigationPathParamBinding,
   NavigationMethod,
   AvailablePath,
 } from "./types";
+import {
+  EVENT_TARGET_REF_OPTIONS,
+  getEventTargetPropSuggestions,
+  getDefaultEventTargetProp,
+} from "./eventTargetProps";
 import { ActionFlowCombobox, ComboboxOption } from "./ActionFlowCombobox";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
 import { StepCombobox } from "../../pipeline-step-editor/StepCombobox";
@@ -53,9 +59,8 @@ export interface NavigationStepProps {
   actionId?: string;
   actionItem?: UIEventItem;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -65,7 +70,7 @@ export type NavigationParamMode =
   | "local_state"
   | "route_param"
   | "query_param"
-  | "item_prop"
+  | "event_target"
   | "literal";
 
 function isNavigationParamMode(val: string): val is NavigationParamMode {
@@ -75,7 +80,7 @@ function isNavigationParamMode(val: string): val is NavigationParamMode {
     val === "local_state" ||
     val === "route_param" ||
     val === "query_param" ||
-    val === "item_prop" ||
+    val === "event_target" ||
     val === "literal"
   );
 }
@@ -132,9 +137,8 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
   endpoints = [],
   webPageNodeId,
   actionId,
-  isItemScoped = false,
-  itemKeyField,
-  itemPropSuggestions = [],
+  eventType = "click",
+  defaultTargetRef = "currentTarget",
   onChange,
 }) => {
   const pageNodes = useMemo(() => {
@@ -304,17 +308,7 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
       }));
   }, [mappingCtx]);
 
-  // Item prop suggestions
-  const itemPropOptions: ComboboxOption[] = useMemo(() => {
-    if (itemPropSuggestions && itemPropSuggestions.length > 0) {
-      return itemPropSuggestions;
-    }
-    return [
-      { value: itemKeyField || "id", label: `item.${itemKeyField || "id"}`, type: "string" },
-      { value: "id", label: "item.id", type: "string" },
-      { value: "name", label: "item.name", type: "string" },
-    ];
-  }, [itemPropSuggestions, itemKeyField]);
+  // No legacy item prop options — event_target uses getEventTargetPropSuggestions
 
   // Handle route change with automatic parameter binding reconciliation
   const handleRouteChange = (newRoute: string) => {
@@ -352,11 +346,6 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
             kind: "prev_response",
             stepId: firstPriorStep.id,
             fieldPath: paramName,
-          };
-        } else if (isItemScoped) {
-          initialSource = {
-            kind: "item_prop",
-            propPath: paramName,
           };
         } else if (currentRouteParams.includes(paramName)) {
           initialSource = {
@@ -420,7 +409,7 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
       | "local_state"
       | "route_param"
       | "query_param"
-      | "item_prop"
+      | "event_target"
       | "literal",
   ) => {
     let newSource: FrontendFieldSource;
@@ -459,10 +448,11 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
         kind: "query_param",
         paramName: currentQueryParams[0] || paramName,
       };
-    } else if (newKind === "item_prop") {
+    } else if (newKind === "event_target") {
       newSource = {
-        kind: "item_prop",
-        propPath: paramName,
+        kind: "event_target",
+        targetRef: defaultTargetRef,
+        propPath: getDefaultEventTargetProp(eventType, defaultTargetRef),
       };
     } else {
       newSource = {
@@ -503,9 +493,10 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
         } else if (src.kind === "query_param") {
           isDynamic = true;
           rep = `\${query.${src.paramName}}`;
-        } else if (src.kind === "item_prop") {
+        } else if (src.kind === "event_target") {
           isDynamic = true;
-          rep = `\${item.${src.propPath || src.fieldPath || "id"}}`;
+          const ref = src.targetRef || "currentTarget";
+          rep = `\${${ref === "event" ? `e.${src.propPath || "type"}` : `e.${ref}.${src.propPath || "value"}`}}`;
         }
       }
       preview = preview.replace(new RegExp(`\\[${b.paramName}\\]`, "g"), rep);
@@ -550,7 +541,7 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
       if (s.kind === "state_var") return Boolean(s.stateKey);
       if (s.kind === "route_param" || s.kind === "query_param")
         return Boolean(s.paramName);
-      if (s.kind === "item_prop") return Boolean(s.propPath || s.fieldPath);
+      if (s.kind === "event_target") return Boolean(s.propPath);
       return false;
     });
   }, [detectedDynamicParams, draft.pathParamBindings]);
@@ -811,11 +802,9 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
                               Query Param (query.x)
                             </SelectItem>
                           )}
-                          {isItemScoped && (
-                            <SelectItem value="item_prop">
-                              Item Context (item.x)
-                            </SelectItem>
-                          )}
+                          <SelectItem value="event_target">
+                            Current Element (e.currentTarget)
+                          </SelectItem>
                           <SelectItem value="literal">Static Literal</SelectItem>
                         </SelectContent>
                       </Select>
@@ -983,29 +972,51 @@ export const NavigationStep: React.FC<NavigationStepProps> = ({
                       </div>
                     )}
 
-                    {/* Mode: Item Context Prop */}
-                    {source.kind === "item_prop" && (
-                      <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                        <span className="text-[10px] font-mono text-muted-foreground shrink-0 bg-muted/60 px-1.5 py-1 rounded border border-border/50 h-7 flex items-center">
-                          item.
-                        </span>
-                        <div className="flex-1 min-w-0">
-                          <ActionFlowCombobox
-                            value={source.propPath || source.fieldPath || ""}
-                            onChange={(val) =>
+                    {/* Mode: Current Element (e.currentTarget / e.target / e) */}
+                    {source.kind === "event_target" && (() => {
+                      const ref: EventTargetRef = source.targetRef || defaultTargetRef || "currentTarget";
+                      const propPath = source.propPath || "";
+                      return (
+                        <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                          <Select
+                            value={ref}
+                            onValueChange={(nextRef: EventTargetRef) =>
                               handleUpdateParamBinding(paramName, {
-                                kind: "item_prop",
-                                propPath: val,
-                                fieldPath: val,
+                                kind: "event_target",
+                                targetRef: nextRef,
+                                propPath: propPath || getDefaultEventTargetProp(eventType, nextRef),
                               })
                             }
-                            options={itemPropOptions}
-                            placeholder={paramName}
-                            headerLabel="Item Context Properties"
-                          />
+                          >
+                            <SelectTrigger className="h-7 w-[125px] shrink-0 text-[11px] bg-background font-mono">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {EVENT_TARGET_REF_OPTIONS.map((opt) => (
+                                <SelectItem key={opt.value} value={opt.value} className="text-xs font-mono">
+                                  {opt.shortLabel}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <div className="flex-1 min-w-0">
+                            <ActionFlowCombobox
+                              value={propPath}
+                              onChange={(val) =>
+                                handleUpdateParamBinding(paramName, {
+                                  kind: "event_target",
+                                  targetRef: ref,
+                                  propPath: val,
+                                })
+                              }
+                              options={getEventTargetPropSuggestions(eventType, ref)}
+                              placeholder={getDefaultEventTargetProp(eventType, ref)}
+                              headerLabel={`${ref === "event" ? "Event (e)" : `Element (e.${ref})`} Properties`}
+                            />
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Mode: Static Literal */}
                     {source.kind === "literal" && (

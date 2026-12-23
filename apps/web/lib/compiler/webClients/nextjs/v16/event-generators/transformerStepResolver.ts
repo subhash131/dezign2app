@@ -200,9 +200,11 @@ export function resolveFieldSourceExpression(
     case "query_param": {
       return `(routeSearchParams?.get("${source.paramName}") ?? "")`;
     }
-    case "item_prop": {
-      const field = source.propPath || source.fieldPath || "id";
-      return `props?.item?.${field}`;
+    case "event_target": {
+      const ref = source.targetRef || "currentTarget";
+      const prop = (source.propPath || "value").trim();
+      const key = `${ref}.${prop}`;
+      return `eventTarget?.["${key}"]`;
     }
     case "session_storage": {
       return `(typeof window !== "undefined" ? sessionStorage.getItem("${source.key}") : null)`;
@@ -630,9 +632,11 @@ export function renderActionStepNavigation(
       needsUseSearchParams = true;
       const key = src.paramName || param;
       expr = `(routeSearchParams?.get("${key}") ?? "")`;
-    } else if (src.kind === "item_prop") {
-      const field = src.propPath || src.fieldPath || param;
-      expr = `String(props?.item?.${field} ?? "")`;
+    } else if (src.kind === "event_target") {
+      const ref = src.targetRef || "currentTarget";
+      const prop = (src.propPath || param).trim();
+      const key = `${ref}.${prop}`;
+      expr = `String(eventTarget?.["${key}"] ?? "")`;
     }
 
     const replacement = `\${${expr}}`;

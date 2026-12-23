@@ -1849,9 +1849,11 @@ describe("Convex canvasValidators exact schema", () => {
               id: "evt-item-1792918032760",
               name: "messagesItemClick",
               event: "click",
-              scope: "item" as const,
-              itemSourceStateId: "state-messages-123",
-              itemContextFields: ["id"],
+              eventHandlerConfig: {
+                preventDefault: true,
+                stopPropagation: true,
+                defaultTargetRef: "currentTarget",
+              },
               url: "/api/chat/message",
               method: "POST",
               actionSteps: [
@@ -1885,9 +1887,6 @@ describe("Convex canvasValidators exact schema", () => {
                   id: "evt-item-1792918032760",
                   name: "messagesItemClick",
                   event: "click",
-                  scope: "item" as const,
-                  itemSourceStateId: "state-messages-123",
-                  itemContextFields: ["id"],
                 },
               ],
             },
@@ -1899,9 +1898,7 @@ describe("Convex canvasValidators exact schema", () => {
     const parsed = webPageDataSchema.safeParse(userPayload);
     expect(parsed.success).toBe(true);
 
-    expect(webPageEventConvexValidator.fields.scope).toBeDefined();
-    expect(webPageEventConvexValidator.fields.itemSourceStateId).toBeDefined();
-    expect(webPageEventConvexValidator.fields.itemContextFields).toBeDefined();
+    expect(webPageEventConvexValidator.fields.eventHandlerConfig).toBeDefined();
     expect(webPageEventConvexValidator.fields.url).toBeDefined();
     expect(webPageEventConvexValidator.fields.method).toBeDefined();
     expect(pageStateObjectConvexValidator.fields.itemKeyField).toBeDefined();

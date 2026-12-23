@@ -148,7 +148,6 @@ export const upsertWebPageComponentTool = tool(
         id: String(act.id || ""),
         name: String(act.name || ""),
         event: String(act.event || "click"),
-        scope: act.scope === "item" ? ("item" as const) : ("section" as const),
         actionSteps: [],
       })),
       [...sectionLocalHooks, ...pageLocalHooks],

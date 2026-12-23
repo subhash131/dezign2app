@@ -12,10 +12,17 @@ import {
 } from "@workspace/ui/components/select";
 import type { BackendNode, UIEventItem, Endpoint } from "@workspace/canvas";
 import type {
+  EventTargetRef,
   FrontendActionStepDraft,
   FrontendFieldSource,
   AvailablePath,
 } from "./types";
+import {
+  EVENT_TARGET_REF_OPTIONS,
+  getEventTargetPropSuggestions,
+  getDefaultEventTargetProp,
+  formatEventTargetExpr,
+} from "./eventTargetProps";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
 import { StepCombobox } from "../../pipeline-step-editor/StepCombobox";
 import { ActionFlowCombobox, type ComboboxOption } from "./ActionFlowCombobox";
@@ -46,9 +53,8 @@ export interface StateMutationStepProps {
   actionId?: string;
   actionItem?: UIEventItem;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -62,11 +68,11 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
   actionId,
   actionItem,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemPropSuggestions,
+  eventType,
+  defaultTargetRef = "currentTarget",
   onChange,
 }) => {
+  const effectiveEventType = eventType || actionItem?.event || "click";
   const stateStores = allNodes.filter((n) => n.type === "state_store");
   const priorSteps = allSteps.slice(0, stepIndex);
 
@@ -409,7 +415,7 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
                   | "session_storage"
                   | "local_storage"
                   | "cookie"
-                  | "item_prop"
+                  | "event_target"
                   | "realtime_payload",
               ) => {
                 let nextSource: FrontendFieldSource;
@@ -442,8 +448,13 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
                   nextSource = { kind: "session_storage", key: "" };
                 } else if (val === "local_storage") {
                   nextSource = { kind: "local_storage", key: "" };
-                } else if (val === "item_prop") {
-                  nextSource = { kind: "item_prop", propPath: "id", fieldPath: "id" };
+                } else if (val === "event_target") {
+                  const ref = defaultTargetRef || "currentTarget";
+                  nextSource = {
+                    kind: "event_target",
+                    targetRef: ref,
+                    propPath: getDefaultEventTargetProp(effectiveEventType, ref),
+                  };
                 } else {
                   nextSource = { kind: "cookie", cookieName: "" };
                 }
@@ -459,8 +470,8 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
                     ⚡ Incoming Stream Data
                   </SelectItem>
                 )}
-                <SelectItem value="item_prop" className="text-violet-400 font-medium">
-                  Current Element Prop (Array Item)
+                <SelectItem value="event_target" className="text-violet-400 font-medium">
+                  Current Element (e.currentTarget)
                 </SelectItem>
                 <SelectItem value="literal">Static Literal</SelectItem>
                 <SelectItem value="route_param">Page Route Param</SelectItem>
@@ -485,39 +496,60 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
         </div>
       ) : (
         <div className="pt-1">
-          {valueSource.kind === "item_prop" && (
-            <div className="space-y-1">
-              <Label className="text-[10px] text-muted-foreground">
-                Item Property Key (item.*)
-              </Label>
-              {itemPropSuggestions && itemPropSuggestions.length > 0 ? (
-                <ActionFlowCombobox
-                  value={valueSource.propPath || valueSource.fieldPath || ""}
-                  onChange={(val) =>
-                    onChange({
-                      ...draft,
-                      stateValueSource: { kind: "item_prop", propPath: val, fieldPath: val },
-                    })
-                  }
-                  placeholder={itemKeyField || "id"}
-                  headerLabel="Suggested Item Properties"
-                  options={itemPropSuggestions}
-                />
-              ) : (
-                <Input
-                  value={valueSource.propPath || valueSource.fieldPath || ""}
-                  onChange={(e) =>
-                    onChange({
-                      ...draft,
-                      stateValueSource: { kind: "item_prop", propPath: e.target.value, fieldPath: e.target.value },
-                    })
-                  }
-                  placeholder={itemKeyField || "id"}
-                  className="h-7 text-xs bg-background font-mono"
-                />
-              )}
-            </div>
-          )}
+          {valueSource.kind === "event_target" && (() => {
+            const ref: EventTargetRef = valueSource.targetRef || defaultTargetRef || "currentTarget";
+            const propPath = valueSource.propPath || "";
+            return (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label className="text-[10px] text-muted-foreground">
+                    Current Element Property
+                  </Label>
+                  <code className="text-[9.5px] font-mono text-violet-400">
+                    {formatEventTargetExpr(ref, propPath || getDefaultEventTargetProp(effectiveEventType, ref))}
+                  </code>
+                </div>
+                <div className="grid grid-cols-[140px_1fr] gap-1.5">
+                  <Select
+                    value={ref}
+                    onValueChange={(nextRef: EventTargetRef) =>
+                      onChange({
+                        ...draft,
+                        stateValueSource: {
+                          kind: "event_target",
+                          targetRef: nextRef,
+                          propPath: propPath || getDefaultEventTargetProp(effectiveEventType, nextRef),
+                        },
+                      })
+                    }
+                  >
+                    <SelectTrigger className="h-7 text-xs bg-background font-mono">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {EVENT_TARGET_REF_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value} className="text-xs font-mono">
+                          {opt.shortLabel}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <ActionFlowCombobox
+                    value={propPath}
+                    onChange={(val) =>
+                      onChange({
+                        ...draft,
+                        stateValueSource: { kind: "event_target", targetRef: ref, propPath: val },
+                      })
+                    }
+                    placeholder={getDefaultEventTargetProp(effectiveEventType, ref)}
+                    headerLabel={`${ref === "event" ? "Event (e)" : `Element (e.${ref})`} Properties`}
+                    options={getEventTargetPropSuggestions(effectiveEventType, ref)}
+                  />
+                </div>
+              </div>
+            );
+          })()}
 
           {valueSource.kind === "literal" && (
             <div className="space-y-1">

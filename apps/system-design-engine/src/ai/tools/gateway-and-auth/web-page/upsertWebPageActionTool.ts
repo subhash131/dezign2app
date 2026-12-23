@@ -221,7 +221,7 @@ export const upsertWebPageActionTool = tool(
   {
     name: "upsert_web_page_action",
     description:
-      "Full-fidelity single-action upsert mirroring WebPageEventConfig.tsx. Supports every trigger event (onMount, unmount, effect, interval, paramChange, visibilityChange, beforeUnload, click, submit, change, input, focus, blur, hover, keydown, keyup, navigateToPage), scope='item' (itemSourceStateId, itemContextFields), mountConfig, effectConfig, intervalConfig, paramChangeConfig, unmountConfig, sseConfig/wsConfig/webRtcConfig/pollingConfig, navigationCondition/conditionCode, and all 19 declarative actionSteps[] types without touching sibling states or components.",
+      "Full-fidelity single-action upsert mirroring WebPageEventConfig.tsx. Supports every trigger event (onMount, unmount, effect, interval, paramChange, visibilityChange, beforeUnload, click, submit, change, input, focus, blur, hover, keydown, keyup, navigateToPage), eventHandlerConfig (preventDefault, stopPropagation, stopImmediatePropagation, capture, passive, once, onlySelf, primaryButtonOnly, ignoreWhilePending, ignoreComposing, keyFilter, modifiers, defaultTargetRef), mountConfig, effectConfig, intervalConfig, paramChangeConfig, unmountConfig, sseConfig/wsConfig/webRtcConfig/pollingConfig, navigationCondition/conditionCode, and all 19 declarative actionSteps[] types without touching sibling states or components.",
     schema: z.preprocess(normalizeUpsertWebPageActionInput, upsertWebPageActionBaseSchema),
   },
 );

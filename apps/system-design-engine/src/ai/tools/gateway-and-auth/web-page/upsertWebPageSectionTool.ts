@@ -699,7 +699,6 @@ export function buildSectionActions(params: {
       sectionHookRefs,
     });
     const derivedStoreBindings = deriveStoreActionBindings(builtSteps, stateStores);
-    const scope: "section" | "item" = act.scope || "section";
     const resolvedEvent =
       act.event ||
       ((builtSteps.some((s) => s.type === "hook_call" || s.type === "state_mutation") &&
@@ -711,9 +710,6 @@ export function buildSectionActions(params: {
       id,
       name: act.name,
       event: resolvedEvent,
-      scope,
-      ...(act.itemSourceStateId ? { itemSourceStateId: act.itemSourceStateId } : {}),
-      ...(act.itemContextFields?.length ? { itemContextFields: act.itemContextFields } : {}),
       ...(act.description ? { description: act.description } : {}),
       ...(act.navigationType ? { navigationType: act.navigationType } : {}),
       ...(act.navigationCondition ? { navigationCondition: act.navigationCondition } : {}),

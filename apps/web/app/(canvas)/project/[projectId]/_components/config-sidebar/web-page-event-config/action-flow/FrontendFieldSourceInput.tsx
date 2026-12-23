@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { Box } from "lucide-react";
+import { Crosshair } from "lucide-react";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Badge } from "@workspace/ui/components/badge";
@@ -15,9 +15,16 @@ import {
 import type { BackendNode, Endpoint } from "@workspace/canvas";
 import type {
   AvailablePath,
+  EventTargetRef,
   FrontendActionStepDraft,
   FrontendFieldSource,
 } from "./types";
+import {
+  EVENT_TARGET_REF_OPTIONS,
+  getEventTargetPropSuggestions,
+  getDefaultEventTargetProp,
+  formatEventTargetExpr,
+} from "./eventTargetProps";
 import { ActionFlowCombobox, type ComboboxOption } from "./ActionFlowCombobox";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
 import {
@@ -41,10 +48,8 @@ export interface FrontendFieldSourceInputProps {
   webPageNodeId?: string;
   actionId?: string;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   userInputSuggestions?: ComboboxOption[];
   allowedKinds?: FrontendFieldSource["kind"][];
   defaultFieldName?: string;
@@ -57,7 +62,7 @@ export interface FrontendFieldSourceInputProps {
 
 const DEFAULT_KINDS: FrontendFieldSource["kind"][] = [
   "realtime_payload",
-  "item_prop",
+  "event_target",
   "state_var",
   "literal",
   "prev_response",
@@ -80,10 +85,8 @@ export const FrontendFieldSourceInput: React.FC<
   webPageNodeId,
   actionId,
   incomingPaths = [],
-  isItemScoped = false,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions = [],
+  eventType = "click",
+  defaultTargetRef = "currentTarget",
   userInputSuggestions = [],
   allowedKinds,
   defaultFieldName,
@@ -155,7 +158,8 @@ export const FrontendFieldSourceInput: React.FC<
       {
         priorSteps,
         incomingPaths,
-        itemKeyField,
+        eventType,
+        defaultTargetRef,
         defaultFieldName,
       },
     );
@@ -178,7 +182,7 @@ export const FrontendFieldSourceInput: React.FC<
 
     const kindLabels: Partial<Record<FrontendFieldSource["kind"], string>> = {
       realtime_payload: "Incoming Stream Data",
-      item_prop: `Current Item${!isItemScoped ? " (Array Item)" : ""}`,
+      event_target: "Current Element (e.currentTarget)",
       auth_token: "Auth Session Token",
       state_var: "State Variable",
       literal: "Static Literal",
@@ -197,12 +201,15 @@ export const FrontendFieldSourceInput: React.FC<
         value: kind,
         label,
         group: "Page / Context",
-        keywords: kind,
+        keywords:
+          kind === "event_target"
+            ? "event_target currentTarget target element e.target e.currentTarget dataset value"
+            : kind,
       });
     }
 
     return opts;
-  }, [effectiveKinds, priorSteps, isItemScoped]);
+  }, [effectiveKinds, priorSteps]);
 
   const currentSourceOptionId = useMemo(() => {
     if (effectiveSource.kind === "prev_response") {
@@ -214,7 +221,7 @@ export const FrontendFieldSourceInput: React.FC<
 
   const isMultiRowDetail =
     effectiveSource.kind === "state_var" ||
-    (effectiveSource.kind === "item_prop" && !compact);
+    (effectiveSource.kind === "event_target" && !compact);
 
   const activePrevStep =
     effectiveSource.kind === "prev_response"
@@ -339,18 +346,21 @@ export const FrontendFieldSourceInput: React.FC<
           />
         )}
 
-        {effectiveSource.kind === "item_prop" && compact && (
-          <ActionFlowCombobox
-            value={effectiveSource.propPath || effectiveSource.fieldPath || ""}
-            onChange={(val) =>
-              onChange({ kind: "item_prop", propPath: val, fieldPath: val })
-            }
-            placeholder={itemKeyField || "id"}
-            headerLabel="Item Properties"
-            options={itemPropSuggestions}
-            className="h-6 text-[11px]"
-          />
-        )}
+        {effectiveSource.kind === "event_target" && compact && (() => {
+          const ref: EventTargetRef = effectiveSource.targetRef || defaultTargetRef;
+          return (
+            <ActionFlowCombobox
+              value={effectiveSource.propPath || ""}
+              onChange={(propPath) =>
+                onChange({ kind: "event_target", targetRef: ref, propPath })
+              }
+              placeholder={getDefaultEventTargetProp(eventType, ref)}
+              headerLabel={`${ref === "event" ? "Event (e)" : `Element (e.${ref})`} Props`}
+              options={getEventTargetPropSuggestions(eventType, ref)}
+              className="h-6 text-[11px]"
+            />
+          );
+        })()}
 
         {effectiveSource.kind === "prev_response" && (
           <ResponseFieldPicker
@@ -395,31 +405,59 @@ export const FrontendFieldSourceInput: React.FC<
       </div>
 
       {/* Multi-line source details */}
-      {effectiveSource.kind === "item_prop" && !compact && (
-        <div className="p-2 rounded border border-violet-500/25 bg-violet-500/5 space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10.5px] font-medium text-violet-400 flex items-center gap-1">
-              <Box size={11} />
-              Current Item Property
-            </span>
-            <Badge
-              variant="outline"
-              className="text-[9px] px-1.5 py-0 h-4 font-mono text-violet-400 border-violet-500/30 bg-violet-500/10"
-            >
-              {itemSourceStateName ? `${itemSourceStateName}[]` : "item context"}
-            </Badge>
+      {effectiveSource.kind === "event_target" && !compact && (() => {
+        const ref: EventTargetRef = effectiveSource.targetRef || defaultTargetRef;
+        const propPath = effectiveSource.propPath || "";
+        const suggestions = getEventTargetPropSuggestions(eventType, ref);
+        return (
+          <div className="p-2 rounded border border-violet-500/25 bg-violet-500/5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] font-medium text-violet-400 flex items-center gap-1">
+                <Crosshair size={11} />
+                Current Element
+              </span>
+              <Badge
+                variant="outline"
+                className="text-[9px] px-1.5 py-0 h-4 font-mono text-violet-400 border-violet-500/30 bg-violet-500/10"
+              >
+                {formatEventTargetExpr(ref, propPath || getDefaultEventTargetProp(eventType, ref))}
+              </Badge>
+            </div>
+            <div className="grid grid-cols-[150px_1fr] gap-1.5">
+              <Select
+                value={ref}
+                onValueChange={(nextRef: EventTargetRef) =>
+                  onChange({
+                    kind: "event_target",
+                    targetRef: nextRef,
+                    propPath: propPath || getDefaultEventTargetProp(eventType, nextRef),
+                  })
+                }
+              >
+                <SelectTrigger className={`${inputHeightClass} bg-background font-mono`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {EVENT_TARGET_REF_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value} className="text-xs font-mono">
+                      {opt.shortLabel}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <ActionFlowCombobox
+                value={propPath}
+                onChange={(val) =>
+                  onChange({ kind: "event_target", targetRef: ref, propPath: val })
+                }
+                placeholder={getDefaultEventTargetProp(eventType, ref)}
+                headerLabel={`${ref === "event" ? "Event (e)" : `Element (e.${ref})`} Properties`}
+                options={suggestions}
+              />
+            </div>
           </div>
-          <ActionFlowCombobox
-            value={effectiveSource.propPath || effectiveSource.fieldPath || ""}
-            onChange={(val) =>
-              onChange({ kind: "item_prop", propPath: val, fieldPath: val })
-            }
-            placeholder={itemKeyField || "id"}
-            headerLabel="Suggested Item Properties"
-            options={itemPropSuggestions}
-          />
-        </div>
-      )}
+        );
+      })()}
 
       {effectiveSource.kind === "state_var" &&
         (() => {

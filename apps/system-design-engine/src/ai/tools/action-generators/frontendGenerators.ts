@@ -575,9 +575,6 @@ const addWebPageActionOutputSchema = z.object({
   sectionName: z.string().optional(),
   actionName: z.string(),
   event: z.string().optional(),
-  scope: z.enum(["section", "item"]).optional(),
-  itemSourceStateId: z.string().optional(),
-  itemContextFields: z.array(z.string()).optional(),
   buttonLabel: z.string().optional(),
   componentType: z.string().optional(),
   stateTargetKind: z.enum(["local", "store"]).optional(),
@@ -621,9 +618,6 @@ const addWebPageActionIntentSchema = z
     sectionId: z.string().optional(),
     actionName: z.string().optional(),
     event: z.string().optional(),
-    scope: z.enum(["section", "item"]).optional(),
-    itemSourceStateId: z.string().optional(),
-    itemContextFields: z.array(z.string()).optional(),
     hookNodeId: z.string().optional(),
     hookName: z.string().optional(),
     hookCallMode: z.enum(["setter", "dispatch", "call"]).optional(),
@@ -780,15 +774,6 @@ NEVER copy actions from other pages.`,
       ...(semantic?.sectionName ? { sectionName: semantic.sectionName } : {}),
       actionName: resolvedActionName,
       event: resolvedEvent,
-      ...(semantic?.scope ?? intentArgs.scope
-        ? { scope: semantic?.scope ?? intentArgs.scope }
-        : {}),
-      ...(semantic?.itemSourceStateId ?? intentArgs.itemSourceStateId
-        ? { itemSourceStateId: semantic?.itemSourceStateId ?? intentArgs.itemSourceStateId }
-        : {}),
-      ...(semantic?.itemContextFields ?? intentArgs.itemContextFields
-        ? { itemContextFields: semantic?.itemContextFields ?? intentArgs.itemContextFields }
-        : {}),
       ...(semantic?.buttonLabel ? { buttonLabel: semantic.buttonLabel } : {}),
       ...(semantic?.componentType ? { componentType: semantic.componentType } : {}),
       ...(resolvedHookName ? { hookName: resolvedHookName } : {}),
@@ -1903,7 +1888,7 @@ export const upsertWebPageActionGenerator = defineActionGenerator({
       toolName: "upsert_web_page_action",
       semanticSchema: upsertWebPageActionFullOutputSchema.omit({ webPageNodeId: true }),
       systemPrompt:
-        "Configure ONE WebPage action mirroring WebPageEventConfig.tsx: exact `name`, `event` ('onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'click', 'submit', 'change', 'input', 'focus', 'blur', 'hover', 'keydown', 'keyup', 'navigateToPage', etc.), `scope` ('section'|'item', plus `itemSourceStateId` and `itemContextFields` for item scope), matching config object (`mountConfig`, `effectConfig`, `intervalConfig`, `paramChangeConfig`, `unmountConfig`, `sseConfig`/`wsConfig`/`webRtcConfig`/`pollingConfig`), navigation fields (`navigationType`, `navigationCondition`, `conditionCode`, `targetRoute`), and complete declarative `actionSteps[]` (`hook_call` for local hooks on `change`/`input`, `state_mutation` for shared stores, `auth` for Better Auth, `api_call` ONLY for real Service endpoints — NEVER `/api/auth/*`, plus `loop`, `parallel`, `try_catch`, `variable`, `early_return`).",
+        "Configure ONE WebPage action mirroring WebPageEventConfig.tsx: exact `name`, `event` ('onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'click', 'submit', 'change', 'input', 'focus', 'blur', 'hover', 'keydown', 'keyup', 'navigateToPage', etc.), `eventHandlerConfig` (`preventDefault`, `stopPropagation`, `stopImmediatePropagation`, `capture`, `passive`, `once`, `onlySelf`, `primaryButtonOnly`, `ignoreWhilePending`, `ignoreComposing`, `keyFilter`, `modifiers`, `defaultTargetRef`), matching config object (`mountConfig`, `effectConfig`, `intervalConfig`, `paramChangeConfig`, `unmountConfig`, `sseConfig`/`wsConfig`/`webRtcConfig`/`pollingConfig`), navigation fields (`navigationType`, `navigationCondition`, `conditionCode`, `targetRoute`), and complete declarative `actionSteps[]` (`hook_call` for local hooks on `change`/`input`, `state_mutation` for shared stores, `auth` for Better Auth, `api_call` ONLY for real Service endpoints — NEVER `/api/auth/*`, plus `loop`, `parallel`, `try_catch`, `variable`, `early_return`; use `{ kind: 'event_target', targetRef: 'currentTarget' | 'target' | 'event', propPath }` for DOM event element bindings).",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
       config,
     });

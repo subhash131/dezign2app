@@ -8,7 +8,7 @@ import {
   AccordionTrigger,
 } from "@workspace/ui/components/accordion";
 import { BackendNode, UIEventItem, PageSection } from "@/types/canvas";
-import type { MountConfig, EventTimingConfig } from "@workspace/canvas/types";
+import type { MountConfig, EventTimingConfig, EventHandlerConfig } from "@workspace/canvas/types";
 import {
   Endpoint,
   WEB_PAGE_EVENTS,
@@ -22,16 +22,13 @@ import {
   ActionSimulator,
   EffectVariableMappingSection,
   MountExecutionStrategySection,
+  EventHandlerOptionsSection,
 } from "./web-page-event-config";
 import {
   getClientOnlySsrBlockers,
   formatSsrDisabledReason,
 } from "./web-page-event-config/ssrCompatibility";
-import {
-  ActionFlowCombobox,
-  resolveItemPropsFromState,
-  extractBaseTypeName,
-} from "./web-page-event-config/action-flow";
+import { ActionFlowCombobox } from "./web-page-event-config/action-flow";
 import { useWebPageConnectedContext } from "./web-page-config/hooks/useWebPageConnectedContext";
 import { ActionStepItem } from "./web-page-event-config/TargetEndpointSection";
 import { isStorageRefNode } from "@/lib/stores/backendCanvas/edge/utils";
@@ -62,6 +59,7 @@ import {
   LogOut,
   Server,
   Info,
+  SlidersHorizontal,
 } from "lucide-react";
 
 const EVENT_OPTIONS = [...WEB_PAGE_EVENTS];
@@ -325,6 +323,9 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   const [timingConfig, setTimingConfig] = useState<EventTimingConfig>(
     item?.timingConfig || { mode: "none", delayMs: 300 },
   );
+  const [eventHandlerConfig, setEventHandlerConfig] = useState<EventHandlerConfig>(
+    item?.eventHandlerConfig || {},
+  );
   const [mountConfig, setMountConfig] = useState<MountConfig>(
     item?.mountConfig || { strategy: "client", cacheMode: "no-store" },
   );
@@ -333,13 +334,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   >(
     item?.unmountConfig || { scope: "page", keepalive: true, resetStoreNodeIds: [] },
   );
-  const [itemKeyField, setItemKeyField] = useState(
-    item?.itemContextFields?.[0] || "id",
-  );
-  const [selectedStateId, setSelectedStateId] = useState<string>(
-    item?.itemSourceStateId || "",
-  );
-  const [customStateName, setCustomStateName] = useState<string>("");
   const actionKey = `${nodeId}:${id}`;
   const [wasAutoSwitchedToClient, setWasAutoSwitchedToClient] = useState<boolean>(
     () => autoSwitchedSsrActionKeys.has(actionKey),
@@ -374,8 +368,7 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
       );
       setMountConfig(item.mountConfig || { strategy: "client", cacheMode: "no-store" });
       setUnmountConfig(item.unmountConfig || { scope: "page", keepalive: true, resetStoreNodeIds: [] });
-      setItemKeyField(item.itemContextFields?.[0] || "id");
-      setSelectedStateId(item.itemSourceStateId || "");
+      setEventHandlerConfig(item.eventHandlerConfig || {});
     }
   }, [item]);
 
@@ -399,14 +392,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
     extraChanges?: Partial<UIEventItem>,
   ) => {
     if (!parentNode) return;
-
-    const isTargetLifecycle =
-      finalEvent === "onMount" ||
-      finalEvent === "mount" ||
-      finalEvent === "pageLoad" ||
-      finalEvent === "unmount" ||
-      PAGE_EFFECT_EVENTS.some((e) => e === finalEvent) ||
-      finalEvent === "polling";
 
     const isTargetMount =
       finalEvent === "onMount" ||
@@ -436,7 +421,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
           : extraChanges?.navigationType ?? navType,
       navigationCondition: extraChanges?.navigationCondition ?? navCond,
       conditionCode: extraChanges?.conditionCode ?? condCode,
-      ...(isTargetLifecycle ? { scope: "section" } : {}),
       ...extraChanges,
       ...(forcedMountConfig ? { mountConfig: forcedMountConfig } : {}),
     });
@@ -693,32 +677,10 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
       updateActionInParent({ mountConfig: nextMountConfig });
     }
   }, [isMount, item?.mountConfig, ssrBlockers.length, wasAutoSwitchedToClient, actionKey]);
-  const canBeItemScoped = !isLifecycleOrEffect;
   const currentTriggerExplanation =
     EVENT_TRIGGER_DESCRIPTIONS[eventType] ||
     (isMount ? EVENT_TRIGGER_DESCRIPTIONS["onMount"] : undefined);
-  const sourceState = item?.itemSourceStateId
-    ? parentSection?.stateObjects?.find(
-        (st) => st.id === item.itemSourceStateId || st.name === item.itemSourceStateId,
-      )
-    : undefined;
-
-  const isItemScoped = item?.scope === "item";
   const sectionStateObjects = parentSection?.stateObjects || [];
-  const arrayStateObjects = sectionStateObjects.filter(
-    (st) => st.type === "array" || st.type?.endsWith("[]") || st.type?.includes("[]"),
-  );
-  const eligibleStates = arrayStateObjects.length > 0 ? arrayStateObjects : sectionStateObjects;
-
-  const activeTargetState = React.useMemo(() => {
-    const targetId = selectedStateId || item?.itemSourceStateId;
-    if (!targetId) return eligibleStates[0] || undefined;
-    return (
-      eligibleStates.find((st) => st.id === targetId || st.name === targetId) ||
-      sectionStateObjects.find((st) => st.id === targetId || st.name === targetId) ||
-      eligibleStates[0]
-    );
-  }, [selectedStateId, item?.itemSourceStateId, eligibleStates, sectionStateObjects]);
 
   const stateStores = React.useMemo(() => {
     return nodes
@@ -734,56 +696,22 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
       }));
   }, [nodes]);
 
-  const itemPropSuggestions = React.useMemo(() => {
-    return resolveItemPropsFromState(activeTargetState, nodes, itemKeyField);
-  }, [activeTargetState, nodes, itemKeyField]);
-
-  const targetStateTypeName = activeTargetState?.type
-    ? extractBaseTypeName(activeTargetState.type)
-    : "";
-
-  const handleToggleItemScoped = (checked: boolean) => {
-    if (checked) {
-      const defaultState = eligibleStates.find((st) => st.id === selectedStateId) || eligibleStates[0];
-      const defaultStateId = defaultState?.id || selectedStateId || "";
-      setSelectedStateId(defaultStateId);
-      const props = resolveItemPropsFromState(defaultState, nodes);
-      let nextKey = itemKeyField || "id";
-      if (props.length > 0 && (!itemKeyField || !props.some((p) => p.value === itemKeyField))) {
-        const idField = props.find((p) => p.value === "id" || p.value === "_id");
-        const firstProp = props[0];
-        nextKey = idField ? idField.value : firstProp ? firstProp.value : "id";
-        setItemKeyField(nextKey);
-      }
-      updateActionInParent({
-        scope: "item",
-        itemSourceStateId: defaultStateId,
-        itemContextFields: [nextKey],
-      });
-    } else {
-      updateActionInParent({
-        scope: "section",
-        itemSourceStateId: undefined,
-      });
+  const activeHandlerBadges = React.useMemo(() => {
+    const badges: string[] = [];
+    if (eventHandlerConfig.preventDefault ?? eventType === "submit") {
+      badges.push("preventDefault");
     }
-  };
-
-  const handleSelectTargetState = (stateId: string) => {
-    setSelectedStateId(stateId);
-    const newTarget = eligibleStates.find((st) => st.id === stateId || st.name === stateId);
-    const newProps = resolveItemPropsFromState(newTarget, nodes);
-    let nextKey = itemKeyField;
-    if (newProps.length > 0 && !newProps.some((p) => p.value === itemKeyField)) {
-      const idMatch = newProps.find((p) => p.value === "id" || p.value === "_id");
-      const firstNewProp = newProps[0];
-      nextKey = idMatch ? idMatch.value : firstNewProp ? firstNewProp.value : itemKeyField || "id";
-      setItemKeyField(nextKey);
+    if (eventHandlerConfig.stopPropagation) badges.push("stopProp");
+    if (eventHandlerConfig.capture) badges.push("capture");
+    if (eventHandlerConfig.passive) badges.push("passive");
+    if (eventHandlerConfig.once) badges.push("once");
+    if (eventHandlerConfig.onlySelf) badges.push("self");
+    if (eventHandlerConfig.ignoreWhilePending) badges.push("no-reentry");
+    if (eventHandlerConfig.keyFilter?.length) {
+      badges.push(eventHandlerConfig.keyFilter.slice(0, 2).join("/"));
     }
-    updateActionInParent({
-      itemSourceStateId: stateId,
-      itemContextFields: [nextKey || "id"],
-    });
-  };
+    return badges;
+  }, [eventHandlerConfig, eventType]);
 
   if (!item) {
     return <div className="p-4 text-xs text-muted-foreground">Action not found.</div>;
@@ -803,11 +731,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
               <Badge variant="outline" className="text-[10px] font-mono px-1.5 py-0 uppercase">
                 {isMount ? "onMount" : eventType}
               </Badge>
-              {isItemScoped && (
-                <Badge variant="secondary" className="text-[10px] font-mono px-1.5 py-0 bg-sky-500/15 text-sky-400 border border-sky-500/30">
-                  Item Scoped
-                </Badge>
-              )}
             </div>
           </div>
           {parentSection?.name ? (
@@ -910,122 +833,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
             </div>
           </div>
         )}
-
-        {/* Checkbox for Array Item Action (Only applicable for user interaction events) */}
-        {canBeItemScoped && (
-          <div className="pt-2.5 border-t border-border/40 flex flex-col gap-2.5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="is-item-scoped"
-                  checked={isItemScoped}
-                  onCheckedChange={(checked) => {
-                    handleToggleItemScoped(Boolean(checked));
-                  }}
-                />
-                <label
-                  htmlFor="is-item-scoped"
-                  className="text-xs font-medium cursor-pointer select-none text-foreground flex items-center gap-1.5"
-                >
-                  <span>Trigger per Array Item</span>
-                  <span className="text-[10px] text-muted-foreground font-normal">
-                    (attach action to individual array items)
-                  </span>
-                </label>
-              </div>
-              {isItemScoped && (
-                <Badge variant="outline" className="text-[9px] font-mono border-sky-500/40 text-sky-300">
-                  {sourceState?.name ? `${sourceState.name}[]` : "array item"}
-                </Badge>
-              )}
-            </div>
-
-            {isItemScoped && (
-              <div className="p-3 rounded-lg border border-sky-500/30 bg-sky-500/[0.04] flex flex-col gap-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="flex flex-col gap-1">
-                    <Label className="text-[10px] font-medium text-muted-foreground">
-                      Target Array State
-                    </Label>
-                    {eligibleStates.length > 0 ? (
-                      <Select
-                        value={selectedStateId || eligibleStates[0]?.id || ""}
-                        onValueChange={(val) => handleSelectTargetState(val)}
-                      >
-                        <SelectTrigger className="h-7 text-xs font-mono bg-background">
-                          <SelectValue placeholder="Select target state" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {eligibleStates.map((st) => (
-                            <SelectItem key={st.id} value={st.id} className="text-xs font-mono">
-                              {st.name} ({st.type})
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    ) : (
-                      <Input
-                        className="h-7 text-xs font-mono bg-background"
-                        placeholder="e.g. messages, items"
-                        value={customStateName}
-                        onChange={(e) => setCustomStateName(e.target.value)}
-                        onBlur={() => {
-                          const cleaned = customStateName.trim();
-                          if (cleaned) {
-                            updateActionInParent({ itemSourceStateId: cleaned });
-                          }
-                        }}
-                      />
-                    )}
-                  </div>
-
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-[10px] font-medium text-muted-foreground">
-                        Item Context Identifier Key
-                      </Label>
-                      {targetStateTypeName && (
-                        <span className="text-[9px] font-mono text-sky-400 font-normal">
-                          Type: {targetStateTypeName}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <ActionFlowCombobox
-                        value={itemKeyField}
-                        onChange={(val) => {
-                          const cleaned = val.trim() || "id";
-                          setItemKeyField(cleaned);
-                          updateActionInParent({ itemContextFields: [cleaned] });
-                        }}
-                        placeholder="e.g. id, uuid, slug"
-                        headerLabel={
-                          targetStateTypeName
-                            ? `Props of ${targetStateTypeName}`
-                            : "Item Properties"
-                        }
-                        options={itemPropSuggestions}
-                        className="h-7 text-xs font-mono bg-background"
-                      />
-                      <span className="text-[10px] text-muted-foreground whitespace-nowrap font-mono shrink-0">
-                        item.{itemKeyField || "id"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-[10px] text-muted-foreground leading-relaxed">
-                  Clicking an item in{" "}
-                  <span className="font-semibold text-foreground font-mono">
-                    {activeTargetState?.name || sourceState?.name || "the array"}
-                  </span>{" "}
-                  triggers this action and passes{" "}
-                  <code className="text-sky-400 font-mono">&#123; {itemKeyField || "id"}: item.{itemKeyField || "id"} &#125;</code> into the request.
-                </div>
-              </div>
-            )}
-          </div>
-        )}
       </div>
 
       <Accordion
@@ -1044,6 +851,7 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                 "interval_config",
                 "param_change_config",
                 "timing_config",
+                "handler_options",
                 "effect_config",
                 "unmount_config",
               ]
@@ -1080,10 +888,8 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                   webPageNodeId={nodeId}
                   actionId={id}
                   isProtected={isProtected}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={activeTargetState?.name || sourceState?.name}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={eventHandlerConfig.defaultTargetRef || "currentTarget"}
                   onSave={(drafts) => {
                     const nextBlockers = getClientOnlySsrBlockers(drafts, steps);
                     if (isMount && mountConfig.strategy === "ssr" && nextBlockers.length > 0) {
@@ -1446,6 +1252,49 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                   </div>
                 )}
               </div>
+            </AccordionContent>
+          </AccordionItem>
+        )}
+
+        {supportsTimingConfig && (
+          <AccordionItem
+            value="handler_options"
+            className="border border-violet-500/30 rounded-xl bg-violet-500/5 overflow-hidden"
+          >
+            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-violet-600 dark:text-violet-400">
+              <span className="flex items-center gap-2">
+                <SlidersHorizontal size={14} /> Event Handler Options
+              </span>
+              <span className="flex items-center gap-1 ml-auto mr-2 flex-wrap justify-end">
+                {activeHandlerBadges.length > 0 ? (
+                  activeHandlerBadges.slice(0, 3).map((b) => (
+                    <Badge
+                      key={b}
+                      variant="outline"
+                      className="text-[9.5px] font-mono border-violet-500/30 text-violet-600 dark:text-violet-400 px-1.5 py-0"
+                    >
+                      {b}
+                    </Badge>
+                  ))
+                ) : (
+                  <Badge
+                    variant="outline"
+                    className="text-[9.5px] font-mono border-violet-500/25 text-muted-foreground px-1.5 py-0"
+                  >
+                    {eventHandlerConfig.defaultTargetRef || "currentTarget"}
+                  </Badge>
+                )}
+              </span>
+            </AccordionTrigger>
+            <AccordionContent className="px-4 pb-4 pt-1">
+              <EventHandlerOptionsSection
+                eventType={eventType}
+                config={eventHandlerConfig}
+                onChange={(next) => {
+                  setEventHandlerConfig(next);
+                  updateEventFields({ eventHandlerConfig: next });
+                }}
+              />
             </AccordionContent>
           </AccordionItem>
         )}

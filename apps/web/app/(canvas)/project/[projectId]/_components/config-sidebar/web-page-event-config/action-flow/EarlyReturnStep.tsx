@@ -5,7 +5,7 @@ import { LogOut } from "lucide-react";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
 import type { BackendNode, Endpoint, UIEventItem } from "@workspace/canvas";
-import type { AvailablePath, FrontendActionStepDraft } from "./types";
+import type { AvailablePath, EventTargetRef, FrontendActionStepDraft } from "./types";
 import type { ComboboxOption } from "./ActionFlowCombobox";
 import { FrontendFieldSourceInput } from "./FrontendFieldSourceInput";
 
@@ -19,10 +19,8 @@ export interface EarlyReturnStepProps {
   actionId?: string;
   actionItem?: UIEventItem;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -35,10 +33,8 @@ export const EarlyReturnStep: React.FC<EarlyReturnStepProps> = ({
   webPageNodeId,
   actionId,
   incomingPaths = [],
-  isItemScoped = false,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions = [],
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const hasReturnValue = Boolean(draft.returnValueSource);
@@ -87,10 +83,8 @@ export const EarlyReturnStep: React.FC<EarlyReturnStepProps> = ({
           webPageNodeId={webPageNodeId}
           actionId={actionId}
           incomingPaths={incomingPaths}
-          isItemScoped={isItemScoped}
-          itemKeyField={itemKeyField}
-          itemSourceStateName={itemSourceStateName}
-          itemPropSuggestions={itemPropSuggestions}
+          eventType={eventType}
+          defaultTargetRef={defaultTargetRef}
         />
       )}
     </div>

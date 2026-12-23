@@ -31,6 +31,8 @@ export type QueryParamUpdateItem = {
 
 export type BindingSlot = "header" | "path_param" | "query_param" | "body";
 
+export type EventTargetRef = "currentTarget" | "target" | "event";
+
 export type FrontendFieldSource =
   | { kind: "literal"; value: string }
   | {
@@ -47,7 +49,7 @@ export type FrontendFieldSource =
   | { kind: "route_param"; paramName: string }
   | { kind: "query_param"; paramName: string }
   | { kind: "session_storage"; key: string }
-  | { kind: "item_prop"; propPath?: string; fieldPath?: string }
+  | { kind: "event_target"; targetRef?: EventTargetRef; propPath: string }
   | { kind: "local_storage"; key: string }
   | { kind: "cookie"; cookieName: string }
   | {
