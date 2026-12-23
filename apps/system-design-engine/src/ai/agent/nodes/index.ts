@@ -1,4 +1,8 @@
-import { SupportedChatModel, TieredChatModels } from "../../llmFactory";
+import {
+  type LlmRuntimeOverride,
+  SupportedChatModel,
+  TieredChatModels,
+} from "../../llmFactory";
 import { createCanvasBuilderNodes } from "./canvasBuilders";
 import { createChatNode } from "./chat";
 import { createIntentIdentifierNode } from "./intent";
@@ -20,6 +24,7 @@ export {
   canonicalizeRequirementsPayload,
   compressPriorPhasesContext,
   createMiniWorkflowNodes,
+  filterUnsupportedClarificationQuestions,
   MAX_PRIOR_CONTEXT_CHARS,
   rollCompletedRequestIntoPriorContext,
 } from "./miniWorkflow";
@@ -40,6 +45,7 @@ export const FALLBACK_TEXT_NODES = new Set([
   "miniDesignAgent",
   "summarizeAgent",
   "verifyAgent",
+  "canvasAgent",
 ]);
 
 function normalizeModels(
@@ -74,9 +80,10 @@ export function createAgentNodes(
 
 export function createRequirementsAndPlanNodes(
   llmOrModels: SupportedChatModel | TieredChatModels,
+  llmOverride?: LlmRuntimeOverride,
 ) {
   const models = normalizeModels(llmOrModels);
   return {
-    ...createMiniWorkflowNodes(models.router, models.planner),
+    ...createMiniWorkflowNodes(models.router, models.planner, llmOverride),
   };
 }

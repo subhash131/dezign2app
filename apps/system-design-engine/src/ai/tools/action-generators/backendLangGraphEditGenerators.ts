@@ -32,6 +32,11 @@ import {
 } from "@workspace/canvas";
 import { sliceBackendContext, sliceGraphTopologyContext } from "./canvasSlice";
 import {
+  formatSingleNodeSchemaContract,
+  getAllowedNodePatchKeys,
+} from "../nodeSchemaContext";
+import { safeParseAuthoritativeNodeData } from "../convexSchemaAdapter";
+import {
   extractAnchorDetails,
   findEndpointOnCanvas,
   findNodeByIdOrName,
@@ -80,7 +85,9 @@ export const upsertServiceGenerator = defineActionGenerator({
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
     const existing = findNodeByIdOrName(nodes, "service", intentArgs.nodeId, intentArgs.label);
-    const parsedService = existing ? serviceDataSchema.safeParse(existing.data) : undefined;
+    const parsedService = existing
+      ? safeParseAuthoritativeNodeData("service", existing.data, serviceDataSchema)
+      : undefined;
 
     const semantic = await invokeSemanticGenerator({
       llm,
@@ -372,7 +379,7 @@ export const upsertTransformerGenerator = defineActionGenerator({
       intentArgs.functionName,
     );
     const parsedExisting = existing
-      ? transformerNodeDataSchema.safeParse(existing.data)
+      ? safeParseAuthoritativeNodeData("transformer", existing.data, transformerNodeDataSchema)
       : undefined;
 
     const semantic = await invokeSemanticGenerator({
@@ -447,7 +454,7 @@ export const configureTransformerPackagesGenerator = defineActionGenerator({
       intentArgs.functionName,
     );
     const parsedExisting = existing
-      ? transformerNodeDataSchema.safeParse(existing.data)
+      ? safeParseAuthoritativeNodeData("transformer", existing.data, transformerNodeDataSchema)
       : undefined;
 
     const semantic = await invokeSemanticGenerator({
@@ -528,7 +535,9 @@ export const upsertLangGraphAgentGenerator = defineActionGenerator({
     const existing =
       findNodeByIdOrName(nodes, "langgraph", intentArgs.nodeId, intentArgs.label) ??
       nodes.find((n) => n.type === "langgraph");
-    const parsedExisting = existing ? langgraphDataSchema.safeParse(existing.data) : undefined;
+    const parsedExisting = existing
+      ? safeParseAuthoritativeNodeData("langgraph", existing.data, langgraphDataSchema)
+      : undefined;
 
     const semantic = await invokeSemanticGenerator({
       llm,
@@ -779,12 +788,18 @@ export const patchNodeDataGenerator = defineActionGenerator({
     const targetDataPreview = targetNode?.data
       ? `\nTarget Node Current Data (${targetNode.id}, type=${targetNode.type}):\n${JSON.stringify(targetNode.data).slice(0, 3500)}`
       : "";
+    const targetSchemaContract = targetNode?.type
+      ? formatSingleNodeSchemaContract(targetNode.type, 2400)
+      : null;
+    const schemaGuidance = targetSchemaContract
+      ? `\n\nAllowed target node schema fields:\n${targetSchemaContract}`
+      : "";
     const semantic = await invokeSemanticGenerator({
       llm,
       toolName: "patch_node_data",
       semanticSchema: patchNodeDataOutputSchema,
       systemPrompt:
-        "Build the exact `nodeId` (MUST be an existing node ID from Existing Canvas Nodes — never invent a new ID) and minimal `dataPatch` object to update the target node. If no matching existing node exists on the canvas, return an empty `nodeId` (`\"\"`). Do NOT replace whole `sections[]` blindly if preserving existing sections/actions, and do NOT use `patch_node_data` for edge wiring.",
+        `Build the exact \`nodeId\` (MUST be an existing node ID from Existing Canvas Nodes — never invent a new ID) and minimal \`dataPatch\` object using ONLY valid schema fields of the target node. NEVER include meta-keys like \`intent\` inside \`dataPatch\`. If no matching existing node exists on the canvas, return an empty \`nodeId\` (\`""\`). Do NOT replace whole \`sections[]\` blindly if preserving existing sections/actions, and do NOT use \`patch_node_data\` for edge wiring.${schemaGuidance}`,
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}${targetDataPreview}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
       config,
     });
@@ -793,10 +808,22 @@ export const patchNodeDataGenerator = defineActionGenerator({
       semantic?.nodeId && nodes.some((n) => n.id === semantic.nodeId)
         ? semantic.nodeId
         : undefined;
+    const resolvedTargetType =
+      targetNode?.type ??
+      (verifiedSemanticNodeId
+        ? nodes.find((n) => n.id === verifiedSemanticNodeId)?.type
+        : undefined);
+    const rawPatch: Record<string, unknown> = { ...(semantic?.dataPatch ?? {}) };
+    if (
+      "intent" in rawPatch &&
+      (!resolvedTargetType || !getAllowedNodePatchKeys(resolvedTargetType).has("intent"))
+    ) {
+      delete rawPatch.intent;
+    }
 
     return {
       nodeId: targetNode?.id ?? verifiedSemanticNodeId ?? intentArgs.nodeId ?? "",
-      dataPatch: semantic?.dataPatch ?? {},
+      dataPatch: rawPatch,
     };
   },
 });

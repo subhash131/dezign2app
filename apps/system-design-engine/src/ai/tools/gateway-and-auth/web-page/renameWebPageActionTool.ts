@@ -1,7 +1,8 @@
 import { tool } from "@langchain/core/tools";
 import { logger } from "@workspace/logger";
 import { z } from "zod";
-import { convexPatchNodeData, fetchCanvasElements } from "../../../utils";
+import { fetchCanvasElements } from "../../../utils";
+import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
 import { isPlainObject, readPlainObjectArray } from "../helpers";
 import {
@@ -332,7 +333,12 @@ export const renameWebPageActionTool = tool(
     );
 
     try {
-      await convexPatchNodeData(convex, projectId, page.id, { sections: nextSections });
+      await patchWebPageSectionsWithStudioSync({
+        convex,
+        projectId,
+        page,
+        nextSections,
+      });
     } catch (err) {
       logger.error(
         `[rename_web_page_action] convexPatchNodeData failed on page=${page.id} section=${sectionId} action=${targetActionId}:`,

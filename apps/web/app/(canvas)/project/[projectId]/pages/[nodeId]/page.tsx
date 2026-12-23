@@ -33,6 +33,8 @@ import {
   pageRouteToFolderPath,
   pageRouteToUrl,
   parsePageRoute,
+  type StudioBreakpoint,
+  type StudioFrameNode,
 } from "@workspace/canvas";
 
 export default function PageEditorPage({
@@ -58,10 +60,18 @@ export default function PageEditorPage({
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const patchNodeData = useMutation(api.canvas.patchNodeData);
 
-  // Layout sidebar stores (keep page AI panel closed by default so Studio isn't covered)
-  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  // Layout sidebar stores (keep page AI panel closed by default so Studio isn't covered;
+  // shared via pageAiPanelOpen so ProjectCanvasLayout shrinks the Terminal around PageAiPanel)
+  const aiPanelOpen = useSidebarStore((s) => s.pageAiPanelOpen);
+  const setAiPanelOpen = useSidebarStore((s) => s.setPageAiPanelOpen);
   const terminalOpen = useSidebarStore((s) => s.terminalOpen);
   const setTerminalOpen = useSidebarStore((s) => s.setTerminalOpen);
+
+  useEffect(() => {
+    return () => {
+      setAiPanelOpen(false);
+    };
+  }, [setAiPanelOpen]);
 
   // Local Page Explorer open state
   const [explorerOpen, setExplorerOpen] = useState(true);
@@ -73,10 +83,6 @@ export default function PageEditorPage({
         const modeParam = new URLSearchParams(window.location.search).get("mode");
         if (modeParam === "design" || modeParam === "code" || modeParam === "preview" || modeParam === "split") {
           return modeParam;
-        }
-        const saved = localStorage.getItem(`page_editor_view_mode_${projectId}`);
-        if (saved === "design" || saved === "code" || saved === "preview" || saved === "split") {
-          return saved;
         }
       } catch (e) {}
     }
@@ -356,13 +362,64 @@ export default function PageEditorPage({
     }
   };
 
-  // 6. Hook: Conversation thread history & messages
+  // 6. Active Studio target (when switching in-place between Layouts & Pages) & sync version
+  const [studioTarget, setStudioTarget] = useState<{
+    nodeId: string;
+    pageName: string;
+    pageRoute: string;
+  }>({
+    nodeId,
+    pageName,
+    pageRoute,
+  });
+  const [studioViewport, setStudioViewport] = useState<StudioBreakpoint>("desktop");
+  const [studioRoot, setStudioRoot] = useState<StudioFrameNode | null>(null);
+  const [highlightedStudioNodeId, setHighlightedStudioNodeId] = useState<string | null>(null);
+  const [selectedStudioNodeOverride, setSelectedStudioNodeOverride] = useState<{
+    nodeId: string;
+    version: number;
+  } | null>(null);
+  const [externalStudioSyncVersion, setExternalStudioSyncVersion] = useState(0);
+
+  const handleStudioTreeChange = useCallback(
+    ({ root }: { root: StudioFrameNode; targetNodeId: string }) => {
+      setStudioRoot(root);
+    },
+    [],
+  );
+
+  const handleSelectStudioNodeFromMention = useCallback((targetNodeId: string) => {
+    setSelectedStudioNodeOverride((prev) => ({
+      nodeId: targetNodeId,
+      version: (prev?.version ?? 0) + 1,
+    }));
+  }, []);
+
+  const effectiveAiNodeId = viewMode === "design" ? studioTarget.nodeId : nodeId;
+  const effectiveAiPageName = viewMode === "design" ? studioTarget.pageName : pageName;
+  const effectiveAiPageRoute = viewMode === "design" ? studioTarget.pageRoute : pageRoute;
+
+  const handleStudioExternalSync = useCallback(() => {
+    setExternalStudioSyncVersion((v) => v + 1);
+  }, []);
+
+  // 7. Hook: Conversation thread history & messages
   const {
     activeConversationId,
     setActiveConversationId,
     convexMessages,
     messages,
     setTransientMessages,
+    checkpointsByMessageId,
+    latestActiveCheckpoint,
+    nextRedoCheckpoint,
+    revertingCheckpointId,
+    redoingCheckpointId,
+    handleRevertCheckpoint,
+    handleRedoCheckpoint,
+    captureStudioCheckpoint,
+    finalizeStudioCheckpoint,
+    discardStudioCheckpoint,
     handleSelectConversation,
     handleNewConversation,
     handleDeleteConversation,
@@ -370,17 +427,19 @@ export default function PageEditorPage({
     updateTitleOnFirstMessage,
   } = usePageConversations({
     projectId,
-    nodeId,
-    pageName,
+    nodeId: effectiveAiNodeId,
+    pageName: effectiveAiPageName,
+    onCheckpointReverted: handleStudioExternalSync,
   });
 
-  // 7. Hook: AI generation stream, stopping, reset & unlock
+  // 8. Hook: AI generation stream, stopping, reset & unlock
   const {
     prompt,
     setPrompt,
     streaming,
     streamingContent,
     streamingStatus,
+    streamingMessage,
     isAiEditing,
     handleSend,
     handleStop,
@@ -389,8 +448,12 @@ export default function PageEditorPage({
   } = usePageAiEditor({
     projectId,
     nodeId,
-    pageName,
-    pageRoute,
+    pageName: effectiveAiPageName,
+    pageRoute: effectiveAiPageRoute,
+    mode: viewMode === "design" ? "design" : "code",
+    activeTargetNodeId: studioTarget.nodeId,
+    viewport: studioViewport,
+    studioRoot,
     node,
     convexUrl,
     activeConversationId,
@@ -398,6 +461,9 @@ export default function PageEditorPage({
     convexMessages,
     setTransientMessages,
     updateTitleOnFirstMessage,
+    captureStudioCheckpoint,
+    finalizeStudioCheckpoint,
+    discardStudioCheckpoint,
     resolveCurrentPageCode,
     writeCodeToDisk,
     onCodeUpdated: () => {
@@ -405,6 +471,7 @@ export default function PageEditorPage({
       setIsDirty(false);
       refreshFiles();
     },
+    onStudioUpdated: handleStudioExternalSync,
   });
 
   const handleStartDevServer = useCallback(() => {
@@ -493,6 +560,12 @@ export default function PageEditorPage({
                   allNodes={nodes}
                   allEdges={edges}
                   outputDir={outputDir}
+                  externalStudioSyncVersion={externalStudioSyncVersion}
+                  onActiveTargetChange={setStudioTarget}
+                  onViewportChange={setStudioViewport}
+                  highlightedNodeId={highlightedStudioNodeId}
+                  selectedNodeIdOverride={selectedStudioNodeOverride}
+                  onStudioTreeChange={handleStudioTreeChange}
                   onFilesSynced={() => {
                     refreshFiles();
                     reloadPreview();
@@ -598,9 +671,10 @@ export default function PageEditorPage({
           streaming={streaming}
           streamingContent={streamingContent}
           streamingStatus={streamingStatus}
+          streamingMessage={streamingMessage}
           isAiEditing={isAiEditing}
           outputDir={outputDir}
-          pageName={pageName}
+          pageName={effectiveAiPageName}
           activeFilePath={activeFilePath}
           onSend={handleSend}
           onStop={handleStop}
@@ -608,12 +682,28 @@ export default function PageEditorPage({
           onUnlock={handleUnlock}
           onClearHistory={activeConversationId ? handleClearHistory : undefined}
           hasCustomCode={Boolean(currentCustomCode)}
+          viewMode={viewMode}
           projectId={projectId}
-          nodeId={nodeId}
+          nodeId={effectiveAiNodeId}
           activeConversationId={activeConversationId}
           onSelectConversation={handleSelectConversation}
           onNewConversation={handleNewConversation}
           onDeleteConversation={handleDeleteConversation}
+          studioRoot={studioRoot}
+          studioViewport={studioViewport}
+          onHoverStudioNode={setHighlightedStudioNodeId}
+          onSelectStudioNode={handleSelectStudioNodeFromMention}
+          checkpointsByMessageId={checkpointsByMessageId}
+          latestActiveCheckpoint={latestActiveCheckpoint}
+          nextRedoCheckpoint={nextRedoCheckpoint}
+          revertingCheckpointId={revertingCheckpointId}
+          redoingCheckpointId={redoingCheckpointId}
+          onRevertCheckpoint={(checkpointId) => {
+            void handleRevertCheckpoint(checkpointId);
+          }}
+          onRedoCheckpoint={(checkpointId) => {
+            void handleRedoCheckpoint(checkpointId);
+          }}
         />
       </div>
     </div>

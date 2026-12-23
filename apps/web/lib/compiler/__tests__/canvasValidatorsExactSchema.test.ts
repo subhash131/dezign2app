@@ -2164,6 +2164,49 @@ describe("Convex canvasValidators exact schema", () => {
     expect(backendDbRefDataValidator.fields.tableRef).toBeDefined();
     expect(backendDbRefDataValidator.fields.targetServiceId).toBeDefined();
   });
+
+  it("validates webApp node data with themeTokens, customComponents, globalStores, paymentsNodeId, and emailNodeId", async () => {
+    const { webAppDataSchema } = await import("@workspace/canvas/schemas");
+    const { convexNodeDataValidators } = await import(
+      "../../../../../packages/backend/convex/schema/canvasValidators"
+    );
+
+    const webAppPayload = {
+      label: "WhatsApp Web App",
+      appSlug: "whats-app-web-app",
+      authMode: "better_auth" as const,
+      authNodeId: "auth-68350be5-aeb4-49a4-b46d-43b466daa646",
+      paymentsNodeId: "pay-1",
+      emailNodeId: "email-1",
+      port: "3000",
+      globalStores: [{ id: "store-1", name: "AppStore", fields: [] }],
+      themeTokens: {
+        presetId: "emerald",
+        radiusRem: 0.5,
+        light: { primary: "#25D366" },
+      },
+      customComponents: [
+        {
+          id: "msg-bubble",
+          name: "Message Bubble",
+          mode: "prefab",
+          defaultGrid: { colSpan: 1, rowSpan: 1 },
+          elements: [],
+        },
+      ],
+    };
+
+    expect(webAppDataSchema.safeParse(webAppPayload).success).toBe(true);
+    const webAppValidator = convexNodeDataValidators.webApp as {
+      fields: Record<string, unknown>;
+    };
+    expect(webAppValidator.fields.themeTokens).toBeDefined();
+    expect(webAppValidator.fields.customComponents).toBeDefined();
+    expect(webAppValidator.fields.globalStores).toBeDefined();
+    expect(webAppValidator.fields.paymentsNodeId).toBeDefined();
+    expect(webAppValidator.fields.emailNodeId).toBeDefined();
+    expect(webAppValidator.fields.port).toBeDefined();
+  });
 });
 
 

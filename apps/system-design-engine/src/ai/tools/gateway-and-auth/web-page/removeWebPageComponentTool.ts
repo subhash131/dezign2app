@@ -1,7 +1,8 @@
 import { tool } from "@langchain/core/tools";
 import { logger } from "@workspace/logger";
 import { z } from "zod";
-import { convexPatchNodeData, fetchCanvasElements } from "../../../utils";
+import { fetchCanvasElements } from "../../../utils";
+import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
 import { isPlainObject, readPlainObjectArray } from "../helpers";
 import { normalizePageLookupKey, resolveTargetWebPage } from "./sectionHelpers";
@@ -294,8 +295,11 @@ export const removeWebPageComponentTool = tool(
     );
 
     try {
-      await convexPatchNodeData(convex, projectId, page.id, {
-        sections: nextSections,
+      await patchWebPageSectionsWithStudioSync({
+        convex,
+        projectId,
+        page,
+        nextSections,
       });
     } catch (err) {
       logger.error(

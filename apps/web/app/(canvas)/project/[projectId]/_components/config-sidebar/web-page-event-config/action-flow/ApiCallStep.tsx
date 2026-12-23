@@ -74,6 +74,7 @@ interface BindingSlotRowProps {
   queryParamSuggestions: ComboboxOption[];
   stateStores: BackendNode[];
   sectionStateVars: Array<{ name: string; type?: string; storeName?: string; storeId?: string }>;
+  rawToCleanStateMap?: Record<string, string>;
   incomingPaths?: AvailablePath[];
   isItemScoped?: boolean;
   itemKeyField?: string;
@@ -95,6 +96,7 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
   queryParamSuggestions,
   stateStores,
   sectionStateVars,
+  rawToCleanStateMap = {},
   incomingPaths,
   isItemScoped,
   itemKeyField,
@@ -104,7 +106,16 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
   allNodes = [],
 }) => {
   const isAuth = binding.slot === "header" && isAuthHeaderName(binding.targetField);
-  const effectiveSource = normalizeFieldSourceForUi(binding.source) || binding.source;
+  const rawNormalized = normalizeFieldSourceForUi(binding.source) || binding.source;
+  const effectiveSource =
+    rawNormalized.kind === "state_var" &&
+    rawNormalized.sourceType !== "store" &&
+    !rawNormalized.storeNodeId &&
+    !rawNormalized.storeName &&
+    rawNormalized.stateKey &&
+    rawToCleanStateMap[rawNormalized.stateKey]
+      ? { ...rawNormalized, stateKey: rawNormalized.stateKey ? (rawToCleanStateMap[rawNormalized.stateKey] ?? rawNormalized.stateKey) : "" }
+      : rawNormalized;
 
   return (
     <div className="p-2.5 rounded-md border border-border/50 bg-card/60 hover:border-border/80 transition-colors space-y-2 text-xs">
@@ -432,13 +443,16 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
           const source = effectiveSource;
           if (source.kind !== "state_var") return null;
 
+          const localSectionVars = sectionStateVars.filter(
+            (v) => !v.storeId && !v.storeName,
+          );
           const currentStoreId = source.storeNodeId;
           const selectedStore = stateStores.find((s) => s.id === currentStoreId);
           const isLocal =
             source.sourceType === "local" ||
             (!selectedStore &&
               !source.storeName &&
-              (sectionStateVars.some((v) => v.name === source.stateKey) ||
+              (localSectionVars.some((v) => v.name === source.stateKey) ||
                 binding.source.kind === "user_input"));
 
           // Determine the type of the currently selected field
@@ -449,7 +463,7 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
               return (selectedStore.data?.fields || []).find((f: any) => f.name === key)?.type || "";
             }
             if (isLocal) {
-              return sectionStateVars.find((v) => v.name === key)?.type || "";
+              return localSectionVars.find((v) => v.name === key)?.type || "";
             }
             for (const s of stateStores) {
               const f = (s.data?.fields || []).find((f: any) => f.name === key);
@@ -470,7 +484,7 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
                 type: f.type || "string",
               }))
             : isLocal
-            ? sectionStateVars.map((v) => ({
+            ? localSectionVars.map((v) => ({
                 value: v.name,
                 label: `${v.name} (${v.type || "state"})`,
                 type: v.type || "string",
@@ -483,9 +497,9 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
                     type: f.type || "string",
                   })),
                 ),
-                ...sectionStateVars.map((v) => ({
+                ...localSectionVars.map((v) => ({
                   value: v.name,
-                  label: `Local: ${v.name}`,
+                  label: `useState: ${v.name}`,
                   type: v.type || "string",
                 })),
               ];
@@ -516,7 +530,7 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
                     }
                     onValueChange={(val) => {
                       if (val === "__local__") {
-                        const firstLocal = sectionStateVars[0]?.name || "";
+                        const firstLocal = localSectionVars[0]?.name || "";
                         onUpdate((prev) => ({
                           ...prev,
                           source: {
@@ -567,7 +581,7 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
                         </SelectItem>
                       ))}
                       <SelectItem value="__local__">
-                        📄 Page / Section State
+                        📄 Section useState
                       </SelectItem>
                     </SelectContent>
                   </Select>
@@ -575,7 +589,7 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
 
                 <div className="space-y-1">
                   <Label className="text-[10px] text-muted-foreground">
-                    Store Field / Property
+                    {isLocal ? "Section useState Variable" : "Store Field / Property"}
                   </Label>
                   <ActionFlowCombobox
                     value={source.stateKey}
@@ -596,8 +610,8 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
                         };
                       });
                     }}
-                    placeholder="e.g. keyword, userId"
-                    headerLabel="Available Store Fields"
+                    placeholder="e.g. email, keyword, userId"
+                    headerLabel={isLocal ? "Section useState Variables" : "Available Store Fields"}
                     options={storeFieldOptions}
                   />
                 </div>
@@ -872,33 +886,13 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
     }));
   }, [currentPageNode?.data?.queryParams]);
 
-  const stateStores = React.useMemo(() => {
-    return allNodes.filter((n) => n.type === "state_store");
-  }, [allNodes]);
-
-  const sectionStateVars = React.useMemo(() => {
-    const pageNode = allNodes.find((n) => n.id === webPageNodeId);
-    const sections: PageSection[] = pageNode?.data?.sections || [];
-    const list: Array<{ name: string; type?: string; storeName?: string; storeId?: string }> = [];
-    sections.forEach((sec) => {
-      (sec.stateObjects || []).forEach((st) => {
-        if (st.name && !list.some((existing) => existing.name === st.name)) {
-          list.push({ name: st.name, type: st.type, storeName: st.storeName, storeId: st.storeId });
-        }
-      });
-      (sec.states || []).forEach((st) => {
-        if (st.name && !list.some((existing) => existing.name === st.name)) {
-          list.push({ name: st.name, type: st.type });
-        }
-      });
-      (sec.localHooks || []).forEach((h) => {
-        if (h.hookType === "useState" && h.name && !list.some((existing) => existing.name === h.name)) {
-          list.push({ name: h.name, type: h.valueType });
-        }
-      });
-    });
-    return list;
-  }, [allNodes, webPageNodeId]);
+  const apiMappingCtx = React.useMemo(
+    () => extractPageMappingContext(allNodes, webPageNodeId, [], { actionId }),
+    [allNodes, webPageNodeId, actionId],
+  );
+  const stateStores = apiMappingCtx.stateStores;
+  const sectionStateVars = apiMappingCtx.sectionStateVars;
+  const rawToCleanStateMap = apiMappingCtx.rawToCleanStateMap;
 
   const currentAction = React.useMemo(() => {
     if (actionItem) return actionItem;
@@ -1200,9 +1194,8 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
         paramName: defaultTargetField || queryParamSuggestions[0]?.value || "",
       };
     } else {
-      const mappingCtx = extractPageMappingContext(allNodes, webPageNodeId);
       defaultSource = defaultTargetField
-        ? buildStateVarSource(defaultTargetField, mappingCtx)
+        ? buildStateVarSource(defaultTargetField, apiMappingCtx)
         : {
             kind: "state_var",
             sourceType: "local",
@@ -1303,9 +1296,8 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
           fieldPath: incomingPaths?.[0]?.path || "",
         };
       } else {
-        const mappingCtx = extractPageMappingContext(allNodes, webPageNodeId);
         nextSource = b.targetField
-          ? buildStateVarSource(b.targetField, mappingCtx)
+          ? buildStateVarSource(b.targetField, apiMappingCtx)
           : { kind: "state_var", sourceType: "local", stateKey: "" };
       }
       return { ...b, source: nextSource };
@@ -1483,6 +1475,7 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
                       queryParamSuggestions={queryParamSuggestions}
                       stateStores={stateStores}
                       sectionStateVars={sectionStateVars}
+                      rawToCleanStateMap={rawToCleanStateMap}
                       incomingPaths={incomingPaths}
                       isItemScoped={effectiveIsItemScoped}
                       itemKeyField={effectiveItemKeyField}
@@ -1546,6 +1539,7 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
                       queryParamSuggestions={queryParamSuggestions}
                       stateStores={stateStores}
                       sectionStateVars={sectionStateVars}
+                      rawToCleanStateMap={rawToCleanStateMap}
                       incomingPaths={incomingPaths}
                       isItemScoped={effectiveIsItemScoped}
                       itemKeyField={effectiveItemKeyField}
@@ -1608,6 +1602,7 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
                       queryParamSuggestions={queryParamSuggestions}
                       stateStores={stateStores}
                       sectionStateVars={sectionStateVars}
+                      rawToCleanStateMap={rawToCleanStateMap}
                       incomingPaths={incomingPaths}
                       isItemScoped={effectiveIsItemScoped}
                       itemKeyField={effectiveItemKeyField}
@@ -1672,6 +1667,7 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
                       queryParamSuggestions={queryParamSuggestions}
                       stateStores={stateStores}
                       sectionStateVars={sectionStateVars}
+                      rawToCleanStateMap={rawToCleanStateMap}
                       incomingPaths={incomingPaths}
                       isItemScoped={effectiveIsItemScoped}
                       itemKeyField={effectiveItemKeyField}

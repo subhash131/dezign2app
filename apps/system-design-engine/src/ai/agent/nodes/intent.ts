@@ -7,36 +7,46 @@ import { SupportedChatModel } from "../../llmFactory";
 import { hasLiveCanvasState } from "../../prompts";
 import { invokeStructuredOutputLLM, sanitizeMessages } from "../utils";
 import { rollCompletedRequestIntoPriorContext } from "./miniWorkflow";
+import {
+  buildConfirmedProposalInstruction,
+  buildContinuationInstruction,
+  extractInterruptedEditContext,
+  extractPrecedingAssistantContext,
+  isGenericContinuationText,
+} from "../proposalConfirmation";
 
 const intentClassificationSchema = z.object({
   route: z.enum([
     "CHAT",
     "DIRECT_CANVAS_EDIT",
+    "CONFIRM_ASSISTANT_PROPOSAL",
     "MINI_DESIGN",
     "APPROVE_PLAN",
     "REVISE_PLAN",
   ]),
   targetDomains: z.array(z.enum(SPECIALIST_AGENT_KINDS)).optional(),
+  resolvedInstruction: z.string().optional(),
 });
 
 type IntentRoute = z.infer<typeof intentClassificationSchema>["route"];
 
 const DOMAIN_DIRECTORY = [
-  '- "webApp": Next.js `WebAppNode` (`webApp`, port 3000), security zones (`public`/`private`/`protected`), zone management.',
-  '- "webPage": `WebPageNode` (`webPage`), routes, zone layouts, page sections, UI actions/buttons/components, `page_ref`.',
+  '- "webApp": Next.js `WebAppNode` (`webApp`, port 3000), security zones (`public`/`private`/`protected`), zone management (also include `"auth"` if protected/auth zones or login config are requested).',
+  '- "webPage": `WebPageNode` (`webPage`), routes, zone layouts, page sections, UI actions/buttons/components, Studio v2 UI (`WebpageStudioWorkspace`), `page_ref` (also include `"auth"` when adding private/protected/role-gated/org-gated/payment-gated pages; include `"stateStore"` / `"types"` / `"customHook"` / `"edgeWiring"` when the edit introduces new state variables, custom DTO/interface types, hooks, or wires actions/stores/endpoints).',
   '- "stateStore": `StateStoreNode` (`state_store`, Zustand fields, defaultValues, reducers/actions).',
   '- "browserStorage": `BrowserStorageNode` (`browser_storage`, `localStorage`/`sessionStorage` keys).',
   '- "types": `TypesNode` (`types`, shared TypeScript interfaces, DTOs, enums).',
   '- "customHook": `HooksNode` (`hook`, scoped app/zone React hooks container).',
-  '- "service": Backend API services (`service`), REST endpoints, endpoint `pipelineSteps[]`, workers, serverless.',
+  '- "service": Backend API services (`service`), REST endpoints, endpoint `pipelineSteps[]`, workers, serverless (also include `"auth"` when protected/authenticated endpoints or `auth_verify` are requested).',
   '- "database": SchemaView `database`, `entity` (tables/columns/FKs/indexes), `db_ref` (service DB bindings).',
   '- "cache": Redis instance (`redis_instance`), `redis_schema`, `redis_cache_ref`, `vector_db_ref`.',
   '- "storage": Object storage (`storage`), buckets, `storage_operation_ref`.',
   '- "messaging": Kafka (`kafka`), topics, published/consumed events.',
   '- "websocket": WebSocket (`websocket`), client/server emitters & listeners, service WS listeners.',
+  '- "webrtc": WebRTC (`webrtc`), peer/media/data channels, ICE/STUN/TURN, service WebRTC signaling listeners.',
   '- "transformer": Data transformer (`transformer`), npm packages, function body, tests.',
   '- "langgraph": LangGraph AI agent (`langgraph`), studio graph steps/edges/tools, `langgraph_invoke` steps.',
-  '- "auth": `AuthNode` (`auth`), BetterAuth, OAuth, RBAC, `identity_provider`.',
+  '- "auth": `AuthNode` (`auth`), BetterAuth, OAuth, RBAC, `identity_provider` (MUST be included whenever auth, BetterAuth, login/signup, protected zones/pages, or protected endpoints are needed).',
   '- "payments": `PaymentsNode` (`payments`), Creem plans, billing.',
   '- "email": `EmailNode` (`email`), Resend outbound/inbound email.',
   '- "gatewayExternal": `api_gateway`, `load_balancer`, `webhook`, `external` APIs.',
@@ -46,6 +56,7 @@ const DOMAIN_DIRECTORY = [
 function parseIntentFallback(rawText: string): {
   route: IntentRoute;
   targetDomains: SpecialistAgentKind[];
+  resolvedInstruction?: string;
 } {
   const cleaned = rawText.replace(/```json|```/g, "").trim();
   const jsonText = cleaned.match(/\{[\s\S]*\}/)?.[0] ?? cleaned;
@@ -54,6 +65,7 @@ function parseIntentFallback(rawText: string): {
       route?: unknown;
       intent?: unknown;
       targetDomains?: unknown;
+      resolvedInstruction?: unknown;
     };
     const rawRoute =
       typeof parsed.route === "string"
@@ -67,14 +79,26 @@ function parseIntentFallback(rawText: string): {
           (SPECIALIST_AGENT_KINDS as readonly string[]).includes(String(d)),
         )
       : [];
+    const resolvedInstruction =
+      typeof parsed.resolvedInstruction === "string" &&
+      parsed.resolvedInstruction.trim()
+        ? parsed.resolvedInstruction.trim()
+        : undefined;
     if (validRoute.success) {
-      return { route: validRoute.data, targetDomains: validDomains };
+      return {
+        route: validRoute.data,
+        targetDomains: validDomains,
+        resolvedInstruction,
+      };
     }
   } catch {
     // Fall through to keyword inspection
   }
 
   const upper = rawText.toUpperCase();
+  if (upper.includes("CONFIRM_ASSISTANT_PROPOSAL")) {
+    return { route: "CONFIRM_ASSISTANT_PROPOSAL", targetDomains: [] };
+  }
   if (upper.includes("APPROVE_PLAN")) return { route: "APPROVE_PLAN", targetDomains: [] };
   if (upper.includes("REVISE_PLAN")) return { route: "REVISE_PLAN", targetDomains: [] };
   if (upper.includes("DIRECT_CANVAS_EDIT")) {
@@ -126,6 +150,17 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
             .join(", ")
         : "none";
 
+    const latestUserText =
+      typeof lastMessage.content === "string"
+        ? lastMessage.content
+        : JSON.stringify(lastMessage.content ?? "");
+    const interruptedCtx = extractInterruptedEditContext(state.messages);
+    const isGenericContinue = isGenericContinuationText(latestUserText);
+
+    const interruptedNotice = interruptedCtx
+      ? `\n- IMPORTANT CONTINUATION CONTEXT: The immediately preceding turn was an interrupted or failed targeted canvas edit ("${interruptedCtx.unresolvedUserText || "previous edit"}"), NOT an approved multi-feature roadmap checkpoint. If the user is saying "continue" / "resume" / "try again", classify as "${interruptedCtx.precedingProposal ? "CONFIRM_ASSISTANT_PROPOSAL" : "DIRECT_CANVAS_EDIT"}" to finish that edit rather than "MINI_DESIGN".`
+      : "";
+
     const classifierPrompt = new SystemMessage(
       `Classify the user's latest message into one route for the System Design Architect.
 
@@ -133,19 +168,22 @@ Current State:
 - implementationPlan.status: "${plan.status}"
 - requirements.status: "${req.status}"
 - hasLiveCanvas: ${hasLiveCanvas}
-- referencedEntities: ${refSummary}
+- referencedEntities: ${refSummary}${interruptedNotice}
 
 Routes:
-- "CHAT": Greetings, thanks, questions, explanations, or asking about canvas state/errors without asking to modify anything.
-- "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, rename, delete, connect, wire, disconnect, or fix specific node(s), sub-item(s), edge(s), or pipeline error(s) on the canvas right now (including follow-ups answering a clarification question about a specific node/page/endpoint/error, and @-mentioned targeted edits).
-- "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, or answering requirements-discovery questions for a full design plan.
-- "APPROVE_PLAN": (Only when implementationPlan.status === "proposed") User approves/confirms the proposed design plan to start building.
-- "REVISE_PLAN": (Only when implementationPlan.status === "proposed") User asks to modify or revise the proposed design plan.
+- "CHAT": Pure greetings, thanks, questions, or explanations asking about canvas state/errors WITHOUT asking to modify, fix, add, implement, or build anything, AND without confirming an assistant proposal.
+- "CONFIRM_ASSISTANT_PROPOSAL": The user is confirming, accepting, or saying yes/proceed/please/go ahead to a concrete fix, design, or canvas edit proposed by the Architecture Assistant in the immediately preceding ASSISTANT message (not a Design Card with implementationPlan.status === "proposed").
+- "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, implement, complete, rename, delete, connect, wire, disconnect, or fix specific node(s), page UI/sections/components, sub-item(s), edge(s), or pipeline error(s) on the canvas right now (including follow-ups answering a clarification question about a specific node/page/endpoint/error, continuing an interrupted/failed targeted edit, and @-mentioned targeted edits).
+- "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, answering requirements-discovery questions for a full design plan, or saying "Continue" / "next" / "proceed" / "resume" (or naming the next roadmap feature to build) when implementationPlan.status is "approved" AND the user is resuming an approved roadmap feature (NOT continuing an interrupted or failed targeted edit).
+- "APPROVE_PLAN": (Only when implementationPlan.status === "proposed") User approves/confirms/says to proceed with the proposed Design Card plan to start building — including with minor build-time instructions (e.g. "approve", "proceed", "go ahead", "looks good", "approved, but take care of X while building").
+- "REVISE_PLAN": (Only when implementationPlan.status === "proposed") User asks to modify or re-draft the proposed design plan for review before building.
 
-When route is "DIRECT_CANVAS_EDIT", also select 1-3 relevant \`targetDomains\` from:
+When route is "DIRECT_CANVAS_EDIT" or "CONFIRM_ASSISTANT_PROPOSAL":
+- Select 1-5 relevant \`targetDomains\` from:
 ${DOMAIN_DIRECTORY}
+- When route is "CONFIRM_ASSISTANT_PROPOSAL" (or a short follow-up), also set \`resolvedInstruction\` to a concise, concrete summary of the exact canvas edits to implement from the conversation (including any extra tweaks in the user's latest message).
 
-Return ONLY JSON: { "route": "...", "targetDomains": ["..."] }
+Return ONLY JSON: { "route": "...", "targetDomains": ["..."], "resolvedInstruction": "..." }
 
 Conversation:
 ${conversationContext}`,
@@ -163,13 +201,62 @@ ${conversationContext}`,
       ? {
           route: structured.parsed.route,
           targetDomains: structured.parsed.targetDomains ?? [],
+          resolvedInstruction: structured.parsed.resolvedInstruction?.trim() || undefined,
         }
       : parseIntentFallback(structured.rawText);
 
+    const precedingContext = extractPrecedingAssistantContext(state.messages);
+
     let route = classified.route;
-    if (plan.status !== "proposed" && (route === "APPROVE_PLAN" || route === "REVISE_PLAN")) {
+    if (plan.status !== "proposed" && route === "APPROVE_PLAN") {
+      route = precedingContext ? "CONFIRM_ASSISTANT_PROPOSAL" : "MINI_DESIGN";
+    } else if (plan.status !== "proposed" && route === "REVISE_PLAN") {
       route = "MINI_DESIGN";
     }
+
+    if (
+      plan.status !== "proposed" &&
+      isGenericContinue &&
+      interruptedCtx &&
+      route === "MINI_DESIGN"
+    ) {
+      route = interruptedCtx.precedingProposal
+        ? "CONFIRM_ASSISTANT_PROPOSAL"
+        : "DIRECT_CANVAS_EDIT";
+    }
+
+    const inferFallbackDomainsFromText = (text: string): SpecialistAgentKind[] => {
+      const domains: SpecialistAgentKind[] = [];
+      if (/\b(page|route|signup|sign-up|login|signin|sign-in|register|form|button|input|ui|section|component|layout|redirect)\b/i.test(text)) {
+        domains.push("webPage");
+      }
+      if (/\b(auth|betterauth|better-auth|oauth|rbac|signup|sign-up|login|signin|sign-in|register|session|protected|private)\b/i.test(text)) {
+        domains.push("auth");
+      }
+      if (/\b(service|endpoint|api|backend|pipeline)\b/i.test(text)) {
+        domains.push("service");
+      }
+      if (/\b(database|table|entity|schema|column|db_ref)\b/i.test(text)) {
+        domains.push("database");
+      }
+      if (/\b(websocket|socket\.io)\b/i.test(text)) {
+        domains.push("websocket");
+      }
+      return domains.length > 0 ? domains : ["webPage"];
+    };
+
+    const resolvedDomains =
+      classified.targetDomains.length > 0
+        ? classified.targetDomains
+        : isGenericContinue && interruptedCtx
+          ? inferFallbackDomainsFromText(
+              [
+                interruptedCtx.unresolvedUserText,
+                interruptedCtx.precedingProposal?.assistantMessageText ?? "",
+                interruptedCtx.failureSummary ?? "",
+              ].join("\n"),
+            )
+          : classified.targetDomains;
 
     if (route === "CHAT") {
       return {
@@ -177,6 +264,7 @@ ${conversationContext}`,
         planDecision: "not_applicable" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeSpecialistTask: null,
       };
     }
 
@@ -186,6 +274,7 @@ ${conversationContext}`,
         planDecision: "approve" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeSpecialistTask: null,
       };
     }
 
@@ -195,6 +284,7 @@ ${conversationContext}`,
         planDecision: "revise" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeSpecialistTask: null,
       };
     }
 
@@ -203,13 +293,59 @@ ${conversationContext}`,
         ? await rollCompletedRequestIntoPriorContext(state, { llm, config })
         : {};
 
-    if (route === "DIRECT_CANVAS_EDIT") {
+    if (route === "CONFIRM_ASSISTANT_PROPOSAL") {
+      const instruction =
+        isGenericContinue && interruptedCtx
+          ? buildContinuationInstruction({
+              ctx: interruptedCtx,
+              resolvedInstruction: classified.resolvedInstruction,
+              latestUserText,
+            })
+          : buildConfirmedProposalInstruction({
+              ctx: precedingContext,
+              resolvedInstruction: classified.resolvedInstruction,
+              latestUserText,
+            });
       return {
         ...rolledUpdate,
         intent: "EDIT_SYSTEM",
         planDecision: "not_applicable" as const,
         directCanvasEdit: true,
-        directEditDomains: classified.targetDomains,
+        directEditDomains: resolvedDomains,
+        ...(instruction
+          ? {
+              activeSpecialistTask: {
+                specialist: resolvedDomains[0] ?? "webPage",
+                instruction,
+              },
+            }
+          : { activeSpecialistTask: null }),
+      };
+    }
+
+    if (route === "DIRECT_CANVAS_EDIT") {
+      const continuationInstruction =
+        isGenericContinue && interruptedCtx
+          ? buildContinuationInstruction({
+              ctx: interruptedCtx,
+              resolvedInstruction: classified.resolvedInstruction,
+              latestUserText,
+            })
+          : classified.resolvedInstruction;
+      return {
+        ...rolledUpdate,
+        intent: "EDIT_SYSTEM",
+        planDecision: "not_applicable" as const,
+        directCanvasEdit: true,
+        directEditDomains: resolvedDomains,
+        ...(continuationInstruction
+          ? {
+              activeSpecialistTask: {
+                specialist: resolvedDomains[0] ?? "webPage",
+                instruction: continuationInstruction,
+              },
+            }
+          : { activeSpecialistTask: null }),
       };
     }
 
@@ -219,6 +355,7 @@ ${conversationContext}`,
       planDecision: "not_applicable" as const,
       directCanvasEdit: false,
       directEditDomains: [],
+      activeSpecialistTask: null,
     };
   };
 

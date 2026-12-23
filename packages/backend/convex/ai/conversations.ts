@@ -199,6 +199,15 @@ export const clearConversationMessages = mutation({
       .collect();
 
     await Promise.all(messages.map((msg) => ctx.db.delete(msg._id)));
+
+    const checkpoints = await ctx.db
+      .query("studio_ai_checkpoints")
+      .withIndex("by_conversation", (q) =>
+        q.eq("conversationId", args.conversationId),
+      )
+      .collect();
+
+    await Promise.all(checkpoints.map((cp) => ctx.db.delete(cp._id)));
     await ctx.db.patch(args.conversationId, { updatedAt: Date.now() });
   },
 });
@@ -230,6 +239,15 @@ export const deleteConversation = mutation({
       .collect();
 
     await Promise.all(messages.map((msg) => ctx.db.delete(msg._id)));
+
+    const checkpoints = await ctx.db
+      .query("studio_ai_checkpoints")
+      .withIndex("by_conversation", (q) =>
+        q.eq("conversationId", args.conversationId),
+      )
+      .collect();
+
+    await Promise.all(checkpoints.map((cp) => ctx.db.delete(cp._id)));
 
     await ctx.db.delete(args.conversationId);
   },

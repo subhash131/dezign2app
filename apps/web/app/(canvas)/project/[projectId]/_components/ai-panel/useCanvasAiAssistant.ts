@@ -9,6 +9,7 @@ import { Id, Doc } from "@workspace/backend/_generated/dataModel";
 import { toast } from "sonner";
 import { BackendCanvasView } from "@/types/canvas";
 import {
+  type AgentTraceStep,
   CanvasAiRequestPayload,
   CanvasContextReference,
   deduplicateCanvasContextReferences,
@@ -36,6 +37,8 @@ import { useAiModelStore } from "@/lib/stores/aiModelStore";
 import { resolveCanvasAiRequestTarget } from "@/lib/ai/engineRouting";
 import {
   encodeToolDetailComment,
+  finalizePendingAgentTrace,
+  upsertAgentTraceInContent,
   upsertPlanStepsInContent,
   type ToolActivityDetail,
 } from "./aiMessageUtils";
@@ -90,7 +93,7 @@ interface UseCanvasAiAssistantOptions {
 
 export function useCanvasAiAssistant({
   projectId,
-  activePhase = 1,
+  activePhase,
   activeChatId,
   activeSessionKey,
   setActiveChatId,
@@ -346,9 +349,15 @@ export function useCanvasAiAssistant({
         } catch (err) {
           if (!isActiveRequest()) return;
           console.error("[useCanvasAiAssistant] Failed to create chat:", err);
+          const errMsg = err instanceof Error ? err.message : "Failed to create conversation";
           toast.error("Failed to create conversation");
           abortControllersRef.current.delete(sessionKey);
-          updateSession(sessionKey, () => null);
+          updateSession(sessionKey, (prev) =>
+            failChatSessionStream(
+              prev,
+              `${AI_ERROR_MESSAGE_PREFIX} Failed to create conversation: ${errMsg}`,
+            ),
+          );
           return;
         }
       } else if (
@@ -391,9 +400,19 @@ export function useCanvasAiAssistant({
 
       let assistantContent = "";
       let assistantReasoning = "";
+      let agentTraceSteps: AgentTraceStep[] = [];
       let didFail = false;
       let didPersistAssistant = false;
       let checkpointId: Id<"project_ai_checkpoints"> | null = null;
+
+      const syncAgentTraceToContent = () => {
+        if (agentTraceSteps.length > 0) {
+          assistantContent = upsertAgentTraceInContent(
+            assistantContent,
+            agentTraceSteps,
+          );
+        }
+      };
 
       try {
         if (captureAiCheckpoint && targetChatId && projectId) {
@@ -473,7 +492,7 @@ export function useCanvasAiAssistant({
         const requestPayload: CanvasAiRequestPayload = {
           projectId,
           chatId: targetChatId,
-          phase: activePhase,
+          ...(typeof activePhase === "number" ? { phase: activePhase } : {}),
           ...(canvasStateContext !== undefined ? { canvasStateContext } : {}),
           ...(submittedReferences.length > 0
             ? { references: submittedReferences }
@@ -517,6 +536,70 @@ export function useCanvasAiAssistant({
         const pendingToolLinesById = new Map<string, string>();
         const pendingToolLinesByName = new Map<string, string[]>();
 
+        const attachToolToAgentTrace = (
+          phase: "start" | "end",
+          payload: {
+            id?: string;
+            name: string;
+            summary: string;
+            agentStepId?: string;
+            status?: "done" | "error";
+            error?: string;
+          },
+        ) => {
+          if (agentTraceSteps.length === 0) return;
+          let targetIdx = payload.agentStepId
+            ? agentTraceSteps.findIndex((s) => s.id === payload.agentStepId)
+            : -1;
+          if (targetIdx === -1) {
+            for (let i = agentTraceSteps.length - 1; i >= 0; i--) {
+              if (agentTraceSteps[i]?.status === "running") {
+                targetIdx = i;
+                break;
+              }
+            }
+          }
+          if (targetIdx === -1) {
+            targetIdx = agentTraceSteps.length - 1;
+          }
+          const step = agentTraceSteps[targetIdx];
+          if (!step) return;
+          const existingTools = [...(step.tools ?? [])];
+          if (phase === "start") {
+            existingTools.push({
+              ...(payload.id ? { id: payload.id } : {}),
+              name: payload.name,
+              summary: payload.summary || payload.name,
+              status: "running",
+            });
+          } else {
+            let matchIdx = payload.id
+              ? existingTools.findIndex((t) => t.id === payload.id)
+              : -1;
+            if (matchIdx === -1) {
+              matchIdx = existingTools.findIndex(
+                (t) => t.name === payload.name && t.status === "running",
+              );
+            }
+            const nextTool = {
+              ...(payload.id ? { id: payload.id } : {}),
+              name: payload.name,
+              summary: payload.summary || payload.name,
+              status: payload.status ?? "done",
+              ...(payload.error ? { error: payload.error } : {}),
+            };
+            if (matchIdx >= 0) {
+              existingTools[matchIdx] = nextTool;
+            } else {
+              existingTools.push(nextTool);
+            }
+          }
+          agentTraceSteps = agentTraceSteps.map((s, idx) =>
+            idx === targetIdx ? { ...s, tools: existingTools } : s,
+          );
+          syncAgentTraceToContent();
+        };
+
         const formatToolMarkerLine = (
           kind: "running" | "success" | "error",
           name: string,
@@ -553,7 +636,107 @@ export function useCanvasAiAssistant({
             return;
           }
 
-          if (data.type === "reasoning" && typeof data.content === "string") {
+          if (data.type === "agent_event") {
+            const stepId =
+              typeof data.id === "string" && data.id
+                ? data.id
+                : `agent_${agentTraceSteps.length + 1}_${String(data.agent || "step")}`;
+            const label =
+              typeof data.label === "string" && data.label
+                ? data.label
+                : String(data.agent || "Agent");
+            const isSubagent = Boolean(data.isSubagent);
+            const existingIdx = agentTraceSteps.findIndex((s) => s.id === stepId);
+
+            if (data.phase === "start") {
+              const nextStep: AgentTraceStep = {
+                id: stepId,
+                agent: String(data.agent || "agent"),
+                label,
+                status: "running",
+                isSubagent,
+                ...(typeof data.detail === "string" && data.detail
+                  ? { detail: data.detail }
+                  : {}),
+                startedAt:
+                  typeof data.startedAt === "number" ? data.startedAt : Date.now(),
+              };
+              if (existingIdx >= 0) {
+                agentTraceSteps = agentTraceSteps.map((s, i) =>
+                  i === existingIdx ? { ...s, ...nextStep } : s,
+                );
+              } else {
+                agentTraceSteps = [...agentTraceSteps, nextStep];
+              }
+              syncAgentTraceToContent();
+              updateSession(sessionKey, (prev) => ({
+                ...prev,
+                streamingStatus: `${label}...`,
+                streamingMessage: prev.streamingMessage
+                  ? { ...prev.streamingMessage, content: assistantContent }
+                  : {
+                      role: "assistant",
+                      content: assistantContent,
+                      reasoning: assistantReasoning,
+                      isStreaming: true,
+                      timestamp: new Date(),
+                    },
+              }));
+            } else if (data.phase === "end") {
+              const nextStatus = data.status === "error" ? "error" : "done";
+              if (existingIdx >= 0) {
+                agentTraceSteps = agentTraceSteps.map((s, i) =>
+                  i === existingIdx
+                    ? {
+                        ...s,
+                        status: nextStatus,
+                        ...(typeof data.summary === "string" && data.summary
+                          ? { summary: data.summary }
+                          : {}),
+                        finishedAt:
+                          typeof data.finishedAt === "number"
+                            ? data.finishedAt
+                            : Date.now(),
+                      }
+                    : s,
+                );
+              } else {
+                agentTraceSteps = [
+                  ...agentTraceSteps,
+                  {
+                    id: stepId,
+                    agent: String(data.agent || "agent"),
+                    label,
+                    status: nextStatus,
+                    isSubagent,
+                    ...(typeof data.summary === "string" && data.summary
+                      ? { summary: data.summary }
+                      : {}),
+                    finishedAt:
+                      typeof data.finishedAt === "number"
+                        ? data.finishedAt
+                        : Date.now(),
+                  },
+                ];
+              }
+              syncAgentTraceToContent();
+              updateSession(sessionKey, (prev) => ({
+                ...prev,
+                ...(typeof data.summary === "string" && data.summary
+                  ? { streamingStatus: data.summary }
+                  : {}),
+                streamingMessage: prev.streamingMessage
+                  ? { ...prev.streamingMessage, content: assistantContent }
+                  : {
+                      role: "assistant",
+                      content: assistantContent,
+                      reasoning: assistantReasoning,
+                      isStreaming: true,
+                      timestamp: new Date(),
+                    },
+              }));
+            }
+          } else if (data.type === "reasoning" && typeof data.content === "string") {
             assistantReasoning += data.content;
             updateSession(sessionKey, (prev) => ({
               ...prev,
@@ -629,6 +812,14 @@ export function useCanvasAiAssistant({
               pendingToolLinesByName.set(data.name, list);
             }
 
+            attachToolToAgentTrace("start", {
+              id: typeof data.id === "string" ? data.id : undefined,
+              name: data.name,
+              summary: argsStr || data.name,
+              agentStepId:
+                typeof data.agentStepId === "string" ? data.agentStepId : undefined,
+            });
+
             if (setView) {
               if (SCHEMA_TOOL_NAMES.has(data.name)) {
                 setView("schema");
@@ -697,6 +888,16 @@ export function useCanvasAiAssistant({
               assistantContent += `${prefix}${nextLine}\n`;
             }
 
+            attachToolToAgentTrace("end", {
+              id: typeof data.id === "string" ? data.id : undefined,
+              name,
+              summary: argsStr || name,
+              agentStepId:
+                typeof data.agentStepId === "string" ? data.agentStepId : undefined,
+              status: status === "error" ? "error" : "done",
+              error: typeof data.error === "string" ? data.error : undefined,
+            });
+
             updateSession(sessionKey, (prev) => ({
               ...prev,
               streamingStatus:
@@ -736,6 +937,35 @@ export function useCanvasAiAssistant({
             ) {
               langGraphStudioNodeIdToOpen = data.nodeId.trim();
             }
+          } else if (data.type === "status") {
+            const statusText =
+              typeof data.message === "string" && data.message.trim()
+                ? data.message.trim()
+                : "Model unavailable, trying again...";
+            if (data.resetTrace === true) {
+              agentTraceSteps = [];
+              assistantReasoning = "";
+              assistantContent = assistantContent
+                .replace(/^<!--\s*AGENT_TRACE:[\s\S]*?\s*-->\n?/gm, "")
+                .trimStart();
+            }
+            updateSession(sessionKey, (prev) => ({
+              ...prev,
+              streamingStatus: statusText,
+              streamingMessage: prev.streamingMessage
+                ? {
+                    ...prev.streamingMessage,
+                    content: assistantContent,
+                    reasoning: assistantReasoning,
+                  }
+                : {
+                    role: "assistant",
+                    content: assistantContent,
+                    reasoning: assistantReasoning,
+                    isStreaming: true,
+                    timestamp: new Date(),
+                  },
+            }));
           } else if (data.type === "error") {
             throw new Error(data.message || "AI stream error");
           }
@@ -783,6 +1013,10 @@ export function useCanvasAiAssistant({
           assistantContent,
           "Tool execution did not complete before the stream ended",
         );
+        if (agentTraceSteps.length > 0) {
+          agentTraceSteps = finalizePendingAgentTrace(agentTraceSteps);
+          syncAgentTraceToContent();
+        }
 
         if (isActiveRequest()) {
           updateSession(sessionKey, (prev) => ({
@@ -834,6 +1068,13 @@ export function useCanvasAiAssistant({
         ) {
           log("[useCanvasAiAssistant] Generation cancelled by user.");
           if (checkpointId && targetChatId && assistantContent.trim()) {
+            if (agentTraceSteps.length > 0) {
+              agentTraceSteps = finalizePendingAgentTrace(
+                agentTraceSteps,
+                "Generation stopped before step completed",
+              );
+              syncAgentTraceToContent();
+            }
             const finalizedStopped = finalizePendingToolMarkers(
               assistantContent,
               "Generation stopped before tool completed",
@@ -869,8 +1110,30 @@ export function useCanvasAiAssistant({
         const errorMessage =
           error instanceof Error ? error.message : "Unknown error";
         const errorContent = `${AI_ERROR_MESSAGE_PREFIX} ${errorMessage}`;
+        toast.error(errorMessage);
         didFail = true;
-        if (checkpointId && targetChatId) {
+
+        if (agentTraceSteps.length > 0) {
+          agentTraceSteps = finalizePendingAgentTrace(agentTraceSteps, errorMessage);
+          syncAgentTraceToContent();
+        }
+
+        updateSession(sessionKey, (prev) =>
+          failChatSessionStream(
+            prev && prev.streamingMessage && agentTraceSteps.length > 0
+              ? {
+                  ...prev,
+                  streamingMessage: {
+                    ...prev.streamingMessage,
+                    content: assistantContent,
+                  },
+                }
+              : prev,
+            errorContent,
+          ),
+        );
+
+        if (targetChatId) {
           const pendingCheckpointId = checkpointId;
           const combinedErr = assistantContent.trim()
             ? `${finalizePendingToolMarkers(assistantContent, errorMessage)}\n\n${errorContent}`
@@ -882,34 +1145,26 @@ export function useCanvasAiAssistant({
               content: combinedErr,
             });
             didPersistAssistant = true;
-            if (finalizeAiCheckpoint && typeof savedMsgId === "string") {
+            if (
+              pendingCheckpointId &&
+              finalizeAiCheckpoint &&
+              typeof savedMsgId === "string"
+            ) {
               await finalizeAiCheckpoint({
                 checkpointId: pendingCheckpointId,
                 messageId: savedMsgId as Id<"project_chat_messages">,
               }).catch(console.error);
               checkpointId = null;
             }
-          } catch {
-            if (discardAiCheckpoint) {
+          } catch (persistErr) {
+            console.error("[useCanvasAiAssistant] Failed to persist error message:", persistErr);
+            if (pendingCheckpointId && discardAiCheckpoint) {
               await discardAiCheckpoint({ checkpointId: pendingCheckpointId }).catch(() => {});
             }
             checkpointId = null;
-            updateSession(sessionKey, (prev) =>
-              failChatSessionStream(prev, errorContent),
-            );
-            return;
           }
-          updateSession(sessionKey, (prev) =>
-            completeChatSessionStream(prev, {
-              assistantContent: combinedErr,
-              assistantReasoning,
-            }),
-          );
-          return;
         }
-        updateSession(sessionKey, (prev) =>
-          failChatSessionStream(prev, errorContent),
-        );
+        return;
       } finally {
         if (checkpointId && discardAiCheckpoint) {
           await discardAiCheckpoint({ checkpointId }).catch(() => {});

@@ -87,6 +87,7 @@ export interface StudioDesignStageProps {
   childPagesForLayout: BackendNode[];
   selectedNodeId: string | null;
   selectedNodeIds?: string[];
+  externalHoveredNodeId?: string | null;
   activeOverlayNodeId: string | null;
   viewport: StudioBreakpoint;
   darkPreview: boolean;
@@ -163,6 +164,7 @@ export function StudioDesignStage({
   childPagesForLayout,
   selectedNodeId,
   selectedNodeIds,
+  externalHoveredNodeId = null,
   activeOverlayNodeId,
   viewport,
   darkPreview,
@@ -265,7 +267,14 @@ export function StudioDesignStage({
   const showInlineSelection = devicePreview
     ? false
     : (showInlineSelectionProp ?? inlineSelectionToggle);
-  const hoveredNodeId = hoveredTarget?.nodeId ?? null;
+  const effectiveHoveredTarget: HoveredOverlayTarget | null = useMemo(() => {
+    if (devicePreview) return null;
+    if (externalHoveredNodeId) {
+      return { nodeId: externalHoveredNodeId };
+    }
+    return hoveredTarget;
+  }, [devicePreview, externalHoveredNodeId, hoveredTarget]);
+  const hoveredNodeId = effectiveHoveredTarget?.nodeId ?? null;
 
   useEffect(() => {
     if (devicePreview) {
@@ -372,7 +381,7 @@ export function StudioDesignStage({
       artboardIds: activeArtboardIds,
       selectedNodeId,
       selectedNodeIds: effectiveSelectedIds,
-      hoveredTarget,
+      hoveredTarget: effectiveHoveredTarget,
       enabled: !devicePreview,
       layoutDeps: [
         studioRoot,
@@ -396,6 +405,22 @@ export function StudioDesignStage({
     }
   }, [activeLiveBox, recompute]);
 
+  useEffect(() => {
+    if (!externalHoveredNodeId || devicePreview) return;
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+    const targetEl = stageEl.querySelector(
+      `[data-node-id="${escapeAttr(externalHoveredNodeId)}"]`,
+    ) as HTMLElement | null;
+    if (targetEl && typeof targetEl.scrollIntoView === "function") {
+      targetEl.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: "smooth",
+      });
+    }
+  }, [externalHoveredNodeId, devicePreview]);
+
   const selectedStudioNode = useMemo(
     () => (selectedNodeId ? findStudioNodeById(studioRoot, selectedNodeId) : null),
     [studioRoot, selectedNodeId],
@@ -411,6 +436,7 @@ export function StudioDesignStage({
         label: `${effectiveSelectedIds.length} selected`,
         meta: "Cmd/Ctrl+G to Group",
         locked: false,
+        showInteraction: false,
       };
     }
     if (!selectedStudioNode) return null;
@@ -443,8 +469,11 @@ export function StudioDesignStage({
       label: selectedStudioNode.label || selectedStudioNode.name,
       meta: `${kindLabel} (${wMode}×${hMode})`,
       locked: Boolean(selectedStudioNode.locked),
+      showInteraction:
+        selectedStudioNode.id !== studioRoot.id &&
+        (selectedStudioNode.nodeType === "component" || Boolean(selectedStudioNode.linkTo)),
     };
-  }, [isMultiSelected, effectiveSelectedIds.length, selectedStudioNode, viewport]);
+  }, [isMultiSelected, effectiveSelectedIds.length, selectedStudioNode, studioRoot.id, viewport]);
 
   const queryArtboardNodeElement = useCallback(
     (artboardId: string, nodeId: string): HTMLElement | null => {
@@ -1852,10 +1881,18 @@ export function StudioDesignStage({
               selectedLabel={selectedOverlayInfo?.label}
               selectedMeta={selectedOverlayInfo?.meta}
               selectedLocked={selectedOverlayInfo?.locked}
+              selectedShowInteraction={!showInlineSelection && Boolean(selectedOverlayInfo?.showInteraction)}
+              onClickInteraction={(rect) => {
+                const target = findStudioNodeById(studioRoot, rect.nodeId);
+                if (target?.nodeType === "component" && target.interactionKind === "overlay") {
+                  onOpenOverlay(target.id);
+                }
+              }}
               canResize={canResizeSelected}
               activeLiveBox={activeLiveBox}
               dropTarget={dropTarget}
               hoveredLabel={hoveredStudioNode ? hoveredStudioNode.label || hoveredStudioNode.name : null}
+              hoverProminent={Boolean(externalHoveredNodeId)}
               visible={!overlayNode && !devicePreview}
               onStartResize={handleStartResize}
               onResetSizeAxis={handleResetSizeAxis}

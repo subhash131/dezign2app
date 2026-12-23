@@ -27,9 +27,10 @@ import {
 } from "../shared";
 import {
   extractHumanConversationText,
+  isApiRoutePath,
   sanitizeWebPageLabelAndRoute,
 } from "../routeNaming";
-import { waitForInFlightAuth } from "./authAndPluginsTools";
+import { runUpsertAuth, waitForInFlightAuth } from "./authAndPluginsTools";
 import {
   authRedirectsSchema,
   readOptionalPort,
@@ -47,7 +48,7 @@ export const upsertWebAppTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes } = snapshotToCanvasRecords(snapshot);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
     if (input.nodeId) {
       const matchedNode = nodes.find((n) => n.id === input.nodeId);
@@ -78,16 +79,30 @@ export const upsertWebAppTool = tool(
       ? nodes.find((n) => n.id === input.nodeId && n.type === "webApp")
       : undefined;
 
+    const explicitAuthId =
+      input.authNodeId ?? readOptionalString(existing?.data, "authNodeId");
+    const mappedZones = input.zones?.map(toBuildWebAppZoneInput);
+    const hasProtectedZone =
+      !mappedZones ||
+      mappedZones.length === 0 ||
+      mappedZones.some((z) => (z.accessType ?? (z.id === "public" || z.id === "zone-public" ? "public" : "protected")) === "protected");
+    const targetAuth = explicitAuthId
+      ? nodes.find((n) => n.id === explicitAuthId && n.type === "auth")
+      : hasProtectedZone
+        ? nodes.find((n) => n.type === "auth")
+        : undefined;
+    const resolvedAuthNodeId = explicitAuthId ?? targetAuth?.id;
+
     const nodeId = existing?.id || generateCanvasId("webapp");
     const built = buildWebAppData({
       label: input.label,
       description: input.description,
       appSlug: input.appSlug,
       port: input.port ?? readOptionalPort(existing?.data, "port"),
-      authNodeId: input.authNodeId ?? readOptionalString(existing?.data, "authNodeId"),
+      authNodeId: resolvedAuthNodeId,
       defaultLoginRoute: input.defaultLoginRoute,
       skipDefaultPages: true,
-      zones: input.zones?.map(toBuildWebAppZoneInput),
+      zones: mappedZones,
       existingNodes: nodes.filter((n) => n.id !== nodeId),
     });
 
@@ -96,6 +111,26 @@ export const upsertWebAppTool = tool(
       existing?.position || computeNextTierPosition(nodes, "webApp");
 
     await convexUpsertNode(convex, projectId, nodeId, "webApp", position, mergedData);
+
+    let authWireNote = "";
+    if (targetAuth) {
+      const alreadyAuthWired = edges.some(
+        (e) =>
+          (e.source === targetAuth.id && e.target === nodeId) ||
+          (e.target === targetAuth.id && e.source === nodeId),
+      );
+      if (!alreadyAuthWired) {
+        const res = await applyConnectionWithEffects({
+          convex,
+          projectId,
+          sourceNodeId: targetAuth.id,
+          targetNodeId: nodeId,
+          sourceHandle: "auth-out",
+          targetHandle: "auth-in",
+        });
+        authWireNote = res.message;
+      }
+    }
 
     const zoneSummary = (built.zones || [])
       .map(
@@ -106,16 +141,18 @@ export const upsertWebAppTool = tool(
     return JSON.stringify({
       ok: true,
       nodeId,
+      ...(resolvedAuthNodeId ? { authNodeId: resolvedAuthNodeId } : {}),
       type: "webApp",
       port: built.port,
       zones: built.zones,
+      ...(authWireNote ? { authWireNote } : {}),
       message: `${existing ? "Updated" : "Created"} WebApp "${built.label}" (id=${nodeId}, port=${built.port}) with zones: ${zoneSummary}`,
     });
   },
   {
     name: "upsert_web_app",
     description:
-      "Create or update the Next.js v16 WebAppNode (`type: 'webApp'`, port 3000) with routing/security zones (public & protected/role/org/payment gated, including nested `parentId` sub-sections like `auth` -> `auth-subscribed` / `auth-admin`), appSlug, defaultLoginRoute, and envVars. Use this (or `design_web_app_and_pages`) for the Next.js web application — NEVER `upsert_service`. Always returns exact zone handleIds (`public-in`, `private-in`, `<zoneId>-in`) to wire WebPage nodes.",
+      "Create or update the Next.js v16 WebAppNode (`type: 'webApp'`, port 3000) with routing/security zones (public & protected/role/org/payment gated, including nested `parentId` sub-sections like `private` -> `roles` / `billing` / `auth-subscribed` / `auth-admin`), appSlug, defaultLoginRoute, envVars, and auto-wired `auth-out` -> `auth-in` edge when an AuthNode applies. Use this (or `design_web_app_and_pages`) for the Next.js web application — NEVER `upsert_service`. Always returns exact zone handleIds (`public-in`, `private-in`, `<zoneId>-in`) to wire WebPage nodes.",
     schema: z.object({
       nodeId: z.string().optional().describe("Existing webApp nodeId to update, or omit to create new"),
       label: z.string().describe("Display name of the Web App (e.g. 'Customer Portal')"),
@@ -136,7 +173,7 @@ export const manageWebAppZoneTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes } = snapshotToCanvasRecords(snapshot);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
     const webApp = nodes.find((n) => n.id === input.webAppNodeId && n.type === "webApp");
     if (!webApp) {
       return `Error: webApp "${input.webAppNodeId}" not found.`;
@@ -232,7 +269,7 @@ export const manageWebAppZoneTool = tool(
   {
     name: "manage_web_app_zone",
     description:
-      "Add or update a routing/security zone on an existing WebApp node (supports nested `parentId` sub-sections like `auth` -> `auth-subscribed` / `auth-admin`, additive conditions via `allowedRoles`/`allowedOrgRoles`/`requiredPlans`/`conditions`, `protectionMode` middleware/server-guard, and `redirects`). Pass `parentId: \"\"` to detach a nested zone back to root.",
+      "Add or update a routing/security zone on an existing WebApp node (supports nested `parentId` sub-sections like `private` -> `roles` / `billing` / `auth-subscribed` / `auth-admin`, additive conditions via `allowedRoles`/`allowedOrgRoles`/`requiredPlans`/`conditions`, `protectionMode` middleware/server-guard, and `redirects`). Pass `parentId: \"\"` to detach a nested zone back to root.",
     schema: z.object({
       webAppNodeId: z.string(),
       zoneId: z.string().describe("Zone ID, e.g. 'admin', 'billing', 'auth-subscribed', 'public', 'private'"),
@@ -264,6 +301,17 @@ export const designWebAppAndPagesTool = tool(
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
     const userText = extractHumanConversationText(state);
 
+    const apiPageRoutes = input.pages
+      .map((p) => (p.route || "").trim())
+      .filter((r) => isApiRoutePath(r));
+    if (apiPageRoutes.length > 0) {
+      return JSON.stringify({
+        ok: false,
+        error: "invalid_page_route_api",
+        message: `Cannot create WebPage(s) for API path(s): ${apiPageRoutes.join(", ")}. \`/api/*\` routes are Next.js API route handlers, NOT UI \`WebPage\` nodes. Connecting \`AuthNode\` -> \`WebAppNode\` automatically generates \`/api/auth/[...all]/route.ts\`, \`lib/auth.ts\`, \`lib/auth-client.ts\`, and server session guards; use \`type: "auth"\` action steps on UI pages (e.g. \`/login\`, \`/register\`) and \`ServiceNode\` for domain APIs.`,
+      });
+    }
+
     if (input.webAppNodeId) {
       const matchedNode = nodes.find((n) => n.id === input.webAppNodeId);
       if (matchedNode && matchedNode.type !== "webApp") {
@@ -280,9 +328,93 @@ export const designWebAppAndPagesTool = tool(
       : nodes.find((n) => n.type === "webApp");
     const webAppId = existingWebApp?.id || generateCanvasId("webapp");
 
-    const existingAuth = input.authNodeId
+    let existingAuth = input.authNodeId
       ? nodes.find((n) => n.id === input.authNodeId && n.type === "auth")
       : nodes.find((n) => n.type === "auth");
+
+    const hasProtectedPage = input.pages.some(
+      (p) => p.accessType !== undefined && p.accessType !== "public",
+    );
+    const hasProtectedZone = Boolean(
+      input.zones?.some((z) => z.accessType === "protected"),
+    );
+    const existingWebAppAuthMode = readOptionalString(existingWebApp?.data, "authMode");
+    const needsBetterAuthNode =
+      input.securityPosture !== "public" &&
+      (input.securityPosture === "protected" ||
+        input.securityPosture === "hybrid" ||
+        hasProtectedPage ||
+        hasProtectedZone ||
+        Boolean(input.authNodeId) ||
+        existingWebAppAuthMode === "better_auth" ||
+        existingWebAppAuthMode === "connected_auth_node");
+
+    if (needsBetterAuthNode && !existingAuth) {
+      const collectedRoles = Array.from(
+        new Set([
+          ...input.pages.flatMap((p) => p.allowedRoles ?? []),
+          ...(input.zones?.flatMap((z) => z.allowedRoles ?? []) ?? []),
+        ]),
+      );
+      const hasRoleGated =
+        input.pages.some((p) => p.accessType === "role-gated") ||
+        Boolean(input.zones?.some((z) => (z.allowedRoles?.length ?? 0) > 0)) ||
+        collectedRoles.length > 0;
+
+      const collectedOrgRoles = Array.from(
+        new Set([
+          ...input.pages.flatMap((p) => p.allowedOrgRoles ?? []),
+          ...(input.zones?.flatMap((z) => z.allowedOrgRoles ?? []) ?? []),
+        ]),
+      );
+      const hasOrgGated =
+        input.pages.some((p) => p.accessType === "org-gated") ||
+        Boolean(input.zones?.some((z) => (z.allowedOrgRoles?.length ?? 0) > 0)) ||
+        collectedOrgRoles.length > 0;
+
+      const authResRaw = await runUpsertAuth(
+        {
+          label: "BetterAuth",
+          ...(hasRoleGated
+            ? {
+                rbac: {
+                  roles: Array.from(new Set(["user", "admin", ...collectedRoles])),
+                  defaultRole: "user",
+                  adminRoles: ["admin"],
+                },
+              }
+            : {}),
+          ...(hasOrgGated
+            ? {
+                organization: {
+                  enabled: true,
+                  roles: Array.from(new Set(["owner", "admin", "member", ...collectedOrgRoles])),
+                },
+              }
+            : {}),
+          redirects: {
+            ...(input.redirects || {}),
+            ...(input.defaultLoginRoute ? { signInPageUrl: input.defaultLoginRoute } : {}),
+            ...(input.defaultRegisterRoute ? { signUpPageUrl: input.defaultRegisterRoute } : {}),
+          },
+        },
+        config,
+      );
+      try {
+        const parsedAuthRes = JSON.parse(authResRaw) as { ok?: boolean; nodeId?: string };
+        if (parsedAuthRes.ok && parsedAuthRes.nodeId) {
+          const refreshed = await fetchCanvasElements(convex, projectId);
+          const refreshedRecords = snapshotToCanvasRecords(refreshed);
+          nodes.length = 0;
+          nodes.push(...refreshedRecords.nodes);
+          edges.length = 0;
+          edges.push(...refreshedRecords.edges);
+          existingAuth = nodes.find((n) => n.id === parsedAuthRes.nodeId && n.type === "auth");
+        }
+      } catch {
+        // Ignore parse error; fallback check below handles existingAuth lookup
+      }
+    }
 
     if (input.zones && input.zones.length > 0) {
       const hierarchyError = validateZoneHierarchy(input.zones);
@@ -472,6 +604,7 @@ export const designWebAppAndPagesTool = tool(
     return JSON.stringify({
       ok: true,
       webAppNodeId: webAppId,
+      ...(existingAuth ? { authNodeId: existingAuth.id } : {}),
       securityPosture: bundle.securityPosture,
       port: bundle.webAppData.port,
       zones: bundle.webAppData.zones.map((z) => ({

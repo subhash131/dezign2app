@@ -12,13 +12,11 @@ export function createUiEditorGraph() {
   const planner = createChatModel({
     role: "planner",
     temperature: 0.2,
-    maxTokens: 2048,
     streaming: true,
   });
   const generator = createChatModel({
     role: "builder",
     temperature: 0.2,
-    maxTokens: 8192,
     streaming: true,
   });
 

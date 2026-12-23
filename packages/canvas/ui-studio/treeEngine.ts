@@ -72,6 +72,9 @@ export {
 } from "./treeEngine/syncMapping";
 
 export {
+  buildStudioDocsMap,
   flattenStudioTreeToRecords,
   hydrateStudioTreeFromRecords,
+  type StudioDocumentRecord,
+  type StudioNodeRowLike,
 } from "./treeEngine/serialization";

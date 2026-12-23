@@ -11,6 +11,7 @@
 import type * as ai_connections from "../ai/connections.js";
 import type * as ai_conversations from "../ai/conversations.js";
 import type * as ai_messages from "../ai/messages.js";
+import type * as ai_studioCheckpoints from "../ai/studioCheckpoints.js";
 import type * as ai_usage from "../ai/usage.js";
 import type * as ai_usageUtils from "../ai/usageUtils.js";
 import type * as api_keys from "../api_keys.js";
@@ -68,6 +69,7 @@ declare const fullApi: ApiFromModules<{
   "ai/connections": typeof ai_connections;
   "ai/conversations": typeof ai_conversations;
   "ai/messages": typeof ai_messages;
+  "ai/studioCheckpoints": typeof ai_studioCheckpoints;
   "ai/usage": typeof ai_usage;
   "ai/usageUtils": typeof ai_usageUtils;
   api_keys: typeof api_keys;

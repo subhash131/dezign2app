@@ -10,6 +10,7 @@ import { log } from "../logger";
 
 import {
   applyCanvasSnapshot,
+  bumpCanvasRevision,
   collectCanvasSnapshot,
   parseSnapshot,
   type WireSnapshot,
@@ -255,6 +256,8 @@ export const restoreProjectVersion = mutation({
       isAutoSave: false,
       createdAt: Date.now(),
     });
+
+    await bumpCanvasRevision(ctx, args.projectId);
 
     return {
       restoredVersionNumber: versionToRestore.versionNumber,

@@ -114,6 +114,7 @@ export const LoopStep: React.FC<LoopStepProps> = ({
                 stepIndex={stepIndex}
                 endpoints={endpoints}
                 webPageNodeId={webPageNodeId}
+                actionId={actionId}
                 incomingPaths={incomingPaths}
                 isItemScoped={isItemScoped}
                 itemKeyField={itemKeyField}

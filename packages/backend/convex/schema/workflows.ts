@@ -34,6 +34,7 @@ export const workflowTables = {
     createdBy: v.string(),
     createdAt: v.number(),
     updatedAt: v.number(),
+    canvasRevision: v.optional(v.number()),
     organizationId: v.optional(v.string()),
     isArchived: v.optional(v.boolean()), // Soft delete support
     isPublished: v.optional(v.boolean()),
@@ -53,6 +54,7 @@ export const workflowTables = {
     createdBy: v.string(),
     createdAt: v.number(),
     updatedAt: v.number(),
+    canvasRevision: v.optional(v.number()),
     organizationId: v.optional(v.string()),
     isArchived: v.optional(v.boolean()),
     nextVersionNumber: v.number(),

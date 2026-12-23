@@ -39,19 +39,30 @@ export function extractAnchorDetails(
       ? plan.content.trim().slice(0, 1200)
       : "";
 
+  const hasExplicitActionIntent =
+    typeof (intentArgs as { intent?: unknown }).intent === "string" &&
+    String((intentArgs as { intent?: unknown }).intent).trim().length > 0;
   const lines: string[] = [];
   if (entries.length > 0) {
     lines.push(`Action Inputs: ${JSON.stringify(Object.fromEntries(entries))}`);
   }
   if (humanText) {
-    lines.push(`Latest User Request: ${humanText}`);
+    lines.push(
+      hasExplicitActionIntent
+        ? `Background User Request (do NOT copy features from other pages/endpoints): ${humanText}`
+        : `Latest User Request: ${humanText}`,
+    );
   }
   const refBlock = formatReferencedEntitiesBlock(ctx.state.referencedEntities).trim();
   if (refBlock) {
     lines.push(refBlock);
   }
   if (planSnippet && !ctx.state.directCanvasEdit) {
-    lines.push(`Relevant Plan Context:\n${planSnippet}`);
+    lines.push(
+      hasExplicitActionIntent
+        ? `Background Plan Reference (apply ONLY items scoped to Action Inputs / target node):\n${planSnippet}`
+        : `Relevant Plan Context:\n${planSnippet}`,
+    );
   }
   return lines.join("\n\n") || `Execute ${ctx.toolName}`;
 }
@@ -70,6 +81,9 @@ export function findNodeByIdOrName(
   }
   if (nameCandidate) {
     const needle = nameCandidate.trim().toLowerCase();
+    const normRouteNeedle = typeSet.has("webPage")
+      ? normalizeRoute(nameCandidate).toLowerCase()
+      : undefined;
     const byExact = typed.find((n) => {
       const data = n.data;
       if (!data) return false;
@@ -84,7 +98,17 @@ export function findNodeByIdOrName(
       ]
         .filter((v): v is string => typeof v === "string")
         .map((v) => v.trim().toLowerCase());
-      return candidates.includes(needle);
+      if (candidates.includes(needle)) return true;
+      if (normRouteNeedle && n.type === "webPage" && !data.isLayout) {
+        const pageRoute =
+          typeof data.route === "string" && data.route.trim()
+            ? normalizeRoute(data.route).toLowerCase()
+            : typeof data.label === "string" && data.label.trim()
+              ? normalizeRoute(data.label).toLowerCase()
+              : "";
+        if (pageRoute && pageRoute === normRouteNeedle) return true;
+      }
+      return false;
     });
     if (byExact) return byExact;
   }

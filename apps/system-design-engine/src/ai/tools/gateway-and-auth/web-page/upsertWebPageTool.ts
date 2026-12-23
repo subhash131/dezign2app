@@ -34,6 +34,7 @@ import {
 import type { CanvasNodeDataRecord } from "../../../utils";
 import {
   extractHumanConversationText,
+  isApiRoutePath,
   sanitizeWebPageLabelAndRoute,
 } from "../../routeNaming";
 import {
@@ -167,6 +168,14 @@ export const upsertWebPageTool = tool(
           : `/${sanitizedPageIdentity.label}`);
     // On WebPageNode & WebPageConfig, label and route are unified as the route (or "layout").
     const effectiveInputLabel = input.isLayout ? "layout" : effectiveInputRoute || "/";
+
+    if (!input.isLayout && isApiRoutePath(effectiveInputRoute)) {
+      return JSON.stringify({
+        ok: false,
+        error: "invalid_page_route_api",
+        message: `Cannot create WebPage for API path "${effectiveInputRoute}". \`/api/*\` routes are Next.js API route handlers, NOT UI \`WebPage\` nodes. Connecting \`AuthNode\` -> \`WebAppNode\` automatically generates \`/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`), \`lib/auth.ts\`, \`lib/auth-client.ts\`, and server session guards; auth UI actions use \`type: "auth"\` steps (\`authOperation\`: \`signInEmail\` | \`signUpEmail\` | \`signOut\` | \`signInSocial\`). Domain APIs belong on \`ServiceNode\` endpoints.`,
+      });
+    }
 
     if (input.webAppNodeId) {
       const matchedWebApp = nodes.find((n) => n.id === input.webAppNodeId);

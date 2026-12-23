@@ -1,0 +1,831 @@
+import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import type { SupportedChatModel } from "../llmFactory";
+import { GraphAnnotation } from "../state";
+import { ensureFreshCanvasSnapshot } from "../canvasFreshness";
+import {
+  formatCanvasState,
+  formatSnapshotCanvasState,
+  formatSnapshotTopologyState,
+  type FetchedCanvasElements,
+} from "../utils";
+import { createAgentNodes } from "../agent/nodes";
+import { afterTools, routeAfterChat } from "../agent/router";
+import {
+  getNodeDetailsTool,
+  queryCanvasNodesTool,
+  traverseCanvasGraphTool,
+} from "../tools/canvasQuery";
+
+const mockConvexQuery = vi.fn();
+
+vi.mock("convex/browser", () => ({
+  ConvexHttpClient: class {
+    setAuth() {}
+    query(ref: unknown, args: Record<string, unknown>) {
+      return mockConvexQuery(ref, args);
+    }
+  },
+}));
+
+function buildRichSnapshot(): FetchedCanvasElements {
+  return {
+    rawNodes: [
+      {
+        nodeId: "auth-1",
+        type: "auth",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "BetterAuth",
+          framework: "better-auth",
+          plugins: ["organization", "twoFactor"],
+          rbac: { roles: ["admin", "member"], defaultRole: "member" },
+          organization: { enabled: true },
+          session: { expiresInSeconds: 604800, cookieCache: { enabled: true } },
+          redirects: {
+            signInPageUrl: "/login",
+            signUpPageUrl: "/register",
+            signInRedirectUrl: "/chat",
+            callbackUrl: "/api/auth/callback",
+          },
+        },
+      },
+      {
+        nodeId: "webapp-1",
+        type: "webApp",
+        position: { x: 250, y: 0 },
+        data: {
+          label: "Chat WebApp",
+          port: 3000,
+          authNodeId: "auth-1",
+          zones: [
+            { id: "public", name: "Public", handleId: "public-in", accessType: "public" },
+            { id: "private", name: "Private", handleId: "private-in", accessType: "protected" },
+          ],
+        },
+      },
+      {
+        nodeId: "page-chat",
+        type: "webPage",
+        position: { x: 500, y: 0 },
+        data: {
+          label: "/chat",
+          route: "/chat",
+          zoneId: "private",
+          accessType: "private",
+          requireAuth: true,
+          sections: [
+            {
+              id: "sec-main",
+              name: "Message Composer",
+              stateObjects: [
+                { id: "st-msgs", name: "messages", type: "ChatMessage[]", storeId: "store-chat", fieldId: "f-msgs" },
+              ],
+              componentBindings: [
+                { id: "comp-input", name: "messageInput", componentType: "input", valueStateName: "draftText" },
+                { id: "comp-send", name: "sendBtn", componentType: "button", actionId: "act-send", propMappings: { labelBinding: "Send" } },
+              ],
+              actions: [
+                {
+                  id: "act-send",
+                  name: "sendMessage",
+                  event: "click",
+                  actionSteps: [
+                    { id: "ast-1", order: 0, type: "api_call", serviceNodeId: "svc-msg", endpointId: "ep-send" },
+                    { id: "ast-2", order: 1, type: "state_mutation", stateTargetKind: "store", stateStoreNodeId: "store-chat", stateKey: "messages" },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        nodeId: "svc-msg",
+        type: "service",
+        position: { x: 800, y: 0 },
+        data: { label: "Messaging Service", port: 3001, techStack: "express" },
+      },
+      {
+        nodeId: "ent-msg",
+        type: "entity",
+        position: { x: 800, y: 250 },
+        data: {
+          label: "messages",
+          tableName: "messages",
+          databaseId: "db-1",
+          columns: [
+            { name: "id", type: "uuid", isPrimaryKey: true },
+            { name: "body", type: "text" },
+            { name: "user_id", type: "uuid", isForeignKey: true, references: { table: "user", column: "id" } },
+          ],
+        },
+      },
+      {
+        nodeId: "tr-sanitize",
+        type: "transformer",
+        position: { x: 1050, y: 0 },
+        data: {
+          label: "sanitizeMessage",
+          functionName: "sanitizeMessage",
+          scope: "global",
+          logicMode: "code",
+          inputSchema: [{ id: "in-1", name: "body", type: "string", required: true }],
+          returnSchema: [{ id: "out-1", name: "cleanBody", type: "string", required: true }],
+          code: "return { cleanBody: body.trim() };",
+        },
+      },
+    ],
+    rawEdges: [
+      {
+        edgeId: "e-auth-webapp",
+        source: "auth-1",
+        target: "webapp-1",
+        sourceHandle: "auth-out",
+        targetHandle: "auth-in",
+        type: "connection",
+      },
+      {
+        edgeId: "e-webapp-page",
+        source: "webapp-1",
+        target: "page-chat",
+        sourceHandle: "private-in",
+        targetHandle: "page-in",
+        type: "connection",
+      },
+      {
+        edgeId: "e-page-svc",
+        source: "page-chat",
+        target: "svc-msg",
+        sourceHandle: "events-act-send",
+        targetHandle: "endpoint-in-ep-send",
+        type: "connection",
+      },
+    ],
+    endpoints: [
+      {
+        id: "ep-send",
+        nodeId: "svc-msg",
+        type: "POST",
+        name: "/messages",
+        requestBody: {
+          id: "rb-wrap-1",
+          fields: [{ id: "rb-1", name: "body", type: "string", required: true }],
+        },
+        pipelineSteps: [
+          { id: "s1", name: "Verify Auth", type: "auth_verify", enabled: true },
+          {
+            id: "s2",
+            name: "Create Message",
+            type: "db_operation",
+            enabled: true,
+            tableNodeId: "ent-msg",
+            operationId: "createMessages",
+            inputBindings: [{ argName: "body", source: { kind: "req_body", field: "body" } }],
+            outputVariable: "createdMsg",
+          },
+          {
+            id: "s3",
+            name: "Return 201",
+            type: "return_response",
+            enabled: true,
+            statusCode: 201,
+            inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "s2" } }],
+          },
+        ],
+      },
+    ],
+    events: [],
+    identityProviders: [],
+    testCases: [
+      {
+        id: "tc-1",
+        name: "Send message returns 201",
+        targetNodeId: "svc-msg",
+        expectedStatus: 201,
+        request: { body: { body: "hello world" } },
+        expectedBody: { id: "m1", body: "hello world" },
+      },
+    ],
+  };
+}
+
+describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () => {
+  it("omits FULL CANVAS DATA (TOON) by default and shrinks topology format dramatically", () => {
+    const snapshot = buildRichSnapshot();
+    const withToon = formatSnapshotCanvasState(snapshot, { includeToon: true });
+    const fullNoToon = formatSnapshotCanvasState(snapshot);
+    const topology = formatSnapshotTopologyState(snapshot);
+
+    expect(withToon).toContain("### FULL CANVAS DATA (TOON)");
+    expect(fullNoToon).not.toContain("### FULL CANVAS DATA (TOON)");
+    expect(topology).not.toContain("### FULL CANVAS DATA (TOON)");
+    expect(topology).not.toContain("compiledCode:");
+    expect(topology).not.toContain('"cookieCache"');
+    expect(topology).toContain("page-chat");
+    expect(topology).toContain("svc-msg");
+    expect(topology).toContain("POST /messages");
+    expect(topology.length).toBeLessThan(fullNoToon.length);
+    expect(topology.length).toBeLessThan(withToon.length * 0.55);
+  });
+
+  it("checks O(1) canvasRevision and automatically refetches when manual canvas edits occur", async () => {
+    const snapshotV1 = buildRichSnapshot();
+    const snapshotV2: FetchedCanvasElements = {
+      ...snapshotV1,
+      rawNodes: [
+        ...snapshotV1.rawNodes,
+        {
+          nodeId: "page-manual",
+          type: "webPage",
+          position: { x: 500, y: 300 },
+          data: { label: "/settings", route: "/settings", zoneId: "private", accessType: "private", sections: [] },
+        },
+      ],
+    };
+
+    mockConvexQuery.mockReset();
+    let currentRev = 7;
+    let elementsFetchCount = 0;
+    mockConvexQuery.mockImplementation(async (ref: unknown) => {
+      const refStr = String(ref);
+      if (refStr.includes("getCanvasRevision") || (mockConvexQuery.mock.calls.length % 2 === 1 && currentRev === 7 && elementsFetchCount === 0)) {
+        // Distinguish by args shape if needed
+      }
+      return { revision: currentRev };
+    });
+
+    // Use explicit arg inspection via mockImplementation
+    mockConvexQuery.mockImplementation(async (_ref: unknown, args: Record<string, unknown>) => {
+      if ("view" in args) {
+        elementsFetchCount += 1;
+        return {
+          nodes: snapshotV2.rawNodes,
+          edges: snapshotV2.rawEdges,
+          endpoints: snapshotV2.endpoints,
+          events: snapshotV2.events,
+          identityProviders: snapshotV2.identityProviders,
+          testCases: snapshotV2.testCases,
+        };
+      }
+      return { revision: currentRev };
+    });
+
+    // 1. Revision matches (7 === 7) -> reuses in-memory snapshot without calling getBackendElements
+    const freshHit = await ensureFreshCanvasSnapshot({
+      projectId: "proj-1",
+      convexUrl: "https://mock.convex.cloud",
+      canvasSnapshot: snapshotV1,
+      canvasRevision: 7,
+    });
+    expect(freshHit.refreshed).toBe(false);
+    expect(freshHit.revision).toBe(7);
+    expect(freshHit.snapshot?.rawNodes).toHaveLength(snapshotV1.rawNodes.length);
+    expect(elementsFetchCount).toBe(0);
+
+    // 2. Simulate manual user edit on the canvas (Convex bumps canvasRevision 7 -> 8)
+    currentRev = 8;
+    const freshMiss = await ensureFreshCanvasSnapshot({
+      projectId: "proj-1",
+      convexUrl: "https://mock.convex.cloud",
+      canvasSnapshot: snapshotV1,
+      canvasRevision: 7,
+    });
+    expect(freshMiss.refreshed).toBe(true);
+    expect(freshMiss.revision).toBe(8);
+    expect(elementsFetchCount).toBe(1);
+    expect(freshMiss.snapshot?.rawNodes.some((n) => n.nodeId === "page-manual")).toBe(true);
+  });
+
+  it("queries nodes, gets deep node details, and traverses N-hop neighbors from fresh state", async () => {
+    const snapshot = buildRichSnapshot();
+    const state = {
+      projectId: "",
+      convexUrl: "",
+      canvasSnapshot: snapshot,
+      canvasRevision: 1,
+    } as unknown as typeof GraphAnnotation.State;
+    const cfg = { configurable: { state } };
+
+    const queried = await queryCanvasNodesTool.invoke(
+      { types: ["webPage", "service"], search: "msg" },
+      cfg,
+    );
+    expect(queried).toContain("svc-msg");
+    expect(queried).toContain("POST /messages");
+    expect(queried).not.toContain("tr-sanitize");
+
+    const details = await getNodeDetailsTool.invoke(
+      { nodeIds: ["tr-sanitize"] },
+      cfg,
+    );
+    expect(details).toContain("compiledCode:");
+    expect(details).toContain("return { cleanBody: body.trim() };");
+    expect(details).not.toContain("page-chat");
+
+    const traversed = await traverseCanvasGraphTool.invoke(
+      { startNodeId: "auth-1", direction: "downstream", maxDepth: 2 },
+      cfg,
+    );
+    expect(traversed).toContain("Hop 0: `auth-1`");
+    expect(traversed).toContain("Hop 1: `webapp-1`");
+    expect(traversed).toContain("Hop 2: `page-chat`");
+    expect(traversed).toContain("### WEBPAGE SECTION TRAVERSAL");
+    expect(traversed).toContain('Section "Message Composer"');
+    expect(traversed).toContain("states: messages:ChatMessage[]");
+    expect(traversed).toContain("components: input");
+    expect(traversed).toContain("actions: sendMessage[click](api_call->state_mutation)");
+    expect(traversed).not.toContain("svc-msg");
+
+    const pageTraversed = await traverseCanvasGraphTool.invoke(
+      { startNodeId: "page-chat", direction: "downstream", maxDepth: 1 },
+      cfg,
+    );
+    expect(pageTraversed).toContain("-> [Messaging Service(endpoint-in-ep-send)]");
+  });
+
+  it("keeps architectOrchestrator prompt compact, static-first for caching, and free of ToolMessage payloads", async () => {
+    const snapshot = buildRichSnapshot();
+    const capturedMessages: Array<Array<{ type: string; content: string }>> = [];
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: () => stubLlm,
+      invoke: async (msgs: Array<{ _getType?: () => string; type?: string; content: unknown }>) => {
+        capturedMessages.push(
+          msgs.map((m) => ({
+            type: m._getType ? m._getType() : String(m.type ?? ""),
+            content: String(m.content ?? ""),
+          })),
+        );
+        return new AIMessage(
+          JSON.stringify({
+            action: "dispatch",
+            task: { specialist: "service", instruction: "Update POST /messages" },
+          }),
+        );
+      },
+    });
+
+    const { architectOrchestrator } = createAgentNodes(stubLlm);
+    const largeToolPayload = "X".repeat(1500);
+    const baseState = {
+      projectId: "",
+      convexUrl: "",
+      canvasSnapshot: snapshot,
+      canvasRevision: 3,
+      canvasStateContext: formatSnapshotCanvasState(snapshot),
+      implementationPlan: {
+        status: "approved" as const,
+        content:
+          "### Design: Chat\n#### 4. Feature Implementation Roadmap\n- [ ] **Feature 1: Send Message** — WebPage -> POST /messages -> DB\n- [ ] **Feature 2: Search** — Vector search",
+      },
+      messages: [
+        new HumanMessage("approve"),
+        new AIMessage({ content: "", tool_calls: [{ id: "tc1", name: "upsert_web_page", args: {} }] }),
+        new ToolMessage({ tool_call_id: "tc1", name: "upsert_web_page", content: largeToolPayload }),
+      ],
+    } as unknown as typeof GraphAnnotation.State;
+
+    await architectOrchestrator(baseState, {});
+    const sent = capturedMessages[0]!;
+    const sysPrompt = sent[0]!.content;
+
+    // Static instructions precede dynamic canvas topology for prefix caching
+    expect(sysPrompt.indexOf("MANDATORY NODE BUILD FLOW")).toBeLessThan(
+      sysPrompt.indexOf("Live Canvas Topology:"),
+    );
+    // Does not leak raw ToolMessage payload or compiledCode / TOON into architectOrchestrator
+    expect(sent.some((m) => m.content.includes(largeToolPayload))).toBe(false);
+    expect(sysPrompt).not.toContain("### FULL CANVAS DATA (TOON)");
+    expect(sysPrompt).not.toContain("compiledCode:");
+    expect(sysPrompt.length).toBeLessThan(8000);
+  });
+
+  it("keeps websocketAgent and webrtcAgent prompts compact, isolated from each other, and free of prior specialists' tool chains", async () => {
+    const snapshot = buildRichSnapshot();
+    const capturedMessages: Array<Array<{ type: string; content: string }>> = [];
+    const boundToolNamesByCall: string[][] = [];
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: (tools: Array<{ name: string }>) => {
+        boundToolNamesByCall.push(tools.map((t) => t.name));
+        return stubLlm;
+      },
+      invoke: async (msgs: Array<{ _getType?: () => string; type?: string; content: unknown }>) => {
+        capturedMessages.push(
+          msgs.map((m) => ({
+            type: m._getType ? m._getType() : String(m.type ?? ""),
+            content: String(m.content ?? ""),
+          })),
+        );
+        return new AIMessage({
+          content: "",
+          tool_calls: [{ id: "tc_ws", name: "upsert_websocket", args: { intent: "Configure chat ws" } }],
+        });
+      },
+    });
+
+    const { websocketAgent, webrtcAgent } = createAgentNodes(stubLlm);
+    const priorSpecialistBlob = "PRIOR_SPECIALIST_TOOL_BLOB_".repeat(400);
+    const state = {
+      projectId: "",
+      convexUrl: "",
+      canvasSnapshot: snapshot,
+      canvasRevision: 4,
+      canvasStateContext: formatSnapshotCanvasState(snapshot),
+      implementationPlan: {
+        status: "approved" as const,
+        content:
+          "### Design: Chat\n#### 4. Feature Implementation Roadmap\n- [ ] **Feature 1: Send Message** — WebPage -> WebSocket -> POST /messages",
+      },
+      activeSpecialistTask: {
+        specialist: "websocket" as const,
+        instruction: "Configure WebSocket chat.send listener and emitter",
+      },
+      messages: [
+        new HumanMessage("approve"),
+        new AIMessage({
+          content: "",
+          tool_calls: [{ id: "tc_prev_1", name: "design_web_app_and_pages", args: { blob: priorSpecialistBlob } }],
+        }),
+        new ToolMessage({ tool_call_id: "tc_prev_1", name: "design_web_app_and_pages", content: priorSpecialistBlob }),
+        new AIMessage("WebApp and pages created."),
+      ],
+    } as unknown as typeof GraphAnnotation.State;
+
+    await websocketAgent(state, {});
+    const sentWs = capturedMessages[0]!;
+    const wsChars = sentWs.reduce((sum, m) => sum + m.content.length, 0);
+    const wsTools = boundToolNamesByCall[0]!;
+
+    expect(wsTools).toContain("upsert_websocket");
+    expect(wsTools).not.toContain("upsert_webrtc");
+    expect(wsTools).not.toContain("upsert_service_webrtc_listener");
+    expect(sentWs.some((m) => m.content.includes("PRIOR_SPECIALIST_TOOL_BLOB_"))).toBe(false);
+    expect(sentWs[0]!.content).toContain("query_canvas_nodes");
+    expect(sentWs[0]!.content).toContain("page-chat");
+    expect(sentWs[0]!.content).toContain("svc-msg");
+    expect(sentWs[0]!.content).not.toContain("rtcServerConfig");
+    expect(sentWs[0]!.content).not.toContain("tr-sanitize");
+    expect(sentWs[0]!.content).not.toContain("ent-msg");
+    expect(sentWs[0]!.content).not.toContain("### FULL CANVAS DATA (TOON)");
+    expect(sentWs[0]!.content).not.toContain("compiledCode:");
+    expect(wsChars).toBeLessThan(12000);
+
+    await webrtcAgent(
+      {
+        ...state,
+        activeSpecialistTask: {
+          specialist: "webrtc" as const,
+          instruction: "Configure WebRTC SFU room signaling",
+        },
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+    const sentRtc = capturedMessages[1]!;
+    const rtcChars = sentRtc.reduce((sum, m) => sum + m.content.length, 0);
+    const rtcTools = boundToolNamesByCall[1]!;
+
+    expect(rtcTools).toContain("upsert_webrtc");
+    expect(rtcTools).toContain("upsert_service_webrtc_listener");
+    expect(rtcTools).not.toContain("upsert_websocket");
+    expect(rtcTools).not.toContain("upsert_service_websocket_listener");
+    expect(sentRtc[0]!.content).toContain("rtcServerConfig");
+    expect(sentRtc[0]!.content).not.toContain("serverConfig");
+    expect(sentRtc[0]!.content).not.toContain("tr-sanitize");
+    expect(sentRtc[0]!.content).not.toContain("ent-msg");
+    expect(rtcChars).toBeLessThan(10000);
+  });
+
+  it("slices authAgent prompt to auth + associated webApp/db/payments/email nodes and strips prior tool chains", async () => {
+    const snapshot = buildRichSnapshot();
+    const capturedMessages: Array<Array<{ type: string; content: string }>> = [];
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: () => stubLlm,
+      invoke: async (msgs: Array<{ _getType?: () => string; type?: string; content: unknown }>) => {
+        capturedMessages.push(
+          msgs.map((m) => ({
+            type: m._getType ? m._getType() : String(m.type ?? ""),
+            content: String(m.content ?? ""),
+          })),
+        );
+        return new AIMessage({
+          content: "",
+          tool_calls: [{ id: "tc_auth", name: "configure_auth", args: { intent: "Configure BetterAuth" } }],
+        });
+      },
+    });
+
+    const { authAgent } = createAgentNodes(stubLlm);
+    const priorBlob = "UNRELATED_TOOL_OUTPUT_".repeat(300);
+    await authAgent(
+      {
+        projectId: "",
+        convexUrl: "",
+        canvasSnapshot: snapshot,
+        canvasRevision: 5,
+        canvasStateContext: formatSnapshotCanvasState(snapshot),
+        implementationPlan: {
+          status: "approved",
+          content: "### Design: Chat\n- [ ] **Feature 1: Auth** — BetterAuth + WebApp",
+        },
+        activeSpecialistTask: {
+          specialist: "auth",
+          instruction: "Configure BetterAuth with RBAC and Org",
+        },
+        messages: [
+          new HumanMessage("approve"),
+          new AIMessage({ content: "", tool_calls: [{ id: "tc0", name: "upsert_service", args: { blob: priorBlob } }] }),
+          new ToolMessage({ tool_call_id: "tc0", name: "upsert_service", content: priorBlob }),
+          new AIMessage("Service updated."),
+        ],
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+
+    const sent = capturedMessages[0]!;
+    const totalChars = sent.reduce((sum, m) => sum + m.content.length, 0);
+    expect(sent.some((m) => m.content.includes("UNRELATED_TOOL_OUTPUT_"))).toBe(false);
+    expect(sent[0]!.content).toContain("auth-1");
+    expect(sent[0]!.content).toContain("webapp-1");
+    expect(sent[0]!.content).not.toContain("tr-sanitize");
+    expect(sent[0]!.content).not.toContain("ent-msg");
+    expect(sent[0]!.content).not.toContain("svc-msg");
+    expect(sent[0]!.content).not.toContain("page-chat");
+    expect(totalChars).toBeLessThan(9500);
+  });
+
+  it("scopes reflectAgent prompt, tools, and bounded history when directEditDomains is set and avoids duplicate plan dump", async () => {
+    const snapshot = buildRichSnapshot();
+    const capturedMessages: Array<Array<{ type: string; content: string }>> = [];
+    const boundToolNamesByCall: string[][] = [];
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: (tools: Array<{ name?: string }>) => {
+        boundToolNamesByCall.push(tools.map((t) => String(t.name ?? "")));
+        return stubLlm;
+      },
+      invoke: async (msgs: Array<{ _getType?: () => string; type?: string; content: unknown }>) => {
+        capturedMessages.push(
+          msgs.map((m) => ({
+            type: m._getType ? m._getType() : String(m.type ?? ""),
+            content: String(m.content ?? ""),
+          })),
+        );
+        return new AIMessage({ content: "WebSocket updates verified." });
+      },
+    });
+
+    const { reflectAgent } = createAgentNodes(stubLlm);
+    const hugeToolResult = "LARGE_REFLECT_TOOL_PAYLOAD_".repeat(500);
+
+    await reflectAgent(
+      {
+        projectId: "",
+        convexUrl: "",
+        canvasSnapshot: snapshot,
+        canvasRevision: 5,
+        canvasStateContext: formatSnapshotCanvasState(snapshot),
+        directCanvasEdit: true,
+        directEditDomains: ["websocket"],
+        implementationPlan: {
+          status: "approved",
+          content: "UNIQUE_PLAN_MARKER_DO_NOT_DUPLICATE",
+        },
+        messages: [
+          new HumanMessage("update websocket events"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "tc_ws", name: "upsert_websocket", args: { nodeId: "ws-1" } }],
+          }),
+          new ToolMessage({
+            tool_call_id: "tc_ws",
+            name: "upsert_websocket",
+            content: hugeToolResult,
+          }),
+        ],
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+
+    const sent = capturedMessages[0]!;
+    const boundTools = boundToolNamesByCall[0] ?? [];
+    const totalChars = sent.reduce((sum, m) => sum + m.content.length, 0);
+
+    expect(sent[0]!.content).not.toContain("STRICT HANDLE & SCHEMA RULES");
+    expect(sent[0]!.content).toContain("DIRECT EDIT RULES:");
+    expect(boundTools).toContain("upsert_websocket");
+    expect(boundTools).toContain("query_canvas_nodes");
+    expect(boundTools).not.toContain("upsert_transformer");
+    expect(boundTools).not.toContain("upsert_langgraph_agent");
+    expect(boundTools.length).toBeLessThan(20);
+    expect(sent[sent.length - 1]!.content).toContain("... [truncated]");
+    expect(totalChars).toBeLessThan(12000);
+
+    // Also verify non-direct-edit mode does not duplicate Approved Implementation Plan when omitCanvasState=true
+    const cleanSnapshot = {
+      rawNodes: [
+        {
+          nodeId: "svc-1",
+          type: "service",
+          position: { x: 0, y: 0 },
+          data: { label: "ChatAPI", port: 3001, endpoints: [] },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+    await reflectAgent(
+      {
+        projectId: "",
+        convexUrl: "",
+        canvasSnapshot: cleanSnapshot,
+        canvasRevision: 5,
+        canvasStateContext: formatSnapshotCanvasState(cleanSnapshot),
+        directCanvasEdit: false,
+        implementationPlan: {
+          status: "approved",
+          content: "UNIQUE_PLAN_MARKER_DO_NOT_DUPLICATE",
+        },
+        messages: [
+          new HumanMessage("build phase"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "tc_ws2", name: "upsert_websocket", args: { nodeId: "ws-1" } }],
+          }),
+          new ToolMessage({
+            tool_call_id: "tc_ws2",
+            name: "upsert_websocket",
+            content: JSON.stringify({ ok: true }),
+          }),
+        ],
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+
+    const planSent = capturedMessages[1]!;
+    const planMatches = planSent
+      .map((m) => m.content)
+      .join("\n")
+      .match(/UNIQUE_PLAN_MARKER_DO_NOT_DUPLICATE/g);
+    expect(planMatches).toHaveLength(1);
+    expect((boundToolNamesByCall[1] ?? []).length).toBeLessThan(20);
+  });
+
+  it("equips chatAgent with canvas query/traversal tools and subagent delegation via routeAfterChat", async () => {
+    const snapshot = buildRichSnapshot();
+    const boundToolNames: string[] = [];
+    let callIdx = 0;
+
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: (tools: Array<{ name?: string; function?: { name?: string } }>) => {
+        boundToolNames.splice(
+          0,
+          boundToolNames.length,
+          ...tools.map((t) => t.name || t.function?.name || ""),
+        );
+        return stubLlm;
+      },
+      invoke: async () => {
+        callIdx += 1;
+        if (callIdx === 1) {
+          return new AIMessage({
+            content: "",
+            tool_calls: [
+              {
+                id: "tc_chat_1",
+                name: "traverse_canvas_graph",
+                args: { startNodeId: "page-chat", direction: "downstream", maxDepth: 1 },
+              },
+            ],
+          });
+        }
+        return new AIMessage({
+          content: "",
+          tool_calls: [
+            {
+              id: "tc_chat_2",
+              name: "delegate_to_canvas_subagents",
+              args: {
+                instruction: "Add login inputs and button to /login",
+                domains: ["webPage", "auth"],
+                mode: "direct_edit",
+              },
+            },
+          ],
+        });
+      },
+    });
+
+    const { chatAgent } = createAgentNodes(stubLlm);
+
+    // 1. chatAgent calls traverse_canvas_graph -> routes to tools -> loops back to chatAgent
+    const queryRes = await chatAgent(
+      {
+        projectId: "",
+        convexUrl: "",
+        canvasSnapshot: snapshot,
+        canvasRevision: 1,
+        canvasStateContext: formatSnapshotCanvasState(snapshot),
+        messages: [new HumanMessage("inspect /chat sections and fix /login")],
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+    expect(boundToolNames).toEqual(
+      expect.arrayContaining([
+        "query_canvas_nodes",
+        "get_node_details",
+        "traverse_canvas_graph",
+        "inspect_studio_tree",
+        "inspect_canvas_graph",
+        "delegate_to_canvas_subagents",
+      ]),
+    );
+    expect(queryRes.activeBuilder).toBe("chatAgent");
+    expect(
+      routeAfterChat({
+        messages: queryRes.messages,
+        activeBuilder: queryRes.activeBuilder,
+      } as unknown as typeof GraphAnnotation.State),
+    ).toBe("tools");
+    expect(
+      afterTools({
+        activeBuilder: queryRes.activeBuilder,
+      } as unknown as typeof GraphAnnotation.State),
+    ).toBe("chatAgent");
+
+    // 2. chatAgent delegates to specialist subagents -> routes cleanly to canvasAgent
+    const delegateRes = await chatAgent(
+      {
+        projectId: "",
+        convexUrl: "",
+        canvasSnapshot: snapshot,
+        canvasRevision: 1,
+        canvasStateContext: formatSnapshotCanvasState(snapshot),
+        messages: [
+          new HumanMessage("inspect /chat sections and fix /login"),
+          ...queryRes.messages,
+          new ToolMessage({
+            tool_call_id: "tc_chat_1",
+            name: "traverse_canvas_graph",
+            content: "### WEBPAGE SECTION TRAVERSAL",
+          }),
+        ],
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+    expect(delegateRes.messages).toEqual([]);
+    expect(delegateRes.directCanvasEdit).toBe(true);
+    expect(delegateRes.directEditDomains).toEqual(["webPage", "auth"]);
+    expect(delegateRes.activeBuilder).toBe("canvasAgent");
+    expect(delegateRes.activeSpecialistTask?.instruction).toContain("Add login inputs");
+    expect(
+      routeAfterChat({
+        messages: [],
+        directCanvasEdit: delegateRes.directCanvasEdit,
+        activeBuilder: delegateRes.activeBuilder,
+      } as unknown as typeof GraphAnnotation.State),
+    ).toBe("canvasAgent");
+  });
+
+  it("includes incident edges and associated connected node headers (without false DISCONNECTED) in query_canvas_nodes and get_node_details", async () => {
+    const snapshot = buildRichSnapshot();
+    snapshot.rawNodes[1]!.data = {
+      ...snapshot.rawNodes[1]!.data,
+      label: String(snapshot.rawNodes[1]!.data?.label || "Chat WebApp"),
+      description: "Next.js chat application frontend",
+    };
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: snapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    const queriedPages = await queryCanvasNodesTool.invoke(
+      { types: ["webPage"] },
+      cfg,
+    );
+    expect(queriedPages).toContain("connectedWebAppId=webapp-1");
+    expect(queriedPages).not.toContain("DISCONNECTED");
+    expect(queriedPages).toContain("### ASSOCIATED CONNECTED NODES");
+    expect(queriedPages).toContain("Chat WebApp");
+    expect(queriedPages).toContain('Next.js chat application frontend');
+    expect(queriedPages).toContain('section "Message Composer" / action "sendMessage"');
+
+    const pageDetails = await getNodeDetailsTool.invoke(
+      { nodeIds: ["page-chat"] },
+      cfg,
+    );
+    expect(pageDetails).toContain("connectedWebAppId=webapp-1");
+    expect(pageDetails).not.toContain("DISCONNECTED");
+    expect(pageDetails).toContain("### ASSOCIATED CONNECTED NODES (2)");
+    expect(pageDetails).toContain("Chat WebApp");
+    expect(pageDetails).toContain("Messaging Service");
+  });
+});

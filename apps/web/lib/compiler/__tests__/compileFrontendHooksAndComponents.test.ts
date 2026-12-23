@@ -821,4 +821,16 @@ describe("Frontend Hooks Compilation", () => {
     expect(customHookWithSteps.content).toContain("const [count, setCount] = useState<number>(0);");
     expect(customHookWithSteps.content).toContain("return { count };");
   });
+
+  it("sanitizes use-prefixed useState variable names in generateHookDeclarationLines", () => {
+    const decl = generateHookDeclarationLines({
+      id: "hk-email",
+      name: "useEmail",
+      hookType: "useState",
+      valueType: "string",
+      setterName: "setUseEmail",
+    });
+    expect(decl.symbolName).toBe("email");
+    expect(decl.lines.join("\n")).toContain('const [email, setEmail] = useState<string>("");');
+  });
 });

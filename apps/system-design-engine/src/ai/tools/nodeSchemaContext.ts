@@ -42,10 +42,11 @@ import {
   BACKEND_NODE_WORKER,
   isBackendNode,
 } from "@workspace/canvas";
-import { nodeDataSchemas } from "@workspace/canvas/schemas";
 import { z } from "zod";
-
-const NODE_SCHEMA_MAP: Record<string, z.ZodTypeAny> = nodeDataSchemas;
+import {
+  getAuthoritativeNodeSchema,
+  isKnownConvexOrCanvasNodeType,
+} from "./convexSchemaAdapter";
 
 export const SPECIALIST_OWNED_NODE_TYPES: Record<
   SpecialistAgentKind,
@@ -69,7 +70,8 @@ export const SPECIALIST_OWNED_NODE_TYPES: Record<
     BACKEND_NODE_REDIS_PUBSUB,
     BACKEND_NODE_REDIS_STREAMS,
   ],
-  websocket: [BACKEND_NODE_WEBSOCKET, BACKEND_NODE_WEBRTC],
+  websocket: [BACKEND_NODE_WEBSOCKET],
+  webrtc: [BACKEND_NODE_WEBRTC],
   transformer: [BACKEND_NODE_TRANSFORMER, BACKEND_NODE_TRANSFORMER_REF],
   langgraph: [
     BACKEND_NODE_LANGGRAPH,
@@ -397,7 +399,7 @@ export function formatSingleNodeSchemaContract(
   nodeType: string,
   maxChars = 4800,
 ): string | null {
-  const schema = NODE_SCHEMA_MAP[nodeType];
+  const schema = getAuthoritativeNodeSchema(nodeType);
   if (!schema) return null;
   const formatted = formatZodType(
     schema,
@@ -415,13 +417,22 @@ export function formatSingleNodeSchemaContract(
 
 export function formatNodeSchemaContextForSpecialist(
   kind: SpecialistAgentKind,
+  maxTotalChars?: number,
 ): string {
   const nodeTypes = SPECIALIST_OWNED_NODE_TYPES[kind] ?? [];
   if (nodeTypes.length === 0) return "";
+  const perNodeLimit =
+    maxTotalChars && nodeTypes.length > 1
+      ? Math.max(450, Math.floor(maxTotalChars / nodeTypes.length))
+      : maxTotalChars ?? 4800;
   const lines = nodeTypes
-    .map((t) => formatSingleNodeSchemaContract(t))
+    .map((t) => formatSingleNodeSchemaContract(t, perNodeLimit))
     .filter((line): line is string => Boolean(line));
-  return lines.join("\n");
+  const joined = lines.join("\n");
+  if (maxTotalChars && joined.length > maxTotalChars) {
+    return `${joined.slice(0, maxTotalChars - 3)}...`;
+  }
+  return joined;
 }
 
 export interface NodePatchValidationResult {
@@ -429,16 +440,24 @@ export interface NodePatchValidationResult {
   message?: string;
 }
 
+export function getAllowedNodePatchKeys(nodeType: string): Set<string> {
+  const schema = getAuthoritativeNodeSchema(nodeType);
+  const shape = schema ? getZodObjectShape(schema) : null;
+  if (!shape) return new Set(COMMON_FALLBACK_PATCH_KEYS);
+  return new Set([...Object.keys(shape), ...COMMON_FALLBACK_PATCH_KEYS]);
+}
+
 /**
- * Pre-validates `patch_node_data` writes locally against `@workspace/canvas/schemas`
- * (`nodeDataSchemas[nodeType]`) so enum/type/field mismatches fail cleanly before Convex.
+ * Pre-validates `patch_node_data` writes locally against the authoritative
+ * Convex + `@workspace/canvas/schemas` node schema so enum/type/field mismatches
+ * fail cleanly before Convex.
  */
 export function validateNodePatchAgainstSchema(
   nodeType: string,
   mergedData: Record<string, unknown>,
   patchKeys: string[],
 ): NodePatchValidationResult {
-  const schema = NODE_SCHEMA_MAP[nodeType];
+  const schema = getAuthoritativeNodeSchema(nodeType);
   if (!schema || patchKeys.length === 0) {
     return { ok: true };
   }
@@ -492,14 +511,14 @@ export function validateNodeDataAgainstSchema(
   nodeType: string,
   data: Record<string, unknown>,
 ): NodePatchValidationResult {
-  if (!isBackendNode(nodeType)) {
+  if (!isBackendNode(nodeType) && !isKnownConvexOrCanvasNodeType(nodeType)) {
     return {
       ok: false,
       message: `Unknown or unsupported backend node type "${nodeType}".`,
     };
   }
 
-  const schema = NODE_SCHEMA_MAP[nodeType];
+  const schema = getAuthoritativeNodeSchema(nodeType);
   if (!schema) {
     return { ok: true };
   }

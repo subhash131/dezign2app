@@ -5,8 +5,9 @@ import type { Id } from "@workspace/backend/_generated/dataModel";
 import { TooltipProvider } from "@workspace/ui/components/tooltip";
 import { AiPanelChatView } from "../AiPanelChatView";
 import { AiPanelHeader } from "../AiPanelHeader";
+import { MessageCheckpointBar } from "../MessageCheckpointBar";
 import { encodeToolDetailComment } from "../aiMessageUtils";
-import type { AiChatCheckpoint, Message } from "../types";
+import type { AiChatCheckpoint, Message, StudioAiCheckpoint } from "../types";
 
 vi.mock("../AiModelSelector", () => ({
   AiModelSelector: () => <div data-testid="mock-model-selector" />,
@@ -161,6 +162,86 @@ describe("AI per-message change tracking & revert UI", () => {
     const headerUndo = screen.getByRole("button", { name: /^Undo$/i });
     fireEvent.click(headerUndo);
     expect(onUndoLatestAiChange).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /^Redo$/i })).toBeNull();
+  });
+
+  it("renders header Redo button when a redoable checkpoint exists and triggers redo", () => {
+    const onUndoLatestAiChange = vi.fn();
+    const onRedoLatestAiChange = vi.fn();
+    const redoableCheckpoint: AiChatCheckpoint = {
+      ...checkpointsByMessageId[msg3Id]!,
+      canRedo: true,
+    };
+
+    render(
+      <TooltipProvider>
+        <AiPanelHeader
+          showHistory={false}
+          hasMessages={true}
+          isLoading={false}
+          latestActiveCheckpoint={checkpointsByMessageId[msg2Id]}
+          nextRedoCheckpoint={redoableCheckpoint}
+          onUndoLatestAiChange={onUndoLatestAiChange}
+          onRedoLatestAiChange={onRedoLatestAiChange}
+          onBackToChat={vi.fn()}
+          onOpenHistory={vi.fn()}
+          onNewChat={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </TooltipProvider>,
+    );
+
+    const headerRedo = screen.getByRole("button", { name: /^Redo$/i });
+    fireEvent.click(headerRedo);
+    expect(onRedoLatestAiChange).toHaveBeenCalledTimes(1);
+    expect(onUndoLatestAiChange).not.toHaveBeenCalled();
+  });
+
+  it("renders Redo button on reverted checkpoint bar only when canRedo is true", () => {
+    const onRedoCheckpoint = vi.fn();
+    const redoableCheckpoint: AiChatCheckpoint = {
+      ...checkpointsByMessageId[msg3Id]!,
+      canRedo: true,
+    };
+
+    const { rerender } = render(
+      <AiPanelChatView
+        messages={[messages[2]!]}
+        input=""
+        setInput={vi.fn()}
+        isLoading={false}
+        streamingStatus=""
+        checkpointsByMessageId={{ [msg3Id]: checkpointsByMessageId[msg3Id]! }}
+        onRevertCheckpoint={vi.fn()}
+        onRedoCheckpoint={onRedoCheckpoint}
+        onSubmit={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Reverted")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Redo$/i })).toBeNull();
+
+    rerender(
+      <AiPanelChatView
+        messages={[messages[2]!]}
+        input=""
+        setInput={vi.fn()}
+        isLoading={false}
+        streamingStatus=""
+        checkpointsByMessageId={{ [msg3Id]: redoableCheckpoint }}
+        nextRedoCheckpointId={cp3Id}
+        onRevertCheckpoint={vi.fn()}
+        onRedoCheckpoint={onRedoCheckpoint}
+        onSubmit={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText("Reverted")).toBeNull();
+    const redoBtn = screen.getByRole("button", { name: /^Redo$/i });
+    fireEvent.click(redoBtn);
+    expect(onRedoCheckpoint).toHaveBeenCalledWith(cp3Id);
   });
 
   it("expands previous vs now checkpoint diff and tool upsert body directly in the chat", () => {
@@ -255,5 +336,81 @@ describe("AI per-message change tracking & revert UI", () => {
     );
 
     expect(screen.queryByRole("button", { name: /^Continue$/i })).toBeNull();
+  });
+
+  it("renders studio checkpoint stats, studioNode diff, and studio scope revert titles", () => {
+    const onRevert = vi.fn();
+    const studioCp: StudioAiCheckpoint = {
+      _id: "scp_1" as Id<"studio_ai_checkpoints">,
+      messageId: "smsg_1" as Id<"messages">,
+      targetNodeId: "page_home",
+      changeSummary: {
+        nodesAdded: 0,
+        nodesModified: 0,
+        nodesDeleted: 0,
+        edgesAdded: 0,
+        edgesDeleted: 0,
+        endpointsChanged: 0,
+        eventsChanged: 0,
+        identityProvidersChanged: 0,
+        testCasesChanged: 0,
+        studioChanged: 2,
+      },
+      changedNodes: [
+        { nodeId: "page_home", label: "Home", type: "webPage", action: "modified" },
+      ],
+      changeDetails: [
+        {
+          kind: "studio",
+          targetId: "root-home",
+          label: "Root",
+          subType: "frame",
+          action: "modified",
+          entries: [
+            {
+              path: "frameLayout.display",
+              previous: '"stack-h"',
+              now: '"stack-v"',
+            },
+          ],
+        },
+        {
+          kind: "studio",
+          targetId: "hero-title",
+          label: "Hero Title",
+          subType: "text",
+          action: "added",
+          entries: [
+            {
+              path: "studioNode",
+              now: '{"name":"Hero Title","nodeType":"component"}',
+            },
+          ],
+        },
+      ],
+      createdAt: 4000,
+    };
+
+    render(
+      <MessageCheckpointBar
+        checkpoint={studioCp}
+        isLatestActive={true}
+        isReverting={false}
+        isDisabled={false}
+        scopeLabel="studio"
+        onRevert={onRevert}
+      />,
+    );
+
+    expect(screen.getByText("~2 studio")).toBeTruthy();
+    const undoBtn = screen.getByRole("button", { name: /Undo changes/i });
+    expect(undoBtn.getAttribute("title")).toContain("studio changes");
+    fireEvent.click(undoBtn);
+    expect(onRevert).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /View diff/i }));
+    expect(screen.getByText(/- prev: "stack-h"/)).toBeTruthy();
+    expect(screen.getByText(/\+ now: "stack-v"/)).toBeTruthy();
+    expect(screen.getByText(/\+ now: \{"name":"Hero Title","nodeType":"component"\}/)).toBeTruthy();
   });
 });

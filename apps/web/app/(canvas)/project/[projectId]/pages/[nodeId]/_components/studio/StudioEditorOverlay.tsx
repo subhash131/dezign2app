@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Lock } from "lucide-react";
+import { Lock, Zap } from "lucide-react";
 import type { MeasuredOverlayRect } from "./useStudioOverlayMeasurements";
 import type {
   ActiveLiveBoxOverride,
@@ -16,10 +16,13 @@ export interface StudioEditorOverlayProps {
   selectedLabel?: string | null;
   selectedMeta?: string | null;
   selectedLocked?: boolean;
+  selectedShowInteraction?: boolean;
+  onClickInteraction?: (rect: MeasuredOverlayRect) => void;
   canResize?: boolean;
   activeLiveBox?: ActiveLiveBoxOverride | null;
   dropTarget?: StudioDropTarget | null;
   hoveredLabel?: string | null;
+  hoverProminent?: boolean;
   visible?: boolean;
   onStartResize?: (
     e: React.MouseEvent,
@@ -118,10 +121,13 @@ export function StudioEditorOverlay({
   selectedLabel,
   selectedMeta,
   selectedLocked = false,
+  selectedShowInteraction = false,
+  onClickInteraction,
   canResize = false,
   activeLiveBox = null,
   dropTarget = null,
   hoveredLabel,
+  hoverProminent = false,
   visible = true,
   onStartResize,
   onResetSizeAxis,
@@ -197,11 +203,19 @@ export function StudioEditorOverlay({
             width: `${rect.width}px`,
             height: `${rect.height}px`,
           }}
-          className="absolute top-0 left-0 border border-violet-400/80 bg-violet-500/5"
+          className={
+            hoverProminent
+              ? "absolute top-0 left-0 border-2 border-violet-500 bg-violet-500/10 shadow-[0_0_0_1px_rgba(139,92,246,0.35),0_0_14px_rgba(139,92,246,0.3)] transition-[transform,width,height] duration-75"
+              : "absolute top-0 left-0 border border-violet-400/80 bg-violet-500/5"
+          }
         >
           {hoveredLabel && rect.width >= 36 && (
             <div
-              className="absolute left-0 px-1 py-0.5 rounded bg-violet-500/90 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
+              className={
+                hoverProminent
+                  ? "absolute left-0 px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
+                  : "absolute left-0 px-1 py-0.5 rounded bg-violet-500/90 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
+              }
               style={{
                 top: rect.y < 20 ? 2 : -18,
               }}
@@ -268,6 +282,20 @@ export function StudioEditorOverlay({
               >
                 {liveHudText}
               </div>
+            )}
+
+            {selectedShowInteraction && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClickInteraction?.(rect);
+                }}
+                title="Interaction / Link / Motion"
+                className="pointer-events-auto absolute -top-2.5 right-2 z-[10035] w-5 h-5 rounded-full bg-background border border-violet-500 text-violet-400 shadow flex items-center justify-center hover:bg-violet-600 hover:text-white transition-colors cursor-pointer"
+              >
+                <Zap className="w-2.5 h-2.5" />
+              </button>
             )}
 
             {showHandles &&

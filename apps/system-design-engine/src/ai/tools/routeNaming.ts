@@ -270,3 +270,25 @@ export function sanitizeServiceEndpointRoute(
   }
   return queryPart ? `${rebuilt}${queryPart}` : rebuilt;
 }
+
+/**
+ * Returns true when a route path targets Next.js API Route Handlers (`/api` or `/api/...`),
+ * which must never be created as UI `WebPageNode`s (`page.tsx`).
+ */
+export function isApiRoutePath(rawRoute: string | undefined): boolean {
+  if (!rawRoute) return false;
+  const pathPart = rawRoute.trim().split("?")[0] || "";
+  return /^\/api(?:\/|$)/i.test(pathPart);
+}
+
+/**
+ * Returns true when an endpoint route duplicates Better Auth's built-in
+ * `/api/auth/[...all]` catch-all handler (sign-in, sign-up, sign-out, OAuth callback, session).
+ */
+export function isBetterAuthBuiltinEndpointRoute(rawRoute: string | undefined): boolean {
+  if (!rawRoute) return false;
+  const pathPart = (rawRoute.trim().split("?")[0] || "").replace(/\/+$/, "");
+  return /^\/(?:api\/)?auth\/(?:login|signin|sign-in|register|signup|sign-up|signout|sign-out|logout|callback|session|get-session)(?:\/|$)/i.test(
+    pathPart,
+  );
+}

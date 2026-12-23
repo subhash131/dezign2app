@@ -1,5 +1,5 @@
 import { RunnableConfig } from "@langchain/core/runnables";
-import { AIMessage, SystemMessage } from "@langchain/core/messages";
+import { AIMessage, BaseMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
   SPECIALIST_AGENT_KINDS,
   groupContextReferencesToQueryInput,
@@ -52,6 +52,10 @@ import {
   SOCKET_IO_ACTIONS,
   SOCKET_IO_ROOM_ACTIONS,
   WEB_PAGE_IN_HANDLE,
+  WEBRTC_HANDLE_PREFIXES,
+  WEBRTC_LISTENER_MODES,
+  WEBRTC_SIGNALING_TRANSPORTS,
+  WEBRTC_TOPOLOGIES,
   WEBSOCKET_HANDLE_PREFIXES,
   WEBSOCKET_LISTENER_MODES,
 } from "@workspace/canvas";
@@ -61,12 +65,17 @@ import { SupportedChatModel } from "../../llmFactory";
 import {
   addWebPageActionTool,
   ALL_EDGE_TOOLS,
+  CANVAS_QUERY_TOOLS,
   configureAuthTool,
   configureTransformerPackagesTool,
+  configureWebPageRealtimeAndCleanupTool,
   connectHookEdgeTool,
   designWebAppAndPagesTool,
   inspectCanvasGraphTool,
+  inspectStudioComponentsTool,
+  inspectStudioTreeTool,
   manageWebAppZoneTool,
+  mutateStudioNodeTool,
   patchNodeDataTool,
   removeGraphElementTool,
   removeWebPageActionTool,
@@ -100,6 +109,8 @@ import {
   upsertServiceWebRtcListenerTool,
   upsertStateStoreTool,
   upsertStorageAndOpRefTool,
+  upsertStudioThemeAndComponentsTool,
+  upsertStudioTreeTool,
   upsertTransformerTool,
   upsertTypesNodeTool,
   upsertVectorDbRefTool,
@@ -109,23 +120,40 @@ import {
   upsertWebRtcTool,
   upsertWebSocketTool,
 } from "../../tools";
+import { sliceAuthAndWebAppContext } from "../../tools/action-generators/canvasSlice";
+import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
+import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
+import { snapshotToCanvasRecords } from "../../tools/shared";
+import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import {
-  fetchCanvasElements,
-  fetchTargetedCanvasElements,
+  compactCanvasTextToTopology,
+  formatCanvasState,
   formatSnapshotCanvasState,
+  formatSnapshotTopologyState,
   getConvexClient,
+  type FetchedCanvasElements,
 } from "../../utils";
-import { hasLiveCanvasState } from "../../prompts";
+import {
+  hasLiveCanvasState,
+  PLATFORM_STACK_CAPABILITIES_COMPACT,
+} from "../../prompts";
 import {
   getMessageToolCalls,
   invokeStructuredOutputLLM,
   invokeTextOnlyLLM,
   invokeWithToolsRecovery,
-  sliceCurrentTurnMessages,
+  sanitizeMessages,
+  sliceCurrentSpecialistMessages,
 } from "../utils";
+import { extractVisibleTextFromMessage } from "../../reasoningStream";
+import {
+  formatFeatureRoadmapChecklist,
+  getActiveFeatureProgress,
+} from "../featureSlices";
+import { runWebPageCoordinatorStep } from "./webPageSubagents";
 import type { StructuredToolInterface } from "@langchain/core/tools";
 
-export const MAX_ARCHITECT_DISPATCHES = 12;
+export const MAX_ARCHITECT_DISPATCHES = 16;
 
 interface SpecialistNodeDefinition {
   nodeName: string;
@@ -225,29 +253,49 @@ RULES:
   },
   websocket: {
     nodeName: "websocketAgent",
-    architectSummary: `${BACKEND_NODE_WEBSOCKET} (Socket.IO/WS rooms, namespaces, 4 sections) + ${BACKEND_NODE_WEBRTC} (mesh/sfu, ICE, data/media channels, 4 sections) + ServiceNode listeners.`,
-    fallbackPattern: /\b(websocket|socket\.io|ws|webrtc|stun|turn|ice|peer|datachannel|realtime|room|client\s*emit|server\s*emit|client\s*listen|server\s*listen)\b/i,
+    architectSummary: `${BACKEND_NODE_WEBSOCKET} (Socket.IO/WS rooms, namespaces, 4 sections) + ServiceNode listeners + WebPage emit actions & subscriptions.`,
+    fallbackPattern: /\b(websocket|socket\.io|ws|realtime|ws\s*room|socket\s*room|client\s*emit|server\s*emit|client\s*listen|server\s*listen)\b/i,
     tools: [
       inspectCanvasGraphTool,
       upsertWebSocketTool,
       upsertServiceWebSocketListenerTool,
-      upsertWebRtcTool,
-      upsertServiceWebRtcListenerTool,
+      addWebPageActionTool,
+      upsertWebPageTool,
     ],
-    systemPrompt: `You are the **Realtime (WebSocket & WebRTC) Specialist Agent**.
-You own \`${BACKEND_NODE_WEBSOCKET}\`, \`${BACKEND_NODE_WEBRTC}\`, \`${BACKEND_NODE_SERVICE}.webSocketListeners[]\`, and \`${BACKEND_NODE_SERVICE}.webRtcListeners[]\`.
+    systemPrompt: `You are the **WebSocket Specialist Agent**.
+You own \`${BACKEND_NODE_WEBSOCKET}\`, \`${BACKEND_NODE_SERVICE}.webSocketListeners[]\`, and \`${BACKEND_NODE_WEB_PAGE}\` WebSocket bindings (\`add_web_page_action\` with \`websocket_emit\` and \`upsert_web_page\` \`websocketEnabled\`/\`websocketListeners[]\`).
 STRICT RULES:
-1. Use \`upsert_websocket\` / \`upsert_service_websocket_listener\` for WebSockets and \`upsert_webrtc\` / \`upsert_service_webrtc_listener\` for WebRTC (reusing existing \`nodeId\` if present).
-2. \`attachMode: "attach"\` sets \`hostServiceNodeId\`; \`"standalone"\` uses \`standalonePort\`. Put \`path\` on \`serverConfig.path\` (or \`rtcServerConfig.path\`, NEVER invent \`clientConfig.path\`). Use \`engine: "socket.io"\` (rooms/namespaces/acks; \`adapter: "redis"\` for multi-instance scaling) or \`"ws"\` (raw frames, no rooms).
+1. Use \`upsert_websocket\` / \`upsert_service_websocket_listener\` (reusing existing \`nodeId\` if present).
+2. \`attachMode: "attach"\` sets \`hostServiceNodeId\`; \`"standalone"\` uses \`standalonePort\`. Put \`path\` on \`serverConfig.path\` (NEVER invent \`clientConfig.path\`). Use \`engine: "socket.io"\` (rooms/namespaces/acks; \`adapter: "redis"\` for multi-instance scaling) or \`"ws"\` (raw frames, no rooms).
 3. **Events vs Rooms**: Use **events** (\`name\`, e.g. \`chat.send\`, \`message.new\`) for *what* happened; use **rooms** (\`rooms[]\`, \`exceptRooms[]\`, \`socketIo.roomsSource\`, e.g. \`room:\${roomId}\`, \`user:\${userId}\`) for *who* receives it.
 4. **\`io\` vs \`socket\` vs \`client\` scopes**:
-   - Server \`emitters[]\`: use \`scope: "io"\` for global/room-targeted pushes (\`emit\`, \`emitWithAck\`, \`send\`, \`socketsJoin\`, \`socketsLeave\`, \`fetchSockets\`, \`disconnectSockets\`, \`serverSideEmit\`) and \`scope: "socket"\` for current-connection actions (\`join\`, \`leave\`, \`broadcast\` to exclude sender, \`disconnect\`).
-   - \`clientEmitters[]\`: use \`scope: "client"\` only (\`io\`, \`connect\`, \`disconnect\`, \`close\`, \`emit\`, \`emitWithAck\`, \`send\`) — NEVER put \`rooms\` or \`exceptRooms\` on client emitters (clients emit events to server; server handles \`join\`/\`leave\`/room broadcast).
+   - Server \`emitters[]\`: use \`scope: "io"\` for global/room pushes (\`emit\`, \`emitWithAck\`, \`send\`, \`socketsJoin\`, \`socketsLeave\`, \`fetchSockets\`, \`disconnectSockets\`, \`serverSideEmit\`) and \`scope: "socket"\` for current-socket actions (\`join\`, \`leave\`, \`broadcast\`, \`disconnect\`).
+   - \`clientEmitters[]\`: use \`scope: "client"\` only (\`io\`, \`connect\`, \`disconnect\`, \`close\`, \`emit\`, \`emitWithAck\`, \`send\`) — NEVER put \`rooms\` or \`exceptRooms\` on client emitters.
    - Valid emitter \`action\` values: ${SOCKET_IO_ACTIONS.join(", ")} — NEVER use \`action: "io"\`, \`"socket"\`, or \`"client"\`.
 5. Valid listener modes: ${WEBSOCKET_LISTENER_MODES.join(", ")}.
-6. Enforce connection-first (\`serverConfig.enabled: true\`, \`clientConfig.enabled: true\`) and bidirectional flow: \`clientEmitters[]\` -> server \`listeners[]\` -> server \`emitters[]\` -> \`clientListeners[]\`. For WebRTC, configure \`topology\` (\`mesh\`/\`sfu\`), \`signalingTransport\`, \`rtcServerConfig.iceServers\`, \`rtcClientConfig\` media capabilities, and \`rtcEmitters\`/\`rtcListeners\`/\`rtcClientEmitters\`/\`rtcClientListeners\`.
-7. For any room action (${SOCKET_IO_ROOM_ACTIONS.join(", ")}) or room broadcast, ALWAYS maintain a room ID via \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` field in \`payloadFields\`.
-8. Server/client listener \`pipelineSteps[]\` follow PipelineStepEditor schemas (support \`ws_event_meta\` bindings).`,
+6. Enforce connection-first (\`serverConfig.enabled: true\`, \`clientConfig.enabled: true\`) and bidirectional flow: \`clientEmitters[]\` -> server \`listeners[]\` -> server \`emitters[]\` -> \`clientListeners[]\`.
+7. **WebPage Emitters & Subscriptions**: For outbound \`clientEmitters[]\`, call \`add_web_page_action\` with \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (adds \`websocket_emit\`, sets \`websocketEnabled: true\`, wires \`events-<actId>\` -> \`ws-client-emit-in-<ceId>\`). For inbound \`clientListeners[]\`, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
+8. For any room action (${SOCKET_IO_ROOM_ACTIONS.join(", ")}) or room broadcast, ALWAYS maintain a room ID via \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` field in \`payloadFields\`.
+9. Server/client listener \`pipelineSteps[]\` follow PipelineStepEditor schemas (support \`ws_event_meta\` bindings).`,
+  },
+  webrtc: {
+    nodeName: "webrtcAgent",
+    architectSummary: `${BACKEND_NODE_WEBRTC} (mesh/sfu, ICE/STUN/TURN, media & data channels, 4 sections) + ServiceNode signaling listeners + WebPage webrtc_emit & subscriptions.`,
+    fallbackPattern: /\b(webrtc|stun|turn|ice|peer|datachannel|data\s*channel|video\s*call|voice\s*call|audio\s*call|media\s*stream|sfu|mesh)\b/i,
+    tools: [
+      inspectCanvasGraphTool,
+      upsertWebRtcTool,
+      upsertServiceWebRtcListenerTool,
+      addWebPageActionTool,
+      upsertWebPageTool,
+    ],
+    systemPrompt: `You are the **WebRTC Peer & Signaling Specialist Agent**.
+You own \`${BACKEND_NODE_WEBRTC}\`, \`${BACKEND_NODE_SERVICE}.webRtcListeners[]\`, and \`${BACKEND_NODE_WEB_PAGE}\` WebRTC bindings (\`add_web_page_action\` with \`webrtc_emit\` and \`upsert_web_page\` \`webrtcEnabled\`/\`webrtcListeners[]\`).
+STRICT RULES:
+1. Use \`upsert_webrtc\` / \`upsert_service_webrtc_listener\` (reusing existing \`nodeId\` if present).
+2. Configure \`topology\` (${WEBRTC_TOPOLOGIES.join(" | ")}), \`signalingTransport\` (${WEBRTC_SIGNALING_TRANSPORTS.join(" | ")}), \`attachMode\` (\`"attach"\` with \`hostServiceNodeId\` or \`"standalone"\` with \`standalonePort\`), \`rtcServerConfig\` (including \`iceServers\`), and \`rtcClientConfig\` (media audio/video/screen + dataChannel settings).
+3. Configure the 4 WebRTC signal/data sections cleanly: \`rtcClientEmitters[]\`, \`rtcListeners[]\`, \`rtcEmitters[]\`, and \`rtcClientListeners[]\` (valid listener modes: ${WEBRTC_LISTENER_MODES.join(", ")}).
+4. **WebPage Emitters & Subscriptions**: For outbound \`rtcClientEmitters[]\`, call \`add_web_page_action\` with \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (adds \`webrtc_emit\`, sets \`webrtcEnabled: true\`, wires \`events-<actId>\` -> \`${WEBRTC_HANDLE_PREFIXES.CLIENT_EMIT_IN}<ceId>\`). For inbound \`rtcClientListeners[]\`, call \`upsert_web_page\` with \`webrtcEnabled: true\` and \`webrtcListeners: [{ webrtcNodeId, webrtcListenerId, eventName }]\`.`,
   },
   transformer: {
     nodeName: "transformerAgent",
@@ -302,12 +350,13 @@ You own ONLY \`${BACKEND_NODE_SERVICE}\` (REST endpoints & \`pipelineSteps[]\`),
 STRICT RULES:
 1. Reuse existing \`serviceNodeId\` and \`endpointId\` from Live Canvas State whenever possible.
 2. Never emit \`custom_code\` in \`pipelineSteps[]\` — use declarative steps (\`auth_verify\`, \`db_operation\`, \`redis_operation\`, \`storage_operation\`, \`transform\`, \`kafka_publish\`, \`sse\`, \`websocket_emit\`, \`webrtc_emit\`, \`webhook_push\`, \`langgraph_invoke\`, \`return_response\`) with \`inputBindings[]\` and \`outputVariable\`.
-3. Never use \`upsert_service\` to represent a Next.js \`webApp\`. Only delete leaf sub-items, never parent nodes unless instructed.`,
+3. Never use \`upsert_service\` to represent a Next.js \`webApp\`. Only delete leaf sub-items, never parent nodes unless instructed.
+4. **Better Auth + Next.js Rule**: NEVER create custom \`/api/auth/*\` endpoints (\`/api/auth/login\`, \`/api/auth/register\`, \`/api/auth/signup\`, \`/api/auth/signout\`, \`/api/auth/callback\`, \`/api/auth/session\`) on a \`ServiceNode\` when Better Auth \`AuthNode\` is used — connecting \`AuthNode\` -> \`WebAppNode\` automatically generates \`app/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`) to handle all sign-in, sign-up, sign-out, OAuth callback, and session flows. Only create \`ServiceNode\` endpoints for application/domain APIs (protected via \`requireAuth: true\` + \`auth_verify\`).`,
   },
   auth: {
     nodeName: "authAgent",
     architectSummary: `${BACKEND_NODE_AUTH}, ${BACKEND_NODE_IDENTITY_PROVIDER} (BetterAuth, OAuth, RBAC, organization).`,
-    fallbackPattern: /\b(auth|betterauth|oauth|rbac|identity_provider|login|signup|session)\b/i,
+    fallbackPattern: /\b(auth|betterauth|better-auth|oauth|rbac|identity_provider|login|signin|sign-in|signup|sign-up|register|session|protected|private|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|requireauth|auth_verify|jwt|bearer)\b/i,
     tools: [
       inspectCanvasGraphTool,
       configureAuthTool,
@@ -317,7 +366,9 @@ STRICT RULES:
     systemPrompt: `You are the **Auth & Identity Specialist Agent**.
 You own ONLY \`${BACKEND_NODE_AUTH}\` and \`${BACKEND_NODE_IDENTITY_PROVIDER}\`.
 RULES:
-1. Configure BetterAuth, plugins, RBAC, organization, and providers via \`configure_auth\` / \`upsert_auth_node\`.`,
+1. Configure BetterAuth via \`configure_auth\` / \`upsert_auth_node\`, covering all \`AuthConfig\` sections when needed: \`providers\` (\`emailPassword\` password rules/verification/rateLimit, \`oauthProviders\`, \`magicLink\`, \`passkey\`, \`twoFactor\`, \`accountLinking\`), \`redirects\` & \`trustedOrigins\`, \`session\` (lifetime, \`cookieCache\`, \`claims[]\`), \`secondaryStorage\` (Redis), \`jwtConfig\`, \`serviceAuthStrategy\`, \`revocationCheck\`, \`rbac\`, \`organization\` (and \`invitationsConfig\`), \`plugins\`, \`hooks[]\`, and \`additionalUserTables\`.
+2. **Better Auth + Next.js Integration**: Connecting \`AuthNode\` -> \`WebAppNode\` (\`auth-out\` -> \`auth-in\`) automatically generates \`lib/auth.ts\`, \`app/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`), \`lib/auth-client.ts\`, and server session helpers (\`auth.api.getSession\`). Therefore, \`/api/auth/*\` routes (including \`redirects.callbackUrl: "/api/auth/callback"\`, sign-in, sign-up, and sign-out) are handled automatically by Better Auth's catch-all route — NEVER create them as \`WebPage\` nodes or custom \`ServiceNode\` endpoints.
+3. **Strict Scope Boundary**: You ONLY configure \`AuthNode\` / \`identity_provider\`. NEVER claim that \`WebPage\` nodes (such as \`/login\`, \`/signup\`, \`/register\`) or their UI/actions are configured — summarize ONLY the \`AuthNode\` changes you executed so the Canvas Architect dispatches \`webPage\` for auth page UI & \`type: "auth"\` actions.`,
   },
   payments: {
     nodeName: "paymentsAgent",
@@ -363,49 +414,61 @@ RULES:
   },
   webApp: {
     nodeName: "webAppAgent",
-    architectSummary: `webApp (Next.js WebAppNode, port 3000, security zones public/private/protected, zone creation).`,
-    fallbackPattern: /\b(webapp|web\s*app|zone|protected\s*zone|public\s*zone)\b/i,
+    architectSummary: `webApp (Next.js WebAppNode, port 3000, security zones public/private/protected, zone creation, Studio themeTokens & customComponents).`,
+    fallbackPattern: /\b(webapp|web\s*app|zone|protected\s*zone|public\s*zone|theme|palette|custom\s*component)\b/i,
     tools: [
       inspectCanvasGraphTool,
+      inspectStudioTreeTool,
       designWebAppAndPagesTool,
       upsertWebAppTool,
       manageWebAppZoneTool,
+      upsertStudioThemeAndComponentsTool,
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **WebAppNode Specialist Agent**.
-You own ONLY \`webApp\` (\`WebAppNode\`, port 3000) and its security \`zones[]\`.
+You own ONLY \`webApp\` (\`WebAppNode\`, port 3000), its security \`zones[]\`, and WebApp-level Webpage Studio \`themeTokens\` / \`customComponents\`.
 STRICT RULES:
 1. To create or update the \`webApp\` node, ALWAYS call \`upsert_web_app\` (or \`design_web_app_and_pages\` when creating a WebApp together with pages/zones) — NEVER call \`patch_node_data\` to create a node or with a guessed \`nodeId\`.
-2. Add, update, or nest security zones (\`public\`, \`private\`, \`roles\`, \`org\`, \`billing\`) via \`manage_web_app_zone\` or \`upsert_web_app\`.`,
+2. Add, update, or nest security zones (\`public\`, \`private\`, \`roles\`, \`org\`, \`billing\`) via \`manage_web_app_zone\` or \`upsert_web_app\`. \`"private"\` is the default root protected zone (no \`parentId\`); any \`parentId\` on a nested zone MUST reference an existing protected zone \`id\` in \`zones[]\` (e.g. \`"private"\`), NEVER the \`auth\` node or \`"auth"\` unless an \`"auth"\` zone is explicitly defined in \`zones[]\`.
+3. To configure Studio theme tokens (\`presetId\`, \`light\`/\`dark\` colors, \`radiusRem\`, \`fontSans\`, \`fontMono\`, \`darkModeDefault\`) or reusable Studio \`customComponents\`, use \`upsert_studio_theme_and_components\`.`,
   },
   webPage: {
     nodeName: "webPageAgent",
-    architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (routes, zone layouts, page sections, hookRefs & localHooks, UI actions/components, rendered stateObjects[]).`,
-    fallbackPattern: /\b(webpage|web\s*page|page|layout|section|button|action|ui|click|submit|form)\b/i,
+    architectSummary: `${BACKEND_NODE_WEB_PAGE}, ${BACKEND_NODE_PAGE_REF} (WebPage Architect + Verifier managing Route/Access, State/Types, Hooks, Sections/Actions, Realtime/Cleanup, and Studio UI subagents).`,
+    fallbackPattern: /\b(webpage|web\s*page|page|layout|section|button|action|ui|click|submit|form|studio|frame|responsive|sidebar|topbar|unmount|cleanup)\b/i,
     tools: [
       inspectCanvasGraphTool,
+      inspectStudioTreeTool,
       upsertWebPageTool,
+      configureWebPageRealtimeAndCleanupTool,
       addWebPageActionTool,
       removeWebPageActionTool,
       removeWebPageComponentTool,
       renameWebPageActionTool,
       upsertWebPageSectionTool,
+      inspectStudioComponentsTool,
+      upsertStudioTreeTool,
+      mutateStudioNodeTool,
+      upsertStudioThemeAndComponentsTool,
+      upsertTypesNodeTool,
       upsertStateStoreTool,
+      upsertBrowserStorageTool,
       upsertCustomHookTool,
       connectHookEdgeTool,
       upsertPageRefTool,
       patchNodeDataTool,
     ],
-    systemPrompt: `You are the **WebPageNode Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_WEB_PAGE}\`, \`${BACKEND_NODE_PAGE_REF}\`, page \`sections[]\`, \`actions[]\`, section \`hookRefs[]\` / \`localHooks[]\`, page \`localHooks[]\`, and WebPage \`websocketEnabled\` / \`websocketListeners[]\` / \`webrtcEnabled\` / \`webrtcListeners[]\`.
+    systemPrompt: `You are the **WebPage Architect & Verifier Coordinator**.
+You plan linked WebPage items, dispatch focused subagents (\`routeAndAccess\`, \`stateAndTypes\`, \`hooks\`, \`sectionsAndActions\`, \`realtimeAndCleanup\`, \`studioDesign\`), and verify the final implementation:
+1. **Route, Params, Protection & Layout** (\`upsert_web_page\`, \`upsert_page_ref\`)
+2. **State Store, Browser Storage & Types** (\`upsert_types_node\`, \`upsert_state_store\`, \`upsert_browser_storage\`)
+3. **React Hooks** (\`upsert_custom_hook\`, \`connect_hook_edge\`, page/section \`localHooks[]\`)
+4. **Sections, Rendered State, Actions & Component Bindings** (\`upsert_web_page_section\`, \`add_web_page_action\`, \`remove_web_page_action\`, \`remove_web_page_component\`, \`rename_web_page_action\`)
+5. **Realtime & Page Unmount Cleanup** (\`configure_web_page_realtime_and_cleanup\`)
+6. **Webpage Studio v2 Visual Layout & Theme** (\`inspect_studio_components\`, \`inspect_studio_tree\`, \`upsert_studio_tree\`, \`mutate_studio_node\`, \`upsert_studio_theme_and_components\`)
 STRICT RULES:
-1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`.
-2. For single button/action additions on an existing section, prefer \`add_web_page_action\`. For WebSocket or WebRTC emit actions, pass \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (\`type: "websocket_emit"\`) or \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (\`type: "webrtc_emit"\`).
-3. To remove a UI component from a WebPage or layout section (e.g. \`AppTopbar\`, \`topbar\`, \`sidebar\`, \`card\`, \`button\`), ALWAYS call \`remove_web_page_component\` — NEVER use \`upsert_web_page_section\` (which only merges/adds components and does not delete them) or \`remove_graph_element\`.
-4. To **move** a UI component or action from one section to another on a WebPage or layout, ALWAYS perform BOTH steps: remove it from the source section (\`remove_web_page_component\` / \`remove_web_page_action\`) AND add it (preserving its \`componentBindings[]\`, \`actions[]\`, and \`actionSteps[]\`) to the destination section via \`upsert_web_page_section\` (or \`add_web_page_action\`).
-5. For WebPage inbound WebSocket subscriptions, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
-6. \`section.stateObjects[]\` ("Rendered Store State (Zustand)") is ONLY for **which \`StateStoreNode\` variables to render on the UI** (wired \`store-field-out-<fieldId>\` -> \`section-state-in-<secId>-<stId>\`). Background state management variables remain on \`StateStoreNode\` (\`upsert_state_store\`) and are manipulated in \`actions[]\` (\`state_mutation\` -> \`store-field-in-<fieldId>\`). Whenever adding rendered state variables to \`section.stateObjects[]\`, ensure the backing \`StateStoreNode\` exists (via \`upsert_state_store\` or \`storeName\`/\`storeId\` — \`upsert_web_page_section\` also auto-creates/updates it). To remove or clear \`section.stateObjects[]\`, call \`upsert_web_page_section\` with \`removeStateNames: [...]\` or \`clearStateObjects: true\`.
-7. **Section & Page Hooks**: Put component-local React hooks (\`useState\`, \`useMemo\`, \`useCallback\`, \`useRef\`, \`useReducer\`, \`useEffect\`, \`useContext\`) in \`section.localHooks[]\` (via \`upsert_web_page_section\`) or page \`localHooks[]\` (via \`upsert_web_page\`). To include a shared App/Zone \`HookNode\` item inside a section, pass \`hookRefs: [{ hookNodeId, hookId | hookName }]\` to \`upsert_web_page_section\` (or call \`connect_hook_edge\` / \`upsert_custom_hook\` with \`attachToSections\`), which wires \`hook-out-<hookId>\` -> \`section-hook-in:<sectionId>:<hookId>\`. Use \`type: "hook_call"\` in \`actionSteps[]\` to call \`useState\` setters, \`useReducer\` dispatch, or custom hook functions.`,
+1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`. **NEVER create \`WebPageNode\`s for \`/api/*\` paths** — Better Auth's \`/api/auth/[...all]\` handles auth endpoints automatically.
+2. **Better Auth & Auth Page Isolation**: For login/signup/signout actions inside \`actions[]\`, ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInEmail"\`, \`"signUpEmail"\`, \`"signOut"\`, \`"signInSocial"\`, etc.) — NEVER \`api_call\` to \`/api/auth/*\`. NEVER add non-auth domain/chat state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages (\`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).`,
   },
   stateStore: {
     nodeName: "stateStoreAgent",
@@ -419,8 +482,9 @@ STRICT RULES:
     systemPrompt: `You are the **StateStoreNode Specialist Agent**.
 You own ONLY \`state_store\` (\`StateStoreNode\`, Zustand).
 RULES:
-1. \`StateStoreNode\` holds BOTH UI-rendered state variables (referenced by \`WebPageNode\` \`section.stateObjects[]\`) and background state management variables (e.g. \`isLoading\`, \`error\`, internal flags manipulated by \`actions[]\`).
-2. Reuse existing stores by \`nodeId\`/\`storeName\` via \`upsert_state_store\`; never create duplicate stores.`,
+1. **Shared / Cross-Page / Layout / Multi-Section Scope ONLY**: Use \`StateStoreNode\` ONLY for client state shared across multiple pages, between a zone layout and child pages, across multiple distinct sections, or needing Zustand store actions / \`unmountCleanup\` resets (e.g. \`useAuthStore\`, \`useLayoutStore\`, \`useChatStore\`, \`useCartStore\`). NEVER create a \`StateStoreNode\` (like \`useLoginStore\` or \`useSignupStore\`) for single-page form inputs (\`email\`, \`password\`, \`name\`) or ephemeral local UI toggles/drafts — those belong in \`WebPage\` \`section.localHooks[]\`.
+2. \`StateStoreNode\` holds BOTH UI-rendered shared state variables (referenced by \`WebPageNode\` \`section.stateObjects[]\`) and background store management variables (e.g. \`isLoading\`, \`error\`, internal flags manipulated by \`actions[]\` via \`state_mutation\`).
+3. Reuse existing stores by \`nodeId\`/\`storeName\` via \`upsert_state_store\`; never create duplicate stores.`,
   },
   browserStorage: {
     nodeName: "browserStorageAgent",
@@ -464,7 +528,7 @@ RULES:
 You own ONLY \`${BACKEND_NODE_HOOK}\` (App/Zone shared React hooks container).
 RULES:
 1. Create, update, or remove reusable React hooks via \`upsert_custom_hook\` and wire them to \`webPage\` sections via \`attachToSections\` or \`connect_hook_edge\`.
-2. \`HookNode\` (\`scope: "app" | "zone"\`) ONLY supports \`custom\`, \`useSyncExternalStore\`, and \`useContext\`. Component-local hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, etc.) at page/section level belong in \`WebPage\` \`localHooks\` or \`PageSection\` \`localHooks\` via \`upsert_web_page\` / \`upsert_web_page_section\`.
+2. \`HookNode\` (\`scope: "app" | "zone"\`) ONLY supports \`custom\`, \`useSyncExternalStore\`, and \`useContext\` for hooks shared across multiple pages/sections. Component-local hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, etc.) for single-page/section state — such as form inputs (\`email\`, \`password\`), local toggles, drafts, refs, and derived values — belong in \`WebPage\` \`localHooks\` or \`PageSection\` \`localHooks\` via \`upsert_web_page\` / \`upsert_web_page_section\`, NOT on \`HookNode\` or \`StateStoreNode\`.
 3. Inside a \`hookType: "custom"\` hook's \`actionSteps[]\` (\`logicMode: "steps"\`), use \`{ type: "define_hook", defineHookType, defineHookVarName, defineHookSetterName, defineHookValueType, defineHookInitialValue, defineHookDeps, defineHookCode }\` to declare internal React hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, \`useContext\`, etc.) alongside \`api_call\`, \`transform\`, and \`state_mutation\` steps.
 4. Zone-scoped \`HookNode\`s must specify \`zoneId\` and can only connect to \`WebPage\`s in the same \`zoneId\`; App-scoped \`HookNode\`s can connect across zones.`,
   },
@@ -501,24 +565,25 @@ export const SPECIALIST_NODE_NAMES = new Set<string>(
 );
 
 const DEPENDENCY_ORDER: SpecialistAgentKind[] = [
-  "database",
   "auth",
   "payments",
   "email",
-  "gatewayExternal",
   "webApp",
   "types",
   "stateStore",
   "browserStorage",
   "customHook",
   "webPage",
-  "service",
   "websocket",
+  "webrtc",
+  "database",
+  "service",
   "cache",
   "storage",
   "messaging",
   "transformer",
   "langgraph",
+  "gatewayExternal",
   "edgeWiring",
 ];
 
@@ -586,6 +651,7 @@ function parseArchitectDecision(
 function inferNextArchitectDecision(
   text: string,
   completedKindsInRound: ReadonlySet<SpecialistAgentKind>,
+  activeFeatureTitle?: string,
 ): ArchitectStepDecision {
   const matched: SpecialistAgentKind[] = DEPENDENCY_ORDER.filter((kind) =>
     kind !== "edgeWiring" && SPECIALIST_CONFIGS[kind].fallbackPattern.test(text),
@@ -597,6 +663,7 @@ function inferNextArchitectDecision(
   if (
     matched.length > 1 ||
     matched.includes("websocket") ||
+    matched.includes("webrtc") ||
     SPECIALIST_CONFIGS.edgeWiring.fallbackPattern.test(text)
   ) {
     matched.push("edgeWiring");
@@ -610,11 +677,14 @@ function inferNextArchitectDecision(
     };
   }
 
+  const scopeNote = activeFeatureTitle
+    ? ` for ONLY the active feature "${activeFeatureTitle}" (do not implement other features)`
+    : " per the approved design and current live canvas";
   return {
     action: "dispatch",
     task: {
       specialist: nextKind,
-      instruction: `Implement or update ${SPECIALIST_CONFIGS[nextKind].architectSummary} per the approved design and current live canvas.`,
+      instruction: `Implement or update ${SPECIALIST_CONFIGS[nextKind].architectSummary}${scopeNote}.`,
     },
   };
 }
@@ -633,33 +703,309 @@ export function createSpecialistSwarmNodes(
 ) {
   async function loadFreshCanvasContext(
     state: typeof GraphAnnotation.State,
-  ): Promise<string> {
+  ): Promise<{
+    liveCanvas: string;
+    topologyCanvas: string;
+    snapshot?: FetchedCanvasElements;
+    revision?: number;
+  }> {
     let liveCanvasContext = state.canvasStateContext ?? "";
+    let topologyCanvas = compactCanvasTextToTopology(liveCanvasContext);
+    let fetchedSnapshot: FetchedCanvasElements | undefined =
+      state.canvasSnapshot ?? undefined;
+    let resolvedRevision = state.canvasRevision;
+
     if (state.projectId && state.convexUrl) {
       try {
-        const convex = getConvexClient(state);
-        const hasTargetedRefs =
-          Array.isArray(state.referencedEntities) &&
-          state.referencedEntities.length > 0;
-        const snapshot = hasTargetedRefs
-          ? await fetchTargetedCanvasElements(
-              convex,
-              state.projectId,
-              groupContextReferencesToQueryInput(state.referencedEntities),
-            )
-          : await fetchCanvasElements(convex, state.projectId);
-        const fetchedState = formatSnapshotCanvasState(snapshot);
-        if (
-          hasLiveCanvasState(fetchedState) ||
-          !hasLiveCanvasState(liveCanvasContext)
-        ) {
-          liveCanvasContext = fetchedState;
+        const fresh = await ensureFreshCanvasSnapshot(state);
+        if (fresh.snapshot) {
+          fetchedSnapshot = fresh.snapshot;
+          resolvedRevision = fresh.revision;
+          const fetchedState = formatSnapshotCanvasState(fresh.snapshot, {
+            includeToon: false,
+          });
+          if (
+            hasLiveCanvasState(fetchedState) ||
+            !hasLiveCanvasState(liveCanvasContext)
+          ) {
+            liveCanvasContext = fetchedState;
+            topologyCanvas = formatSnapshotTopologyState(fresh.snapshot);
+          }
         }
       } catch {
         // Fallback to cached state context
       }
+    } else if (fetchedSnapshot) {
+      const formatted = formatSnapshotCanvasState(fetchedSnapshot, {
+        includeToon: false,
+      });
+      if (hasLiveCanvasState(formatted) || !hasLiveCanvasState(liveCanvasContext)) {
+        liveCanvasContext = formatted;
+        topologyCanvas = formatSnapshotTopologyState(fetchedSnapshot);
+      }
     }
-    return liveCanvasContext;
+    return {
+      liveCanvas: liveCanvasContext,
+      topologyCanvas,
+      snapshot: fetchedSnapshot,
+      revision: resolvedRevision,
+    };
+  }
+
+  function formatTargetedNodesDetail(
+    snapshot: FetchedCanvasElements | undefined,
+    targetNodeIds: readonly string[] | undefined,
+    maxChars = 3200,
+  ): string {
+    if (!snapshot || !targetNodeIds || targetNodeIds.length === 0) return "";
+    const targetSet = new Set(targetNodeIds.map((id) => id.trim()).filter(Boolean));
+    if (targetSet.size === 0) return "";
+    const selectedNodes = snapshot.rawNodes.filter((n) => targetSet.has(n.nodeId));
+    if (selectedNodes.length === 0) return "";
+    const formatted = formatCanvasState(
+      {
+        nodes: selectedNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: snapshot.rawEdges
+          .filter((e) => targetSet.has(e.source) || targetSet.has(e.target))
+          .map((e) => ({
+            id: e.edgeId,
+            edgeId: e.edgeId,
+            source: e.source,
+            target: e.target,
+            type: e.type,
+            sourceHandle: e.sourceHandle,
+            targetHandle: e.targetHandle,
+          })),
+        endpoints: snapshot.endpoints.filter((ep) => targetSet.has(ep.nodeId)),
+        events: snapshot.events.filter((ev) => targetSet.has(ev.nodeId)),
+        identityProviders: snapshot.identityProviders.filter((p) =>
+          targetSet.has(p.nodeId),
+        ),
+        testCases: [],
+      },
+      { detail: "full", includeToon: false },
+    );
+    return formatted.length > maxChars
+      ? `${formatted.slice(0, maxChars)}\n... [use get_node_details for full payload]`
+      : formatted;
+  }
+
+  function sliceCanvasStateForWebApp(
+    liveCanvas: string,
+    snapshot?: FetchedCanvasElements,
+  ): string {
+    if (snapshot) {
+      const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+      const sliced = sliceAuthAndWebAppContext(nodes);
+      const authWebAppEdges = edges
+        .filter((e) => {
+          const src = nodes.find((n) => n.id === e.source)?.type;
+          const tgt = nodes.find((n) => n.id === e.target)?.type;
+          return (
+            (src === "auth" && tgt === "webApp") ||
+            (src === "webApp" && tgt === "webPage")
+          );
+        })
+        .map(
+          (e) =>
+            `- ${e.source} (${e.sourceHandle || "?"}) -> ${e.target} (${e.targetHandle || "?"})`,
+        );
+      return authWebAppEdges.length > 0
+        ? `${sliced}\n\nAuth/WebApp Edges:\n${authWebAppEdges.join("\n")}`
+        : sliced;
+    }
+    if (!hasLiveCanvasState(liveCanvas) || liveCanvas.length <= 2400) {
+      return liveCanvas;
+    }
+    const relevantLines = liveCanvas
+      .split("\n")
+      .filter((line) =>
+        /\b(auth|webApp|webPage|payments|email|zone|parentId|auth-out|auth-in)\b/i.test(
+          line,
+        ),
+      );
+    if (relevantLines.length > 0) {
+      return relevantLines.join("\n").slice(0, 3200);
+    }
+    return `${liveCanvas.slice(0, 2400)}\n...`;
+  }
+
+  const SPECIALIST_TOPOLOGY_SCOPE: Partial<
+    Record<
+      SpecialistAgentKind,
+      {
+        seedTypes: readonly string[];
+        associatedTypes: readonly string[];
+        emptyMessage: string;
+        includeIdentityProviders?: boolean;
+      }
+    >
+  > = {
+    auth: {
+      seedTypes: ["auth", "identity_provider"],
+      associatedTypes: ["webApp", "payments", "email", "database", "redis_instance"],
+      emptyMessage: "The canvas has no Auth, Identity Provider, or WebApp nodes yet.",
+      includeIdentityProviders: true,
+    },
+    payments: {
+      seedTypes: ["payments"],
+      associatedTypes: ["auth", "webApp", "service"],
+      emptyMessage: "The canvas has no Payments or Auth nodes yet.",
+    },
+    email: {
+      seedTypes: ["email"],
+      associatedTypes: ["auth", "service"],
+      emptyMessage: "The canvas has no Email or Auth nodes yet.",
+    },
+    websocket: {
+      seedTypes: ["websocket"],
+      associatedTypes: ["service", "webPage"],
+      emptyMessage: "The canvas has no WebSocket, Service, or WebPage nodes yet.",
+    },
+    webrtc: {
+      seedTypes: ["webrtc"],
+      associatedTypes: ["service", "webPage"],
+      emptyMessage: "The canvas has no WebRTC, Service, or WebPage nodes yet.",
+    },
+    database: {
+      seedTypes: ["database", "entity", "db_ref"],
+      associatedTypes: ["service", "auth"],
+      emptyMessage: "The canvas has no Database, Entity, or Service nodes yet.",
+    },
+    cache: {
+      seedTypes: ["redis_instance", "redis_schema", "redis-cache", "vector_db_ref", "search_index"],
+      associatedTypes: ["service", "auth", "entity"],
+      emptyMessage: "The canvas has no Cache, Vector, or Search nodes yet.",
+    },
+    storage: {
+      seedTypes: ["storage", "storage_operation_ref"],
+      associatedTypes: ["service", "webPage"],
+      emptyMessage: "The canvas has no Storage nodes yet.",
+    },
+    messaging: {
+      seedTypes: ["kafka", "sqs", "pubsub", "queue", "eventstream", "redis-pubsub", "redis-streams"],
+      associatedTypes: ["service", "worker"],
+      emptyMessage: "The canvas has no Messaging or Queue nodes yet.",
+    },
+    transformer: {
+      seedTypes: ["transformer", "transformer_ref"],
+      associatedTypes: ["service", "webPage"],
+      emptyMessage: "The canvas has no Transformer nodes yet.",
+    },
+    langgraph: {
+      seedTypes: ["langgraph", "langgraph_step", "llm", "mcp_server"],
+      associatedTypes: ["service", "webPage", "database", "redis_instance"],
+      emptyMessage: "The canvas has no LangGraph or AI nodes yet.",
+    },
+    service: {
+      seedTypes: ["service", "worker", "serverless"],
+      associatedTypes: ["entity", "db_ref", "auth", "websocket", "webrtc", "webPage"],
+      emptyMessage: "The canvas has no Service, Worker, or Serverless nodes yet.",
+    },
+    gatewayExternal: {
+      seedTypes: ["api_gateway", "load_balancer", "webhook", "external"],
+      associatedTypes: ["service", "auth"],
+      emptyMessage: "The canvas has no Gateway or External API nodes yet.",
+    },
+    stateStore: {
+      seedTypes: ["state_store"],
+      associatedTypes: ["webPage", "types"],
+      emptyMessage: "The canvas has no StateStore nodes yet.",
+    },
+    browserStorage: {
+      seedTypes: ["browser_storage"],
+      associatedTypes: ["webPage"],
+      emptyMessage: "The canvas has no BrowserStorage nodes yet.",
+    },
+    types: {
+      seedTypes: ["types"],
+      associatedTypes: ["entity", "service", "state_store", "webPage"],
+      emptyMessage: "The canvas has no Types nodes yet.",
+    },
+    customHook: {
+      seedTypes: ["hook"],
+      associatedTypes: ["webApp", "webPage", "service"],
+      emptyMessage: "The canvas has no Hook nodes yet.",
+    },
+  };
+
+  function sliceCanvasTopologyByScope(
+    kind: SpecialistAgentKind,
+    topologyCanvas: string,
+    snapshot?: FetchedCanvasElements,
+    targetNodeIds?: readonly string[],
+  ): string {
+    const scopeCfg = SPECIALIST_TOPOLOGY_SCOPE[kind];
+    if (!snapshot || !scopeCfg) return topologyCanvas;
+    const seedTypeSet = new Set(scopeCfg.seedTypes);
+    const allowedTypeSet = new Set([
+      ...scopeCfg.seedTypes,
+      ...scopeCfg.associatedTypes,
+    ]);
+    const keepNodeIds = new Set<string>(
+      (targetNodeIds ?? []).map((id) => id.trim()).filter(Boolean),
+    );
+    const seedNodeIds = new Set<string>();
+    for (const n of snapshot.rawNodes) {
+      const nType = String(n.type || "");
+      if (allowedTypeSet.has(nType)) {
+        keepNodeIds.add(n.nodeId);
+      }
+      if (seedTypeSet.has(nType)) {
+        seedNodeIds.add(n.nodeId);
+      }
+    }
+    const relevantEdges = snapshot.rawEdges.filter(
+      (e) =>
+        seedNodeIds.has(e.source) ||
+        seedNodeIds.has(e.target) ||
+        (keepNodeIds.has(e.source) && keepNodeIds.has(e.target)),
+    );
+    for (const e of relevantEdges) {
+      if (seedNodeIds.has(e.source)) keepNodeIds.add(e.target);
+      if (seedNodeIds.has(e.target)) keepNodeIds.add(e.source);
+    }
+    const selectedNodes = snapshot.rawNodes.filter((n) =>
+      keepNodeIds.has(n.nodeId),
+    );
+    if (selectedNodes.length === 0) {
+      return scopeCfg.emptyMessage;
+    }
+    return formatCanvasState(
+      {
+        nodes: selectedNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: snapshot.rawEdges
+          .filter((e) => keepNodeIds.has(e.source) && keepNodeIds.has(e.target))
+          .map((e) => ({
+            id: e.edgeId,
+            edgeId: e.edgeId,
+            source: e.source,
+            target: e.target,
+            type: e.type,
+            sourceHandle: e.sourceHandle,
+            targetHandle: e.targetHandle,
+          })),
+        endpoints: snapshot.endpoints.filter((ep) => keepNodeIds.has(ep.nodeId)),
+        events: [],
+        identityProviders: scopeCfg.includeIdentityProviders
+          ? snapshot.identityProviders.filter((p) => keepNodeIds.has(p.nodeId))
+          : [],
+        testCases: [],
+      },
+      { detail: "topology", includeToon: false },
+    );
   }
 
   /**
@@ -677,11 +1023,29 @@ export function createSpecialistSwarmNodes(
     const completedSteps = state.completedSpecialistSteps ?? [];
     const dispatchCount = state.architectDispatchCount ?? 0;
 
-    const liveCanvas = await loadFreshCanvasContext(state);
+    const { liveCanvas, topologyCanvas, snapshot, revision } =
+      await loadFreshCanvasContext(state);
+    const snapshotRecords = snapshot ? snapshotToCanvasRecords(snapshot) : null;
+    const studioSummaryForArchitect = snapshotRecords
+      ? await fetchStudioSummaryBlock({
+        convex: state.convexUrl ? getConvexClient(state) : null,
+        projectId: state.projectId,
+        nodes: snapshotRecords.nodes,
+      })
+      : "";
+    const sectionTraversalForArchitect = snapshotRecords
+      ? formatWebPageSectionTraversal(snapshotRecords.nodes, snapshotRecords.edges)
+      : "";
+    const boundedSectionSummary = sectionTraversalForArchitect
+      ? `\n\n${sectionTraversalForArchitect.length > 2600 ? `${sectionTraversalForArchitect.slice(0, 2600)}\n... [use get_node_details for more]` : sectionTraversalForArchitect}`
+      : "";
+    const architectTopologyCanvas = `${topologyCanvas}${boundedSectionSummary}${studioSummaryForArchitect}`;
 
     if (dispatchCount >= MAX_ARCHITECT_DISPATCHES) {
       return {
         canvasStateContext: liveCanvas,
+        ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+        ...(revision !== undefined ? { canvasRevision: revision } : {}),
         architectAction: "verify" as const,
         architectDispatchCount: 0,
         activeSpecialistTask: null,
@@ -707,34 +1071,82 @@ export function createSpecialistSwarmNodes(
     const completedBlock =
       completedSteps.length > 0
         ? completedSteps
-            .slice(-8)
-            .map(
-              (s, i) =>
-                `${i + 1}. [${s.specialist}] ${truncateSummary(s.instruction, 100)} -> ${s.outcomeSummary || "done"}`,
-            )
-            .join("\n")
+          .slice(-6)
+          .map(
+            (s, i) =>
+              `${i + 1}. [${s.specialist}] ${truncateSummary(s.instruction, 90)} -> ${s.outcomeSummary || "done"}`,
+          )
+          .join("\n")
         : "(none yet)";
 
-    const recentMsgs = sliceCurrentTurnMessages(state.messages, 4);
-    const latestTurnText = recentMsgs
+    const recentTextMsgs = sanitizeMessages(state.messages).slice(-3);
+    const latestTurnText = recentTextMsgs
       .map((m) => (typeof m.content === "string" ? m.content : ""))
       .join("\n");
+    const latestHumanMsg = [...recentTextMsgs]
+      .reverse()
+      .find((m) => m.type === "human");
+    const latestHumanText =
+      latestHumanMsg && typeof latestHumanMsg.content === "string"
+        ? latestHumanMsg.content
+        : "";
+    const delegatedTaskInstruction =
+      completedSteps.length === 0 && state.activeSpecialistTask?.instruction?.trim()
+        ? state.activeSpecialistTask.instruction.trim()
+        : "";
+    const featureProgress = getActiveFeatureProgress(
+      plan.content,
+      delegatedTaskInstruction || latestHumanText,
+    );
+    const activeFeature =
+      delegatedTaskInstruction && plan.status !== "approved"
+        ? null
+        : featureProgress.activeFeature;
+    const activeFeatureBlock = activeFeature
+      ? `CURRENT ACTIVE FEATURE TO IMPLEMENT END-TO-END (Feature ${activeFeature.order} of ${featureProgress.features.length}):
+- **${activeFeature.title}**${activeFeature.description ? `: ${activeFeature.description}` : ""}
+CRITICAL SCOPE RULE: Implement ONLY this 1 feature end-to-end right now. Instruct every specialist to work ONLY on THIS feature — NEVER jump to endpoints, pages, tables, or nodes belonging to other features.${featureProgress.remainingFeatures.length > 0
+        ? `\n\nDEFERRED FEATURES (DO NOT IMPLEMENT YET):\n${featureProgress.remainingFeatures
+          .map((f) => `- Feature ${f.order}: ${f.title}`)
+          .join("\n")}`
+        : ""
+      }`
+      : delegatedTaskInstruction
+        ? `DELEGATED END-TO-END TASK TO IMPLEMENT:\n${delegatedTaskInstruction}`
+        : "";
+
+    const boundedPlanContext = (() => {
+      const raw = plan.content || delegatedTaskInstruction || "(targeted canvas edit from latest user turn)";
+      if (activeFeature && raw.length > 1400) {
+        return `${raw.slice(0, 1400)}\n... [design truncated to active feature scope]`;
+      }
+      return raw;
+    })();
 
     const prompt = new SystemMessage(
-      `You are the **Canvas Architect** supervising a closed-loop swarm of dedicated node specialists.
-After each specialist finishes, control returns to YOU with the freshly updated Live Canvas State.
+      `You are the **Canvas Architect** supervising a closed-loop swarm of node specialists.
+After each specialist finishes, control returns to YOU with the updated Canvas Topology Index.
+
+${PLATFORM_STACK_CAPABILITIES_COMPACT}
 
 Available Specialists (pick AT MOST ONE per step):
 ${getSpecialistCatalogBlock()}
 
-MANDATORY NODE BUILD FLOW (follow this relative 5-step order for layers included in the approved design/requirements — skip any step not needed or omitted by the plan, and NEVER start GraphView with \`db_ref\` nodes):
-1. **SchemaView (DB Schemas FIRST, if DB/Redis schemas are in plan)**: Dispatch \`"database"\` FIRST to build SchemaView \`database\` + \`entity\` tables/columns/FKs/indexes ONLY (instruct it NOT to create GraphView \`db_ref\` nodes yet). If Redis SchemaView structures are needed, dispatch \`"cache"\` for \`redis_instance\`/\`redis_schema\` only.
-2. **GraphView Start — \`webApp\` & \`auth\` (if in plan)**: Start GraphView with \`"auth"\` (\`auth\` node, plus \`"payments"\`/\`"email"\` if needed) and \`"webApp"\` (\`webApp\` node + connecting \`auth -> webApp\`).
-3. **WebApp Zones & WebPages (if frontend pages/zones are in plan)**: Once \`webApp\` is connected with \`auth\` (when auth is used), configure \`webApp\` zones (\`"webApp"\`), \`"types"\` / \`"stateStore"\` / \`"browserStorage"\` / \`"customHook"\` as needed, and create/connect \`webPage\` nodes (\`"webPage"\`) into those zones.
-4. **Service Nodes & WebSockets (if backend services/realtime are in plan)**: Dispatch \`"service"\` (and \`"websocket"\` if realtime/WebSocket is needed) to build backend services, REST endpoints, and WebSocket nodes/listeners.
-5. **Configure Steps & Implement \`db_ref\` / Other Refs (if steps use them)**: During/after Step 4, configure endpoint/listener \`pipelineSteps[]\` (\`"service"\`) and dispatch \`"database"\` (\`upsert_db_ref\` wired to Service), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for the ref/integration nodes used by those steps, then \`"edgeWiring"\` if any connections remain before \`"verify"\`.
+MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time for CURRENT ACTIVE FEATURE ONLY; skip unneeded steps; NEVER start GraphView with \`db_ref\` nodes; NEVER jump to other endpoints or other features; NEVER dispatch \`"websocket"\` unless THIS active feature or user request explicitly requires realtime WebSocket events):
+1. **Auth & Identity**: If THIS feature requires login/signup, protected/gated routes, or protected endpoints (\`requireAuth\`/\`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\`/\`"email"\` if needed) FIRST before \`"webApp"\`/\`"webPage"\`/\`"service"\`. Connecting \`auth\`->\`webApp\` auto-generates \`/api/auth/[...all]\`; NEVER dispatch \`"webPage"\` for \`/api/*\` or \`"service"\` for \`/api/auth/login|register|signup|signout|callback\`.
+2. **WebApp, WebPages, UI Components & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` ONLY if needed by THIS feature (dispatch \`"stateStore"\` ONLY for shared cross-page/layout/multi-section Zustand state, NEVER for single-page form inputs like \`email\`/\`password\` or ephemeral toggles, which \`"webPage"\` models in \`section.localHooks[]\`), then dispatch \`"webPage"\` for THIS feature's routes, interactable UI components (\`componentBindings[]\` / Studio v2 UI), and \`actions[]\` (\`type: "auth"\` for Better Auth client flows on \`/login\`/\`/signup\`/\`/register\` when needed; inspect \`WEBPAGE SECTION TRAVERSAL\` to see if existing pages like \`/signup\` still have broken \`api_call\`s, duplicate actions, or missing form inputs).
+3. **Realtime & Integrations**: ONLY if THIS feature explicitly needs realtime messaging/calls/AI/async events, dispatch \`"websocket"\`, \`"webrtc"\`, or \`"langgraph"\`/\`"messaging"\`/\`"transformer"\`/\`"gatewayExternal"\` before wiring the backend handler.
+4. **DB Schema & Single-Feature Endpoint(s)**: Dispatch \`"database"\` for THIS feature's SchemaView \`database\`+\`entity\` tables/columns/FKs/custom ops (NO GraphView \`db_ref\` yet), then \`"service"\` for THIS feature's endpoint(s) + \`pipelineSteps[]\`.
+5. **Refs & End-to-End Wiring**: Dispatch \`"database"\` (\`upsert_db_ref\`), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if edges remain before \`"verify"\`.
 
-${isCriticRetry ? `CRITIC FEEDBACK FROM VERIFICATION (fix remaining gaps now):\n- ${feedbackItems.join("\n- ")}` : `APPROVED DESIGN TO IMPLEMENT:\n${plan.content || "(targeted canvas edit from latest user turn)"}`}
+Return ONLY valid JSON:
+{
+  "action": "dispatch" | "verify",
+  "task"?: { "specialist": "${SPECIALIST_AGENT_KINDS.join('" | "')}", "instruction": string, "targetNodeIds"?: string[] },
+  "rationale": string
+}
+
+${activeFeatureBlock ? `${activeFeatureBlock}\n\n` : ""}${isCriticRetry ? `CRITIC FEEDBACK FROM VERIFICATION (fix remaining gaps now):\n- ${feedbackItems.join("\n- ")}` : `APPROVED DESIGN CONTEXT:\n${boundedPlanContext}`}
 
 Confirmed Requirements:
 - Functional: ${req.functional.join("; ") || "none"}
@@ -743,52 +1155,46 @@ Confirmed Requirements:
 Completed Specialist Steps So Far:
 ${completedBlock}
 
-Live Canvas State:
-${liveCanvas}
-
-DECIDE YOUR NEXT SINGLE ACTION:
-- Choose \`"action": "dispatch"\` with ONE \`task\` (referencing exact nodeIds/handles created so far) to implement the next remaining node, configuration, or edge.
-- Choose \`"action": "verify"\` when ALL required nodes, configs, and interaction edges are present on Live Canvas State and ready for Critic/Feedback validation.
-
-Return ONLY valid JSON:
-{
-  "action": "dispatch" | "verify",
-  "task"?: { "specialist": "${SPECIALIST_AGENT_KINDS.join('" | "')}", "instruction": string, "targetNodeIds"?: string[] },
-  "rationale": string
-}`,
+Live Canvas Topology:
+${architectTopologyCanvas}`,
     );
 
     const structured = await invokeStructuredOutputLLM(
       routerLlm,
       architectStepDecisionSchema,
-      [prompt, ...recentMsgs],
+      [prompt, ...recentTextMsgs.slice(-2)],
       config,
       { name: "architect_step_decision" },
     );
     const parsed: ArchitectStepDecision | null = structured.parsed
       ? structured.parsed.action === "verify" || !structured.parsed.task
         ? {
-            action: "verify",
-            rationale: structured.parsed.rationale,
-          }
+          action: "verify",
+          rationale: structured.parsed.rationale,
+        }
         : {
-            action: "dispatch",
-            task: structured.parsed.task,
-            rationale: structured.parsed.rationale,
-          }
+          action: "dispatch",
+          task: structured.parsed.task,
+          rationale: structured.parsed.rationale,
+        }
       : parseArchitectDecision(structured.rawText, completedKinds);
     const decision =
       parsed ??
       inferNextArchitectDecision(
         isCriticRetry
           ? feedbackItems.join("\n")
-          : `${plan.content}\n${req.functional.join("\n")}\n${latestTurnText}`,
+          : activeFeature
+            ? `${activeFeature.title}\n${activeFeature.description}`
+            : delegatedTaskInstruction || `${plan.content}\n${req.functional.join("\n")}\n${latestTurnText}`,
         completedKinds,
+        activeFeature?.title,
       );
 
     if (decision.action === "verify" || !decision.task) {
       return {
         canvasStateContext: liveCanvas,
+        ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+        ...(revision !== undefined ? { canvasRevision: revision } : {}),
         architectAction: "verify" as const,
         architectDispatchCount: 0,
         activeSpecialistTask: null,
@@ -799,6 +1205,8 @@ Return ONLY valid JSON:
     const chosenTask: SpecialistTaskSpec = decision.task;
     return {
       canvasStateContext: liveCanvas,
+      ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+      ...(revision !== undefined ? { canvasRevision: revision } : {}),
       architectAction: "dispatch" as const,
       architectDispatchCount: dispatchCount + 1,
       activeSpecialistTask: chosenTask,
@@ -807,21 +1215,35 @@ Return ONLY valid JSON:
   };
 
   function createSpecialistNode(kind: SpecialistAgentKind) {
+    if (kind === "webPage") {
+      return async (
+        state: typeof GraphAnnotation.State,
+        config: RunnableConfig,
+      ) =>
+        runWebPageCoordinatorStep({
+          state,
+          config,
+          builderLlm,
+          architectLlm: routerLlm,
+          loadFreshCanvasContext,
+        });
+    }
     const cfg = SPECIALIST_CONFIGS[kind];
     return async (
       state: typeof GraphAnnotation.State,
       config: RunnableConfig,
-    ) => {
-      const liveCanvas = await loadFreshCanvasContext(state);
+    ): Promise<Partial<typeof GraphAnnotation.State> & { messages: BaseMessage[] }> => {
+      const { liveCanvas, topologyCanvas, snapshot, revision } =
+        await loadFreshCanvasContext(state);
       const task =
         state.activeSpecialistTask?.specialist === kind
           ? state.activeSpecialistTask
           : {
-              specialist: kind,
-              instruction:
-                state.implementationPlan?.content ||
-                "Execute your part of the approved design.",
-            };
+            specialist: kind,
+            instruction:
+              state.implementationPlan?.content ||
+              "Execute your part of the approved design.",
+          };
       const plan = state.implementationPlan ?? DEFAULT_PLAN;
       const req = state.requirements ?? DEFAULT_REQUIREMENTS;
       const targetHint =
@@ -829,54 +1251,118 @@ Return ONLY valid JSON:
           ? `\nTarget Node IDs: ${task.targetNodeIds.join(", ")}`
           : "";
 
-      const schemaBlock = formatNodeSchemaContextForSpecialist(kind);
+      const turnMsgs = sliceCurrentSpecialistMessages(state.messages, 4);
+      const latestHumanMsg = [...turnMsgs]
+        .reverse()
+        .find((m) => m.type === "human");
+      const latestHumanText =
+        latestHumanMsg && typeof latestHumanMsg.content === "string"
+          ? latestHumanMsg.content
+          : "";
+
+      const schemaBlock =
+        kind === "webApp" ? "" : formatNodeSchemaContextForSpecialist(kind, 2200);
       const schemaSection = schemaBlock
         ? `\n\nOWNED NODE DATA SCHEMAS (Convex/Zod Contract — strictly match these fields and enums):\n${schemaBlock}`
         : "";
+      const { activeFeature } = getActiveFeatureProgress(
+        plan.content,
+        latestHumanText,
+      );
+      const activeFeatureSection = activeFeature
+        ? `\n\nACTIVE FEATURE SCOPE (implement ONLY this 1 feature — NEVER create or jump to endpoints, pages, tables, or nodes belonging to other features):\n- Feature ${activeFeature.order}: ${activeFeature.title}${activeFeature.description ? ` — ${activeFeature.description}` : ""}`
+        : "";
+      const promptCanvasContext =
+        kind === "webApp"
+          ? sliceCanvasStateForWebApp(topologyCanvas, snapshot)
+          : sliceCanvasTopologyByScope(
+            kind,
+            topologyCanvas,
+            snapshot,
+            task.targetNodeIds,
+          );
+      const targetDetails = formatTargetedNodesDetail(
+        snapshot,
+        task.targetNodeIds,
+      );
+      const targetDetailsSection = targetDetails
+        ? `\n\nTARGET NODE DETAILS:\n${targetDetails}`
+        : "";
+      const designReference =
+        plan.content.length > 1200
+          ? `${plan.content.slice(0, 1200)}\n... ${kind === "webApp" ? "[truncated for webApp scope]" : "[truncated; follow ASSIGNED ARCHITECT TASK]"}`
+          : plan.content || "(targeted edit)";
 
       const sysMsg = new SystemMessage(
-        `${cfg.systemPrompt}${schemaSection}
+        `${cfg.systemPrompt}${schemaSection}${activeFeatureSection}
 
 ASSIGNED ARCHITECT TASK:
 ${task.instruction}${targetHint}
 
-APPROVED DESIGN CONTEXT:
-${plan.content || "(targeted edit)"}
+BACKGROUND DESIGN REFERENCE (alignment ONLY — implement ONLY your ASSIGNED ARCHITECT TASK):
+${designReference}
 
 CONFIRMED REQUIREMENTS:
 - Functional: ${req.functional.join("; ") || "none"}
 - Non-Functional: ${req.nonFunctional.join("; ") || "none"}
 
-CURRENT LIVE CANVAS STATE:
-${liveCanvas}
+CANVAS TOPOLOGY INDEX (use \`query_canvas_nodes\`, \`get_node_details\`, or \`traverse_canvas_graph\` for deeper node internals or neighbor handles):
+${promptCanvasContext}${targetDetailsSection}
 
-Execute ONLY your assigned task using your specialized tools. When your tools finish and no more tool calls are needed, reply concisely with the created/updated IDs and changes so the Canvas Architect can inspect the canvas and decide the next step.`,
+Execute ONLY your assigned task using your specialized tools. When your tools finish, reply concisely with the created/updated IDs.`,
       );
 
-      const specialistTools = hasLiveCanvasState(liveCanvas)
-        ? cfg.tools.filter((t) => t.name !== "inspect_canvas_graph")
-        : cfg.tools;
+      const seenTools = new Set(cfg.tools.map((t) => t.name));
+      const specialistTools = [
+        ...cfg.tools,
+        ...CANVAS_QUERY_TOOLS.filter((t) => !seenTools.has(t.name)),
+      ];
 
-      const response = await invokeWithToolsRecovery(
+      const boundSpecialistTools = toActionIntentTools(specialistTools);
+      let response = await invokeWithToolsRecovery(
         builderLlm,
-        toActionIntentTools(specialistTools),
-        [sysMsg, ...sliceCurrentTurnMessages(state.messages, 6)],
+        boundSpecialistTools,
+        [sysMsg, ...turnMsgs],
         config,
       );
 
-      const hasMoreTools = getMessageToolCalls(response).length > 0;
+      let hasMoreTools = getMessageToolCalls(response).length > 0;
+      const lastIncomingMsg = state.messages[state.messages.length - 1];
+      const alreadyRanToolsThisStep = lastIncomingMsg?.type === "tool";
+
+      if (!hasMoreTools && !alreadyRanToolsThisStep) {
+        response = await invokeWithToolsRecovery(
+          builderLlm,
+          boundSpecialistTools,
+          [
+            sysMsg,
+            ...turnMsgs,
+            new HumanMessage(
+              "You did NOT call any canvas tools. Do NOT write prose or placeholder node links pretending changes were made. Call your specialized tools now to implement your assigned task.",
+            ),
+          ],
+          config,
+        );
+        hasMoreTools = getMessageToolCalls(response).length > 0;
+      }
+
       if (hasMoreTools) {
         return {
           messages: [response],
           canvasStateContext: liveCanvas,
+          ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+          ...(revision !== undefined ? { canvasRevision: revision } : {}),
           activeBuilder: cfg.nodeName,
         };
       }
 
-      const textSummary =
+      const rawTextSummary =
         typeof response.content === "string"
           ? response.content
           : JSON.stringify(response.content ?? "");
+      const textSummary = alreadyRanToolsThisStep
+        ? rawTextSummary
+        : `NO TOOLS EXECUTED: ${rawTextSummary || "returned empty response without calling tools"}`;
       const stepRecord: ArchitectDispatchStepRecord = {
         specialist: kind,
         instruction: task.instruction,
@@ -887,6 +1373,8 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
       return {
         messages: [response],
         canvasStateContext: liveCanvas,
+        ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+        ...(revision !== undefined ? { canvasRevision: revision } : {}),
         activeBuilder: cfg.nodeName,
         activeSpecialistTask: null,
         completedSpecialistSteps: [
@@ -904,32 +1392,52 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
     state: typeof GraphAnnotation.State,
     config: RunnableConfig,
   ) => {
-    const liveCanvas = await loadFreshCanvasContext(state);
+    const { topologyCanvas } = await loadFreshCanvasContext(state);
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const verification = state.verificationResult;
+    const progress = getActiveFeatureProgress(plan.content);
+    const nextFeature = progress.activeFeature;
+    const justCompleted =
+      progress.completedFeatures[progress.completedFeatures.length - 1];
+    const hasMoreFeatures = Boolean(
+      plan.status === "approved" && nextFeature && progress.features.length > 1,
+    );
+    const roadmapChecklist =
+      progress.features.length > 0
+        ? formatFeatureRoadmapChecklist(progress.features)
+        : "";
 
     const prompt = new SystemMessage(
       `You are the **Implementation Summarizer**.
 Verification PASSED. Write a concise, accurate summary of what was implemented and verified for the user.
-Only state nodes, handles, events, endpoints, and checks present in the Verified Summary and Live Canvas State.
+Only state nodes, handles, events, endpoints, and checks present in the Verified Summary and Live Canvas Topology.
+NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\` or claim any node/endpoint exists unless its exact ID is present in Live Canvas Topology.
+${hasMoreFeatures && nextFeature
+        ? `\nINCREMENTAL FEATURE PROGRESS:
+- Just completed & verified: **Feature ${justCompleted?.order ?? "?"}: ${justCompleted?.title ?? "Current Feature"}**
+- Summarize ONLY what was built for this feature (do NOT claim unbuilt future features are implemented).
+- Include the updated Feature Roadmap checklist below and end with:
+"Reply **continue** to implement the next feature (**Feature ${nextFeature.order}: ${nextFeature.title}**), or tell me what to adjust."
+
+Roadmap Checklist:
+${roadmapChecklist}`
+        : ""
+      }
 
 Verified Summary: ${verification?.summary || "Verified against approved design."}
 Approved Design:
-${plan.content || "(none)"}
+${plan.content.length > 1500 ? `${plan.content.slice(0, 1500)}\n...` : plan.content || "(none)"}
 
-Live Canvas State:
-${liveCanvas}`,
+Live Canvas Topology:
+${topologyCanvas}`,
     );
 
     const response = await invokeTextOnlyLLM(
       routerLlm,
-      [prompt, ...sliceCurrentTurnMessages(state.messages, 4)],
+      [prompt, ...sanitizeMessages(state.messages).slice(-3)],
       config,
     );
-    const text =
-      typeof response.content === "string"
-        ? response.content.trim()
-        : JSON.stringify(response.content ?? "");
+    const text = extractVisibleTextFromMessage(response);
 
     return {
       messages: [
@@ -945,6 +1453,7 @@ ${liveCanvas}`,
     storageAgent: createSpecialistNode("storage"),
     messagingAgent: createSpecialistNode("messaging"),
     websocketAgent: createSpecialistNode("websocket"),
+    webrtcAgent: createSpecialistNode("webrtc"),
     transformerAgent: createSpecialistNode("transformer"),
     langgraphAgent: createSpecialistNode("langgraph"),
     serviceAgent: createSpecialistNode("service"),

@@ -101,19 +101,16 @@ export const useSidebarStore = create<SidebarState>()(
           return { paletteWidth: Math.max(170, Math.min(380, val)) };
         }),
 
-      // AI Assistant Panel (unified across pages)
+      // AI Assistant Panel (GraphView / LangGraph — persisted)
       aiPanelOpen: false,
       aiPanelWidth: 380,
       setAiPanelOpen: (open) =>
-        set((state) => {
-          const nextOpen = typeof open === "function" ? open(state.aiPanelOpen) : open;
-          return { aiPanelOpen: nextOpen, pageAiPanelOpen: nextOpen };
-        }),
+        set((state) => ({
+          aiPanelOpen:
+            typeof open === "function" ? open(state.aiPanelOpen) : open,
+        })),
       toggleAiPanel: () =>
-        set((state) => {
-          const nextOpen = !state.aiPanelOpen;
-          return { aiPanelOpen: nextOpen, pageAiPanelOpen: nextOpen };
-        }),
+        set((state) => ({ aiPanelOpen: !state.aiPanelOpen })),
       setAiPanelWidth: (width) =>
         set((state) => {
           const val = typeof width === "function" ? width(state.aiPanelWidth) : width;
@@ -121,19 +118,16 @@ export const useSidebarStore = create<SidebarState>()(
           return { aiPanelWidth: clamped, pageAiPanelWidth: clamped };
         }),
 
-      // Aliases synchronizing to the unified AI Assistant panel
+      // Page Editor AI Panel open state (non-persisted so Studio starts uncovered; width shares aiPanelWidth)
       pageAiPanelOpen: false,
       pageAiPanelWidth: 380,
       setPageAiPanelOpen: (open) =>
-        set((state) => {
-          const nextOpen = typeof open === "function" ? open(state.aiPanelOpen) : open;
-          return { aiPanelOpen: nextOpen, pageAiPanelOpen: nextOpen };
-        }),
+        set((state) => ({
+          pageAiPanelOpen:
+            typeof open === "function" ? open(state.pageAiPanelOpen) : open,
+        })),
       togglePageAiPanel: () =>
-        set((state) => {
-          const nextOpen = !state.aiPanelOpen;
-          return { aiPanelOpen: nextOpen, pageAiPanelOpen: nextOpen };
-        }),
+        set((state) => ({ pageAiPanelOpen: !state.pageAiPanelOpen })),
       setPageAiPanelWidth: (width) =>
         set((state) => {
           const val = typeof width === "function" ? width(state.aiPanelWidth) : width;

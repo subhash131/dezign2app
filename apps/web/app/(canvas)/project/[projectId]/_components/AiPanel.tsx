@@ -41,8 +41,11 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
     messages: persistedMessages,
     checkpointsByMessageId,
     latestActiveCheckpoint,
+    nextRedoCheckpoint,
     revertingCheckpointId,
+    redoingCheckpointId,
     handleRevertCheckpoint,
+    handleRedoCheckpoint,
     showHistory,
     setShowHistory,
     searchQuery,
@@ -152,11 +155,20 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           nodeCount={nodes.length}
           canvasView={canvasView}
           latestActiveCheckpoint={latestActiveCheckpoint}
+          nextRedoCheckpoint={nextRedoCheckpoint}
           revertingCheckpointId={revertingCheckpointId}
+          redoingCheckpointId={redoingCheckpointId}
           onUndoLatestAiChange={
             latestActiveCheckpoint
               ? () => {
                   void handleRevertCheckpoint(latestActiveCheckpoint._id);
+                }
+              : undefined
+          }
+          onRedoLatestAiChange={
+            nextRedoCheckpoint
+              ? () => {
+                  void handleRedoCheckpoint(nextRedoCheckpoint._id);
                 }
               : undefined
           }
@@ -192,9 +204,14 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
             edgeCount={edges.length}
             checkpointsByMessageId={checkpointsByMessageId}
             latestActiveCheckpointId={latestActiveCheckpoint?._id}
+            nextRedoCheckpointId={nextRedoCheckpoint?._id}
             revertingCheckpointId={revertingCheckpointId}
+            redoingCheckpointId={redoingCheckpointId}
             onRevertCheckpoint={(checkpointId) => {
               void handleRevertCheckpoint(checkpointId);
+            }}
+            onRedoCheckpoint={(checkpointId) => {
+              void handleRedoCheckpoint(checkpointId);
             }}
             onAutoLayout={handleAutoLayout}
             onSubmit={handleSubmit}

@@ -327,19 +327,98 @@ function resolveModelForRole(
   return config.model;
 }
 
-function resolveDefaultMaxTokens(role?: AiModelRole): number {
-  switch (role) {
-    case "router":
-      return 512;
-    case "chat":
-    case "verifier":
-      return 1024;
-    case "planner":
-      return 4096;
-    case "builder":
-    default:
-      return 8192;
+/**
+ * Single default output token budget reused across all roles and generators.
+ * Automatically clamped per provider/model in `resolveModelMaxOutputTokens` and
+ * overridable via `LLM_MAX_TOKENS`.
+ */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 100_000;
+
+/**
+ * Returns a safe maximum output-token ceiling for a given provider + model so
+ * reasoning models get large budgets (up to `DEFAULT_MAX_OUTPUT_TOKENS`) without
+ * triggering HTTP 400 errors on models with smaller output caps.
+ */
+export function resolveModelMaxOutputTokens(
+  provider: string,
+  modelName: string,
+): number {
+  const p = provider.trim().toLowerCase();
+  const m = modelName.trim().toLowerCase();
+
+  if (p === "openai") {
+    if (/^(?:o[134](?:-|$)|gpt-5)/.test(m)) return DEFAULT_MAX_OUTPUT_TOKENS;
+    if (/gpt-4\.1/.test(m)) return 32_768;
+    if (/gpt-4o/.test(m)) return 16_384;
+    if (/gpt-4/.test(m)) return 8_192;
+    return 32_768;
   }
+
+  if (p === "google") {
+    if (/gemini-(?:2\.5|3)/.test(m)) return 65_536;
+    if (/gemini-(?:1\.5|2\.0)/.test(m)) return 8_192;
+    return 65_536;
+  }
+
+  if (p === "anthropic") {
+    if (/claude-(?:3-7|sonnet-4|opus-4|haiku-4|4)/.test(m)) return 64_000;
+    if (/claude-3-5|claude-3-/.test(m)) return 8_192;
+    return 64_000;
+  }
+
+  if (p === "groq") {
+    if (/gpt-oss/.test(m)) return 65_536;
+    if (/qwen3/.test(m)) return 40_960;
+    if (/llama-3\.1-8b/.test(m)) return 65_536;
+    if (/llama-3\.3|llama-4|mixtral|gemma/.test(m)) return 32_768;
+    return 32_768;
+  }
+
+  if (p === "deepseek") {
+    if (/reasoner|r1/.test(m)) return 64_000;
+    return 8_192;
+  }
+
+  if (p === "ollama" || p === "vllm" || p === "lmstudio" || p === "local") {
+    return 65_536;
+  }
+
+  // Aggregators / custom OpenAI-compatible gateways (OpenRouter, LiteLLM, etc.):
+  // honor upstream model limits when the model name identifies a capped family.
+  if (/(?:^|[/:])(?:o[134](?:-|$)|gpt-5)/.test(m)) return DEFAULT_MAX_OUTPUT_TOKENS;
+  if (/claude-3-5|claude-3-(?!7)/.test(m)) return 8_192;
+  if (/claude-(?:3-7|sonnet-4|opus-4|haiku-4)/.test(m)) return 64_000;
+  if (/gpt-4o/.test(m)) return 16_384;
+  if (/gpt-4\.1/.test(m)) return 32_768;
+  if (/gemini-(?:1\.5|2\.0)/.test(m)) return 8_192;
+  if (/gemini-(?:2\.5|3)/.test(m)) return 65_536;
+  if (/deepseek-chat(?!.*r1)/.test(m)) return 8_192;
+  if (/deepseek-(?:reasoner|r1)/.test(m)) return 64_000;
+  return 65_536;
+}
+
+export function resolveDefaultMaxTokens(
+  _role?: AiModelRole,
+  options?: {
+    provider?: string;
+    modelName?: string;
+    thinkingEnabled?: boolean;
+    envMaxTokens?: string;
+  },
+): number {
+  const rawEnvMax = options?.envMaxTokens ?? process.env.LLM_MAX_TOKENS;
+  if (rawEnvMax) {
+    const parsed = Number.parseInt(rawEnvMax.trim(), 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+
+  if (options?.provider && options?.modelName) {
+    const cap = resolveModelMaxOutputTokens(options.provider, options.modelName);
+    return Math.min(DEFAULT_MAX_OUTPUT_TOKENS, cap);
+  }
+  return DEFAULT_MAX_OUTPUT_TOKENS;
 }
 
 export function getConfiguredModelInfo(override?: LlmRuntimeOverride): {
@@ -541,7 +620,7 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
     apiKey: explicitApiKey,
     baseURL: explicitBaseUrl,
     temperature = 0.2,
-    maxTokens = resolveDefaultMaxTokens(role),
+    maxTokens: explicitMaxTokens,
     streaming = true,
     streamUsage: explicitStreamUsage,
     thinkingEnabled: explicitThinkingEnabled,
@@ -580,6 +659,13 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
   const modelName = resolveModelForRole(config, role, explicitModel);
   const streamUsage = explicitStreamUsage ?? config.streamUsage;
   const thinkingEnabled = explicitThinkingEnabled ?? config.thinkingEnabled;
+  const maxTokens =
+    explicitMaxTokens ??
+    resolveDefaultMaxTokens(role, {
+      provider: config.provider,
+      modelName,
+      thinkingEnabled,
+    });
   const inferredBaseProvider = inferProviderFromBaseUrl(baseURL);
   const effectiveThinkingProvider =
     inferredBaseProvider === "ollama" ||
@@ -595,22 +681,12 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
   const endpointLabel = baseURL ?? "https://api.openai.com/v1";
 
   console.log(
-    `[llmFactory] Initializing model: ${modelName} (provider=${config.provider}, baseURL=${endpointLabel}${role ? `, role=${role}` : ""}${thinkingEnabled ? "" : ", thinking=off"})`,
+    `[llmFactory] Initializing model: ${modelName} (provider=${config.provider}, baseURL=${endpointLabel}${role ? `, role=${role}` : ""}, maxTokens=${maxTokens}${thinkingEnabled ? "" : ", thinking=off"})`,
   );
 
   try {
-    const needsReasoningNormalization =
-      config.provider === "ollama" ||
-      config.provider === "openrouter" ||
-      config.provider === "lmstudio" ||
-      config.provider === "vllm" ||
-      config.provider === "local" ||
-      isLocalBaseUrl(baseURL);
-
     const debugFetch = createDebugFetch();
-    const requestFetch = needsReasoningNormalization
-      ? createReasoningNormalizingFetch(debugFetch)
-      : debugFetch;
+    const requestFetch = createReasoningNormalizingFetch(debugFetch);
 
     return new ChatOpenAICompletions({
       apiKey,
@@ -640,21 +716,27 @@ export function createChatModel(options: CreateChatModelOptions = {}): Supported
 
 /**
  * Creates role-tuned chat model instances so lightweight routing, chat, and verification
- * do not burn heavy reasoning tokens or large output budgets.
+ * do not burn heavy reasoning tokens unnecessarily while still leaving enough headroom
+ * (via `resolveDefaultMaxTokens`) for reasoning models to emit complete output tokens.
  */
 export function createTieredModels(override?: LlmRuntimeOverride): TieredChatModels {
   return {
     router: createChatModel({
       role: "router",
       temperature: 0,
-      maxTokens: 512,
+      streaming: false,
       thinkingEnabled: false,
       llmOverride: override,
     }),
-    chat: createChatModel({ role: "chat", temperature: 0.2, maxTokens: 1024, llmOverride: override }),
-    verifier: createChatModel({ role: "verifier", temperature: 0, maxTokens: 1024, llmOverride: override }),
-    planner: createChatModel({ role: "planner", temperature: 0, maxTokens: 4096, llmOverride: override }),
-    builder: createChatModel({ role: "builder", temperature: 0, maxTokens: 8192, llmOverride: override }),
+    chat: createChatModel({ role: "chat", temperature: 0.2, llmOverride: override }),
+    verifier: createChatModel({
+      role: "verifier",
+      temperature: 0,
+      streaming: false,
+      llmOverride: override,
+    }),
+    planner: createChatModel({ role: "planner", temperature: 0, llmOverride: override }),
+    builder: createChatModel({ role: "builder", temperature: 0, llmOverride: override }),
   };
 }
 

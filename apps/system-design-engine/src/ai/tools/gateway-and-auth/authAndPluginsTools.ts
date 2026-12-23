@@ -1,9 +1,15 @@
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
 import {
+  accountLinkingPolicySchema,
+  additionalAuthTableConfigSchema,
   AUTH_FRAMEWORK_OPTIONS,
   authDataSchema,
+  authHookConfigSchema,
+  authRevocationCheckSchema,
   BETTER_AUTH_VERSIONS,
+  betterAuthJwtConfigSchema,
+  betterAuthSecondaryStorageSchema,
   buildAuthData,
   buildDatabaseData,
   buildEmailData,
@@ -11,8 +17,12 @@ import {
   buildPaymentsData,
   DEFAULT_AUTH_FRAMEWORK,
   DEFAULT_BETTER_AUTH_VERSION,
+  emailPasswordConfigSchema,
   generateCanvasId,
+  orgInvitationsConfigSchema,
   planBetterAuthSchemaTables,
+  rbacConfigSchema,
+  sessionConfigSchema,
   type NodeLike,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../../layout/tierLayout";
@@ -26,6 +36,7 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "../shared";
+import { safeParseAuthoritativeNodeData } from "../convexSchemaAdapter";
 import {
   authRedirectsSchema,
   detectEmailAuthRequirements,
@@ -78,12 +89,16 @@ const authInputSchema = z.object({
   databaseId: z.string().optional(),
   dbAdapter: z.string().optional(),
   tableMappings: z.record(z.string(), z.string()).optional(),
+  additionalUserTables: z.array(additionalAuthTableConfigSchema).optional(),
+  additionalTables: z.array(additionalAuthTableConfigSchema).optional(),
   emailPasswordEnabled: z.boolean().optional(),
   emailPasswordRequireVerification: z.boolean().optional(),
+  emailPassword: emailPasswordConfigSchema.partial().optional(),
   oauthProviders: z.array(z.string()).optional().describe("e.g. ['google', 'github']"),
   magicLink: z.boolean().optional(),
   passkey: z.boolean().optional(),
   twoFactor: z.boolean().optional(),
+  accountLinking: accountLinkingPolicySchema.optional(),
   organization: z
     .object({
       enabled: z.boolean().optional(),
@@ -91,15 +106,15 @@ const authInputSchema = z.object({
       teams: z.boolean().optional(),
       multiOrg: z.boolean().optional(),
       invitations: z.boolean().optional(),
+      invitationsConfig: orgInvitationsConfigSchema.optional(),
     })
     .optional(),
-  rbac: z
-    .object({
-      roles: z.array(z.string()).optional(),
-      defaultRole: z.string().optional(),
-      adminRoles: z.array(z.string()).optional(),
-    })
-    .optional(),
+  rbac: rbacConfigSchema.optional(),
+  session: sessionConfigSchema.optional(),
+  secondaryStorage: betterAuthSecondaryStorageSchema.optional(),
+  jwtConfig: betterAuthJwtConfigSchema.optional(),
+  revocationCheck: authRevocationCheckSchema.optional(),
+  hooks: z.array(authHookConfigSchema).optional(),
   redirects: authRedirectsSchema,
   serviceAuthStrategy: z.enum(["auto", "jwks", "db", "http"]).optional(),
   trustedOrigins: z.array(z.string()).optional(),
@@ -314,7 +329,7 @@ export async function ensureBetterAuthSchemaTablesOnCanvas(
   };
 }
 
-async function runUpsertAuth(
+export async function runUpsertAuth(
   input: z.infer<typeof authInputSchema>,
   config: Parameters<typeof resolveToolContext>[0],
 ): Promise<string> {
@@ -328,23 +343,35 @@ async function runUpsertAuth(
     nodes.find((n) => n.type === "auth");
   const nodeId = existing?.id || generateCanvasId("auth");
 
-  const plugins = new Set(input.plugins || ["bearer", "jwt"]);
+  const existingPlugins = Array.isArray(existing?.data?.plugins)
+    ? existing.data.plugins.filter((p): p is string => typeof p === "string")
+    : undefined;
+  const plugins = new Set(input.plugins || existingPlugins || ["bearer", "jwt"]);
   if (input.organization?.enabled) plugins.add("organization");
   if (input.rbac?.roles?.length) plugins.add("admin");
   if (input.passkey) plugins.add("passkey");
   if (input.magicLink) plugins.add("magicLink");
   if (input.twoFactor) plugins.add("twoFactor");
+  if (input.jwtConfig) plugins.add("jwt");
   const pluginList = Array.from(plugins);
 
   const hasProviderOverrides =
     input.oauthProviders !== undefined ||
     input.emailPasswordEnabled !== undefined ||
     input.emailPasswordRequireVerification !== undefined ||
+    input.emailPassword !== undefined ||
     input.magicLink !== undefined ||
-    input.passkey !== undefined;
+    input.passkey !== undefined ||
+    input.accountLinking !== undefined;
 
   const existingProviders = isPlainObject(existing?.data?.providers)
     ? existing.data.providers
+    : undefined;
+  const existingEmailPassword = isPlainObject(existingProviders?.emailPassword)
+    ? existingProviders.emailPassword
+    : undefined;
+  const existingAccountLinking = isPlainObject(existingProviders?.accountLinking)
+    ? existingProviders.accountLinking
     : undefined;
   const oauthList: OAuthProviderEntry[] = input.oauthProviders
     ? input.oauthProviders.map((p) => ({
@@ -358,16 +385,35 @@ async function runUpsertAuth(
   const providersObj = hasProviderOverrides
     ? {
         emailPassword: {
-          enabled: input.emailPasswordEnabled ?? true,
-          requireVerification: input.emailPasswordRequireVerification ?? false,
-          minLength: 8,
+          ...existingEmailPassword,
+          ...(input.emailPassword || {}),
+          enabled:
+            input.emailPassword?.enabled ??
+            input.emailPasswordEnabled ??
+            readOptionalBoolean(existingEmailPassword, "enabled") ??
+            true,
+          requireVerification:
+            input.emailPassword?.requireVerification ??
+            input.emailPasswordRequireVerification ??
+            readOptionalBoolean(existingEmailPassword, "requireVerification") ??
+            false,
+          minLength:
+            input.emailPassword?.minLength ??
+            (typeof existingEmailPassword?.minLength === "number"
+              ? existingEmailPassword.minLength
+              : 8),
         },
         socialEnabled: oauthList.length > 0,
         oauthEnabled: oauthList.length > 0,
         oauth: oauthList,
         magicLink: input.magicLink ?? Boolean(existingProviders?.magicLink),
         passkey: input.passkey ?? Boolean(existingProviders?.passkey),
-        accountLinking: { enabled: true, policy: "merge" as const },
+        accountLinking: {
+          enabled: true,
+          policy: "merge" as const,
+          ...existingAccountLinking,
+          ...(input.accountLinking || {}),
+        },
       }
     : undefined;
 
@@ -425,33 +471,147 @@ async function runUpsertAuth(
     BETTER_AUTH_VERSIONS.find((v) => v.value === DEFAULT_BETTER_AUTH_VERSION) ||
     BETTER_AUTH_VERSIONS[0];
 
+  const existingOrg = isPlainObject(existing?.data?.organization)
+    ? existing.data.organization
+    : undefined;
+  const existingRbac = isPlainObject(existing?.data?.rbac)
+    ? existing.data.rbac
+    : undefined;
+  const existingSession = isPlainObject(existing?.data?.session)
+    ? existing.data.session
+    : undefined;
+  const existingSecondaryStorage = isPlainObject(existing?.data?.secondaryStorage)
+    ? existing.data.secondaryStorage
+    : undefined;
+  const existingJwtConfig = isPlainObject(existing?.data?.jwtConfig)
+    ? existing.data.jwtConfig
+    : undefined;
+  const existingRevocationCheck = isPlainObject(existing?.data?.revocationCheck)
+    ? existing.data.revocationCheck
+    : undefined;
+
+  const mergedOrganization =
+    input.organization || existingOrg
+      ? {
+          ...(existingOrg || {}),
+          ...(input.organization || {}),
+          ...(input.organization?.invitationsConfig || isPlainObject(existingOrg?.invitationsConfig)
+            ? {
+                invitationsConfig: {
+                  ...(isPlainObject(existingOrg?.invitationsConfig)
+                    ? existingOrg.invitationsConfig
+                    : {}),
+                  ...(input.organization?.invitationsConfig || {}),
+                },
+              }
+            : {}),
+        }
+      : undefined;
+  const mergedRbac =
+    input.rbac || existingRbac
+      ? { ...(existingRbac || {}), ...(input.rbac || {}) }
+      : undefined;
+  const mergedSession =
+    input.session || existingSession
+      ? {
+          ...(existingSession || {}),
+          ...(input.session || {}),
+          ...(input.session?.cookieCache || isPlainObject(existingSession?.cookieCache)
+            ? {
+                cookieCache: {
+                  ...(isPlainObject(existingSession?.cookieCache)
+                    ? existingSession.cookieCache
+                    : {}),
+                  ...(input.session?.cookieCache || {}),
+                },
+              }
+            : {}),
+        }
+      : undefined;
+
   const built = buildAuthData({
-    label: input.label,
-    description: input.description,
+    label: input.label ?? readOptionalString(existing?.data, "label"),
+    description: input.description ?? readOptionalString(existing?.data, "description"),
     framework: matchedFramework.value,
     version: matchedVersion.value,
     plugins: pluginList,
     databaseId,
-    dbAdapter: input.dbAdapter || "drizzle",
+    dbAdapter: input.dbAdapter || readOptionalString(existing?.data, "dbAdapter") || "drizzle",
     tableMappings,
     providers: providersObj,
-    organization: input.organization,
-    rbac: input.rbac,
+    organization: mergedOrganization,
+    rbac: mergedRbac,
     redirects: resolvedRedirects,
-    serviceAuthStrategy: input.serviceAuthStrategy || "auto",
-    trustedOrigins: input.trustedOrigins,
+    serviceAuthStrategy:
+      input.serviceAuthStrategy ||
+      (readOptionalString(existing?.data, "serviceAuthStrategy") as
+        | "auto"
+        | "jwks"
+        | "db"
+        | "http"
+        | undefined) ||
+      "auto",
+    trustedOrigins:
+      input.trustedOrigins ??
+      (Array.isArray(existing?.data?.trustedOrigins)
+        ? existing.data.trustedOrigins.filter((o): o is string => typeof o === "string")
+        : undefined),
   });
+
+  const extraAuthConfig: Record<string, unknown> = {
+    ...(mergedSession ? { session: mergedSession } : {}),
+    ...(input.secondaryStorage || existingSecondaryStorage
+      ? {
+          secondaryStorage: {
+            ...(existingSecondaryStorage || {}),
+            ...(input.secondaryStorage || {}),
+          },
+        }
+      : {}),
+    ...(input.jwtConfig || existingJwtConfig
+      ? {
+          jwtConfig: {
+            ...(existingJwtConfig || {}),
+            ...(input.jwtConfig || {}),
+          },
+        }
+      : {}),
+    ...(input.revocationCheck || existingRevocationCheck
+      ? {
+          revocationCheck: {
+            ...(existingRevocationCheck || {}),
+            ...(input.revocationCheck || {}),
+          },
+        }
+      : {}),
+    ...(input.hooks !== undefined
+      ? { hooks: input.hooks }
+      : Array.isArray(existing?.data?.hooks)
+        ? { hooks: existing.data.hooks }
+        : {}),
+    ...(input.additionalUserTables !== undefined
+      ? { additionalUserTables: input.additionalUserTables }
+      : {}),
+    ...(input.additionalTables !== undefined
+      ? { additionalTables: input.additionalTables }
+      : {}),
+  };
 
   const mergedData = existing
     ? {
         ...existing.data,
         ...built,
+        ...(providersObj ? { providers: providersObj } : { providers: existing.data?.providers ?? built.providers }),
+        ...extraAuthConfig,
         framework: matchedFramework.value,
         provider: matchedFramework.label,
         version: matchedVersion.value,
       }
-    : built;
-  const schemaCheck = authDataSchema.safeParse(mergedData);
+    : {
+        ...built,
+        ...extraAuthConfig,
+      };
+  const schemaCheck = safeParseAuthoritativeNodeData("auth", mergedData, authDataSchema);
   if (!schemaCheck.success) {
     return JSON.stringify({
       ok: false,
@@ -548,14 +708,14 @@ async function runUpsertAuth(
 export const upsertAuthNodeTool = tool(runUpsertAuth, {
   name: "upsert_auth_node",
   description:
-    "Create or update a BetterAuth v1.6 AuthNode (email/password, OAuth providers, magicLink, passkey, twoFactor, RBAC, organizations, JWT/bearer, and all 8 redirect routes). Automatically provisions canonical SchemaView BetterAuth tables/FKs/indexes and wires `auth-out` -> `auth-in` on WebApp.",
+    "Create or update a BetterAuth v1.6 AuthNode matching all AuthConfig sections: providers (emailPassword + password security/rateLimit, OAuth, magicLink, passkey, twoFactor, accountLinking), redirects & trustedOrigins, session (lifetime, cookieCache, token claims), Redis secondaryStorage, jwtConfig, serviceAuthStrategy, revocationCheck, RBAC, organizations & invitationsConfig, plugins, lifecycle hooks, and canonical SchemaView tables/FKs.",
   schema: authInputSchema,
 });
 
 export const configureAuthTool = tool(runUpsertAuth, {
   name: "configure_auth",
   description:
-    "High-level coordinator to configure BetterAuth v1.6 authentication, global RBAC, organizations/org-roles, all auth/post-login/post-signup/sign-out/403/pricing redirects (with auto-linked WebPage IDs), and canonical SchemaView tables + FKs.",
+    "High-level coordinator to configure BetterAuth v1.6 authentication across all AuthConfig sections: providers/password rules/accountLinking, global RBAC, organizations/teams/invitationsConfig, session claims/cookieCache/Redis secondaryStorage/JWKS jwtConfig/revocationCheck, lifecycle hooks, all 8 redirect routes, trustedOrigins, plugins, and canonical SchemaView tables + FKs.",
   schema: authInputSchema,
 });
 

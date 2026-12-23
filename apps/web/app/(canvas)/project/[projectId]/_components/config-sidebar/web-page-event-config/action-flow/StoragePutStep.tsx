@@ -39,8 +39,8 @@ export const StoragePutStep: React.FC<StoragePutStepProps> = ({
 }) => {
   const priorSteps = allSteps.slice(0, stepIndex);
   const mappingCtx = React.useMemo(
-    () => extractPageMappingContext(allNodes, webPageNodeId),
-    [allNodes, webPageNodeId],
+    () => extractPageMappingContext(allNodes, webPageNodeId, [], { actionId }),
+    [allNodes, webPageNodeId, actionId],
   );
 
   // Collect all available storage nodes & buckets on the canvas
@@ -301,7 +301,7 @@ export const StoragePutStep: React.FC<StoragePutStepProps> = ({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="local">Page / Section State</SelectItem>
+                <SelectItem value="local">Section useState</SelectItem>
                 <SelectItem value="store">Zustand Store Variable</SelectItem>
               </SelectContent>
             </Select>

@@ -59,6 +59,41 @@ function rectsEqual(a: MeasuredOverlayRect[], b: MeasuredOverlayRect[]): boolean
   return true;
 }
 
+function resolveVisualBoundsElement(nodeEl: HTMLElement): HTMLElement {
+  if (nodeEl.dataset.studioNodeType !== "component") return nodeEl;
+  const explicit = nodeEl.querySelector(
+    '[data-studio-visual-bounds="true"]',
+  ) as HTMLElement | null;
+  if (explicit && explicit.closest("[data-node-id]") === nodeEl) {
+    const rect = explicit.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      return explicit;
+    }
+  }
+  const brickWrapper = nodeEl.querySelector(
+    '[data-studio-brick-root="true"]',
+  ) as HTMLElement | null;
+  if (brickWrapper && brickWrapper.closest("[data-node-id]") === nodeEl) {
+    if (
+      brickWrapper.children.length === 1 &&
+      brickWrapper.firstElementChild instanceof HTMLElement
+    ) {
+      const inner = brickWrapper.firstElementChild;
+      if (inner.closest("[data-node-id]") === nodeEl) {
+        const innerRect = inner.getBoundingClientRect();
+        if (innerRect.width > 0 && innerRect.height > 0) {
+          return inner;
+        }
+      }
+    }
+    const wrapperRect = brickWrapper.getBoundingClientRect();
+    if (wrapperRect.width > 0 && wrapperRect.height > 0) {
+      return brickWrapper;
+    }
+  }
+  return nodeEl;
+}
+
 function measureTargetInViewport(
   targetEl: HTMLElement,
   viewportEl: HTMLElement,
@@ -66,7 +101,8 @@ function measureTargetInViewport(
   artboardId: string,
   nodeId: string,
 ): MeasuredOverlayRect | null {
-  const targetRect = targetEl.getBoundingClientRect();
+  const measuredEl = resolveVisualBoundsElement(targetEl);
+  const targetRect = measuredEl.getBoundingClientRect();
   if (targetRect.width <= 0 || targetRect.height <= 0) {
     return null;
   }
@@ -300,7 +336,13 @@ export function useStudioOverlayMeasurements({
         const escapedNode = escapeAttrValue(selectedNodeId);
         viewportEl
           .querySelectorAll(`[data-node-id="${escapedNode}"]`)
-          .forEach((el) => resizeObserver?.observe(el));
+          .forEach((el) => {
+            resizeObserver?.observe(el);
+            const visualEl = resolveVisualBoundsElement(el as HTMLElement);
+            if (visualEl !== el) {
+              resizeObserver?.observe(visualEl);
+            }
+          });
       }
       if (hoveredNodeId && hoveredNodeId !== selectedNodeId) {
         const escapedNode = escapeAttrValue(hoveredNodeId);

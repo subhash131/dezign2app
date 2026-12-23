@@ -3,9 +3,12 @@ import { ChatOpenAICompletions } from "@langchain/openai";
 import {
   createChatModel,
   createTieredModels,
+  DEFAULT_MAX_OUTPUT_TOKENS,
   discoverModelsFromEndpoint,
   getConfiguredModelInfo,
+  resolveDefaultMaxTokens,
   resolveLlmConfig,
+  resolveModelMaxOutputTokens,
   resolveThinkingRequestOptions,
 } from "../llmFactory";
 
@@ -16,6 +19,8 @@ const ENV_KEYS = [
   "LLM_FAST_MODEL",
   "LLM_PROVIDER",
   "LLM_STREAM_USAGE",
+  "LLM_THINKING_ENABLED",
+  "LLM_MAX_TOKENS",
   "OPENAI_API_KEY",
   "OPENAI_BASE_URL",
   "OPENAI_API_BASE",
@@ -62,9 +67,13 @@ describe("llmFactory (generic OpenAI-compatible configuration)", () => {
 
     const models = createTieredModels();
     const router = models.router as ChatOpenAICompletions;
+    const verifier = models.verifier as ChatOpenAICompletions;
     const builder = models.builder as ChatOpenAICompletions;
 
     expect(router).toBeInstanceOf(ChatOpenAICompletions);
+    expect(router.streaming).toBe(false);
+    expect(verifier.streaming).toBe(false);
+    expect(builder.streaming).toBe(true);
     expect(router.model).toBe("google/gemini-2.5-flash");
     expect(router.clientConfig.baseURL).toBe("https://openrouter.ai/api/v1");
     expect(builder.model).toBe("anthropic/claude-3.5-sonnet");
@@ -387,5 +396,48 @@ describe("llmFactory (generic OpenAI-compatible configuration)", () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it("reuses DEFAULT_MAX_OUTPUT_TOKENS across roles while clamping capped models", () => {
+    expect(DEFAULT_MAX_OUTPUT_TOKENS).toBe(100_000);
+    expect(resolveModelMaxOutputTokens("openai", "o3")).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
+    expect(resolveModelMaxOutputTokens("openai", "gpt-5")).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
+    expect(resolveModelMaxOutputTokens("openai", "gpt-4o")).toBe(16_384);
+    expect(resolveModelMaxOutputTokens("anthropic", "claude-sonnet-4-20250514")).toBe(64_000);
+    expect(resolveModelMaxOutputTokens("anthropic", "claude-3-5-sonnet-20241022")).toBe(8_192);
+    expect(resolveModelMaxOutputTokens("google", "gemini-2.5-pro")).toBe(65_536);
+    expect(resolveModelMaxOutputTokens("groq", "qwen/qwen3-32b")).toBe(40_960);
+
+    const o3Models = createTieredModels({
+      provider: "openai",
+      model: "o3",
+      fastModel: "o3",
+      apiKey: "sk-test",
+      thinkingEnabled: true,
+    });
+    expect((o3Models.router as ChatOpenAICompletions).maxTokens).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
+    expect((o3Models.chat as ChatOpenAICompletions).maxTokens).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
+    expect((o3Models.verifier as ChatOpenAICompletions).maxTokens).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
+    expect((o3Models.planner as ChatOpenAICompletions).maxTokens).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
+    expect((o3Models.builder as ChatOpenAICompletions).maxTokens).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
+
+    const gpt4oModels = createTieredModels({
+      provider: "openai",
+      model: "gpt-4o",
+      fastModel: "gpt-4o-mini",
+      apiKey: "sk-test",
+      thinkingEnabled: true,
+    });
+    expect((gpt4oModels.router as ChatOpenAICompletions).maxTokens).toBe(16_384);
+    expect((gpt4oModels.builder as ChatOpenAICompletions).maxTokens).toBe(16_384);
+
+    process.env.LLM_MAX_TOKENS = "50000";
+    expect(
+      resolveDefaultMaxTokens("builder", {
+        provider: "openrouter",
+        modelName: "deepseek/deepseek-r1",
+        thinkingEnabled: true,
+      }),
+    ).toBe(50_000);
   });
 });

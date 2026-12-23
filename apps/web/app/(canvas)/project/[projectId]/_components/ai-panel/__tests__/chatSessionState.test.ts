@@ -1,18 +1,23 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import type { Id } from "@workspace/backend/_generated/dataModel";
+import { toast } from "sonner";
 import {
+  AI_ERROR_MESSAGE_PREFIX,
   completeChatSessionStream,
   failChatSessionStream,
+  isAssistantErrorMessage,
   mergeSessionMessages,
   startChatSessionStream,
   stopChatSessionStream,
 } from "../chatSessionState";
+import { parseAssistantMessageSegments } from "../aiMessageUtils";
 import { useCanvasAiAssistant } from "../useCanvasAiAssistant";
 import type { Message } from "../types";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/project/proj_1",
 }));
 
 vi.mock("@xyflow/react", () => ({
@@ -44,15 +49,19 @@ vi.mock("@/lib/ai/engineRouting", () => ({
   }),
 }));
 
-vi.mock("@/lib/stores/backendCanvasStore", () => ({
-  useBackendCanvasStore: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector({
-      nodes: [],
-      edges: [],
-      endpoints: [],
-      events: [],
-    }),
-}));
+vi.mock("@/lib/stores/backendCanvasStore", () => {
+  const state = {
+    nodes: [],
+    edges: [],
+    endpoints: [],
+    events: [],
+  };
+  const useBackendCanvasStore = Object.assign(
+    (selector: (s: Record<string, unknown>) => unknown) => selector(state),
+    { getState: () => state },
+  );
+  return { useBackendCanvasStore };
+});
 
 vi.mock("@/lib/stores/aiModelStore", () => ({
   useAiModelStore: {
@@ -400,5 +409,351 @@ describe("useCanvasAiAssistant session isolation", () => {
         role: "assistant",
       }),
     );
+  });
+
+  it("shows API 500 errors immediately in chat messages, triggers toast.error, persists to Convex, and deduplicates once synced", async () => {
+    const chatA = "chat_err" as Id<"project_chats">;
+    const addMessage = vi.fn().mockResolvedValue("msg_err_1");
+    const createChat = vi.fn();
+    const updateChatTitleMutation = vi.fn().mockResolvedValue(null);
+    const setActiveChatId = vi.fn();
+
+    global.fetch = vi.fn().mockResolvedValue(
+      new Response("Internal Server Error: terminated", {
+        status: 500,
+      }),
+    ) as unknown as typeof fetch;
+
+    const { result, rerender } = renderHook(
+      (props: { persistedMessages: Message[] }) =>
+        useCanvasAiAssistant({
+          projectId: "proj_1",
+          activeChatId: chatA,
+          activeSessionKey: chatA,
+          setActiveChatId,
+          convexMessages: [],
+          persistedMessages: props.persistedMessages,
+          createChat,
+          addMessage,
+          updateChatTitleMutation,
+        }),
+      {
+        initialProps: {
+          persistedMessages: [] as Message[],
+        },
+      },
+    );
+
+    act(() => {
+      result.current.setInput("help me create a slack like app");
+    });
+
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+
+    const expectedErrorFragment =
+      "API request failed (500): Internal Server Error: terminated";
+    expect(result.current.isLoading).toBe(false);
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.stringContaining(expectedErrorFragment),
+    );
+    expect(addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: chatA,
+        role: "assistant",
+        content: `${AI_ERROR_MESSAGE_PREFIX} ${expectedErrorFragment}`,
+      }),
+    );
+
+    // Immediately visible in chat UI before Convex subscription updates persistedMessages
+    const errMsgsBeforeSync = result.current.messages.filter((m) =>
+      isAssistantErrorMessage(m),
+    );
+    expect(errMsgsBeforeSync).toHaveLength(1);
+    expect(errMsgsBeforeSync[0]?.content).toContain(expectedErrorFragment);
+
+    // Once Convex pushes the persisted user + assistant error messages, there is no duplicate
+    rerender({
+      persistedMessages: [
+        {
+          id: "u1" as Id<"project_chat_messages">,
+          role: "user",
+          content: "help me create a slack like app",
+        },
+        {
+          id: "a1" as Id<"project_chat_messages">,
+          role: "assistant",
+          content: `${AI_ERROR_MESSAGE_PREFIX} ${expectedErrorFragment}`,
+        },
+      ],
+    });
+
+    const errMsgsAfterSync = result.current.messages.filter((m) =>
+      isAssistantErrorMessage(m),
+    );
+    expect(errMsgsAfterSync).toHaveLength(1);
+    expect(errMsgsAfterSync[0]?.id).toBe("a1");
+  });
+
+  it("tracks live agent_event orchestrator and subagent steps with nested tools during streaming", async () => {
+    const chatA = "chat_trace" as Id<"project_chats">;
+    const addMessage = vi.fn().mockResolvedValue("msg_trace_1");
+    const createChat = vi.fn();
+    const updateChatTitleMutation = vi.fn().mockResolvedValue(null);
+    const setActiveChatId = vi.fn();
+    let ctrlRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const encoder = new TextEncoder();
+
+    global.fetch = vi.fn().mockImplementation(() => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          ctrlRef = controller;
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "application/x-ndjson" },
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const { result } = renderHook(() =>
+      useCanvasAiAssistant({
+        projectId: "proj_1",
+        activeChatId: chatA,
+        activeSessionKey: chatA,
+        setActiveChatId,
+        convexMessages: [],
+        persistedMessages: [],
+        createChat,
+        addMessage,
+        updateChatTitleMutation,
+      }),
+    );
+
+    act(() => {
+      result.current.setInput("Build Slack schema");
+    });
+
+    await act(async () => {
+      void result.current.handleSubmit();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(ctrlRef).not.toBeNull());
+
+    act(() => {
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "agent_event",
+            phase: "start",
+            id: "agent_1_databaseAgent",
+            agent: "databaseAgent",
+            label: "Database Specialist",
+            isSubagent: true,
+            detail: "Create workspace and message tables",
+          })}\n`,
+        ),
+      );
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "tool_call",
+            id: "tc_1",
+            name: "upsert_database_and_entity",
+            message: "Schema DB/Entity: workspaces, messages",
+            agentStepId: "agent_1_databaseAgent",
+          })}\n`,
+        ),
+      );
+    });
+
+    await vi.waitFor(() =>
+      expect(result.current.streamingStatus).toBe("Applying: upsert_database_and_entity..."),
+    );
+
+    const assistantMsg = result.current.messages.find(
+      (m) => m.role === "assistant",
+    );
+    const midSegments = parseAssistantMessageSegments(
+      assistantMsg?.content ?? "",
+    );
+    expect(midSegments[0]).toEqual({
+      kind: "trace",
+      steps: [
+        expect.objectContaining({
+          id: "agent_1_databaseAgent",
+          label: "Database Specialist",
+          status: "running",
+          isSubagent: true,
+          tools: [
+            expect.objectContaining({
+              id: "tc_1",
+              name: "upsert_database_and_entity",
+              status: "running",
+            }),
+          ],
+        }),
+      ],
+    });
+
+    await act(async () => {
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "tool_result",
+            id: "tc_1",
+            name: "upsert_database_and_entity",
+            message: "Schema DB/Entity: workspaces, messages",
+            status: "success",
+            agentStepId: "agent_1_databaseAgent",
+          })}\n`,
+        ),
+      );
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "agent_event",
+            phase: "end",
+            id: "agent_1_databaseAgent",
+            agent: "databaseAgent",
+            label: "Database Specialist",
+            isSubagent: true,
+            status: "done",
+            summary: "Created 2 PostgreSQL tables",
+          })}\n`,
+        ),
+      );
+      ctrlRef!.close();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(result.current.isLoading).toBe(false));
+    const finalSegments = parseAssistantMessageSegments(
+      addMessage.mock.calls.at(-1)?.[0]?.content ?? "",
+    );
+    expect(finalSegments[0]).toEqual({
+      kind: "trace",
+      steps: [
+        expect.objectContaining({
+          id: "agent_1_databaseAgent",
+          status: "done",
+          summary: "Created 2 PostgreSQL tables",
+          tools: [
+            expect.objectContaining({
+              id: "tc_1",
+              status: "done",
+            }),
+          ],
+        }),
+      ],
+    });
+  });
+
+  it("updates streamingStatus on status events and resets trace when resetTrace is true", async () => {
+    const chatRetry = "chat_retry" as Id<"project_chats">;
+    const encoder = new TextEncoder();
+    let ctrlRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+    global.fetch = vi.fn().mockImplementation(() => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          ctrlRef = controller;
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "application/x-ndjson" },
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const addMessage = vi.fn().mockResolvedValue("msg_retry_ok");
+    const { result } = renderHook(() =>
+      useCanvasAiAssistant({
+        projectId: "proj_1",
+        activeChatId: chatRetry,
+        activeSessionKey: chatRetry,
+        persistedMessages: [],
+        convexMessages: [],
+        setActiveChatId: vi.fn(),
+        createChat: vi.fn(),
+        updateChatTitleMutation: vi.fn().mockResolvedValue(null),
+        addMessage,
+      }),
+    );
+
+    await act(async () => {
+      void result.current.handleSubmit(undefined, "Design the app");
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(ctrlRef).not.toBeNull());
+
+    await act(async () => {
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "agent_event",
+            phase: "start",
+            id: "agent_1_miniDesignAgent",
+            agent: "miniDesignAgent",
+            label: "Design Planner",
+            isSubagent: false,
+          })}\n`,
+        ),
+      );
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "agent_event",
+            phase: "end",
+            id: "agent_1_miniDesignAgent",
+            agent: "miniDesignAgent",
+            label: "Design Planner",
+            isSubagent: false,
+            status: "error",
+          })}\n`,
+        ),
+      );
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "status",
+            message: "Model unavailable, trying again (1/2)...",
+            resetTrace: true,
+          })}\n`,
+        ),
+      );
+    });
+
+    await vi.waitFor(() =>
+      expect(result.current.streamingStatus).toBe(
+        "Model unavailable, trying again (1/2)...",
+      ),
+    );
+
+    await act(async () => {
+      ctrlRef!.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: "text",
+            content: "### Design: Recovered",
+          })}\n`,
+        ),
+      );
+      ctrlRef!.close();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(addMessage).toHaveBeenCalledWith({
+      chatId: chatRetry,
+      role: "assistant",
+      content: "### Design: Recovered",
+    });
   });
 });

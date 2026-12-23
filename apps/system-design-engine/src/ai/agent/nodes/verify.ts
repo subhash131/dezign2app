@@ -12,13 +12,12 @@ import {
 } from "../../state";
 import { SupportedChatModel } from "../../llmFactory";
 import { buildVerificationPrompt } from "../../prompts";
+import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import {
-  fetchCanvasElements,
-  fetchTargetedCanvasElements,
-  fetchTransformerTestCases,
   formatSnapshotCanvasState,
   formatToolErrorSummary,
   getConvexClient,
+  fetchTransformerTestCases,
   syncTransformerTestCases,
 } from "../../utils";
 import { executeTransformerTests } from "../../tools/transformerRunner";
@@ -33,7 +32,13 @@ import {
   finalizeDirectEditStepsAfterVerify,
   formatDirectEditPlanDirective,
 } from "../directEditPlanner";
+import {
+  getActiveFeatureProgress,
+  markFeatureCompletedInPlan,
+} from "../featureSlices";
 import { getReferenceParentNodeId } from "../../tools/nodes";
+import { snapshotToCanvasRecords } from "../../tools";
+import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
 
 export const MAX_VERIFY_RETRIES = 2;
 
@@ -51,6 +56,9 @@ const NON_GAP_PLACEHOLDER_RE =
 
 const READ_ONLY_TOOL_NAMES = new Set([
   "inspect_canvas_graph",
+  "query_canvas_nodes",
+  "get_node_details",
+  "traverse_canvas_graph",
   "search_npm_packages",
   "run_transformer_tests",
 ]);
@@ -269,7 +277,11 @@ export function createVerifyNode(llm: SupportedChatModel) {
   ): Promise<VerifyNodeResult> => {
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const req = state.requirements ?? DEFAULT_REQUIREMENTS;
-    const latestUserMessage = getEffectiveUserRequestText(state.messages);
+    const rawEffectiveRequest = getEffectiveUserRequestText(state.messages);
+    const latestUserMessage =
+      state.directCanvasEdit && state.activeSpecialistTask?.instruction?.trim()
+        ? state.activeSpecialistTask.instruction.trim()
+        : rawEffectiveRequest;
 
     const recentToolMsgs = state.messages
       .slice(-12)
@@ -287,6 +299,12 @@ export function createVerifyNode(llm: SupportedChatModel) {
       Boolean(state.directCanvasEdit) &&
       (turnToolMsgs.length > 0 || hasPendingPlannedMutations) &&
       mutatingSuccessCount === 0;
+    const zeroMutationInApprovedBuild =
+      !state.directCanvasEdit &&
+      plan.status === "approved" &&
+      mutatingSuccessCount === 0;
+    const zeroMutationFailure =
+      zeroMutationInDirectEdit || zeroMutationInApprovedBuild;
     const recentToolOutput = recentToolMsgs
       .map((m) =>
         typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""),
@@ -305,15 +323,19 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const convex = hasConvex ? getConvexClient(state) : null;
 
     if (convex && state.projectId) {
-      const hasTargetedRefs = refs.length > 0;
-      const snapshot = hasTargetedRefs
-        ? await fetchTargetedCanvasElements(
-            convex,
-            state.projectId,
-            groupContextReferencesToQueryInput(refs),
-          )
-        : await fetchCanvasElements(convex, state.projectId);
-      currentCanvasState = formatSnapshotCanvasState(snapshot);
+      const fresh = await ensureFreshCanvasSnapshot(state);
+      const snapshot = fresh.snapshot!;
+      currentCanvasState = formatSnapshotCanvasState(snapshot, {
+        includeToon: false,
+      });
+      const studioSummary = await fetchStudioSummaryBlock({
+        convex,
+        projectId: state.projectId,
+        nodes: snapshotToCanvasRecords(snapshot).nodes,
+      });
+      if (studioSummary) {
+        currentCanvasState = `${currentCanvasState}${studioSummary}`;
+      }
       const liveNodeIds = new Set(snapshot.rawNodes.map((n) => n.nodeId));
       for (const ref of refs) {
         const parentId = getReferenceParentNodeId(ref);
@@ -495,6 +517,12 @@ export function createVerifyNode(llm: SupportedChatModel) {
       state.directEditPlan && state.directEditPlan.length > 0
         ? formatDirectEditPlanDirective(state.directEditPlan)
         : "";
+    const featureProgress =
+      !state.directCanvasEdit && plan.status === "approved"
+        ? getActiveFeatureProgress(plan.content, latestUserMessage)
+        : null;
+    const activeFeature = featureProgress?.activeFeature ?? null;
+    const remainingFeatures = featureProgress?.remainingFeatures ?? [];
     const verificationPrompt = new SystemMessage(
       buildVerificationPrompt({
         latestUserMessage,
@@ -509,6 +537,8 @@ export function createVerifyNode(llm: SupportedChatModel) {
         isDirectCanvasEdit: state.directCanvasEdit,
         referencedEntities: state.referencedEntities,
         directEditPlanDirective,
+        activeFeature,
+        remainingFeatures,
       }),
     );
 
@@ -565,7 +595,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
         missingItems.push("One or more tool calls in this turn returned an error.");
       }
     }
-    if (zeroMutationInDirectEdit) {
+    if (zeroMutationFailure) {
       const noOpMsg =
         "No canvas mutation succeeded in this turn; the requested change was not applied to the live canvas.";
       if (!missingItems.includes(noOpMsg)) {
@@ -578,28 +608,24 @@ export function createVerifyNode(llm: SupportedChatModel) {
       parsed?.passed === false &&
       parsed.hadOnlyNonePlaceholder &&
       !hasTrailingToolFailure &&
-      !zeroMutationInDirectEdit &&
+      !zeroMutationFailure &&
       auditWarnings.length === 0 &&
       !hasMissingParent
         ? true
-        : (parsed?.passed ??
-          (!hasTrailingToolFailure &&
-            !zeroMutationInDirectEdit &&
-            auditWarnings.length === 0 &&
-            !hasMissingParent));
+        : (parsed?.passed ?? false);
 
     const passed =
       llmPassed &&
       auditWarnings.length === 0 &&
       !hasTrailingToolFailure &&
-      !zeroMutationInDirectEdit &&
+      !zeroMutationFailure &&
       !hasMissingParent;
 
     const summary = hasMissingParent
       ? "Verification failed: a parent node was deleted when only a child sub-item was targeted."
       : hasTrailingToolFailure && !passed
         ? "One or more canvas tool calls failed, so the requested update could not be completed."
-        : zeroMutationInDirectEdit && !passed
+        : zeroMutationFailure && !passed
           ? "No canvas mutation succeeded in this turn, so the requested update was not applied."
           : parsed?.summary ||
             (passed
@@ -675,8 +701,16 @@ export function createVerifyNode(llm: SupportedChatModel) {
 
     type ValidStatus = Exclude<ImplementationPlanState["status"], "none">;
     let nextStatus: ValidStatus | "none" = plan.status;
+    let nextContent = plan.content;
     if (!state.directCanvasEdit && plan.status === "approved") {
-      nextStatus = "edges_built";
+      if (activeFeature) {
+        nextContent = markFeatureCompletedInPlan(plan.content, activeFeature);
+        const afterProgress = getActiveFeatureProgress(nextContent);
+        nextStatus =
+          afterProgress.pendingFeatures.length > 0 ? "approved" : "edges_built";
+      } else {
+        nextStatus = "edges_built";
+      }
     }
 
     const cleanSummary = summary
@@ -705,8 +739,15 @@ export function createVerifyNode(llm: SupportedChatModel) {
       },
     };
 
-    if (nextStatus !== plan.status && nextStatus !== "none") {
-      const nextPlan: ImplementationPlanState = { ...plan, status: nextStatus };
+    if (
+      (nextStatus !== plan.status || nextContent !== plan.content) &&
+      nextStatus !== "none"
+    ) {
+      const nextPlan: ImplementationPlanState = {
+        ...plan,
+        content: nextContent,
+        status: nextStatus,
+      };
       update.implementationPlan = nextPlan;
       if (convex && state.projectId) {
         try {

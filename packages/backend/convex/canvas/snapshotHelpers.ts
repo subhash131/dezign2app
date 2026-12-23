@@ -7,7 +7,7 @@ import type {
   IdentityProvider,
   SimulationTestCase,
 } from "@workspace/canvas/types";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 
 export type WireSnapshotNode = {
@@ -54,6 +54,16 @@ export type WireSnapshotTestCase = {
   data: SimulationTestCase;
 };
 
+export type WireSnapshotStudioDocument = Omit<
+  Doc<"webpage_studio_documents">,
+  "_id" | "_creationTime" | "projectId"
+>;
+
+export type WireSnapshotStudioNode = Omit<
+  Doc<"webpage_studio_nodes">,
+  "_id" | "_creationTime" | "projectId"
+>;
+
 export type WireSnapshot = {
   nodes: WireSnapshotNode[];
   edges: WireSnapshotEdge[];
@@ -61,6 +71,8 @@ export type WireSnapshot = {
   events: WireSnapshotEvent[];
   identityProviders: WireSnapshotIdentityProvider[];
   testCases: WireSnapshotTestCase[];
+  studioDocuments?: WireSnapshotStudioDocument[];
+  studioNodes?: WireSnapshotStudioNode[];
 };
 
 export type AiCheckpointChangeSummary = {
@@ -73,6 +85,7 @@ export type AiCheckpointChangeSummary = {
   eventsChanged: number;
   identityProvidersChanged: number;
   testCasesChanged: number;
+  studioChanged?: number;
 };
 
 export type AiCheckpointChangedNode = {
@@ -89,7 +102,7 @@ export type AiCheckpointChangeEntry = {
 };
 
 export type AiCheckpointChangeDetail = {
-  kind: "node" | "edge" | "endpoint" | "event" | "identityProvider" | "testCase";
+  kind: "node" | "edge" | "endpoint" | "event" | "identityProvider" | "testCase" | "studio";
   targetId: string;
   label: string;
   subType?: string;
@@ -135,6 +148,16 @@ export async function collectCanvasSnapshot(
     .withIndex("by_project", (q) => q.eq("projectId", projectId))
     .collect();
 
+  const rawStudioDocs = await ctx.db
+    .query("webpage_studio_documents")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+
+  const rawStudioNodes = await ctx.db
+    .query("webpage_studio_nodes")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .collect();
+
   return {
     nodes: rawNodes.map((n) => ({
       nodeId: n.nodeId,
@@ -174,6 +197,20 @@ export async function collectCanvasSnapshot(
       testCaseId: tc.testCaseId,
       data: tc.data,
     })),
+    studioDocuments: rawStudioDocs.map((doc): WireSnapshotStudioDocument => {
+      const { _id, _creationTime, projectId: _pid, ...fields } = doc;
+      void _id;
+      void _creationTime;
+      void _pid;
+      return fields;
+    }),
+    studioNodes: rawStudioNodes.map((row): WireSnapshotStudioNode => {
+      const { _id, _creationTime, projectId: _pid, ...fields } = row;
+      void _id;
+      void _creationTime;
+      void _pid;
+      return fields;
+    }),
   };
 }
 
@@ -181,7 +218,12 @@ export async function applyCanvasSnapshot(
   ctx: MutationCtx,
   projectId: Id<"projects">,
   snapshot: WireSnapshot,
-): Promise<{ deletedNodesCount: number; deletedEdgesCount: number }> {
+): Promise<{
+  deletedNodesCount: number;
+  deletedEdgesCount: number;
+  restoredStudioDocsCount: number;
+  restoredStudioNodesCount: number;
+}> {
   const currentNodes = await ctx.db
     .query("canvas_backend_nodes")
     .withIndex("by_project", (q) => q.eq("projectId", projectId))
@@ -292,9 +334,53 @@ export async function applyCanvasSnapshot(
     });
   }
 
+  const now = Date.now();
+  let restoredStudioDocsCount = 0;
+  let restoredStudioNodesCount = 0;
+
+  // Only replace Studio tables when the snapshot explicitly captured them
+  // so legacy checkpoints/versions never wipe out Webpage Studio designs.
+  if (snapshot.studioDocuments !== undefined) {
+    const currentStudioDocs = await ctx.db
+      .query("webpage_studio_documents")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect();
+    for (const doc of currentStudioDocs) {
+      await ctx.db.delete(doc._id);
+    }
+    for (const doc of snapshot.studioDocuments) {
+      await ctx.db.insert("webpage_studio_documents", {
+        ...doc,
+        projectId,
+        updatedAt: Math.max(now, doc.updatedAt ?? 0),
+      });
+      restoredStudioDocsCount++;
+    }
+  }
+
+  if (snapshot.studioNodes !== undefined) {
+    const currentStudioNodes = await ctx.db
+      .query("webpage_studio_nodes")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect();
+    for (const row of currentStudioNodes) {
+      await ctx.db.delete(row._id);
+    }
+    for (const row of snapshot.studioNodes) {
+      await ctx.db.insert("webpage_studio_nodes", {
+        ...row,
+        projectId,
+        updatedAt: Math.max(now, row.updatedAt ?? 0),
+      });
+      restoredStudioNodesCount++;
+    }
+  }
+
   return {
     deletedNodesCount: currentNodes.length,
     deletedEdgesCount: currentEdges.length,
+    restoredStudioDocsCount,
+    restoredStudioNodesCount,
   };
 }
 
@@ -472,12 +558,34 @@ function collectValueDiffEntries(
   });
 }
 
+function stripTransientNodeData(data: unknown): Record<string, unknown> {
+  if (!isPlainRecord(data)) return {};
+  const { aiEditing: _aiEditing, ...rest } = data;
+  void _aiEditing;
+  return rest;
+}
+
+function stripUpdatedAt<T extends { updatedAt?: number }>(
+  item: T,
+): Omit<T, "updatedAt"> {
+  const { updatedAt: _updatedAt, ...rest } = item;
+  void _updatedAt;
+  return rest;
+}
+
 function buildNodeDiffEntries(
   prevNode: WireSnapshotNode,
   currNode: { data?: unknown },
 ): AiCheckpointChangeEntry[] {
   const entries: AiCheckpointChangeEntry[] = [];
-  collectValueDiffEntries(prevNode.data ?? {}, currNode.data ?? {}, "", entries, 0, 14);
+  collectValueDiffEntries(
+    stripTransientNodeData(prevNode.data),
+    stripTransientNodeData(currNode.data),
+    "",
+    entries,
+    0,
+    14,
+  );
   return entries;
 }
 
@@ -509,6 +617,8 @@ export function computeDetailedCanvasDiff(
     events: Array<{ nodeId: string; eventId: string; variant: string; data: unknown }>;
     identityProviders: Array<{ nodeId: string; providerId: string; data: unknown }>;
     testCases: Array<{ testCaseId: string; data: unknown }>;
+    studioDocuments?: WireSnapshotStudioDocument[];
+    studioNodes?: WireSnapshotStudioNode[];
   },
 ): {
   summary: AiCheckpointChangeSummary;
@@ -558,7 +668,8 @@ export function computeDetailedCanvasDiff(
       }
     } else {
       const dataChanged =
-        JSON.stringify(prevNode.data) !== JSON.stringify(currNode.data);
+        JSON.stringify(stripTransientNodeData(prevNode.data)) !==
+        JSON.stringify(stripTransientNodeData(currNode.data));
       if (dataChanged) {
         nodesModified++;
         changedNodeIds.add(nodeId);
@@ -731,8 +842,164 @@ export function computeDetailedCanvasDiff(
     (tc) => tc.data,
   );
 
-  // Also surface parent nodes whose sub-records (endpoints/events/idps) changed when the node doc itself didn't
-  const subRecordTouchedNodeIds = new Set<string>();
+  let studioChanged = 0;
+  const studioTouchedNodeIds = new Set<string>();
+  const shouldDiffStudioDocs =
+    before.studioDocuments !== undefined || after.studioDocuments !== undefined;
+  const shouldDiffStudioNodes =
+    before.studioNodes !== undefined || after.studioNodes !== undefined;
+
+  if (shouldDiffStudioDocs) {
+    const beforeDocMap = new Map(
+      (before.studioDocuments || []).map((d) => [d.nodeId, d]),
+    );
+    const afterDocMap = new Map(
+      (after.studioDocuments || []).map((d) => [d.nodeId, d]),
+    );
+
+    for (const [docNodeId, currDoc] of afterDocMap) {
+      const prevDoc = beforeDocMap.get(docNodeId);
+      const currComp = stripUpdatedAt(currDoc);
+      const prevComp = prevDoc ? stripUpdatedAt(prevDoc) : undefined;
+      if (!prevComp) {
+        studioChanged++;
+        studioTouchedNodeIds.add(docNodeId);
+        if (changeDetails.length < MAX_DETAILS) {
+          const parentNode = afterNodesMap.get(docNodeId) ?? beforeNodesMap.get(docNodeId);
+          changeDetails.push({
+            kind: "studio",
+            targetId: docNodeId,
+            label: parentNode ? readNodeDisplayLabel(parentNode) : docNodeId,
+            subType: currDoc.docType === "webapp" ? "theme/components" : "studioDoc",
+            action: "added",
+            entries: [{ path: "studioDoc", now: formatDiffValuePreview(currComp) }],
+          });
+        }
+      } else if (JSON.stringify(prevComp) !== JSON.stringify(currComp)) {
+        studioChanged++;
+        studioTouchedNodeIds.add(docNodeId);
+        if (changeDetails.length < MAX_DETAILS) {
+          const entries: AiCheckpointChangeEntry[] = [];
+          collectValueDiffEntries(prevComp, currComp, "", entries, 0, 12);
+          if (entries.length > 0) {
+            const parentNode = afterNodesMap.get(docNodeId) ?? beforeNodesMap.get(docNodeId);
+            changeDetails.push({
+              kind: "studio",
+              targetId: docNodeId,
+              label: parentNode ? readNodeDisplayLabel(parentNode) : docNodeId,
+              subType: currDoc.docType === "webapp" ? "theme/components" : "studioDoc",
+              action: "modified",
+              entries,
+            });
+          }
+        }
+      }
+    }
+
+    for (const [docNodeId, prevDoc] of beforeDocMap) {
+      if (afterDocMap.has(docNodeId)) continue;
+      studioChanged++;
+      studioTouchedNodeIds.add(docNodeId);
+      if (changeDetails.length < MAX_DETAILS) {
+        const parentNode = afterNodesMap.get(docNodeId) ?? beforeNodesMap.get(docNodeId);
+        changeDetails.push({
+          kind: "studio",
+          targetId: docNodeId,
+          label: parentNode ? readNodeDisplayLabel(parentNode) : docNodeId,
+          subType: prevDoc.docType === "webapp" ? "theme/components" : "studioDoc",
+          action: "deleted",
+          entries: [
+            { path: "studioDoc", previous: formatDiffValuePreview(stripUpdatedAt(prevDoc)) },
+          ],
+        });
+      }
+    }
+  }
+
+  if (shouldDiffStudioNodes) {
+    const beforeStudioNodeMap = new Map(
+      (before.studioNodes || []).map((sn) => [sn.nodeId, sn]),
+    );
+    const afterStudioNodeMap = new Map(
+      (after.studioNodes || []).map((sn) => [sn.nodeId, sn]),
+    );
+
+    for (const [snId, currSn] of afterStudioNodeMap) {
+      const prevSn = beforeStudioNodeMap.get(snId);
+      const currComp = stripUpdatedAt(currSn);
+      const prevComp = prevSn ? stripUpdatedAt(prevSn) : undefined;
+      if (!prevComp) {
+        studioChanged++;
+        studioTouchedNodeIds.add(currSn.pageNodeId);
+        if (changeDetails.length < MAX_DETAILS) {
+          changeDetails.push({
+            kind: "studio",
+            targetId: snId,
+            label: currSn.name || currSn.label || currSn.componentType || snId,
+            subType: currSn.componentType || currSn.nodeType,
+            action: "added",
+            entries: [
+              {
+                path: "studioNode",
+                now: formatDiffValuePreview({
+                  name: currSn.name,
+                  nodeType: currSn.nodeType,
+                  componentType: currSn.componentType,
+                  label: currSn.label,
+                }),
+              },
+            ],
+          });
+        }
+      } else if (JSON.stringify(prevComp) !== JSON.stringify(currComp)) {
+        studioChanged++;
+        studioTouchedNodeIds.add(currSn.pageNodeId);
+        if (changeDetails.length < MAX_DETAILS) {
+          const entries: AiCheckpointChangeEntry[] = [];
+          collectValueDiffEntries(prevComp, currComp, "", entries, 0, 12);
+          if (entries.length > 0) {
+            changeDetails.push({
+              kind: "studio",
+              targetId: snId,
+              label: currSn.name || currSn.label || currSn.componentType || snId,
+              subType: currSn.componentType || currSn.nodeType,
+              action: "modified",
+              entries,
+            });
+          }
+        }
+      }
+    }
+
+    for (const [snId, prevSn] of beforeStudioNodeMap) {
+      if (afterStudioNodeMap.has(snId)) continue;
+      studioChanged++;
+      studioTouchedNodeIds.add(prevSn.pageNodeId);
+      if (changeDetails.length < MAX_DETAILS) {
+        changeDetails.push({
+          kind: "studio",
+          targetId: snId,
+          label: prevSn.name || prevSn.label || prevSn.componentType || snId,
+          subType: prevSn.componentType || prevSn.nodeType,
+          action: "deleted",
+          entries: [
+            {
+              path: "studioNode",
+              previous: formatDiffValuePreview({
+                name: prevSn.name,
+                nodeType: prevSn.nodeType,
+                componentType: prevSn.componentType,
+                label: prevSn.label,
+              }),
+            },
+          ],
+        });
+      }
+    }
+  }
+
+  // Also surface parent nodes whose sub-records (endpoints/events/idps/studio) changed when the node doc itself didn't
+  const subRecordTouchedNodeIds = new Set<string>(studioTouchedNodeIds);
   if (endpointsChanged > 0) {
     const beforeEp = new Map((before.endpoints || []).map((e) => [`${e.nodeId}::${e.endpointId}`, JSON.stringify(e.data)]));
     const afterEp = new Map((after.endpoints || []).map((e) => [`${e.nodeId}::${e.endpointId}`, JSON.stringify(e.data)]));
@@ -777,6 +1044,7 @@ export function computeDetailedCanvasDiff(
     eventsChanged,
     identityProvidersChanged,
     testCasesChanged,
+    ...(studioChanged > 0 ? { studioChanged } : {}),
   };
 
   const hasChanges =
@@ -788,7 +1056,81 @@ export function computeDetailedCanvasDiff(
     endpointsChanged > 0 ||
     eventsChanged > 0 ||
     identityProvidersChanged > 0 ||
-    testCasesChanged > 0;
+    testCasesChanged > 0 ||
+    studioChanged > 0;
 
   return { summary, changedNodes, changeDetails, hasChanges };
+}
+
+/**
+ * Increments `projects.canvasRevision` (monotonic revision counter) on any canvas mutation
+ * so readers/agents can detect manual UI edits or tool writes in O(1) without refetching all elements.
+ */
+export async function bumpCanvasRevision(
+  ctx: MutationCtx,
+  projectId: Id<"projects">,
+): Promise<number> {
+  const project = await ctx.db.get(projectId);
+  if (!project) return 0;
+  const nextRevision = (project.canvasRevision ?? 0) + 1;
+  await ctx.db.patch(projectId, {
+    canvasRevision: nextRevision,
+    updatedAt: Date.now(),
+  });
+  return nextRevision;
+}
+
+export async function saveAutoSafetyVersion(
+  ctx: MutationCtx,
+  params: {
+    projectId: Id<"projects">;
+    identity: {
+      subject: string;
+      name?: string;
+      nickname?: string;
+      email?: string;
+      pictureUrl?: string;
+    };
+    title: string;
+    description: string;
+    currentSnapshot: Awaited<ReturnType<typeof collectCanvasSnapshot>>;
+    deletedNodesCount: number;
+    deletedEdgesCount: number;
+  },
+): Promise<number> {
+  const latestVersion = await ctx.db
+    .query("project_versions")
+    .withIndex("by_project", (q) => q.eq("projectId", params.projectId))
+    .order("desc")
+    .first();
+  const nextVersionNumber = latestVersion ? latestVersion.versionNumber + 1 : 1;
+  const authorId = params.identity.subject;
+  const authorName =
+    params.identity.name ??
+    params.identity.nickname ??
+    params.identity.email ??
+    "Collaborator";
+  const authorAvatar = params.identity.pictureUrl;
+
+  await ctx.db.insert("project_versions", {
+    projectId: params.projectId,
+    versionNumber: nextVersionNumber,
+    title: params.title,
+    description: params.description,
+    authorId,
+    authorName,
+    authorAvatar,
+    snapshotJson: JSON.stringify(params.currentSnapshot),
+    changeSummary: {
+      nodesAdded: params.currentSnapshot.nodes.length,
+      nodesModified: 0,
+      nodesDeleted: params.deletedNodesCount,
+      edgesAdded: params.currentSnapshot.edges.length,
+      edgesDeleted: params.deletedEdgesCount,
+    },
+    isAutoSave: true,
+    createdAt: Date.now(),
+  });
+
+  return nextVersionNumber;
 }

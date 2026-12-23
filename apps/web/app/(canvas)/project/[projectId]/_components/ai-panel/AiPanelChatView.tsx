@@ -2,6 +2,7 @@
 
 import React, { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import {
+  AlertCircle,
   Send,
   Sparkles,
   Square,
@@ -13,7 +14,6 @@ import {
   ChevronRight,
   LocateFixed,
   Play,
-  RotateCcw,
 } from "lucide-react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
@@ -43,12 +43,14 @@ import {
 import { isAssistantErrorMessage } from "./chatSessionState";
 import { ToolActivityGroup } from "./ToolActivityGroup";
 import { PlanStepsCard } from "./PlanStepsCard";
+import { AgentTraceCard } from "./AgentTraceCard";
 import { MermaidDiagram } from "./MermaidDiagram";
 import {
   AiModelSelector,
   AiThinkingToggle,
 } from "./AiModelSelector";
 import { NodeMentionPopover } from "./NodeMentionPopover";
+import { MessageCheckpointBar } from "./MessageCheckpointBar";
 import {
   applyMentionSelection,
   buildMentionNodeTree,
@@ -70,8 +72,11 @@ interface AiPanelChatViewProps {
   edgeCount?: number;
   checkpointsByMessageId?: Record<string, AiChatCheckpoint>;
   latestActiveCheckpointId?: Id<"project_ai_checkpoints">;
+  nextRedoCheckpointId?: Id<"project_ai_checkpoints">;
   revertingCheckpointId?: string | null;
+  redoingCheckpointId?: string | null;
   onRevertCheckpoint?: (checkpointId: Id<"project_ai_checkpoints">) => void;
+  onRedoCheckpoint?: (checkpointId: Id<"project_ai_checkpoints">) => void;
   onAutoLayout?: () => void;
   onSubmit: (
     e?: React.FormEvent | React.KeyboardEvent,
@@ -82,233 +87,7 @@ interface AiPanelChatViewProps {
   onStop: () => void;
 }
 
-function MessageCheckpointBar({
-  checkpoint,
-  isLatestActive,
-  isReverting,
-  isDisabled,
-  onRevert,
-}: {
-  checkpoint: AiChatCheckpoint;
-  isLatestActive: boolean;
-  isReverting: boolean;
-  isDisabled: boolean;
-  onRevert: () => void;
-}) {
-  const [showDiff, setShowDiff] = useState(false);
-  const s = checkpoint.changeSummary;
-  const stats: Array<{ label: string; className: string }> = [];
-  if (s.nodesAdded > 0) {
-    stats.push({
-      label: `+${s.nodesAdded} ${s.nodesAdded === 1 ? "node" : "nodes"}`,
-      className: "text-emerald-600 dark:text-emerald-400",
-    });
-  }
-  if (s.nodesModified > 0) {
-    stats.push({
-      label: `~${s.nodesModified} modified`,
-      className: "text-amber-600 dark:text-amber-400",
-    });
-  }
-  if (s.nodesDeleted > 0) {
-    stats.push({
-      label: `-${s.nodesDeleted} deleted`,
-      className: "text-rose-600 dark:text-rose-400",
-    });
-  }
-  if (s.edgesAdded > 0) {
-    stats.push({
-      label: `+${s.edgesAdded} ${s.edgesAdded === 1 ? "edge" : "edges"}`,
-      className: "text-sky-600 dark:text-sky-400",
-    });
-  }
-  if (s.edgesDeleted > 0) {
-    stats.push({
-      label: `-${s.edgesDeleted} ${s.edgesDeleted === 1 ? "edge" : "edges"}`,
-      className: "text-rose-500 dark:text-rose-400",
-    });
-  }
-  if (s.endpointsChanged > 0) {
-    stats.push({
-      label: `~${s.endpointsChanged} ${s.endpointsChanged === 1 ? "endpoint" : "endpoints"}`,
-      className: "text-blue-600 dark:text-blue-400",
-    });
-  }
-  if (s.eventsChanged > 0) {
-    stats.push({
-      label: `~${s.eventsChanged} ${s.eventsChanged === 1 ? "event" : "events"}`,
-      className: "text-orange-600 dark:text-orange-400",
-    });
-  }
-  if (s.identityProvidersChanged > 0) {
-    stats.push({
-      label: `~${s.identityProvidersChanged} auth`,
-      className: "text-emerald-600 dark:text-emerald-400",
-    });
-  }
-  if (s.testCasesChanged > 0) {
-    stats.push({
-      label: `~${s.testCasesChanged} ${s.testCasesChanged === 1 ? "test" : "tests"}`,
-      className: "text-violet-600 dark:text-violet-400",
-    });
-  }
-
-  const changedPreview = checkpoint.changedNodes.slice(0, 3);
-  const extraCount = Math.max(0, checkpoint.changedNodes.length - changedPreview.length);
-  const isReverted = checkpoint.revertedAt !== undefined;
-  const changeDetails = (checkpoint.changeDetails ?? [])
-    .map((detail) => ({
-      ...detail,
-      entries: detail.entries.filter((entry) => entry.path !== "position"),
-    }))
-    .filter((detail) => detail.entries.length > 0);
-  const hasDiffContent =
-    changeDetails.length > 0 || checkpoint.changedNodes.length > 0;
-
-  return (
-    <div className="rounded-lg border border-sidebar-border/70 bg-sidebar-accent/25 overflow-hidden text-[10px]">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          {stats.map((st, i) => (
-            <span key={i} className={`font-mono font-medium ${st.className}`}>
-              {st.label}
-            </span>
-          ))}
-          {changedPreview.length > 0 && (
-            <span
-              className="text-muted-foreground truncate max-w-[190px]"
-              title={checkpoint.changedNodes
-                .map((n) => `${n.label} (${n.action})`)
-                .join(", ")}
-            >
-              · {changedPreview.map((n) => n.label).join(", ")}
-              {extraCount > 0 ? ` +${extraCount}` : ""}
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {hasDiffContent && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => setShowDiff((prev) => !prev)}
-              className="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent gap-0.5 rounded-md"
-              title="Inspect previous vs now canvas changes"
-            >
-              {showDiff ? (
-                <ChevronDown className="w-2.5 h-2.5" />
-              ) : (
-                <ChevronRight className="w-2.5 h-2.5" />
-              )}
-              <span>{showDiff ? "Hide diff" : "View diff"}</span>
-            </Button>
-          )}
-          {isReverted ? (
-            <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground/80 font-medium shrink-0">
-              <RotateCcw className="w-2.5 h-2.5" />
-              Reverted
-            </span>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={isDisabled || isReverting}
-              onClick={onRevert}
-              title={
-                isLatestActive
-                  ? "Undo the canvas changes made by this message"
-                  : "Revert canvas to the state right before this message (also rolls back newer AI changes)"
-              }
-              className="h-5 px-2 text-[10px] border-sidebar-border/80 bg-sidebar hover:bg-sidebar-accent text-sidebar-foreground gap-1 rounded-md shrink-0"
-            >
-              {isReverting ? (
-                <Spinner className="size-2.5" />
-              ) : (
-                <RotateCcw className="w-2.5 h-2.5" />
-              )}
-              <span>{isLatestActive ? "Undo changes" : "Revert"}</span>
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {showDiff && hasDiffContent && (
-        <div className="border-t border-sidebar-border/60 bg-background/70 dark:bg-sidebar/80 px-2.5 py-2 space-y-2 max-h-64 overflow-y-auto">
-          {changeDetails.length > 0 ? (
-            changeDetails.map((detail, dIdx) => {
-              const badgeColor =
-                detail.action === "added"
-                  ? "text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
-                  : detail.action === "deleted"
-                    ? "text-rose-600 dark:text-rose-400 border-rose-500/30 bg-rose-500/10"
-                    : "text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10";
-              return (
-                <div
-                  key={`${detail.kind}-${detail.targetId}-${dIdx}`}
-                  className="space-y-1 pb-1.5 border-b border-sidebar-border/40 last:border-b-0 last:pb-0"
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span
-                      className={`px-1 py-0.2 rounded border text-[9px] font-mono uppercase shrink-0 ${badgeColor}`}
-                    >
-                      {detail.action}
-                    </span>
-                    <span className="font-medium text-sidebar-foreground truncate">
-                      {detail.label}
-                    </span>
-                    <span className="text-[9px] text-muted-foreground font-mono shrink-0">
-                      ({detail.subType || detail.kind})
-                    </span>
-                  </div>
-                  <div className="pl-1 space-y-1 font-mono text-[10px]">
-                    {detail.entries.map((entry, eIdx) => (
-                      <div key={eIdx} className="space-y-0.5">
-                        {entry.path !== "node" &&
-                          entry.path !== "edge" &&
-                          entry.path !== "endpoint" && (
-                            <div className="text-[9px] text-muted-foreground break-all">
-                              {entry.path}
-                            </div>
-                          )}
-                        {entry.previous !== undefined && (
-                          <div className="rounded px-1.5 py-0.5 bg-rose-500/10 text-rose-700 dark:text-rose-300 break-all whitespace-pre-wrap">
-                            - prev: {entry.previous}
-                          </div>
-                        )}
-                        {entry.now !== undefined && (
-                          <div className="rounded px-1.5 py-0.5 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 break-all whitespace-pre-wrap">
-                            + now: {entry.now}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })
-          ) : (
-            <div className="space-y-1">
-              {checkpoint.changedNodes.map((n, i) => (
-                <div key={`${n.nodeId}-${i}`} className="flex items-center gap-1.5 font-mono">
-                  <span className="text-muted-foreground uppercase text-[9px]">
-                    {n.action}
-                  </span>
-                  <span className="text-sidebar-foreground">{n.label}</span>
-                  <span className="text-muted-foreground text-[9px]">({n.type})</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function AssistantThinkingIndicator({ status }: { status: string }) {
+export function AssistantThinkingIndicator({ status }: { status: string }) {
   return (
     <div className="space-y-2 py-0.5">
       <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
@@ -325,28 +104,45 @@ function AssistantThinkingIndicator({ status }: { status: string }) {
   );
 }
 
-function AssistantReasoningBlock({
+export function AssistantReasoningBlock({
   reasoning,
   isActivelyThinking,
 }: {
   reasoning: string;
   isActivelyThinking: boolean;
 }) {
-  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const [isOpen, setIsOpen] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const isOpen = manualOpen ?? isActivelyThinking;
+  const shouldAutoScrollRef = useRef(true);
 
   useEffect(() => {
-    if (isOpen && isActivelyThinking && scrollRef.current) {
+    if (isOpen && shouldAutoScrollRef.current && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [reasoning, isOpen, isActivelyThinking]);
+  }, [reasoning, isOpen]);
+
+  const handleToggle = () => {
+    setIsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        shouldAutoScrollRef.current = true;
+      }
+      return next;
+    });
+  };
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    shouldAutoScrollRef.current = distanceFromBottom <= 16;
+  };
 
   return (
     <div className="rounded-lg border border-sidebar-border/80 bg-sidebar-accent/35 overflow-hidden">
       <button
         type="button"
-        onClick={() => setManualOpen((prev) => !(prev ?? isActivelyThinking))}
+        onClick={handleToggle}
         className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
       >
         <div className="flex items-center gap-1.5 min-w-0">
@@ -368,6 +164,7 @@ function AssistantReasoningBlock({
       {isOpen && (
         <div
           ref={scrollRef}
+          onScroll={handleScroll}
           className="px-2.5 pb-2 pt-1 max-h-44 overflow-y-auto border-t border-sidebar-border/50 text-[11px] leading-relaxed text-muted-foreground/90 whitespace-pre-wrap break-words font-mono"
         >
           {reasoning}
@@ -377,7 +174,7 @@ function AssistantReasoningBlock({
   );
 }
 
-function CopyMessageButton({ text }: { text: string }) {
+export function CopyMessageButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -419,8 +216,11 @@ export function AiPanelChatView({
   edgeCount = 0,
   checkpointsByMessageId,
   latestActiveCheckpointId,
+  nextRedoCheckpointId,
   revertingCheckpointId,
+  redoingCheckpointId,
   onRevertCheckpoint,
+  onRedoCheckpoint,
   onAutoLayout,
   onSubmit,
   onContinue,
@@ -616,6 +416,11 @@ export function AiPanelChatView({
             msg.role === "assistant"
               ? parseAssistantMessageSegments(msg.content)
               : [];
+          const hasTraceWithTools = segments.some(
+            (seg) =>
+              seg.kind === "trace" &&
+              seg.steps.some((s) => (s.tools?.length ?? 0) > 0),
+          );
           const hasNodeAdditions = hasNodeAddingTools(segments);
           const showLayoutChip =
             msg.role === "assistant" &&
@@ -623,12 +428,14 @@ export function AiPanelChatView({
             !isLoading &&
             hasNodeAdditions &&
             Boolean(onAutoLayout);
-          const showContinueButton =
+          const isErrorMsg =
             msg.role === "assistant" &&
+            !msg.isStreaming &&
+            isAssistantErrorMessage(msg);
+          const showContinueButton =
+            isErrorMsg &&
             isLast &&
             !isLoading &&
-            !msg.isStreaming &&
-            isAssistantErrorMessage(msg) &&
             Boolean(onContinue);
 
           if (msg.role === "user") {
@@ -697,12 +504,27 @@ export function AiPanelChatView({
               {/* Assistant turn header */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="size-5 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
-                    <Sparkles className="w-3 h-3 text-primary" />
+                  <div
+                    className={`size-5 rounded-md border flex items-center justify-center shrink-0 ${
+                      isErrorMsg
+                        ? "bg-destructive/10 border-destructive/30"
+                        : "bg-primary/10 border-primary/20"
+                    }`}
+                  >
+                    {isErrorMsg ? (
+                      <AlertCircle className="w-3 h-3 text-destructive" />
+                    ) : (
+                      <Sparkles className="w-3 h-3 text-primary" />
+                    )}
                   </div>
                   <span className="text-[11px] font-semibold text-sidebar-foreground">
                     AI Architect
                   </span>
+                  {isErrorMsg && (
+                    <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium bg-destructive/10 text-destructive border border-destructive/25">
+                      Error
+                    </span>
+                  )}
                   {msg.timestamp && !msg.isStreaming && (
                     <span className="text-[10px] text-muted-foreground/70 tabular-nums">
                       {msg.timestamp.toLocaleTimeString([], {
@@ -732,22 +554,34 @@ export function AiPanelChatView({
                 ) : (
                   <div className="space-y-1.5">
                     {segments.map((seg, sIdx) =>
-                      seg.kind === "plan" ? (
+                      seg.kind === "trace" ? (
+                        <AgentTraceCard
+                          key={`trace-${sIdx}`}
+                          steps={seg.steps}
+                          isStreaming={Boolean(msg.isStreaming)}
+                        />
+                      ) : seg.kind === "plan" ? (
                         <PlanStepsCard
                           key={`plan-${sIdx}`}
                           steps={seg.steps}
                           isStreaming={Boolean(msg.isStreaming)}
                         />
                       ) : seg.kind === "tools" ? (
-                        <ToolActivityGroup
-                          key={`tools-${sIdx}`}
-                          items={seg.items}
-                          isStreaming={Boolean(msg.isStreaming && sIdx === segments.length - 1)}
-                        />
+                        hasTraceWithTools ? null : (
+                          <ToolActivityGroup
+                            key={`tools-${sIdx}`}
+                            items={seg.items}
+                            isStreaming={Boolean(msg.isStreaming && sIdx === segments.length - 1)}
+                          />
+                        )
                       ) : (
                         <div
                           key={`text-${sIdx}`}
-                          className="prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/95 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-pre:bg-sidebar-accent/70 prose-pre:border prose-pre:border-sidebar-border prose-headings:text-xs prose-headings:font-semibold prose-headings:mt-2 prose-headings:mb-1"
+                          className={
+                            isErrorMsg && sIdx === segments.length - 1
+                              ? "rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs leading-relaxed text-destructive dark:text-red-300 prose prose-xs dark:prose-invert max-w-none prose-p:leading-relaxed prose-p:text-inherit prose-strong:text-inherit prose-code:text-[11px] prose-code:bg-destructive/15 prose-code:px-1 prose-code:py-0.5 prose-code:rounded"
+                              : "prose prose-xs dark:prose-invert max-w-none text-sidebar-foreground/95 prose-p:leading-relaxed prose-code:text-[11px] prose-code:bg-sidebar-accent prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-pre:bg-sidebar-accent/70 prose-pre:border prose-pre:border-sidebar-border prose-headings:text-xs prose-headings:font-semibold prose-headings:mt-2 prose-headings:mb-1"
+                          }
                         >
                           <ReactMarkdown
                             remarkPlugins={[remarkGfm]}
@@ -874,9 +708,20 @@ export function AiPanelChatView({
                     <MessageCheckpointBar
                       checkpoint={checkpoint}
                       isLatestActive={checkpoint._id === latestActiveCheckpointId}
+                      isNextRedo={checkpoint._id === nextRedoCheckpointId}
                       isReverting={revertingCheckpointId === checkpoint._id}
-                      isDisabled={isLoading || Boolean(revertingCheckpointId)}
+                      isRedoing={redoingCheckpointId === checkpoint._id}
+                      isDisabled={
+                        isLoading ||
+                        Boolean(revertingCheckpointId) ||
+                        Boolean(redoingCheckpointId)
+                      }
                       onRevert={() => onRevertCheckpoint(checkpoint._id)}
+                      onRedo={
+                        onRedoCheckpoint
+                          ? () => onRedoCheckpoint(checkpoint._id)
+                          : undefined
+                      }
                     />
                   );
                 })()}

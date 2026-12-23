@@ -10,6 +10,7 @@ import {
 import {
   hasNodeAddingTools,
   parseAssistantMessageSegments,
+  upsertAgentTraceInContent,
 } from "../aiMessageUtils";
 
 describe("serializeBackendCanvasForAI", () => {
@@ -343,5 +344,59 @@ describe("aiMessageUtils", () => {
         isError: true,
       }),
     ).toBe(false);
+  });
+
+  it("encodes and parses AGENT_TRACE subagent steps with nested tool calls", () => {
+    const updated = upsertAgentTraceInContent("Drafted schema.", [
+      {
+        id: "agent_1_architectOrchestrator",
+        agent: "architectOrchestrator",
+        label: "Canvas Architect",
+        status: "done",
+        isSubagent: false,
+        summary: "Delegating to Database Specialist",
+      },
+      {
+        id: "agent_2_databaseAgent",
+        agent: "databaseAgent",
+        label: "Database Specialist",
+        status: "done",
+        isSubagent: true,
+        detail: "Create workspace and message PostgreSQL tables",
+        summary: "Created 2 tables",
+        tools: [
+          {
+            id: "call_1",
+            name: "upsert_database_and_entity",
+            summary: "PostgreSQL tables: workspaces, messages",
+            status: "done",
+          },
+        ],
+      },
+    ]);
+
+    const segments = parseAssistantMessageSegments(updated);
+    expect(segments[0]).toEqual({
+      kind: "trace",
+      steps: [
+        expect.objectContaining({
+          id: "agent_1_architectOrchestrator",
+          label: "Canvas Architect",
+          status: "done",
+        }),
+        expect.objectContaining({
+          id: "agent_2_databaseAgent",
+          label: "Database Specialist",
+          isSubagent: true,
+          tools: [
+            expect.objectContaining({
+              name: "upsert_database_and_entity",
+              status: "done",
+            }),
+          ],
+        }),
+      ],
+    });
+    expect(segments[1]).toEqual({ kind: "text", content: "Drafted schema." });
   });
 });

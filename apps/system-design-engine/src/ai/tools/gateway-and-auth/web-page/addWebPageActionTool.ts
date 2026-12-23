@@ -10,7 +10,7 @@ import {
 } from "@workspace/canvas";
 import type { FrontendActionStepLike } from "@workspace/types";
 import { z } from "zod";
-import { convexPatchNodeData, fetchCanvasElements } from "../../../utils";
+import { fetchCanvasElements } from "../../../utils";
 import { enrichActionSteps } from "../../frontendStepConfig";
 import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
 import {
@@ -18,6 +18,7 @@ import {
   sanitizeServiceEndpointRoute,
 } from "../../routeNaming";
 import { isPlainObject, readPlainObjectArray } from "../helpers";
+import { detectAuthPageDomainPollution } from "./authPageGuard";
 import {
   buildWiredEdgeKeySet,
   resolveTargetWebPage,
@@ -25,6 +26,7 @@ import {
   wireActionWebRtcEmits,
   wireActionWebSocketEmits,
 } from "./sectionHelpers";
+import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import {
   COMPONENT_TYPE_ALIASES,
   pickNonEmptyString,
@@ -101,6 +103,20 @@ const addWebPageActionSchema = z.object({
       "Endpoint route e.g. '/health', '/chat' (never append '-endpoint', '-route', or '-page' unless explicitly requested)",
     ),
   notifyMessage: z.string().optional().describe("Optional toast message after the call"),
+  authOperation: z
+    .enum([
+      "signOut",
+      "signInEmail",
+      "signUpEmail",
+      "signInSocial",
+      "setActiveOrg",
+      "leaveOrg",
+      "getSession",
+    ])
+    .optional()
+    .describe("Better Auth client operation (`authClient.*`) for auth UI buttons (e.g. 'signOut', 'signInEmail', 'signUpEmail', 'signInSocial')"),
+  authProvider: z.string().optional().describe("OAuth provider when authOperation='signInSocial' (e.g. 'google', 'github')"),
+  authCallbackUrl: z.string().optional().describe("Optional callback/redirect URL for Better Auth client call"),
   websocketNodeId: z.string().optional().describe("Target WebSocketNode ID for websocket_emit"),
   websocketEmitterId: z
     .string()
@@ -141,6 +157,28 @@ export const addWebPageActionTool = tool(
         .map((n) => `${n.id} (${String(n.data?.label || n.data?.route || "Page")})`)
         .join(", ");
       return `Error: webPage "${input.webPageNodeId}" not found.${available ? ` Available webPage nodeIds: ${available}` : ""}`;
+    }
+
+    const authGuard = detectAuthPageDomainPollution({
+      page,
+      actionNames: [input.actionName],
+      componentTypes: input.componentType ? [input.componentType] : [],
+      actionStepTypes: [
+        ...(input.websocketNodeId || input.websocketEmitterId || input.websocketEmitterName
+          ? ["websocket_emit"]
+          : []),
+        ...(input.webrtcNodeId || input.webrtcEmitterId || input.webrtcEmitterName
+          ? ["webrtc_emit"]
+          : []),
+      ],
+      userText,
+    });
+    if (!authGuard.ok) {
+      return JSON.stringify({
+        ok: false,
+        error: authGuard.error,
+        message: authGuard.message,
+      });
     }
 
     const prevSections = readPlainObjectArray(page.data?.sections);
@@ -188,6 +226,14 @@ export const addWebPageActionTool = tool(
       ? sanitizeServiceEndpointRoute(input.route, userText)
       : undefined;
     const rawSteps: FrontendActionStepLike[] = [];
+    if (input.authOperation) {
+      rawSteps.push({
+        type: "auth",
+        authOperation: input.authOperation,
+        ...(input.authProvider ? { authProvider: input.authProvider } : {}),
+        ...(input.authCallbackUrl ? { authCallbackUrl: input.authCallbackUrl } : {}),
+      });
+    }
     if (input.endpointId || sanitizedInputRoute || input.method || input.serviceNodeId) {
       rawSteps.push({
         type: "api_call",
@@ -279,18 +325,25 @@ export const addWebPageActionTool = tool(
       : undefined;
     const builtComponent = shouldAddComponent
       ? {
+          ...(matchedPrevComp || {}),
           id:
             (typeof matchedPrevComp?.id === "string" ? matchedPrevComp.id : undefined) ||
             generateCanvasId("comp"),
           name: compLabel,
           label: compLabel,
           componentType: compType,
-          variant: "default",
+          variant:
+            typeof matchedPrevComp?.variant === "string" ? matchedPrevComp.variant : "default",
           actionId,
           actionName: input.actionName,
           triggerEvent: builtAction.event,
         }
       : undefined;
+    if (builtComponent && compType === "button" && "valueStateName" in builtComponent) {
+      delete (builtComponent as Record<string, unknown>).valueStateName;
+      delete (builtComponent as Record<string, unknown>).valueStateId;
+      delete (builtComponent as Record<string, unknown>).valueStoreName;
+    }
 
     const mergedComponents = builtComponent
       ? [...prevComponents.filter((pc) => pc.id !== builtComponent.id), builtComponent]
@@ -321,10 +374,15 @@ export const addWebPageActionTool = tool(
     const hasWsEmitStep = builtSteps.some((s) => s.type === "websocket_emit");
     const hasRtcEmitStep = builtSteps.some((s) => s.type === "webrtc_emit");
     try {
-      await convexPatchNodeData(convex, projectId, page.id, {
-        sections: nextSections,
-        ...(hasWsEmitStep ? { websocketEnabled: true } : {}),
-        ...(hasRtcEmitStep ? { webrtcEnabled: true } : {}),
+      await patchWebPageSectionsWithStudioSync({
+        convex,
+        projectId,
+        page,
+        nextSections,
+        extraPatch: {
+          ...(hasWsEmitStep ? { websocketEnabled: true } : {}),
+          ...(hasRtcEmitStep ? { webrtcEnabled: true } : {}),
+        },
       });
     } catch (err) {
       logger.error(

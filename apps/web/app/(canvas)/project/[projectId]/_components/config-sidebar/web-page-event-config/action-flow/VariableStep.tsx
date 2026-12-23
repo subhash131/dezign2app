@@ -41,6 +41,7 @@ export const VariableStep: React.FC<VariableStepProps> = ({
   allNodes = [],
   endpoints = [],
   webPageNodeId,
+  actionId,
   incomingPaths = [],
   isItemScoped = false,
   itemKeyField,
@@ -314,6 +315,7 @@ export const VariableStep: React.FC<VariableStepProps> = ({
           stepIndex={stepIndex}
           endpoints={endpoints}
           webPageNodeId={webPageNodeId}
+          actionId={actionId}
           incomingPaths={incomingPaths}
           isItemScoped={isItemScoped}
           itemKeyField={itemKeyField}

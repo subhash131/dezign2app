@@ -1,3 +1,8 @@
+import {
+  LEGO_COMPONENT_REGISTRY,
+  LEGO_PALETTE_CATEGORIES,
+} from "@workspace/canvas";
+
 /**
  * UI Component Registry & Design System Knowledge for LangGraph UI Editor
  * 
@@ -300,5 +305,40 @@ Always use semantic color tokens:
 - \`bg-accent\` / \`text-accent-foreground\` (Hover states)
 - \`text-destructive\` / \`bg-destructive/10\` (Delete/error actions)
 - \`ring-ring\` / \`outline-ring\` (Focus states)
+`;
+}
+
+/**
+ * Generates an up-to-date Studio v2 component catalog directly from
+ * `LEGO_COMPONENT_REGISTRY` in `@workspace/canvas`.
+ */
+export function formatStudioComponentCatalog(): string {
+  const byCategory = new Map<string, string[]>();
+  for (const spec of Object.values(LEGO_COMPONENT_REGISTRY)) {
+    const variants =
+      spec.supportedVariants.length > 0
+        ? ` [variants: ${spec.supportedVariants.join(", ")}]`
+        : "";
+    const containerNote = spec.isContainer ? " (container/slots)" : "";
+    const line = `  - \`${spec.type}\` (${spec.label})${containerNote}${variants}: ${spec.description}`;
+    const list = byCategory.get(spec.category) ?? [];
+    list.push(line);
+    byCategory.set(spec.category, list);
+  }
+
+  const sections = LEGO_PALETTE_CATEGORIES.map((cat) => {
+    const items = byCategory.get(cat.id) ?? [];
+    return items.length > 0 ? `**${cat.label}**:\n${items.join("\n")}` : "";
+  }).filter(Boolean);
+
+  return `### Webpage Studio v2 Architecture & Component Registry
+
+Studio v2 stores pages and zone layouts as a hierarchical tree of \`StudioNode\`s:
+1. **Frames (\`nodeType: "frame"\`)**: Auto-layout containers with \`frameLayout: { display: "stack-v" | "stack-h" | "grid" | "free", gap, padding: { top, right, bottom, left }, alignItems, justifyContent, gridColumns }\` (always use 4-side numeric px \`frameLayout.padding\`, never \`style.padding\`) and box sizing \`layout: { position: "relative" | "absolute" | "sticky" | "fixed", widthMode: "fill" | "hug" | "fixed" | "relative" | "viewport", widthValue, heightMode, heightValue, minWidth, maxWidth, minHeight, maxHeight }\`.
+2. **Layout Children Slot (\`nodeType: "children-slot"\`)**: Required inside \`isLayout: true\` nodes so child pages render inside the layout shell.
+3. **Components (\`nodeType: "component"\`)**: Shadcn / Studio blocks with \`componentType\` from the registry below, optional \`variant\`, \`style\` (\`background\`, \`textColor\`, \`borderColor\`, \`borderWidth\`, \`borderRadius\`, \`shadow\`, \`padding\` as 4 explicit px values \`"Tpx Rpx Bpx Lpx"\` e.g. \`"12px 24px 12px 24px"\`, \`fontSize\`, \`fontWeight\`, \`textAlign\`, \`customClassName\`), \`responsive: { tablet, mobile }\`, \`visibilityRule\`, \`motionPreset\`, \`repeat\`, \`collectionConfig\`, \`bindings\`, \`eventBindings\`, and named \`slots\` (e.g. \`card\`: \`header\`/\`content\`/\`footer\`; \`dialog\`/\`sheet\`/\`popover\`: \`overlay\`; \`sidebar\`: \`header\`/\`content\`/\`footer\`; \`form\`: \`header\`/\`content\`/\`footer\`).
+
+Available \`componentType\` values:
+${sections.join("\n\n")}
 `;
 }

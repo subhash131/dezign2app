@@ -3,6 +3,7 @@ import { mutation } from "../_generated/server";
 import { backendTestCaseDataValidator } from "../schema/canvasValidators";
 import { assertActiveSubscriptionForProject } from "../auth_guards";
 import { log } from "../logger";
+import { bumpCanvasRevision } from "./snapshotHelpers";
 
 export const upsertBackendTestCase = mutation({
   args: {
@@ -32,6 +33,7 @@ export const upsertBackendTestCase = mutation({
         data: args.data,
       });
     }
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });
 
@@ -51,6 +53,7 @@ export const removeBackendTestCase = mutation({
     if (existing) {
       log(`[removeBackendTestCase] Deleting testCase document ${existing._id}`);
       await ctx.db.delete(existing._id);
+      await bumpCanvasRevision(ctx, args.projectId);
     }
   },
 });

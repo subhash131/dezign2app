@@ -10,6 +10,7 @@ import {
   X,
   Loader2,
   RotateCcw,
+  RotateCw,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
@@ -28,8 +29,11 @@ interface AiPanelHeaderProps {
   nodeCount?: number;
   canvasView?: string;
   latestActiveCheckpoint?: AiChatCheckpoint;
+  nextRedoCheckpoint?: AiChatCheckpoint;
   revertingCheckpointId?: string | null;
+  redoingCheckpointId?: string | null;
   onUndoLatestAiChange?: () => void;
+  onRedoLatestAiChange?: () => void;
   onBackToChat: () => void;
   onOpenHistory: () => void;
   onNewChat: () => void;
@@ -45,8 +49,11 @@ export function AiPanelHeader({
   nodeCount = 0,
   canvasView = "graph",
   latestActiveCheckpoint,
+  nextRedoCheckpoint,
   revertingCheckpointId,
+  redoingCheckpointId,
   onUndoLatestAiChange,
+  onRedoLatestAiChange,
   onBackToChat,
   onOpenHistory,
   onNewChat,
@@ -152,7 +159,11 @@ export function AiPanelHeader({
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={isLoading || Boolean(revertingCheckpointId)}
+                    disabled={
+                      isLoading ||
+                      Boolean(revertingCheckpointId) ||
+                      Boolean(redoingCheckpointId)
+                    }
                     className="h-7 px-2 text-[11px] border-sidebar-border/80 bg-background/40 text-sidebar-foreground hover:bg-sidebar-accent gap-1 rounded-md"
                     onClick={onUndoLatestAiChange}
                   >
@@ -165,6 +176,33 @@ export function AiPanelHeader({
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>Undo last AI canvas changes</TooltipContent>
+              </Tooltip>
+            )}
+
+            {nextRedoCheckpoint && onRedoLatestAiChange && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      isLoading ||
+                      Boolean(revertingCheckpointId) ||
+                      Boolean(redoingCheckpointId)
+                    }
+                    className="h-7 px-2 text-[11px] border-sidebar-border/80 bg-background/40 text-sidebar-foreground hover:bg-sidebar-accent gap-1 rounded-md"
+                    onClick={onRedoLatestAiChange}
+                  >
+                    {redoingCheckpointId === nextRedoCheckpoint._id ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <RotateCw className="w-3 h-3" />
+                    )}
+                    <span>Redo</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Redo undone AI canvas changes</TooltipContent>
               </Tooltip>
             )}
 

@@ -501,6 +501,7 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         stepIndex={i}
                         allNodes={allNodes}
                         webPageNodeId={webPageNodeId}
+                        actionId={actionId}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}

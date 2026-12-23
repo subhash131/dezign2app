@@ -125,3 +125,44 @@ export function extractChunkReasoningAndText(chunk: unknown): {
 
   return { reasoning, rawText };
 }
+
+/**
+ * Extracts visible text from a completed LangChain message (handling both string
+ * content and multi-block content arrays such as `[{ type: "thinking" }, { type: "text" }]`)
+ * and strips inline `<think>...</think>` blocks.
+ */
+export function extractVisibleTextFromMessage(msg: unknown): string {
+  if (typeof msg === "string") {
+    return stripInlineThinkTags(msg);
+  }
+  if (!msg || typeof msg !== "object") {
+    return "";
+  }
+  const obj = msg as { content?: unknown; kwargs?: { content?: unknown } };
+  const content = obj.content !== undefined ? obj.content : obj.kwargs?.content;
+  if (typeof content === "string") {
+    return stripInlineThinkTags(content);
+  }
+  if (Array.isArray(content)) {
+    const joined = content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object") {
+          const rec = part as Record<string, unknown>;
+          if (rec.type === "thinking" || rec.type === "reasoning") {
+            return "";
+          }
+          if (rec.type === "text" && typeof rec.text === "string") {
+            return rec.text;
+          }
+          if (rec.type === undefined && typeof rec.text === "string") {
+            return rec.text;
+          }
+        }
+        return "";
+      })
+      .join("");
+    return stripInlineThinkTags(joined);
+  }
+  return "";
+}

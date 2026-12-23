@@ -203,7 +203,7 @@ export const upsertStateStoreTool = tool(
   {
     name: "upsert_state_store",
     description:
-      "Create or update a Zustand StateStoreNode (`storeName`, typed `fields[]`, reducer `actions[]`) and optionally bind its state variables directly to a WebPage section (`section-state-in-<sectionId>-<stateId>`) with orphan-safe `stateObjects` creation.",
+      "Create or update a Zustand StateStoreNode (`storeName`, typed `fields[]`, reducer `actions[]`) for shared cross-page, layout-to-page, or multi-section client state (NOT for single-page form inputs or ephemeral UI toggles, which belong in WebPage `section.localHooks[]`), and optionally bind its state variables directly to a WebPage section (`section-state-in-<sectionId>-<stateId>`).",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z.string().optional(),

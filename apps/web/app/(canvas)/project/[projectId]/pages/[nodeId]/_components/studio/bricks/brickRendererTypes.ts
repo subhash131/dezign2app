@@ -256,6 +256,7 @@ export interface StudioBrickRenderContext {
   studioNode?: StudioComponentNode;
   source: StudioComponentNode | SectionComponentBinding;
   labelText: string;
+  buttonInlineStyle?: React.CSSProperties;
   devicePreview: boolean;
   readOnly: boolean;
   buttonJustifyClass: string;

@@ -3,6 +3,7 @@ import { mutation, query } from "../_generated/server";
 import { transformerTestCaseDataValidator } from "../schema/canvasValidators";
 import { assertActiveSubscriptionForProject } from "../auth_guards";
 import { log } from "../logger";
+import { bumpCanvasRevision } from "./snapshotHelpers";
 
 export const getTransformerTestCases = query({
   args: {
@@ -62,6 +63,7 @@ export const upsertTransformerTestCase = mutation({
         data: args.data,
       });
     }
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });
 
@@ -85,6 +87,7 @@ export const removeTransformerTestCase = mutation({
 
     if (existing) {
       await ctx.db.delete(existing._id);
+      await bumpCanvasRevision(ctx, args.projectId);
     }
   },
 });
