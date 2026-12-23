@@ -327,8 +327,8 @@ export function generateStudioCssModule(
       `.${className} {`,
       ...(node.hidden ? [`  display: none;`] : []),
       ...boxDecls,
-      ...frameDecls,
       ...(isButtonNode ? [] : styleDecls),
+      ...frameDecls,
       `}`,
     );
 

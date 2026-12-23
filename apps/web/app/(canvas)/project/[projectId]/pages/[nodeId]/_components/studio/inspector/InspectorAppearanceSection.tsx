@@ -14,6 +14,11 @@ import {
   Underline,
 } from "lucide-react";
 import { InspectorSelect, NONE_SELECT_VALUE } from "./InspectorSelect";
+import {
+  InspectorPaddingInputs,
+  formatSidesToCssPadding,
+  parseCssPaddingToSides,
+} from "./InspectorPaddingInputs";
 
 interface InspectorAppearanceSectionProps {
   selectedNode: StudioNode;
@@ -34,6 +39,7 @@ export function InspectorAppearanceSection({
 }: InspectorAppearanceSectionProps) {
   const rawRadius = style.borderRadius;
   const isCustomRadius = Boolean(rawRadius && !RADIUS_PRESETS.has(rawRadius));
+  const isFrame = selectedNode.nodeType === "frame";
   const isSeparator =
     selectedNode.nodeType === "component" &&
     selectedNode.componentType === "separator";
@@ -184,18 +190,13 @@ export function InspectorAppearanceSection({
         </div>
       </div>
 
-      {!isSeparator && (
-        <div className="space-y-1">
-          <Label className="text-[10px] text-muted-foreground">Padding</Label>
-          <Input
-            value={style.padding || ""}
-            onChange={(e) =>
-              onPatchStyle({ padding: e.target.value || undefined })
-            }
-            placeholder="e.g. 12px 24px"
-            className="h-7 text-xs font-mono"
-          />
-        </div>
+      {!isSeparator && !isFrame && (
+        <InspectorPaddingInputs
+          value={parseCssPaddingToSides(style.padding)}
+          onChange={(nextSides) =>
+            onPatchStyle({ padding: formatSidesToCssPadding(nextSides) })
+          }
+        />
       )}
 
       <div className="grid grid-cols-2 gap-2">

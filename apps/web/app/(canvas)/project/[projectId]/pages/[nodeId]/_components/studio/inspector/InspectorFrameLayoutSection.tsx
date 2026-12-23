@@ -17,6 +17,7 @@ import { Switch } from "@workspace/ui/components/switch";
 import { ArrowLeftRight, ArrowUpDown } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import { InspectorSelect } from "./InspectorSelect";
+import { InspectorPaddingInputs } from "./InspectorPaddingInputs";
 
 interface InspectorFrameLayoutSectionProps {
   selectedNode: StudioFrameNode;
@@ -202,30 +203,10 @@ export function InspectorFrameLayoutSection({
       )}
 
       {/* 4-Side Padding */}
-      <div className="space-y-1">
-        <Label className="text-[10px] text-muted-foreground">
-          Padding (T / R / B / L px)
-        </Label>
-        <div className="grid grid-cols-4 gap-1">
-          {(["top", "right", "bottom", "left"] as const).map((side) => (
-            <Input
-              key={side}
-              type="number"
-              min={0}
-              value={currentPadding[side]}
-              onChange={(e) =>
-                onPatchLayout({
-                  padding: {
-                    ...currentPadding,
-                    [side]: Math.max(0, Number(e.target.value) || 0),
-                  },
-                })
-              }
-              className="h-6 text-[10px] font-mono px-1.5"
-            />
-          ))}
-        </div>
-      </div>
+      <InspectorPaddingInputs
+        value={currentPadding}
+        onChange={(padding) => onPatchLayout({ padding })}
+      />
 
       {/* Next.js Tag & Render Mode */}
       <div className="grid grid-cols-2 gap-2 pt-1">

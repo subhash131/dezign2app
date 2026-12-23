@@ -149,14 +149,59 @@ describe("InspectorCustomStylesSection", () => {
     expect(screen.getByText("var")).toBeInTheDocument();
   });
 
-  it("renders Padding input in Appearance section and updates style.padding", () => {
+  it("renders 4-side Padding inputs in Appearance section for components and updates style.padding", () => {
+    const btn = buildDefaultStudioNode({
+      id: "btn-pad",
+      name: "Submit",
+      componentType: "button",
+    }) as StudioComponentNode;
+    btn.style = { padding: "12px 24px" };
+    const { onUpdateNode } = renderInspector(btn);
+
+    expect(screen.getAllByText("Padding (T / R / B / L px)")).toHaveLength(1);
+    expect(screen.getByLabelText("Padding top")).toHaveValue(12);
+    expect(screen.getByLabelText("Padding right")).toHaveValue(24);
+    expect(screen.getByLabelText("Padding bottom")).toHaveValue(12);
+    expect(screen.getByLabelText("Padding left")).toHaveValue(24);
+
+    fireEvent.change(screen.getByLabelText("Padding right"), {
+      target: { value: "32" },
+    });
+    expect(onUpdateNode).toHaveBeenCalledWith("btn-pad", {
+      style: expect.objectContaining({ padding: "12px 32px 12px 24px" }),
+    });
+  });
+
+  it("renders only one 4-side Padding control for frames and updates frameLayout.padding", () => {
     const frame = buildDefaultPageStudioRoot("Card", false);
     const { onUpdateNode } = renderInspector(frame);
 
-    const paddingInput = screen.getByPlaceholderText("e.g. 12px 24px");
-    fireEvent.change(paddingInput, { target: { value: "8px 16px" } });
-    expect(onUpdateNode).toHaveBeenCalledWith(frame.id, {
-      style: expect.objectContaining({ padding: "8px 16px" }),
+    expect(screen.getAllByText("Padding (T / R / B / L px)")).toHaveLength(1);
+    expect(screen.queryByPlaceholderText("e.g. 12px 24px")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Padding top"), {
+      target: { value: "20" },
     });
+    expect(onUpdateNode).toHaveBeenCalledWith(
+      frame.id,
+      expect.objectContaining({
+        frameLayout: expect.objectContaining({
+          padding: expect.objectContaining({ top: 20 }),
+        }),
+      }),
+    );
+  });
+
+  it("hides Padding inputs for separator components", () => {
+    const sep = buildDefaultStudioNode({
+      id: "sep-1",
+      name: "Divider",
+      componentType: "separator",
+    }) as StudioComponentNode;
+    renderInspector(sep);
+
+    expect(
+      screen.queryByText("Padding (T / R / B / L px)"),
+    ).not.toBeInTheDocument();
   });
 });
