@@ -121,6 +121,7 @@ import {
   upsertWebSocketTool,
 } from "../../tools";
 import { sliceAuthAndWebAppContext } from "../../tools/action-generators/canvasSlice";
+import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
 import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
 import { snapshotToCanvasRecords } from "../../tools/shared";
 import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
@@ -253,7 +254,7 @@ RULES:
   websocket: {
     nodeName: "websocketAgent",
     architectSummary: `${BACKEND_NODE_WEBSOCKET} (Socket.IO/WS rooms, namespaces, 4 sections) + ServiceNode listeners + WebPage emit actions & subscriptions.`,
-    fallbackPattern: /\b(websocket|socket\.io|ws|realtime|room|client\s*emit|server\s*emit|client\s*listen|server\s*listen)\b/i,
+    fallbackPattern: /\b(websocket|socket\.io|ws|realtime|ws\s*room|socket\s*room|client\s*emit|server\s*emit|client\s*listen|server\s*listen)\b/i,
     tools: [
       inspectCanvasGraphTool,
       upsertWebSocketTool,
@@ -1024,16 +1025,21 @@ export function createSpecialistSwarmNodes(
 
     const { liveCanvas, topologyCanvas, snapshot, revision } =
       await loadFreshCanvasContext(state);
-    const studioSummaryForArchitect = snapshot
+    const snapshotRecords = snapshot ? snapshotToCanvasRecords(snapshot) : null;
+    const studioSummaryForArchitect = snapshotRecords
       ? await fetchStudioSummaryBlock({
         convex: state.convexUrl ? getConvexClient(state) : null,
         projectId: state.projectId,
-        nodes: snapshotToCanvasRecords(snapshot).nodes,
+        nodes: snapshotRecords.nodes,
       })
       : "";
-    const architectTopologyCanvas = studioSummaryForArchitect
-      ? `${topologyCanvas}${studioSummaryForArchitect}`
-      : topologyCanvas;
+    const sectionTraversalForArchitect = snapshotRecords
+      ? formatWebPageSectionTraversal(snapshotRecords.nodes, snapshotRecords.edges)
+      : "";
+    const boundedSectionSummary = sectionTraversalForArchitect
+      ? `\n\n${sectionTraversalForArchitect.length > 2600 ? `${sectionTraversalForArchitect.slice(0, 2600)}\n... [use get_node_details for more]` : sectionTraversalForArchitect}`
+      : "";
+    const architectTopologyCanvas = `${topologyCanvas}${boundedSectionSummary}${studioSummaryForArchitect}`;
 
     if (dispatchCount >= MAX_ARCHITECT_DISPATCHES) {
       return {
@@ -1084,11 +1090,18 @@ export function createSpecialistSwarmNodes(
       latestHumanMsg && typeof latestHumanMsg.content === "string"
         ? latestHumanMsg.content
         : "";
+    const delegatedTaskInstruction =
+      completedSteps.length === 0 && state.activeSpecialistTask?.instruction?.trim()
+        ? state.activeSpecialistTask.instruction.trim()
+        : "";
     const featureProgress = getActiveFeatureProgress(
       plan.content,
-      latestHumanText,
+      delegatedTaskInstruction || latestHumanText,
     );
-    const activeFeature = featureProgress.activeFeature;
+    const activeFeature =
+      delegatedTaskInstruction && plan.status !== "approved"
+        ? null
+        : featureProgress.activeFeature;
     const activeFeatureBlock = activeFeature
       ? `CURRENT ACTIVE FEATURE TO IMPLEMENT END-TO-END (Feature ${activeFeature.order} of ${featureProgress.features.length}):
 - **${activeFeature.title}**${activeFeature.description ? `: ${activeFeature.description}` : ""}
@@ -1098,10 +1111,12 @@ CRITICAL SCOPE RULE: Implement ONLY this 1 feature end-to-end right now. Instruc
           .join("\n")}`
         : ""
       }`
-      : "";
+      : delegatedTaskInstruction
+        ? `DELEGATED END-TO-END TASK TO IMPLEMENT:\n${delegatedTaskInstruction}`
+        : "";
 
     const boundedPlanContext = (() => {
-      const raw = plan.content || "(targeted canvas edit from latest user turn)";
+      const raw = plan.content || delegatedTaskInstruction || "(targeted canvas edit from latest user turn)";
       if (activeFeature && raw.length > 1400) {
         return `${raw.slice(0, 1400)}\n... [design truncated to active feature scope]`;
       }
@@ -1117,10 +1132,10 @@ ${PLATFORM_STACK_CAPABILITIES_COMPACT}
 Available Specialists (pick AT MOST ONE per step):
 ${getSpecialistCatalogBlock()}
 
-MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time for CURRENT ACTIVE FEATURE ONLY; skip unneeded steps; NEVER start GraphView with \`db_ref\` nodes; NEVER jump to other endpoints or other features):
+MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time for CURRENT ACTIVE FEATURE ONLY; skip unneeded steps; NEVER start GraphView with \`db_ref\` nodes; NEVER jump to other endpoints or other features; NEVER dispatch \`"websocket"\` unless THIS active feature or user request explicitly requires realtime WebSocket events):
 1. **Auth & Identity**: If THIS feature requires login/signup, protected/gated routes, or protected endpoints (\`requireAuth\`/\`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\`/\`"email"\` if needed) FIRST before \`"webApp"\`/\`"webPage"\`/\`"service"\`. Connecting \`auth\`->\`webApp\` auto-generates \`/api/auth/[...all]\`; NEVER dispatch \`"webPage"\` for \`/api/*\` or \`"service"\` for \`/api/auth/login|register|signup|signout|callback\`.
-2. **WebApp, WebPages, UI Components & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` ONLY if needed by THIS feature (dispatch \`"stateStore"\` ONLY for shared cross-page/layout/multi-section Zustand state, NEVER for single-page form inputs like \`email\`/\`password\` or ephemeral toggles, which \`"webPage"\` models in \`section.localHooks[]\`), then dispatch \`"webPage"\` for THIS feature's routes, interactable UI components (\`componentBindings[]\` / Studio v2 UI), and \`actions[]\` (\`type: "auth"\` for Better Auth client flows on \`/login\`/\`/signup\`/\`/register\` when needed; let \`"webPage"\` decide which UI controls and Studio layout components should be implemented for the feature).
-3. **Realtime & Integrations**: Dispatch \`"websocket"\`, \`"webrtc"\` (for P2P audio/video/data channels), or \`"langgraph"\`/\`"messaging"\`/\`"transformer"\`/\`"gatewayExternal"\` needed by THIS feature before wiring the backend handler.
+2. **WebApp, WebPages, UI Components & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` ONLY if needed by THIS feature (dispatch \`"stateStore"\` ONLY for shared cross-page/layout/multi-section Zustand state, NEVER for single-page form inputs like \`email\`/\`password\` or ephemeral toggles, which \`"webPage"\` models in \`section.localHooks[]\`), then dispatch \`"webPage"\` for THIS feature's routes, interactable UI components (\`componentBindings[]\` / Studio v2 UI), and \`actions[]\` (\`type: "auth"\` for Better Auth client flows on \`/login\`/\`/signup\`/\`/register\` when needed; inspect \`WEBPAGE SECTION TRAVERSAL\` to see if existing pages like \`/signup\` still have broken \`api_call\`s, duplicate actions, or missing form inputs).
+3. **Realtime & Integrations**: ONLY if THIS feature explicitly needs realtime messaging/calls/AI/async events, dispatch \`"websocket"\`, \`"webrtc"\`, or \`"langgraph"\`/\`"messaging"\`/\`"transformer"\`/\`"gatewayExternal"\` before wiring the backend handler.
 4. **DB Schema & Single-Feature Endpoint(s)**: Dispatch \`"database"\` for THIS feature's SchemaView \`database\`+\`entity\` tables/columns/FKs/custom ops (NO GraphView \`db_ref\` yet), then \`"service"\` for THIS feature's endpoint(s) + \`pipelineSteps[]\`.
 5. **Refs & End-to-End Wiring**: Dispatch \`"database"\` (\`upsert_db_ref\`), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if edges remain before \`"verify"\`.
 
@@ -1170,7 +1185,7 @@ ${architectTopologyCanvas}`,
           ? feedbackItems.join("\n")
           : activeFeature
             ? `${activeFeature.title}\n${activeFeature.description}`
-            : `${plan.content}\n${req.functional.join("\n")}\n${latestTurnText}`,
+            : delegatedTaskInstruction || `${plan.content}\n${req.functional.join("\n")}\n${latestTurnText}`,
         completedKinds,
         activeFeature?.title,
       );

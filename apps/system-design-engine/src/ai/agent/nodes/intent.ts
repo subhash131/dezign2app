@@ -9,7 +9,10 @@ import { invokeStructuredOutputLLM, sanitizeMessages } from "../utils";
 import { rollCompletedRequestIntoPriorContext } from "./miniWorkflow";
 import {
   buildConfirmedProposalInstruction,
+  buildContinuationInstruction,
+  extractInterruptedEditContext,
   extractPrecedingAssistantContext,
+  isGenericContinuationText,
 } from "../proposalConfirmation";
 
 const intentClassificationSchema = z.object({
@@ -147,6 +150,17 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
             .join(", ")
         : "none";
 
+    const latestUserText =
+      typeof lastMessage.content === "string"
+        ? lastMessage.content
+        : JSON.stringify(lastMessage.content ?? "");
+    const interruptedCtx = extractInterruptedEditContext(state.messages);
+    const isGenericContinue = isGenericContinuationText(latestUserText);
+
+    const interruptedNotice = interruptedCtx
+      ? `\n- IMPORTANT CONTINUATION CONTEXT: The immediately preceding turn was an interrupted or failed targeted canvas edit ("${interruptedCtx.unresolvedUserText || "previous edit"}"), NOT an approved multi-feature roadmap checkpoint. If the user is saying "continue" / "resume" / "try again", classify as "${interruptedCtx.precedingProposal ? "CONFIRM_ASSISTANT_PROPOSAL" : "DIRECT_CANVAS_EDIT"}" to finish that edit rather than "MINI_DESIGN".`
+      : "";
+
     const classifierPrompt = new SystemMessage(
       `Classify the user's latest message into one route for the System Design Architect.
 
@@ -154,13 +168,13 @@ Current State:
 - implementationPlan.status: "${plan.status}"
 - requirements.status: "${req.status}"
 - hasLiveCanvas: ${hasLiveCanvas}
-- referencedEntities: ${refSummary}
+- referencedEntities: ${refSummary}${interruptedNotice}
 
 Routes:
 - "CHAT": Pure greetings, thanks, questions, or explanations asking about canvas state/errors WITHOUT asking to modify, fix, add, implement, or build anything, AND without confirming an assistant proposal.
 - "CONFIRM_ASSISTANT_PROPOSAL": The user is confirming, accepting, or saying yes/proceed/please/go ahead to a concrete fix, design, or canvas edit proposed by the Architecture Assistant in the immediately preceding ASSISTANT message (not a Design Card with implementationPlan.status === "proposed").
-- "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, implement, complete, rename, delete, connect, wire, disconnect, or fix specific node(s), page UI/sections/components, sub-item(s), edge(s), or pipeline error(s) on the canvas right now (including follow-ups answering a clarification question about a specific node/page/endpoint/error, and @-mentioned targeted edits).
-- "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, answering requirements-discovery questions for a full design plan, or saying "Continue" / "next" / "proceed" / "resume" (or naming the next roadmap feature to build) when implementationPlan.status is "approved" (unless confirming an Architecture Assistant proposal from the immediately preceding message).
+- "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, implement, complete, rename, delete, connect, wire, disconnect, or fix specific node(s), page UI/sections/components, sub-item(s), edge(s), or pipeline error(s) on the canvas right now (including follow-ups answering a clarification question about a specific node/page/endpoint/error, continuing an interrupted/failed targeted edit, and @-mentioned targeted edits).
+- "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, answering requirements-discovery questions for a full design plan, or saying "Continue" / "next" / "proceed" / "resume" (or naming the next roadmap feature to build) when implementationPlan.status is "approved" AND the user is resuming an approved roadmap feature (NOT continuing an interrupted or failed targeted edit).
 - "APPROVE_PLAN": (Only when implementationPlan.status === "proposed") User approves/confirms/says to proceed with the proposed Design Card plan to start building — including with minor build-time instructions (e.g. "approve", "proceed", "go ahead", "looks good", "approved, but take care of X while building").
 - "REVISE_PLAN": (Only when implementationPlan.status === "proposed") User asks to modify or re-draft the proposed design plan for review before building.
 
@@ -200,6 +214,50 @@ ${conversationContext}`,
       route = "MINI_DESIGN";
     }
 
+    if (
+      plan.status !== "proposed" &&
+      isGenericContinue &&
+      interruptedCtx &&
+      route === "MINI_DESIGN"
+    ) {
+      route = interruptedCtx.precedingProposal
+        ? "CONFIRM_ASSISTANT_PROPOSAL"
+        : "DIRECT_CANVAS_EDIT";
+    }
+
+    const inferFallbackDomainsFromText = (text: string): SpecialistAgentKind[] => {
+      const domains: SpecialistAgentKind[] = [];
+      if (/\b(page|route|signup|sign-up|login|signin|sign-in|register|form|button|input|ui|section|component|layout|redirect)\b/i.test(text)) {
+        domains.push("webPage");
+      }
+      if (/\b(auth|betterauth|better-auth|oauth|rbac|signup|sign-up|login|signin|sign-in|register|session|protected|private)\b/i.test(text)) {
+        domains.push("auth");
+      }
+      if (/\b(service|endpoint|api|backend|pipeline)\b/i.test(text)) {
+        domains.push("service");
+      }
+      if (/\b(database|table|entity|schema|column|db_ref)\b/i.test(text)) {
+        domains.push("database");
+      }
+      if (/\b(websocket|socket\.io)\b/i.test(text)) {
+        domains.push("websocket");
+      }
+      return domains.length > 0 ? domains : ["webPage"];
+    };
+
+    const resolvedDomains =
+      classified.targetDomains.length > 0
+        ? classified.targetDomains
+        : isGenericContinue && interruptedCtx
+          ? inferFallbackDomainsFromText(
+              [
+                interruptedCtx.unresolvedUserText,
+                interruptedCtx.precedingProposal?.assistantMessageText ?? "",
+                interruptedCtx.failureSummary ?? "",
+              ].join("\n"),
+            )
+          : classified.targetDomains;
+
     if (route === "CHAT") {
       return {
         intent: "CHAT",
@@ -236,22 +294,28 @@ ${conversationContext}`,
         : {};
 
     if (route === "CONFIRM_ASSISTANT_PROPOSAL") {
-      const instruction = buildConfirmedProposalInstruction({
-        ctx: precedingContext,
-        resolvedInstruction: classified.resolvedInstruction,
-        latestUserText:
-          typeof lastMessage.content === "string" ? lastMessage.content : "",
-      });
+      const instruction =
+        isGenericContinue && interruptedCtx
+          ? buildContinuationInstruction({
+              ctx: interruptedCtx,
+              resolvedInstruction: classified.resolvedInstruction,
+              latestUserText,
+            })
+          : buildConfirmedProposalInstruction({
+              ctx: precedingContext,
+              resolvedInstruction: classified.resolvedInstruction,
+              latestUserText,
+            });
       return {
         ...rolledUpdate,
         intent: "EDIT_SYSTEM",
         planDecision: "not_applicable" as const,
         directCanvasEdit: true,
-        directEditDomains: classified.targetDomains,
+        directEditDomains: resolvedDomains,
         ...(instruction
           ? {
               activeSpecialistTask: {
-                specialist: classified.targetDomains[0] ?? "webPage",
+                specialist: resolvedDomains[0] ?? "webPage",
                 instruction,
               },
             }
@@ -260,17 +324,25 @@ ${conversationContext}`,
     }
 
     if (route === "DIRECT_CANVAS_EDIT") {
+      const continuationInstruction =
+        isGenericContinue && interruptedCtx
+          ? buildContinuationInstruction({
+              ctx: interruptedCtx,
+              resolvedInstruction: classified.resolvedInstruction,
+              latestUserText,
+            })
+          : classified.resolvedInstruction;
       return {
         ...rolledUpdate,
         intent: "EDIT_SYSTEM",
         planDecision: "not_applicable" as const,
         directCanvasEdit: true,
-        directEditDomains: classified.targetDomains,
-        ...(classified.resolvedInstruction
+        directEditDomains: resolvedDomains,
+        ...(continuationInstruction
           ? {
               activeSpecialistTask: {
-                specialist: classified.targetDomains[0] ?? "webPage",
-                instruction: classified.resolvedInstruction,
+                specialist: resolvedDomains[0] ?? "webPage",
+                instruction: continuationInstruction,
               },
             }
           : { activeSpecialistTask: null }),

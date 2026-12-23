@@ -112,3 +112,120 @@ export function detectAuthPageDomainPollution(
     message: `Blocked adding non-auth chat/messaging items (${flagged.join(", ")}) to authentication WebPage "${pageLabel}" (${input.page?.id}). Put chat/messaging state, hooks, and actions on the dedicated domain WebPage (e.g. "/chat" or "/"), and keep auth pages limited to auth-only state/actions (\`signInEmail\`, \`signUpEmail\`, \`signInSocial\`, email/password/name fields) or Better Auth's built-in form.`,
   };
 }
+
+const AUTH_INPUT_VAR_RE = /^(?:use)?(?:email|password|confirmpassword|name|displayname|username|otp|code)$/i;
+const AUTH_INPUT_COMPONENT_RE = /^(?:input|textarea|password|form|auth-form|field)$/i;
+
+/**
+ * Extracts the raw route/URL string from an `api_call` action step across
+ * `route`, `url`, `apiRoute`, or `apiPath` fields.
+ */
+export function readApiCallStepRoute(step: unknown): string | undefined {
+  if (!step || typeof step !== "object") return undefined;
+  const rec = step as Record<string, unknown>;
+  for (const key of ["route", "url", "apiRoute", "apiPath"] as const) {
+    const val = rec[key];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim();
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Returns true when an `api_call` route is a bare placeholder (`/api`) or a Better Auth
+ * built-in auth route (`/api/auth/*`) that should not be invoked via custom `api_call`.
+ */
+export function isPlaceholderApiCallRoute(route: unknown): boolean {
+  if (typeof route !== "string") return false;
+  const trimmed = route.trim().toLowerCase();
+  if (!trimmed) return false;
+  return (
+    trimmed === "/api" ||
+    trimmed === "/api/" ||
+    trimmed === "/api/auth" ||
+    trimmed.startsWith("/api/auth/")
+  );
+}
+
+/**
+ * Validates auth page sections for duplicate auth operations and missing input bindings
+ * when form hooks/state and non-input UI components are already configured.
+ */
+export function auditAuthWebPageStructure(
+  page: NodeLike | undefined,
+): string[] {
+  if (!isAuthRoutePage(page) || !page) return [];
+  const sections = Array.isArray(page.data?.sections)
+    ? (page.data.sections as Array<Record<string, unknown>>)
+    : [];
+  if (sections.length === 0) return [];
+
+  const pageLabel = String(page.data?.route || page.data?.label || page.id);
+  const warnings: string[] = [];
+
+  // 1. Detect duplicate auth submit actions (e.g. both signUpSubmit and signUpEmail)
+  const actionsByAuthOp = new Map<string, string[]>();
+  for (const sec of sections) {
+    const actions = Array.isArray(sec.actions)
+      ? (sec.actions as Array<Record<string, unknown>>)
+      : [];
+    for (const act of actions) {
+      const actName = String(act.name || act.id || "action");
+      const steps = Array.isArray(act.actionSteps)
+        ? (act.actionSteps as Array<Record<string, unknown>>)
+        : [];
+      for (const st of steps) {
+        if (st.type === "auth" && typeof st.authOperation === "string") {
+          const op = st.authOperation.trim();
+          if (!op || op === "signInSocial") continue;
+          const list = actionsByAuthOp.get(op) ?? [];
+          if (!list.includes(actName)) list.push(actName);
+          actionsByAuthOp.set(op, list);
+        }
+      }
+    }
+  }
+  for (const [op, actNames] of actionsByAuthOp) {
+    if (actNames.length > 1) {
+      warnings.push(
+        `Auth WebPage "${pageLabel}" (${page.id}) has duplicate \`${op}\` actions (${actNames.join(", ")}); remove the redundant action via \`remove_web_page_action\` so there is one clean submit action.`,
+      );
+    }
+  }
+
+  // 2. Detect auth sections with form hooks/state and UI components (e.g. cards) but 0 input bindings
+  for (const sec of sections) {
+    const secName = String(sec.name || sec.id || "Main Content");
+    const bindings = Array.isArray(sec.componentBindings)
+      ? (sec.componentBindings as Array<Record<string, unknown>>)
+      : [];
+    if (bindings.length === 0) continue;
+
+    const localHooks = Array.isArray(sec.localHooks)
+      ? (sec.localHooks as Array<Record<string, unknown>>)
+      : [];
+    const stateObjects = Array.isArray(sec.stateObjects)
+      ? (sec.stateObjects as Array<Record<string, unknown>>)
+      : [];
+    const authFieldNames = [
+      ...localHooks.map((h) => String(h.name || "")),
+      ...stateObjects.map((s) => String(s.name || "")),
+    ].filter((name) => AUTH_INPUT_VAR_RE.test(name.trim()));
+
+    if (authFieldNames.length === 0) continue;
+
+    const hasInputBinding = bindings.some((cb) =>
+      AUTH_INPUT_COMPONENT_RE.test(
+        String(cb.componentType || cb.component || "").trim(),
+      ),
+    );
+    if (!hasInputBinding) {
+      warnings.push(
+        `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" defines auth form hooks/state (${authFieldNames.join(", ")}) and ${bindings.length} UI component(s) but no \`input\` component bindings; bind \`input\` components to the form fields instead of placeholder cards.`,
+      );
+    }
+  }
+
+  return warnings;
+}

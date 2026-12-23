@@ -10,6 +10,26 @@ export interface PrecedingAssistantContext {
 const CARD_OR_FAILURE_MARKER_RE =
   /<!--\s*(?:MINI_DESIGN_CARD|DISCOVERY_CARD|STAGE_APPROVAL_CARD)\s*-->|^Verification found unresolved gaps/im;
 
+const DIRECT_EDIT_VERIFICATION_FAILURE_RE =
+  /^Verification found unresolved gaps:/i;
+
+const GENERIC_CONTINUATION_RE =
+  /^(?:please\s+)?(?:continue|resume|try\s+again|keep\s+going|go\s+on|finish(?:\s+(?:it|this))?|complete(?:\s+(?:it|this))?)[!.\s]*$/i;
+
+const ROADMAP_APPROVAL_OR_CONTINUE_RE =
+  /^(?:please\s+)?(?:approve|approved|continue|next|proceed|resume|go\s+ahead|looks\s+good|build\s+it)[!.\s]*$/i;
+
+export interface InterruptedEditContext {
+  kind: "interrupted_turn" | "direct_edit_failure";
+  unresolvedUserText: string;
+  failureSummary?: string;
+  precedingProposal: PrecedingAssistantContext | null;
+}
+
+export function isGenericContinuationText(text: string): boolean {
+  return GENERIC_CONTINUATION_RE.test(text.trim());
+}
+
 function extractRawMessageText(msg: BaseMessage | undefined): string {
   if (!msg) return "";
   if (typeof msg.content === "string") return msg.content;
@@ -101,6 +121,118 @@ export function extractPrecedingAssistantContext(
 }
 
 /**
+ * Detects when the user's latest turn follows either:
+ * 1) an unanswered HumanMessage whose turn stopped before an AI reply was saved, or
+ * 2) a direct-edit verification failure ("Verification found unresolved gaps:").
+ * Used so generic "continue" resumes that interrupted/failed edit instead of
+ * falling back to an older approved multi-feature roadmap.
+ */
+export function extractInterruptedEditContext(
+  messages: readonly BaseMessage[],
+): InterruptedEditContext | null {
+  let latestHumanIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.type === "human") {
+      latestHumanIdx = i;
+      break;
+    }
+  }
+  if (latestHumanIdx <= 0) return null;
+
+  // Case 1: One or more unanswered HumanMessages right before latestHumanIdx
+  let prevAiAfterHuman = false;
+  let lastUnansweredHumanIdx = -1;
+  for (let i = latestHumanIdx - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg) continue;
+    if (msg.type === "ai" && getMessageToolCalls(msg).length === 0) {
+      if (extractRawMessageText(msg).trim()) {
+        prevAiAfterHuman = true;
+        break;
+      }
+    }
+    if (msg.type === "human") {
+      const text = extractRawMessageText(msg).trim();
+      if (text && !GENERIC_CONTINUATION_RE.test(text)) {
+        lastUnansweredHumanIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (!prevAiAfterHuman && lastUnansweredHumanIdx !== -1) {
+    const unresolvedUserText = extractRawMessageText(
+      messages[lastUnansweredHumanIdx],
+    ).trim();
+    const precedingProposal = extractPrecedingAssistantContext(
+      messages.slice(0, lastUnansweredHumanIdx + 1),
+    );
+    // Do not hijack when the unanswered human message was a plain roadmap "approve"/"continue"
+    // without an accompanying assistant proposal.
+    if (
+      ROADMAP_APPROVAL_OR_CONTINUE_RE.test(unresolvedUserText) &&
+      !precedingProposal
+    ) {
+      return null;
+    }
+    return {
+      kind: "interrupted_turn",
+      unresolvedUserText,
+      precedingProposal,
+    };
+  }
+
+  // Case 2: Immediately preceding AI message is a direct-edit verification failure
+  let prevAiIdx = -1;
+  for (let i = latestHumanIdx - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg) continue;
+    if (msg.type === "human") break;
+    if (msg.type === "ai" && getMessageToolCalls(msg).length === 0) {
+      if (extractRawMessageText(msg).trim()) {
+        prevAiIdx = i;
+        break;
+      }
+    }
+  }
+  if (prevAiIdx !== -1) {
+    const failureText = stripAssistantTraceNoise(
+      extractRawMessageText(messages[prevAiIdx]),
+    );
+    if (DIRECT_EDIT_VERIFICATION_FAILURE_RE.test(failureText)) {
+      let initiatingHumanIdx = -1;
+      for (let i = prevAiIdx - 1; i >= 0; i--) {
+        if (messages[i]?.type === "human") {
+          const txt = extractRawMessageText(messages[i]).trim();
+          if (txt && !GENERIC_CONTINUATION_RE.test(txt)) {
+            initiatingHumanIdx = i;
+            break;
+          }
+        }
+      }
+      const unresolvedUserText =
+        initiatingHumanIdx !== -1
+          ? extractRawMessageText(messages[initiatingHumanIdx]).trim()
+          : "";
+      const precedingProposal =
+        initiatingHumanIdx !== -1
+          ? extractPrecedingAssistantContext(
+              messages.slice(0, initiatingHumanIdx + 1),
+            )
+          : null;
+      return {
+        kind: "direct_edit_failure",
+        unresolvedUserText,
+        failureSummary: failureText,
+        precedingProposal,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Formats a self-contained canvas edit instruction when intent matching
  * determines the user is confirming an assistant proposal.
  */
@@ -125,4 +257,37 @@ export function buildConfirmedProposalInstruction(params: {
   }
   parts.push(`Confirmed Assistant Proposal:\n${ctx.assistantMessageText}`);
   return parts.join("\n\n");
+}
+
+/**
+ * Formats a self-contained instruction when resuming an interrupted direct edit
+ * or direct-edit verification failure.
+ */
+export function buildContinuationInstruction(params: {
+  ctx: InterruptedEditContext;
+  resolvedInstruction?: string;
+  latestUserText?: string;
+}): string {
+  const { ctx, resolvedInstruction, latestUserText } = params;
+  if (ctx.precedingProposal) {
+    const base = buildConfirmedProposalInstruction({
+      ctx: ctx.precedingProposal,
+      resolvedInstruction,
+      latestUserText: ctx.unresolvedUserText || latestUserText,
+    });
+    return ctx.failureSummary
+      ? `${base}\n\nPrevious Verification Gaps to Finish Fixing:\n${ctx.failureSummary}`
+      : `${base}\n\nNote: The previous execution stopped before finishing. Complete all remaining changes and verify end-to-end.`;
+  }
+  const parts: string[] = [];
+  if (ctx.unresolvedUserText) {
+    parts.push(`Continue and complete this requested canvas edit: "${ctx.unresolvedUserText}"`);
+  }
+  if (resolvedInstruction?.trim()) {
+    parts.push(`Intent summary: ${resolvedInstruction.trim()}`);
+  }
+  if (ctx.failureSummary) {
+    parts.push(`Previous Verification Gaps to Fix:\n${ctx.failureSummary}`);
+  }
+  return parts.join("\n\n") || latestUserText?.trim() || "";
 }

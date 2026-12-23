@@ -65,6 +65,7 @@ function resolveReflectTools(params: {
   hasVerificationFeedback: boolean;
   hasAnySuccessTool: boolean;
   latestUserText?: string;
+  includeAuth?: boolean;
   topologyCanvasState: string;
 }): StructuredToolInterface[] {
   const recentToolSet = new Set(params.recentToolNames);
@@ -91,6 +92,7 @@ function resolveReflectTools(params: {
 
   if (params.directEditDomains && params.directEditDomains.length > 0) {
     const scoped = resolveDirectEditDomainScope(params.directEditDomains, {
+      includeAuth: params.includeAuth,
       userText: params.latestUserText,
       liveCanvas: params.topologyCanvasState,
     });
@@ -230,7 +232,11 @@ export function createReflectNode(llm: SupportedChatModel) {
       }
     }
     const effectiveReflectTurns = toolCallsSinceLastHuman;
-    const maxAllowedToolTurns = 3 + (state.verifyRetries ?? 0) * 2;
+    const baseToolTurnBudget =
+      state.directCanvasEdit && (state.directEditPlan?.length ?? 0) > 2
+        ? Math.min(6, state.directEditPlan!.length + 1)
+        : 3;
+    const maxAllowedToolTurns = baseToolTurnBudget + (state.verifyRetries ?? 0) * 2;
     const allowMoreToolCalls = effectiveReflectTurns < maxAllowedToolTurns;
 
     const compactToolOutput = recentToolMsgs
@@ -265,6 +271,23 @@ export function createReflectNode(llm: SupportedChatModel) {
         typeof latestHumanMsg?.content === "string"
           ? latestHumanMsg.content
           : undefined;
+      const effectiveTaskText =
+        state.activeSpecialistTask?.instruction?.trim() || latestUserText;
+      const includeAuthInReflect =
+        Boolean(
+          state.directEditDomains?.some(
+            (d) => d === "webApp" || d === "webPage" || d === "service",
+          ),
+        ) &&
+        Boolean(
+          effectiveTaskText &&
+            /\b(?:auth|betterauth|better-auth|oauth|rbac|login|signin|sign-in|signup|sign-up|register|session|private|protected|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|requireauth|auth_verify)\b/i.test(
+              effectiveTaskText,
+            ),
+        );
+      const reflectFocusDirective = state.activeSpecialistTask?.instruction?.trim()
+        ? `ACTIVE TASK TO FINISH COMPLETELY:\n${state.activeSpecialistTask.instruction.trim()}`
+        : undefined;
       const systemMsg = new SystemMessage(
         systemPromptTemplate(
           topologyCanvasState,
@@ -272,7 +295,7 @@ export function createReflectNode(llm: SupportedChatModel) {
           plan,
           state.phase,
           state.priorPhasesContext,
-          undefined,
+          reflectFocusDirective,
           state.directCanvasEdit,
           state.referencedEntities,
           state.directEditDomains,
@@ -294,7 +317,8 @@ export function createReflectNode(llm: SupportedChatModel) {
         hasAuditWarnings: auditWarnings.length > 0,
         hasVerificationFeedback: verificationFeedbackItems.length > 0,
         hasAnySuccessTool,
-        latestUserText,
+        latestUserText: effectiveTaskText,
+        includeAuth: includeAuthInReflect,
         topologyCanvasState,
       });
       const effectiveReflectTools =

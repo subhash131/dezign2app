@@ -25,7 +25,13 @@ import {
   isHookNodeAccessibleToPage,
   validateHookActionSteps,
 } from "../../tools/hookHelpers";
-import { detectAuthPageDomainPollution, isAuthRoutePage } from "../../tools/gateway-and-auth/web-page/authPageGuard";
+import {
+  auditAuthWebPageStructure,
+  detectAuthPageDomainPollution,
+  isAuthRoutePage,
+  isPlaceholderApiCallRoute,
+  readApiCallStepRoute,
+} from "../../tools/gateway-and-auth/web-page/authPageGuard";
 import { findUnmappedDbOperationArgs } from "../../tools/dbOperationBindings";
 import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
@@ -319,8 +325,22 @@ export function auditCanvasInvariants(
         const actLabel = typeof act.name === "string" && act.name ? act.name : act.id;
         for (const step of act.actionSteps) {
           if (!isObjectRecord(step) || step.type !== "api_call") continue;
+          const stepRoute = readApiCallStepRoute(step);
+          if (isPlaceholderApiCallRoute(stepRoute)) {
+            warnings.push(
+              `WebPage "${page.id}" action "${actLabel}" (${act.id}) has a placeholder or built-in \`api_call\` route "${String(stepRoute)}"; remove the stray \`api_call\` (Better Auth \`type: "auth"\` steps handle \`/api/auth/*\` automatically) or target a real Service endpoint route.`,
+            );
+            continue;
+          }
           const matchedEp = findMatchingServiceEndpointForApiCall(step, nodes, endpoints);
-          if (!matchedEp) continue;
+          if (!matchedEp) {
+            if (!step.endpointId && !step.serviceNodeId && !stepRoute) {
+              warnings.push(
+                `WebPage "${page.id}" action "${actLabel}" (${act.id}) has an unconfigured \`api_call\` step with no target \`endpointId\`/\`serviceNodeId\` or route; bind a real Service endpoint or remove the stray \`api_call\`.`,
+              );
+            }
+            continue;
+          }
           const expectedSrcHandle = getWebPageActionOutHandle(act.id);
           const expectedTgtHandle = getEndpointInHandle(matchedEp.id);
           const hasEdge = edges.some(
@@ -816,6 +836,7 @@ export function auditCanvasInvariants(
             `Auth WebPage "${authPageLabel}" (${n.id}) defines section UI/state/hooks without any \`type: "auth"\` action (\`signInEmail\`, \`signUpEmail\`, \`signInSocial\`). Configure a declarative \`type: "auth"\` submit action via \`upsert_web_page_section\` or \`add_web_page_action\` (and remove stray non-auth hooks) so login/signup actually submits to Better Auth.`,
           );
         }
+        warnings.push(...auditAuthWebPageStructure(n));
       }
     }
     if (n.type === "hook") {
@@ -1183,7 +1204,11 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("HookNode") ||
       w.includes("`hookRefs`") ||
       w.includes("`hook_call`") ||
-      w.includes("localHooks")
+      w.includes("localHooks") ||
+      w.includes("placeholder or built-in `api_call` route") ||
+      w.includes("unconfigured `api_call` step") ||
+      w.includes("duplicate `") ||
+      w.includes("no `input` component bindings")
     ) {
       return true;
     }

@@ -84,7 +84,7 @@ import {
   getActionBodyGenerator,
   upsertWebPageSectionTool,
 } from "../tools";
-import { auditCanvasInvariants } from "../agent/nodes/audit";
+import { auditCanvasInvariants, filterAuditWarningsForDirectEdit } from "../agent/nodes/audit";
 import {
   WEBPAGE_SUBAGENT_CONFIGS,
   getWebPageSubagentPromptAndTools,
@@ -838,5 +838,106 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(WEBPAGE_SUBAGENT_CONFIGS.stateAndTypes.systemPrompt).toContain("section.localHooks[]");
     expect(WEBPAGE_SUBAGENT_CONFIGS.sectionsAndActions.systemPrompt).toContain("section.localHooks[]");
     expect(WEBPAGE_SUBAGENT_CONFIGS.sectionsAndActions.systemPrompt).toContain("section.stateObjects[]");
+  });
+
+  it("audits broken auth/signup pages with placeholder /api calls, duplicate signUpEmail actions, and card placeholders without input bindings", () => {
+    const warnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "webapp-1",
+          type: "webApp",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Web App",
+            authNodeId: "auth-1",
+            zones: [{ id: "public", name: "Public", handleId: "public-in", accessType: "public" }],
+          },
+        },
+        {
+          nodeId: "auth-1",
+          type: "auth",
+          position: { x: -200, y: 0 },
+          data: { label: "BetterAuth", tableMappings: { userEntityId: "ent-user" } },
+        },
+        {
+          nodeId: "page-signup",
+          type: "webPage",
+          position: { x: 250, y: 0 },
+          data: {
+            label: "/signup",
+            route: "/signup",
+            accessType: "public" as const,
+            zoneId: "public",
+            sections: [
+              {
+                id: "sec-main",
+                name: "Main Content",
+                localHooks: [
+                  { id: "hk-1", name: "useEmail", hookType: "useState" as const },
+                  { id: "hk-2", name: "usePassword", hookType: "useState" as const },
+                ],
+                actions: [
+                  {
+                    id: "act-1",
+                    name: "signUpSubmit",
+                    event: "click",
+                    actionSteps: [
+                      { id: "st-1", order: 1, type: "auth", authOperation: "signUpEmail" },
+                      { id: "st-2", order: 2, type: "api_call", route: "/api" } as never,
+                      { id: "st-4", order: 3, type: "api_call" },
+                    ],
+                  },
+                  {
+                    id: "act-2",
+                    name: "signUpEmail",
+                    event: "click",
+                    actionSteps: [{ id: "st-3", order: 1, type: "auth", authOperation: "signUpEmail" }],
+                  },
+                ],
+                componentBindings: [
+                  { id: "cb-1", name: "card", componentType: "card" as const },
+                  { id: "cb-2", name: "Sign Up", componentType: "button" as const },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [
+        {
+          edgeId: "e-auth",
+          source: "auth-1",
+          target: "webapp-1",
+          sourceHandle: "auth-out",
+          targetHandle: "auth-in",
+          type: "connection",
+        },
+        {
+          edgeId: "e-signup",
+          source: "webapp-1",
+          target: "page-signup",
+          sourceHandle: "public-in",
+          targetHandle: "page-in",
+          type: "connection",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+
+    expect(warnings.some((w) => w.includes('placeholder or built-in `api_call` route "/api"'))).toBe(true);
+    expect(warnings.some((w) => w.includes("unconfigured `api_call` step"))).toBe(true);
+    expect(warnings.some((w) => w.includes("duplicate `signUpEmail` actions"))).toBe(true);
+    expect(warnings.some((w) => w.includes("no `input` component bindings"))).toBe(true);
+
+    const directFiltered = filterAuditWarningsForDirectEdit(warnings, {
+      isWebPageOrAuthEdit: true,
+    });
+    expect(directFiltered.some((w) => w.includes('placeholder or built-in `api_call` route "/api"'))).toBe(true);
+    expect(directFiltered.some((w) => w.includes("unconfigured `api_call` step"))).toBe(true);
+    expect(directFiltered.some((w) => w.includes("duplicate `signUpEmail` actions"))).toBe(true);
+    expect(directFiltered.some((w) => w.includes("no `input` component bindings"))).toBe(true);
   });
 });

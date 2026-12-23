@@ -4,6 +4,7 @@ import { ChatOpenAICompletions } from "@langchain/openai";
 import { createAgentNodes } from "../agent/nodes";
 import {
   buildConfirmedProposalInstruction,
+  extractInterruptedEditContext,
   extractPrecedingAssistantContext,
 } from "../agent/proposalConfirmation";
 import { routeAfterIntent, shouldContinue } from "../agent/router";
@@ -300,5 +301,80 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
     expect(capturedUserBlock).toContain("Main Content has only inputText hook");
     expect(capturedUserBlock).toContain("AuthNode wired to WebApp");
     expect(String(res.messages[0]?.content)).toContain("Would you like me to proceed this way?");
+  });
+
+  it("resumes interrupted proposal or direct-edit verification failures on 'continue' instead of jumping to an old approved roadmap", async () => {
+    const signupProposal = [
+      "Current state of `/signup`: `signUpSubmit` has a stray `post(\"/api\")` step, duplicate `signUpEmail` action, and generic `card` bindings.",
+      "",
+      "Would you like me to proceed this way?",
+    ].join("\n");
+
+    // 1. Interrupted turn: "is signup good?" -> AI proposal -> "yes proceed" -> (stream crashed, no AI reply) -> "continue"
+    const interruptedMsgs = [
+      new HumanMessage("is signup good?"),
+      new AIMessage(signupProposal),
+      new HumanMessage("yes proceed"),
+      new HumanMessage("continue"),
+    ];
+
+    const interrupted = extractInterruptedEditContext(interruptedMsgs);
+    expect(interrupted?.kind).toBe("interrupted_turn");
+    expect(interrupted?.unresolvedUserText).toBe("yes proceed");
+    expect(interrupted?.precedingProposal?.initiatingUserText).toBe("is signup good?");
+
+    const routerModel = createStubChatModel();
+    vi.spyOn(routerModel, "invoke").mockResolvedValueOnce(
+      new AIMessageChunk({
+        // Even if the classifier tries to route "continue" to MINI_DESIGN because of old approved plan
+        content: JSON.stringify({ route: "MINI_DESIGN", targetDomains: [] }),
+      }),
+    );
+
+    const nodes = createAgentNodes(routerModel);
+    const oldApprovedState = makeTestState({
+      messages: interruptedMsgs,
+      implementationPlan: {
+        content: "### Design: Chat App\n#### 4. Feature Implementation Roadmap\n- [ ] **Feature 1: Onboarding & WebSocket** — Auth + WebSocket",
+        status: "approved",
+      },
+    });
+
+    const intentAfterCrash = await nodes.intentIdentifier(oldApprovedState, {});
+    expect(intentAfterCrash.directCanvasEdit).toBe(true);
+    expect(intentAfterCrash.directEditDomains).toContain("webPage");
+    expect(intentAfterCrash.directEditDomains).toContain("auth");
+    expect(intentAfterCrash.directEditDomains).not.toContain("websocket");
+    expect(intentAfterCrash.activeSpecialistTask?.instruction).toContain("is signup good?");
+    expect(routeAfterIntent({ ...oldApprovedState, ...intentAfterCrash })).toBe("canvasAgent");
+
+    // 2. Direct-edit verification failure followed by "continue"
+    const failedVerifyMsgs = [
+      new HumanMessage("fix /signup form inputs and remove post('/api')"),
+      new AIMessage("Verification found unresolved gaps:\n\nMissing email input binding on /signup."),
+      new HumanMessage("continue"),
+    ];
+    const failedCtx = extractInterruptedEditContext(failedVerifyMsgs);
+    expect(failedCtx?.kind).toBe("direct_edit_failure");
+    expect(failedCtx?.unresolvedUserText).toContain("fix /signup");
+
+    vi.spyOn(routerModel, "invoke").mockResolvedValueOnce(
+      new AIMessageChunk({
+        content: JSON.stringify({ route: "MINI_DESIGN", targetDomains: [] }),
+      }),
+    );
+    const intentAfterVerifyFail = await nodes.intentIdentifier(
+      makeTestState({
+        messages: failedVerifyMsgs,
+        implementationPlan: {
+          content: "### Design: Old Plan\n#### 4. Feature Implementation Roadmap\n- [ ] **Feature 1: WebSocket**",
+          status: "approved",
+        },
+      }),
+      {},
+    );
+    expect(intentAfterVerifyFail.directCanvasEdit).toBe(true);
+    expect(intentAfterVerifyFail.activeSpecialistTask?.instruction).toContain("fix /signup");
+    expect(intentAfterVerifyFail.activeSpecialistTask?.instruction).toContain("Missing email input binding");
   });
 });

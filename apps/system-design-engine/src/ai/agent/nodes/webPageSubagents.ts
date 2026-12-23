@@ -52,8 +52,11 @@ import {
   upsertWebPageTool,
 } from "../../tools";
 import {
+  auditAuthWebPageStructure,
   detectAuthPageDomainPollution,
   isAuthRoutePage,
+  isPlaceholderApiCallRoute,
+  readApiCallStepRoute,
 } from "../../tools/gateway-and-auth/web-page/authPageGuard";
 import {
   fetchProjectStudioState,
@@ -563,6 +566,7 @@ async function runProgrammaticWebPageAudit(params: {
           `Auth WebPage "${pageLabel}" (${page.id}) has section(s) configured but NO \`type: "auth"\` action (\`signInEmail\` / \`signUpEmail\` / \`signInSocial\`). Configure a declarative \`type: "auth"\` submit action in \`sectionsAndActions\` so users can authenticate.`,
         );
       }
+      issues.push(...auditAuthWebPageStructure(page));
     }
 
     const typeMismatches = getWebPageTypeMismatches(
@@ -638,7 +642,12 @@ async function runProgrammaticWebPageAudit(params: {
           );
         }
         for (const step of steps) {
-          if (
+          const stepRoute = step.type === "api_call" ? readApiCallStepRoute(step) : undefined;
+          if (step.type === "api_call" && isPlaceholderApiCallRoute(stepRoute)) {
+            issues.push(
+              `WebPage "${pageLabel}" action "${act.name}" has a placeholder or built-in \`api_call\` route "${String(stepRoute)}"; remove the stray \`api_call\` or target a real Service endpoint.`,
+            );
+          } else if (
             step.type === "api_call" &&
             !step.endpointId &&
             !step.edgeId &&
@@ -779,11 +788,11 @@ export async function runWebPageCoordinatorStep({
     state.activeSpecialistTask?.specialist === "webPage"
       ? state.activeSpecialistTask
       : {
-          specialist: "webPage" as const,
-          instruction:
-            state.implementationPlan?.content ||
-            "Execute your part of the approved design.",
-        };
+        specialist: "webPage" as const,
+        instruction:
+          state.implementationPlan?.content ||
+          "Execute your part of the approved design.",
+      };
   const plan = state.implementationPlan ?? DEFAULT_PLAN;
   const req = state.requirements ?? DEFAULT_REQUIREMENTS;
   const targetHint =

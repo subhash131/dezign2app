@@ -1430,4 +1430,71 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
     expect(alwaysEmptyToolCount).toBe(3);
     expect(stillEmptyToolRes.content).toBe("");
   });
+
+  it("includes WebPage section traversal in architectOrchestrator and does not jump to websocketAgent on non-WS 'room' mentions", async () => {
+    let capturedArchitectPrompt = "";
+    const fallbackLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async (msgs: Array<{ content?: unknown }>) => {
+        capturedArchitectPrompt = String(msgs?.[0]?.content ?? "");
+        // Return unparseable text to exercise inferNextArchitectDecision fallback
+        return new AIMessage("not-json");
+      },
+      bindTools: () => ({ invoke: async () => new AIMessage("done") }),
+    });
+
+    const { architectOrchestrator } = createAgentNodes(fallbackLlm);
+    const snapshot = {
+      rawNodes: [
+        {
+          nodeId: "page-signup",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "/signup",
+            route: "/signup",
+            sections: [
+              {
+                id: "sec-main",
+                name: "Main Content",
+                actions: [
+                  {
+                    id: "act-1",
+                    name: "signUpSubmit",
+                    event: "click" as const,
+                    actionSteps: [
+                      { id: "st-1", order: 1, type: "api_call" as const },
+                    ],
+                  },
+                ],
+                componentBindings: [],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const res = await architectOrchestrator(
+      makeBaseState({
+        canvasSnapshot: snapshot,
+        messages: [new HumanMessage("fix the signup page form and remove room for errors")],
+        activeSpecialistTask: {
+          specialist: "webPage",
+          instruction: "Fix /signup page form and auth submit action (no room for errors).",
+        },
+      }),
+      {},
+    );
+
+    expect(capturedArchitectPrompt).toContain("WEBPAGE SECTION TRAVERSAL");
+    expect(capturedArchitectPrompt).toContain("signUpSubmit");
+    expect(capturedArchitectPrompt).toContain("DELEGATED END-TO-END TASK TO IMPLEMENT");
+    expect(res.activeSpecialistTask?.specialist).not.toBe("websocket");
+    expect(res.activeSpecialistTask?.specialist).toBe("auth");
+  });
 });
