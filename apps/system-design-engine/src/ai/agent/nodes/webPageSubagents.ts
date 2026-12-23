@@ -779,7 +779,9 @@ export async function runWebPageCoordinatorStep({
   builderLlm,
   architectLlm,
   loadFreshCanvasContext,
-}: RunWebPageCoordinatorParams): Promise<Partial<typeof GraphAnnotation.State>> {
+}: RunWebPageCoordinatorParams): Promise<
+  Partial<typeof GraphAnnotation.State> & { messages: BaseMessage[] }
+> {
   let { liveCanvas, topologyCanvas, snapshot, revision } =
     await loadFreshCanvasContext(state);
   const getTopologyView = (

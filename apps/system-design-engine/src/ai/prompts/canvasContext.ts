@@ -9,6 +9,7 @@ export const PLATFORM_STACK_CAPABILITIES_COMPACT = `FIXED STACK: Web-only Next.j
 
 export const PLATFORM_STACK_CAPABILITIES = `SUPPORTED PLATFORM & TECH STACK (FIXED — NEVER ASK ABOUT UNSUPPORTED OPTIONS):
 - Web application ONLY (Next.js v16 \`WebAppNode\` + \`WebPageNode\`; no mobile/desktop).
+- Next.js ONLY (v16, TypeScript; no standalone React/Vite/Vue/Angular/Svelte).
 - TypeScript ONLY (\`ServiceNode\` Express/Next API; no Python/Go/Java/Ruby/PHP/Rust).
 - Primary Database: PostgreSQL ONLY (\`DatabaseNode\` \`dbEngine: "postgres"\`, optional Redis/S3; no MySQL/SQLite/MongoDB/Firebase/DynamoDB).
 - Authentication: Better Auth (\`AuthNode\`) wired to \`WebAppNode\` (\`auth-out\` -> \`auth-in\`).

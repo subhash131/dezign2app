@@ -117,6 +117,8 @@ function makeBaseState(
     viewportCenter: { x: 0, y: 0 },
     intent: "EDIT_SYSTEM",
     canvasStateContext: "",
+    canvasSnapshot: null,
+    canvasRevision: undefined,
     referencedEntities: [],
     phase: 1,
     priorPhasesContext: "",

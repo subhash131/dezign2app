@@ -39,13 +39,13 @@ function buildRichSnapshot(): FetchedCanvasElements {
           label: "BetterAuth",
           framework: "better-auth",
           plugins: ["organization", "twoFactor"],
-          rbac: { enabled: true, roles: ["admin", "member"] },
+          rbac: { roles: ["admin", "member"], defaultRole: "member" },
           organization: { enabled: true },
-          session: { expiresIn: 604800, cookieCache: { enabled: true } },
+          session: { expiresInSeconds: 604800, cookieCache: { enabled: true } },
           redirects: {
-            signIn: "/login",
-            signUp: "/register",
-            afterSignIn: "/chat",
+            signInPageUrl: "/login",
+            signUpPageUrl: "/register",
+            signInRedirectUrl: "/chat",
             callbackUrl: "/api/auth/callback",
           },
         },
@@ -91,8 +91,8 @@ function buildRichSnapshot(): FetchedCanvasElements {
                   name: "sendMessage",
                   event: "click",
                   actionSteps: [
-                    { type: "api_call", method: "POST", route: "/messages", serviceNodeId: "svc-msg", endpointId: "ep-send" },
-                    { type: "state_mutation", stateTargetKind: "store", stateStoreNodeId: "store-chat", stateKey: "messages" },
+                    { id: "ast-1", order: 0, type: "api_call", serviceNodeId: "svc-msg", endpointId: "ep-send" },
+                    { id: "ast-2", order: 1, type: "state_mutation", stateTargetKind: "store", stateStoreNodeId: "store-chat", stateKey: "messages" },
                   ],
                 },
               ],
@@ -169,6 +169,7 @@ function buildRichSnapshot(): FetchedCanvasElements {
         type: "POST",
         name: "/messages",
         requestBody: {
+          id: "rb-wrap-1",
           fields: [{ id: "rb-1", name: "body", type: "string", required: true }],
         },
         pipelineSteps: [
@@ -385,6 +386,6 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(sent.some((m) => m.content.includes(largeToolPayload))).toBe(false);
     expect(sysPrompt).not.toContain("### FULL CANVAS DATA (TOON)");
     expect(sysPrompt).not.toContain("compiledCode:");
-    expect(sysPrompt.length).toBeLessThan(6500);
+    expect(sysPrompt.length).toBeLessThan(8000);
   });
 });

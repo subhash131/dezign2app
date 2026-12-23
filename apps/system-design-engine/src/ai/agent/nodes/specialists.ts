@@ -1,5 +1,5 @@
 import { RunnableConfig } from "@langchain/core/runnables";
-import { AIMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
+import { AIMessage, BaseMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
   SPECIALIST_AGENT_KINDS,
   groupContextReferencesToQueryInput,
@@ -1009,7 +1009,7 @@ ${topologyCanvas}`,
     return async (
       state: typeof GraphAnnotation.State,
       config: RunnableConfig,
-    ): Promise<Partial<typeof GraphAnnotation.State>> => {
+    ): Promise<Partial<typeof GraphAnnotation.State> & { messages: BaseMessage[] }> => {
       const { liveCanvas, topologyCanvas, snapshot, revision } =
         await loadFreshCanvasContext(state);
       const task =
@@ -1062,7 +1062,7 @@ ${topologyCanvas}`,
         : "";
       const designReference =
         plan.content.length > 1200
-          ? `${plan.content.slice(0, 1200)}\n... [truncated; follow ASSIGNED ARCHITECT TASK]`
+          ? `${plan.content.slice(0, 1200)}\n... ${kind === "webApp" ? "[truncated for webApp scope]" : "[truncated; follow ASSIGNED ARCHITECT TASK]"}`
           : plan.content || "(targeted edit)";
 
       const sysMsg = new SystemMessage(

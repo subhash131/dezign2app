@@ -106,6 +106,8 @@ function makeTestState(
     viewportCenter: { x: 0, y: 0 },
     intent: "CHAT",
     canvasStateContext: "",
+    canvasSnapshot: null,
+    canvasRevision: undefined,
     referencedEntities: [],
     phase: 1,
     priorPhasesContext: "",

@@ -57,7 +57,6 @@ import {
   stripLegacyUnsupportedConvexFields,
 } from "./tools/pipeline-steps/inputNormalization";
 import { encodeToon } from "./toon";
-import type { TargetedCanvasElementsInput } from "@workspace/types";
 
 let fractionalSeq = 0;
 
