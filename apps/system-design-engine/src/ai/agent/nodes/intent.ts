@@ -34,6 +34,7 @@ const DOMAIN_DIRECTORY = [
   '- "storage": Object storage (`storage`), buckets, `storage_operation_ref`.',
   '- "messaging": Kafka (`kafka`), topics, published/consumed events.',
   '- "websocket": WebSocket (`websocket`), client/server emitters & listeners, service WS listeners.',
+  '- "webrtc": WebRTC (`webrtc`), peer/media/data channels, ICE/STUN/TURN, service WebRTC signaling listeners.',
   '- "transformer": Data transformer (`transformer`), npm packages, function body, tests.',
   '- "langgraph": LangGraph AI agent (`langgraph`), studio graph steps/edges/tools, `langgraph_invoke` steps.',
   '- "auth": `AuthNode` (`auth`), BetterAuth, OAuth, RBAC, `identity_provider` (MUST be included whenever auth, BetterAuth, login/signup, protected zones/pages, or protected endpoints are needed).',

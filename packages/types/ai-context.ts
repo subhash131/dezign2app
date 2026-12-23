@@ -287,6 +287,7 @@ export const SPECIALIST_AGENT_KINDS = [
   "storage",
   "messaging",
   "websocket",
+  "webrtc",
   "transformer",
   "langgraph",
   "service",

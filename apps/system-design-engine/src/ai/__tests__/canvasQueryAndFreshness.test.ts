@@ -389,11 +389,15 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(sysPrompt.length).toBeLessThan(8000);
   });
 
-  it("keeps websocketAgent prompt compact and free of prior specialists' tool chains", async () => {
+  it("keeps websocketAgent and webrtcAgent prompts compact, isolated from each other, and free of prior specialists' tool chains", async () => {
     const snapshot = buildRichSnapshot();
     const capturedMessages: Array<Array<{ type: string; content: string }>> = [];
+    const boundToolNamesByCall: string[][] = [];
     const stubLlm = z.custom<SupportedChatModel>().parse({
-      bindTools: () => stubLlm,
+      bindTools: (tools: Array<{ name: string }>) => {
+        boundToolNamesByCall.push(tools.map((t) => t.name));
+        return stubLlm;
+      },
       invoke: async (msgs: Array<{ _getType?: () => string; type?: string; content: unknown }>) => {
         capturedMessages.push(
           msgs.map((m) => ({
@@ -408,7 +412,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       },
     });
 
-    const { websocketAgent } = createAgentNodes(stubLlm);
+    const { websocketAgent, webrtcAgent } = createAgentNodes(stubLlm);
     const priorSpecialistBlob = "PRIOR_SPECIALIST_TOOL_BLOB_".repeat(400);
     const state = {
       projectId: "",
@@ -437,17 +441,46 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     } as unknown as typeof GraphAnnotation.State;
 
     await websocketAgent(state, {});
-    const sent = capturedMessages[0]!;
-    const totalChars = sent.reduce((sum, m) => sum + m.content.length, 0);
+    const sentWs = capturedMessages[0]!;
+    const wsChars = sentWs.reduce((sum, m) => sum + m.content.length, 0);
+    const wsTools = boundToolNamesByCall[0]!;
 
-    expect(sent.some((m) => m.content.includes("PRIOR_SPECIALIST_TOOL_BLOB_"))).toBe(false);
-    expect(sent[0]!.content).toContain("query_canvas_nodes");
-    expect(sent[0]!.content).toContain("page-chat");
-    expect(sent[0]!.content).toContain("svc-msg");
-    expect(sent[0]!.content).not.toContain("tr-sanitize");
-    expect(sent[0]!.content).not.toContain("ent-msg");
-    expect(sent[0]!.content).not.toContain("### FULL CANVAS DATA (TOON)");
-    expect(sent[0]!.content).not.toContain("compiledCode:");
-    expect(totalChars).toBeLessThan(12000);
+    expect(wsTools).toContain("upsert_websocket");
+    expect(wsTools).not.toContain("upsert_webrtc");
+    expect(wsTools).not.toContain("upsert_service_webrtc_listener");
+    expect(sentWs.some((m) => m.content.includes("PRIOR_SPECIALIST_TOOL_BLOB_"))).toBe(false);
+    expect(sentWs[0]!.content).toContain("query_canvas_nodes");
+    expect(sentWs[0]!.content).toContain("page-chat");
+    expect(sentWs[0]!.content).toContain("svc-msg");
+    expect(sentWs[0]!.content).not.toContain("rtcServerConfig");
+    expect(sentWs[0]!.content).not.toContain("tr-sanitize");
+    expect(sentWs[0]!.content).not.toContain("ent-msg");
+    expect(sentWs[0]!.content).not.toContain("### FULL CANVAS DATA (TOON)");
+    expect(sentWs[0]!.content).not.toContain("compiledCode:");
+    expect(wsChars).toBeLessThan(12000);
+
+    await webrtcAgent(
+      {
+        ...state,
+        activeSpecialistTask: {
+          specialist: "webrtc" as const,
+          instruction: "Configure WebRTC SFU room signaling",
+        },
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+    const sentRtc = capturedMessages[1]!;
+    const rtcChars = sentRtc.reduce((sum, m) => sum + m.content.length, 0);
+    const rtcTools = boundToolNamesByCall[1]!;
+
+    expect(rtcTools).toContain("upsert_webrtc");
+    expect(rtcTools).toContain("upsert_service_webrtc_listener");
+    expect(rtcTools).not.toContain("upsert_websocket");
+    expect(rtcTools).not.toContain("upsert_service_websocket_listener");
+    expect(sentRtc[0]!.content).toContain("rtcServerConfig");
+    expect(sentRtc[0]!.content).not.toContain("serverConfig");
+    expect(sentRtc[0]!.content).not.toContain("tr-sanitize");
+    expect(sentRtc[0]!.content).not.toContain("ent-msg");
+    expect(rtcChars).toBeLessThan(10000);
   });
 });

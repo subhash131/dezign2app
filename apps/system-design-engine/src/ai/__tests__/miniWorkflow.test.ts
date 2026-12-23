@@ -453,6 +453,8 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
     }
 
     expect(formatNodeSchemaContextForSpecialist("websocket")).toContain("serverConfig");
+    expect(formatNodeSchemaContextForSpecialist("websocket")).not.toContain("rtcServerConfig");
+    expect(formatNodeSchemaContextForSpecialist("webrtc")).toContain("rtcServerConfig");
     expect(formatNodeSchemaContextForSpecialist("messaging")).toContain("sqs");
 
     let capturedWebsocketPrompt = "";

@@ -52,6 +52,10 @@ import {
   SOCKET_IO_ACTIONS,
   SOCKET_IO_ROOM_ACTIONS,
   WEB_PAGE_IN_HANDLE,
+  WEBRTC_HANDLE_PREFIXES,
+  WEBRTC_LISTENER_MODES,
+  WEBRTC_SIGNALING_TRANSPORTS,
+  WEBRTC_TOPOLOGIES,
   WEBSOCKET_HANDLE_PREFIXES,
   WEBSOCKET_LISTENER_MODES,
 } from "@workspace/canvas";
@@ -245,32 +249,49 @@ RULES:
   },
   websocket: {
     nodeName: "websocketAgent",
-    architectSummary: `${BACKEND_NODE_WEBSOCKET} (Socket.IO/WS rooms, namespaces, 4 sections) + ${BACKEND_NODE_WEBRTC} (mesh/sfu, ICE, data/media channels, 4 sections) + ServiceNode listeners + WebPage emit actions & subscriptions.`,
-    fallbackPattern: /\b(websocket|socket\.io|ws|webrtc|stun|turn|ice|peer|datachannel|realtime|room|client\s*emit|server\s*emit|client\s*listen|server\s*listen)\b/i,
+    architectSummary: `${BACKEND_NODE_WEBSOCKET} (Socket.IO/WS rooms, namespaces, 4 sections) + ServiceNode listeners + WebPage emit actions & subscriptions.`,
+    fallbackPattern: /\b(websocket|socket\.io|ws|realtime|room|client\s*emit|server\s*emit|client\s*listen|server\s*listen)\b/i,
     tools: [
       inspectCanvasGraphTool,
       upsertWebSocketTool,
       upsertServiceWebSocketListenerTool,
+      addWebPageActionTool,
+      upsertWebPageTool,
+    ],
+    systemPrompt: `You are the **WebSocket Specialist Agent**.
+You own \`${BACKEND_NODE_WEBSOCKET}\`, \`${BACKEND_NODE_SERVICE}.webSocketListeners[]\`, and \`${BACKEND_NODE_WEB_PAGE}\` WebSocket bindings (\`add_web_page_action\` with \`websocket_emit\` and \`upsert_web_page\` \`websocketEnabled\`/\`websocketListeners[]\`).
+STRICT RULES:
+1. Use \`upsert_websocket\` / \`upsert_service_websocket_listener\` (reusing existing \`nodeId\` if present).
+2. \`attachMode: "attach"\` sets \`hostServiceNodeId\`; \`"standalone"\` uses \`standalonePort\`. Put \`path\` on \`serverConfig.path\` (NEVER invent \`clientConfig.path\`). Use \`engine: "socket.io"\` (rooms/namespaces/acks; \`adapter: "redis"\` for multi-instance scaling) or \`"ws"\` (raw frames, no rooms).
+3. **Events vs Rooms**: Use **events** (\`name\`, e.g. \`chat.send\`, \`message.new\`) for *what* happened; use **rooms** (\`rooms[]\`, \`exceptRooms[]\`, \`socketIo.roomsSource\`, e.g. \`room:\${roomId}\`, \`user:\${userId}\`) for *who* receives it.
+4. **\`io\` vs \`socket\` vs \`client\` scopes**:
+   - Server \`emitters[]\`: use \`scope: "io"\` for global/room pushes (\`emit\`, \`emitWithAck\`, \`send\`, \`socketsJoin\`, \`socketsLeave\`, \`fetchSockets\`, \`disconnectSockets\`, \`serverSideEmit\`) and \`scope: "socket"\` for current-socket actions (\`join\`, \`leave\`, \`broadcast\`, \`disconnect\`).
+   - \`clientEmitters[]\`: use \`scope: "client"\` only (\`io\`, \`connect\`, \`disconnect\`, \`close\`, \`emit\`, \`emitWithAck\`, \`send\`) — NEVER put \`rooms\` or \`exceptRooms\` on client emitters.
+   - Valid emitter \`action\` values: ${SOCKET_IO_ACTIONS.join(", ")} — NEVER use \`action: "io"\`, \`"socket"\`, or \`"client"\`.
+5. Valid listener modes: ${WEBSOCKET_LISTENER_MODES.join(", ")}.
+6. Enforce connection-first (\`serverConfig.enabled: true\`, \`clientConfig.enabled: true\`) and bidirectional flow: \`clientEmitters[]\` -> server \`listeners[]\` -> server \`emitters[]\` -> \`clientListeners[]\`.
+7. **WebPage Emitters & Subscriptions**: For outbound \`clientEmitters[]\`, call \`add_web_page_action\` with \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (adds \`websocket_emit\`, sets \`websocketEnabled: true\`, wires \`events-<actId>\` -> \`ws-client-emit-in-<ceId>\`). For inbound \`clientListeners[]\`, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
+8. For any room action (${SOCKET_IO_ROOM_ACTIONS.join(", ")}) or room broadcast, ALWAYS maintain a room ID via \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` field in \`payloadFields\`.
+9. Server/client listener \`pipelineSteps[]\` follow PipelineStepEditor schemas (support \`ws_event_meta\` bindings).`,
+  },
+  webrtc: {
+    nodeName: "webrtcAgent",
+    architectSummary: `${BACKEND_NODE_WEBRTC} (mesh/sfu, ICE/STUN/TURN, media & data channels, 4 sections) + ServiceNode signaling listeners + WebPage webrtc_emit & subscriptions.`,
+    fallbackPattern: /\b(webrtc|stun|turn|ice|peer|datachannel|data\s*channel|video\s*call|voice\s*call|audio\s*call|media\s*stream|sfu|mesh)\b/i,
+    tools: [
+      inspectCanvasGraphTool,
       upsertWebRtcTool,
       upsertServiceWebRtcListenerTool,
       addWebPageActionTool,
       upsertWebPageTool,
     ],
-    systemPrompt: `You are the **Realtime (WebSocket & WebRTC) Specialist Agent**.
-You own \`${BACKEND_NODE_WEBSOCKET}\`, \`${BACKEND_NODE_WEBRTC}\`, \`${BACKEND_NODE_SERVICE}.webSocketListeners[]\`, \`${BACKEND_NODE_SERVICE}.webRtcListeners[]\`, and the \`${BACKEND_NODE_WEB_PAGE}\` realtime bindings (\`add_web_page_action\` with \`websocket_emit\`/\`webrtc_emit\` and \`upsert_web_page\` \`websocketEnabled\`/\`websocketListeners[]\`).
+    systemPrompt: `You are the **WebRTC Peer & Signaling Specialist Agent**.
+You own \`${BACKEND_NODE_WEBRTC}\`, \`${BACKEND_NODE_SERVICE}.webRtcListeners[]\`, and \`${BACKEND_NODE_WEB_PAGE}\` WebRTC bindings (\`add_web_page_action\` with \`webrtc_emit\` and \`upsert_web_page\` \`webrtcEnabled\`/\`webrtcListeners[]\`).
 STRICT RULES:
-1. Use \`upsert_websocket\` / \`upsert_service_websocket_listener\` for WebSockets and \`upsert_webrtc\` / \`upsert_service_webrtc_listener\` for WebRTC (reusing existing \`nodeId\` if present).
-2. \`attachMode: "attach"\` sets \`hostServiceNodeId\`; \`"standalone"\` uses \`standalonePort\`. Put \`path\` on \`serverConfig.path\` (or \`rtcServerConfig.path\`, NEVER invent \`clientConfig.path\`). Use \`engine: "socket.io"\` (rooms/namespaces/acks; \`adapter: "redis"\` for multi-instance scaling) or \`"ws"\` (raw frames, no rooms).
-3. **Events vs Rooms**: Use **events** (\`name\`, e.g. \`chat.send\`, \`message.new\`) for *what* happened; use **rooms** (\`rooms[]\`, \`exceptRooms[]\`, \`socketIo.roomsSource\`, e.g. \`room:\${roomId}\`, \`user:\${userId}\`) for *who* receives it.
-4. **\`io\` vs \`socket\` vs \`client\` scopes**:
-   - Server \`emitters[]\`: use \`scope: "io"\` for global/room-targeted pushes (\`emit\`, \`emitWithAck\`, \`send\`, \`socketsJoin\`, \`socketsLeave\`, \`fetchSockets\`, \`disconnectSockets\`, \`serverSideEmit\`) and \`scope: "socket"\` for current-connection actions (\`join\`, \`leave\`, \`broadcast\` to exclude sender, \`disconnect\`).
-   - \`clientEmitters[]\`: use \`scope: "client"\` only (\`io\`, \`connect\`, \`disconnect\`, \`close\`, \`emit\`, \`emitWithAck\`, \`send\`) — NEVER put \`rooms\` or \`exceptRooms\` on client emitters (clients emit events to server; server handles \`join\`/\`leave\`/room broadcast).
-   - Valid emitter \`action\` values: ${SOCKET_IO_ACTIONS.join(", ")} — NEVER use \`action: "io"\`, \`"socket"\`, or \`"client"\`.
-5. Valid listener modes: ${WEBSOCKET_LISTENER_MODES.join(", ")}.
-6. Enforce connection-first (\`serverConfig.enabled: true\`, \`clientConfig.enabled: true\`) and bidirectional flow: \`clientEmitters[]\` -> server \`listeners[]\` -> server \`emitters[]\` -> \`clientListeners[]\`. For WebRTC, configure \`topology\` (\`mesh\`/\`sfu\`), \`signalingTransport\`, \`rtcServerConfig.iceServers\`, \`rtcClientConfig\` media capabilities, and \`rtcEmitters\`/\`rtcListeners\`/\`rtcClientEmitters\`/\`rtcClientListeners\`.
-7. **WebPage Emitters & Subscriptions**: Whenever a \`${BACKEND_NODE_WEB_PAGE}\` triggers a \`clientEmitters[]\` / \`rtcClientEmitters[]\` event, configure the \`${BACKEND_NODE_WEB_PAGE}\` action via \`add_web_page_action\` (passing \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` or \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\`, which adds \`websocket_emit\`/\`webrtc_emit\`, enables \`websocketEnabled\`/\`webrtcEnabled\`, and wires \`events-<actId>\` -> \`ws-client-emit-in-<ceId>\`/\`webrtc-client-emit-in-<ceId>\`). For inbound \`clientListeners[]\` subscriptions on a \`${BACKEND_NODE_WEB_PAGE}\`, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
-8. For any room action (${SOCKET_IO_ROOM_ACTIONS.join(", ")}) or room broadcast, ALWAYS maintain a room ID via \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` field in \`payloadFields\`.
-9. Server/client listener \`pipelineSteps[]\` follow PipelineStepEditor schemas (support \`ws_event_meta\` bindings).`,
+1. Use \`upsert_webrtc\` / \`upsert_service_webrtc_listener\` (reusing existing \`nodeId\` if present).
+2. Configure \`topology\` (${WEBRTC_TOPOLOGIES.join(" | ")}), \`signalingTransport\` (${WEBRTC_SIGNALING_TRANSPORTS.join(" | ")}), \`attachMode\` (\`"attach"\` with \`hostServiceNodeId\` or \`"standalone"\` with \`standalonePort\`), \`rtcServerConfig\` (including \`iceServers\`), and \`rtcClientConfig\` (media audio/video/screen + dataChannel settings).
+3. Configure the 4 WebRTC signal/data sections cleanly: \`rtcClientEmitters[]\`, \`rtcListeners[]\`, \`rtcEmitters[]\`, and \`rtcClientListeners[]\` (valid listener modes: ${WEBRTC_LISTENER_MODES.join(", ")}).
+4. **WebPage Emitters & Subscriptions**: For outbound \`rtcClientEmitters[]\`, call \`add_web_page_action\` with \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (adds \`webrtc_emit\`, sets \`webrtcEnabled: true\`, wires \`events-<actId>\` -> \`${WEBRTC_HANDLE_PREFIXES.CLIENT_EMIT_IN}<ceId>\`). For inbound \`rtcClientListeners[]\`, call \`upsert_web_page\` with \`webrtcEnabled: true\` and \`webrtcListeners: [{ webrtcNodeId, webrtcListenerId, eventName }]\`.`,
   },
   transformer: {
     nodeName: "transformerAgent",
@@ -549,6 +570,7 @@ const DEPENDENCY_ORDER: SpecialistAgentKind[] = [
   "customHook",
   "webPage",
   "websocket",
+  "webrtc",
   "database",
   "service",
   "cache",
@@ -636,6 +658,7 @@ function inferNextArchitectDecision(
   if (
     matched.length > 1 ||
     matched.includes("websocket") ||
+    matched.includes("webrtc") ||
     SPECIALIST_CONFIGS.edgeWiring.fallbackPattern.test(text)
   ) {
     matched.push("edgeWiring");
@@ -808,13 +831,14 @@ export function createSpecialistSwarmNodes(
     return `${liveCanvas.slice(0, 2400)}\n...`;
   }
 
-  function sliceCanvasStateForWebSocket(
+  function sliceCanvasStateForRealtime(
+    kind: "websocket" | "webrtc",
     topologyCanvas: string,
     snapshot?: FetchedCanvasElements,
     targetNodeIds?: readonly string[],
   ): string {
     if (!snapshot) return topologyCanvas;
-    const baseTypes = new Set(["websocket", "webrtc", "service", "webPage"]);
+    const baseTypes = new Set([kind, "service", "webPage"]);
     const keepNodeIds = new Set<string>(
       (targetNodeIds ?? []).map((id) => id.trim()).filter(Boolean),
     );
@@ -823,7 +847,7 @@ export function createSpecialistSwarmNodes(
       if (baseTypes.has(String(n.type || ""))) {
         keepNodeIds.add(n.nodeId);
       }
-      if (n.type === "websocket" || n.type === "webrtc") {
+      if (n.type === kind) {
         realtimeSeedIds.add(n.nodeId);
       }
     }
@@ -841,7 +865,9 @@ export function createSpecialistSwarmNodes(
       keepNodeIds.has(n.nodeId),
     );
     if (selectedNodes.length === 0) {
-      return "The canvas has no WebSocket, WebRTC, Service, or WebPage nodes yet.";
+      return kind === "webrtc"
+        ? "The canvas has no WebRTC, Service, or WebPage nodes yet."
+        : "The canvas has no WebSocket, Service, or WebPage nodes yet.";
     }
     return formatCanvasState(
       {
@@ -976,7 +1002,7 @@ ${getSpecialistCatalogBlock()}
 MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time for CURRENT ACTIVE FEATURE ONLY; skip unneeded steps; NEVER start GraphView with \`db_ref\` nodes; NEVER jump to other endpoints or other features):
 1. **Auth & Identity**: If THIS feature requires login/signup, protected/gated routes, or protected endpoints (\`requireAuth\`/\`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\`/\`"email"\` if needed) FIRST before \`"webApp"\`/\`"webPage"\`/\`"service"\`. Connecting \`auth\`->\`webApp\` auto-generates \`/api/auth/[...all]\`; NEVER dispatch \`"webPage"\` for \`/api/*\` or \`"service"\` for \`/api/auth/login|register|signup|signout|callback\`.
 2. **WebApp, WebPages & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` only if needed by THIS feature, then dispatch \`"webPage"\` for THIS feature's UI/actions (\`type: "auth"\` for Better Auth client flows; always dispatch \`"webPage"\` for \`/login\`/\`/signup\`/\`/register\` if missing explicit \`type: "auth"\` actions).
-3. **Realtime & Integrations**: Dispatch \`"websocket"\` or \`"langgraph"\`/\`"messaging"\`/\`"transformer"\`/\`"gatewayExternal"\` needed by THIS feature before wiring the backend handler.
+3. **Realtime & Integrations**: Dispatch \`"websocket"\`, \`"webrtc"\` (for P2P audio/video/data channels), or \`"langgraph"\`/\`"messaging"\`/\`"transformer"\`/\`"gatewayExternal"\` needed by THIS feature before wiring the backend handler.
 4. **DB Schema & Single-Feature Endpoint(s)**: Dispatch \`"database"\` for THIS feature's SchemaView \`database\`+\`entity\` tables/columns/FKs/custom ops (NO GraphView \`db_ref\` yet), then \`"service"\` for THIS feature's endpoint(s) + \`pipelineSteps[]\`.
 5. **Refs & End-to-End Wiring**: Dispatch \`"database"\` (\`upsert_db_ref\`), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if edges remain before \`"verify"\`.
 
@@ -1116,8 +1142,9 @@ ${topologyCanvas}`,
       const promptCanvasContext =
         kind === "webApp"
           ? sliceCanvasStateForWebApp(topologyCanvas, snapshot)
-          : kind === "websocket"
-            ? sliceCanvasStateForWebSocket(
+          : kind === "websocket" || kind === "webrtc"
+            ? sliceCanvasStateForRealtime(
+                kind,
                 topologyCanvas,
                 snapshot,
                 task.targetNodeIds,
@@ -1299,6 +1326,7 @@ ${topologyCanvas}`,
     storageAgent: createSpecialistNode("storage"),
     messagingAgent: createSpecialistNode("messaging"),
     websocketAgent: createSpecialistNode("websocket"),
+    webrtcAgent: createSpecialistNode("webrtc"),
     transformerAgent: createSpecialistNode("transformer"),
     langgraphAgent: createSpecialistNode("langgraph"),
     serviceAgent: createSpecialistNode("service"),
