@@ -19,6 +19,7 @@ export interface AiCheckpointChangeSummary {
   eventsChanged: number;
   identityProvidersChanged: number;
   testCasesChanged: number;
+  studioChanged?: number;
 }
 
 export interface AiCheckpointChangedNode {
@@ -35,7 +36,14 @@ export interface AiCheckpointChangeEntry {
 }
 
 export interface AiCheckpointChangeDetail {
-  kind: "node" | "edge" | "endpoint" | "event" | "identityProvider" | "testCase";
+  kind:
+    | "node"
+    | "edge"
+    | "endpoint"
+    | "event"
+    | "identityProvider"
+    | "testCase"
+    | "studio";
   targetId: string;
   label: string;
   subType?: string;
@@ -43,14 +51,25 @@ export interface AiCheckpointChangeDetail {
   entries: AiCheckpointChangeEntry[];
 }
 
-export interface AiChatCheckpoint {
-  _id: Id<"project_ai_checkpoints">;
-  messageId: Id<"project_chat_messages">;
+export interface BaseAiCheckpoint {
+  _id: string;
+  messageId: string;
   changeSummary: AiCheckpointChangeSummary;
   changedNodes: AiCheckpointChangedNode[];
   changeDetails?: AiCheckpointChangeDetail[];
   revertedAt?: number;
   createdAt: number;
+}
+
+export interface AiChatCheckpoint extends BaseAiCheckpoint {
+  _id: Id<"project_ai_checkpoints">;
+  messageId: Id<"project_chat_messages">;
+}
+
+export interface StudioAiCheckpoint extends BaseAiCheckpoint {
+  _id: Id<"studio_ai_checkpoints">;
+  messageId: Id<"messages">;
+  targetNodeId: string;
 }
 
 export interface Message {

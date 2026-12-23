@@ -665,16 +665,15 @@ export function WebpageStudioWorkspace({
     const version = externalStudioSyncVersion ?? 0;
     if (version !== prevExternalSyncVersionRef.current) {
       prevExternalSyncVersionRef.current = version;
-      setLocalStudioDocs((prev) => {
-        const next = { ...prev };
-        delete next[activeTargetNode.id];
-        if (effectiveWebAppNode?.id) {
-          delete next[effectiveWebAppNode.id];
-        }
-        return next;
-      });
+      if (patchSectionsTimerRef.current) {
+        clearTimeout(patchSectionsTimerRef.current);
+        patchSectionsTimerRef.current = null;
+      }
+      lastProjectedSignatureByTargetRef.current = {};
+      reconciledSectionsTsByTargetRef.current = {};
+      setLocalStudioDocs({});
     }
-  }, [externalStudioSyncVersion, activeTargetNode.id, effectiveWebAppNode?.id]);
+  }, [externalStudioSyncVersion]);
 
   const prevAiEditingRef = useRef<boolean>(Boolean(activeTargetNode.data?.aiEditing));
   useEffect(() => {
@@ -2126,7 +2125,9 @@ export function WebpageStudioWorkspace({
   }, [outputDir, onFilesSynced]);
 
   const selectedNode = useMemo(
-    () => (selectedNodeId ? findStudioNodeById(studioRoot, selectedNodeId) : studioRoot),
+    () =>
+      (selectedNodeId ? findStudioNodeById(studioRoot, selectedNodeId) : studioRoot) ??
+      studioRoot,
     [studioRoot, selectedNodeId],
   );
 

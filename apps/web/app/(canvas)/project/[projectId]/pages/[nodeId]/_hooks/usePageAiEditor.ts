@@ -50,6 +50,18 @@ interface UsePageAiEditorOptions {
   convexMessages: Doc<"messages">[] | undefined;
   setTransientMessages: React.Dispatch<React.SetStateAction<Message[]>>;
   updateTitleOnFirstMessage: (convId: Id<"conversations">, prompt: string) => Promise<void>;
+  captureStudioCheckpoint?: (args: {
+    projectId: Id<"projects">;
+    conversationId: Id<"conversations">;
+    targetNodeId: string;
+  }) => Promise<Id<"studio_ai_checkpoints">>;
+  finalizeStudioCheckpoint?: (args: {
+    checkpointId: Id<"studio_ai_checkpoints">;
+    messageId?: Id<"messages">;
+  }) => Promise<unknown>;
+  discardStudioCheckpoint?: (args: {
+    checkpointId: Id<"studio_ai_checkpoints">;
+  }) => Promise<unknown>;
   resolveCurrentPageCode: () => Promise<ResolvedCodeResult>;
   writeCodeToDisk: (code: string, targetPath?: string) => Promise<void>;
   onCodeUpdated?: () => void;
@@ -72,6 +84,9 @@ export function usePageAiEditor({
   convexMessages,
   setTransientMessages,
   updateTitleOnFirstMessage,
+  captureStudioCheckpoint,
+  finalizeStudioCheckpoint,
+  discardStudioCheckpoint,
   resolveCurrentPageCode,
   writeCodeToDisk,
   onCodeUpdated,
@@ -82,6 +97,7 @@ export function usePageAiEditor({
   const [streamingContent, setStreamingContent] = useState("");
   const [streamingStatus, setStreamingStatus] = useState("");
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isSendingRef = useRef(false);
 
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const patchNodeData = useMutation(api.canvas.patchNodeData);
@@ -147,7 +163,8 @@ export function usePageAiEditor({
   }, [node, updateNode, nodeId, patchNodeData, projectId, engineBaseUrl, setTransientMessages]);
 
   const handleSend = useCallback(async () => {
-    if (!prompt.trim() || isAiEditing || streaming) return;
+    if (!prompt.trim() || isAiEditing || streaming || isSendingRef.current) return;
+    isSendingRef.current = true;
 
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
@@ -165,6 +182,7 @@ export function usePageAiEditor({
     );
 
     // Persist user message to Convex immediately for instant UI feedback
+    let userMessagePersisted = false;
     if (activeConversationId) {
       try {
         await insertMessageMutation({
@@ -173,10 +191,44 @@ export function usePageAiEditor({
           role: "user",
           createdAt: Date.now(),
         });
+        userMessagePersisted = true;
         await updateTitleOnFirstMessage(activeConversationId, userPromptText);
       } catch (err) {
         console.warn("[PageEditor] Failed to persist user message in Convex:", err);
       }
+    }
+
+    // Capture pre-edit Studio/Canvas checkpoint BEFORE flipping aiEditing: true
+    // so reverting restores aiEditing: false and never records a bogus aiEditing diff.
+    let checkpointId: Id<"studio_ai_checkpoints"> | null = null;
+    if (
+      mode === "design" &&
+      activeConversationId &&
+      captureStudioCheckpoint &&
+      projectId
+    ) {
+      try {
+        checkpointId = await captureStudioCheckpoint({
+          projectId: projectId as Id<"projects">,
+          conversationId: activeConversationId,
+          targetNodeId: effectiveTargetId,
+        });
+      } catch (cpErr) {
+        console.warn("[PageEditor] Failed to capture Studio pre-edit checkpoint:", cpErr);
+      }
+    }
+
+    if (abortController.signal.aborted) {
+      if (checkpointId && discardStudioCheckpoint) {
+        await discardStudioCheckpoint({ checkpointId }).catch(() => {});
+        checkpointId = null;
+      }
+      setStreaming(false);
+      setStreamingContent("");
+      setStreamingStatus("");
+      abortControllerRef.current = null;
+      isSendingRef.current = false;
+      return;
     }
 
     // Mark node as AI-editing in store (optimistic) and sync to Convex
@@ -208,11 +260,22 @@ export function usePageAiEditor({
       // 2. Fetch Convex Better Auth JWT for engine and Convex operations
       const token = await getConvexAuthToken();
 
-      // 3. Format chat history for context
+      // 3. Format chat history for context (include the just-persisted user message so
+      // the engine sees an accurate snapshot and never inserts a duplicate copy)
       const chatHistory = (convexMessages || []).map((m) => ({
         role: m.role,
         content: m.content,
       }));
+      if (userMessagePersisted) {
+        const lastHistoryMsg = chatHistory[chatHistory.length - 1];
+        if (
+          !lastHistoryMsg ||
+          lastHistoryMsg.content !== userPromptText ||
+          (lastHistoryMsg.role !== "user" && lastHistoryMsg.role !== "USER")
+        ) {
+          chatHistory.push({ role: "user", content: userPromptText });
+        }
+      }
 
       // 4. Resolve @mentioned Studio components so the AI gets exact node IDs
       const mentionedComponents =
@@ -288,6 +351,7 @@ export function usePageAiEditor({
       let finalPlan = "";
       let doneMode: "design" | "code" = mode;
       let doneStudioUpdated = false;
+      let doneMessageId: string | undefined;
       let buffer = "";
 
       while (true) {
@@ -327,6 +391,9 @@ export function usePageAiEditor({
             if (event.studioUpdated !== undefined) {
               doneStudioUpdated = event.studioUpdated;
             }
+            if (event.messageId) {
+              doneMessageId = event.messageId;
+            }
             if (event.conversationId && !activeConversationId) {
               setActiveConversationId(event.conversationId as Id<"conversations">);
             }
@@ -343,6 +410,19 @@ export function usePageAiEditor({
 
       if (doneMode === "design") {
         log(`[PageEditor] Studio v2 design update completed (studioUpdated=${doneStudioUpdated})`);
+        if (checkpointId && finalizeStudioCheckpoint) {
+          try {
+            await finalizeStudioCheckpoint({
+              checkpointId,
+              ...(doneMessageId
+                ? { messageId: doneMessageId as Id<"messages"> }
+                : {}),
+            });
+            checkpointId = null;
+          } catch (cpFinErr) {
+            console.warn("[PageEditor] Failed to finalize Studio checkpoint:", cpFinErr);
+          }
+        }
         if (node) {
           updateNode(nodeId, { data: { ...node.data, aiEditing: false } });
         }
@@ -424,10 +504,14 @@ export function usePageAiEditor({
         },
       ]);
     } finally {
+      if (checkpointId && discardStudioCheckpoint) {
+        await discardStudioCheckpoint({ checkpointId }).catch(() => {});
+      }
       setStreaming(false);
       setStreamingContent("");
       setStreamingStatus("");
       abortControllerRef.current = null;
+      isSendingRef.current = false;
     }
   }, [
     prompt,
@@ -436,6 +520,9 @@ export function usePageAiEditor({
     activeConversationId,
     insertMessageMutation,
     updateTitleOnFirstMessage,
+    captureStudioCheckpoint,
+    finalizeStudioCheckpoint,
+    discardStudioCheckpoint,
     node,
     nodeId,
     mode,

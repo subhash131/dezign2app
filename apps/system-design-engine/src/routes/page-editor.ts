@@ -255,13 +255,34 @@ pageEditorRouter.post("/", async (req, res) => {
       try {
         // Check if user message is already latest in conversation to avoid duplicates
         const lastMsg = chatHistory[chatHistory.length - 1];
-        if (!lastMsg || lastMsg.content !== prompt || (lastMsg.role !== "user" && lastMsg.role !== "USER")) {
-          await convexClient.mutation(api.ai.messages.insertMessage, {
-            conversationId: activeConversationId as Id<"conversations">,
-            content: prompt,
-            role: "user",
-            createdAt: Date.now(),
-          });
+        const alreadyInHistory =
+          lastMsg !== undefined &&
+          lastMsg.content === prompt &&
+          (lastMsg.role === "user" || lastMsg.role === "USER");
+
+        if (!alreadyInHistory) {
+          // Re-check the actual latest message in Convex in case the client sent a stale chatHistory snapshot
+          const latestConvexMessages = await convexClient.query(
+            api.ai.messages.getLastNMessages,
+            {
+              conversationId: activeConversationId as Id<"conversations">,
+              n: 1,
+            },
+          );
+          const latestDbMsg = latestConvexMessages[latestConvexMessages.length - 1];
+          const alreadyInDb =
+            latestDbMsg !== undefined &&
+            latestDbMsg.content === prompt &&
+            (latestDbMsg.role === "user" || latestDbMsg.role === "USER");
+
+          if (!alreadyInDb) {
+            await convexClient.mutation(api.ai.messages.insertMessage, {
+              conversationId: activeConversationId as Id<"conversations">,
+              content: prompt,
+              role: "user",
+              createdAt: Date.now(),
+            });
+          }
         }
       } catch (userMsgErr) {
         console.warn("[page-editor] Could not record user message in Convex:", userMsgErr);
@@ -369,9 +390,10 @@ pageEditorRouter.post("/", async (req, res) => {
         });
       } catch (e) { /* best effort */ }
 
+      let assistantMessageId: string | undefined;
       if (activeConversationId) {
         try {
-          await convexClient.mutation(api.ai.messages.insertMessage, {
+          assistantMessageId = await convexClient.mutation(api.ai.messages.insertMessage, {
             conversationId: activeConversationId as Id<"conversations">,
             content: studioResult.summary,
             role: "assistant",
@@ -389,6 +411,7 @@ pageEditorRouter.post("/", async (req, res) => {
           code: "",
           plan: studioResult.plan,
           conversationId: activeConversationId || undefined,
+          messageId: assistantMessageId,
           mode: "design",
           targetNodeId: studioResult.targetNodeId,
           studioUpdated: studioResult.studioUpdated,

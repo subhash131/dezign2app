@@ -183,8 +183,12 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
           checkpointId,
         });
         useBackendCanvasStore.getState().setPreviewMode(false);
+        const studioSummary =
+          res.restoredStudioNodesCount > 0 || res.restoredStudioDocsCount > 0
+            ? `, ${res.restoredStudioNodesCount} studio nodes`
+            : "";
         toast.success(
-          `Reverted canvas to pre-edit state (${res.restoredNodesCount} nodes, ${res.restoredEdgesCount} edges). Safety snapshot saved as v${res.safetyVersionNumber}.`,
+          `Reverted canvas to pre-edit state (${res.restoredNodesCount} nodes, ${res.restoredEdgesCount} edges${studioSummary}). Safety snapshot saved as v${res.safetyVersionNumber}.`,
         );
       } catch (err) {
         console.error("[useProjectChats] Failed to revert AI checkpoint:", err);

@@ -20,6 +20,7 @@ export const pageEditorDoneEventSchema = z.object({
   code: z.string(),
   plan: z.string().optional(),
   conversationId: z.string().optional(),
+  messageId: z.string().optional(),
   mode: z.enum(["code", "design"]).optional(),
   targetNodeId: z.string().optional(),
   studioUpdated: z.boolean().optional(),

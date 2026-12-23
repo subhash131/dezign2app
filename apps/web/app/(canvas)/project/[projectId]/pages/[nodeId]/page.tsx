@@ -60,10 +60,18 @@ export default function PageEditorPage({
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const patchNodeData = useMutation(api.canvas.patchNodeData);
 
-  // Layout sidebar stores (keep page AI panel closed by default so Studio isn't covered)
-  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  // Layout sidebar stores (keep page AI panel closed by default so Studio isn't covered;
+  // shared via pageAiPanelOpen so ProjectCanvasLayout shrinks the Terminal around PageAiPanel)
+  const aiPanelOpen = useSidebarStore((s) => s.pageAiPanelOpen);
+  const setAiPanelOpen = useSidebarStore((s) => s.setPageAiPanelOpen);
   const terminalOpen = useSidebarStore((s) => s.terminalOpen);
   const setTerminalOpen = useSidebarStore((s) => s.setTerminalOpen);
+
+  useEffect(() => {
+    return () => {
+      setAiPanelOpen(false);
+    };
+  }, [setAiPanelOpen]);
 
   // Local Page Explorer open state
   const [explorerOpen, setExplorerOpen] = useState(true);
@@ -395,6 +403,10 @@ export default function PageEditorPage({
   const effectiveAiPageName = viewMode === "design" ? studioTarget.pageName : pageName;
   const effectiveAiPageRoute = viewMode === "design" ? studioTarget.pageRoute : pageRoute;
 
+  const handleStudioExternalSync = useCallback(() => {
+    setExternalStudioSyncVersion((v) => v + 1);
+  }, []);
+
   // 7. Hook: Conversation thread history & messages
   const {
     activeConversationId,
@@ -402,6 +414,13 @@ export default function PageEditorPage({
     convexMessages,
     messages,
     setTransientMessages,
+    checkpointsByMessageId,
+    latestActiveCheckpoint,
+    revertingCheckpointId,
+    handleRevertCheckpoint,
+    captureStudioCheckpoint,
+    finalizeStudioCheckpoint,
+    discardStudioCheckpoint,
     handleSelectConversation,
     handleNewConversation,
     handleDeleteConversation,
@@ -411,6 +430,7 @@ export default function PageEditorPage({
     projectId,
     nodeId: effectiveAiNodeId,
     pageName: effectiveAiPageName,
+    onCheckpointReverted: handleStudioExternalSync,
   });
 
   // 8. Hook: AI generation stream, stopping, reset & unlock
@@ -441,6 +461,9 @@ export default function PageEditorPage({
     convexMessages,
     setTransientMessages,
     updateTitleOnFirstMessage,
+    captureStudioCheckpoint,
+    finalizeStudioCheckpoint,
+    discardStudioCheckpoint,
     resolveCurrentPageCode,
     writeCodeToDisk,
     onCodeUpdated: () => {
@@ -448,9 +471,7 @@ export default function PageEditorPage({
       setIsDirty(false);
       refreshFiles();
     },
-    onStudioUpdated: () => {
-      setExternalStudioSyncVersion((v) => v + 1);
-    },
+    onStudioUpdated: handleStudioExternalSync,
   });
 
   const handleStartDevServer = useCallback(() => {
@@ -671,6 +692,12 @@ export default function PageEditorPage({
           studioViewport={studioViewport}
           onHoverStudioNode={setHighlightedStudioNodeId}
           onSelectStudioNode={handleSelectStudioNodeFromMention}
+          checkpointsByMessageId={checkpointsByMessageId}
+          latestActiveCheckpoint={latestActiveCheckpoint}
+          revertingCheckpointId={revertingCheckpointId}
+          onRevertCheckpoint={(checkpointId) => {
+            void handleRevertCheckpoint(checkpointId);
+          }}
         />
       </div>
     </div>

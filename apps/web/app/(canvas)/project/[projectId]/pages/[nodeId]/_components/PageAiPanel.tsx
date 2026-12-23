@@ -21,6 +21,7 @@ import {
   Wand2,
   Code2,
   X,
+  RotateCcw,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
@@ -36,6 +37,8 @@ import { Id } from "@workspace/backend/_generated/dataModel";
 import { formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
 import type { StudioBreakpoint, StudioFrameNode } from "@workspace/canvas";
+import { MessageCheckpointBar } from "../../../_components/ai-panel/MessageCheckpointBar";
+import type { StudioAiCheckpoint } from "../../../_components/ai-panel/types";
 import { StudioComponentMentionPopover } from "./studio/StudioComponentMentionPopover";
 import {
   applyStudioMentionSelection,
@@ -84,6 +87,10 @@ interface PageAiPanelProps {
   studioViewport?: StudioBreakpoint;
   onHoverStudioNode?: (nodeId: string | null) => void;
   onSelectStudioNode?: (nodeId: string) => void;
+  checkpointsByMessageId?: Record<string, StudioAiCheckpoint>;
+  latestActiveCheckpoint?: StudioAiCheckpoint;
+  revertingCheckpointId?: string | null;
+  onRevertCheckpoint?: (checkpointId: Id<"studio_ai_checkpoints">) => void;
 }
 
 const QUICK_ACTIONS = [
@@ -143,6 +150,10 @@ export function PageAiPanel({
   studioViewport = "desktop",
   onHoverStudioNode,
   onSelectStudioNode,
+  checkpointsByMessageId,
+  latestActiveCheckpoint,
+  revertingCheckpointId,
+  onRevertCheckpoint,
 }: PageAiPanelProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -415,6 +426,34 @@ export function PageAiPanel({
                 </Badge>
               </div>
               <div className="flex items-center gap-1">
+                {/* Undo Last AI Studio Change */}
+                {latestActiveCheckpoint && onRevertCheckpoint && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={
+                          streaming ||
+                          isAiEditing ||
+                          Boolean(revertingCheckpointId)
+                        }
+                        className="h-6 px-2 text-[11px] border-sidebar-border bg-background/40 text-sidebar-foreground hover:bg-sidebar-accent gap-1 rounded"
+                        onClick={() => onRevertCheckpoint(latestActiveCheckpoint._id)}
+                      >
+                        {revertingCheckpointId === latestActiveCheckpoint._id ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <RotateCcw className="w-3 h-3" />
+                        )}
+                        <span>Undo</span>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Undo last AI Studio changes</TooltipContent>
+                  </Tooltip>
+                )}
+
                 {/* Conversation History List Toggle */}
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -720,6 +759,27 @@ export function PageAiPanel({
                   <span className="text-[10px] text-muted-foreground px-1 font-mono">
                     {msg.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                   </span>
+                  {(() => {
+                    if (msg.role !== "assistant" || !onRevertCheckpoint) return null;
+                    const checkpoint = checkpointsByMessageId?.[msg.id];
+                    if (!checkpoint) return null;
+                    return (
+                      <div className="max-w-[95%] w-full">
+                        <MessageCheckpointBar
+                          checkpoint={checkpoint}
+                          isLatestActive={checkpoint._id === latestActiveCheckpoint?._id}
+                          isReverting={revertingCheckpointId === checkpoint._id}
+                          isDisabled={
+                            streaming ||
+                            isAiEditing ||
+                            Boolean(revertingCheckpointId)
+                          }
+                          scopeLabel="studio"
+                          onRevert={() => onRevertCheckpoint(checkpoint._id)}
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
               ))}
 

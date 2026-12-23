@@ -8,6 +8,7 @@ export * from "./AgentTraceCard";
 export * from "./ToolActivityGroup";
 export * from "./AiPanelHistory";
 export * from "./AiPanelChatView";
+export * from "./MessageCheckpointBar";
 export * from "./NodeMentionPopover";
 export * from "./nodeMentionUtils";
 export * from "./AiModelSelector";

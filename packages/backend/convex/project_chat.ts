@@ -4,6 +4,7 @@ import { assertActiveSubscriptionForProject } from "./auth_guards";
 import { canvasContextReferenceValidator } from "./schema/canvasValidators";
 import {
   applyCanvasSnapshot,
+  bumpCanvasRevision,
   collectCanvasSnapshot,
   computeDetailedCanvasDiff,
   parseSnapshot,
@@ -277,11 +278,13 @@ export const revertToAiCheckpoint = mutation({
     const authorAvatar = identity.pictureUrl;
 
     const targetSnapshot = parseSnapshot(checkpoint.snapshotJson);
-    const { deletedNodesCount, deletedEdgesCount } = await applyCanvasSnapshot(
-      ctx,
-      args.projectId,
-      targetSnapshot,
-    );
+    const {
+      deletedNodesCount,
+      deletedEdgesCount,
+      restoredStudioDocsCount,
+      restoredStudioNodesCount,
+    } = await applyCanvasSnapshot(ctx, args.projectId, targetSnapshot);
+    await bumpCanvasRevision(ctx, args.projectId);
 
     await ctx.db.insert("project_versions", {
       projectId: args.projectId,
@@ -322,6 +325,8 @@ export const revertToAiCheckpoint = mutation({
       revertedCount,
       restoredNodesCount: targetSnapshot.nodes.length,
       restoredEdgesCount: targetSnapshot.edges.length,
+      restoredStudioDocsCount,
+      restoredStudioNodesCount,
       safetyVersionNumber: nextVersionNumber,
     };
   },

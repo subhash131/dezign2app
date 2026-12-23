@@ -213,4 +213,102 @@ describe("computeDetailedCanvasDiff", () => {
       },
     ]);
   });
+
+  it("tracks Webpage Studio document and node changes while ignoring aiEditing and updatedAt noise", () => {
+    const before: WireSnapshot = {
+      ...makeEmptySnapshot(),
+      nodes: [
+        {
+          nodeId: "page_home",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Home",
+            aiEditing: false,
+          } as unknown as WireSnapshot["nodes"][number]["data"],
+          fractionalIndex: "a0",
+        },
+      ],
+      studioDocuments: [
+        {
+          nodeId: "page_home",
+          docType: "page",
+          studioSchemaVersion: 2,
+          rootNodeId: "root-home",
+          updatedAt: 1000,
+        },
+      ],
+      studioNodes: [
+        {
+          pageNodeId: "page_home",
+          nodeId: "root-home",
+          order: 0,
+          childrenIds: ["btn-1"],
+          nodeType: "frame",
+          name: "Root",
+          layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+          frameLayout: { display: "stack-h", gap: 12 },
+          updatedAt: 1000,
+        },
+      ],
+    };
+
+    const afterOnlyNoise: WireSnapshot = {
+      ...before,
+      nodes: [
+        {
+          ...before.nodes[0]!,
+          data: {
+            label: "Home",
+            aiEditing: true,
+          } as unknown as WireSnapshot["nodes"][number]["data"],
+        },
+      ],
+      studioDocuments: [{ ...before.studioDocuments![0]!, updatedAt: 5000 }],
+      studioNodes: [{ ...before.studioNodes![0]!, updatedAt: 5000 }],
+    };
+
+    const noiseDiff = computeDetailedCanvasDiff(before, afterOnlyNoise);
+    expect(noiseDiff.hasChanges).toBe(false);
+
+    const afterStudioEdit: WireSnapshot = {
+      ...afterOnlyNoise,
+      studioNodes: [
+        {
+          ...before.studioNodes![0]!,
+          frameLayout: { display: "stack-v", gap: 24 },
+          updatedAt: 9000,
+        },
+        {
+          pageNodeId: "page_home",
+          nodeId: "hero-title",
+          parentId: "root-home",
+          order: 1,
+          nodeType: "component",
+          componentType: "text",
+          name: "Hero Title",
+          label: "Welcome",
+          layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+          updatedAt: 9000,
+        },
+      ],
+    };
+
+    const diff = computeDetailedCanvasDiff(before, afterStudioEdit);
+    expect(diff.hasChanges).toBe(true);
+    expect(diff.summary.studioChanged).toBe(2);
+    expect(diff.changedNodes).toEqual([
+      { nodeId: "page_home", label: "Home", type: "webPage", action: "modified" },
+    ]);
+    expect(
+      diff.changeDetails.some(
+        (d) => d.kind === "studio" && d.targetId === "root-home" && d.action === "modified",
+      ),
+    ).toBe(true);
+    expect(
+      diff.changeDetails.some(
+        (d) => d.kind === "studio" && d.targetId === "hero-title" && d.action === "added",
+      ),
+    ).toBe(true);
+  });
 });
