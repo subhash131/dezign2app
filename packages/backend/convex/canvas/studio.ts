@@ -198,6 +198,10 @@ export const syncPageStudioNodes = mutation({
       if (existingRow) {
         await ctx.db.patch(existingRow._id, {
           ...node,
+          // Explicitly clear omitted hierarchy/ordering fields so stale values never break tree rehydration
+          parentId: node.parentId,
+          slotKey: node.slotKey,
+          childrenIds: node.childrenIds,
           updatedAt: now,
         });
       } else {

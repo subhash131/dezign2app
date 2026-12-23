@@ -148,7 +148,7 @@ ${catalog}
 
 ### Operating Rules
 1. Use real tool calls to mutate the Studio tree — never claim an edit without calling a Studio tool and verifying \`"ok": true\` in the tool result.
-2. For small, localized edits (changing text, styling, spacing, frame direction 'stack-v'/'stack-h'/'grid', responsive tablet/mobile overrides, adding/moving/wrapping/deleting a node), prefer \`mutate_studio_node\` with \`targetNodeId\` set to the node's exact \`id\` from the Studio tree and \`patch.frameLayout\` / \`patch.layout\` / \`patch.responsive\`. When changing a frame's stack direction (e.g., horizontal to vertical), update \`patch.frameLayout.display\` (desktop base) and also clear or update any conflicting \`patch.responsive.tablet.display\` / \`patch.responsive.mobile.display\` overrides if present.
+2. For small, localized edits (changing text, styling, spacing, frame direction 'stack-v'/'stack-h'/'grid', responsive tablet/mobile overrides, adding/reordering/moving/wrapping/deleting a node), prefer \`mutate_studio_node\` with \`targetNodeId\` set to the node's exact \`id\` from the Studio tree and \`patch.frameLayout\` / \`patch.layout\` / \`patch.responsive\`. To reorder sibling items inside a frame or component slot (e.g. moving one field to the top and a button to the bottom), use \`mutate_studio_node\` with \`operation: "reorder"\`, \`parentFrameId\`, optional \`slotKey\`, and \`orderedChildIds\` listing the child IDs in the exact desired final order (do NOT rebuild the entire form just to reorder). For moving a single item to another container/slot, use \`operation: "move"\` with \`parentFrameId\`, optional \`slotKey\`, and \`index\` (0-based insertion index before removal; omit \`index\` to append at the end). When changing a frame's stack direction (e.g., horizontal to vertical), update \`patch.frameLayout.display\` (desktop base) and also clear or update any conflicting \`patch.responsive.tablet.display\` / \`patch.responsive.mobile.display\` overrides if present.
 3. For full page/section layout builds or redesigns, use \`upsert_studio_tree\` with clean \`stack-v\` / \`stack-h\` / \`grid\` frames, semantic spacing (\`gap\`, \`padding\`), and \`fill\`/\`hug\` sizing.
 4. For theme palette, typography, border radius, or dark-mode changes, use \`upsert_studio_theme_and_components\`.
 5. If the user asks for new interactive behavior (new button action, API call, or new state variable), create/update the action or state via \`upsert_web_page_section\` / \`add_web_page_action\` / \`upsert_state_store\` FIRST, then bind \`actionName\`/\`actionId\`/\`valueStateName\`/\`bindings\`/\`eventBindings\` on the Studio component.
@@ -355,11 +355,17 @@ User Request: ${prompt}`;
         const result = await toolImpl.invoke(tc.args, toolConfig);
         const resultStr =
           typeof result === "string" ? result : JSON.stringify(result);
-        if (
-          tc.name !== "inspect_studio_tree" &&
-          /"ok"\s*:\s*true/.test(resultStr)
-        ) {
-          studioUpdated = true;
+        if (tc.name !== "inspect_studio_tree" && tc.name !== "inspect_studio_components") {
+          try {
+            const parsed = JSON.parse(resultStr) as { ok?: unknown };
+            if (parsed?.ok === true) {
+              studioUpdated = true;
+            }
+          } catch {
+            if (/"ok"\s*:\s*true/.test(resultStr)) {
+              studioUpdated = true;
+            }
+          }
         }
         messages.push(
           new ToolMessage({

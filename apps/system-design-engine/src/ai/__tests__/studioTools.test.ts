@@ -648,4 +648,224 @@ describe("Webpage Studio v2 AI Tools", () => {
     expect(typeof meta.sectionsUpdatedAt).toBe("number");
     expect(meta.sectionsProjectedFromStudioAt).toBe(meta.sectionsUpdatedAt);
   });
+
+  it("reorders siblings atomically in frames and component slots via mutate_studio_node reorder", async () => {
+    await upsertStudioTreeTool.invoke(
+      {
+        webPageNodeId: "page_home",
+        mode: "replace_root",
+        rootFrame: {
+          id: "root_signup",
+          name: "/signup",
+          nodeType: "frame",
+          frameLayout: { display: "stack-v", gap: 12 },
+          children: [
+            {
+              id: "form_signup",
+              name: "Signup Form",
+              nodeType: "component",
+              componentType: "form",
+              slots: {
+                content: [
+                  { id: "btn_signup", name: "SignUp", nodeType: "component", componentType: "button" },
+                  { id: "inp_email", name: "Email", nodeType: "component", componentType: "input" },
+                  { id: "inp_pass", name: "Password", nodeType: "component", componentType: "input" },
+                  { id: "inp_confirm", name: "Confirm Password", nodeType: "component", componentType: "input" },
+                  { id: "inp_name", name: "Display Name", nodeType: "component", componentType: "input" },
+                ],
+              },
+            },
+          ],
+        },
+      },
+      toolConfig,
+    );
+
+    // Invalid child ID returns ok: false with available children
+    const badRes = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          operation: "reorder",
+          parentFrameId: "form_signup",
+          slotKey: "content",
+          orderedChildIds: ["inp_name", "missing_id"],
+        },
+        toolConfig,
+      ),
+    );
+    expect(badRes.ok).toBe(false);
+    expect(badRes.error).toBe("invalid_child_ids");
+
+    // Reorder inside form content slot: move Display Name first and SignUp last
+    const reorderRes = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          operation: "reorder",
+          parentFrameId: "form_signup",
+          slotKey: "content",
+          orderedChildIds: ["inp_name", "inp_email", "inp_pass", "inp_confirm", "btn_signup"],
+        },
+        toolConfig,
+      ),
+    );
+    expect(reorderRes.ok).toBe(true);
+    expect(reorderRes.orderedChildIds).toEqual([
+      "inp_name",
+      "inp_email",
+      "inp_pass",
+      "inp_confirm",
+      "btn_signup",
+    ]);
+
+    const afterReorder = hydrateStudioTreeFromRecords(
+      mockStore.studioNodes.get("page_home") ?? [],
+    );
+    const formNode = afterReorder?.children.find((c) => c.id === "form_signup");
+    expect(formNode?.nodeType).toBe("component");
+    if (formNode?.nodeType === "component") {
+      expect(formNode.slots?.content?.children.map((c) => c.id)).toEqual([
+        "inp_name",
+        "inp_email",
+        "inp_pass",
+        "inp_confirm",
+        "btn_signup",
+      ]);
+    }
+
+    // Partial reorder inferring parent frame from orderedChildIds keeps remaining siblings in order
+    const partialRes = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          operation: "reorder",
+          orderedChildIds: ["inp_email", "inp_name"],
+        },
+        toolConfig,
+      ),
+    );
+    expect(partialRes.ok).toBe(true);
+    expect(partialRes.orderedChildIds).toEqual([
+      "inp_email",
+      "inp_name",
+      "inp_pass",
+      "inp_confirm",
+      "btn_signup",
+    ]);
+  });
+
+  it("keeps move inside current parent when parentFrameId is omitted and fails cleanly on invalid move/delete targets", async () => {
+    await upsertStudioTreeTool.invoke(
+      {
+        webPageNodeId: "page_home",
+        mode: "replace_root",
+        rootFrame: {
+          id: "root_home",
+          name: "Home",
+          nodeType: "frame",
+          frameLayout: { display: "stack-v", gap: 12 },
+          children: [
+            {
+              id: "main_frame",
+              name: "Main Content",
+              nodeType: "frame",
+              frameLayout: { display: "stack-v", gap: 8 },
+              children: [
+                { id: "btn_first", name: "SignUp", nodeType: "component", componentType: "button" },
+                { id: "inp_email", name: "Email", nodeType: "component", componentType: "input" },
+                { id: "inp_name", name: "Display Name", nodeType: "component", componentType: "input" },
+              ],
+            },
+          ],
+        },
+      },
+      toolConfig,
+    );
+
+    // Move "Display Name" to index 0 without parentFrameId: stays inside main_frame (not hoisted to root)
+    const moveRes = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          operation: "move",
+          targetNodeId: "Display Name",
+          index: 0,
+        },
+        toolConfig,
+      ),
+    );
+    expect(moveRes.ok).toBe(true);
+    expect(moveRes.affectedNodeId).toBe("inp_name");
+
+    // Append SignUp to end without parentFrameId or index
+    const appendRes = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          operation: "move",
+          targetNodeId: "btn_first",
+        },
+        toolConfig,
+      ),
+    );
+    expect(appendRes.ok).toBe(true);
+
+    const hydrated = hydrateStudioTreeFromRecords(
+      mockStore.studioNodes.get("page_home") ?? [],
+    );
+    expect(hydrated?.children.length).toBe(1);
+    const mainFrame = hydrated?.children[0];
+    expect(mainFrame?.nodeType).toBe("frame");
+    if (mainFrame?.nodeType === "frame") {
+      expect(mainFrame.children.map((c) => c.id)).toEqual([
+        "inp_name",
+        "inp_email",
+        "btn_first",
+      ]);
+    }
+
+    // Invalid move targets return ok: false instead of silent ok: true no-ops
+    const missingMove = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          operation: "move",
+          targetNodeId: "does_not_exist",
+          index: 0,
+        },
+        toolConfig,
+      ),
+    );
+    expect(missingMove.ok).toBe(false);
+    expect(missingMove.error).toBe("target_node_not_found");
+
+    const selfMove = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          operation: "move",
+          targetNodeId: "main_frame",
+          parentFrameId: "main_frame",
+        },
+        toolConfig,
+      ),
+    );
+    expect(selfMove.ok).toBe(false);
+    expect(selfMove.error).toBe("move_invalid_target");
+
+    const rootMove = parseResult(
+      await mutateStudioNodeTool.invoke(
+        {
+          webPageNodeId: "page_home",
+          operation: "move",
+          targetNodeId: "root_home",
+          parentFrameId: "main_frame",
+        },
+        toolConfig,
+      ),
+    );
+    expect(rootMove.ok).toBe(false);
+    expect(rootMove.error).toBe("cannot_move_root");
+  });
 });

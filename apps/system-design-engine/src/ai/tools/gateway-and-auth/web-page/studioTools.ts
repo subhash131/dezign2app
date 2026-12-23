@@ -12,6 +12,7 @@ import {
   getLegoComponentSpec,
   groupStudioNodesInFrame,
   insertStudioNode,
+  isDescendantOf,
   isSidebarStudioNode,
   moveStudioNode,
   resolveNodeEffectiveLayout,
@@ -925,7 +926,7 @@ export const mutateStudioNodeTool = tool(
       slotKey?: string,
     ): string | null => {
       const baseId = containerId || existingRoot.id;
-      const found = findStudioNodeById(existingRoot, baseId);
+      const found = resolveStudioNodeIdByIdOrUniqueName(existingRoot, baseId);
       if (!found) return null;
       if (found.nodeType === "component" && found.slots) {
         if (slotKey) {
@@ -945,6 +946,7 @@ export const mutateStudioNodeTool = tool(
 
     let nextRoot = existingRoot;
     let affectedNodeId: string | null = input.targetNodeId ?? null;
+    let reorderedChildIds: string[] | undefined;
 
     switch (input.operation) {
       case "insert": {
@@ -1188,7 +1190,7 @@ export const mutateStudioNodeTool = tool(
 
         const sidebarSide = patch.propMappings?.sidebarSide;
         if (sidebarSide === "left" || sidebarSide === "right") {
-          nextRoot = syncSidebarOrderIfNeeded(nextRoot, input.targetNodeId, sidebarSide);
+          nextRoot = syncSidebarOrderIfNeeded(nextRoot, existingTarget.id, sidebarSide);
         }
         break;
       }
@@ -1200,15 +1202,135 @@ export const mutateStudioNodeTool = tool(
             message: "`targetNodeId` is required for operation='move'.",
           });
         }
-        const parentId = resolveTargetContainerId(input.parentFrameId, input.slotKey);
+        const movingNode = resolveStudioNodeIdByIdOrUniqueName(
+          existingRoot,
+          input.targetNodeId,
+        );
+        if (!movingNode) {
+          return JSON.stringify({
+            ok: false,
+            error: "target_node_not_found",
+            message: `Studio node "${input.targetNodeId}" not found.`,
+          });
+        }
+        if (movingNode.id === existingRoot.id) {
+          return JSON.stringify({
+            ok: false,
+            error: "cannot_move_root",
+            message: "Cannot move the root Studio frame.",
+          });
+        }
+        const currentParentInfo = findParentFrame(existingRoot, movingNode.id);
+        if (!currentParentInfo) {
+          return JSON.stringify({
+            ok: false,
+            error: "target_parent_not_found",
+            message: `Could not locate current parent frame for "${movingNode.id}".`,
+          });
+        }
+        const parentId =
+          input.parentFrameId || input.slotKey
+            ? resolveTargetContainerId(input.parentFrameId, input.slotKey)
+            : currentParentInfo.parent.id;
         if (!parentId) {
           return JSON.stringify({
             ok: false,
             error: "parent_frame_not_found",
-            message: `Destination frame "${input.parentFrameId || existingRoot.id}" not found.`,
+            message: `Destination frame "${input.parentFrameId || existingRoot.id}"${input.slotKey ? ` (slot "${input.slotKey}")` : ""} not found.`,
           });
         }
-        nextRoot = moveStudioNode(existingRoot, input.targetNodeId, parentId, input.index);
+        if (isDescendantOf(movingNode, parentId)) {
+          return JSON.stringify({
+            ok: false,
+            error: "move_invalid_target",
+            message: `Cannot move "${movingNode.id}" into itself or one of its descendants.`,
+          });
+        }
+        affectedNodeId = movingNode.id;
+        nextRoot = moveStudioNode(existingRoot, movingNode.id, parentId, input.index);
+        break;
+      }
+      case "reorder": {
+        const requestedIds = input.orderedChildIds ?? [];
+        if (requestedIds.length === 0) {
+          return JSON.stringify({
+            ok: false,
+            error: "ordered_child_ids_required",
+            message: "`orderedChildIds` is required for operation='reorder'.",
+          });
+        }
+        let parentId: string | null = null;
+        if (input.parentFrameId || input.slotKey) {
+          parentId = resolveTargetContainerId(input.parentFrameId, input.slotKey);
+        } else {
+          const firstMatch = resolveStudioNodeIdByIdOrUniqueName(
+            existingRoot,
+            requestedIds[0]!,
+          );
+          if (firstMatch && firstMatch.id !== existingRoot.id) {
+            parentId = findParentFrame(existingRoot, firstMatch.id)?.parent.id ?? null;
+          }
+        }
+        if (!parentId) {
+          return JSON.stringify({
+            ok: false,
+            error: "parent_frame_not_found",
+            message: `Container frame${input.parentFrameId ? ` "${input.parentFrameId}"` : ""}${input.slotKey ? ` (slot "${input.slotKey}")` : ""} not found for reorder.`,
+          });
+        }
+        const parentNode = findStudioNodeById(existingRoot, parentId);
+        if (!parentNode || parentNode.nodeType !== "frame") {
+          return JSON.stringify({
+            ok: false,
+            error: "parent_frame_not_found",
+            message: `Target container "${parentId}" is not a frame.`,
+          });
+        }
+
+        const resolvedChildIds: string[] = [];
+        const seenIds = new Set<string>();
+        const invalidIds: string[] = [];
+        for (const rawRef of requestedIds) {
+          const key = rawRef.trim().toLowerCase();
+          const byId = parentNode.children.find((c) => c.id === rawRef);
+          const match =
+            byId ??
+            (() => {
+              const nameMatches = parentNode.children.filter(
+                (c) =>
+                  c.name.trim().toLowerCase() === key ||
+                  (c.label && c.label.trim().toLowerCase() === key),
+              );
+              return nameMatches.length === 1 ? nameMatches[0] : undefined;
+            })();
+          if (!match) {
+            invalidIds.push(rawRef);
+            continue;
+          }
+          if (!seenIds.has(match.id)) {
+            seenIds.add(match.id);
+            resolvedChildIds.push(match.id);
+          }
+        }
+
+        if (invalidIds.length > 0) {
+          return JSON.stringify({
+            ok: false,
+            error: "invalid_child_ids",
+            message: `These IDs were not found as direct children of "${parentNode.id}": ${invalidIds.join(", ")}. Available children: ${parentNode.children.map((c) => c.id).join(", ")}.`,
+          });
+        }
+
+        const childById = new Map(parentNode.children.map((c) => [c.id, c]));
+        const reorderedChildren = [
+          ...resolvedChildIds.map((id) => childById.get(id)!),
+          ...parentNode.children.filter((c) => !seenIds.has(c.id)),
+        ];
+        reorderedChildIds = reorderedChildren.map((c) => c.id);
+        affectedNodeId = parentNode.id;
+        nextRoot = updateStudioNodeById(existingRoot, parentNode.id, (cur) =>
+          cur.nodeType === "frame" ? { ...cur, children: reorderedChildren } : cur,
+        );
         break;
       }
       case "wrap": {
@@ -1219,11 +1341,29 @@ export const mutateStudioNodeTool = tool(
             message: "`targetNodeId` is required for operation='wrap'.",
           });
         }
-        const res = wrapStudioNodeInFrame(
+        const wrapTarget = resolveStudioNodeIdByIdOrUniqueName(
           existingRoot,
           input.targetNodeId,
+        );
+        if (!wrapTarget) {
+          return JSON.stringify({
+            ok: false,
+            error: "target_node_not_found",
+            message: `Studio node "${input.targetNodeId}" not found.`,
+          });
+        }
+        const res = wrapStudioNodeInFrame(
+          existingRoot,
+          wrapTarget.id,
           input.wrapDisplay ?? "stack-v",
         );
+        if (!res.frameId) {
+          return JSON.stringify({
+            ok: false,
+            error: "wrap_failed",
+            message: `Could not wrap Studio node "${wrapTarget.id}".`,
+          });
+        }
         nextRoot = res.root;
         affectedNodeId = res.frameId;
         break;
@@ -1236,7 +1376,26 @@ export const mutateStudioNodeTool = tool(
             message: "`targetNodeId` is required for operation='unwrap'.",
           });
         }
-        nextRoot = unwrapStudioFrame(existingRoot, input.targetNodeId);
+        const unwrapTarget = resolveStudioNodeIdByIdOrUniqueName(
+          existingRoot,
+          input.targetNodeId,
+        );
+        if (!unwrapTarget) {
+          return JSON.stringify({
+            ok: false,
+            error: "target_node_not_found",
+            message: `Studio node "${input.targetNodeId}" not found.`,
+          });
+        }
+        if (unwrapTarget.id === existingRoot.id || unwrapTarget.nodeType !== "frame") {
+          return JSON.stringify({
+            ok: false,
+            error: "unwrap_failed",
+            message: `Studio node "${unwrapTarget.id}" cannot be unwrapped.`,
+          });
+        }
+        affectedNodeId = unwrapTarget.id;
+        nextRoot = unwrapStudioFrame(existingRoot, unwrapTarget.id);
         break;
       }
       case "group": {
@@ -1265,7 +1424,25 @@ export const mutateStudioNodeTool = tool(
             message: "`targetNodeId` is required for operation='duplicate'.",
           });
         }
-        const res = duplicateStudioNode(existingRoot, input.targetNodeId);
+        const dupTarget = resolveStudioNodeIdByIdOrUniqueName(
+          existingRoot,
+          input.targetNodeId,
+        );
+        if (!dupTarget) {
+          return JSON.stringify({
+            ok: false,
+            error: "target_node_not_found",
+            message: `Studio node "${input.targetNodeId}" not found.`,
+          });
+        }
+        const res = duplicateStudioNode(existingRoot, dupTarget.id);
+        if (!res.duplicatedId) {
+          return JSON.stringify({
+            ok: false,
+            error: "duplicate_failed",
+            message: `Could not duplicate Studio node "${dupTarget.id}".`,
+          });
+        }
         nextRoot = res.root;
         affectedNodeId = res.duplicatedId;
         break;
@@ -1278,9 +1455,28 @@ export const mutateStudioNodeTool = tool(
             message: "`targetNodeId` is required for operation='delete'.",
           });
         }
-        nextRoot = deleteStudioNode(existingRoot, input.targetNodeId, {
+        const delTarget = resolveStudioNodeIdByIdOrUniqueName(
+          existingRoot,
+          input.targetNodeId,
+        );
+        if (!delTarget) {
+          return JSON.stringify({
+            ok: false,
+            error: "target_node_not_found",
+            message: `Studio node "${input.targetNodeId}" not found.`,
+          });
+        }
+        affectedNodeId = delTarget.id;
+        nextRoot = deleteStudioNode(existingRoot, delTarget.id, {
           protectChildrenSlot: isLayout,
         });
+        if (nextRoot === existingRoot) {
+          return JSON.stringify({
+            ok: false,
+            error: "delete_protected",
+            message: `Could not delete Studio node "${delTarget.id}" (root or protected layout children-slot).`,
+          });
+        }
         break;
       }
     }
@@ -1292,6 +1488,7 @@ export const mutateStudioNodeTool = tool(
       operation: input.operation,
       webPageNodeId: page.id,
       affectedNodeId,
+      ...(reorderedChildIds ? { orderedChildIds: reorderedChildIds } : {}),
       recordCount: saved.recordCount,
       studioTree: summarizeStudioTree(saved.normalizedRoot, 6),
       message: `Applied Studio "${input.operation}" on "${readOptionalString(page.data, "label") || page.id}".`,
@@ -1300,7 +1497,7 @@ export const mutateStudioNodeTool = tool(
   {
     name: "mutate_studio_node",
     description:
-      "Perform a targeted operation on a Webpage Studio v2 tree: 'insert', 'update', 'move', 'wrap', 'unwrap', 'group', 'duplicate', or 'delete' a frame/component node (including inside component slots via slotKey like 'content', 'header', 'footer', 'overlay').",
+      "Perform a targeted operation on a Webpage Studio v2 tree: 'insert', 'update', 'move', 'reorder', 'wrap', 'unwrap', 'group', 'duplicate', or 'delete' a frame/component node (including inside component slots via slotKey like 'content', 'header', 'footer', 'overlay'). Use 'reorder' with `orderedChildIds` to reorder siblings inside a frame or slot atomically.",
     schema: z.object({
       webPageNodeId: z.string().optional(),
       route: z.string().optional(),
@@ -1308,6 +1505,7 @@ export const mutateStudioNodeTool = tool(
         "insert",
         "update",
         "move",
+        "reorder",
         "wrap",
         "unwrap",
         "group",
@@ -1317,20 +1515,36 @@ export const mutateStudioNodeTool = tool(
       targetNodeId: z
         .string()
         .optional()
-        .describe("Target Studio node ID for update/move/wrap/unwrap/duplicate/delete"),
+        .describe("Target Studio node ID (or unique name) for update/move/wrap/unwrap/duplicate/delete"),
       targetNodeIds: z
         .array(z.string())
         .optional()
         .describe("Sibling Studio node IDs for operation='group'"),
+      orderedChildIds: z
+        .array(z.string())
+        .min(1)
+        .optional()
+        .describe(
+          "For operation='reorder': direct child node IDs (or unique names) of the target frame/slot in the desired final order. Any unmentioned siblings keep their relative order after these.",
+        ),
       parentFrameId: z
         .string()
         .optional()
-        .describe("Parent frame (or slotted component) ID for insert/move; defaults to page root"),
+        .describe(
+          "Parent frame (or slotted component) ID for insert/move/reorder. For move/reorder, defaults to the target node's current parent frame if omitted; for insert, defaults to page root.",
+        ),
       slotKey: z
         .string()
         .optional()
         .describe("Optional slot key when parentFrameId is a composite component (e.g. 'content', 'header', 'footer', 'overlay')"),
-      index: z.number().int().min(0).optional(),
+      index: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe(
+          "For insert/move: 0-based insertion index BEFORE removing the moving node. Omit (or pass children.length) to append at the end. Prefer operation='reorder' with orderedChildIds when reordering siblings.",
+        ),
       wrapDisplay: studioFrameDisplaySchema.optional(),
       node: studioDraftNodeSchema
         .optional()

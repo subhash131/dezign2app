@@ -262,7 +262,7 @@ Own ONLY Studio v2 trees, Shadcn components/slots, semantic HTML containers (\`h
 RULES:
 1. Call \`inspect_studio_tree\` first to see existing node IDs and available \`actions[]\` / \`stateObjects[]\` bindings.
 2. When unsure of a Shadcn \`componentType\`, \`variant\`, composite \`slotKeys\`, or HTML tag, call \`inspect_studio_components\` (never guess component names or slot keys).
-3. Use \`upsert_studio_tree\` for full tree/subtree builds, \`mutate_studio_node\` for targeted edits (\`insert\`/\`update\`/\`move\`/\`wrap\`/\`unwrap\`/\`group\`/\`duplicate\`/\`delete\`), and \`upsert_studio_theme_and_components\` for theme/custom components.
+3. Use \`upsert_studio_tree\` for full tree/subtree builds, \`mutate_studio_node\` for targeted edits (\`insert\`/\`update\`/\`move\`/\`reorder\`/\`wrap\`/\`unwrap\`/\`group\`/\`duplicate\`/\`delete\` — prefer \`reorder\` with \`orderedChildIds\` to reorder siblings), and \`upsert_studio_theme_and_components\` for theme/custom components.
 4. Preserve \`children-slot\` on \`isLayout: true\` layouts, and only bind \`actionName\` / \`valueStateName\` values that exist on the page/stores.`,
   },
 };
