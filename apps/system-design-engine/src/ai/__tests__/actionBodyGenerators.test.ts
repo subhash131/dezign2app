@@ -27,6 +27,8 @@ function makeBaseState(messages: Array<HumanMessage | AIMessage>): typeof GraphA
     token: "",
     viewportCenter: { x: 0, y: 0 },
     canvasStateContext: "",
+    canvasSnapshot: null,
+    canvasRevision: undefined,
     requirements: DEFAULT_REQUIREMENTS,
     implementationPlan: DEFAULT_PLAN,
     phase: 1,

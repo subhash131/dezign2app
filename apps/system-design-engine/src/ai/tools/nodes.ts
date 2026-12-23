@@ -40,29 +40,32 @@ export const inspectCanvasGraphTool = tool(
     const snapshot = hasFilters
       ? await fetchTargetedCanvasElements(convex, projectId, input)
       : await fetchCanvasElements(convex, projectId);
-    return formatCanvasState({
-      nodes: snapshot.rawNodes.map((n) => ({
-        id: n.nodeId,
-        nodeId: n.nodeId,
-        type: n.type,
-        data: n.data,
-        position: n.position,
-      })),
-      edges: snapshot.rawEdges.map((e) => ({
-        id: e.edgeId,
-        edgeId: e.edgeId,
-        source: e.source,
-        target: e.target,
-        type: e.type,
-        sourceHandle: e.sourceHandle,
-        targetHandle: e.targetHandle,
-        label: (e.data?.label as string | undefined) || undefined,
-      })),
-      endpoints: snapshot.endpoints,
-      events: snapshot.events,
-      identityProviders: snapshot.identityProviders,
-      testCases: snapshot.testCases,
-    });
+    return formatCanvasState(
+      {
+        nodes: snapshot.rawNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: snapshot.rawEdges.map((e) => ({
+          id: e.edgeId,
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+          label: (e.data?.label as string | undefined) || undefined,
+        })),
+        endpoints: snapshot.endpoints,
+        events: snapshot.events,
+        identityProviders: snapshot.identityProviders,
+        testCases: snapshot.testCases,
+      },
+      { includeToon: false },
+    );
   },
   {
     name: "inspect_canvas_graph",

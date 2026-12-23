@@ -45,41 +45,44 @@ describe("encodeToon", () => {
 
 describe("formatCanvasState TOON snapshot", () => {
   it("includes lossless TOON data with all domain fields while stripping transient ReactFlow UI flags", () => {
-    const formatted = formatCanvasState({
-      nodes: [
-        {
-          id: "svc_1",
-          nodeId: "svc_1",
-          type: "service",
-          position: { x: 10, y: 20 },
-          selected: true,
-          dragging: false,
-          measured: { width: 200, height: 100 },
-          data: {
-            label: "Orders API",
-            customFlag: "preserve_me",
-          },
-        },
-      ],
-      edges: [],
-      endpoints: [
-        {
-          id: "ep_1",
-          nodeId: "svc_1",
-          type: "POST",
-          name: "/orders",
-          pipelineSteps: [
-            {
-              id: "step_1",
-              type: "transform",
-              name: "NormalizeOrder",
-              enabled: true,
-              customStepMeta: "keep_every_field",
+    const formatted = formatCanvasState(
+      {
+        nodes: [
+          {
+            id: "svc_1",
+            nodeId: "svc_1",
+            type: "service",
+            position: { x: 10, y: 20 },
+            selected: true,
+            dragging: false,
+            measured: { width: 200, height: 100 },
+            data: {
+              label: "Orders API",
+              customFlag: "preserve_me",
             },
-          ],
-        },
-      ],
-    });
+          },
+        ],
+        edges: [],
+        endpoints: [
+          {
+            id: "ep_1",
+            nodeId: "svc_1",
+            type: "POST",
+            name: "/orders",
+            pipelineSteps: [
+              {
+                id: "step_1",
+                type: "transform",
+                name: "NormalizeOrder",
+                enabled: true,
+                customStepMeta: "keep_every_field",
+              },
+            ],
+          },
+        ],
+      },
+      { includeToon: true },
+    );
 
     expect(formatted).toContain("### EXISTING CANVAS NODES (1)");
     expect(formatted).toContain("### FULL CANVAS DATA (TOON)");

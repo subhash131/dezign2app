@@ -12,13 +12,12 @@ import {
 } from "../../state";
 import { SupportedChatModel } from "../../llmFactory";
 import { buildVerificationPrompt } from "../../prompts";
+import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import {
-  fetchCanvasElements,
-  fetchTargetedCanvasElements,
-  fetchTransformerTestCases,
   formatSnapshotCanvasState,
   formatToolErrorSummary,
   getConvexClient,
+  fetchTransformerTestCases,
   syncTransformerTestCases,
 } from "../../utils";
 import { executeTransformerTests } from "../../tools/transformerRunner";
@@ -55,6 +54,9 @@ const NON_GAP_PLACEHOLDER_RE =
 
 const READ_ONLY_TOOL_NAMES = new Set([
   "inspect_canvas_graph",
+  "query_canvas_nodes",
+  "get_node_details",
+  "traverse_canvas_graph",
   "search_npm_packages",
   "run_transformer_tests",
 ]);
@@ -315,15 +317,11 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const convex = hasConvex ? getConvexClient(state) : null;
 
     if (convex && state.projectId) {
-      const hasTargetedRefs = refs.length > 0;
-      const snapshot = hasTargetedRefs
-        ? await fetchTargetedCanvasElements(
-            convex,
-            state.projectId,
-            groupContextReferencesToQueryInput(refs),
-          )
-        : await fetchCanvasElements(convex, state.projectId);
-      currentCanvasState = formatSnapshotCanvasState(snapshot);
+      const fresh = await ensureFreshCanvasSnapshot(state);
+      const snapshot = fresh.snapshot!;
+      currentCanvasState = formatSnapshotCanvasState(snapshot, {
+        includeToon: false,
+      });
       const liveNodeIds = new Set(snapshot.rawNodes.map((n) => n.nodeId));
       for (const ref of refs) {
         const parentId = getReferenceParentNodeId(ref);

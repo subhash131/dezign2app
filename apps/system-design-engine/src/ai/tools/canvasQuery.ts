@@ -1,0 +1,423 @@
+import { tool } from "@langchain/core/tools";
+import { z } from "zod";
+import type { GraphAnnotation } from "../state";
+import { ensureFreshCanvasSnapshot } from "../canvasFreshness";
+import {
+  formatCanvasState,
+  type FetchedCanvasElements,
+} from "../utils";
+
+async function resolveFreshSnapshotForQuery(config: {
+  configurable?: Record<string, unknown>;
+}): Promise<FetchedCanvasElements> {
+  const state = config.configurable?.state as
+    | typeof GraphAnnotation.State
+    | undefined;
+  if (!state) {
+    throw new Error("Agent state missing from configurable context.");
+  }
+  const fresh = await ensureFreshCanvasSnapshot(state, {
+    ignoreTargetedRefs: true,
+  });
+  if (!fresh.snapshot) {
+    return {
+      rawNodes: [],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+  }
+  return fresh.snapshot;
+}
+
+export const queryCanvasNodesSchema = z.object({
+  types: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Optional node types to filter by (e.g. ['service', 'webPage', 'entity', 'auth']).",
+    ),
+  search: z
+    .string()
+    .optional()
+    .describe(
+      "Case-insensitive substring matching node id, label, route, tableName, storeName, or endpoint route.",
+    ),
+  route: z
+    .string()
+    .optional()
+    .describe("Filter webPage nodes by route substring (e.g. '/chat')."),
+  zoneId: z
+    .string()
+    .optional()
+    .describe("Filter webPage or hook nodes by zoneId (e.g. 'private', 'public')."),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(40)
+    .optional()
+    .describe("Maximum number of nodes to return (default 20)."),
+});
+
+export const queryCanvasNodesTool = tool(
+  async (input, config) => {
+    const snapshot = await resolveFreshSnapshotForQuery(config);
+    const typeSet = input.types?.length
+      ? new Set(input.types.map((t) => t.trim().toLowerCase()))
+      : null;
+    const searchQ = input.search?.trim().toLowerCase() || "";
+    const routeQ = input.route?.trim().toLowerCase() || "";
+    const zoneQ = input.zoneId?.trim().toLowerCase() || "";
+    const limit = input.limit ?? 20;
+
+    const endpointsByNode = new Map<string, typeof snapshot.endpoints>();
+    for (const ep of snapshot.endpoints) {
+      const list = endpointsByNode.get(ep.nodeId) ?? [];
+      list.push(ep);
+      endpointsByNode.set(ep.nodeId, list);
+    }
+
+    const matches = snapshot.rawNodes.filter((n) => {
+      if (typeSet && !typeSet.has(String(n.type || "").toLowerCase())) {
+        return false;
+      }
+      const d = (n.data || {}) as Record<string, unknown>;
+      if (routeQ) {
+        const r = String(d.route || d.path || "").toLowerCase();
+        if (!r.includes(routeQ)) return false;
+      }
+      if (zoneQ) {
+        const zId = String(d.zoneId || "").toLowerCase();
+        if (zId !== zoneQ) return false;
+      }
+      if (searchQ) {
+        const nodeEps = endpointsByNode.get(n.nodeId) ?? [];
+        const hay = [
+          n.nodeId,
+          n.type,
+          d.label,
+          d.route,
+          d.tableName,
+          d.storeName,
+          d.functionName,
+          ...nodeEps.map((e) => `${e.type} ${e.name} ${e.id}`),
+        ]
+          .filter((v) => typeof v === "string" || typeof v === "number")
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(searchQ)) return false;
+      }
+      return true;
+    });
+
+    const sliced = matches.slice(0, limit);
+    if (sliced.length === 0) {
+      return `No matching nodes found (total nodes on canvas: ${snapshot.rawNodes.length}).`;
+    }
+
+    const matchedNodeIds = new Set(sliced.map((n) => n.nodeId));
+    const summary = formatCanvasState(
+      {
+        nodes: sliced.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: snapshot.rawEdges
+          .filter(
+            (e) => matchedNodeIds.has(e.source) && matchedNodeIds.has(e.target),
+          )
+          .map((e) => ({
+            id: e.edgeId,
+            edgeId: e.edgeId,
+            source: e.source,
+            target: e.target,
+            type: e.type,
+            sourceHandle: e.sourceHandle,
+            targetHandle: e.targetHandle,
+          })),
+        endpoints: snapshot.endpoints.filter((ep) =>
+          matchedNodeIds.has(ep.nodeId),
+        ),
+        events: snapshot.events.filter((ev) => matchedNodeIds.has(ev.nodeId)),
+        identityProviders: snapshot.identityProviders.filter((p) =>
+          matchedNodeIds.has(p.nodeId),
+        ),
+        testCases: [],
+      },
+      { detail: "topology", includeToon: false },
+    );
+
+    const truncatedNote =
+      matches.length > sliced.length
+        ? `\n\n(Showing ${sliced.length} of ${matches.length} matching nodes. Call get_node_details for full fields on specific IDs.)`
+        : "";
+    return `${summary}${truncatedNote}`;
+  },
+  {
+    name: "query_canvas_nodes",
+    description:
+      "Search or filter nodes on the live canvas in-memory by type, label/route/table search, route, or zoneId. Returns compact topology summaries; call get_node_details for full internals.",
+    schema: queryCanvasNodesSchema,
+  },
+);
+
+export const getNodeDetailsSchema = z.object({
+  nodeIds: z
+    .array(z.string())
+    .optional()
+    .describe("Exact node IDs to inspect in full detail (e.g. sections, actions, columns, pipelineSteps, handles)."),
+  endpointIds: z
+    .array(z.string())
+    .optional()
+    .describe("Optional specific endpoint IDs to inspect (also includes their parent service node)."),
+  includeConnectedEdges: z
+    .boolean()
+    .optional()
+    .describe("Include 1-hop edges connected to the requested nodes (default true)."),
+});
+
+export const getNodeDetailsTool = tool(
+  async (input, config) => {
+    const snapshot = await resolveFreshSnapshotForQuery(config);
+    const requestedNodeIds = new Set(
+      (input.nodeIds ?? []).map((id) => id.trim()).filter(Boolean),
+    );
+    const requestedEndpointIds = new Set(
+      (input.endpointIds ?? []).map((id) => id.trim()).filter(Boolean),
+    );
+
+    const matchedEndpoints = snapshot.endpoints.filter(
+      (ep) =>
+        requestedEndpointIds.has(ep.id) ||
+        (requestedEndpointIds.size === 0 && requestedNodeIds.has(ep.nodeId)),
+    );
+    for (const ep of matchedEndpoints) {
+      requestedNodeIds.add(ep.nodeId);
+    }
+
+    if (requestedNodeIds.size === 0) {
+      return "Specify at least one nodeId or endpointId to inspect.";
+    }
+
+    const includeEdges = input.includeConnectedEdges !== false;
+    const connectedEdges = includeEdges
+      ? snapshot.rawEdges.filter(
+          (e) =>
+            requestedNodeIds.has(e.source) || requestedNodeIds.has(e.target),
+        )
+      : [];
+
+    const visibleNodeIds = new Set(requestedNodeIds);
+    for (const edge of connectedEdges) {
+      visibleNodeIds.add(edge.source);
+      visibleNodeIds.add(edge.target);
+    }
+
+    const selectedNodes = snapshot.rawNodes.filter((n) =>
+      requestedNodeIds.has(n.nodeId),
+    );
+    if (selectedNodes.length === 0) {
+      return `No matching nodes found for IDs: ${Array.from(requestedNodeIds).join(", ")}`;
+    }
+
+    const neighborNodes = snapshot.rawNodes.filter(
+      (n) => !requestedNodeIds.has(n.nodeId) && visibleNodeIds.has(n.nodeId),
+    );
+
+    const fullSelected = formatCanvasState(
+      {
+        nodes: selectedNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: connectedEdges.map((e) => ({
+          id: e.edgeId,
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        })),
+        endpoints: matchedEndpoints,
+        events: snapshot.events.filter((ev) => requestedNodeIds.has(ev.nodeId)),
+        identityProviders: snapshot.identityProviders.filter((p) =>
+          requestedNodeIds.has(p.nodeId),
+        ),
+        testCases: snapshot.testCases.filter(
+          (tc) => tc.targetNodeId && requestedNodeIds.has(tc.targetNodeId),
+        ),
+      },
+      { detail: "full", includeToon: false },
+    );
+
+    if (neighborNodes.length === 0) {
+      return fullSelected;
+    }
+
+    const neighborLines = neighborNodes
+      .map((n) => `- \`${n.nodeId}\` (${n.type}: "${String(n.data?.label || n.nodeId)}")`)
+      .join("\n");
+    return `${fullSelected}\n\n### 1-HOP CONNECTED NEIGHBORS (${neighborNodes.length})\n${neighborLines}`;
+  },
+  {
+    name: "get_node_details",
+    description:
+      "Fetch full details (sections, actions, stateObjects, columns, dbOperations, endpoint pipelineSteps, transformer compiledCode, handles, and connected edges) for specific nodeIds or endpointIds.",
+    schema: getNodeDetailsSchema,
+  },
+);
+
+export const traverseCanvasGraphSchema = z.object({
+  startNodeId: z.string().describe("Starting node ID to traverse from."),
+  direction: z
+    .enum(["upstream", "downstream", "both"])
+    .optional()
+    .describe("Traversal direction along edges: upstream (incoming), downstream (outgoing), or both (default 'both')."),
+  maxDepth: z
+    .number()
+    .int()
+    .min(1)
+    .max(3)
+    .optional()
+    .describe("Maximum hop depth (1-3, default 2)."),
+  edgeTypes: z
+    .array(z.string())
+    .optional()
+    .describe("Optional edge type filter."),
+  includeNodeDetails: z
+    .boolean()
+    .optional()
+    .describe("If true, includes full node details for traversed nodes instead of compact topology summaries (default false)."),
+});
+
+export const traverseCanvasGraphTool = tool(
+  async (input, config) => {
+    const snapshot = await resolveFreshSnapshotForQuery(config);
+    const startId = input.startNodeId.trim();
+    const startNode = snapshot.rawNodes.find((n) => n.nodeId === startId);
+    if (!startNode) {
+      return `Start node "${startId}" not found on canvas (total nodes: ${snapshot.rawNodes.length}).`;
+    }
+
+    const direction = input.direction ?? "both";
+    const maxDepth = input.maxDepth ?? 2;
+    const edgeTypeSet = input.edgeTypes?.length
+      ? new Set(input.edgeTypes.map((t) => t.trim().toLowerCase()))
+      : null;
+
+    const visitedDepth = new Map<string, number>([[startId, 0]]);
+    const traversedEdgeIds = new Set<string>();
+    const queue: Array<{ nodeId: string; depth: number }> = [
+      { nodeId: startId, depth: 0 },
+    ];
+
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      if (current.depth >= maxDepth) continue;
+
+      for (const edge of snapshot.rawEdges) {
+        if (
+          edgeTypeSet &&
+          !edgeTypeSet.has(String(edge.type || "connection").toLowerCase())
+        ) {
+          continue;
+        }
+        let nextNodeId: string | null = null;
+        if (
+          (direction === "downstream" || direction === "both") &&
+          edge.source === current.nodeId
+        ) {
+          nextNodeId = edge.target;
+        } else if (
+          (direction === "upstream" || direction === "both") &&
+          edge.target === current.nodeId
+        ) {
+          nextNodeId = edge.source;
+        }
+        if (!nextNodeId) continue;
+
+        traversedEdgeIds.add(edge.edgeId);
+        if (!visitedDepth.has(nextNodeId)) {
+          visitedDepth.set(nextNodeId, current.depth + 1);
+          queue.push({ nodeId: nextNodeId, depth: current.depth + 1 });
+        }
+      }
+    }
+
+    const traversedNodes = snapshot.rawNodes.filter((n) =>
+      visitedDepth.has(n.nodeId),
+    );
+    const traversedEdges = snapshot.rawEdges.filter((e) =>
+      traversedEdgeIds.has(e.edgeId),
+    );
+
+    const hopGroups = new Map<number, string[]>();
+    for (const n of traversedNodes) {
+      const hop = visitedDepth.get(n.nodeId) ?? 0;
+      const list = hopGroups.get(hop) ?? [];
+      list.push(
+        `\`${n.nodeId}\` (${n.type}: "${String(n.data?.label || n.nodeId)}")`,
+      );
+      hopGroups.set(hop, list);
+    }
+    const hopSummary = Array.from(hopGroups.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([hop, items]) => `- Hop ${hop}: ${items.join(", ")}`)
+      .join("\n");
+
+    const formatted = formatCanvasState(
+      {
+        nodes: traversedNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: traversedEdges.map((e) => ({
+          id: e.edgeId,
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        })),
+        endpoints: snapshot.endpoints.filter((ep) => visitedDepth.has(ep.nodeId)),
+        events: snapshot.events.filter((ev) => visitedDepth.has(ev.nodeId)),
+        identityProviders: snapshot.identityProviders.filter((p) =>
+          visitedDepth.has(p.nodeId),
+        ),
+        testCases: [],
+      },
+      {
+        detail: input.includeNodeDetails ? "full" : "topology",
+        includeToon: false,
+      },
+    );
+
+    return `### GRAPH TRAVERSAL (start=${startId}, direction=${direction}, maxDepth=${maxDepth})\n${hopSummary}\n\n${formatted}`;
+  },
+  {
+    name: "traverse_canvas_graph",
+    description:
+      "Traverse upstream/downstream edges (1-3 hops) from a startNodeId to discover connected pages, services, databases, stores, or brokers and their exact edge handles.",
+    schema: traverseCanvasGraphSchema,
+  },
+);
+
+export const CANVAS_QUERY_TOOLS = [
+  queryCanvasNodesTool,
+  getNodeDetailsTool,
+  traverseCanvasGraphTool,
+];

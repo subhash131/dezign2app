@@ -1,6 +1,7 @@
 import { v, ConvexError } from "convex/values";
 import { mutation, query } from "../_generated/server";
 import { assertActiveSubscriptionForProject } from "../auth_guards";
+import { bumpCanvasRevision } from "./snapshotHelpers";
 import {
   customStudioComponentValidator,
   studioNodeInputFields,
@@ -78,14 +79,17 @@ export const upsertStudioDocument = mutation({
 
     if (existing) {
       await ctx.db.patch(existing._id, payload);
+      await bumpCanvasRevision(ctx, args.projectId);
       return existing._id;
     }
 
-    return await ctx.db.insert("webpage_studio_documents", {
+    const insertedId = await ctx.db.insert("webpage_studio_documents", {
       projectId: args.projectId,
       nodeId: args.nodeId,
       ...payload,
     });
+    await bumpCanvasRevision(ctx, args.projectId);
+    return insertedId;
   },
 });
 
@@ -112,14 +116,17 @@ export const upsertStudioNode = mutation({
         ...fields,
         updatedAt: now,
       });
+      await bumpCanvasRevision(ctx, args.projectId);
       return existing._id;
     }
 
-    return await ctx.db.insert("webpage_studio_nodes", {
+    const insertedId = await ctx.db.insert("webpage_studio_nodes", {
       projectId,
       ...fields,
       updatedAt: now,
     });
+    await bumpCanvasRevision(ctx, args.projectId);
+    return insertedId;
   },
 });
 
@@ -201,6 +208,7 @@ export const syncPageStudioNodes = mutation({
         });
       }
     }
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });
 
@@ -259,6 +267,7 @@ export const deleteStudioNodeRow = mutation({
         await ctx.db.delete(row._id);
       }
     }
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });
 
@@ -291,5 +300,6 @@ export const removeStudioDocument = mutation({
     for (const row of pageRows) {
       await ctx.db.delete(row._id);
     }
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });

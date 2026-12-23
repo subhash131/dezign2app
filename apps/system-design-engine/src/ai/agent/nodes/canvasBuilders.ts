@@ -9,16 +9,19 @@ import { DEFAULT_PLAN, GraphAnnotation } from "../../state";
 import {
   ALL_EDGE_TOOLS,
   allTools,
+  CANVAS_QUERY_TOOLS,
   connectWebPageToZoneTool,
   toActionIntentTools,
   upsertServiceWebSocketListenerTool,
   upsertWebSocketTool,
 } from "../../tools";
 import { hasLiveCanvasState, systemPromptTemplate } from "../../prompts";
+import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import {
+  compactCanvasTextToTopology,
   fetchCanvasElements,
-  fetchTargetedCanvasElements,
   formatSnapshotCanvasState,
+  formatSnapshotTopologyState,
   getConvexClient,
   type FetchedCanvasElements,
 } from "../../utils";
@@ -109,6 +112,12 @@ function resolveDirectEditDomainScope(
     }
   }
   if (scopedTools.length === 0) return undefined;
+  for (const qt of CANVAS_QUERY_TOOLS) {
+    if (!seenToolNames.has(qt.name)) {
+      seenToolNames.add(qt.name);
+      scopedTools.push(qt);
+    }
+  }
   return {
     tools: scopedTools,
     focusPrompt: promptParts.join("\n\n"),
@@ -141,27 +150,30 @@ export function createCanvasBuilderNodes(
       opts.usePreloadedContext && opts.preloadedFullContext
         ? opts.preloadedFullContext
         : state.canvasStateContext ?? "";
-    const hasTargetedRefs =
-      Array.isArray(state.referencedEntities) &&
-      state.referencedEntities.length > 0;
+    let topologyCanvasContext = compactCanvasTextToTopology(liveCanvasContext);
+    let resolvedSnapshot: FetchedCanvasElements | undefined =
+      state.canvasSnapshot ?? undefined;
+    let resolvedRevision = state.canvasRevision;
+
     if (!opts.usePreloadedContext && state.projectId && state.convexUrl) {
       try {
-        const convex = getConvexClient(state);
-        const snapshot = hasTargetedRefs
-          ? await fetchTargetedCanvasElements(
-            convex,
-            state.projectId,
-            groupContextReferencesToQueryInput(state.referencedEntities),
-          )
-          : await fetchCanvasElements(convex, state.projectId);
-
-        const fetchedState = formatSnapshotCanvasState(snapshot);
-        if (hasLiveCanvasState(fetchedState) || !hasLiveCanvasState(liveCanvasContext)) {
-          liveCanvasContext = fetchedState;
+        const fresh = await ensureFreshCanvasSnapshot(state);
+        if (fresh.snapshot) {
+          resolvedSnapshot = fresh.snapshot;
+          resolvedRevision = fresh.revision;
+          const fetchedState = formatSnapshotCanvasState(fresh.snapshot, {
+            includeToon: false,
+          });
+          if (hasLiveCanvasState(fetchedState) || !hasLiveCanvasState(liveCanvasContext)) {
+            liveCanvasContext = fetchedState;
+            topologyCanvasContext = formatSnapshotTopologyState(fresh.snapshot);
+          }
         }
       } catch {
         // Fallback to initial context
       }
+    } else if (resolvedSnapshot && !opts.usePreloadedContext) {
+      topologyCanvasContext = formatSnapshotTopologyState(resolvedSnapshot);
     }
 
     const verification = state.verificationResult;
@@ -186,7 +198,7 @@ export function createCanvasBuilderNodes(
 
     const systemMsg = new SystemMessage(
       systemPromptTemplate(
-        liveCanvasContext,
+        opts.usePreloadedContext ? liveCanvasContext : topologyCanvasContext,
         state.requirements,
         plan,
         state.phase,
@@ -213,6 +225,9 @@ export function createCanvasBuilderNodes(
     );
     return {
       messages: [response],
+      ...(resolvedSnapshot ? { canvasSnapshot: resolvedSnapshot } : {}),
+      ...(resolvedRevision !== undefined ? { canvasRevision: resolvedRevision } : {}),
+      canvasStateContext: liveCanvasContext,
       activeBuilder: opts.nodeName,
       ...(opts.directEditPlan ? { directEditPlan: opts.directEditPlan } : {}),
     };
@@ -225,24 +240,22 @@ export function createCanvasBuilderNodes(
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
 
     let liveCanvasContext = state.canvasStateContext ?? "";
-    let fullSnapshot: FetchedCanvasElements | undefined;
+    let fullSnapshot: FetchedCanvasElements | undefined =
+      state.canvasSnapshot ?? undefined;
     const hasTargetedRefs =
       Array.isArray(state.referencedEntities) &&
       state.referencedEntities.length > 0;
     if (state.projectId && state.convexUrl) {
       try {
-        const convex = getConvexClient(state);
-        const snapshot = hasTargetedRefs
-          ? await fetchTargetedCanvasElements(
-            convex,
-            state.projectId,
-            groupContextReferencesToQueryInput(state.referencedEntities),
-          )
-          : await fetchCanvasElements(convex, state.projectId);
-        fullSnapshot = snapshot;
-        const fetchedState = formatSnapshotCanvasState(snapshot);
-        if (hasLiveCanvasState(fetchedState) || !hasLiveCanvasState(liveCanvasContext)) {
-          liveCanvasContext = fetchedState;
+        const fresh = await ensureFreshCanvasSnapshot(state);
+        if (fresh.snapshot) {
+          fullSnapshot = fresh.snapshot;
+          const fetchedState = formatSnapshotCanvasState(fresh.snapshot, {
+            includeToon: false,
+          });
+          if (hasLiveCanvasState(fetchedState) || !hasLiveCanvasState(liveCanvasContext)) {
+            liveCanvasContext = fetchedState;
+          }
         }
       } catch {
         // Fallback to state context

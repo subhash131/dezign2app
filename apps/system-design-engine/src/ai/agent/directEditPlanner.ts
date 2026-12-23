@@ -7,6 +7,7 @@ import type {
 } from "@workspace/types";
 import { z } from "zod";
 import type { SupportedChatModel } from "../llmFactory";
+import { compactCanvasTextToTopology } from "../utils";
 import { invokeStructuredOutputLLM } from "./utils";
 
 const directEditStepSchema = z.object({
@@ -102,6 +103,8 @@ Inspect the user's request against the Live Canvas State and Referenced Entities
 - Always put creating/updating the destination BEFORE deleting from the source so no configuration is lost.
 - Keep each step title short and specific (3-10 words).`;
 
+  const compactTopology = compactCanvasTextToTopology(liveCanvasContext);
+
   const userPrompt = `User Request:
 ${userMessage}
 
@@ -109,7 +112,7 @@ Referenced Entities:
 ${formatReferencedEntitiesSummary(referencedEntities)}
 
 Live Canvas State:
-${liveCanvasContext || "(empty)"}`;
+${compactTopology || "(empty)"}`;
 
   try {
     const { parsed } = await invokeStructuredOutputLLM(

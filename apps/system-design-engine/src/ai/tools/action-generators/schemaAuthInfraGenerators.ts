@@ -38,6 +38,11 @@ import {
   hasObjectProp,
   invokeSemanticGenerator,
 } from "./generatorRuntime";
+import {
+  getNodeDetailsSchema,
+  queryCanvasNodesSchema,
+  traverseCanvasGraphSchema,
+} from "../canvasQuery";
 import { defineActionGenerator, type ActionBodyGenerator } from "./types";
 
 // ─── 1. inspect_canvas_graph ──────────────────────────────────────────────────
@@ -1118,8 +1123,35 @@ export const upsertExternalApiGenerator = defineActionGenerator({
   },
 });
 
+export const queryCanvasNodesGenerator = defineActionGenerator({
+  toolName: "query_canvas_nodes",
+  intentSchema: queryCanvasNodesSchema,
+  outputSchema: queryCanvasNodesSchema,
+  hasRequiredStructure: () => true,
+  generate: async ({ intentArgs }) => intentArgs,
+});
+
+export const getNodeDetailsGenerator = defineActionGenerator({
+  toolName: "get_node_details",
+  intentSchema: getNodeDetailsSchema,
+  outputSchema: getNodeDetailsSchema,
+  hasRequiredStructure: () => true,
+  generate: async ({ intentArgs }) => intentArgs,
+});
+
+export const traverseCanvasGraphGenerator = defineActionGenerator({
+  toolName: "traverse_canvas_graph",
+  intentSchema: traverseCanvasGraphSchema,
+  outputSchema: traverseCanvasGraphSchema,
+  hasRequiredStructure: () => true,
+  generate: async ({ intentArgs }) => intentArgs,
+});
+
 export const SCHEMA_AUTH_INFRA_GENERATORS: ActionBodyGenerator[] = [
   inspectCanvasGraphGenerator,
+  queryCanvasNodesGenerator,
+  getNodeDetailsGenerator,
+  traverseCanvasGraphGenerator,
   upsertDatabaseAndEntityGenerator,
   upsertRedisInstanceAndSchemaGenerator,
   upsertTypesNodeGenerator,

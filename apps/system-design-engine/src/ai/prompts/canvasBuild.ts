@@ -8,6 +8,7 @@ import {
 import {
   formatReferencedEntitiesBlock,
   PLATFORM_STACK_CAPABILITIES,
+  PLATFORM_STACK_CAPABILITIES_COMPACT,
 } from "./canvasContext";
 import {
   BACKEND_PIPELINE_STEP_KNOWLEDGE,
@@ -108,15 +109,25 @@ Inspect every created node and verify all required edges are connected via the s
   const hasScopedDomains = Boolean(
     isDirectCanvasEdit && Array.isArray(directEditDomains) && directEditDomains.length > 0,
   );
-  const scopedDirectRules = `UNIVERSAL DIRECT EDIT RULES:
-1. Reuse existing \`nodeId\`, \`endpointId\`, and \`secId\` from Current Canvas State — never create duplicates.
-2. NEVER call \`patch_node_data\` to create a new node or with a guessed/invented \`nodeId\` — \`patch_node_data\` only updates an existing node whose exact \`id\` is in Current Canvas State.
-3. \`webApp\` (\`WebAppNode\`, port 3000, created via \`upsert_web_app\` / \`design_web_app_and_pages\`) is distinct from \`service\` (\`ServiceNode\`, port 3001+, created via \`upsert_service\`).
-4. Keep \`webPage\` routes/labels clean (e.g. \`"/chat"\`, never \`"-page"\` unless requested) and \`service\` endpoint routes clean (never \`"-endpoint"\`/\`"-route"\` unless requested).`;
+  const needsAuthArchitectureInScope =
+    !hasScopedDomains ||
+    Boolean(
+      directEditDomains?.some(
+        (d) => d === "auth" || d === "webPage" || d === "service",
+      ),
+    );
+  const stackBlock = needsAuthArchitectureInScope
+    ? PLATFORM_STACK_CAPABILITIES
+    : PLATFORM_STACK_CAPABILITIES_COMPACT;
 
-  return `You are an expert software architect building a live Dezign2App GraphView & SchemaView canvas.
+  const scopedDirectRules = `DIRECT EDIT RULES:
+1. Reuse existing \`nodeId\`, \`endpointId\`, and \`secId\` from Current Canvas State (use \`query_canvas_nodes\` / \`get_node_details\` / \`traverse_canvas_graph\` if you need deeper details).
+2. NEVER call \`patch_node_data\` to create a node or with a guessed \`nodeId\`.
+3. \`webApp\` (port 3000) != \`service\` (port 3001+); keep routes clean (no spurious \`-page\`/\`-endpoint\`).`;
 
-${PLATFORM_STACK_CAPABILITIES}
+  return `You are a software architect building a live Dezign2App canvas.
+
+${stackBlock}
 
 ${hasScopedDomains ? scopedDirectRules : `STRICT HANDLE & SCHEMA RULES:
 1. NEVER use legacy/deleted handle formats like \`endpoints-in-\`, \`endpoints-out-\`, \`topic:in:\` (singular), or flat \`webPage.data.events\`. Always use:

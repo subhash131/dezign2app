@@ -415,13 +415,22 @@ export function formatSingleNodeSchemaContract(
 
 export function formatNodeSchemaContextForSpecialist(
   kind: SpecialistAgentKind,
+  maxTotalChars?: number,
 ): string {
   const nodeTypes = SPECIALIST_OWNED_NODE_TYPES[kind] ?? [];
   if (nodeTypes.length === 0) return "";
+  const perNodeLimit =
+    maxTotalChars && nodeTypes.length > 1
+      ? Math.max(450, Math.floor(maxTotalChars / nodeTypes.length))
+      : maxTotalChars ?? 4800;
   const lines = nodeTypes
-    .map((t) => formatSingleNodeSchemaContract(t))
+    .map((t) => formatSingleNodeSchemaContract(t, perNodeLimit))
     .filter((line): line is string => Boolean(line));
-  return lines.join("\n");
+  const joined = lines.join("\n");
+  if (maxTotalChars && joined.length > maxTotalChars) {
+    return `${joined.slice(0, maxTotalChars - 3)}...`;
+  }
+  return joined;
 }
 
 export interface NodePatchValidationResult {

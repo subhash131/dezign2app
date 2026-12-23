@@ -4,6 +4,18 @@ import type { Doc } from "../_generated/dataModel";
 import { log } from "../logger";
 import { targetedCanvasElementsFilterValidators } from "../schema/canvasValidators";
 
+export const getCanvasRevision = query({
+  args: { projectId: v.id("projects") },
+  async handler(ctx, args) {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      return { revision: 0 };
+    }
+    const project = await ctx.db.get(args.projectId);
+    return { revision: project?.canvasRevision ?? 0 };
+  },
+});
+
 
 export const getBackendElements = query({
   args: {

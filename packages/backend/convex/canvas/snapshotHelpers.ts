@@ -792,3 +792,21 @@ export function computeDetailedCanvasDiff(
 
   return { summary, changedNodes, changeDetails, hasChanges };
 }
+
+/**
+ * Increments `projects.canvasRevision` (monotonic revision counter) on any canvas mutation
+ * so readers/agents can detect manual UI edits or tool writes in O(1) without refetching all elements.
+ */
+export async function bumpCanvasRevision(
+  ctx: MutationCtx,
+  projectId: Id<"projects">,
+): Promise<number> {
+  const project = await ctx.db.get(projectId);
+  if (!project) return 0;
+  const nextRevision = (project.canvasRevision ?? 0) + 1;
+  await ctx.db.patch(projectId, {
+    canvasRevision: nextRevision,
+    updatedAt: Date.now(),
+  });
+  return nextRevision;
+}

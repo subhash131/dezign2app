@@ -3,6 +3,7 @@ import { mutation } from "../_generated/server";
 import { backendNodeDataValidator } from "../schema/canvasValidators";
 import { log } from "../logger";
 import { assertActiveSubscriptionForProject } from "../auth_guards";
+import { bumpCanvasRevision } from "./snapshotHelpers";
 
 export const upsertBackendNode = mutation({
   args: {
@@ -117,6 +118,7 @@ export const upsertBackendNode = mutation({
 
     // Trigger background sync to System Design Engine
     // TODO: ctx.scheduler.runAfter(0, internal.sync.triggerWebhook, { projectId: args.projectId });
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });
 
@@ -176,6 +178,7 @@ export const removeBackendNode = mutation({
     if (studioDoc) {
       await ctx.db.delete(studioDoc._id);
     }
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });
 
@@ -209,5 +212,6 @@ export const patchNodeData = mutation({
 
     const mergedData = { ...existing.data, ...args.patch };
     await ctx.db.patch(existing._id, { data: mergedData });
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });

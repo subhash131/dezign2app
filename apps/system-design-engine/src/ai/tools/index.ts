@@ -1,5 +1,11 @@
 import { inspectCanvasGraphTool, patchNodeDataTool, removeGraphElementTool } from "./nodes";
 import {
+  CANVAS_QUERY_TOOLS,
+  getNodeDetailsTool,
+  queryCanvasNodesTool,
+  traverseCanvasGraphTool,
+} from "./canvasQuery";
+import {
   ALL_EDGE_TOOLS,
   connectActionFlowEdgeTool,
   connectDatabaseEdgeTool,
@@ -77,6 +83,7 @@ import { upsertLangGraphInvokeStepTool } from "./langgraphInvokeStep";
 
 export * from "./shared";
 export * from "./nodes";
+export * from "./canvasQuery";
 export * from "./nodeSchemaContext";
 export * from "./edges";
 export * from "./gatewayAndAuth";
@@ -192,6 +199,7 @@ export const UNIVERSAL_WIRING_AND_EDIT_TOOLS = [
  */
 export const allTools = [
   inspectCanvasGraphTool,
+  ...CANVAS_QUERY_TOOLS,
   upsertDatabaseAndEntityTool,
   upsertEntityDbOperationTool,
   upsertRedisInstanceAndSchemaTool,

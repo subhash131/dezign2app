@@ -37,13 +37,24 @@ import {
 import { createRequestUsageCollector } from "../ai/usageTracker";
 import {
   extractEditedLangGraphNodeId,
+  fetchCanvasRevision,
   formatToolCallLog,
   formatToolErrorSummary,
   formatCanvasState,
+  type FetchedCanvasElements,
+  type FetchedCanvasNode,
+  type FetchedCanvasEdge,
+  type CanvasSnapshotTestCaseRecord,
   type ToolCallLogArgs,
 } from "../ai/utils";
 
-const NON_MUTATION_TOOL_NAMES = new Set(["inspect_canvas_graph", "deliver_response"]);
+const NON_MUTATION_TOOL_NAMES = new Set([
+  "inspect_canvas_graph",
+  "query_canvas_nodes",
+  "get_node_details",
+  "traverse_canvas_graph",
+  "deliver_response",
+]);
 
 const AGENT_NODE_META: Record<string, { label: string; isSubagent: boolean }> = {
   intentIdentifier: { label: "Understanding request", isSubagent: false },
@@ -717,20 +728,31 @@ canvasAiRouter.post("/", async (req, res) => {
 
     // Fetch targeted canvas elements when user referenced specific entities, otherwise full project canvas
     const useTargetedFetch = referencedEntities.length > 0;
-    const elements = useTargetedFetch
-      ? await queryWithTransientRetry("getTargetedBackendElements", () =>
-          client.query(api.canvas.getTargetedBackendElements, {
-            projectId: typedProjectId,
-            ...groupContextReferencesToQueryInput(referencedEntities, {
-              includeConnectedEdges: true,
+    const [elements, initialCanvasRevision] = await Promise.all([
+      useTargetedFetch
+        ? queryWithTransientRetry("getTargetedBackendElements", () =>
+            client.query(api.canvas.getTargetedBackendElements, {
+              projectId: typedProjectId,
+              ...groupContextReferencesToQueryInput(referencedEntities, {
+                includeConnectedEdges: true,
+              }),
             }),
-          }),
-        )
-      : await queryWithTransientRetry("getBackendElements", () =>
-          client.query(api.canvas.getBackendElements, {
-            projectId: typedProjectId,
-          }),
-        );
+          )
+        : queryWithTransientRetry("getBackendElements", () =>
+            client.query(api.canvas.getBackendElements, {
+              projectId: typedProjectId,
+            }),
+          ),
+      fetchCanvasRevision(client, projectId),
+    ]);
+    const initialCanvasSnapshot: FetchedCanvasElements = {
+      rawNodes: (elements.nodes || []) as FetchedCanvasNode[],
+      rawEdges: (elements.edges || []) as FetchedCanvasEdge[],
+      endpoints: (elements.endpoints || []) as FetchedCanvasElements["endpoints"],
+      events: (elements.events || []) as FetchedCanvasElements["events"],
+      identityProviders: (elements.identityProviders || []) as FetchedCanvasElements["identityProviders"],
+      testCases: (elements.testCases || []) as CanvasSnapshotTestCaseRecord[],
+    };
     const backendCanvasState = formatCanvasState(elements);
 
     const nodeLabelLookup = new Map<string, string>();
@@ -837,6 +859,8 @@ canvasAiRouter.post("/", async (req, res) => {
           phase: effectivePhase,
           priorPhasesContext,
           canvasStateContext: passCanvasState,
+          canvasSnapshot: initialCanvasSnapshot,
+          canvasRevision: initialCanvasRevision ?? undefined,
           referencedEntities,
           requirements: passRequirements,
           implementationPlan: passPlan,

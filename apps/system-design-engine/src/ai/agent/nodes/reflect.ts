@@ -12,6 +12,7 @@ import {
 } from "../../state";
 import {
   allTools,
+  CANVAS_QUERY_TOOLS,
   snapshotToCanvasRecords,
   toActionIntentTools,
 } from "../../tools";
@@ -20,11 +21,11 @@ import {
   buildReflectionPrompt,
   systemPromptTemplate,
 } from "../../prompts";
+import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import {
   convexRemoveEdge,
-  fetchCanvasElements,
-  fetchTargetedCanvasElements,
   formatSnapshotCanvasState,
+  formatSnapshotTopologyState,
   getConvexClient,
 } from "../../utils";
 import { SupportedChatModel } from "../../llmFactory";
@@ -70,13 +71,9 @@ export function createReflectNode(llm: SupportedChatModel) {
     const hasTargetedRefs =
       Array.isArray(state.referencedEntities) &&
       state.referencedEntities.length > 0;
-    let snapshot = hasTargetedRefs
-      ? await fetchTargetedCanvasElements(
-          convex,
-          state.projectId,
-          groupContextReferencesToQueryInput(state.referencedEntities),
-        )
-      : await fetchCanvasElements(convex, state.projectId);
+    const initialFresh = await ensureFreshCanvasSnapshot(state);
+    let snapshot = initialFresh.snapshot!;
+    let resolvedRevision = initialFresh.revision;
 
     // Deterministic pre-LLM orphan pruning so stale handles never linger
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
@@ -85,13 +82,9 @@ export function createReflectNode(llm: SupportedChatModel) {
       for (const orphanId of healed.orphanedEdgeIds) {
         await convexRemoveEdge(convex, state.projectId, orphanId);
       }
-      snapshot = hasTargetedRefs
-        ? await fetchTargetedCanvasElements(
-            convex,
-            state.projectId,
-            groupContextReferencesToQueryInput(state.referencedEntities),
-          )
-        : await fetchCanvasElements(convex, state.projectId);
+      const postHealFresh = await ensureFreshCanvasSnapshot(state, { force: true });
+      snapshot = postHealFresh.snapshot!;
+      resolvedRevision = postHealFresh.revision;
     }
 
     const recentToolNames = recentToolMsgs
@@ -106,7 +99,10 @@ export function createReflectNode(llm: SupportedChatModel) {
           isWebPageOrAuthEdit,
         })
       : auditCanvasInvariants(snapshot);
-    const currentCanvasState = formatSnapshotCanvasState(snapshot);
+    const currentCanvasState = formatSnapshotCanvasState(snapshot, {
+      includeToon: false,
+    });
+    const topologyCanvasState = formatSnapshotTopologyState(snapshot);
 
     const stageClosingInstruction = "";
 
@@ -184,7 +180,7 @@ export function createReflectNode(llm: SupportedChatModel) {
     if (allowMoreToolCalls) {
       const systemMsg = new SystemMessage(
         systemPromptTemplate(
-          currentCanvasState,
+          topologyCanvasState,
           state.requirements,
           plan,
           state.phase,
@@ -194,7 +190,12 @@ export function createReflectNode(llm: SupportedChatModel) {
           state.referencedEntities,
         ),
       );
-      const baseReflectTools = allTools;
+      const baseReflectTools = [
+        ...allTools,
+        ...CANVAS_QUERY_TOOLS.filter(
+          (qt) => !allTools.some((at) => at.name === qt.name),
+        ),
+      ];
       // Fresh canvas state is already in SystemMessage (unless targeted refs narrowed it);
       // disallow repeated inspect_canvas_graph loops once full canvas is present,
       // already inspected, or a mutation already succeeded with 0 audit warnings.
@@ -221,7 +222,7 @@ export function createReflectNode(llm: SupportedChatModel) {
       // doing so triggers `400 Tool choice is none, but model called a tool`.
       const closingSystemMsg = new SystemMessage(
         buildReflectionClosingPrompt({
-          currentCanvasState,
+          currentCanvasState: topologyCanvasState,
           auditBlock,
           stageClosingInstruction,
         }),
@@ -240,6 +241,9 @@ export function createReflectNode(llm: SupportedChatModel) {
 
     return {
       messages: [response],
+      canvasSnapshot: snapshot,
+      ...(resolvedRevision !== undefined ? { canvasRevision: resolvedRevision } : {}),
+      canvasStateContext: currentCanvasState,
       activeBuilder: "reflectAgent",
       ...(updatedDirectEditPlan ? { directEditPlan: updatedDirectEditPlan } : {}),
     };

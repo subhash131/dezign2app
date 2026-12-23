@@ -26,6 +26,7 @@ import { hasLiveCanvasState } from "../../prompts";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../../state";
 import {
   addWebPageActionTool,
+  CANVAS_QUERY_TOOLS,
   configureWebPageRealtimeAndCleanupTool,
   connectHookEdgeTool,
   connectStateStoreEdgeTool,
@@ -60,7 +61,12 @@ import {
   resolveStudioRootForNode,
 } from "../../tools/gateway-and-auth/web-page/studioHelpers";
 import type { fetchCanvasElements } from "../../utils";
-import { getConvexClient } from "../../utils";
+import {
+  compactCanvasTextToTopology,
+  formatSnapshotTopologyState,
+  getConvexClient,
+  type FetchedCanvasElements,
+} from "../../utils";
 import {
   getMessageToolCalls,
   invokeStructuredOutputLLM,
@@ -379,7 +385,9 @@ export interface RunWebPageCoordinatorParams {
     state: typeof GraphAnnotation.State,
   ) => Promise<{
     liveCanvas: string;
+    topologyCanvas?: string;
     snapshot?: Awaited<ReturnType<typeof fetchCanvasElements>>;
+    revision?: number;
   }>;
 }
 
@@ -771,8 +779,19 @@ export async function runWebPageCoordinatorStep({
   builderLlm,
   architectLlm,
   loadFreshCanvasContext,
-}: RunWebPageCoordinatorParams) {
-  let { liveCanvas, snapshot } = await loadFreshCanvasContext(state);
+}: RunWebPageCoordinatorParams): Promise<Partial<typeof GraphAnnotation.State>> {
+  let { liveCanvas, topologyCanvas, snapshot, revision } =
+    await loadFreshCanvasContext(state);
+  const getTopologyView = (
+    rawLive: string,
+    rawTopo?: string,
+    rawSnap?: FetchedCanvasElements,
+  ) =>
+    rawTopo ||
+    (rawSnap
+      ? formatSnapshotTopologyState(rawSnap)
+      : compactCanvasTextToTopology(rawLive));
+  let activeTopology = getTopologyView(liveCanvas, topologyCanvas, snapshot);
   const task =
     state.activeSpecialistTask?.specialist === "webPage"
       ? state.activeSpecialistTask
@@ -887,8 +906,8 @@ ${activeFeatureSection}
 Completed WebPage Subagent Steps:
 ${priorSummaries.length > 0 ? priorSummaries.map((s, i) => `${i + 1}. ${s}`).join("\n") : "(none yet)"}
 
-Live Canvas State:
-${liveCanvas}${audit.studioSummaryBlock}
+Live Canvas Topology:
+${activeTopology}${audit.studioSummaryBlock}
 
 Return ONLY valid JSON:
 {
@@ -1000,8 +1019,8 @@ ${priorSummaries.length > 0 ? priorSummaries.map((s) => `- ${s}`).join("\n") : "
 Programmatic Audit Findings:
 ${audit.issues.length > 0 ? audit.issues.map((i) => `- ${i}`).join("\n") : "- none"}
 
-Live Canvas State:
-${liveCanvas}${audit.studioSummaryBlock}
+Live Canvas Topology:
+${activeTopology}${audit.studioSummaryBlock}
 
 Return ONLY valid JSON:
 {
@@ -1096,15 +1115,17 @@ CONFIRMED REQUIREMENTS:
 - Functional: ${req.functional.join("; ") || "none"}
 - Non-Functional: ${req.nonFunctional.join("; ") || "none"}
 
-CURRENT LIVE CANVAS STATE:
-${liveCanvas}
+CANVAS TOPOLOGY INDEX (use \`query_canvas_nodes\`, \`get_node_details\`, or \`traverse_canvas_graph\` for full section/action/store details):
+${activeTopology}
 
 Execute ONLY your subagent's responsibility using your focused tools. When your subagent's changes are complete, reply concisely with the created/updated IDs.`,
     );
 
-    const subagentTools = hasLiveCanvasState(liveCanvas)
-      ? cfg.tools.filter((t) => t.name !== "inspect_canvas_graph")
-      : cfg.tools;
+    const seenSubTools = new Set(cfg.tools.map((t) => t.name));
+    const subagentTools = [
+      ...cfg.tools,
+      ...CANVAS_QUERY_TOOLS.filter((t) => !seenSubTools.has(t.name)),
+    ];
     const boundTools = toActionIntentTools(subagentTools);
 
     let response = await invokeWithToolsRecovery(
@@ -1137,6 +1158,8 @@ Execute ONLY your subagent's responsibility using your focused tools. When your 
       return {
         messages: [response],
         canvasStateContext: liveCanvas,
+        ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+        ...(revision !== undefined ? { canvasRevision: revision } : {}),
         activeBuilder: "webPageAgent",
         activeSpecialistTask: {
           ...task,
@@ -1177,7 +1200,9 @@ Execute ONLY your subagent's responsibility using your focused tools. When your 
 
     activeKind = null;
     verificationFeedback = [];
-    ({ liveCanvas, snapshot } = await loadFreshCanvasContext(state));
+    ({ liveCanvas, topologyCanvas, snapshot, revision } =
+      await loadFreshCanvasContext(state));
+    activeTopology = getTopologyView(liveCanvas, topologyCanvas, snapshot);
     localMsgs = [
       ...turnMsgs,
       new AIMessage(
@@ -1198,6 +1223,8 @@ Execute ONLY your subagent's responsibility using your focused tools. When your 
   return {
     messages: [latestResponse ?? new AIMessage(finalSummary)],
     canvasStateContext: liveCanvas,
+    ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+    ...(revision !== undefined ? { canvasRevision: revision } : {}),
     activeBuilder: "webPageAgent",
     activeSpecialistTask: null,
     completedSpecialistSteps: [

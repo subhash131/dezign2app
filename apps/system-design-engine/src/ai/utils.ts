@@ -57,7 +57,7 @@ import {
   stripLegacyUnsupportedConvexFields,
 } from "./tools/pipeline-steps/inputNormalization";
 import { encodeToon } from "./toon";
-import { GraphAnnotation } from "./state";
+import type { TargetedCanvasElementsInput } from "@workspace/types";
 
 let fractionalSeq = 0;
 
@@ -189,6 +189,28 @@ export async function fetchCanvasElements(
   };
 }
 
+export async function fetchCanvasRevision(
+  convex: ConvexHttpClient,
+  projectId: string,
+): Promise<number | null> {
+  if (typeof convex?.query !== "function") {
+    return null;
+  }
+  try {
+    const res = await convex.query(api.canvas.getCanvasRevision, {
+      projectId: projectId as Id<"projects">,
+    });
+    return typeof res?.revision === "number" ? res.revision : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface FreshCanvasSnapshotResult {
+  snapshot?: FetchedCanvasElements;
+  revision?: number;
+  refreshed: boolean;
+}
 export async function fetchTargetedCanvasElements(
   convex: ConvexHttpClient,
   projectId: string,
@@ -297,31 +319,62 @@ export function renderCompiledTransformerPreview(
   return `${importsPrefix}${inputInterface}${outputInterface}export ${asyncKw}function ${fnName}(${paramSignature}): ${returnTypeAnnotation} {\n${body}\n}`;
 }
 
+export interface FormatCanvasStateOptions {
+  detail?: "full" | "topology";
+  includeToon?: boolean;
+}
+
 export function formatSnapshotCanvasState(
   snapshot: Awaited<ReturnType<typeof fetchCanvasElements>>,
+  options?: FormatCanvasStateOptions,
 ): string {
-  return formatCanvasState({
-    nodes: snapshot.rawNodes.map((n) => ({
-      id: n.nodeId,
-      nodeId: n.nodeId,
-      type: n.type,
-      data: n.data,
-      position: n.position,
-    })),
-    edges: snapshot.rawEdges.map((e) => ({
-      id: e.edgeId,
-      edgeId: e.edgeId,
-      source: e.source,
-      target: e.target,
-      type: e.type,
-      sourceHandle: e.sourceHandle,
-      targetHandle: e.targetHandle,
-    })),
-    endpoints: snapshot.endpoints,
-    events: snapshot.events,
-    identityProviders: snapshot.identityProviders,
-    testCases: snapshot.testCases,
+  return formatCanvasState(
+    {
+      nodes: snapshot.rawNodes.map((n) => ({
+        id: n.nodeId,
+        nodeId: n.nodeId,
+        type: n.type,
+        data: n.data,
+        position: n.position,
+      })),
+      edges: snapshot.rawEdges.map((e) => ({
+        id: e.edgeId,
+        edgeId: e.edgeId,
+        source: e.source,
+        target: e.target,
+        type: e.type,
+        sourceHandle: e.sourceHandle,
+        targetHandle: e.targetHandle,
+      })),
+      endpoints: snapshot.endpoints,
+      events: snapshot.events,
+      identityProviders: snapshot.identityProviders,
+      testCases: snapshot.testCases,
+    },
+    options,
+  );
+}
+
+export function formatSnapshotTopologyState(
+  snapshot: Awaited<ReturnType<typeof fetchCanvasElements>>,
+): string {
+  return formatSnapshotCanvasState(snapshot, {
+    detail: "topology",
+    includeToon: false,
   });
+}
+
+/**
+ * Strips redundant raw JSON / compiled code / TOON dumps from an already-formatted
+ * canvas text string when no structured snapshot is available (e.g. unit tests).
+ */
+export function compactCanvasTextToTopology(rawCanvasText: string): string {
+  if (!rawCanvasText) return "";
+  return rawCanvasText
+    .replace(/\n*### FULL CANVAS DATA \(TOON\)[\s\S]*$/m, "")
+    .replace(/\n  compiledCode:\n```[\s\S]*?\n```/g, "")
+    .replace(/\n  data: \{[^\n]*\}/g, "")
+    .trim();
 }
 
 function logConvexMutationBody(op: string, body: Record<string, unknown>): void {
@@ -777,6 +830,10 @@ export interface ToolCallLogArgs {
   eventRefs?: Array<{ nodeId?: string; eventId?: string }>;
   testCaseIds?: string[];
   identityProviderRefs?: Array<{ nodeId?: string; providerId?: string }>;
+  startNodeId?: string;
+  search?: string;
+  types?: string[];
+  endpointIds?: string[];
 }
 
 const LEADING_INSPECT_VERB_RE =
@@ -873,6 +930,41 @@ export function formatToolCallLog(
   switch (toolName) {
     case "inspect_canvas_graph":
       return formatInspectGraphLog(safeArgs, nodeLabelLookup);
+    case "query_canvas_nodes": {
+      const filters = [
+        Array.isArray(safeArgs.types) && safeArgs.types.length > 0
+          ? safeArgs.types.join(",")
+          : "",
+        safeArgs.search ? `"${safeArgs.search}"` : "",
+        safeArgs.route ? `route:${safeArgs.route}` : "",
+        safeArgs.zoneId ? `zone:${safeArgs.zoneId}` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return filters ? `Querying canvas (${filters})` : "Querying canvas nodes";
+    }
+    case "get_node_details": {
+      const ids = Array.isArray(safeArgs.nodeIds)
+        ? safeArgs.nodeIds
+            .map((id) => resolveNodeLabel(id, nodeLabelLookup))
+            .filter(Boolean)
+        : [];
+      const epCount = Array.isArray(safeArgs.endpointIds)
+        ? safeArgs.endpointIds.length
+        : 0;
+      if (ids.length > 0) {
+        return `Inspecting details: ${ids.slice(0, 3).join(", ")}${ids.length > 3 ? ` (+${ids.length - 3} more)` : ""}`;
+      }
+      return epCount > 0
+        ? `Inspecting ${epCount} endpoint(s)`
+        : "Inspecting node details";
+    }
+    case "traverse_canvas_graph": {
+      const start = safeArgs.startNodeId
+        ? resolveNodeLabel(safeArgs.startNodeId, nodeLabelLookup)
+        : "node";
+      return `Traversing graph from ${start}`;
+    }
     case "upsert_database_and_entity": {
       const entityNames = Array.isArray(safeArgs.entities)
         ? safeArgs.entities
@@ -1245,12 +1337,15 @@ function summarizeConditionNode(node: unknown): string[] {
  */
 export function formatCanvasState(
   elements: CanvasSnapshotElements | null | undefined,
+  options?: FormatCanvasStateOptions,
 ): string {
   const testCases = elements?.testCases || [];
   if (!elements?.nodes?.length && testCases.length === 0) {
     return "The canvas is currently EMPTY (0 nodes, 0 edges).";
   }
 
+  const isTopology = options?.detail === "topology";
+  const includeToon = options?.includeToon === true;
   const lines: string[] = [];
   const detectedErrors: string[] = [];
   const rawNodes = elements?.nodes || [];
@@ -1287,35 +1382,44 @@ export function formatCanvasState(
     const type = rawNode.type || "unknown";
     const data = (rawNode.data || {}) as CanvasNodeDataRecord;
     const label = data.label || nid;
-    const pos = rawNode.position
-      ? `(${Math.round(rawNode.position.x)}, ${Math.round(rawNode.position.y)})`
-      : "";
+    const pos =
+      !isTopology && rawNode.position
+        ? ` (${Math.round(rawNode.position.x)}, ${Math.round(rawNode.position.y)})`
+        : "";
 
-    lines.push(`\n- **${label}** [id: \`${nid}\`, type: \`${type}\`] ${pos}`);
-    if (data.description) lines.push(`  desc: ${data.description}`);
+    lines.push(
+      isTopology
+        ? `- **${label}** [id: \`${nid}\`, type: \`${type}\`]`
+        : `\n- **${label}** [id: \`${nid}\`, type: \`${type}\`]${pos}`,
+    );
+    if (!isTopology && data.description) lines.push(`  desc: ${data.description}`);
 
     if (type === "webApp") {
       lines.push(
-        `  [WebAppNode - Next.js v16 Frontend] port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${data.authNodeId ?? "none"}, authMode=${data.authMode ?? "none"}`,
+        isTopology
+          ? `  port=${data.port ?? "3000"}, authNodeId=${data.authNodeId ?? "none"}`
+          : `  [WebAppNode - Next.js v16 Frontend] port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${data.authNodeId ?? "none"}, authMode=${data.authMode ?? "none"}`,
       );
       const zones = data.zones || [];
       if (zones.length > 0) {
         lines.push(
-          `  zones (wire to WebPage \`page-in\` via sourceNodeId=\`${nid}\`, sourceHandle=<handleId>): ${zones
-            .map((z) => {
-              const condSummary = summarizeConditionNode(z.rule?.conditions);
-              const extras = [
-                z.name ? `name="${z.name}"` : "",
-                z.parentId ? `parentId="${z.parentId}"` : "",
-                z.protectionMode ? `mode=${z.protectionMode}` : "",
-                z.hasLayout ? "hasLayout" : "",
-                condSummary.length > 0 ? `rules=[${condSummary.join(" & ")}]` : "",
-              ]
-                .filter(Boolean)
-                .join(", ");
-              return `${z.id}(handle="${z.handleId}", access=${z.accessType}${extras ? `, ${extras}` : ""})`;
-            })
-            .join("; ")}`,
+          isTopology
+            ? `  zones: ${zones.map((z) => `${z.id}(handle="${z.handleId}", access=${z.accessType}${z.parentId ? `, parentId="${z.parentId}"` : ""})`).join("; ")}`
+            : `  zones (wire to WebPage \`page-in\` via sourceNodeId=\`${nid}\`, sourceHandle=<handleId>): ${zones
+                .map((z) => {
+                  const condSummary = summarizeConditionNode(z.rule?.conditions);
+                  const extras = [
+                    z.name ? `name="${z.name}"` : "",
+                    z.parentId ? `parentId="${z.parentId}"` : "",
+                    z.protectionMode ? `mode=${z.protectionMode}` : "",
+                    z.hasLayout ? "hasLayout" : "",
+                    condSummary.length > 0 ? `rules=[${condSummary.join(" & ")}]` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(", ");
+                  return `${z.id}(handle="${z.handleId}", access=${z.accessType}${extras ? `, ${extras}` : ""})`;
+                })
+                .join("; ")}`,
         );
       }
     } else if (type === "webPage") {
@@ -1339,11 +1443,15 @@ export function formatCanvasState(
         );
       }
       lines.push(
-        `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}, ${isDisconnected ? "connected=false (DISCONNECTED: not connected to any WebApp node)" : `connectedWebAppId=${connectedWebAppId}`}`,
+        isTopology
+          ? `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, ${isDisconnected ? "connected=false (DISCONNECTED)" : `connectedWebAppId=${connectedWebAppId}`}`
+          : `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}, ${isDisconnected ? "connected=false (DISCONNECTED: not connected to any WebApp node)" : `connectedWebAppId=${connectedWebAppId}`}`,
       );
-      lines.push(`  handles: target=\`page-in\``);
+      if (!isTopology) {
+        lines.push(`  handles: target=\`page-in\``);
+      }
       const pageLocalHooks = Array.isArray(data.localHooks) ? data.localHooks : [];
-      if (pageLocalHooks.length > 0) {
+      if (!isTopology && pageLocalHooks.length > 0) {
         lines.push(
           `  localHooks: ${pageLocalHooks
             .map(
@@ -1354,114 +1462,127 @@ export function formatCanvasState(
         );
       }
       const sections = data.sections || [];
-      for (const sec of sections) {
-        lines.push(`  section "${sec.name}" [secId: \`${sec.id}\`]`);
-        if (sec.stateObjects?.length) {
+      if (isTopology) {
+        if (sections.length > 0) {
           lines.push(
-            `    stateObjects: ${sec.stateObjects
-              .map(
-                (st) =>
-                  `${st.name}:${st.type || "any"}(id="${st.id}", inHandle="${getSectionStateInHandle(sec.id, st.id)}")`,
-              )
-              .join(", ")}`,
-          );
-        }
-        if (Array.isArray(sec.hookRefs) && sec.hookRefs.length > 0) {
-          lines.push(
-            `    hookRefs: ${sec.hookRefs
-              .map(
-                (ref) =>
-                  `${ref.hookName || ref.hookId}[hookNodeId="${ref.hookNodeId}", hookId="${ref.hookId}", scope=${ref.hookScope || "zone"}, inHandle="${getSectionHookInHandle(sec.id, ref.hookId)}"]`,
-              )
-              .join(", ")}`,
-          );
-        }
-        if (Array.isArray(sec.localHooks) && sec.localHooks.length > 0) {
-          lines.push(
-            `    localHooks: ${sec.localHooks
-              .map(
-                (h) =>
-                  `${h.name}:${h.hookType || "useState"}(id="${h.id}"${h.valueType ? `, valueType="${h.valueType}"` : ""}${h.setterName ? `, setter="${h.setterName}"` : ""}${h.effectTrigger ? `, trigger=${h.effectTrigger}` : ""})`,
-              )
-              .join(", ")}`,
-          );
-        }
-        if (sec.actions?.length) {
-          lines.push(
-            `    actions: ${sec.actions
-              .map((a) => {
-                const steps = Array.isArray(a.actionSteps) ? a.actionSteps : [];
-                const flow = steps
-                  .map((st) => {
-                    const stType = typeof st.type === "string" ? st.type : "step";
-                    if (stType === "api_call") {
-                      const legacy = st as { method?: string; route?: string; url?: string };
-                      const m =
-                        typeof legacy.method === "string" ? legacy.method.toUpperCase() : "";
-                      const r =
-                        typeof legacy.route === "string"
-                          ? legacy.route
-                          : typeof legacy.url === "string"
-                            ? legacy.url
-                            : "";
-                      return [stType, m, r].filter(Boolean).join(" ");
-                    }
-                    if (stType === "hook_call") {
-                      const hStep = st as {
-                        hookName?: string;
-                        hookCallMode?: string;
-                        hookSetterName?: string;
-                      };
-                      const hTarget = hStep.hookSetterName || hStep.hookName || "hook";
-                      const hMode = hStep.hookCallMode ? `(${hStep.hookCallMode})` : "";
-                      return `hook_call ${hTarget}${hMode}`;
-                    }
-                    if (stType === "navigation" && typeof st.targetRoute === "string") {
-                      return `navigation ${st.targetRoute}`;
-                    }
-                    if (stType === "websocket_emit") {
-                      const targetEm =
-                        typeof st.websocketEmitterName === "string" && st.websocketEmitterName
-                          ? st.websocketEmitterName
-                          : typeof st.websocketEmitterId === "string"
-                            ? st.websocketEmitterId
-                            : "";
-                      return targetEm ? `${stType} ${targetEm}` : stType;
-                    }
-                    if (stType === "webrtc_emit") {
-                      const targetEm =
-                        typeof st.webrtcEmitterName === "string" && st.webrtcEmitterName
-                          ? st.webrtcEmitterName
-                          : typeof st.webrtcEmitterId === "string"
-                            ? st.webrtcEmitterId
-                            : "";
-                      return targetEm ? `${stType} ${targetEm}` : stType;
-                    }
-                    return stType;
-                  })
-                  .join(" -> ");
-                return `${a.name}[id="${a.id}", event=${a.event || "click"}](outHandle="${getWebPageActionOutHandle(a.id)}", inHandle="${getWebPageActionInHandle(a.id, a.event)}", steps=${steps.length}${flow ? `, flow=[${flow}]` : ""})`;
+            `  sections: ${sections
+              .map((sec) => {
+                const acts = (sec.actions || []).map((a) => `${a.name}:${a.event || "click"}`).join(",");
+                return `${sec.name}(id="${sec.id}", states=${sec.stateObjects?.length ?? 0}, actions=[${acts}])`;
               })
-              .join(", ")}`,
+              .join("; ")}`,
           );
         }
-        if (sec.componentBindings?.length) {
-          lines.push(
-            `    components: ${sec.componentBindings
-              .map((c) => {
-                const pm = c.propMappings as Record<string, unknown> | undefined;
-                const extraKeys =
-                  pm?.extraProps && typeof pm.extraProps === "object"
-                    ? Object.keys(pm.extraProps as Record<string, unknown>)
-                    : [];
-                const labelBind =
-                  typeof pm?.labelBinding === "string" && pm.labelBinding.trim()
-                    ? pm.labelBinding.trim()
-                    : "";
-                return `${c.componentType || c.name || "component"}(id="${c.id}"${c.name && c.name !== c.componentType ? `, name="${c.name}"` : ""}${labelBind ? `, label=${labelBind}` : ""}${c.valueStateName && c.componentType !== "button" ? `, value=${c.valueStateName}` : ""}${c.disabledStateName ? `, disabled=${c.disabledStateName}` : ""}${c.loadingStateName ? `, loading=${c.loadingStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""}${extraKeys.length > 0 ? `, props=[${extraKeys.join(",")}]` : ""})`;
-              })
-              .join(", ")}`,
-          );
+      } else {
+        for (const sec of sections) {
+          lines.push(`  section "${sec.name}" [secId: \`${sec.id}\`]`);
+          if (sec.stateObjects?.length) {
+            lines.push(
+              `    stateObjects: ${sec.stateObjects
+                .map(
+                  (st) =>
+                    `${st.name}:${st.type || "any"}(id="${st.id}", inHandle="${getSectionStateInHandle(sec.id, st.id)}")`,
+                )
+                .join(", ")}`,
+            );
+          }
+          if (Array.isArray(sec.hookRefs) && sec.hookRefs.length > 0) {
+            lines.push(
+              `    hookRefs: ${sec.hookRefs
+                .map(
+                  (ref) =>
+                    `${ref.hookName || ref.hookId}[hookNodeId="${ref.hookNodeId}", hookId="${ref.hookId}", scope=${ref.hookScope || "zone"}, inHandle="${getSectionHookInHandle(sec.id, ref.hookId)}"]`,
+                )
+                .join(", ")}`,
+            );
+          }
+          if (Array.isArray(sec.localHooks) && sec.localHooks.length > 0) {
+            lines.push(
+              `    localHooks: ${sec.localHooks
+                .map(
+                  (h) =>
+                    `${h.name}:${h.hookType || "useState"}(id="${h.id}"${h.valueType ? `, valueType="${h.valueType}"` : ""}${h.setterName ? `, setter="${h.setterName}"` : ""}${h.effectTrigger ? `, trigger=${h.effectTrigger}` : ""})`,
+                )
+                .join(", ")}`,
+            );
+          }
+          if (sec.actions?.length) {
+            lines.push(
+              `    actions: ${sec.actions
+                .map((a) => {
+                  const steps = Array.isArray(a.actionSteps) ? a.actionSteps : [];
+                  const flow = steps
+                    .map((st) => {
+                      const stType = typeof st.type === "string" ? st.type : "step";
+                      if (stType === "api_call") {
+                        const legacy = st as { method?: string; route?: string; url?: string };
+                        const m =
+                          typeof legacy.method === "string" ? legacy.method.toUpperCase() : "";
+                        const r =
+                          typeof legacy.route === "string"
+                            ? legacy.route
+                            : typeof legacy.url === "string"
+                              ? legacy.url
+                              : "";
+                        return [stType, m, r].filter(Boolean).join(" ");
+                      }
+                      if (stType === "hook_call") {
+                        const hStep = st as {
+                          hookName?: string;
+                          hookCallMode?: string;
+                          hookSetterName?: string;
+                        };
+                        const hTarget = hStep.hookSetterName || hStep.hookName || "hook";
+                        const hMode = hStep.hookCallMode ? `(${hStep.hookCallMode})` : "";
+                        return `hook_call ${hTarget}${hMode}`;
+                      }
+                      if (stType === "navigation" && typeof st.targetRoute === "string") {
+                        return `navigation ${st.targetRoute}`;
+                      }
+                      if (stType === "websocket_emit") {
+                        const targetEm =
+                          typeof st.websocketEmitterName === "string" && st.websocketEmitterName
+                            ? st.websocketEmitterName
+                            : typeof st.websocketEmitterId === "string"
+                              ? st.websocketEmitterId
+                              : "";
+                        return targetEm ? `${stType} ${targetEm}` : stType;
+                      }
+                      if (stType === "webrtc_emit") {
+                        const targetEm =
+                          typeof st.webrtcEmitterName === "string" && st.webrtcEmitterName
+                            ? st.webrtcEmitterName
+                            : typeof st.webrtcEmitterId === "string"
+                              ? st.webrtcEmitterId
+                              : "";
+                        return targetEm ? `${stType} ${targetEm}` : stType;
+                      }
+                      return stType;
+                    })
+                    .join(" -> ");
+                  return `${a.name}[id="${a.id}", event=${a.event || "click"}](outHandle="${getWebPageActionOutHandle(a.id)}", inHandle="${getWebPageActionInHandle(a.id, a.event)}", steps=${steps.length}${flow ? `, flow=[${flow}]` : ""})`;
+                })
+                .join(", ")}`,
+            );
+          }
+          if (sec.componentBindings?.length) {
+            lines.push(
+              `    components: ${sec.componentBindings
+                .map((c) => {
+                  const pm = c.propMappings as Record<string, unknown> | undefined;
+                  const extraKeys =
+                    pm?.extraProps && typeof pm.extraProps === "object"
+                      ? Object.keys(pm.extraProps as Record<string, unknown>)
+                      : [];
+                  const labelBind =
+                    typeof pm?.labelBinding === "string" && pm.labelBinding.trim()
+                      ? pm.labelBinding.trim()
+                      : "";
+                  return `${c.componentType || c.name || "component"}(id="${c.id}"${c.name && c.name !== c.componentType ? `, name="${c.name}"` : ""}${labelBind ? `, label=${labelBind}` : ""}${c.valueStateName && c.componentType !== "button" ? `, value=${c.valueStateName}` : ""}${c.disabledStateName ? `, disabled=${c.disabledStateName}` : ""}${c.loadingStateName ? `, loading=${c.loadingStateName}` : ""}${c.actionId ? `, action=${c.actionId}` : ""}${extraKeys.length > 0 ? `, props=[${extraKeys.join(",")}]` : ""})`;
+                })
+                .join(", ")}`,
+            );
+          }
         }
       }
       const rtcs = data.realtimeConnections || [];
@@ -1471,67 +1592,74 @@ export function formatCanvasState(
         );
       }
     } else if (type === "auth") {
-      lines.push(
-        `  framework=${data.framework || DEFAULT_AUTH_FRAMEWORK}, version=${data.version || DEFAULT_BETTER_AUTH_VERSION}, dbAdapter=${data.dbAdapter || "drizzle"}, plugins=[${(data.plugins || []).join(",")}], dbId=${data.databaseId ?? "none"}, serviceAuthStrategy=${data.serviceAuthStrategy || "auto"}`,
-      );
-      if (data.providers) {
-        const ep = data.providers.emailPassword;
-        const oauthList = (data.providers.oauth || []).map((o) => o.provider).filter(Boolean);
+      if (isTopology) {
+        const oauthList = (data.providers?.oauth || []).map((o) => o.provider).filter(Boolean);
         lines.push(
-          `  providers: emailPassword=${ep ? `{enabled:${Boolean(ep.enabled)},requireVerification:${Boolean(ep.requireVerification)},minLength:${ep.minLength ?? 8},upper:${Boolean(ep.requireUppercase)},num:${Boolean(ep.requireNumbers)},special:${Boolean(ep.requireSpecialChars)}${ep.rateLimit ? `,rateLimit:${JSON.stringify(ep.rateLimit)}` : ""}}` : "default"}, oauth=[${oauthList.join(",")}], magicLink=${Boolean(data.providers.magicLink)}, passkey=${Boolean(data.providers.passkey)}${data.providers.accountLinking ? `, accountLinking=${JSON.stringify(data.providers.accountLinking)}` : ""}`,
+          `  framework=${data.framework || DEFAULT_AUTH_FRAMEWORK}, plugins=[${(data.plugins || []).join(",")}], oauth=[${oauthList.join(",")}], rbac=${Boolean(data.rbac)}, org=${Boolean(data.organization?.enabled)}, magicLink=${Boolean(data.providers?.magicLink)}`,
         );
-      }
-      if (data.rbac) {
-        lines.push(`  rbac=${JSON.stringify(data.rbac)}`);
-      }
-      if (data.organization) {
-        lines.push(`  organization=${JSON.stringify(data.organization)}`);
-      }
-      if (data.session) {
-        lines.push(`  session=${JSON.stringify(data.session)}`);
-      }
-      if (data.secondaryStorage?.enabled) {
-        lines.push(`  secondaryStorage=${JSON.stringify(data.secondaryStorage)}`);
-      }
-      if (data.jwtConfig && Object.keys(data.jwtConfig).length > 0) {
-        lines.push(`  jwtConfig=${JSON.stringify(data.jwtConfig)}`);
-      }
-      if (data.revocationCheck?.enabled) {
-        lines.push(`  revocationCheck=${JSON.stringify(data.revocationCheck)}`);
-      }
-      if (Array.isArray(data.trustedOrigins) && data.trustedOrigins.length > 0) {
-        lines.push(`  trustedOrigins=${JSON.stringify(data.trustedOrigins)}`);
-      }
-      if (Array.isArray(data.hooks) && data.hooks.length > 0) {
+      } else {
         lines.push(
-          `  hooks=[${data.hooks
-            .map((h) =>
-              h.hookType === "db"
-                ? `db:${h.phase || "after"}:${h.model || "user"}.${h.operation || "create"}(enabled=${h.enabled ?? true})`
-                : `endpoint:${h.phase || "after"}:${h.event || "/sign-up"}(enabled=${h.enabled ?? true})`,
-            )
-            .join(", ")}]`,
+          `  framework=${data.framework || DEFAULT_AUTH_FRAMEWORK}, version=${data.version || DEFAULT_BETTER_AUTH_VERSION}, dbAdapter=${data.dbAdapter || "drizzle"}, plugins=[${(data.plugins || []).join(",")}], dbId=${data.databaseId ?? "none"}, serviceAuthStrategy=${data.serviceAuthStrategy || "auto"}`,
         );
+        if (data.providers) {
+          const ep = data.providers.emailPassword;
+          const oauthList = (data.providers.oauth || []).map((o) => o.provider).filter(Boolean);
+          lines.push(
+            `  providers: emailPassword=${ep ? `{enabled:${Boolean(ep.enabled)},requireVerification:${Boolean(ep.requireVerification)},minLength:${ep.minLength ?? 8},upper:${Boolean(ep.requireUppercase)},num:${Boolean(ep.requireNumbers)},special:${Boolean(ep.requireSpecialChars)}${ep.rateLimit ? `,rateLimit:${JSON.stringify(ep.rateLimit)}` : ""}}` : "default"}, oauth=[${oauthList.join(",")}], magicLink=${Boolean(data.providers.magicLink)}, passkey=${Boolean(data.providers.passkey)}${data.providers.accountLinking ? `, accountLinking=${JSON.stringify(data.providers.accountLinking)}` : ""}`,
+          );
+        }
+        if (data.rbac) {
+          lines.push(`  rbac=${JSON.stringify(data.rbac)}`);
+        }
+        if (data.organization) {
+          lines.push(`  organization=${JSON.stringify(data.organization)}`);
+        }
+        if (data.session) {
+          lines.push(`  session=${JSON.stringify(data.session)}`);
+        }
+        if (data.secondaryStorage?.enabled) {
+          lines.push(`  secondaryStorage=${JSON.stringify(data.secondaryStorage)}`);
+        }
+        if (data.jwtConfig && Object.keys(data.jwtConfig).length > 0) {
+          lines.push(`  jwtConfig=${JSON.stringify(data.jwtConfig)}`);
+        }
+        if (data.revocationCheck?.enabled) {
+          lines.push(`  revocationCheck=${JSON.stringify(data.revocationCheck)}`);
+        }
+        if (Array.isArray(data.trustedOrigins) && data.trustedOrigins.length > 0) {
+          lines.push(`  trustedOrigins=${JSON.stringify(data.trustedOrigins)}`);
+        }
+        if (Array.isArray(data.hooks) && data.hooks.length > 0) {
+          lines.push(
+            `  hooks=[${data.hooks
+              .map((h) =>
+                h.hookType === "db"
+                  ? `db:${h.phase || "after"}:${h.model || "user"}.${h.operation || "create"}(enabled=${h.enabled ?? true})`
+                  : `endpoint:${h.phase || "after"}:${h.event || "/sign-up"}(enabled=${h.enabled ?? true})`,
+              )
+              .join(", ")}]`,
+          );
+        }
+        if (data.tableMappings) {
+          lines.push(`  tableMappings=${JSON.stringify(data.tableMappings)}`);
+        }
+        if (Array.isArray(data.additionalUserTables) && data.additionalUserTables.length > 0) {
+          lines.push(`  additionalUserTables=${JSON.stringify(data.additionalUserTables)}`);
+        }
+        if (Array.isArray(data.additionalTables) && data.additionalTables.length > 0) {
+          lines.push(`  additionalTables=${JSON.stringify(data.additionalTables)}`);
+        }
+        if (data.redirects) {
+          lines.push(`  redirects=${JSON.stringify(data.redirects)}`);
+        }
+        if (data.paymentsPlugin) {
+          lines.push(`  paymentsPlugin=${JSON.stringify(data.paymentsPlugin)}`);
+        }
+        if (data.emailPlugin) {
+          lines.push(`  emailPlugin=${JSON.stringify(data.emailPlugin)}`);
+        }
+        lines.push(`  handles: targets=\`payments-plugin-in\`, \`email-plugin-in\`; source=\`auth-out\``);
       }
-      if (data.tableMappings) {
-        lines.push(`  tableMappings=${JSON.stringify(data.tableMappings)}`);
-      }
-      if (Array.isArray(data.additionalUserTables) && data.additionalUserTables.length > 0) {
-        lines.push(`  additionalUserTables=${JSON.stringify(data.additionalUserTables)}`);
-      }
-      if (Array.isArray(data.additionalTables) && data.additionalTables.length > 0) {
-        lines.push(`  additionalTables=${JSON.stringify(data.additionalTables)}`);
-      }
-      if (data.redirects) {
-        lines.push(`  redirects=${JSON.stringify(data.redirects)}`);
-      }
-      if (data.paymentsPlugin) {
-        lines.push(`  paymentsPlugin=${JSON.stringify(data.paymentsPlugin)}`);
-      }
-      if (data.emailPlugin) {
-        lines.push(`  emailPlugin=${JSON.stringify(data.emailPlugin)}`);
-      }
-      lines.push(`  handles: targets=\`payments-plugin-in\`, \`email-plugin-in\`; source=\`auth-out\``);
     } else if (type === "payments") {
       const plans = data.plans || [];
       lines.push(`  plans: ${plans.map((p) => `${p.name}(${p.price})`).join(", ")}; source=\`injects-plugin-out\``);
@@ -1744,7 +1872,9 @@ export function formatCanvasState(
                     })
                     .join("; ")}]`
                   : "";
-              return `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${contractSuffix}${pipelineSummary}${langGraphSummary}${unmappedSuffix}${stepErrorsSuffix})`;
+              return isTopology
+                ? `${ep.type} ${ep.name}(id="${ep.id}", steps=${steps.length}${unmappedSuffix}${stepErrorsSuffix})`
+                : `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${contractSuffix}${pipelineSummary}${langGraphSummary}${unmappedSuffix}${stepErrorsSuffix})`;
             })
             .join("; ")}`,
         );
@@ -1766,35 +1896,41 @@ export function formatCanvasState(
       const installedSuffix =
         installedPkgs.length > 0 ? `, installedPackages=[${installedPkgs.join(", ")}]` : "";
       lines.push(
-        `  fn=${data.functionName ?? label}, scope=${data.scope ?? "global"}, ref=${data.transformerRef ?? ""}${installedSuffix}; handles=\`transformer-in\`, \`transformer-out\``,
+        `  fn=${data.functionName ?? label}, scope=${data.scope ?? "global"}, ref=${data.transformerRef ?? ""}${installedSuffix}${isTopology ? "" : "; handles=`transformer-in`, `transformer-out`"}`,
       );
-      lines.push(`  data: ${JSON.stringify(data)}`);
-      lines.push(
-        `  compiledCode:\n\`\`\`ts\n${renderCompiledTransformerPreview(data, label)}\n\`\`\``,
-      );
+      if (!isTopology) {
+        lines.push(`  data: ${JSON.stringify(data)}`);
+        lines.push(
+          `  compiledCode:\n\`\`\`ts\n${renderCompiledTransformerPreview(data, label)}\n\`\`\``,
+        );
+      }
     } else if (type === "transformer_ref") {
       lines.push(
-        `  fn=${data.functionName ?? label}, scope=${data.scope ?? "global"}, ref=${data.transformerRef ?? ""}; handles=\`transformer-in\`, \`transformer-out\``,
+        `  fn=${data.functionName ?? label}, scope=${data.scope ?? "global"}, ref=${data.transformerRef ?? ""}${isTopology ? "" : "; handles=`transformer-in`, `transformer-out`"}`,
       );
-      lines.push(`  data: ${JSON.stringify(data)}`);
+      if (!isTopology) {
+        lines.push(`  data: ${JSON.stringify(data)}`);
+      }
     } else if (type === "types") {
       const typesList = data.types || [];
       lines.push(
-        `  scope=${data.scope ?? "global"}, types=[${typesList
-          .map((t) => {
-            const sourceTag = t.id.startsWith("type-entity-")
-              ? "entity"
-              : t.id.startsWith("type-endpoint-")
-                ? "endpoint"
-                : "custom";
-            const preview = t.enumValues?.length
-              ? `enum[${t.enumValues.slice(0, 4).join("|")}]`
-              : t.fields?.length
-                ? `{${t.fields.slice(0, 4).map((f) => `${f.name}:${f.type ?? "string"}`).join(", ")}${t.fields.length > 4 ? ", ..." : ""}}`
-                : t.kind || "interface";
-            return `${t.name}(${sourceTag}: ${preview}, out="type-out-${t.id}")`;
-          })
-          .join(", ")}]`,
+        isTopology
+          ? `  scope=${data.scope ?? "global"}, types=[${typesList.map((t) => t.name).join(", ")}]`
+          : `  scope=${data.scope ?? "global"}, types=[${typesList
+              .map((t) => {
+                const sourceTag = t.id.startsWith("type-entity-")
+                  ? "entity"
+                  : t.id.startsWith("type-endpoint-")
+                    ? "endpoint"
+                    : "custom";
+                const preview = t.enumValues?.length
+                  ? `enum[${t.enumValues.slice(0, 4).join("|")}]`
+                  : t.fields?.length
+                    ? `{${t.fields.slice(0, 4).map((f) => `${f.name}:${f.type ?? "string"}`).join(", ")}${t.fields.length > 4 ? ", ..." : ""}}`
+                    : t.kind || "interface";
+                return `${t.name}(${sourceTag}: ${preview}, out="type-out-${t.id}")`;
+              })
+              .join(", ")}]`,
       );
     } else if (type === "database" || type === "redis_instance") {
       lines.push(`  [SchemaView] engine=${data.dbEngine || "postgres"}, type=${data.dbType || "relational"}`);
@@ -1839,7 +1975,9 @@ export function formatCanvasState(
             .join(", ")}]`
           : "";
       lines.push(
-        `  [SchemaView] dbId=${data.databaseId ?? "none"}, table=${data.tableName ?? label}, dbType=${data.dbType ?? "relational"}, cols=[${colStr}]${idxStr ? `, indexes=[${idxStr}]` : ", indexes=[]"}${opsStr}`,
+        isTopology
+          ? `  [SchemaView] dbId=${data.databaseId ?? "none"}, table=${data.tableName ?? label}, cols=[${cols.map((c) => c.name).join(", ")}], ops=[${ops.map((o) => o.name).join(", ")}]`
+          : `  [SchemaView] dbId=${data.databaseId ?? "none"}, table=${data.tableName ?? label}, dbType=${data.dbType ?? "relational"}, cols=[${colStr}]${idxStr ? `, indexes=[${idxStr}]` : ", indexes=[]"}${opsStr}`,
       );
     } else if (type === "db_ref") {
       const targetEntity = rawNodes.find(
@@ -1985,7 +2123,9 @@ export function formatCanvasState(
     const srcLbl = resolveHandleLabel(srcNode, e.sourceHandle, graphElements) || e.sourceHandle || "default";
     const tgtLbl = resolveHandleLabel(tgtNode, e.targetHandle, graphElements) || e.targetHandle || "default";
     lines.push(
-      `- [${eid}] \`${e.source}\` (${srcLbl}) --[\`${e.type || "connection"}\`]--> \`${e.target}\` (${tgtLbl})`,
+      isTopology
+        ? `- \`${e.source}\` (${srcLbl}) --> \`${e.target}\` (${tgtLbl})`
+        : `- [${eid}] \`${e.source}\` (${srcLbl}) --[\`${e.type || "connection"}\`]--> \`${e.target}\` (${tgtLbl})`,
     );
   }
 
@@ -2001,20 +2141,22 @@ export function formatCanvasState(
         tc.expectedStatus !== undefined ? `expectedStatus=${tc.expectedStatus}` : "",
       ].filter(Boolean);
       lines.push(`- **${tcName}** (${metaParts.join(", ")})`);
-      if (tc.request && Object.keys(tc.request).length > 0) {
-        lines.push(`  request: ${JSON.stringify(tc.request)}`);
-      }
-      if (tc.initialState && Object.keys(tc.initialState).length > 0) {
-        lines.push(`  initialState: ${JSON.stringify(tc.initialState)}`);
-      }
-      if (tc.expectedBody !== undefined) {
-        lines.push(`  expectedBody: ${JSON.stringify(tc.expectedBody)}`);
-      }
-      if (tc.expectedState && Object.keys(tc.expectedState).length > 0) {
-        lines.push(`  expectedState: ${JSON.stringify(tc.expectedState)}`);
-      }
-      if (tc.expectedPath && tc.expectedPath.length > 0) {
-        lines.push(`  expectedPath: [${tc.expectedPath.join(" -> ")}]`);
+      if (!isTopology) {
+        if (tc.request && Object.keys(tc.request).length > 0) {
+          lines.push(`  request: ${JSON.stringify(tc.request)}`);
+        }
+        if (tc.initialState && Object.keys(tc.initialState).length > 0) {
+          lines.push(`  initialState: ${JSON.stringify(tc.initialState)}`);
+        }
+        if (tc.expectedBody !== undefined) {
+          lines.push(`  expectedBody: ${JSON.stringify(tc.expectedBody)}`);
+        }
+        if (tc.expectedState && Object.keys(tc.expectedState).length > 0) {
+          lines.push(`  expectedState: ${JSON.stringify(tc.expectedState)}`);
+        }
+        if (tc.expectedPath && tc.expectedPath.length > 0) {
+          lines.push(`  expectedPath: [${tc.expectedPath.join(" -> ")}]`);
+        }
       }
     }
   }
@@ -2027,28 +2169,30 @@ export function formatCanvasState(
     );
   }
 
-  const fullCanvasPayload: Record<string, unknown> = {};
-  if (rawNodes.length > 0) {
-    fullCanvasPayload.nodes = rawNodes.map((n) => stripTransientUiFields(n));
-  }
-  if (rawEdges.length > 0) {
-    fullCanvasPayload.edges = rawEdges.map((e) => stripTransientUiFields(e));
-  }
-  if (endpoints.length > 0) {
-    fullCanvasPayload.endpoints = endpoints;
-  }
-  if (events.length > 0) {
-    fullCanvasPayload.events = events;
-  }
-  const identityProviders = elements?.identityProviders || [];
-  if (identityProviders.length > 0) {
-    fullCanvasPayload.identityProviders = identityProviders;
-  }
-  if (testCases.length > 0) {
-    fullCanvasPayload.testCases = testCases;
-  }
-  if (Object.keys(fullCanvasPayload).length > 0) {
-    lines.push(`\n### FULL CANVAS DATA (TOON)\n\`\`\`toon\n${encodeToon(fullCanvasPayload)}\n\`\`\``);
+  if (includeToon) {
+    const fullCanvasPayload: Record<string, unknown> = {};
+    if (rawNodes.length > 0) {
+      fullCanvasPayload.nodes = rawNodes.map((n) => stripTransientUiFields(n));
+    }
+    if (rawEdges.length > 0) {
+      fullCanvasPayload.edges = rawEdges.map((e) => stripTransientUiFields(e));
+    }
+    if (endpoints.length > 0) {
+      fullCanvasPayload.endpoints = endpoints;
+    }
+    if (events.length > 0) {
+      fullCanvasPayload.events = events;
+    }
+    const identityProviders = elements?.identityProviders || [];
+    if (identityProviders.length > 0) {
+      fullCanvasPayload.identityProviders = identityProviders;
+    }
+    if (testCases.length > 0) {
+      fullCanvasPayload.testCases = testCases;
+    }
+    if (Object.keys(fullCanvasPayload).length > 0) {
+      lines.push(`\n### FULL CANVAS DATA (TOON)\n\`\`\`toon\n${encodeToon(fullCanvasPayload)}\n\`\`\``);
+    }
   }
 
   return lines.join("\n");

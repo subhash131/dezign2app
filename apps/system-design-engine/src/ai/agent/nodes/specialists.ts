@@ -61,6 +61,7 @@ import { SupportedChatModel } from "../../llmFactory";
 import {
   addWebPageActionTool,
   ALL_EDGE_TOOLS,
+  CANVAS_QUERY_TOOLS,
   configureAuthTool,
   configureTransformerPackagesTool,
   configureWebPageRealtimeAndCleanupTool,
@@ -117,18 +118,24 @@ import {
 } from "../../tools";
 import { sliceAuthAndWebAppContext } from "../../tools/action-generators/canvasSlice";
 import { snapshotToCanvasRecords } from "../../tools/shared";
+import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import {
-  fetchCanvasElements,
-  fetchTargetedCanvasElements,
+  compactCanvasTextToTopology,
+  formatCanvasState,
   formatSnapshotCanvasState,
-  getConvexClient,
+  formatSnapshotTopologyState,
+  type FetchedCanvasElements,
 } from "../../utils";
-import { hasLiveCanvasState, PLATFORM_STACK_CAPABILITIES } from "../../prompts";
+import {
+  hasLiveCanvasState,
+  PLATFORM_STACK_CAPABILITIES_COMPACT,
+} from "../../prompts";
 import {
   getMessageToolCalls,
   invokeStructuredOutputLLM,
   invokeTextOnlyLLM,
   invokeWithToolsRecovery,
+  sanitizeMessages,
   sliceCurrentTurnMessages,
 } from "../utils";
 import {
@@ -670,43 +677,100 @@ export function createSpecialistSwarmNodes(
     state: typeof GraphAnnotation.State,
   ): Promise<{
     liveCanvas: string;
-    snapshot?: Awaited<ReturnType<typeof fetchCanvasElements>>;
+    topologyCanvas: string;
+    snapshot?: FetchedCanvasElements;
+    revision?: number;
   }> {
     let liveCanvasContext = state.canvasStateContext ?? "";
-    let fetchedSnapshot:
-      | Awaited<ReturnType<typeof fetchCanvasElements>>
-      | undefined;
+    let topologyCanvas = compactCanvasTextToTopology(liveCanvasContext);
+    let fetchedSnapshot: FetchedCanvasElements | undefined =
+      state.canvasSnapshot ?? undefined;
+    let resolvedRevision = state.canvasRevision;
+
     if (state.projectId && state.convexUrl) {
       try {
-        const convex = getConvexClient(state);
-        const hasTargetedRefs =
-          Array.isArray(state.referencedEntities) &&
-          state.referencedEntities.length > 0;
-        const snapshot = hasTargetedRefs
-          ? await fetchTargetedCanvasElements(
-              convex,
-              state.projectId,
-              groupContextReferencesToQueryInput(state.referencedEntities),
-            )
-          : await fetchCanvasElements(convex, state.projectId);
-        fetchedSnapshot = snapshot;
-        const fetchedState = formatSnapshotCanvasState(snapshot);
-        if (
-          hasLiveCanvasState(fetchedState) ||
-          !hasLiveCanvasState(liveCanvasContext)
-        ) {
-          liveCanvasContext = fetchedState;
+        const fresh = await ensureFreshCanvasSnapshot(state);
+        if (fresh.snapshot) {
+          fetchedSnapshot = fresh.snapshot;
+          resolvedRevision = fresh.revision;
+          const fetchedState = formatSnapshotCanvasState(fresh.snapshot, {
+            includeToon: false,
+          });
+          if (
+            hasLiveCanvasState(fetchedState) ||
+            !hasLiveCanvasState(liveCanvasContext)
+          ) {
+            liveCanvasContext = fetchedState;
+            topologyCanvas = formatSnapshotTopologyState(fresh.snapshot);
+          }
         }
       } catch {
         // Fallback to cached state context
       }
+    } else if (fetchedSnapshot) {
+      const formatted = formatSnapshotCanvasState(fetchedSnapshot, {
+        includeToon: false,
+      });
+      if (hasLiveCanvasState(formatted) || !hasLiveCanvasState(liveCanvasContext)) {
+        liveCanvasContext = formatted;
+        topologyCanvas = formatSnapshotTopologyState(fetchedSnapshot);
+      }
     }
-    return { liveCanvas: liveCanvasContext, snapshot: fetchedSnapshot };
+    return {
+      liveCanvas: liveCanvasContext,
+      topologyCanvas,
+      snapshot: fetchedSnapshot,
+      revision: resolvedRevision,
+    };
+  }
+
+  function formatTargetedNodesDetail(
+    snapshot: FetchedCanvasElements | undefined,
+    targetNodeIds: readonly string[] | undefined,
+    maxChars = 3200,
+  ): string {
+    if (!snapshot || !targetNodeIds || targetNodeIds.length === 0) return "";
+    const targetSet = new Set(targetNodeIds.map((id) => id.trim()).filter(Boolean));
+    if (targetSet.size === 0) return "";
+    const selectedNodes = snapshot.rawNodes.filter((n) => targetSet.has(n.nodeId));
+    if (selectedNodes.length === 0) return "";
+    const formatted = formatCanvasState(
+      {
+        nodes: selectedNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: snapshot.rawEdges
+          .filter((e) => targetSet.has(e.source) || targetSet.has(e.target))
+          .map((e) => ({
+            id: e.edgeId,
+            edgeId: e.edgeId,
+            source: e.source,
+            target: e.target,
+            type: e.type,
+            sourceHandle: e.sourceHandle,
+            targetHandle: e.targetHandle,
+          })),
+        endpoints: snapshot.endpoints.filter((ep) => targetSet.has(ep.nodeId)),
+        events: snapshot.events.filter((ev) => targetSet.has(ev.nodeId)),
+        identityProviders: snapshot.identityProviders.filter((p) =>
+          targetSet.has(p.nodeId),
+        ),
+        testCases: [],
+      },
+      { detail: "full", includeToon: false },
+    );
+    return formatted.length > maxChars
+      ? `${formatted.slice(0, maxChars)}\n... [use get_node_details for full payload]`
+      : formatted;
   }
 
   function sliceCanvasStateForWebApp(
     liveCanvas: string,
-    snapshot?: Awaited<ReturnType<typeof fetchCanvasElements>>,
+    snapshot?: FetchedCanvasElements,
   ): string {
     if (snapshot) {
       const { nodes, edges } = snapshotToCanvasRecords(snapshot);
@@ -759,11 +823,14 @@ export function createSpecialistSwarmNodes(
     const completedSteps = state.completedSpecialistSteps ?? [];
     const dispatchCount = state.architectDispatchCount ?? 0;
 
-    const { liveCanvas } = await loadFreshCanvasContext(state);
+    const { liveCanvas, topologyCanvas, snapshot, revision } =
+      await loadFreshCanvasContext(state);
 
     if (dispatchCount >= MAX_ARCHITECT_DISPATCHES) {
       return {
         canvasStateContext: liveCanvas,
+        ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+        ...(revision !== undefined ? { canvasRevision: revision } : {}),
         architectAction: "verify" as const,
         architectDispatchCount: 0,
         activeSpecialistTask: null,
@@ -789,19 +856,19 @@ export function createSpecialistSwarmNodes(
     const completedBlock =
       completedSteps.length > 0
         ? completedSteps
-            .slice(-8)
+            .slice(-6)
             .map(
               (s, i) =>
-                `${i + 1}. [${s.specialist}] ${truncateSummary(s.instruction, 100)} -> ${s.outcomeSummary || "done"}`,
+                `${i + 1}. [${s.specialist}] ${truncateSummary(s.instruction, 90)} -> ${s.outcomeSummary || "done"}`,
             )
             .join("\n")
         : "(none yet)";
 
-    const recentMsgs = sliceCurrentTurnMessages(state.messages, 4);
-    const latestTurnText = recentMsgs
+    const recentTextMsgs = sanitizeMessages(state.messages).slice(-3);
+    const latestTurnText = recentTextMsgs
       .map((m) => (typeof m.content === "string" ? m.content : ""))
       .join("\n");
-    const latestHumanMsg = [...recentMsgs]
+    const latestHumanMsg = [...recentTextMsgs]
       .reverse()
       .find((m) => m.type === "human");
     const latestHumanText =
@@ -825,23 +892,38 @@ CRITICAL SCOPE RULE: Implement ONLY this 1 feature end-to-end right now. Instruc
         }`
       : "";
 
-    const prompt = new SystemMessage(
-      `You are the **Canvas Architect** supervising a closed-loop swarm of dedicated node specialists.
-After each specialist finishes, control returns to YOU with the freshly updated Live Canvas State.
+    const boundedPlanContext = (() => {
+      const raw = plan.content || "(targeted canvas edit from latest user turn)";
+      if (activeFeature && raw.length > 1400) {
+        return `${raw.slice(0, 1400)}\n... [design truncated to active feature scope]`;
+      }
+      return raw;
+    })();
 
-${PLATFORM_STACK_CAPABILITIES}
+    const prompt = new SystemMessage(
+      `You are the **Canvas Architect** supervising a closed-loop swarm of node specialists.
+After each specialist finishes, control returns to YOU with the updated Canvas Topology Index.
+
+${PLATFORM_STACK_CAPABILITIES_COMPACT}
 
 Available Specialists (pick AT MOST ONE per step):
 ${getSpecialistCatalogBlock()}
 
-MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time — follow this vertical order for the CURRENT ACTIVE FEATURE ONLY, skip any step not needed by this feature, NEVER start GraphView with \`db_ref\` nodes, and NEVER jump to other endpoints or other features):
-1. **Auth & Identity (if needed by THIS feature)**: Whenever THIS feature requires authentication, login/signup, user accounts/sessions, protected/private/role-gated/org-gated/payment-gated routes, or protected endpoints (\`requireAuth\` / \`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\` / \`"email"\` if needed by THIS feature) FIRST — BEFORE \`"webApp"\` / \`"webPage"\` / \`"service"\`, and NEVER dispatch \`"verify"\` while a required \`auth\` node is missing from Live Canvas State. Connecting \`auth\` -> \`webApp\` automatically generates \`lib/auth.ts\`, \`app/api/auth/[...all]/route.ts\`, \`lib/auth-client.ts\`, and server \`auth.api.getSession\` helpers — NEVER dispatch \`"webPage"\` for \`/api/*\` routes or \`"service"\` for custom \`/api/auth/login|register|signup|signout|callback\` endpoints.
-2. **WebApp, WebPages & Action Steps (if THIS feature has UI)**: Ensure \`"webApp"\` and the target security zone exist (dispatch \`"webApp"\` if missing), dispatch \`"types"\` / \`"stateStore"\` / \`"browserStorage"\` / \`"customHook"\` ONLY for types/stores/hooks used by THIS feature, then dispatch \`"webPage"\` to build ONLY THIS feature's UI page/section/controls and \`actions[]\` (\`actionSteps[]\`, using \`type: "auth"\` for Better Auth client actions like signIn/signUp/signOut). For authentication/onboarding features, ALWAYS dispatch \`"webPage"\` AFTER \`"auth"\` & \`"webApp"\` when \`/login\` or \`/signup\`/\`/register\` lack explicit \`type: "auth"\` actions (\`signInEmail\`/\`signUpEmail\`) or contain stray non-auth hooks/state — NEVER skip \`"webPage"\` just because \`authAgent\` updated \`AuthNode\`.
-3. **Realtime & Event Integrations (if THIS feature needs them)**: Dispatch \`"websocket"\` (for WebSocket/WebRTC events, listeners, and \`webPage\` \`websocket_emit\` / \`websocketListeners[]\` bindings) or \`"langgraph"\` / \`"messaging"\` / \`"transformer"\` / \`"gatewayExternal"\` needed by THIS feature before wiring the backend handler.
-4. **Feature DB Schema & Single-Feature Server Endpoint(s) (if THIS feature has backend logic)**: If THIS feature needs DB tables/columns not yet in SchemaView, dispatch \`"database"\` to create ONLY THIS feature's SchemaView \`database\` + \`entity\` tables/columns/FKs/indexes/custom ops (instruct it NOT to create GraphView \`db_ref\` nodes yet). Then dispatch \`"service"\` to create/update ONLY the \`service\` and the specific endpoint(s) + declarative \`pipelineSteps[]\` for THIS feature (STRICTLY DO NOT create or jump to endpoints from other features!).
-5. **Refs & End-to-End Wiring for THIS feature**: After THIS feature's endpoint/listener exists, dispatch \`"database"\` (\`upsert_db_ref\` wired to THIS endpoint), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` ONLY for the ref/integration nodes used by THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if any connections for THIS feature remain before \`"verify"\`.
+MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time for CURRENT ACTIVE FEATURE ONLY; skip unneeded steps; NEVER start GraphView with \`db_ref\` nodes; NEVER jump to other endpoints or other features):
+1. **Auth & Identity**: If THIS feature requires login/signup, protected/gated routes, or protected endpoints (\`requireAuth\`/\`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\`/\`"email"\` if needed) FIRST before \`"webApp"\`/\`"webPage"\`/\`"service"\`. Connecting \`auth\`->\`webApp\` auto-generates \`/api/auth/[...all]\`; NEVER dispatch \`"webPage"\` for \`/api/*\` or \`"service"\` for \`/api/auth/login|register|signup|signout|callback\`.
+2. **WebApp, WebPages & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` only if needed by THIS feature, then dispatch \`"webPage"\` for THIS feature's UI/actions (\`type: "auth"\` for Better Auth client flows; always dispatch \`"webPage"\` for \`/login\`/\`/signup\`/\`/register\` if missing explicit \`type: "auth"\` actions).
+3. **Realtime & Integrations**: Dispatch \`"websocket"\` or \`"langgraph"\`/\`"messaging"\`/\`"transformer"\`/\`"gatewayExternal"\` needed by THIS feature before wiring the backend handler.
+4. **DB Schema & Single-Feature Endpoint(s)**: Dispatch \`"database"\` for THIS feature's SchemaView \`database\`+\`entity\` tables/columns/FKs/custom ops (NO GraphView \`db_ref\` yet), then \`"service"\` for THIS feature's endpoint(s) + \`pipelineSteps[]\`.
+5. **Refs & End-to-End Wiring**: Dispatch \`"database"\` (\`upsert_db_ref\`), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if edges remain before \`"verify"\`.
 
-${activeFeatureBlock ? `${activeFeatureBlock}\n\n` : ""}${isCriticRetry ? `CRITIC FEEDBACK FROM VERIFICATION (fix remaining gaps now):\n- ${feedbackItems.join("\n- ")}` : `APPROVED DESIGN CONTEXT:\n${plan.content || "(targeted canvas edit from latest user turn)"}`}
+Return ONLY valid JSON:
+{
+  "action": "dispatch" | "verify",
+  "task"?: { "specialist": "${SPECIALIST_AGENT_KINDS.join('" | "')}", "instruction": string, "targetNodeIds"?: string[] },
+  "rationale": string
+}
+
+${activeFeatureBlock ? `${activeFeatureBlock}\n\n` : ""}${isCriticRetry ? `CRITIC FEEDBACK FROM VERIFICATION (fix remaining gaps now):\n- ${feedbackItems.join("\n- ")}` : `APPROVED DESIGN CONTEXT:\n${boundedPlanContext}`}
 
 Confirmed Requirements:
 - Functional: ${req.functional.join("; ") || "none"}
@@ -850,25 +932,14 @@ Confirmed Requirements:
 Completed Specialist Steps So Far:
 ${completedBlock}
 
-Live Canvas State:
-${liveCanvas}
-
-DECIDE YOUR NEXT SINGLE ACTION:
-- Choose \`"action": "dispatch"\` with ONE \`task\` (referencing exact nodeIds/handles created so far) to implement the next remaining node, configuration, or edge.
-- Choose \`"action": "verify"\` when ALL required nodes, configs, and interaction edges are present on Live Canvas State and ready for Critic/Feedback validation.
-
-Return ONLY valid JSON:
-{
-  "action": "dispatch" | "verify",
-  "task"?: { "specialist": "${SPECIALIST_AGENT_KINDS.join('" | "')}", "instruction": string, "targetNodeIds"?: string[] },
-  "rationale": string
-}`,
+Live Canvas Topology:
+${topologyCanvas}`,
     );
 
     const structured = await invokeStructuredOutputLLM(
       routerLlm,
       architectStepDecisionSchema,
-      [prompt, ...recentMsgs],
+      [prompt, ...recentTextMsgs.slice(-2)],
       config,
       { name: "architect_step_decision" },
     );
@@ -899,6 +970,8 @@ Return ONLY valid JSON:
     if (decision.action === "verify" || !decision.task) {
       return {
         canvasStateContext: liveCanvas,
+        ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+        ...(revision !== undefined ? { canvasRevision: revision } : {}),
         architectAction: "verify" as const,
         architectDispatchCount: 0,
         activeSpecialistTask: null,
@@ -909,6 +982,8 @@ Return ONLY valid JSON:
     const chosenTask: SpecialistTaskSpec = decision.task;
     return {
       canvasStateContext: liveCanvas,
+      ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+      ...(revision !== undefined ? { canvasRevision: revision } : {}),
       architectAction: "dispatch" as const,
       architectDispatchCount: dispatchCount + 1,
       activeSpecialistTask: chosenTask,
@@ -934,8 +1009,9 @@ Return ONLY valid JSON:
     return async (
       state: typeof GraphAnnotation.State,
       config: RunnableConfig,
-    ) => {
-      const { liveCanvas, snapshot } = await loadFreshCanvasContext(state);
+    ): Promise<Partial<typeof GraphAnnotation.State>> => {
+      const { liveCanvas, topologyCanvas, snapshot, revision } =
+        await loadFreshCanvasContext(state);
       const task =
         state.activeSpecialistTask?.specialist === kind
           ? state.activeSpecialistTask
@@ -962,7 +1038,7 @@ Return ONLY valid JSON:
           : "";
 
       const schemaBlock =
-        kind === "webApp" ? "" : formatNodeSchemaContextForSpecialist(kind);
+        kind === "webApp" ? "" : formatNodeSchemaContextForSpecialist(kind, 2200);
       const schemaSection = schemaBlock
         ? `\n\nOWNED NODE DATA SCHEMAS (Convex/Zod Contract — strictly match these fields and enums):\n${schemaBlock}`
         : "";
@@ -975,11 +1051,18 @@ Return ONLY valid JSON:
         : "";
       const promptCanvasContext =
         kind === "webApp"
-          ? sliceCanvasStateForWebApp(liveCanvas, snapshot)
-          : liveCanvas;
+          ? sliceCanvasStateForWebApp(topologyCanvas, snapshot)
+          : topologyCanvas;
+      const targetDetails = formatTargetedNodesDetail(
+        snapshot,
+        task.targetNodeIds,
+      );
+      const targetDetailsSection = targetDetails
+        ? `\n\nTARGET NODE DETAILS:\n${targetDetails}`
+        : "";
       const designReference =
-        kind === "webApp" && plan.content.length > 1600
-          ? `${plan.content.slice(0, 1600)}\n... [truncated for webApp scope]`
+        plan.content.length > 1200
+          ? `${plan.content.slice(0, 1200)}\n... [truncated; follow ASSIGNED ARCHITECT TASK]`
           : plan.content || "(targeted edit)";
 
       const sysMsg = new SystemMessage(
@@ -988,22 +1071,24 @@ Return ONLY valid JSON:
 ASSIGNED ARCHITECT TASK:
 ${task.instruction}${targetHint}
 
-BACKGROUND DESIGN REFERENCE (for alignment ONLY — implement ONLY your ASSIGNED ARCHITECT TASK for the active feature; do NOT jump to other endpoints or features):
+BACKGROUND DESIGN REFERENCE (alignment ONLY — implement ONLY your ASSIGNED ARCHITECT TASK):
 ${designReference}
 
 CONFIRMED REQUIREMENTS:
 - Functional: ${req.functional.join("; ") || "none"}
 - Non-Functional: ${req.nonFunctional.join("; ") || "none"}
 
-CURRENT LIVE CANVAS STATE:
-${promptCanvasContext}
+CANVAS TOPOLOGY INDEX (use \`query_canvas_nodes\`, \`get_node_details\`, or \`traverse_canvas_graph\` for deeper node internals or neighbor handles):
+${promptCanvasContext}${targetDetailsSection}
 
-Execute ONLY your assigned task using your specialized tools. When your tools finish and no more tool calls are needed, reply concisely with the created/updated IDs and changes so the Canvas Architect can inspect the canvas and decide the next step.`,
+Execute ONLY your assigned task using your specialized tools. When your tools finish, reply concisely with the created/updated IDs.`,
       );
 
-      const specialistTools = hasLiveCanvasState(liveCanvas)
-        ? cfg.tools.filter((t) => t.name !== "inspect_canvas_graph")
-        : cfg.tools;
+      const seenTools = new Set(cfg.tools.map((t) => t.name));
+      const specialistTools = [
+        ...cfg.tools,
+        ...CANVAS_QUERY_TOOLS.filter((t) => !seenTools.has(t.name)),
+      ];
 
       const boundSpecialistTools = toActionIntentTools(specialistTools);
       let response = await invokeWithToolsRecovery(
@@ -1037,6 +1122,8 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
         return {
           messages: [response],
           canvasStateContext: liveCanvas,
+          ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+          ...(revision !== undefined ? { canvasRevision: revision } : {}),
           activeBuilder: cfg.nodeName,
         };
       }
@@ -1058,6 +1145,8 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
       return {
         messages: [response],
         canvasStateContext: liveCanvas,
+        ...(snapshot ? { canvasSnapshot: snapshot } : {}),
+        ...(revision !== undefined ? { canvasRevision: revision } : {}),
         activeBuilder: cfg.nodeName,
         activeSpecialistTask: null,
         completedSpecialistSteps: [
@@ -1075,7 +1164,7 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
     state: typeof GraphAnnotation.State,
     config: RunnableConfig,
   ) => {
-    const { liveCanvas } = await loadFreshCanvasContext(state);
+    const { topologyCanvas } = await loadFreshCanvasContext(state);
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const verification = state.verificationResult;
     const progress = getActiveFeatureProgress(plan.content);
@@ -1093,8 +1182,8 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
     const prompt = new SystemMessage(
       `You are the **Implementation Summarizer**.
 Verification PASSED. Write a concise, accurate summary of what was implemented and verified for the user.
-Only state nodes, handles, events, endpoints, and checks present in the Verified Summary and Live Canvas State.
-NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\` or claim any node/endpoint exists unless its exact ID is present in Live Canvas State.
+Only state nodes, handles, events, endpoints, and checks present in the Verified Summary and Live Canvas Topology.
+NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\` or claim any node/endpoint exists unless its exact ID is present in Live Canvas Topology.
 ${
   hasMoreFeatures && nextFeature
     ? `\nINCREMENTAL FEATURE PROGRESS:
@@ -1110,15 +1199,15 @@ ${roadmapChecklist}`
 
 Verified Summary: ${verification?.summary || "Verified against approved design."}
 Approved Design:
-${plan.content || "(none)"}
+${plan.content.length > 1500 ? `${plan.content.slice(0, 1500)}\n...` : plan.content || "(none)"}
 
-Live Canvas State:
-${liveCanvas}`,
+Live Canvas Topology:
+${topologyCanvas}`,
     );
 
     const response = await invokeTextOnlyLLM(
       routerLlm,
-      [prompt, ...sliceCurrentTurnMessages(state.messages, 4)],
+      [prompt, ...sanitizeMessages(state.messages).slice(-3)],
       config,
     );
     const text =
