@@ -1118,7 +1118,7 @@ canvasAiRouter.post("/", async (req, res) => {
               : [];
             for (const call of toolCalls) {
               const name = call?.name;
-              if (!name || name === "deliver_response") continue;
+              if (!name || name === "deliver_response" || name === "delegate_to_canvas_subagents") continue;
               const callId = typeof call?.id === "string" ? call.id : undefined;
               const message = formatToolCallLog(name, call.args, nodeLabelLookup);
               const previewArgs = sanitizeToolPayloadPreview(call.args);

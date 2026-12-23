@@ -99,7 +99,21 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
   return "__end__";
 };
 
+export const routeAfterChat = (state: typeof GraphAnnotation.State) => {
+  if (hasMessageToolCalls(state)) return "tools";
+  if (state.activeBuilder === "architectOrchestrator") {
+    return "architectOrchestrator";
+  }
+  if (state.directCanvasEdit || state.activeBuilder === "canvasAgent") {
+    return "canvasAgent";
+  }
+  return "__end__";
+};
+
 export const afterTools = (state: typeof GraphAnnotation.State) => {
+  if (state.activeBuilder === "chatAgent") {
+    return "chatAgent";
+  }
   if (state.activeBuilder && SPECIALIST_NODE_NAMES.has(state.activeBuilder)) {
     return state.activeBuilder;
   }

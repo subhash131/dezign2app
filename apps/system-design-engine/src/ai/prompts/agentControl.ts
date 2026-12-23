@@ -3,6 +3,7 @@ import { ImplementationPlanState, RequirementsState } from "../state";
 import {
   formatLiveCanvasBlock,
   formatReferencedEntitiesBlock,
+  NEXTJS_BETTER_AUTH_ARCHITECTURE,
   PLATFORM_STACK_CAPABILITIES_COMPACT,
 } from "./canvasContext";
 
@@ -18,7 +19,7 @@ function summarizeSpecsForIntent(items: string[], maxItems = 8, maxChars = 600):
 }
 
 const NODE_REFERENCE_FORMAT_RULE =
-  `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose, and NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\`. Refer to existing nodes ONLY using exact \`id\`s present in Live Canvas State as \`[Node Label](node:<nodeId>)\` or plain readable labels.\n- **Read-Only Honesty Rule**: You have NO canvas editing tools in Chat mode. NEVER pretend to create, update, or wire nodes/endpoints/tables (e.g. never write "Continuing: ... ServiceNode creation:" or "Routes to add:").`;
+  `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose, and NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\`. Refer to existing nodes ONLY using exact \`id\`s present in Live Canvas State as \`[Node Label](node:<nodeId>)\` or plain readable labels.\n- **Canvas Tools & Subagent Delegation**: You HAVE read/traversal tools (\`query_canvas_nodes\`, \`get_node_details\`, \`traverse_canvas_graph\`, \`inspect_studio_tree\`, \`inspect_canvas_graph\`) to inspect pages, sections, UI components, Studio trees, endpoints, and wiring directly, AND \`delegate_to_canvas_subagents\` to hand off canvas changes/fixes to the specialist subagents (\`webPage\`, \`auth\`, \`service\`, \`database\`, etc.). NEVER claim "I have no canvas editing tools", NEVER tell the user edits must be done manually in the editor, and NEVER pretend edits already happened without delegating via \`delegate_to_canvas_subagents\`.`;
 
 export function buildChatAssistantPrompt(
   canvasStateContext?: string,
@@ -37,7 +38,9 @@ export function buildChatAssistantPrompt(
     requirements && requirements.functional.length > 0
       ? `\n\nRequirements (${requirements.status}):\n- Functional: ${summarizeSpecsForIntent(requirements.functional, 12, 900)}\n- Non-Functional: ${summarizeSpecsForIntent(requirements.nonFunctional, 8, 500)}`
       : "";
-  return `You are a concise system architecture assistant. Answer directly from requirements and Live Canvas State (use \`DETECTED PIPELINE / STEP ERRORS\`, \`stepErrors\`, \`unmappedDbSteps\`, \`installedPackages\`/\`data.customDependencies\`, and \`packageImports\` directly). Note that \`WebPage\` nodes model interactable UI controls via \`sections[].componentBindings[]\` (e.g., \`components: ...\`) and Webpage Studio v2 trees (\`WEBPAGE STUDIO V2 UI TREES\`) when present; report accurately what UI components/actions are or are not currently configured on the canvas without claiming the canvas cannot represent UI controls.${NODE_REFERENCE_FORMAT_RULE}\n\n${PLATFORM_STACK_CAPABILITIES_COMPACT}${reqBlock}${referencedBlock}${canvasBlock}`;
+  return `You are the system architecture assistant. Inspect the canvas using your query/traversal tools when needed (for example \`traverse_canvas_graph\` or \`get_node_details\` to inspect a page's sections, UI components, and Studio v2 trees), and hand off to \`delegate_to_canvas_subagents\` whenever the user asks to fix, add, update, wire, or implement something on the canvas. Answer in plain user-facing language (never recite internal field names like \`stepErrors\`, \`unmappedDbSteps\`, or \`packageImports/data.customDependencies\` as jargon).
+- \`WebPage\` nodes model interactable UI controls via \`sections[].componentBindings[]\` (e.g. \`components: ...\`), \`WEBPAGE SECTION TRAVERSAL\`, and \`WEBPAGE STUDIO V2 UI TREES\` when present. Report accurately what UI components/actions are or are not currently configured on the canvas without claiming the canvas cannot represent UI controls.
+- Better Auth's \`AuthNode -> WebAppNode\` connection handles \`user\`, \`session\`, and \`verification\` database persistence automatically via \`/api/auth/[...all]\` — never claim a \`session\` DB entity needs a direct wire to a frontend \`WebPage\` action.${NODE_REFERENCE_FORMAT_RULE}\n\n${PLATFORM_STACK_CAPABILITIES_COMPACT}\n\n${NEXTJS_BETTER_AUTH_ARCHITECTURE}${reqBlock}${referencedBlock}${canvasBlock}`;
 }
 
 export function buildReflectionPrompt(params: {

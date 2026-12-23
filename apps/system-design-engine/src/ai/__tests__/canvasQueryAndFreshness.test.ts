@@ -11,6 +11,7 @@ import {
   type FetchedCanvasElements,
 } from "../utils";
 import { createAgentNodes } from "../agent/nodes";
+import { afterTools, routeAfterChat } from "../agent/router";
 import {
   getNodeDetailsTool,
   queryCanvasNodesTool,
@@ -670,5 +671,161 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       .match(/UNIQUE_PLAN_MARKER_DO_NOT_DUPLICATE/g);
     expect(planMatches).toHaveLength(1);
     expect((boundToolNamesByCall[1] ?? []).length).toBeLessThan(20);
+  });
+
+  it("equips chatAgent with canvas query/traversal tools and subagent delegation via routeAfterChat", async () => {
+    const snapshot = buildRichSnapshot();
+    const boundToolNames: string[] = [];
+    let callIdx = 0;
+
+    const stubLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: (tools: Array<{ name?: string; function?: { name?: string } }>) => {
+        boundToolNames.splice(
+          0,
+          boundToolNames.length,
+          ...tools.map((t) => t.name || t.function?.name || ""),
+        );
+        return stubLlm;
+      },
+      invoke: async () => {
+        callIdx += 1;
+        if (callIdx === 1) {
+          return new AIMessage({
+            content: "",
+            tool_calls: [
+              {
+                id: "tc_chat_1",
+                name: "traverse_canvas_graph",
+                args: { startNodeId: "page-chat", direction: "downstream", maxDepth: 1 },
+              },
+            ],
+          });
+        }
+        return new AIMessage({
+          content: "",
+          tool_calls: [
+            {
+              id: "tc_chat_2",
+              name: "delegate_to_canvas_subagents",
+              args: {
+                instruction: "Add login inputs and button to /login",
+                domains: ["webPage", "auth"],
+                mode: "direct_edit",
+              },
+            },
+          ],
+        });
+      },
+    });
+
+    const { chatAgent } = createAgentNodes(stubLlm);
+
+    // 1. chatAgent calls traverse_canvas_graph -> routes to tools -> loops back to chatAgent
+    const queryRes = await chatAgent(
+      {
+        projectId: "",
+        convexUrl: "",
+        canvasSnapshot: snapshot,
+        canvasRevision: 1,
+        canvasStateContext: formatSnapshotCanvasState(snapshot),
+        messages: [new HumanMessage("inspect /chat sections and fix /login")],
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+    expect(boundToolNames).toEqual(
+      expect.arrayContaining([
+        "query_canvas_nodes",
+        "get_node_details",
+        "traverse_canvas_graph",
+        "inspect_studio_tree",
+        "inspect_canvas_graph",
+        "delegate_to_canvas_subagents",
+      ]),
+    );
+    expect(queryRes.activeBuilder).toBe("chatAgent");
+    expect(
+      routeAfterChat({
+        messages: queryRes.messages,
+        activeBuilder: queryRes.activeBuilder,
+      } as unknown as typeof GraphAnnotation.State),
+    ).toBe("tools");
+    expect(
+      afterTools({
+        activeBuilder: queryRes.activeBuilder,
+      } as unknown as typeof GraphAnnotation.State),
+    ).toBe("chatAgent");
+
+    // 2. chatAgent delegates to specialist subagents -> routes cleanly to canvasAgent
+    const delegateRes = await chatAgent(
+      {
+        projectId: "",
+        convexUrl: "",
+        canvasSnapshot: snapshot,
+        canvasRevision: 1,
+        canvasStateContext: formatSnapshotCanvasState(snapshot),
+        messages: [
+          new HumanMessage("inspect /chat sections and fix /login"),
+          ...queryRes.messages,
+          new ToolMessage({
+            tool_call_id: "tc_chat_1",
+            name: "traverse_canvas_graph",
+            content: "### WEBPAGE SECTION TRAVERSAL",
+          }),
+        ],
+      } as unknown as typeof GraphAnnotation.State,
+      {},
+    );
+    expect(delegateRes.messages).toEqual([]);
+    expect(delegateRes.directCanvasEdit).toBe(true);
+    expect(delegateRes.directEditDomains).toEqual(["webPage", "auth"]);
+    expect(delegateRes.activeBuilder).toBe("canvasAgent");
+    expect(delegateRes.activeSpecialistTask?.instruction).toContain("Add login inputs");
+    expect(
+      routeAfterChat({
+        messages: [],
+        directCanvasEdit: delegateRes.directCanvasEdit,
+        activeBuilder: delegateRes.activeBuilder,
+      } as unknown as typeof GraphAnnotation.State),
+    ).toBe("canvasAgent");
+  });
+
+  it("includes incident edges and associated connected node headers (without false DISCONNECTED) in query_canvas_nodes and get_node_details", async () => {
+    const snapshot = buildRichSnapshot();
+    snapshot.rawNodes[1]!.data = {
+      ...snapshot.rawNodes[1]!.data,
+      label: String(snapshot.rawNodes[1]!.data?.label || "Chat WebApp"),
+      description: "Next.js chat application frontend",
+    };
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: snapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    const queriedPages = await queryCanvasNodesTool.invoke(
+      { types: ["webPage"] },
+      cfg,
+    );
+    expect(queriedPages).toContain("connectedWebAppId=webapp-1");
+    expect(queriedPages).not.toContain("DISCONNECTED");
+    expect(queriedPages).toContain("### ASSOCIATED CONNECTED NODES");
+    expect(queriedPages).toContain("Chat WebApp");
+    expect(queriedPages).toContain('Next.js chat application frontend');
+    expect(queriedPages).toContain('section "Message Composer" / action "sendMessage"');
+
+    const pageDetails = await getNodeDetailsTool.invoke(
+      { nodeIds: ["page-chat"] },
+      cfg,
+    );
+    expect(pageDetails).toContain("connectedWebAppId=webapp-1");
+    expect(pageDetails).not.toContain("DISCONNECTED");
+    expect(pageDetails).toContain("### ASSOCIATED CONNECTED NODES (2)");
+    expect(pageDetails).toContain("Chat WebApp");
+    expect(pageDetails).toContain("Messaging Service");
   });
 });

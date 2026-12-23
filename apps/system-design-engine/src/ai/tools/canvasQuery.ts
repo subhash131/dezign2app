@@ -1,5 +1,15 @@
 import { tool } from "@langchain/core/tools";
-import { getWebPageActionOutHandle, type NodeLike, type PageSection } from "@workspace/canvas";
+import {
+  getWebPageActionOutHandle,
+  type BackendEdgeType,
+  type BackendNodeData,
+  type BackendNodeType,
+  type CanvasElements,
+  type NodeLike,
+  type PageSection,
+  type RawEndpointRecord,
+  type RawEventRecord,
+} from "@workspace/canvas";
 import { z } from "zod";
 import type { GraphAnnotation } from "../state";
 import { ensureFreshCanvasSnapshot } from "../canvasFreshness";
@@ -7,7 +17,10 @@ import {
   formatCanvasState,
   getConvexClient,
   type FetchedCanvasElements,
+  type FetchedCanvasNode,
 } from "../utils";
+import { resolveHandleLabel } from "../../graph/engine/formatters";
+import { buildGraph } from "../../graph/engine/builder";
 import { fetchStudioSummaryBlock } from "./gateway-and-auth/web-page/studioHelpers";
 
 /**
@@ -127,6 +140,118 @@ export function formatWebPageSectionTraversal(
   return pageBlocks.length > 0
     ? `### WEBPAGE SECTION TRAVERSAL (${pageBlocks.length})\n${pageBlocks.join("\n\n")}`
     : "";
+}
+
+function resolveSectionContextForHandle(
+  node: FetchedCanvasNode | undefined,
+  handleId: string | undefined,
+): string | null {
+  if (!node || !handleId || node.type !== "webPage") return null;
+  const sections = Array.isArray(node.data?.sections)
+    ? (node.data.sections as PageSection[])
+    : [];
+  for (const sec of sections) {
+    if (handleId.startsWith(`section-state-in-${sec.id}-`) || handleId.startsWith(`section-hook-in:${sec.id}:`)) {
+      return `section "${sec.name || sec.id}"`;
+    }
+    for (const act of sec.actions || []) {
+      if (handleId === getWebPageActionOutHandle(act.id) || handleId.startsWith(`events-in-${act.id}`)) {
+        return `section "${sec.name || sec.id}" / action "${act.name}"`;
+      }
+    }
+  }
+  return null;
+}
+
+function formatAssociatedConnectedNodes(params: {
+  primaryNodeIds: ReadonlySet<string>;
+  associatedNodes: readonly FetchedCanvasNode[];
+  incidentEdges: FetchedCanvasElements["rawEdges"];
+  snapshot: FetchedCanvasElements;
+}): string {
+  const { primaryNodeIds, associatedNodes, incidentEdges, snapshot } = params;
+  if (associatedNodes.length === 0) return "";
+
+  const allNodeMap = new Map(
+    snapshot.rawNodes.map((n) => [n.nodeId, n]),
+  );
+  const canvasElements: CanvasElements = {
+    nodes: snapshot.rawNodes.map((n) => ({
+      id: n.nodeId,
+      nodeId: n.nodeId,
+      type: n.type as BackendNodeType | undefined,
+      data: n.data as BackendNodeData | undefined,
+    })),
+    edges: incidentEdges.map((e) => ({
+      id: e.edgeId,
+      edgeId: e.edgeId,
+      source: e.source,
+      target: e.target,
+      type: e.type as BackendEdgeType | undefined,
+      sourceHandle: e.sourceHandle ?? null,
+      targetHandle: e.targetHandle ?? null,
+    })),
+    endpoints: snapshot.endpoints as RawEndpointRecord[],
+    events: snapshot.events as RawEventRecord[],
+    testCases: [],
+  };
+
+  const graph = buildGraph(canvasElements);
+
+  const lines: string[] = [];
+  for (const neighbor of associatedNodes) {
+    const label = String(neighbor.data?.route || neighbor.data?.label || neighbor.nodeId);
+    const rawDesc =
+      typeof neighbor.data?.description === "string"
+        ? neighbor.data.description.replace(/\s+/g, " ").trim()
+        : "";
+    const descPart = rawDesc
+      ? ` — "${rawDesc.length > 140 ? `${rawDesc.slice(0, 137)}...` : rawDesc}"`
+      : "";
+    const neighborSections =
+      neighbor.type === "webPage" && Array.isArray(neighbor.data?.sections)
+        ? (neighbor.data.sections as PageSection[])
+            .map((s) => s.name || s.id)
+            .filter(Boolean)
+        : [];
+    const secPreview =
+      neighborSections.length > 0
+        ? ` [sections: ${neighborSections.join(", ")}]`
+        : "";
+
+    lines.push(
+      `- **${label}** [id: \`${neighbor.nodeId}\`, type: \`${neighbor.type}\`]${secPreview}${descPart}`,
+    );
+
+    const neighborEdges = incidentEdges.filter(
+      (e) =>
+        (e.source === neighbor.nodeId && primaryNodeIds.has(e.target)) ||
+        (e.target === neighbor.nodeId && primaryNodeIds.has(e.source)),
+    );
+    for (const edge of neighborEdges.slice(0, 8)) {
+      const srcNode = allNodeMap.get(edge.source);
+      const tgtNode = allNodeMap.get(edge.target);
+      const srcGraphNode = graph.nodes.get(edge.source);
+      const tgtGraphNode = graph.nodes.get(edge.target);
+      const srcHandleLbl =
+        resolveSectionContextForHandle(srcNode, edge.sourceHandle) ||
+        resolveHandleLabel(srcGraphNode, edge.sourceHandle, canvasElements) ||
+        edge.sourceHandle ||
+        "default";
+      const tgtHandleLbl =
+        resolveSectionContextForHandle(tgtNode, edge.targetHandle) ||
+        resolveHandleLabel(tgtGraphNode, edge.targetHandle, canvasElements) ||
+        edge.targetHandle ||
+        "default";
+      const srcLabel = String(srcNode?.data?.route || srcNode?.data?.label || edge.source);
+      const tgtLabel = String(tgtNode?.data?.route || tgtNode?.data?.label || edge.target);
+      lines.push(
+        `  connection: \`${srcLabel}\` (${srcHandleLbl}) --> \`${tgtLabel}\` (${tgtHandleLbl})`,
+      );
+    }
+  }
+
+  return `\n\n### ASSOCIATED CONNECTED NODES (${associatedNodes.length}) (call get_node_details or traverse_canvas_graph on any ID for full internals)\n${lines.join("\n")}`;
 }
 
 async function resolveFreshSnapshotWithState(config: {
@@ -251,6 +376,18 @@ export const queryCanvasNodesTool = tool(
     }
 
     const matchedNodeIds = new Set(sliced.map((n) => n.nodeId));
+    const incidentEdges = snapshot.rawEdges.filter(
+      (e) => matchedNodeIds.has(e.source) || matchedNodeIds.has(e.target),
+    );
+    const associatedNodeIds = new Set<string>();
+    for (const e of incidentEdges) {
+      if (!matchedNodeIds.has(e.source)) associatedNodeIds.add(e.source);
+      if (!matchedNodeIds.has(e.target)) associatedNodeIds.add(e.target);
+    }
+    const associatedNodes = snapshot.rawNodes.filter((n) =>
+      associatedNodeIds.has(n.nodeId),
+    );
+
     const summary = formatCanvasState(
       {
         nodes: sliced.map((n) => ({
@@ -260,19 +397,15 @@ export const queryCanvasNodesTool = tool(
           data: n.data,
           position: n.position,
         })),
-        edges: snapshot.rawEdges
-          .filter(
-            (e) => matchedNodeIds.has(e.source) && matchedNodeIds.has(e.target),
-          )
-          .map((e) => ({
-            id: e.edgeId,
-            edgeId: e.edgeId,
-            source: e.source,
-            target: e.target,
-            type: e.type,
-            sourceHandle: e.sourceHandle,
-            targetHandle: e.targetHandle,
-          })),
+        edges: incidentEdges.map((e) => ({
+          id: e.edgeId,
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        })),
         endpoints: snapshot.endpoints.filter((ep) =>
           matchedNodeIds.has(ep.nodeId),
         ),
@@ -282,19 +415,34 @@ export const queryCanvasNodesTool = tool(
         ),
         testCases: [],
       },
-      { detail: "topology", includeToon: false },
+      {
+        detail: "topology",
+        includeToon: false,
+        connectedNodes: associatedNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+        })),
+      },
     );
 
+    const associatedBlock = formatAssociatedConnectedNodes({
+      primaryNodeIds: matchedNodeIds,
+      associatedNodes,
+      incidentEdges,
+      snapshot,
+    });
     const truncatedNote =
       matches.length > sliced.length
         ? `\n\n(Showing ${sliced.length} of ${matches.length} matching nodes. Call get_node_details for full fields on specific IDs.)`
         : "";
-    return `${summary}${truncatedNote}`;
+    return `${summary}${associatedBlock}${truncatedNote}`;
   },
   {
     name: "query_canvas_nodes",
     description:
-      "Search or filter nodes on the live canvas in-memory by type, label/route/table search, route, or zoneId. Returns compact topology summaries; call get_node_details for full internals.",
+      "Search or filter nodes on the live canvas in-memory by type, label/route/table search, route, or zoneId. Returns compact topology summaries plus headers and connected sections/handles for associated neighbor nodes (call get_node_details or traverse_canvas_graph for deeper inspection).",
     schema: queryCanvasNodesSchema,
   },
 );
@@ -389,7 +537,16 @@ export const getNodeDetailsTool = tool(
           (tc) => tc.targetNodeId && requestedNodeIds.has(tc.targetNodeId),
         ),
       },
-      { detail: "full", includeToon: false },
+      {
+        detail: "full",
+        includeToon: false,
+        connectedNodes: neighborNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+        })),
+      },
     );
 
     const studioSummary = await fetchStudioSummaryBlock({
@@ -406,10 +563,13 @@ export const getNodeDetailsTool = tool(
       return `${fullSelected}${studioSummary}`;
     }
 
-    const neighborLines = neighborNodes
-      .map((n) => `- \`${n.nodeId}\` (${n.type}: "${String(n.data?.label || n.nodeId)}")`)
-      .join("\n");
-    return `${fullSelected}${studioSummary}\n\n### 1-HOP CONNECTED NEIGHBORS (${neighborNodes.length})\n${neighborLines}`;
+    const associatedBlock = formatAssociatedConnectedNodes({
+      primaryNodeIds: requestedNodeIds,
+      associatedNodes: neighborNodes,
+      incidentEdges: connectedEdges,
+      snapshot,
+    });
+    return `${fullSelected}${studioSummary}${associatedBlock}`;
   },
   {
     name: "get_node_details",

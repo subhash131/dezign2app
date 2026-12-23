@@ -192,8 +192,12 @@ export function createCanvasBuilderNodes(
       isVerificationRepair && feedbackItems.length > 0
         ? `\n\nVERIFICATION FEEDBACK (fix ONLY these missing/broken items from the previous pass):\n- ${feedbackItems.join("\n- ")}`
         : "";
+    const delegatedDirective =
+      state.activeSpecialistTask?.instruction && opts.nodeName === "canvasAgent"
+        ? `\n\nDELEGATED SUBAGENT TASK:\n${state.activeSpecialistTask.instruction}`
+        : "";
     const combinedFocusDirective =
-      [opts.focusDirective, verificationDirective].filter(Boolean).join("") ||
+      [opts.focusDirective, delegatedDirective, verificationDirective].filter(Boolean).join("") ||
       undefined;
 
     const systemMsg = new SystemMessage(

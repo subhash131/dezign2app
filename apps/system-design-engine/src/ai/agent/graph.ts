@@ -6,6 +6,7 @@ import {
 } from "./nodes";
 import {
   routeAfterArchitect,
+  routeAfterChat,
   routeAfterIntent,
   routeAfterMiniClarify,
   shouldContinue,
@@ -58,7 +59,7 @@ export function createGraph(llmOverride?: LlmRuntimeOverride) {
     .addEdge("__start__", "intentIdentifier")
     .addConditionalEdges("intentIdentifier", routeAfterIntent)
 
-    .addEdge("chatAgent", "__end__")
+    .addConditionalEdges("chatAgent", routeAfterChat)
     .addConditionalEdges("miniClarifyAgent", routeAfterMiniClarify)
     .addEdge("miniDesignAgent", "__end__")
     .addEdge("approveMiniDesign", "architectOrchestrator")

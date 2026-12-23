@@ -325,6 +325,13 @@ export function renderCompiledTransformerPreview(
 export interface FormatCanvasStateOptions {
   detail?: "full" | "topology";
   includeToon?: boolean;
+  /** Optional associated neighbor nodes used only for edge connectivity/label resolution without expanding them into the node list. */
+  connectedNodes?: ReadonlyArray<{
+    id?: string;
+    nodeId?: string;
+    type?: string;
+    data?: CanvasNodeDataRecord | Record<string, unknown>;
+  }>;
 }
 
 export function formatSnapshotCanvasState(
@@ -1356,8 +1363,22 @@ export function formatCanvasState(
   const endpoints = elements?.endpoints || [];
   const events = elements?.events || [];
 
+  const seenKnownNodeIds = new Set<string>();
+  const allKnownNodes: Array<{
+    id?: string;
+    nodeId?: string;
+    type?: string;
+    data?: CanvasNodeDataRecord | Record<string, unknown>;
+  }> = [];
+  for (const n of [...rawNodes, ...(options?.connectedNodes ?? [])]) {
+    const knownId = n.nodeId || n.id || "";
+    if (!knownId || seenKnownNodeIds.has(knownId)) continue;
+    seenKnownNodeIds.add(knownId);
+    allKnownNodes.push(n);
+  }
+
   const graphElements: CanvasElements = {
-    nodes: rawNodes.map((n) => ({
+    nodes: allKnownNodes.map((n) => ({
       id: n.id,
       nodeId: n.nodeId,
       type: n.type as BackendNodeType | undefined,
@@ -1431,7 +1452,7 @@ export function formatCanvasState(
         const isSource = e.source === nid;
         if (!isTarget && !isSource) return false;
         const otherId = isSource ? e.target : e.source;
-        const otherNode = rawNodes.find((node) => (node.nodeId || node.id) === otherId);
+        const otherNode = allKnownNodes.find((node) => (node.nodeId || node.id) === otherId);
         return otherNode?.type === "webApp";
       });
       const connectedWebAppId = connectedWebAppEdge
