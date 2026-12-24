@@ -1049,9 +1049,13 @@ canvasAiRouter.post("/", async (req, res) => {
             const subLabel =
               typeof subData.label === "string" ? subData.label : fallbackLabel;
             const subPhase = subData.phase === "end" ? "end" : "start";
+            const subRunKey =
+              typeof subData.runId === "string" && subData.runId
+                ? subData.runId
+                : (activeAgentStep?.id ?? String(agentStepSeq));
             emitAgentEvent({
               phase: subPhase,
-              id: `sub_${subAgentName}_${activeAgentStep?.id ?? agentStepSeq}`,
+              id: `sub_${subAgentName}_${subRunKey}`,
               agent: subAgentName,
               label: subLabel,
               isSubagent: true,

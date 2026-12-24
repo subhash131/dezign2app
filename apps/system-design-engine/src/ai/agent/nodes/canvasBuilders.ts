@@ -792,6 +792,9 @@ export function createCanvasBuilderNodes(
           ? `\n\nFix verification gaps: ${(state.verificationResult.missingItems.length > 0 ? state.verificationResult.missingItems : [state.verificationResult.summary]).join("; ")}`
           : "";
       const webPageInstruction = `${effectiveUserText || "Implement the requested WebPage changes."}${focusExtraSuffix}${directEditPlanDirective}${repairNotes}`.trim();
+      const resumingWebPageCoordinator =
+        state.activeSpecialistTask?.specialist === "webPage" &&
+        Boolean(state.activeSpecialistTask.activeWebPageSubagent);
       const coordinatorResult = await runWebPageCoordinatorStep({
         state: {
           ...state,
@@ -799,17 +802,20 @@ export function createCanvasBuilderNodes(
           ...(plannedDirectEditSteps
             ? { directEditPlan: plannedDirectEditSteps }
             : {}),
-          activeSpecialistTask: {
-            specialist: "webPage",
-            instruction: webPageInstruction,
-            ...(targetWebPageIds.length > 0
-              ? { targetNodeIds: Array.from(new Set(targetWebPageIds)) }
-              : {}),
-          },
+          activeSpecialistTask: resumingWebPageCoordinator
+            ? state.activeSpecialistTask
+            : {
+                specialist: "webPage",
+                instruction: webPageInstruction,
+                ...(targetWebPageIds.length > 0
+                  ? { targetNodeIds: Array.from(new Set(targetWebPageIds)) }
+                  : {}),
+              },
         },
         config,
         builderLlm: llm,
         architectLlm: semanticMatcherLlm,
+        builderNodeName: "canvasAgent",
         loadFreshCanvasContext: async () => ({
           liveCanvas: liveCanvasContext,
           snapshot: fullSnapshot,

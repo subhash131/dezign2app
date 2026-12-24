@@ -22,7 +22,7 @@ const mockConvexQuery = vi.fn();
 
 vi.mock("convex/browser", () => ({
   ConvexHttpClient: class {
-    setAuth() {}
+    setAuth() { }
     query(ref: unknown, args: Record<string, unknown>) {
       return mockConvexQuery(ref, args);
     }
@@ -1002,33 +1002,33 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
           hooks: (args.include as string[]).includes("hooks") ? manyHooks : [],
           actions: (args.include as string[]).includes("actions")
             ? [
-                {
-                  actionId: "act-submit",
-                  sectionId: "sec-main",
-                  data: {
-                    id: "act-submit",
-                    name: "submitLogin",
-                    event: "submit",
-                    actionSteps: [{ type: "auth", authOperation: "signInEmail" }],
-                  },
+              {
+                actionId: "act-submit",
+                sectionId: "sec-main",
+                data: {
+                  id: "act-submit",
+                  name: "submitLogin",
+                  event: "submit",
+                  actionSteps: [{ type: "auth", authOperation: "signInWithEmail" }],
                 },
-              ]
+              },
+            ]
             : [],
           componentBindings: (args.include as string[]).includes("componentBindings")
             ? [
-                {
-                  bindingId: "cmp-email",
-                  sectionId: "sec-main",
-                  order: 0,
-                  data: {
-                    id: "cmp-email",
-                    name: "EmailInput",
-                    componentType: "input",
-                    valueStateName: "email",
-                    valueSourceType: "local",
-                  },
+              {
+                bindingId: "cmp-email",
+                sectionId: "sec-main",
+                order: 0,
+                data: {
+                  id: "cmp-email",
+                  name: "EmailInput",
+                  componentType: "input",
+                  valueStateName: "email",
+                  valueSourceType: "local",
                 },
-              ]
+              },
+            ]
             : [],
           realtimeConnections: [],
         };
@@ -1098,7 +1098,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       cfg,
     );
     expect(actionsOut).toContain("submitLogin");
-    expect(actionsOut).toContain("auth(signInEmail)");
+    expect(actionsOut).toContain("auth(signInWithEmail)");
 
     const compsOut = await getWebPageComponentsTool.invoke(
       { webPageNodeId: "page-login" },
@@ -1106,5 +1106,50 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     );
     expect(compsOut).toContain("input:EmailInput");
     expect(compsOut).toContain("value=email(local)");
+  });
+
+  it("handles WebPage section IDs and route strings safely in get_node_details", async () => {
+    const snapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: { route: "/login", label: "/login", accessType: "public" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: snapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    // Passing only an unhydrated section ID gives actionable WebPage slice tool guidance
+    const secOnlyOut = await getNodeDetailsTool.invoke(
+      { nodeIds: ["sec-b9da638f-b3c9-4e33-809d-b1b19d7f9111"] },
+      cfg,
+    );
+    expect(secOnlyOut).toContain("WebPage sub-item IDs");
+    expect(secOnlyOut).toContain("get_webpage_hooks");
+
+    // Passing a unique route resolves to the owning WebPage node
+    const routeOut = await getNodeDetailsTool.invoke(
+      { nodeIds: ["sec-b9da638f-b3c9-4e33-809d-b1b19d7f9111", "/login"] },
+      cfg,
+    );
+    expect(routeOut).toContain("page-login");
+    expect(routeOut).toContain("/login");
   });
 });

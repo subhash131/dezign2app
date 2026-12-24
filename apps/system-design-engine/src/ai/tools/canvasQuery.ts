@@ -114,14 +114,14 @@ export function formatActionStepSummary(step: unknown, depth = 0): string {
     const onSuccessPreview = formatNestedSteps(st.onSuccessSteps, depth);
     const onErrorPreview = formatNestedSteps(st.onErrorSteps, depth);
     const detailParts = [`op=${op}`];
-    if (op === "signInEmail" || op === "signUpEmail") {
+    if (op === "signInWithEmail" || op === "signUpWithEmail") {
       detailParts.push(
         `email=${st.authEmailSource ? formatSourcePreview(st.authEmailSource) : "MISSING"}`,
       );
       detailParts.push(
         `password=${st.authPasswordSource ? formatSourcePreview(st.authPasswordSource) : "MISSING"}`,
       );
-      if (op === "signUpEmail") {
+      if (op === "signUpWithEmail") {
         detailParts.push(
           `name=${st.authNameSource ? formatSourcePreview(st.authNameSource) : "MISSING"}`,
         );
@@ -308,9 +308,9 @@ export function formatWebPageActionConfigSummary(action: Record<string, unknown>
     const deps = Array.isArray(ec.dependencies) ? ec.dependencies.join(",") : "";
     const vars = Array.isArray(ec.variableMappings)
       ? ec.variableMappings
-          .map((v) => String((v as Record<string, unknown>)?.variableName || ""))
-          .filter(Boolean)
-          .join(",")
+        .map((v) => String((v as Record<string, unknown>)?.variableName || ""))
+        .filter(Boolean)
+        .join(",")
       : "";
     parts.push(`effect={deps:[${deps}]${vars ? `,vars:[${vars}]` : ""}${ec.debounceMs ? `,debounce:${ec.debounceMs}ms` : ""}}`);
   }
@@ -421,7 +421,7 @@ export function formatWebPageSectionTraversal(
           ? authEdge.target
           : authEdge.source
         : typeof parentWebApp.data?.authNodeId === "string" &&
-            nodeById.get(parentWebApp.data.authNodeId)?.type === "auth"
+          nodeById.get(parentWebApp.data.authNodeId)?.type === "auth"
           ? parentWebApp.data.authNodeId
           : undefined;
       const authLabel = authId
@@ -635,8 +635,8 @@ function formatAssociatedConnectedNodes(params: {
     const neighborSections =
       neighbor.type === "webPage" && Array.isArray(neighbor.data?.sections)
         ? (neighbor.data.sections as PageSection[])
-            .map((s) => s.name || s.id)
-            .filter(Boolean)
+          .map((s) => s.name || s.id)
+          .filter(Boolean)
         : [];
     const secPreview =
       neighborSections.length > 0
@@ -927,9 +927,54 @@ function unwrapRawNodeId(raw: string): string {
 export const getNodeDetailsTool = tool(
   async (input, config) => {
     const { state, snapshot } = await resolveFreshSnapshotWithState(config);
-    const requestedNodeIds = new Set(
-      (input.nodeIds ?? []).map(unwrapRawNodeId).filter(Boolean),
-    );
+    const rawRequestedIds = (input.nodeIds ?? []).map(unwrapRawNodeId).filter(Boolean);
+    const requestedNodeIds = new Set<string>();
+    const nonNodeSubItemIds: string[] = [];
+    const nodeIdSet = new Set(snapshot.rawNodes.map((n) => n.nodeId));
+    for (const rawId of rawRequestedIds) {
+      if (nodeIdSet.has(rawId)) {
+        requestedNodeIds.add(rawId);
+        continue;
+      }
+      if (/^(?:sec|act|hook|comp)-/i.test(rawId)) {
+        const ownerPage = snapshot.rawNodes.find((n) => {
+          if (n.type !== "webPage") return false;
+          const sections = Array.isArray(n.data?.sections)
+            ? (n.data.sections as Array<Record<string, unknown>>)
+            : [];
+          return sections.some(
+            (s) =>
+              s?.id === rawId ||
+              (Array.isArray(s?.actions) &&
+                s.actions.some((a: Record<string, unknown>) => a?.id === rawId)) ||
+              (Array.isArray(s?.localHooks) &&
+                s.localHooks.some((h: Record<string, unknown>) => h?.id === rawId)) ||
+              (Array.isArray(s?.componentBindings) &&
+                s.componentBindings.some((c: Record<string, unknown>) => c?.id === rawId)),
+          );
+        });
+        if (ownerPage) {
+          requestedNodeIds.add(ownerPage.nodeId);
+        } else {
+          nonNodeSubItemIds.push(rawId);
+        }
+        continue;
+      }
+      const lowerId = rawId.toLowerCase();
+      const routeMatches = snapshot.rawNodes.filter((n) => {
+        if (n.type !== "webPage") return false;
+        const route =
+          typeof n.data?.route === "string" ? n.data.route.trim().toLowerCase() : "";
+        const label =
+          typeof n.data?.label === "string" ? n.data.label.trim().toLowerCase() : "";
+        return route === lowerId || label === lowerId;
+      });
+      if (routeMatches.length === 1 && routeMatches[0]) {
+        requestedNodeIds.add(routeMatches[0].nodeId);
+      } else {
+        requestedNodeIds.add(rawId);
+      }
+    }
     const requestedEndpointIds = new Set(
       (input.endpointIds ?? []).map((id) => id.trim()).filter(Boolean),
     );
@@ -944,15 +989,18 @@ export const getNodeDetailsTool = tool(
     }
 
     if (requestedNodeIds.size === 0) {
+      if (nonNodeSubItemIds.length > 0) {
+        return `ID(s) ${nonNodeSubItemIds.join(", ")} are WebPage sub-item IDs (not canvas nodeIds). Call \`get_webpage_sections\`, \`get_webpage_hooks\`, \`get_webpage_actions\`, or \`get_webpage_components\` with the parent \`webPageNodeId\` instead.`;
+      }
       return "Specify at least one nodeId or endpointId to inspect.";
     }
 
     const includeEdges = input.includeConnectedEdges !== false;
     const connectedEdges = includeEdges
       ? snapshot.rawEdges.filter(
-          (e) =>
-            requestedNodeIds.has(e.source) || requestedNodeIds.has(e.target),
-        )
+        (e) =>
+          requestedNodeIds.has(e.source) || requestedNodeIds.has(e.target),
+      )
       : [];
 
     const visibleNodeIds = new Set(requestedNodeIds);
@@ -1188,14 +1236,14 @@ export const traverseCanvasGraphTool = tool(
     );
     const studioSummary = input.includeNodeDetails
       ? await fetchStudioSummaryBlock({
-          convex: state.convexUrl ? getConvexClient(state) : null,
-          projectId: state.projectId,
-          nodes: traversedNodes.map((n) => ({
-            id: n.nodeId,
-            type: n.type,
-            data: n.data,
-          })) as NodeLike[],
-        })
+        convex: state.convexUrl ? getConvexClient(state) : null,
+        projectId: state.projectId,
+        nodes: traversedNodes.map((n) => ({
+          id: n.nodeId,
+          type: n.type,
+          data: n.data,
+        })) as NodeLike[],
+      })
       : "";
 
     return `### GRAPH TRAVERSAL (start=${startId}, direction=${direction}, maxDepth=${maxDepth})\n${hopSummary}\n\n${formatted}${sectionTraversal ? `\n\n${sectionTraversal}` : ""}${studioSummary}`;

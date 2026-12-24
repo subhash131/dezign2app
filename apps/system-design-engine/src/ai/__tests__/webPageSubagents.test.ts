@@ -3,6 +3,35 @@ import { getFunctionName } from "convex/server";
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { z } from "zod";
 
+const { capturedCustomEvents } = vi.hoisted(() => ({
+  capturedCustomEvents: [] as Array<{ name: string; data: Record<string, unknown> }>,
+}));
+
+vi.mock("@langchain/core/callbacks/dispatch", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@langchain/core/callbacks/dispatch")>();
+  return {
+    ...actual,
+    dispatchCustomEvent: async (
+      name: string,
+      data: unknown,
+      config?: unknown,
+    ) => {
+      if (data && typeof data === "object") {
+        capturedCustomEvents.push({
+          name,
+          data: data as Record<string, unknown>,
+        });
+      }
+      return actual.dispatchCustomEvent(
+        name,
+        data,
+        config as Parameters<typeof actual.dispatchCustomEvent>[2],
+      );
+    },
+  };
+});
+
 const mockStore = {
   nodes: new Map<string, Record<string, unknown>>(),
   edges: new Map<string, Record<string, unknown>>(),
@@ -13,7 +42,7 @@ const mockStore = {
 
 vi.mock("convex/browser", () => {
   class MockConvexHttpClient {
-    setAuth(_token: string) {}
+    setAuth(_token: string) { }
     async query(ref: unknown) {
       const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
       if (name === "canvas:getBackendElements") {
@@ -95,7 +124,8 @@ import {
   planWebPageSubagents,
   runWebPageCoordinatorStep,
 } from "../agent/nodes/webPageSubagents";
-import { shouldContinueSpecialist } from "../agent/router";
+import { createCanvasBuilderNodes } from "../agent/nodes/canvasBuilders";
+import { afterTools, shouldContinue, shouldContinueSpecialist } from "../agent/router";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../state";
 import type { SupportedChatModel } from "../llmFactory";
 import { formatCanvasState, type FetchedCanvasElements } from "../utils";
@@ -1062,7 +1092,7 @@ describe("WebPage subagents and auth-page isolation", () => {
     ).toEqual(["pageLocalHooks", "actionsAndEvents"]);
   });
 
-  it("audits broken auth/signup pages with placeholder /api calls, duplicate signUpEmail actions, and card placeholders without input bindings", () => {
+  it("audits broken auth/signup pages with placeholder /api calls, duplicate signUpWithEmail actions, and card placeholders without input bindings", () => {
     const warnings = auditCanvasInvariants({
       rawNodes: [
         {
@@ -1104,16 +1134,16 @@ describe("WebPage subagents and auth-page isolation", () => {
                     name: "signUpSubmit",
                     event: "click",
                     actionSteps: [
-                      { id: "st-1", order: 1, type: "auth", authOperation: "signUpEmail" },
+                      { id: "st-1", order: 1, type: "auth", authOperation: "signUpWithEmail" },
                       { id: "st-2", order: 2, type: "api_call", route: "/api" } as never,
                       { id: "st-4", order: 3, type: "api_call" },
                     ],
                   },
                   {
                     id: "act-2",
-                    name: "signUpEmail",
+                    name: "signUpWithEmail",
                     event: "click",
-                    actionSteps: [{ id: "st-3", order: 1, type: "auth", authOperation: "signUpEmail" }],
+                    actionSteps: [{ id: "st-3", order: 1, type: "auth", authOperation: "signUpWithEmail" }],
                   },
                 ],
                 componentBindings: [
@@ -1151,7 +1181,7 @@ describe("WebPage subagents and auth-page isolation", () => {
 
     expect(warnings.some((w) => w.includes('placeholder or built-in `api_call` route "/api"'))).toBe(true);
     expect(warnings.some((w) => w.includes("unconfigured `api_call` step"))).toBe(true);
-    expect(warnings.some((w) => w.includes("duplicate `signUpEmail` actions"))).toBe(true);
+    expect(warnings.some((w) => w.includes("duplicate `signUpWithEmail` actions"))).toBe(true);
     expect(warnings.some((w) => w.includes("no `input` component bindings"))).toBe(true);
 
     const directFiltered = filterAuditWarningsForDirectEdit(warnings, {
@@ -1159,11 +1189,11 @@ describe("WebPage subagents and auth-page isolation", () => {
     });
     expect(directFiltered.some((w) => w.includes('placeholder or built-in `api_call` route "/api"'))).toBe(true);
     expect(directFiltered.some((w) => w.includes("unconfigured `api_call` step"))).toBe(true);
-    expect(directFiltered.some((w) => w.includes("duplicate `signUpEmail` actions"))).toBe(true);
+    expect(directFiltered.some((w) => w.includes("duplicate `signUpWithEmail` actions"))).toBe(true);
     expect(directFiltered.some((w) => w.includes("no `input` component bindings"))).toBe(true);
   });
 
-  it("flags incomplete signInEmail action, locked /login page, missing local hooks, and bogus SignInForm bindings in audit + section traversal", async () => {
+  it("flags incomplete signInWithEmail action, locked /login page, missing local hooks, and bogus SignInForm bindings in audit + section traversal", async () => {
     const { formatWebPageSectionTraversal } = await import("../tools/canvasQuery");
     const brokenLoginNode = {
       nodeId: "page-login",
@@ -1183,7 +1213,7 @@ describe("WebPage subagents and auth-page isolation", () => {
             actions: [
               {
                 id: "act-1",
-                name: "signInEmail",
+                name: "signInWithEmail",
                 event: "submit",
                 actionSteps: [
                   {
@@ -1191,7 +1221,7 @@ describe("WebPage subagents and auth-page isolation", () => {
                     order: 1,
                     type: "auth" as const,
                     authNodeId: "auth-1",
-                    authOperation: "signInEmail" as const,
+                    authOperation: "signInWithEmail" as const,
                   },
                 ],
               },
@@ -1573,5 +1603,221 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(builderCallCount).toBe(2);
     expect(String(result.messages[0]?.content ?? "")).toContain("Created change actions");
     expect(result.completedSpecialistSteps?.[0]?.outcomeSummary).toContain("[pageLocalHooks]");
+  });
+
+  it("keeps canvasAgent as activeBuilder across tool loops, preserves activeSpecialistTask on resume, and emits webpage_subagent start once per dispatch", async () => {
+    const loginSnapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          id: "auth-1",
+          nodeId: "auth-1",
+          type: "auth",
+          position: { x: 0, y: 0 },
+          data: { label: "BetterAuth" },
+        },
+        {
+          id: "webapp-1",
+          nodeId: "webapp-1",
+          type: "webApp",
+          position: { x: 200, y: 0 },
+          data: { label: "WebApp", authNodeId: "auth-1" },
+        },
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 400, y: 0 },
+          data: {
+            label: "/login",
+            route: "/login",
+            accessType: "public",
+            zoneId: "public",
+            renderMode: "client",
+          },
+        },
+      ],
+      rawEdges: [
+        {
+          id: "e-auth",
+          edgeId: "e-auth",
+          source: "auth-1",
+          target: "webapp-1",
+          type: "connection",
+          sourceHandle: "auth-out",
+          targetHandle: "auth-in",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    capturedCustomEvents.length = 0;
+
+    let architectCallCount = 0;
+    const semanticLlm = {
+      withStructuredOutput: () => ({
+        invoke: async (input: unknown) => {
+          const text = Array.isArray(input)
+            ? input.map((m) => String((m as { content?: unknown })?.content ?? "")).join("\n")
+            : "";
+          if (text.includes("Direct Canvas Edit Validator & Planner")) {
+            const plan = {
+              isValid: true,
+              needsClarification: false,
+              steps: [
+                {
+                  title: "Inspect /login page hooks",
+                  operation: "inspect",
+                  target: "/login",
+                },
+              ],
+            };
+            return { raw: new AIMessage(JSON.stringify(plan)), parsed: plan };
+          }
+          if (text.includes("WebPage Implementation Verifier")) {
+            const v = { passed: true, missingItems: [], summary: "Verified." };
+            return { raw: new AIMessage(JSON.stringify(v)), parsed: v };
+          }
+          architectCallCount += 1;
+          const d =
+            architectCallCount === 1
+              ? {
+                planSummary: "1. Inspect /login hooks.",
+                action: "dispatch",
+                subagent: "pageLocalHooks",
+                instruction: "Inspect all local hooks on /login using get_webpage_hooks.",
+              }
+              : {
+                planSummary: "Completed inspection.",
+                action: "verify",
+                rationale: "Hooks inspected.",
+              };
+          return { raw: new AIMessage(JSON.stringify(d)), parsed: d };
+        },
+      }),
+    } as unknown as SupportedChatModel;
+
+    let builderCallCount = 0;
+    const builderLlm = {
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          const plan = {
+            isValid: true,
+            needsClarification: false,
+            steps: [
+              {
+                title: "Inspect /login page hooks",
+                operation: "inspect",
+                target: "/login",
+              },
+            ],
+          };
+          return { raw: new AIMessage(JSON.stringify(plan)), parsed: plan };
+        },
+      }),
+      bindTools: () => ({
+        invoke: async () => {
+          builderCallCount += 1;
+          if (builderCallCount === 1) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "tc_hooks_1",
+                  name: "get_webpage_hooks",
+                  args: { webPageNodeId: "page-login", includeAll: true },
+                },
+              ],
+            });
+          }
+          return new AIMessage("Found email and password hooks in sec-main.");
+        },
+      }),
+    } as unknown as SupportedChatModel;
+
+    const { canvasAgent } = createCanvasBuilderNodes(builderLlm, semanticLlm);
+    const initialState = makeBaseState({
+      projectId: "",
+      convexUrl: "",
+      directCanvasEdit: true,
+      directEditDomains: ["webPage", "auth"],
+      canvasSnapshot: loginSnapshot,
+      canvasStateContext: formatCanvasState({
+        nodes: loginSnapshot.rawNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: loginSnapshot.rawEdges.map((e) => ({
+          id: e.edgeId,
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        })),
+        endpoints: [],
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      }),
+      referencedEntities: [
+        {
+          kind: "node",
+          id: "page-login",
+          nodeType: "webPage",
+          name: "/login",
+        },
+      ],
+      messages: [new HumanMessage("fix the actions on @/login")],
+    });
+
+    const firstRes = await canvasAgent(initialState, {});
+    expect(firstRes.activeBuilder).toBe("canvasAgent");
+    const firstTask =
+      "activeSpecialistTask" in firstRes ? firstRes.activeSpecialistTask : undefined;
+    expect(firstTask?.activeWebPageSubagent).toBe("pageLocalHooks");
+    expect(firstTask?.webPageDispatchCount).toBe(1);
+
+    const stateAfterTools = makeBaseState({
+      ...initialState,
+      ...firstRes,
+      messages: [
+        ...initialState.messages,
+        ...(firstRes.messages ?? []),
+        new ToolMessage({
+          tool_call_id: "tc_hooks_1",
+          name: "get_webpage_hooks",
+          content: "Main Content (sec-main): email, password",
+        }),
+      ],
+    });
+    expect(afterTools(stateAfterTools)).toBe("canvasAgent");
+
+    const secondRes = await canvasAgent(stateAfterTools, {});
+    expect(secondRes.activeBuilder).toBe("canvasAgent");
+    const secondTask =
+      "activeSpecialistTask" in secondRes ? secondRes.activeSpecialistTask : undefined;
+    expect(secondTask).toBeNull();
+    // Should route through reflectAgent (not webPageAgent -> verifyAgent)
+    const stateAfterDone = makeBaseState({
+      ...stateAfterTools,
+      ...secondRes,
+      messages: [...stateAfterTools.messages, ...(secondRes.messages ?? [])],
+    });
+    expect(shouldContinue(stateAfterDone)).toBe("reflectAgent");
+
+    // WebPage Hooks Subagent emitted start ONCE and end ONCE with matching runId
+    const hookEvents = capturedCustomEvents
+      .filter((e) => e.name === "webpage_subagent" && e.data.agent === "webPageHooksAgent")
+      .map((e) => e.data);
+    expect(hookEvents.filter((e) => e.phase === "start")).toHaveLength(1);
+    expect(hookEvents.filter((e) => e.phase === "end")).toHaveLength(1);
+    expect(hookEvents[0]?.runId).toBe(hookEvents[1]?.runId);
   });
 });
