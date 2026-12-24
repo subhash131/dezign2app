@@ -36,6 +36,10 @@ import {
   WEBPAGE_ACTION_NAMING_CONVENTION,
 } from "../gateway-and-auth/web-page/webPageActionConvention";
 import { configureWebPageRealtimeAndCleanupBaseSchema } from "../gateway-and-auth/web-page/configureWebPageRealtimeAndCleanupTool";
+import {
+  removeWebPageHookBaseSchema,
+  upsertWebPageHookBaseSchema,
+} from "../gateway-and-auth/web-page/webPageHookTools";
 import { isAuthRoutePage } from "../gateway-and-auth/web-page/authPageGuard";
 import {
   studioDraftNodePatchSchema,
@@ -1196,7 +1200,14 @@ export const upsertWebPageSectionGenerator = defineActionGenerator({
       hasNonEmptyArrayProp(raw, "stateObjects") ||
       hasNonEmptyArrayProp(raw, "hookRefs") ||
       hasNonEmptyArrayProp(raw, "localHooks") ||
-      hasNonEmptyArrayProp(raw, "componentBindings")),
+      hasNonEmptyArrayProp(raw, "componentBindings") ||
+      hasNonEmptyStringProp(raw, "renderMode") ||
+      hasNonEmptyStringProp(raw, "loadStrategy") ||
+      hasNonEmptyStringProp(raw, "uiPrompt") ||
+      hasNonEmptyStringProp(raw, "description") ||
+      hasNonEmptyArrayProp(raw, "libraries") ||
+      hasNonEmptyArrayProp(raw, "images") ||
+      hasNonEmptyStringProp(raw, "primaryImageUrl")),
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
     const page = resolveWebPageForGenerator(nodes, {
@@ -2325,6 +2336,117 @@ export const upsertWebPageComponentGenerator = defineActionGenerator({
   },
 });
 
+// ─── 19. upsert_web_page_hook & remove_web_page_hook ─────────────────────────
+
+const upsertWebPageHookIntentSchema = z
+  .object({
+    webPageNodeId: z.string().optional(),
+    scope: z.enum(["section", "page"]).optional(),
+    sectionId: z.string().optional(),
+    sectionName: z.string().optional(),
+    name: z.string().optional(),
+    hookType: reactHookTypeSchema.optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertWebPageHookGenerator = defineActionGenerator({
+  toolName: "upsert_web_page_hook",
+  intentSchema: upsertWebPageHookIntentSchema,
+  outputSchema: upsertWebPageHookBaseSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "webPageNodeId") &&
+    hasNonEmptyStringProp(raw, "name"),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const page = resolveWebPageForGenerator(nodes, {
+      webPageNodeId: intentArgs.webPageNodeId,
+      intentText: intentArgs.intent,
+    });
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "upsert_web_page_hook",
+      semanticSchema: upsertWebPageHookBaseSchema.omit({ webPageNodeId: true }),
+      systemPrompt:
+        "Configure ONE React local hook (`useState`, `useReducer`, `useRef`, `useMemo`, `useCallback`, `useEffect`, `useContext`) for a WebPage section or page (`name`, `hookType`, `valueType`, `setterName`, `initialValue`, `deps`, etc.). Use clean variable names (e.g. 'email', 'password', 'isLoading', NOT 'useEmail').",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+      config,
+    });
+    return {
+      webPageNodeId: page?.id ?? intentArgs.webPageNodeId ?? "",
+      ...(intentArgs.scope ? { scope: intentArgs.scope } : {}),
+      ...(intentArgs.sectionId ? { sectionId: intentArgs.sectionId } : {}),
+      ...(intentArgs.sectionName ? { sectionName: intentArgs.sectionName } : {}),
+      ...semantic,
+      name: semantic?.name ?? intentArgs.name ?? "value",
+      hookType: semantic?.hookType ?? intentArgs.hookType ?? "useState",
+    };
+  },
+});
+
+const removeWebPageHookIntentSchema = z
+  .object({
+    webPageNodeId: z.string().optional(),
+    scope: z.enum(["section", "page"]).optional(),
+    sectionId: z.string().optional(),
+    sectionName: z.string().optional(),
+    hookId: z.string().optional(),
+    hookName: z.string().optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const removeWebPageHookGenerator = defineActionGenerator({
+  toolName: "remove_web_page_hook",
+  intentSchema: removeWebPageHookIntentSchema,
+  outputSchema: removeWebPageHookBaseSchema,
+  hasRequiredStructure: (raw) =>
+    hasNonEmptyStringProp(raw, "webPageNodeId") &&
+    (hasNonEmptyStringProp(raw, "hookId") || hasNonEmptyStringProp(raw, "hookName")),
+  generate: async (ctx) => {
+    const { intentArgs, nodes, endpoints, llm, config } = ctx;
+    const page = resolveWebPageForGenerator(nodes, {
+      webPageNodeId: intentArgs.webPageNodeId,
+      intentText: intentArgs.intent,
+    });
+    if (page && (intentArgs.hookId || intentArgs.hookName)) {
+      return {
+        webPageNodeId: page.id,
+        ...(intentArgs.scope ? { scope: intentArgs.scope } : {}),
+        ...(intentArgs.sectionId ? { sectionId: intentArgs.sectionId } : {}),
+        ...(intentArgs.sectionName ? { sectionName: intentArgs.sectionName } : {}),
+        ...(intentArgs.hookId ? { hookId: intentArgs.hookId } : {}),
+        ...(intentArgs.hookName ? { hookName: intentArgs.hookName } : {}),
+      };
+    }
+    const semantic = await invokeSemanticGenerator({
+      llm,
+      toolName: "remove_web_page_hook",
+      semanticSchema: removeWebPageHookBaseSchema,
+      systemPrompt:
+        "Select the exact `webPageNodeId`, optional `sectionId`, and `hookId`/`hookName` of the local hook to delete.",
+      userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
+      config,
+    });
+    return {
+      webPageNodeId: semantic?.webPageNodeId ?? page?.id ?? intentArgs.webPageNodeId ?? "",
+      ...(semantic?.scope ?? intentArgs.scope ? { scope: semantic?.scope ?? intentArgs.scope } : {}),
+      ...(semantic?.sectionId ?? intentArgs.sectionId
+        ? { sectionId: semantic?.sectionId ?? intentArgs.sectionId }
+        : {}),
+      ...(semantic?.sectionName ?? intentArgs.sectionName
+        ? { sectionName: semantic?.sectionName ?? intentArgs.sectionName }
+        : {}),
+      ...(semantic?.hookId ?? intentArgs.hookId
+        ? { hookId: semantic?.hookId ?? intentArgs.hookId }
+        : {}),
+      ...(semantic?.hookName ?? intentArgs.hookName
+        ? { hookName: semantic?.hookName ?? intentArgs.hookName }
+        : {}),
+    };
+  },
+});
+
 export const FRONTEND_GENERATORS: ActionBodyGenerator[] = [
   designWebAppAndPagesGenerator,
   upsertWebAppGenerator,
@@ -2333,6 +2455,8 @@ export const FRONTEND_GENERATORS: ActionBodyGenerator[] = [
   configureWebPageRealtimeAndCleanupGenerator,
   addWebPageActionGenerator,
   upsertWebPageActionGenerator,
+  upsertWebPageHookGenerator,
+  removeWebPageHookGenerator,
   upsertWebPageStateGenerator,
   upsertWebPageComponentGenerator,
   removeWebPageActionGenerator,

@@ -97,6 +97,15 @@ const functionSchemaFieldItem = z.object({
   description: z.string().optional(),
 });
 
+const stepFunctionRefSchema = z.object({
+  name: z.string(),
+  importPath: z.string(),
+  signature: z.string().optional(),
+  isGlobal: z.boolean().optional(),
+  inputSchema: z.array(functionSchemaFieldItem).optional(),
+  returnSchema: z.array(functionSchemaFieldItem).optional(),
+});
+
 const leafStepSchemas = [
   z.object({
     ...baseStepFields,
@@ -152,6 +161,7 @@ const leafStepSchemas = [
     hookActionName: z.string().optional(),
     hookValueSource: frontendFieldSourceSchema.optional(),
     hookBindings: z.array(frontendTransformBindingSchema).optional(),
+    outputVariable: z.string().optional(),
   }),
   z.object({
     ...baseStepFields,
@@ -209,16 +219,7 @@ const leafStepSchemas = [
     transformerRefNodeId: z.string().optional(),
     transformerName: z.string().optional(),
     outputVariable: z.string().optional(),
-    functionRef: z
-      .object({
-        name: z.string(),
-        importPath: z.string(),
-        signature: z.string().optional(),
-        isGlobal: z.boolean().optional(),
-        inputSchema: z.array(functionSchemaFieldItem).optional(),
-        returnSchema: z.array(functionSchemaFieldItem).optional(),
-      })
-      .optional(),
+    functionRef: stepFunctionRefSchema.optional(),
     transformBindings: z.array(frontendTransformBindingSchema).optional(),
     responseSource: z
       .object({ stepId: z.string(), fieldPath: z.string().optional() })
@@ -242,6 +243,8 @@ const leafStepSchemas = [
     websocketEmitterId: z.string().optional(),
     websocketEmitterName: z.string().optional(),
     websocketBindings: z.array(frontendTransformBindingSchema).optional(),
+    outputVariable: z.string().optional(),
+    functionRef: stepFunctionRefSchema.optional(),
   }),
   z.object({
     ...baseStepFields,
@@ -250,10 +253,13 @@ const leafStepSchemas = [
     webrtcEmitterId: z.string().optional(),
     webrtcEmitterName: z.string().optional(),
     webrtcBindings: z.array(frontendTransformBindingSchema).optional(),
+    outputVariable: z.string().optional(),
+    functionRef: stepFunctionRefSchema.optional(),
   }),
   z.object({
     ...baseStepFields,
     type: z.literal("variable"),
+    outputVariable: z.string().optional(),
     variableOperation: z.enum(["declare", "mutate"]).optional(),
     declarationKind: z.enum(["const", "let"]).optional(),
     variableOperator: z.enum(["=", "+=", "-=", "push"]).optional(),
@@ -288,6 +294,7 @@ function createFrontendActionStepSchema(depth: number): z.ZodTypeAny {
     z.object({
       ...baseStepFields,
       type: z.literal("auth"),
+      authNodeId: z.string().optional(),
       authOperation: z
         .enum([
           "signOut",

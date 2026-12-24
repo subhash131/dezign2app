@@ -59,6 +59,7 @@ function makeBaseState(
     canvasStateContext: "",
     canvasSnapshot: null,
     canvasRevision: undefined,
+    webPageSliceCache: {},
     requirements: DEFAULT_REQUIREMENTS,
     implementationPlan: DEFAULT_PLAN,
     phase: 1,

@@ -298,6 +298,7 @@ const CREATE_UPDATE_TOOLS = new Set([
   "upsert_web_page_section",
   "add_web_page_action",
   "upsert_web_page_action",
+  "upsert_web_page_hook",
   "upsert_web_page_state",
   "upsert_web_page_component",
   "rename_web_page_action",
@@ -328,6 +329,7 @@ const CREATE_UPDATE_TOOLS = new Set([
 const DELETE_TOOLS = new Set([
   "remove_web_page_component",
   "remove_web_page_action",
+  "remove_web_page_hook",
   "remove_graph_element",
   "delete_graph_edge",
   "delete_edge",
@@ -425,6 +427,8 @@ function isStepOperationMatchedByTool(
   }
   if (
     LOCAL_STATE_OR_HOOK_STEP_RE.test(title) &&
+    toolName !== "upsert_web_page_hook" &&
+    toolName !== "remove_web_page_hook" &&
     toolName !== "upsert_web_page_section" &&
     toolName !== "upsert_web_page" &&
     toolName !== "upsert_web_page_state" &&

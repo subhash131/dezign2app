@@ -645,7 +645,15 @@ function sanitizeActionStepRoutes(
         nextStep.targetRoute = sanitizedNav.route;
       }
     }
-    for (const nestedKey of ["thenSteps", "elseSteps", "onSuccessSteps", "onErrorSteps"] as const) {
+    for (const nestedKey of [
+      "thenSteps",
+      "elseSteps",
+      "onSuccessSteps",
+      "onErrorSteps",
+      "loopSteps",
+      "trySteps",
+      "catchSteps",
+    ] as const) {
       if (Array.isArray(nextStep[nestedKey])) {
         nextStep[nestedKey] = sanitizeActionStepRoutes(
           nextStep[nestedKey] as InputActionSteps,
@@ -654,6 +662,21 @@ function sanitizeActionStepRoutes(
           userText,
         );
       }
+    }
+    if (Array.isArray(nextStep.parallelBranches)) {
+      nextStep.parallelBranches = nextStep.parallelBranches.map((branch) =>
+        isPlainObject(branch) && Array.isArray(branch.steps)
+          ? {
+              ...branch,
+              steps: sanitizeActionStepRoutes(
+                branch.steps as InputActionSteps,
+                nodes,
+                endpoints,
+                userText,
+              ),
+            }
+          : branch,
+      );
     }
     return nextStep as NonNullable<InputActionSteps>[number];
   });
@@ -765,7 +788,21 @@ export function buildSectionActions(params: {
       ...(act.targetRoute ? { targetRoute: act.targetRoute } : {}),
       ...(act.targetPageId ? { targetPageId: act.targetPageId } : {}),
       ...(act.mountConfig ? { mountConfig: act.mountConfig } : {}),
-      ...(act.effectConfig ? { effectConfig: act.effectConfig } : {}),
+      ...(act.effectConfig
+        ? {
+            effectConfig: {
+              ...act.effectConfig,
+              ...(Array.isArray(act.effectConfig.variableMappings)
+                ? {
+                    variableMappings: act.effectConfig.variableMappings.map((m) => ({
+                      ...m,
+                      id: m.id || generateCanvasId("evm"),
+                    })),
+                  }
+                : {}),
+            },
+          }
+        : {}),
       ...(act.intervalConfig ? { intervalConfig: act.intervalConfig } : {}),
       ...(act.paramChangeConfig ? { paramChangeConfig: act.paramChangeConfig } : {}),
       ...(act.unmountConfig ? { unmountConfig: act.unmountConfig } : {}),

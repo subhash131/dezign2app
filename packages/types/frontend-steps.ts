@@ -294,6 +294,9 @@ export type FrontendActionStepLike = Omit<
   | "elseSteps"
   | "onSuccessSteps"
   | "onErrorSteps"
+  | "loopSteps"
+  | "trySteps"
+  | "catchSteps"
   | "requestBindings"
   | "stateValueSource"
   | "functionRef"
@@ -313,6 +316,9 @@ export type FrontendActionStepLike = Omit<
   elseSteps?: FrontendActionStepLike[];
   onSuccessSteps?: FrontendActionStepLike[];
   onErrorSteps?: FrontendActionStepLike[];
+  loopSteps?: FrontendActionStepLike[];
+  trySteps?: FrontendActionStepLike[];
+  catchSteps?: FrontendActionStepLike[];
   [key: string]: unknown;
 };
 

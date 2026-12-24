@@ -15,13 +15,11 @@ import { isPlainObject, readPlainObjectArray } from "../helpers";
 import { detectAuthPageDomainPollution } from "./authPageGuard";
 import { resolveTargetWebPage } from "./sectionHelpers";
 import {
-  normalizeActionStepItem,
-  parseJsonIfString,
+  normalizeWebPageActionObject,
   pickNonEmptyString,
   stripNullishFields,
   webPageActionInputSchema,
 } from "./sectionInputNormalization";
-import { normalizeWebPageActionTriggerEvent } from "./webPageActionConvention";
 import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import {
   buildSectionActions,
@@ -52,17 +50,7 @@ function normalizeUpsertWebPageActionInput(raw: unknown): unknown {
     next.webPageId,
   );
   if (pageRef) next.webPageNodeId = pageRef;
-  const actionName = pickNonEmptyString(next.name, next.actionName, next.title);
-  if (actionName) next.name = actionName;
-  const trigger = pickNonEmptyString(next.event, next.trigger, next.eventName, next.on);
-  if (trigger) next.event = normalizeWebPageActionTriggerEvent(trigger) ?? trigger;
-
-  let rawSteps = parseJsonIfString(next.actionSteps ?? next.steps);
-  if (isPlainObject(rawSteps)) rawSteps = [rawSteps];
-  if (Array.isArray(rawSteps)) {
-    next.actionSteps = rawSteps.map(normalizeActionStepItem);
-  }
-  return next;
+  return normalizeWebPageActionObject(next);
 }
 
 /**

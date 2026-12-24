@@ -3,7 +3,7 @@ import { AIMessage, ToolMessage } from "@langchain/core/messages";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { logger } from "@workspace/logger";
 import type { SupportedChatModel } from "../../llmFactory";
-import { GraphAnnotation } from "../../state";
+import { type CachedWebPageSlices, GraphAnnotation } from "../../state";
 import { allTools, expandToolCallsWithActionGenerators } from "../../tools";
 import { auditCanvasDomainTool } from "./chat";
 import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
@@ -69,6 +69,7 @@ export function createToolExecutorNode(generatorLlm?: SupportedChatModel) {
     logger.info(
       `[customToolNode] Executing ${numCalls} tool call(s): ${expandedToolCalls.map((c) => `${c.name}(keys=[${Object.keys(c.args || {}).join(",")}])`).join("; ")}`,
     );
+    const hydratedSliceUpdates: Record<string, CachedWebPageSlices> = {};
     const result = (await toolNode.invoke(
       { messages: [executionMessage] },
       {
@@ -76,6 +77,9 @@ export function createToolExecutorNode(generatorLlm?: SupportedChatModel) {
         configurable: {
           ...(config?.configurable || {}),
           state,
+          onWebPageSliceHydrated: (nodeId: string, entry: CachedWebPageSlices) => {
+            hydratedSliceUpdates[nodeId] = entry;
+          },
         },
       },
     )) as { messages?: unknown[] };
@@ -163,6 +167,7 @@ export function createToolExecutorNode(generatorLlm?: SupportedChatModel) {
               ? { canvasRevision: fresh.revision }
               : {}),
             canvasStateContext: formatSnapshotCanvasState(fresh.snapshot),
+            webPageSliceCache: {},
           };
         }
       } catch (err) {
@@ -170,6 +175,15 @@ export function createToolExecutorNode(generatorLlm?: SupportedChatModel) {
           `[customToolNode] Failed to refresh canvasSnapshot after tool mutation: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    } else if (hasMutatingSuccess) {
+      snapshotUpdate = { webPageSliceCache: {} };
+    } else if (Object.keys(hydratedSliceUpdates).length > 0) {
+      snapshotUpdate = {
+        webPageSliceCache: {
+          ...(state.webPageSliceCache ?? {}),
+          ...hydratedSliceUpdates,
+        },
+      };
     }
 
     return { ...result, messages, toolCallCount: numCalls, ...snapshotUpdate };

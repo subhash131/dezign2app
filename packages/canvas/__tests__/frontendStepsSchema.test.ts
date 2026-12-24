@@ -119,4 +119,68 @@ describe("frontendActionStepSchema", () => {
     });
     expect(valid.success).toBe(true);
   });
+
+  it("validates outputVariable, functionRef, and authNodeId fields emitted by WebPageEventConfig", () => {
+    const steps = [
+      {
+        id: "s-hook",
+        order: 1,
+        type: "hook_call",
+        hookNodeId: "hook-1",
+        hookCallMode: "call",
+        outputVariable: "hookResult",
+      },
+      {
+        id: "s-var",
+        order: 2,
+        type: "variable",
+        variableOperation: "declare",
+        declarationKind: "const",
+        outputVariable: "myVar",
+        variableSource: { kind: "literal", value: "hello" },
+      },
+      {
+        id: "s-ws",
+        order: 3,
+        type: "websocket_emit",
+        websocketNodeId: "ws-1",
+        websocketEmitterId: "em-1",
+        websocketEmitterName: "chat.send",
+        outputVariable: "wsEmitResult",
+        functionRef: {
+          name: "emitChatSend",
+          importPath: "@/lib/ws-emitters",
+          isGlobal: false,
+          inputSchema: [{ name: "text", type: "string", required: true }],
+        },
+        websocketBindings: [{ argName: "text", source: { kind: "literal", value: "hi" } }],
+      },
+      {
+        id: "s-rtc",
+        order: 4,
+        type: "webrtc_emit",
+        webrtcNodeId: "rtc-1",
+        webrtcEmitterId: "em-2",
+        webrtcEmitterName: "signal.offer",
+        outputVariable: "rtcEmitResult",
+        functionRef: {
+          name: "emitSignalOffer",
+          importPath: "@/lib/rtc-emitters",
+          isGlobal: false,
+        },
+      },
+      {
+        id: "s-auth",
+        order: 5,
+        type: "auth",
+        authNodeId: "auth-1",
+        authOperation: "signOut",
+      },
+    ];
+
+    for (const step of steps) {
+      const parsed = frontendActionStepSchema.safeParse(step);
+      expect(parsed.success).toBe(true);
+    }
+  });
 });

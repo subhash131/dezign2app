@@ -98,6 +98,15 @@ const functionSchemaFieldConvexValidator = v.object({
   description: v.optional(v.string()),
 });
 
+const stepFunctionRefConvexValidator = v.object({
+  name: v.string(),
+  importPath: v.string(),
+  signature: v.optional(v.string()),
+  isGlobal: v.optional(v.boolean()),
+  inputSchema: v.optional(v.array(functionSchemaFieldConvexValidator)),
+  returnSchema: v.optional(v.array(functionSchemaFieldConvexValidator)),
+});
+
 const leafStepValidators = [
   v.object({
     ...baseStepFields,
@@ -157,6 +166,7 @@ const leafStepValidators = [
     hookActionName: v.optional(v.string()),
     hookValueSource: v.optional(frontendFieldSourceConvexValidator),
     hookBindings: v.optional(v.array(frontendTransformBindingConvexValidator)),
+    outputVariable: v.optional(v.string()),
   }),
   v.object({
     ...baseStepFields,
@@ -242,16 +252,7 @@ const leafStepValidators = [
     transformerRefNodeId: v.optional(v.string()),
     transformerName: v.optional(v.string()),
     outputVariable: v.optional(v.string()),
-    functionRef: v.optional(
-      v.object({
-        name: v.string(),
-        importPath: v.string(),
-        signature: v.optional(v.string()),
-        isGlobal: v.optional(v.boolean()),
-        inputSchema: v.optional(v.array(functionSchemaFieldConvexValidator)),
-        returnSchema: v.optional(v.array(functionSchemaFieldConvexValidator)),
-      }),
-    ),
+    functionRef: v.optional(stepFunctionRefConvexValidator),
     transformBindings: v.optional(
       v.array(frontendTransformBindingConvexValidator),
     ),
@@ -287,6 +288,8 @@ const leafStepValidators = [
     websocketBindings: v.optional(
       v.array(frontendTransformBindingConvexValidator),
     ),
+    outputVariable: v.optional(v.string()),
+    functionRef: v.optional(stepFunctionRefConvexValidator),
   }),
   v.object({
     ...baseStepFields,
@@ -295,10 +298,13 @@ const leafStepValidators = [
     webrtcEmitterId: v.optional(v.string()),
     webrtcEmitterName: v.optional(v.string()),
     webrtcBindings: v.optional(v.array(frontendTransformBindingConvexValidator)),
+    outputVariable: v.optional(v.string()),
+    functionRef: v.optional(stepFunctionRefConvexValidator),
   }),
   v.object({
     ...baseStepFields,
     type: v.literal("variable"),
+    outputVariable: v.optional(v.string()),
     variableOperation: v.optional(
       v.union(v.literal("declare"), v.literal("mutate")),
     ),
@@ -348,6 +354,7 @@ function createFrontendActionStepValidator(depth: number): GenericValidator {
     v.object({
       ...baseStepFields,
       type: v.literal("auth"),
+      authNodeId: v.optional(v.string()),
       authOperation: v.optional(
         v.union(
           v.literal("signOut"),

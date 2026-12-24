@@ -298,16 +298,30 @@ export function buildNumberedStepParts(
   steps:
     | Array<{ id?: string; label?: string; name?: string; type?: string }>
     | undefined,
+  options?: {
+    kind?: string;
+    meta?: Record<string, string>;
+  },
 ): MentionPartItem[] {
+  const partKind = options?.kind ?? "step";
   return (steps ?? []).map((step, idx) => {
     const labelText = step.label || step.name || step.type || `Step ${idx + 1}`;
+    const stepId = step.id || `${prefixId}-step-${idx}`;
     return makePart(
-      step.id || `${prefixId}-step-${idx}`,
+      stepId,
       `${idx + 1}. ${labelText}`,
-      "step",
+      partKind,
       {
         slug: `${idx + 1}-${labelText}`,
         detail: step.type ?? "step",
+        ...(options?.meta || step.id
+          ? {
+              meta: {
+                ...(options?.meta ?? {}),
+                ...(step.id ? { stepId: step.id } : {}),
+              },
+            }
+          : {}),
       },
     );
   });

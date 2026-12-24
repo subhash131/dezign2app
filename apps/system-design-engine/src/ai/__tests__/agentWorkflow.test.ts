@@ -108,6 +108,7 @@ function makeTestState(
     canvasStateContext: "",
     canvasSnapshot: null,
     canvasRevision: undefined,
+    webPageSliceCache: {},
     referencedEntities: [],
     phase: 1,
     priorPhasesContext: "",

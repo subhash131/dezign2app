@@ -52,7 +52,10 @@ function buildHookItemPart(
     children.push(
       makePart(`${prefixId}-steps`, "Action Steps", "section", {
         detail: formatCount(hook.actionSteps.length, "step"),
-        children: buildNumberedStepParts(`${prefixId}-st`, hook.actionSteps),
+        children: buildNumberedStepParts(`${prefixId}-st`, hook.actionSteps, {
+          kind: "action_step",
+          meta: { hookId: hook.id, ...(extraMeta ?? {}) },
+        }),
       }),
     );
   }
@@ -60,7 +63,10 @@ function buildHookItemPart(
     children.push(
       makePart(`${prefixId}-cleanup`, "Cleanup Steps", "section", {
         detail: formatCount(hook.cleanupSteps.length, "step"),
-        children: buildNumberedStepParts(`${prefixId}-cl`, hook.cleanupSteps),
+        children: buildNumberedStepParts(`${prefixId}-cl`, hook.cleanupSteps, {
+          kind: "action_step",
+          meta: { hookId: hook.id, ...(extraMeta ?? {}) },
+        }),
       }),
     );
   }
@@ -196,7 +202,11 @@ export function buildWebPageChildren(
             actChildren.push(
               makePart(`${act.id}-steps`, "Action Steps", "section", {
                 detail: `${actSteps.length} steps`,
-                children: buildNumberedStepParts(`${act.id}-st`, actSteps),
+                meta: { sectionId: sec.id, actionId: act.id },
+                children: buildNumberedStepParts(`${act.id}-st`, actSteps, {
+                  kind: "action_step",
+                  meta: { sectionId: sec.id, actionId: act.id },
+                }),
               }),
             );
           }
@@ -309,6 +319,7 @@ export function buildWebPageChildren(
               "component",
               {
                 detail: comp.componentType,
+                meta: { sectionId: sec.id, componentId: comp.id },
                 children: (comp.elements ?? []).map((el, eIdx) =>
                   makePart(
                     el.id || `${comp.id}-el-${eIdx}`,
@@ -381,7 +392,10 @@ export function buildWebPageChildren(
       detail: pageEvents.length > 0 ? formatCount(pageEvents.length, "event") : "empty",
       children: pageEvents.map((ev, idx) => {
         const evChildren: MentionPartItem[] = [
-          ...buildNumberedStepParts(`${ev.id}-st`, ev.actionSteps ?? []),
+          ...buildNumberedStepParts(`${ev.id}-st`, ev.actionSteps ?? [], {
+            kind: "action_step",
+            meta: { eventId: ev.id },
+          }),
         ];
         const evStoreCases = testCases.filter(
           (tc) => tc.targetEventId === ev.id,

@@ -31,6 +31,7 @@ function makeBaseState(messages: Array<HumanMessage | AIMessage>): typeof GraphA
     canvasStateContext: "",
     canvasSnapshot: null,
     canvasRevision: undefined,
+    webPageSliceCache: {},
     requirements: DEFAULT_REQUIREMENTS,
     implementationPlan: DEFAULT_PLAN,
     phase: 1,

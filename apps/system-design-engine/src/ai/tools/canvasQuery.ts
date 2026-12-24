@@ -776,6 +776,7 @@ async function resolveFreshSnapshotWithState(config: {
 }): Promise<{
   state: typeof GraphAnnotation.State;
   snapshot: FetchedCanvasElements;
+  revision?: number;
 }> {
   const state = config.configurable?.state as
     | typeof GraphAnnotation.State
@@ -788,6 +789,7 @@ async function resolveFreshSnapshotWithState(config: {
   });
   return {
     state,
+    revision: fresh.revision ?? state.canvasRevision,
     snapshot: fresh.snapshot ?? {
       rawNodes: [],
       rawEdges: [],
@@ -1391,7 +1393,7 @@ function createWebPageSliceTool(params: {
 }) {
   return tool(
     async (input, config) => {
-      const { state, snapshot } = await resolveFreshSnapshotWithState(config);
+      const { state, snapshot, revision } = await resolveFreshSnapshotWithState(config);
       const rawRef = unwrapRawNodeId(input.webPageNodeId);
       const lowerRef = rawRef.toLowerCase();
       const targetNode = snapshot.rawNodes.find((n) => {
@@ -1406,11 +1408,18 @@ function createWebPageSliceTool(params: {
       if (!targetNode) {
         return `No WebPage node found matching "${rawRef}".`;
       }
+      const onHydrated = (config?.configurable as Record<string, unknown> | undefined)
+        ?.onWebPageSliceHydrated as
+        | ((nodeId: string, entry: import("../state").CachedWebPageSlices) => void)
+        | undefined;
       return fetchAndFormatWebPageSlice({
         convex: state.convexUrl ? getConvexClient(state) : null,
         projectId: state.projectId,
         node: targetNode,
         slice: params.slice,
+        cache: state.webPageSliceCache,
+        revision,
+        onHydrated,
         filter: {
           sectionId: input.sectionId,
           sectionNames: input.sectionNames,

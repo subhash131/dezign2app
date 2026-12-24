@@ -626,9 +626,17 @@ export function configureHookCallStep(
           : rawBindings
       : undefined;
 
+  const fallbackHookNodeId =
+    resolvedHookNodeId ||
+    (ctx.sectionId
+      ? `local:section:${ctx.sectionId}`
+      : ctx.pageNodeId
+        ? `local:page:${ctx.pageNodeId}`
+        : "");
+
   const nextStep: FrontendActionStepLike = {
     ...step,
-    ...(resolvedHookNodeId ? { hookNodeId: resolvedHookNodeId } : {}),
+    hookNodeId: fallbackHookNodeId,
     ...(resolvedHook?.id ? { hookId: resolvedHook.id } : {}),
     ...(effectiveHookName ? { hookName: effectiveHookName } : {}),
     ...(effectiveHookType ? { hookType: effectiveHookType } : {}),
