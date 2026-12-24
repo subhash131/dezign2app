@@ -32,6 +32,11 @@ import {
   connectHookEdgeTool,
   connectStateStoreEdgeTool,
   connectTypeReferenceEdgeTool,
+  getWebPageActionsTool,
+  getWebPageComponentsTool,
+  getWebPageHooksTool,
+  getWebPageRealtimeTool,
+  getWebPageSectionsTool,
   inspectCanvasGraphTool,
   inspectStudioComponentsTool,
   inspectStudioTreeTool,
@@ -55,6 +60,7 @@ import {
   upsertWebPageStateTool,
   upsertWebPageTool,
 } from "../../tools";
+import { hydrateSnapshotWebPagesById } from "../../tools/gateway-and-auth/web-page/webPageReadHelpers";
 import {
   auditAuthWebPageStructure,
   detectAuthPageDomainPollution,
@@ -128,6 +134,7 @@ export const WEBPAGE_SUBAGENT_CONFIGS: Record<
 - \`${BACKEND_NODE_PAGE_REF}\`: { targetPageId: string; label?: string; description?: string }`,
     tools: [
       inspectCanvasGraphTool,
+      getWebPageSectionsTool,
       upsertWebPageTool,
       upsertPageRefTool,
       patchNodeDataTool,
@@ -154,6 +161,8 @@ STRICT RULES:
 - \`${BACKEND_NODE_HOOK}\` (\`upsert_custom_hook\`): { nodeId?, scope: "app" | "zone", zoneId?, hookName, hookType: "custom" | "useSyncExternalStore" | "useContext", returnType?, actionSteps?: [{ type: "define_hook" | "api_call" | "transform" | "state_mutation", ... }] }`,
     tools: [
       inspectCanvasGraphTool,
+      getWebPageHooksTool,
+      getWebPageSectionsTool,
       upsertCustomHookTool,
       connectHookEdgeTool,
       upsertWebPageTool,
@@ -162,9 +171,10 @@ STRICT RULES:
     systemPrompt: `You are the **WebPage Hooks Subagent** (\`WebPageLocalHooksSection\`, \`SectionHooksTab\`, and \`HookConfig.tsx\`).
 You own ONLY React hooks for \`${BACKEND_NODE_WEB_PAGE}\`: page-scoped \`localHooks[]\`, section-scoped \`localHooks[]\` / \`hookRefs[]\`, and shared App/Zone \`${BACKEND_NODE_HOOK}\` (\`upsert_custom_hook\` + \`connect_hook_edge\`).
 STRICT RULES:
-1. **Default to \`section.localHooks[]\` / \`page.localHooks[]\` (\`renderMode: "client"\`)**: ALWAYS use built-in React hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, and \`useContext\`) on \`WebPageNode\` for all simple state updates, form inputs (\`email\`, \`password\`, \`confirmPassword\`, \`displayName\`, \`name\`), validation/submission flags (\`isSubmitting\`, \`error\`), modal/dropdown toggles (\`isOpen\`), drafts, refs, and derived values. Use clean variable names (e.g. \`"email"\`, \`"password"\`, NOT \`"useEmail"\`/\`"usePassword"\`). Note: sections do NOT inherit page-local hooks, so put form/section hooks on \`section.localHooks[]\`.
-2. **Shared \`HookNode\` (\`upsert_custom_hook\`, \`scope: "app" | "zone"\`, \`hookType: "custom" | "useSyncExternalStore" | "useContext"\`)**: Use **ONLY** for **complex, reusable custom hooks** (multi-step logic, external store subscriptions, context providers, or custom hooks with internal hooks/effects/API calls) genuinely shared across multiple pages/sections — NEVER create a \`HookNode\` for simple single-field state wrappers like \`useEmail\`, \`usePassword\`, \`useError\`, or \`useLoading\`. When a shared hook IS warranted, wire it via \`connect_hook_edge\` (\`hook-out-<hookId>\` -> \`section-hook-in:<sectionId>:<hookId>\`).
-3. Do NOT put cross-page shared application state (like \`useAuthStore\`, \`useLayoutStore\`, \`useChatStore\`) in \`localHooks[]\` — that belongs to \`stateAndTypes\`. Do NOT touch \`actions[]\` or \`componentBindings[]\`.`,
+1. **Inspect on demand & filter appropriately**: Call \`get_webpage_hooks\` (and \`get_webpage_sections\` if needed) before assuming hooks are missing. If the task targets 1–3 specific hooks or sections, pass \`names\` / \`search\` / \`sectionNames\`; if the task asks for all hooks / all hook state vars, pass \`includeAll: true\`. When dispatched only to inspect hooks, report the exact \`sectionId\`, \`id\`, \`name\`, \`hookType\`, and \`setterName\` concisely and stop without mutating.
+2. **Default to \`section.localHooks[]\` / \`page.localHooks[]\` (\`renderMode: "client"\`)**: ALWAYS use built-in React hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, and \`useContext\`) on \`WebPageNode\` for all simple state updates, form inputs (\`email\`, \`password\`, \`confirmPassword\`, \`displayName\`, \`name\`), validation/submission flags (\`isSubmitting\`, \`error\`), modal/dropdown toggles (\`isOpen\`), drafts, refs, and derived values. Use clean variable names (e.g. \`"email"\`, \`"password"\`, NOT \`"useEmail"\`/\`"usePassword"\`). Note: sections do NOT inherit page-local hooks, so put form/section hooks on \`section.localHooks[]\`.
+3. **Shared \`HookNode\` (\`upsert_custom_hook\`, \`scope: "app" | "zone"\`, \`hookType: "custom" | "useSyncExternalStore" | "useContext"\`)**: Use **ONLY** for **complex, reusable custom hooks** (multi-step logic, external store subscriptions, context providers, or custom hooks with internal hooks/effects/API calls) genuinely shared across multiple pages/sections — NEVER create a \`HookNode\` for simple single-field state wrappers like \`useEmail\`, \`usePassword\`, \`useError\`, or \`useLoading\`. When a shared hook IS warranted, wire it via \`connect_hook_edge\` (\`hook-out-<hookId>\` -> \`section-hook-in:<sectionId>:<hookId>\`).
+4. Do NOT put cross-page shared application state (like \`useAuthStore\`, \`useLayoutStore\`, \`useChatStore\`) in \`localHooks[]\` — that belongs to \`stateAndTypes\`. Do NOT touch \`actions[]\` or \`componentBindings[]\`.`,
   },
 
   stateAndTypes: {
@@ -201,6 +211,7 @@ STRICT RULES:
     schemaSlice: `- \`${BACKEND_NODE_WEB_PAGE}.sections[]\` (Shell fields via \`upsert_web_page_section\`): { sectionId?, name, description?, renderMode?: "server" | "client", loadStrategy?: "eager" | "dynamic" | "dynamic-no-ssr", libraries?: string[], uiPrompt?: string, images?: string[], primaryImageUrl?: string }`,
     tools: [
       inspectCanvasGraphTool,
+      getWebPageSectionsTool,
       upsertWebPageSectionTool,
     ],
     systemPrompt: `You are the **WebPage Section Shell Subagent** (\`WebPageSectionConfig.tsx\` → General, Dependencies, and UI Design tabs).
@@ -220,6 +231,7 @@ STRICT RULES:
     schemaSlice: `- \`${BACKEND_NODE_WEB_PAGE}.sections[].stateObjects[]\` (\`upsert_web_page_state\`): { webPageNodeId, sectionId?, sectionName?, id?, name, type, isArray?, defaultValue?, description?, storeId?, storeName?, fieldId?, customTypeId?, renderConfig?: { enabled?, component?, variant?, label?, prefix?, suffix?, fallbackText?, formatter? } }`,
     tools: [
       inspectCanvasGraphTool,
+      getWebPageSectionsTool,
       upsertWebPageStateTool,
       upsertWebPageSectionTool,
       connectStateStoreEdgeTool,
@@ -241,6 +253,8 @@ STRICT RULES:
     schemaSlice: `- \`${BACKEND_NODE_WEB_PAGE}.sections[].componentBindings[]\` (\`upsert_web_page_component\` / \`remove_web_page_component\`): { webPageNodeId, sectionId?, id?, name?, label?, component, variant?, stateName? (matches stateObjects[] OR localHooks[]), valueSourceType?: "store" | "local", valueStoreName?, disabledStateName?, disabledStoreName?, loadingStateName?, loadingStoreName?, actionName?, triggerEvent?, visibilityRule?: { mode: "always" | "state_truthy" | "state_falsy" | "equals" | "not_equals" | "expression", stateName?, storeName?, compareValue?, expression?, studioHidden? }, elements?: ComponentElementBinding[], propMappings?: { labelBinding?, valueBinding?, onChangeActionId?, buttonSize?, extraProps?, sidebar*?, topbar*?, chat*? } }`,
     tools: [
       inspectCanvasGraphTool,
+      getWebPageComponentsTool,
+      getWebPageSectionsTool,
       upsertWebPageComponentTool,
       removeWebPageComponentTool,
     ],
@@ -248,7 +262,7 @@ STRICT RULES:
 You own ONLY \`section.componentBindings[]\` (single components or multi-element \`elements[]\`, Shadcn props, state/hook bindings, action bindings, and \`visibilityRule\`).
 STRICT RULES:
 1. Prefer \`upsert_web_page_component\` so sibling actions, hooks, and states stay untouched; use \`remove_web_page_component\` to delete bindings.
-2. Inspect the section first so \`stateName\` matches an existing \`stateObjects[].name\` OR \`localHooks[].name\` (NEVER bind \`stateName\`/\`valueStateName\` on \`button\`), and \`actionName\` matches an existing \`actions[].name\`. **NEVER put a raw hook UUID (\`hook-...\`) or state UUID (\`st-...\`) in \`stateName\`, \`valueStateName\`, or \`propMappings.valueBinding\`** — always use the hook/state **variable name** (e.g. \`"email"\`, \`"password"\`). For section-local hooks, set \`valueSourceType: "local"\`, \`stateName: "<hookName>"\`, \`propMappings: { valueBinding: "<hookName>", valueStoreId: "local:section:<sectionId>", valueStoreName: "<sectionName> Hooks" }\` so the editor binds the variable cleanly instead of rendering an Expression UUID.
+2. Inspect the section first with \`get_webpage_components\` / \`get_webpage_sections\` (passing \`names\`/\`search\`/\`sectionNames\` for 1–3 targets or \`includeAll: true\` when all bindings are needed) so \`stateName\` matches an existing \`stateObjects[].name\` OR \`localHooks[].name\` (NEVER bind \`stateName\`/\`valueStateName\` on \`button\`), and \`actionName\` matches an existing \`actions[].name\`. **NEVER put a raw hook UUID (\`hook-...\`) or state UUID (\`st-...\`) in \`stateName\`, \`valueStateName\`, or \`propMappings.valueBinding\`** — always use the hook/state **variable name** (e.g. \`"email"\`, \`"password"\`). For section-local hooks, set \`valueSourceType: "local"\`, \`stateName: "<hookName>"\`, \`propMappings: { valueBinding: "<hookName>", valueStoreId: "local:section:<sectionId>", valueStoreName: "<sectionName> Hooks" }\` so the editor binds the variable cleanly instead of rendering an Expression UUID.
 3. Use PascalCase component names (e.g. \`EmailInput\`, \`SignupCard\`, \`SubmitButton\`). Set \`triggerEvent: "change"\` on inputs/selects/switches and \`"click"\` on buttons.
 4. On auth pages (\`/login\`, \`/signup\`, \`/register\`), bind actual \`input\` components to form fields (email, password, confirmPassword, displayName) — never placeholder cards alone.`,
   },
@@ -262,6 +276,9 @@ STRICT RULES:
     schemaSlice: `- \`${BACKEND_NODE_WEB_PAGE}.sections[].actions[]\` (\`upsert_web_page_action\` / \`add_web_page_action\` / \`rename_web_page_action\` / \`remove_web_page_action\`): { webPageNodeId, sectionId?, id?, name, event: "onMount" | "unmount" | "effect" | "interval" | "paramChange" | "visibilityChange" | "beforeUnload" | "click" | "submit" | "change" | "input" | "focus" | "blur" | "hover" | "drag" | "dblclick" | "keydown" | "keyup" | "mouseenter" | "mouseleave" | "navigateToPage" | "sse" | "websocket" | "webrtc" | "polling", eventHandlerConfig?: { preventDefault?, stopPropagation?, stopImmediatePropagation?, capture?, passive?, once?, onlySelf?, primaryButtonOnly?, ignoreWhilePending?, ignoreComposing?, keyFilter?, modifiers?, defaultTargetRef? }, timingConfig?: { mode: "none" | "debounce" | "throttle", delayMs: number }, navigationType?, navigationCondition?, conditionCode?, targetRoute?, targetPageId?, mountConfig?, effectConfig?, intervalConfig?, paramChangeConfig?, unmountConfig?, sseConfig?, wsConfig?, webRtcConfig?, pollingConfig?, actionSteps: [{ type: "api_call" | "auth" | "state_mutation" | "hook_call" | "navigation" | "notification" | "reset_form" | "update_query_params" | "transform" | "browser_storage" | "storage_put" | "websocket_emit" | "webrtc_emit" | "condition" | "loop" | "parallel" | "try_catch" | "variable" | "early_return", ... }] }`,
     tools: [
       inspectCanvasGraphTool,
+      getWebPageActionsTool,
+      getWebPageHooksTool,
+      getWebPageSectionsTool,
       upsertWebPageActionTool,
       addWebPageActionTool,
       renameWebPageActionTool,
@@ -271,7 +288,7 @@ STRICT RULES:
     systemPrompt: `You are the **WebPage Actions & Events Subagent** (\`WebPageEventConfig.tsx\` & \`SectionActionsTab\`).
 You own ONLY \`section.actions[]\` and their declarative \`actionSteps[]\`.
 STRICT RULES:
-1. **INSPECT THE SECTION FIRST** with \`get_node_details\` or \`traverse_canvas_graph\` so you see exact \`sectionId\`, existing \`localHooks[]\`, \`stateObjects[]\`, \`actions[]\`, and Service endpoints. NEVER invent IDs or copy actions from other pages.
+1. **INSPECT THE SECTION SLICE FIRST** with \`get_webpage_actions\` (and \`get_webpage_hooks\` / \`get_webpage_sections\` if not already provided by the architect) so you see exact \`sectionId\`, existing \`localHooks[]\`, \`stateObjects[]\`, \`actions[]\`, and Service endpoints. Filter with \`names\` / \`search\` / \`sectionNames\` when targeting 1–3 items, or pass \`includeAll: true\` when the request asks for all items/hooks/actions. NEVER invent IDs or copy actions from other pages.
 2. **PICK THE EXACT \`event\` TRIGGER — NEVER DEFAULT \`onChange\`/\`input\` TO \`"click"\`!**
    - Input/select/switch updates (\`onChangeEmail\`, \`onChangePassword\`, etc.): \`event: "change"\` (or \`"input"\`) with \`hook_call\` (\`hookNodeId: "local:section:<sectionId>"\`, \`hookName\`, \`hookCallMode: "setter"\`, \`hookSetterName\`, \`hookValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\`, or \`propPath: "checked"\` for checkboxes/switches) for local \`useState\`/\`useReducer\` hooks, OR \`state_mutation\` (\`stateTargetKind: "store"\`, \`stateStoreNodeId\`, \`stateKey\`, \`stateUpdateType: "set"\`, \`stateValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\`) for shared Zustand stores. For \`useReducer\` hooks use \`hookCallMode: "dispatch"\` + \`hookActionName\`; for custom hooks use \`hookCallMode: "call"\` + \`hookBindings[]\` + optional \`outputVariable\`. **NEVER use \`api_call\` or \`/api/auth/*\` for state updates or onChange handlers!**
    - **Form submits / auth buttons on \`/login\`, \`/signup\`, \`/register\`**: \`event: "submit"\` or \`"click"\` with declarative \`type: "auth"\` (\`authOperation: "signInEmail" | "signUpEmail" | "signOut" | "signInSocial"\`). NEVER use \`hook_call\` for auth operations like \`signInEmail\`/\`signUpEmail\`, and NEVER create duplicate auth submit actions or \`api_call\` to \`/api/auth/*\`.
@@ -295,6 +312,7 @@ STRICT RULES:
     schemaSlice: `- \`${BACKEND_NODE_WEB_PAGE}.realtimeConnections[]\` (\`configure_web_page_realtime_and_cleanup\`): [{ id?, protocol: "SSE" | "WEBSOCKET" | "WEBRTC" | "POLLING" | "API_PUSH", eventName?, room?, pollingIntervalMs?, streamUrl?, description?, websocketNodeId?, webrtcNodeId?, mediaMode?, enableDataChannel?, enableMic?, enableSpeaker?, enableCamera?, enableScreenShare?, enableRemoteVideo?, iceServerUrl?, isLangGraph?, langGraphStreamModes?, langGraphStreamingFields?, langGraphStreamIncludeReasoning?, langGraphTargetNodeId?, subscriptionBindings?, actionSteps? }]`,
     tools: [
       inspectCanvasGraphTool,
+      getWebPageRealtimeTool,
       configureWebPageRealtimeAndCleanupTool,
     ],
     systemPrompt: `You are the **WebPage Realtime Connections Subagent** (\`WebPageRealtimeConnectionConfig.tsx\`).
@@ -313,6 +331,7 @@ RULES:
     schemaSlice: `- \`${BACKEND_NODE_WEB_PAGE}\` (\`configure_web_page_realtime_and_cleanup\`): { webPageNodeId, websocketEnabled?: boolean, websocketListeners?: [{ id?, websocketNodeId?, websocketListenerId?, eventName?, description? }], clearWebsocketListeners?: boolean }`,
     tools: [
       inspectCanvasGraphTool,
+      getWebPageRealtimeTool,
       configureWebPageRealtimeAndCleanupTool,
     ],
     systemPrompt: `You are the **WebPage WebSocket Listener Subagent** (\`WebPageWebSocketListenerConfig.tsx\`).
@@ -331,6 +350,7 @@ RULES:
     schemaSlice: `- \`${BACKEND_NODE_WEB_PAGE}\` (\`configure_web_page_realtime_and_cleanup\`): { webPageNodeId, webrtcEnabled?: boolean, webrtcListeners?: [{ id?, webrtcNodeId?, webrtcListenerId?, eventName?, description? }], clearWebrtcListeners?: boolean }`,
     tools: [
       inspectCanvasGraphTool,
+      getWebPageRealtimeTool,
       configureWebPageRealtimeAndCleanupTool,
     ],
     systemPrompt: `You are the **WebPage WebRTC Listener Subagent** (\`WebPageWebRtcListenerConfig.tsx\`).
@@ -349,6 +369,7 @@ RULES:
     schemaSlice: `- \`${BACKEND_NODE_WEB_PAGE}.unmountCleanup\` (\`configure_web_page_realtime_and_cleanup\`): { webPageNodeId, unmountCleanup: { enabled?: boolean, resetStoreIds?: string[], resetStoreNames?: string[], resetFields?: [{ storeId?, storeName?, fieldId?, fieldName }], actionSteps?: FrontendActionStep[], keepalive?: boolean } }`,
     tools: [
       inspectCanvasGraphTool,
+      getWebPageRealtimeTool,
       configureWebPageRealtimeAndCleanupTool,
     ],
     systemPrompt: `You are the **WebPage Unmount Cleanup Subagent** (\`WebPageUnmountCleanupSection.tsx\`).
@@ -635,10 +656,31 @@ async function runProgrammaticWebPageAudit(params: {
   snapshot?: Awaited<ReturnType<typeof fetchCanvasElements>>;
   targetNodeIds?: readonly string[];
   isDirectCanvasEdit?: boolean;
+  hydrateTargets?: boolean;
 }): Promise<WebPageAuditReport> {
-  const { state, snapshot, targetNodeIds, isDirectCanvasEdit } = params;
+  const { state, targetNodeIds, isDirectCanvasEdit, hydrateTargets } = params;
+  let snapshot = params.snapshot;
   if (!snapshot) {
     return { issues: [], sectionSummaryBlock: "", studioSummaryBlock: "" };
+  }
+
+  if (hydrateTargets && state.projectId && state.convexUrl) {
+    const webPageIds = snapshot.rawNodes
+      .filter(
+        (n) =>
+          n.type === "webPage" &&
+          (!targetNodeIds?.length || targetNodeIds.includes(n.nodeId)),
+      )
+      .map((n) => n.nodeId);
+    if (webPageIds.length > 0) {
+      snapshot = await hydrateSnapshotWebPagesById({
+        convex: getConvexClient(state),
+        projectId: state.projectId,
+        snapshot,
+        targetNodeIds: new Set(webPageIds),
+        force: true,
+      });
+    }
   }
 
   const { nodes, edges } = snapshotToCanvasRecords(snapshot);
@@ -1104,6 +1146,7 @@ ${step2Directive}
    - \`unmountCleanup\`: \`WebPageUnmountCleanupSection.tsx\` (page-level \`unmountCleanup\`)
    - \`studioDesign\`: Webpage Studio v2 UI (\`WebpageStudioWorkspace\`)
 3. Dispatch ONE subagent at a time with exact node IDs, routes, store/type names, and clear instructions.
+   - **ON-DEMAND INSPECTION & FILTERING**: \`Live Canvas Topology\` omits full \`webPage\` sections/hooks/actions/components until inspected. When the task needs existing hooks, actions, or components not yet shown in \`Completed WebPage Subagent Steps\`, first dispatch the relevant subagent in inspection mode (e.g. dispatch \`pageLocalHooks\` to inspect \`get_webpage_hooks\`) — instruct it to filter with \`names\`/\`search\`/\`sectionNames\` when the user asks about 1–3 specific items, or pass \`includeAll: true\` when the user asks for all/every item — and wait for its summary before dispatching \`actionsAndEvents\` or \`sectionComponents\`.
 ${step4Directive}
 
 Available Subagents:
@@ -1194,6 +1237,14 @@ Return ONLY valid JSON:
           break;
         }
 
+        const verifyAudit = await runProgrammaticWebPageAudit({
+          state,
+          snapshot,
+          targetNodeIds: task.targetNodeIds,
+          isDirectCanvasEdit: isTargetedDirectEdit,
+          hydrateTargets: true,
+        });
+
         await emitSubagentEventSafe(
           {
             phase: "start",
@@ -1205,11 +1256,11 @@ Return ONLY valid JSON:
           config,
         );
 
-        let verifyPassed = audit.issues.length === 0;
-        const missingItems = [...audit.issues];
+        let verifyPassed = verifyAudit.issues.length === 0;
+        const missingItems = [...verifyAudit.issues];
         let verifySummary =
-          audit.issues.length > 0
-            ? `Programmatic WebPage checks found ${audit.issues.length} issue(s).`
+          verifyAudit.issues.length > 0
+            ? `Programmatic WebPage checks found ${verifyAudit.issues.length} issue(s).`
             : "Programmatic WebPage checks passed.";
 
         const verifyCriteriaBlock = isTargetedDirectEdit
@@ -1234,10 +1285,10 @@ Completed Subagents:
 ${priorSummaries.length > 0 ? priorSummaries.map((s) => `- ${s}`).join("\n") : "- (none)"}
 
 Programmatic Audit Findings:
-${audit.issues.length > 0 ? audit.issues.map((i) => `- ${i}`).join("\n") : "- none"}
+${verifyAudit.issues.length > 0 ? verifyAudit.issues.map((i) => `- ${i}`).join("\n") : "- none"}
 
 Live Canvas Topology:
-${activeTopology}${audit.sectionSummaryBlock}${audit.studioSummaryBlock}
+${activeTopology}${verifyAudit.sectionSummaryBlock}${verifyAudit.studioSummaryBlock}
 
 Return ONLY valid JSON:
 {
@@ -1353,7 +1404,20 @@ Execute ONLY your subagent's responsibility using your focused tools. When your 
     );
     let hasMoreTools = getMessageToolCalls(response).length > 0;
 
-    if (!hasMoreTools && !returningFromTools && priorSummaries.length === 0) {
+    const isReadOnlyInspectionTask =
+      /\b(?:inspect|check|list|fetch|read[\s-]?only|report)\b/i.test(
+        activeSubagentInstruction,
+      ) &&
+      !/\b(?:create|add|update|upsert|edit|remove|delete|wire|bind|configure|set)\b/i.test(
+        activeSubagentInstruction,
+      );
+
+    if (
+      !hasMoreTools &&
+      !returningFromTools &&
+      priorSummaries.length === 0 &&
+      !isReadOnlyInspectionTask
+    ) {
       response = await invokeWithToolsRecovery(
         builderLlm,
         boundTools,

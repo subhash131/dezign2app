@@ -13,6 +13,7 @@ import {
   inspectStudioTreeTool,
   snapshotToCanvasRecords,
   toActionIntentTools,
+  WEBPAGE_SLICE_QUERY_TOOLS,
 } from "../../tools";
 import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
 import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
@@ -133,6 +134,7 @@ export const auditCanvasDomainTool = tool(
 
 const CHAT_TOOLS = [
   ...CANVAS_QUERY_TOOLS,
+  ...WEBPAGE_SLICE_QUERY_TOOLS,
   inspectStudioTreeTool,
   inspectCanvasGraphTool,
   auditCanvasDomainTool,

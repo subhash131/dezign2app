@@ -318,4 +318,61 @@ describe("directEditPlanner", () => {
     expect(confirmedResult.steps).toHaveLength(1);
     expect(confirmedResult.steps[0]?.title).toContain("/signup");
   });
+
+  it("instructs planner not to pause for clarification on lightweight webPage topology and reconciles get_webpage_* inspect steps", async () => {
+    let capturedSystem = "";
+    const llm = {
+      withStructuredOutput: () => ({
+        invoke: async (input: unknown) => {
+          const msgs = Array.isArray(input) ? input : [];
+          capturedSystem = String((msgs[0] as { content?: unknown })?.content ?? "");
+          const parsed = {
+            isValid: true,
+            needsClarification: false,
+            steps: [
+              {
+                title: "Inspect /login hooks and sections",
+                operation: "inspect" as const,
+                target: "/login",
+              },
+              {
+                title: "Add hook_call actions for existing hooks on /login",
+                operation: "update" as const,
+                target: "/login",
+              },
+            ],
+          };
+          return {
+            raw: new AIMessage(JSON.stringify(parsed)),
+            parsed,
+          };
+        },
+      }),
+    } as unknown as SupportedChatModel;
+
+    const plan = await planDirectCanvasEdit({
+      llm,
+      userMessage: "@/login add actions to update the hook state vars",
+      liveCanvasContext: "### EXISTING CANVAS NODES (1)\n- **/login** [id: `page-login`, type: `webPage`] route=/login",
+    });
+
+    expect(capturedSystem).toContain("LIGHTWEIGHT TOPOLOGY INDEX");
+    expect(capturedSystem).toContain("get_webpage_hooks");
+    expect(plan.isValid).toBe(true);
+    expect(plan.needsClarification).toBeUndefined();
+    expect(plan.steps).toHaveLength(2);
+
+    const afterHookSliceInspect = reconcileDirectEditStepsWithToolOutcomes(
+      plan.steps,
+      [
+        {
+          name: "get_webpage_hooks",
+          status: "success",
+          content: "3 hooks on /login: email, password, showPassword",
+        },
+      ],
+    );
+    expect(afterHookSliceInspect[0]?.status).toBe("done");
+    expect(afterHookSliceInspect[1]?.status).toBe("in_progress");
+  });
 });

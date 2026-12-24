@@ -975,6 +975,17 @@ export function formatToolCallLog(
         : "node";
       return `Traversing graph from ${start}`;
     }
+    case "get_webpage_sections":
+    case "get_webpage_hooks":
+    case "get_webpage_actions":
+    case "get_webpage_components":
+    case "get_webpage_realtime": {
+      const pageLabel = safeArgs.webPageNodeId
+        ? resolveNodeLabel(safeArgs.webPageNodeId, nodeLabelLookup)
+        : "page";
+      const sliceName = toolName.replace("get_webpage_", "");
+      return `Inspecting ${sliceName}: ${pageLabel}`;
+    }
     case "upsert_database_and_entity": {
       const entityNames = Array.isArray(safeArgs.entities)
         ? safeArgs.entities

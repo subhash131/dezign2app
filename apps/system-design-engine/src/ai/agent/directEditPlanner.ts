@@ -122,16 +122,16 @@ export async function planDirectCanvasEdit(params: {
   const clarificationRules = allowClarification
     ? `
 2. AMBIGUITY & PLAN PROPOSAL (before guessing on underspecified edits):
-- Do NOT guess and execute immediately when the request is ambiguous or underspecified and multiple materially different implementations exist (unless the user already confirmed a proposal or answered clarifying questions in Recent Conversation History).
-- Flag "isValid": true, "needsClarification": true, "steps": [] when key decisions are missing, for example:
-  - Asking to "add actions to handle state variable updates", "add state handlers", or "wire state updates" on a page without specifying: (a) which state variables should be updated (and whether they are page-local \`localHooks\` vs shared \`StateStore\` \`stateObjects\`), (b) which UI controls/events should trigger them (e.g. \`onChange\` on inputs, \`onClick\` on toggle/reset/submit buttons, \`onMount\`), or (c) what exact update behavior each action should perform.
-  - Broad/vague requests like "update @/page", "add actions/buttons/handlers to @/page", "improve @/service", or "wire @/page to state" where target section, action names, triggers, state variables, or target endpoints/stores are unstated.
-  - Target node has multiple candidate sections, state stores/variables, or endpoints and the request doesn't specify which ones to bind.
-- When the request IS specific and unambiguous (clear target, clear action/component/state/endpoint, or a clear move/rename/delete/connect command), set "needsClarification": false and plan "steps" immediately.
+- IMPORTANT — LIGHTWEIGHT TOPOLOGY INDEX: \`Live Canvas State\` intentionally omits \`webPage\` internal \`sections[]\`, \`localHooks[]\`, \`stateObjects[]\`, \`actions[]\`, and \`componentBindings[]\` to keep context compact. Subagents fetch those slices on demand via \`get_webpage_hooks\`, \`get_webpage_actions\`, \`get_webpage_sections\`, \`get_webpage_components\`, and \`get_webpage_realtime\`.
+- NEVER set "needsClarification": true simply because a \`webPage\` node's internal \`sections\`, \`localHooks\`, \`actions\`, or \`componentBindings\` are absent from \`Live Canvas State\`! When the user targets an existing \`webPage\` and references its existing hooks/state/actions/sections (e.g., "add actions to update the hook state vars", "wire the existing form inputs to actions", "update the submit action"), set "needsClarification": false and plan an \`inspect\` step first (e.g. \`Inspect /login hooks and sections\`) followed by the \`create\`/\`update\`/\`wire\` steps so \`WebPage Architect\` and its subagents fetch the live slices and execute immediately.
+- Do NOT guess and execute immediately ONLY when the request itself is genuinely ambiguous/underspecified EVEN WITH full page knowledge and multiple materially different designs exist (unless the user already confirmed a proposal or answered clarifying questions in Recent Conversation History):
+  - Broad/vague requests like "update @/page", "improve @/service", or "make @/page better" with no stated goal (neither hooks, actions, components, nor behavior).
+  - Asking to add brand-new state/handlers/endpoints from scratch where target state names, local vs shared store choice, or business behavior are completely unstated AND cannot be derived from existing page hooks/sections.
+- When the request IS specific or resolvable by inspecting the target \`webPage\`'s existing hooks/actions/sections, set "needsClarification": false and plan "steps" immediately.
 - When "needsClarification": true, write "clarificationMessage" in concise, user-facing markdown (NEVER print raw internal node UUIDs):
-  1. Briefly note **what currently exists** on the target node from Live Canvas State (e.g. existing sections, \`localHooks\`, \`stateObjects\` / \`StateStore\` vars, \`componentBindings\`, \`actions\`).
-  2. List 1–3 concise **clarifying questions** covering the missing choices (e.g. which variables, local vs shared state, which UI triggers/buttons/handlers).
-  3. Include a **Proposed Plan** with numbered concrete steps tailored to the current canvas state so the user can simply approve it as-is.
+  1. Briefly note **what currently exists** on the target node from Live Canvas State (without claiming internal WebPage config doesn't exist when it simply wasn't preloaded).
+  2. List 1–3 concise **clarifying questions** covering the missing choices.
+  3. Include a **Proposed Plan** with numbered concrete steps tailored to the request so the user can simply approve it as-is.
   4. End with the exact confirmation line: **Would you like me to proceed this way?**`
     : `
 2. CONFIRMED EXECUTION MODE:
@@ -339,6 +339,11 @@ const INSPECT_TOOLS = new Set([
   "get_node_details",
   "query_canvas_nodes",
   "traverse_canvas_graph",
+  "get_webpage_sections",
+  "get_webpage_hooks",
+  "get_webpage_actions",
+  "get_webpage_components",
+  "get_webpage_realtime",
   "inspect_studio_tree",
   "inspect_studio_components",
 ]);

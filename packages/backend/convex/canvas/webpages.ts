@@ -23,6 +23,18 @@ export const getWebPageDetails = query({
   args: {
     projectId: v.id("projects"),
     nodeId: v.string(),
+    include: v.optional(
+      v.array(
+        v.union(
+          v.literal("sections"),
+          v.literal("actions"),
+          v.literal("componentBindings"),
+          v.literal("hooks"),
+          v.literal("realtimeConnections"),
+        ),
+      ),
+    ),
+    sectionId: v.optional(v.string()),
   },
   async handler(ctx, args) {
     const identity = await ctx.auth.getUserIdentity();
@@ -36,39 +48,81 @@ export const getWebPageDetails = query({
       };
     }
 
-    const [sections, actions, componentBindings, hooks, realtimeConnections] =
-      await Promise.all([
-        ctx.db
-          .query("canvas_webpage_sections")
-          .withIndex("by_project_node", (q) =>
-            q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
-          )
-          .collect(),
-        ctx.db
-          .query("canvas_webpage_actions")
-          .withIndex("by_project_node", (q) =>
-            q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
-          )
-          .collect(),
-        ctx.db
-          .query("canvas_webpage_component_bindings")
-          .withIndex("by_project_node", (q) =>
-            q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
-          )
-          .collect(),
-        ctx.db
-          .query("canvas_webpage_hooks")
-          .withIndex("by_project_node", (q) =>
-            q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
-          )
-          .collect(),
-        ctx.db
-          .query("canvas_webpage_realtime_connections")
-          .withIndex("by_project_node", (q) =>
-            q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
-          )
-          .collect(),
-      ]);
+    const includeSet =
+      args.include && args.include.length > 0 ? new Set(args.include) : null;
+    const shouldFetch = (
+      slice:
+        | "sections"
+        | "actions"
+        | "componentBindings"
+        | "hooks"
+        | "realtimeConnections",
+    ) => !includeSet || includeSet.has(slice);
+
+    const [
+      rawSections,
+      rawActions,
+      rawBindings,
+      rawHooks,
+      realtimeConnections,
+    ] = await Promise.all([
+      shouldFetch("sections")
+        ? ctx.db
+            .query("canvas_webpage_sections")
+            .withIndex("by_project_node", (q) =>
+              q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+            )
+            .collect()
+        : Promise.resolve([]),
+      shouldFetch("actions")
+        ? ctx.db
+            .query("canvas_webpage_actions")
+            .withIndex("by_project_node", (q) =>
+              q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+            )
+            .collect()
+        : Promise.resolve([]),
+      shouldFetch("componentBindings")
+        ? ctx.db
+            .query("canvas_webpage_component_bindings")
+            .withIndex("by_project_node", (q) =>
+              q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+            )
+            .collect()
+        : Promise.resolve([]),
+      shouldFetch("hooks")
+        ? ctx.db
+            .query("canvas_webpage_hooks")
+            .withIndex("by_project_node", (q) =>
+              q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+            )
+            .collect()
+        : Promise.resolve([]),
+      shouldFetch("realtimeConnections")
+        ? ctx.db
+            .query("canvas_webpage_realtime_connections")
+            .withIndex("by_project_node", (q) =>
+              q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+            )
+            .collect()
+        : Promise.resolve([]),
+    ]);
+
+    const targetSectionId = args.sectionId?.trim() || undefined;
+    const sections = targetSectionId
+      ? rawSections.filter((s) => s.sectionId === targetSectionId)
+      : rawSections;
+    const actions = targetSectionId
+      ? rawActions.filter((a) => a.sectionId === targetSectionId)
+      : rawActions;
+    const componentBindings = targetSectionId
+      ? rawBindings.filter((b) => b.sectionId === targetSectionId)
+      : rawBindings;
+    const hooks = targetSectionId
+      ? rawHooks.filter(
+          (h) => h.scope === "page" || h.sectionId === targetSectionId,
+        )
+      : rawHooks;
 
     return {
       sections,

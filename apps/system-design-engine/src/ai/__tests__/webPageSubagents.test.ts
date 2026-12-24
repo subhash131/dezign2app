@@ -228,6 +228,7 @@ describe("WebPage subagents and auth-page isolation", () => {
     const { tools } = getWebPageSubagentPromptAndTools(["wsListeners"]);
     expect(tools.map((t) => t.name)).toEqual([
       "inspect_canvas_graph",
+      "get_webpage_realtime",
       "configure_web_page_realtime_and_cleanup",
     ]);
     expect(WEBPAGE_SUBAGENT_CONFIGS.routeAndAccess.tools.length).toBeLessThanOrEqual(5);
@@ -1453,5 +1454,124 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(architectPrompts[2]).toContain("TARGETED DIRECT EDIT VERIFICATION");
     expect(result.activeSpecialistTask?.activeWebPageSubagent).toBeUndefined();
     expect(result.completedSpecialistSteps?.[0]?.specialist).toBe("webPage");
+  });
+
+  it("supports WebPage Architect -> read-only pageLocalHooks inspection -> actionsAndEvents delegation without mutation nudge", async () => {
+    const loginSnapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "/login",
+            route: "/login",
+            accessType: "public",
+            zoneId: "public",
+            renderMode: "client",
+          },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const architectDecisions = [
+      {
+        planSummary: "1. Inspect hooks on /login. 2. Add hook_call actions.",
+        action: "dispatch" as const,
+        subagent: "pageLocalHooks" as const,
+        instruction:
+          "Inspect hooks on /login using get_webpage_hooks (pass includeAll: true) and report exact sectionId, hook id, name, hookType, and setterName without mutating.",
+      },
+      {
+        planSummary: "1. Inspected hooks. 2. Create hook_call actions.",
+        action: "dispatch" as const,
+        subagent: "actionsAndEvents" as const,
+        instruction:
+          "Create change actions using hook_call for email (setEmail) in sec-main on /login.",
+      },
+      {
+        planSummary: "Verified.",
+        action: "verify" as const,
+        rationale: "All actions created.",
+      },
+    ];
+    let architectIdx = 0;
+    const architectCapturedPrompts: string[] = [];
+    const architectLlm = {
+      withStructuredOutput: () => ({
+        invoke: async (input: unknown) => {
+          const msgs = Array.isArray(input) ? input : [];
+          architectCapturedPrompts.push(
+            String((msgs[0] as { content?: unknown })?.content ?? ""),
+          );
+          if (architectIdx < architectDecisions.length) {
+            const d = architectDecisions[architectIdx++];
+            return { raw: new AIMessage(JSON.stringify(d)), parsed: d };
+          }
+          const v = { passed: true, missingItems: [], summary: "Done." };
+          return { raw: new AIMessage(JSON.stringify(v)), parsed: v };
+        },
+      }),
+    } as unknown as SupportedChatModel;
+
+    let builderCallCount = 0;
+    const boundToolSets: string[][] = [];
+    const builderLlm = {
+      bindTools: (tools: Array<{ name?: string }>) => {
+        boundToolSets.push(tools.map((t) => String(t.name ?? "")));
+        return builderLlm;
+      },
+      invoke: async () => {
+        builderCallCount += 1;
+        if (builderCallCount === 1) {
+          // Read-only inspection finishes cleanly with summary (no mutation nudge)
+          return new AIMessage(
+            "Found 3 localHooks in Main Content (sectionId=sec-main): email (id=hook-1, setter=setEmail), password (id=hook-2, setter=setPassword), showPassword (id=hook-3, setter=setShowPassword).",
+          );
+        }
+        return new AIMessage("Created change actions for email, password, and showPassword.");
+      },
+    } as unknown as SupportedChatModel;
+
+    const result = await runWebPageCoordinatorStep({
+      state: makeBaseState({
+        directCanvasEdit: true,
+        directEditDomains: ["webPage"],
+        activeSpecialistTask: {
+          specialist: "webPage",
+          instruction: "Add actions to update the hook state vars on /login.",
+          targetNodeIds: ["page-login"],
+        },
+        messages: [new HumanMessage("@/login add actions to update the hook state vars")],
+      }),
+      config: {},
+      builderLlm,
+      architectLlm,
+      loadFreshCanvasContext: async () => ({
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/login** [id: `page-login`, type: `webPage`]",
+        snapshot: loginSnapshot,
+      }),
+    });
+
+    // Architect called 3 times (dispatch hooks inspect, dispatch actions, verify) + 1 verifier call
+    expect(architectCapturedPrompts.length).toBe(4);
+    expect(architectCapturedPrompts[0]).toContain("ON-DEMAND INSPECTION & FILTERING");
+    // Second architect turn sees the hook summary returned by pageLocalHooks
+    expect(architectCapturedPrompts[1]).toContain("sectionId=sec-main");
+    expect(architectCapturedPrompts[1]).toContain("setEmail");
+    // pageLocalHooks received get_webpage_hooks; actionsAndEvents received get_webpage_actions + get_webpage_hooks
+    expect(boundToolSets[0]).toContain("get_webpage_hooks");
+    expect(boundToolSets[1]).toContain("get_webpage_actions");
+    expect(boundToolSets[1]).toContain("get_webpage_hooks");
+    // Read-only inspection returned on first call without triggering mutation nudge
+    expect(builderCallCount).toBe(2);
+    expect(String(result.messages[0]?.content ?? "")).toContain("Created change actions");
+    expect(result.completedSpecialistSteps?.[0]?.outcomeSummary).toContain("[pageLocalHooks]");
   });
 });

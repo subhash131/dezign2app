@@ -228,6 +228,11 @@ const QUERY_TOOL_NAMES = new Set([
   "query_canvas_nodes",
   "get_node_details",
   "traverse_canvas_graph",
+  "get_webpage_sections",
+  "get_webpage_hooks",
+  "get_webpage_actions",
+  "get_webpage_components",
+  "get_webpage_realtime",
 ]);
 
 function withPreservedLatestHuman(

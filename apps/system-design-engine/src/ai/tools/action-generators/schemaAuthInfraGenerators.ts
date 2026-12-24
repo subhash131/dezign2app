@@ -42,6 +42,7 @@ import {
   getNodeDetailsSchema,
   queryCanvasNodesSchema,
   traverseCanvasGraphSchema,
+  webPageSliceQuerySchema,
 } from "../canvasQuery";
 import { dbOperationInputSchema } from "../databases";
 import { defineActionGenerator, type ActionBodyGenerator } from "./types";
@@ -1163,6 +1164,22 @@ export const traverseCanvasGraphGenerator = defineActionGenerator({
   generate: async ({ intentArgs }) => intentArgs,
 });
 
+const webPageSliceGenerators: ActionBodyGenerator[] = [
+  "get_webpage_sections",
+  "get_webpage_hooks",
+  "get_webpage_actions",
+  "get_webpage_components",
+  "get_webpage_realtime",
+].map((toolName) =>
+  defineActionGenerator({
+    toolName,
+    intentSchema: webPageSliceQuerySchema,
+    outputSchema: webPageSliceQuerySchema,
+    hasRequiredStructure: () => true,
+    generate: async ({ intentArgs }) => intentArgs,
+  }),
+);
+
 // ─── 2b. upsert_entity_db_operation ──────────────────────────────────────────
 
 const upsertEntityDbOperationOutputSchema = z.object({
@@ -1259,6 +1276,7 @@ export const SCHEMA_AUTH_INFRA_GENERATORS: ActionBodyGenerator[] = [
   queryCanvasNodesGenerator,
   getNodeDetailsGenerator,
   traverseCanvasGraphGenerator,
+  ...webPageSliceGenerators,
   upsertDatabaseAndEntityGenerator,
   upsertEntityDbOperationGenerator,
   upsertRedisInstanceAndSchemaGenerator,

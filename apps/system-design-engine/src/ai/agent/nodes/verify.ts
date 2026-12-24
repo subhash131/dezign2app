@@ -38,6 +38,7 @@ import {
 } from "../featureSlices";
 import { getReferenceParentNodeId } from "../../tools/nodes";
 import { snapshotToCanvasRecords } from "../../tools";
+import { hydrateSnapshotWebPagesById } from "../../tools/gateway-and-auth/web-page/webPageReadHelpers";
 import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
 import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
 import { runVerificationSubagents } from "./verifySubagents";
@@ -62,6 +63,11 @@ const READ_ONLY_TOOL_NAMES = new Set([
   "query_canvas_nodes",
   "get_node_details",
   "traverse_canvas_graph",
+  "get_webpage_sections",
+  "get_webpage_hooks",
+  "get_webpage_actions",
+  "get_webpage_components",
+  "get_webpage_realtime",
   "search_npm_packages",
   "run_transformer_tests",
 ]);
@@ -358,7 +364,36 @@ export function createVerifyNode(llm: SupportedChatModel) {
       const fresh = await ensureFreshCanvasSnapshot(state, {
         ignoreTargetedRefs: true,
       });
-      const snapshot = fresh.snapshot!;
+      let snapshot = fresh.snapshot!;
+      const touchedWebPageIds = new Set<string>(
+        state.activeSpecialistTask?.targetNodeIds ?? [],
+      );
+      for (const ref of refs) {
+        if ("nodeType" in ref && ref.nodeType === "webPage" && ref.id) {
+          touchedWebPageIds.add(ref.id);
+        } else if (
+          "parentNodeType" in ref &&
+          ref.parentNodeType === "webPage" &&
+          ref.parentNodeId
+        ) {
+          touchedWebPageIds.add(ref.parentNodeId);
+        }
+      }
+      for (const tm of turnToolMsgs) {
+        const txt = typeof tm.content === "string" ? tm.content : "";
+        for (const m of txt.matchAll(/(?:page=|"nodeId"\s*:\s*"|"webPageNodeId"\s*:\s*")([a-zA-Z0-9_-]+)/g)) {
+          if (m[1]) touchedWebPageIds.add(m[1]);
+        }
+      }
+      if (touchedWebPageIds.size > 0) {
+        snapshot = await hydrateSnapshotWebPagesById({
+          convex,
+          projectId: state.projectId,
+          snapshot,
+          targetNodeIds: touchedWebPageIds,
+          force: true,
+        });
+      }
       currentCanvasState = formatSnapshotCanvasState(snapshot, {
         includeToon: false,
       });

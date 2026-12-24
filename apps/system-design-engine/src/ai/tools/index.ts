@@ -4,6 +4,7 @@ import {
   getNodeDetailsTool,
   queryCanvasNodesTool,
   traverseCanvasGraphTool,
+  WEBPAGE_SLICE_QUERY_TOOLS,
 } from "./canvasQuery";
 import {
   ALL_EDGE_TOOLS,
@@ -209,6 +210,7 @@ export const UNIVERSAL_WIRING_AND_EDIT_TOOLS = [
 export const allTools = [
   inspectCanvasGraphTool,
   ...CANVAS_QUERY_TOOLS,
+  ...WEBPAGE_SLICE_QUERY_TOOLS,
   upsertDatabaseAndEntityTool,
   upsertEntityDbOperationTool,
   upsertRedisInstanceAndSchemaTool,

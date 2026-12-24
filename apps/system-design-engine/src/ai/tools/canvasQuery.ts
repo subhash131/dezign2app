@@ -22,6 +22,11 @@ import {
 import { resolveHandleLabel } from "../../graph/engine/formatters";
 import { buildGraph } from "../../graph/engine/builder";
 import { fetchStudioSummaryBlock } from "./gateway-and-auth/web-page/studioHelpers";
+import {
+  fetchAndFormatWebPageSlice,
+  hydrateTargetedWebPagesInSnapshot,
+  type WebPageToolSliceType,
+} from "./gateway-and-auth/web-page/webPageReadHelpers";
 
 function formatSourcePreview(src: unknown): string {
   if (src === null || src === undefined) return "?";
@@ -956,12 +961,20 @@ export const getNodeDetailsTool = tool(
       visibleNodeIds.add(edge.target);
     }
 
-    const selectedNodes = snapshot.rawNodes.filter((n) =>
+    const rawSelectedNodes = snapshot.rawNodes.filter((n) =>
       requestedNodeIds.has(n.nodeId),
     );
-    if (selectedNodes.length === 0) {
+    if (rawSelectedNodes.length === 0) {
       return `No matching nodes found for IDs: ${Array.from(requestedNodeIds).join(", ")}`;
     }
+
+    const convexClient = state.convexUrl ? getConvexClient(state) : null;
+    const selectedNodes = await hydrateTargetedWebPagesInSnapshot({
+      convex: convexClient,
+      projectId: state.projectId,
+      nodes: rawSelectedNodes,
+      targetNodeIds: requestedNodeIds,
+    });
 
     const neighborNodes = snapshot.rawNodes.filter(
       (n) => !requestedNodeIds.has(n.nodeId) && visibleNodeIds.has(n.nodeId),
@@ -1007,7 +1020,7 @@ export const getNodeDetailsTool = tool(
     );
 
     const studioSummary = await fetchStudioSummaryBlock({
-      convex: state.convexUrl ? getConvexClient(state) : null,
+      convex: convexClient,
       projectId: state.projectId,
       nodes: selectedNodes.map((n) => ({
         id: n.nodeId,
@@ -1194,6 +1207,124 @@ export const traverseCanvasGraphTool = tool(
     schema: traverseCanvasGraphSchema,
   },
 );
+
+export const webPageSliceQuerySchema = z.object({
+  webPageNodeId: z
+    .string()
+    .describe("The target WebPage node ID (or route/label such as '/login')."),
+  sectionId: z
+    .string()
+    .optional()
+    .describe("Optional sectionId to narrow results to a single section."),
+  sectionNames: z
+    .array(z.string())
+    .optional()
+    .describe("Optional section names to filter by (e.g. ['Main Content'])."),
+  names: z
+    .array(z.string())
+    .optional()
+    .describe("Optional item names to filter to 1-3 specific items (e.g. ['email', 'password'])."),
+  ids: z
+    .array(z.string())
+    .optional()
+    .describe("Optional exact item IDs to filter by."),
+  search: z
+    .string()
+    .optional()
+    .describe("Optional case-insensitive keyword filter across item names, types, events, and targets."),
+  includeAll: z
+    .boolean()
+    .optional()
+    .describe("Set true ONLY when all items are explicitly requested (disables filtering and compact indexing)."),
+});
+
+function createWebPageSliceTool(params: {
+  name: string;
+  slice: WebPageToolSliceType;
+  description: string;
+}) {
+  return tool(
+    async (input, config) => {
+      const { state, snapshot } = await resolveFreshSnapshotWithState(config);
+      const rawRef = unwrapRawNodeId(input.webPageNodeId);
+      const lowerRef = rawRef.toLowerCase();
+      const targetNode = snapshot.rawNodes.find((n) => {
+        if (n.type !== "webPage") return false;
+        if (n.nodeId === rawRef) return true;
+        const route =
+          typeof n.data?.route === "string" ? n.data.route.trim().toLowerCase() : "";
+        const label =
+          typeof n.data?.label === "string" ? n.data.label.trim().toLowerCase() : "";
+        return route === lowerRef || label === lowerRef;
+      });
+      if (!targetNode) {
+        return `No WebPage node found matching "${rawRef}".`;
+      }
+      return fetchAndFormatWebPageSlice({
+        convex: state.convexUrl ? getConvexClient(state) : null,
+        projectId: state.projectId,
+        node: targetNode,
+        slice: params.slice,
+        filter: {
+          sectionId: input.sectionId,
+          sectionNames: input.sectionNames,
+          names: input.names,
+          ids: input.ids,
+          search: input.search,
+          includeAll: input.includeAll,
+        },
+      });
+    },
+    {
+      name: params.name,
+      description: params.description,
+      schema: webPageSliceQuerySchema,
+    },
+  );
+}
+
+export const getWebPageSectionsTool = createWebPageSliceTool({
+  name: "get_webpage_sections",
+  slice: "sections",
+  description:
+    "Fetch ONLY the sections (sectionId, name, renderMode, stateObjects[], hookRefs[]) of a WebPage on demand. Pass names/search for specific sections, or includeAll: true when all sections are needed.",
+});
+
+export const getWebPageHooksTool = createWebPageSliceTool({
+  name: "get_webpage_hooks",
+  slice: "hooks",
+  description:
+    "Fetch ONLY the page/section localHooks[] (useState/useReducer/etc. with id, name, hookType, setterName, valueType) and hookRefs[] of a WebPage on demand. Filter with names/search/sectionNames for 1-3 specific hooks, or pass includeAll: true when all hooks are needed.",
+});
+
+export const getWebPageActionsTool = createWebPageSliceTool({
+  name: "get_webpage_actions",
+  slice: "actions",
+  description:
+    "Fetch ONLY the section/page actions[] and actionSteps[] of a WebPage on demand. Filter with names/search/sectionNames for 1-3 specific actions, or pass includeAll: true when all actions are needed.",
+});
+
+export const getWebPageComponentsTool = createWebPageSliceTool({
+  name: "get_webpage_components",
+  slice: "componentBindings",
+  description:
+    "Fetch ONLY the section componentBindings[] (id, name, componentType, valueStateName, actionId, triggerEvent) of a WebPage on demand. Filter with names/search/sectionNames for 1-3 specific components, or pass includeAll: true when all components are needed.",
+});
+
+export const getWebPageRealtimeTool = createWebPageSliceTool({
+  name: "get_webpage_realtime",
+  slice: "realtime",
+  description:
+    "Fetch ONLY realtimeConnections[], websocketListeners[], webrtcListeners[], and unmountCleanup of a WebPage on demand. Filter with names/search or pass includeAll: true for all entries.",
+});
+
+export const WEBPAGE_SLICE_QUERY_TOOLS = [
+  getWebPageSectionsTool,
+  getWebPageHooksTool,
+  getWebPageActionsTool,
+  getWebPageComponentsTool,
+  getWebPageRealtimeTool,
+];
 
 export const CANVAS_QUERY_TOOLS = [
   queryCanvasNodesTool,

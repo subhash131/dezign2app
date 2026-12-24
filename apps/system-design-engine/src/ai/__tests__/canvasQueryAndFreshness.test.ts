@@ -964,4 +964,147 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(isWebPageOrAuthToolBatch(["upsert_web_page_action"])).toBe(true);
     expect(isWebPageOrAuthToolBatch(["upsert_web_page_component"])).toBe(true);
   });
+
+  it("fetches WebPage hooks/actions slices on demand with filtering, compact index (>6 items), and includeAll bypass", async () => {
+    const {
+      getWebPageHooksTool,
+      getWebPageActionsTool,
+      getWebPageComponentsTool,
+    } = await import("../tools/canvasQuery");
+
+    const manyHooks = Array.from({ length: 10 }, (_, idx) => ({
+      hookId: `hook-${idx + 1}`,
+      scope: "section" as const,
+      sectionId: "sec-main",
+      data: {
+        id: `hook-${idx + 1}`,
+        name: idx === 0 ? "email" : idx === 1 ? "password" : `field${idx + 1}`,
+        hookType: "useState",
+        setterName:
+          idx === 0 ? "setEmail" : idx === 1 ? "setPassword" : `setField${idx + 1}`,
+        valueType: "string",
+      },
+    }));
+
+    mockConvexQuery.mockReset();
+    mockConvexQuery.mockImplementation(async (_ref: unknown, args: Record<string, unknown>) => {
+      if ("include" in args) {
+        expect(args.nodeId).toBe("page-login");
+        return {
+          sections: [
+            {
+              sectionId: "sec-main",
+              name: "Main Content",
+              order: 0,
+              renderMode: "client",
+            },
+          ],
+          hooks: (args.include as string[]).includes("hooks") ? manyHooks : [],
+          actions: (args.include as string[]).includes("actions")
+            ? [
+                {
+                  actionId: "act-submit",
+                  sectionId: "sec-main",
+                  data: {
+                    id: "act-submit",
+                    name: "submitLogin",
+                    event: "submit",
+                    actionSteps: [{ type: "auth", authOperation: "signInEmail" }],
+                  },
+                },
+              ]
+            : [],
+          componentBindings: (args.include as string[]).includes("componentBindings")
+            ? [
+                {
+                  bindingId: "cmp-email",
+                  sectionId: "sec-main",
+                  order: 0,
+                  data: {
+                    id: "cmp-email",
+                    name: "EmailInput",
+                    componentType: "input",
+                    valueStateName: "email",
+                    valueSourceType: "local",
+                  },
+                },
+              ]
+            : [],
+          realtimeConnections: [],
+        };
+      }
+      return { revision: 1 };
+    });
+
+    // Unhydrated targeted snapshot (no inline sections/hooks/actions in rawNodes)
+    const unhydratedSnapshot = {
+      rawNodes: [
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          data: { route: "/login", label: "/login", accessType: "public" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "proj-1",
+          convexUrl: "https://mock.convex.cloud",
+          canvasSnapshot: unhydratedSnapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    // 1. Filtered call (1-3 specific hooks) returns only matching hooks in full
+    const filteredHooks = await getWebPageHooksTool.invoke(
+      { webPageNodeId: "/login", names: ["email", "password"] },
+      cfg,
+    );
+    expect(filteredHooks).toContain("Showing 2 of 10 hooks");
+    expect(filteredHooks).toContain('email:useState');
+    expect(filteredHooks).toContain('setter="setEmail"');
+    expect(filteredHooks).toContain('password:useState');
+    expect(filteredHooks).not.toContain("field10");
+
+    // 2. Unfiltered call with >6 items returns compact index instead of dumping full details
+    const compactHooks = await getWebPageHooksTool.invoke(
+      { webPageNodeId: "page-login" },
+      cfg,
+    );
+    expect(compactHooks).toContain("Found 10 hooks");
+    expect(compactHooks).toContain("Showing compact index");
+    expect(compactHooks).toContain("includeAll: true");
+    expect(compactHooks).not.toContain('setter="setField10"');
+
+    // 3. includeAll: true returns all 10 hooks in full
+    const allHooks = await getWebPageHooksTool.invoke(
+      { webPageNodeId: "page-login", includeAll: true },
+      cfg,
+    );
+    expect(allHooks).toContain("All 10 hooks");
+    expect(allHooks).toContain('setter="setField10"');
+
+    // 4. Actions and components slices hydrate independently on demand
+    const actionsOut = await getWebPageActionsTool.invoke(
+      { webPageNodeId: "page-login" },
+      cfg,
+    );
+    expect(actionsOut).toContain("submitLogin");
+    expect(actionsOut).toContain("auth(signInEmail)");
+
+    const compsOut = await getWebPageComponentsTool.invoke(
+      { webPageNodeId: "page-login" },
+      cfg,
+    );
+    expect(compsOut).toContain("input:EmailInput");
+    expect(compsOut).toContain("value=email(local)");
+  });
 });
