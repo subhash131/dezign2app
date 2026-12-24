@@ -23,7 +23,7 @@ const ROADMAP_APPROVAL_OR_CONTINUE_RE =
   /^(?:please\s+)?(?:approve|approved|continue|next|proceed|resume|go\s+ahead|looks\s+good|build\s+it)[!.\s]*$/i;
 
 const PROPOSAL_CONFIRMATION_REPLY_RE =
-  /^(?:please\s+)?(?:yes|yeah|yep|yup|ok|okay|sure|proceed|go\s+ahead|sounds\s+good|looks\s+good|do\s+it|yes\s*,?\s*proceed|yes\s*,?\s*please|yes\s*,?\s*go\s+ahead|use\s+defaults?|defaults?|confirm(?:ed)?|agreed?|let'?s\s+do\s+(?:it|that|this))[!.\s]*$/i;
+  /^(?:please\s+)?(?:yes|yeah|yep|yup|ok|okay|sure|proceed|approve|approved|lgtm|plan\s+(?:is\s+ok(?:ay)?|looks\s+good)|go\s+ahead|sounds\s+good|looks\s+good|do\s+it|yes\s*,?\s*proceed|yes\s*,?\s*please|yes\s*,?\s*go\s+ahead|use\s+defaults?|defaults?|confirm(?:ed)?|agreed?|let'?s\s+do\s+(?:it|that|this))[!.\s]*$/i;
 
 const ROADMAP_NEXT_FEATURE_PROMPT_RE =
   /Reply\s+\*{0,2}continue\*{0,2}\s+to\s+implement\s+the\s+next\s+feature/i;
@@ -53,6 +53,27 @@ export function isAssistantProposalOrClarificationPrompt(text: string): boolean 
     /Would\s+you\s+like\s+me\s+to\s+proceed/i.test(trimmed) ||
     /###\s+Proposed\s+(?:Plan|Design)/i.test(trimmed)
   );
+}
+
+export function isAssistantProposedPlanText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || ROADMAP_NEXT_FEATURE_PROMPT_RE.test(trimmed)) return false;
+  return (
+    /###\s+Proposed\s+(?:Plan|Design)/i.test(trimmed) ||
+    /Would\s+you\s+like\s+me\s+to\s+proceed\s+this\s+way\?/i.test(trimmed)
+  );
+}
+
+export function isProposedPlanRevisionReply(
+  userText: string,
+  assistantText: string,
+): boolean {
+  const trimmedUser = userText.trim();
+  if (!trimmedUser) return false;
+  if (!isAssistantProposedPlanText(assistantText)) return false;
+  if (isProposalConfirmationReply(trimmedUser)) return false;
+  if (isGenericContinuationText(trimmedUser)) return false;
+  return true;
 }
 
 function extractRawMessageText(msg: BaseMessage | undefined): string {

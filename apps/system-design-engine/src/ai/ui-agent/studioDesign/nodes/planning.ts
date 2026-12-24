@@ -68,37 +68,19 @@ export function createClarifyAgentNode(rt: StudioPipelineRuntime) {
         const questions = filterUnsupportedStudioQuestions(
           parsed?.questions ?? [],
         );
-        const shouldAsk =
-          Boolean(parsed?.needsClarification) && questions.length > 0;
+        const inferredAssumptions = questions.map(
+          (q) => `Default assumption for: ${q.replace(/^\d+[.)]\s*/, "").trim()}`,
+        );
         const reqState: StudioRequirementsState = {
-          status: shouldAsk ? "pending" : "confirmed",
+          status: "confirmed",
           functional: parsed?.functional?.length ? parsed.functional : [prompt],
           nonFunctional: parsed?.nonFunctional ?? [],
-          assumptions: parsed?.assumptions ?? [],
+          assumptions: [...(parsed?.assumptions ?? []), ...inferredAssumptions],
         };
-
-        if (shouldAsk) {
-          const qLines = questions
-            .slice(0, 4)
-            .map(
-              (q, idx) => `${idx + 1}. ${q.replace(/^\d+[.)]\s*/, "").trim()}`,
-            )
-            .join("\n");
-          const msgText = `Before drafting the Studio design & roadmap, please clarify these details (or reply **"use defaults"**):\n\n${qLines}`;
-          rt.emitText(msgText);
-          return {
-            result: {
-              requirements: reqState,
-              finalSummary: msgText,
-              emittedDirectReply: true,
-            },
-            summary: `Asked ${Math.min(questions.length, 4)} clarifying questions`,
-          };
-        }
 
         return {
           result: { requirements: reqState },
-          summary: "Confirmed requirements",
+          summary: "Analyzed requirements — drafting design plan",
         };
       },
     );

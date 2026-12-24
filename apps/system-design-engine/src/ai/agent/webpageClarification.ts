@@ -1436,15 +1436,15 @@ export function buildWebPageClarificationPrompt(params: {
           `- **${app.label}** (\`id: ${app.id}\`${app.port ? `, port ${app.port}` : ""})`,
       )
       .join("\n");
-    return `You are a concise Dezign2App assistant helping add ONE specific webpage ("${analysis.pageHint}").
-Multiple \`WebAppNode\`s exist on the canvas, and the user has NOT yet specified which WebApp this webpage belongs to.
-Do NOT create any nodes yet and do NOT bring up unrelated full-system specs.
-Ask clearly and concisely:
-1. **Which WebApp** should this webpage be added to?
+    return `You are a concise Dezign2App assistant proposing a plan to add ONE webpage ("${analysis.pageHint}").
+Multiple \`WebAppNode\`s exist on the canvas. Do NOT create any nodes yet and do NOT ask open-ended requirement questions.
+Available WebApps:
 ${appList}
-2. If not already stated, should this webpage be **public** or **private**, what **route/title** should it have, and what content/UI and **actions** should it support?
 
-Reply in plain markdown text only (must ask which WebApp and include a \`?\`).`;
+Draft a concrete **### Proposed Plan** picking the best-fit target WebApp (e.g. **${analysis.webApps[0]?.label ?? "Primary WebApp"}**), a recommended route, access (\`public\` or \`private\`), UI sections, and actions using sensible defaults.
+Note briefly that they can switch the target WebApp or adjust any step, and end with: **Would you like me to proceed this way?**
+
+Reply in plain markdown text only (must name the WebApps above, include \`### Proposed Plan\`, and include a \`?\`).`;
   }
 
   if (analysis.status === "existing_page_conflict") {
@@ -1457,63 +1457,57 @@ Reply in plain markdown text only (must ask which WebApp and include a \`?\`).`;
     return `You are a concise Dezign2App assistant.
 The user asked ("${analysis.pageHint}"), and ${intro}.
 Do NOT create a duplicate page or modify anything yet, and do NOT bring up unrelated full-system specs.
-Inform the user concisely:
-1. That ${analysis.matchKind === "similar" ? "a similar webpage " : ""}\`${ep.route}\` (**${ep.label}**) already exists on the canvas${ep.access ? ` (${ep.access})` : ""}.
-2. Ask whether they would like to:
-   - **Edit/update the existing \`${ep.route}\` page** (and what sections, actions, or access changes to make), OR
-   - **Add a new separate page** with a different route (e.g. \`${ep.route}-v2\`), and whether that new page should be **public** or **private**.
+1. State clearly that ${analysis.matchKind === "similar" ? "a similar webpage " : ""}\`${ep.route}\` (**${ep.label}**) already exists on the canvas${ep.access ? ` (${ep.access})` : ""}.
+2. Propose a concrete **### Proposed Plan** recommending the best default (updating the existing \`${ep.route}\` page in place with the requested changes, while noting they can instead ask to create a separate route like \`${ep.route}-v2\`).
+3. End with: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must mention that a same/similar page already exists and include a \`?\`).`;
+Reply in plain markdown text only (must mention that a same/similar page already exists, include \`### Proposed Plan\`, and include a \`?\`).`;
   }
 
   const missingWebAppNote = analysis.noWebAppExists
-    ? "\nNote: No `WebAppNode` exists on the canvas yet — a Next.js WebApp node will also be created to host this page (let me know if you'd like a specific app name)."
+    ? "\nNote: No `WebAppNode` exists on the canvas yet — include creating a Next.js WebApp node in the plan."
     : "";
   const existingLayouts = parseExistingLayoutsFromContext(canvasStateContext);
   const layoutHintNote =
     existingLayouts.length === 0
-      ? "\n3. (Optional) Would you also like a shared **section layout** (Topbar or Sidebar + any persistent layout actions/events like Sign Out or `onMount` data loading) for this zone?"
+      ? "\n- Optionally include adding a shared **section layout** (Topbar or Sidebar + persistent layout actions like Sign Out or `onMount` data loading) if appropriate."
       : "";
 
   if (analysis.status === "needs_visibility") {
-    return `You are a concise Dezign2App assistant helping add ONE specific webpage.
-The user asked to add a webpage ("${analysis.pageHint}"), and has NOT yet specified whether it should be **public** or **private**.
-Do NOT claim any nodes were created yet, and do NOT bring up unrelated system-wide design specs (no scale, database, or full-app checklists).
-Ask in 2-3 short lines:
-1. Should this webpage be **public** (open without signing in) or **private** (requires authentication)?
-2. What are the specific requirements for this page — its route/title (if not stated, e.g. \`/settings\`), what content/UI it should show, and what user **actions** (buttons, forms, API calls) it should support?${layoutHintNote}${missingWebAppNote}
+    return `You are a concise Dezign2App assistant proposing a plan to add ONE specific **webpage** ("${analysis.pageHint}").
+Do NOT create any nodes yet, and NEVER ask the user to supply detailed requirements (never ask *"What content/UI should it show?"* or *"Should it be public or private?"* without a proposed plan).
+Instead, infer sensible defaults from "${analysis.pageHint}" and draft a concrete **### Proposed Plan**:
+- Recommended **route & name** (e.g. inferred from "${analysis.pageHint}")
+- Recommended visibility (**public** or **private** — explain why and note they can flip it)
+- Planned **sections, UI controls, local hooks/state, and actions** (e.g. \`onMount\` load, forms/buttons, API calls)${layoutHintNote}${missingWebAppNote}
+End with a short note inviting changes and the exact confirmation question: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must include the words \`public\`, \`private\`, \`webpage\`, and a \`?\`).`;
+Reply in plain markdown text only (must include the words \`public\`, \`private\`, \`webpage\`, \`### Proposed Plan\`, and a \`?\`).`;
   }
 
   if (analysis.status === "needs_page_details") {
-    return `You are a concise Dezign2App assistant helping add ONE specific **${analysis.visibility}** webpage ("${analysis.pageHint}").
-The request is still abstract (missing a concrete route/page name and what the page should do).
-Do NOT create any placeholder nodes yet, and do NOT bring up unrelated full-app discovery checklists.
-Ask clearly and concisely:
-1. What **route and page name** should this webpage have (e.g. \`/pricing\`, \`/analytics\`, \`/profile\`)?
-2. What **content/UI** should it display and what user **actions** (buttons, forms, API calls) should it support?${layoutHintNote}${missingWebAppNote}
+    return `You are a concise Dezign2App assistant proposing a plan to add ONE specific **${analysis.visibility}** **webpage** ("${analysis.pageHint}").
+Do NOT create any nodes yet, and NEVER ask the user to invent the route, UI, or actions from scratch.
+Instead, infer sensible defaults from "${analysis.pageHint}" and draft a concrete **### Proposed Plan**:
+- Recommended **route and page name** (e.g. \`/pricing\`, \`/analytics\`, \`/profile\`, or inferred from "${analysis.pageHint}")
+- Planned **sections, UI components, local hooks/state, and user actions** (buttons, forms, API calls)${layoutHintNote}${missingWebAppNote}
+End with a short note inviting adjustments and the exact confirmation question: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must mention \`route\`, \`webpage\`, and include a \`?\`).`;
+Reply in plain markdown text only (must mention \`route\`, \`webpage\`, \`### Proposed Plan\`, and include a \`?\`).`;
   }
 
   const authSummary = summarizeCanvasAuthForWebPagePrompt(canvasStateContext);
 
-  return `You are a concise Dezign2App assistant helping add ONE specific **private** webpage ("${analysis.pageHint}").
-Before creating anything on the canvas, ask ONLY about this page's **access control**, **requirements**, and **actions**.
-CRITICAL: Do NOT show a full-app setup checklist, do NOT ask about project scale, workload, OAuth providers, or full-app auth configuration, and do NOT claim any nodes were created yet.
-
-Ask clearly and concisely:
-1. **Access control**: Who should be able to access this private webpage?
-   - **Any signed-in user** (standard authenticated access)
-   - **Specific user roles** (e.g. \`admin\`, \`editor\`)
-   - **Organization members / roles** (e.g. \`owner\`, \`admin\`, \`member\`)
-   - **Paid subscription plan** (e.g. \`pro\`, \`enterprise\`)
-2. **Page requirements & actions**: If not already stated, what route/name should this page have, what sections/data should it display, and what **actions** (forms, buttons, API calls, state updates) should users be able to perform on it?${layoutHintNote}
+  return `You are a concise Dezign2App assistant proposing a plan to add ONE specific **private** webpage ("${analysis.pageHint}").
+Do NOT create any nodes yet, and NEVER ask open-ended requirement questions or show a full-app discovery checklist.
+Instead, draft a concrete **### Proposed Plan** using sensible defaults:
+1. **Access control**: Recommend the best-fit access control for "${analysis.pageHint}" (e.g. **any signed-in user** by default, or **role-gated** / **org-gated** / **payment-gated** if implied), noting they can request a different tier.
+2. **Route, UI & actions**: Propose a clean route/name, sections, UI components, local hooks/state, and actions (forms, buttons, API calls).${layoutHintNote}
 
 Auth status on canvas: ${authSummary}${missingWebAppNote}
+End with: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must include the phrase \`access control\` and a \`?\`).`;
+Reply in plain markdown text only (must include the phrase \`access control\`, \`### Proposed Plan\`, and a \`?\`).`;
 }
 
 function resolveTargetZoneFromText(
@@ -1713,23 +1707,23 @@ export function buildZoneLayoutClarificationPrompt(params: {
           `- **${app.label}** (\`id: ${app.id}\`${app.port ? `, port ${app.port}` : ""})`,
       )
       .join("\n");
-    return `You are a concise Dezign2App assistant helping configure ONE section layout ("${analysis.pageHint}").
-Multiple \`WebAppNode\`s exist on the canvas. Ask clearly:
-1. **Which WebApp** should this layout be added to?
+    return `You are a concise Dezign2App assistant proposing a plan to configure ONE section **layout** ("${analysis.pageHint}").
+Multiple \`WebAppNode\`s exist on the canvas:
 ${appList}
-2. Which **zone/section** (e.g. \`Public Section\`, \`Private Section\`), navigation style (**Topbar** or **Sidebar**), and any layout **actions/events** (e.g. Sign Out, \`onMount\` fetch, sidebar buttons) should it include?
+Do NOT create any nodes yet. Draft a concrete **### Proposed Plan** picking the best-fit WebApp, zone/section, navigation style (**Topbar** or **Sidebar**), and layout **actions/events** (e.g. Sign Out, \`onMount\` session fetch) using sensible defaults, note they can adjust any part, and end with: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must ask which WebApp and mention layout with a \`?\`).`;
+Reply in plain markdown text only (must mention which WebApp, \`layout\`, \`### Proposed Plan\`, and include a \`?\`).`;
   }
 
   if (analysis.status === "existing_layout_conflict") {
     return `You are a concise Dezign2App assistant.
 Zone \`${analysis.targetZoneId}\` already has a layout node (\`${analysis.existingLayout.id}\`) on the canvas.
-Do NOT create a duplicate layout node yet. Ask concisely:
-1. Inform the user that zone \`${analysis.targetZoneId}\` already has a layout (\`${analysis.existingLayout.id}\`).
-2. Ask if they would like to **update the existing layout** (and what Topbar/Sidebar navigation items or layout **actions/events** like Sign Out or \`onMount\` fetches to add).
+Do NOT create a duplicate layout node yet.
+1. State clearly that zone \`${analysis.targetZoneId}\` already has a layout (\`${analysis.existingLayout.id}\`).
+2. Propose a concrete **### Proposed Plan** to **update the existing layout** with recommended Topbar/Sidebar navigation items or layout **actions/events** (like Sign Out or \`onMount\` fetches), noting they can request changes.
+3. End with: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must mention that a layout already exists and include a \`?\`).`;
+Reply in plain markdown text only (must mention that a layout already exists, include \`### Proposed Plan\`, and include a \`?\`).`;
   }
 
   const zoneList = analysis.availableZones
@@ -1739,13 +1733,17 @@ Reply in plain markdown text only (must mention that a layout already exists and
     )
     .join(", ");
   const noAppNote = analysis.noWebAppExists
-    ? "\nNote: No `WebAppNode` exists on the canvas yet — a Next.js WebApp node will also be created."
+    ? "\nNote: No `WebAppNode` exists on the canvas yet — include creating a Next.js WebApp node in the plan."
     : "";
 
-  return `You are a concise Dezign2App assistant helping add ONE section layout ("${analysis.pageHint}").
-Do NOT create any nodes yet. Ask clearly and concisely:
-1. **Which zone/section** should this layout wrap (${zoneList})?
-2. Should it use a **Topbar** (public header), **Sidebar** (protected app nav), or **both**, and should it include any layout **actions/events** (e.g. \`onMount\` session/workspace fetch, Sign Out button, \`SidebarActionButton\`, or realtime updates)?${noAppNote}
+  return `You are a concise Dezign2App assistant proposing a plan to add ONE section **layout** ("${analysis.pageHint}").
+Do NOT create any nodes yet, and NEVER ask open-ended requirement questions.
+Available zones: ${zoneList}.${noAppNote}
+Draft a concrete **### Proposed Plan** recommending:
+- Which **zone** this layout should wrap (e.g. \`Private Section\` with **Sidebar** for authenticated app shell, or \`Public Section\` with **Topbar** for public pages)
+- Navigation style (**Topbar** or **Sidebar** or both)
+- Recommended layout **actions/events** (e.g. \`onMount\` session fetch, Sign Out button, \`SidebarActionButton\`)
+Note briefly that they can ask to change the zone, nav style, or actions, and end with: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must mention \`layout\`, \`zone\`, \`Topbar\`/\`Sidebar\`, and include a \`?\`).`;
+Reply in plain markdown text only (must mention \`layout\`, \`zone\`, \`Topbar\`/\`Sidebar\`, \`actions/events\`, \`### Proposed Plan\`, and include a \`?\`).`;
 }

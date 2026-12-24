@@ -54,6 +54,10 @@ import {
   formatDirectEditPlanDirective,
   planDirectCanvasEdit,
 } from "../directEditPlanner";
+import {
+  extractPrecedingAssistantContext,
+  isProposedPlanRevisionReply,
+} from "../proposalConfirmation";
 import { SPECIALIST_CONFIGS } from "./specialists";
 import {
   getWebPageSubagentPromptAndTools,
@@ -383,8 +387,32 @@ export function createCanvasBuilderNodes(
       state.activeSpecialistTask?.instruction?.trim(),
     );
 
+    const isConfirmedOrDelegatedEditEarly =
+      state.activeBuilder === "canvasAgent" ||
+      Boolean(
+        state.activeSpecialistTask?.instruction &&
+          /^(?:Implement the proposed design\/changes that the user just confirmed|Continue and complete this requested canvas edit:)/i.test(
+            state.activeSpecialistTask.instruction.trim(),
+          ),
+      );
+    const precedingProposalCtx = extractPrecedingAssistantContext(state.messages);
+    const isPlanRevisionTurn = Boolean(
+      state.directCanvasEdit &&
+        !isVerificationRepair &&
+        !isConfirmedOrDelegatedEditEarly &&
+        precedingProposalCtx &&
+        isProposedPlanRevisionReply(
+          precedingProposalCtx.latestUserText,
+          precedingProposalCtx.assistantMessageText,
+        ),
+    );
+
     let focusDirective = state.directCanvasEdit ? DIRECT_CANVAS_EDIT_FOCUS : undefined;
-    if (state.directCanvasEdit && !isVerificationRepair && !hasDelegatedInstruction) {
+    if (
+      state.directCanvasEdit &&
+      !isVerificationRepair &&
+      !hasDelegatedInstruction
+    ) {
       const errorFixAnalysis = analyzeErrorFixRequest(
         state.messages,
         liveCanvasContext,
@@ -712,7 +740,17 @@ export function createCanvasBuilderNodes(
             referencedEntities: state.referencedEntities,
           })
         : [];
+    const hasGenericUiComponentsRequest =
+      /\b(?:new|some|more|additional)\s+(?:ui\s+)?(?:components?|elements?|controls?|fields?|buttons?|actions?|sections?)\b/i.test(
+        userTextWithoutRefsEarly,
+      ) &&
+      !/\b(?:checkbox|switch|toggle|forgot\s+password|remember\s+me|google|github|oauth|social|modal|dialog|table|dropdown|select|textarea|email|password|submit|sign\s*out|logout)\b/i.test(
+        userTextWithoutRefsEarly,
+      );
+
     const isClearSingleSliceEditIntent =
+      !isPlanRevisionTurn &&
+      !hasGenericUiComponentsRequest &&
       earlyPlannedSubagents.length === 1 &&
       earlyPlannedSubagents[0] !== "routeAndAccess" &&
       earlyTargetPageIds.length > 0 &&

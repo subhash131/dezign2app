@@ -123,17 +123,20 @@ export async function planDirectCanvasEdit(params: {
 
   const clarificationRules = allowClarification
     ? `
-2. AMBIGUITY & PLAN PROPOSAL (before guessing on underspecified edits):
+2. AMBIGUITY & PLAN PROPOSAL (propose a concrete plan instead of asking the user for detailed requirements):
 - IMPORTANT — LIGHTWEIGHT TOPOLOGY INDEX: \`Live Canvas State\` intentionally omits \`webPage\` internal \`sections[]\`, \`localHooks[]\`, \`stateObjects[]\`, \`actions[]\`, and \`componentBindings[]\` to keep context compact. Subagents fetch those slices on demand via \`get_webpage_hooks\`, \`get_webpage_actions\`, \`get_webpage_sections\`, \`get_webpage_components\`, and \`get_webpage_realtime\`.
 - NEVER set "needsClarification": true simply because a \`webPage\` node's internal \`sections\`, \`localHooks\`, \`actions\`, or \`componentBindings\` are absent from \`Live Canvas State\`! When the user gives a **specific, actionable** edit targeting an existing \`webPage\`'s slices (e.g., "add actions to update the hook state vars", "wire the existing form inputs to actions", "remove the duplicate submit action", "update the submit action to redirect to /chat"), set "needsClarification": false and plan an \`inspect\` step first (e.g. \`Inspect /login hooks and sections\`) followed by the \`create\`/\`update\`/\`wire\` steps so \`WebPage Architect\` and its subagents fetch the live slices and execute immediately.
-- Do NOT guess and execute immediately when the request itself is genuinely ambiguous/underspecified EVEN WITH full page knowledge and multiple materially different designs or fixes exist (unless the user already confirmed a proposal or answered clarifying questions in Recent Conversation History):
-  - Broad/vague requests like "update @/page", "improve @/service", "make @/page better", or open-ended fix requests like "fix the @/login actions", "fix @/page", or "fix @/service endpoints" where the user has NOT specified what is broken, which specific flaw/error to resolve, or what desired behavior to implement.
+- **PLAN REVISION LOOP**: If Recent Conversation History shows that the immediately preceding ASSISTANT message proposed a \`### Proposed Plan\` (or asked \`Would you like me to proceed this way?\`) AND the user's latest message **suggests changes, additions, removals, or adjustments** to that plan (rather than purely approving/confirming it as-is):
+  - Set "isValid": true, "needsClarification": true, and "steps": [].
+  - Re-analyze the original request + previous proposed plan + the user's requested changes, and draft a **revised \`### Proposed Plan\`** in "clarificationMessage" incorporating every requested change, ending with **Would you like me to proceed this way?**.
+- Do NOT guess and execute immediately when the request itself is genuinely ambiguous/underspecified EVEN WITH full page knowledge and multiple materially different designs or fixes exist (unless the user already confirmed the latest proposal in Recent Conversation History):
+  - Broad/vague requests like "add new UI components to @/login", "update @/page", "improve @/service", "make @/page better", or open-ended fix requests like "fix the @/login actions", "fix @/page", or "fix @/service endpoints" where the user has NOT specified which components, state, or behavior to add/change.
   - Asking to add brand-new state/handlers/endpoints from scratch where target state names, local vs shared store choice, or business behavior are completely unstated AND cannot be derived from existing page hooks/sections.
-- When the request IS specific or unambiguously resolvable by inspecting the target \`webPage\`'s existing hooks/actions/sections, set "needsClarification": false and plan "steps" immediately.
-- When "needsClarification": true, write "clarificationMessage" in concise, user-facing markdown (NEVER print raw internal node UUIDs):
+- When the request IS specific (no preceding proposal being revised) or unambiguously resolvable by inspecting the target \`webPage\`'s existing hooks/actions/sections, set "needsClarification": false and plan "steps" immediately.
+- When "needsClarification": true, write "clarificationMessage" in concise, user-facing markdown (NEVER print raw internal node UUIDs) following these strict rules:
   1. Briefly note **what currently exists** on the target node from Live Canvas State / Target WebPage Inspection (if provided; without claiming internal WebPage config doesn't exist when it simply wasn't preloaded).
-  2. List 1–3 concise **clarifying questions** covering the missing choices or detected gaps to address.
-  3. Include a **### Proposed Plan** section with numbered concrete steps tailored to the request so the user can simply approve it as-is.
+  2. **NEVER ask open-ended requirement questions** (NEVER write *"Could you let me know which UI components you'd like to introduce?"* or *"Please specify what fields/endpoints you want"*). Instead, **analyze the context and draft a concrete \`### Proposed Plan\`** with sensible, best-practice defaults (specific UI components, local hooks/stores, events, action steps, or endpoints) tailored to the target node.
+  3. Optionally add a single short line below the plan inviting adjustments (e.g., *"Let me know if you'd like to add, remove, or adjust any part of this plan."*).
   4. End with the exact confirmation line: **Would you like me to proceed this way?**`
     : `
 2. CONFIRMED EXECUTION MODE:

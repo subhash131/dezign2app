@@ -797,4 +797,223 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
     expect(String(canvasRes.messages[0]?.content)).toContain("### Proposed Plan");
     expect(String(canvasRes.messages[0]?.content)).toContain("Would you like me to proceed this way?");
   });
+
+  it("enforces the 5-step plan-draft -> revision -> re-draft -> approve -> implement loop for underspecified UI requests", async () => {
+    const loginCanvas =
+      "### EXISTING CANVAS NODES (1)\n- **/login** [id: `page-login`, type: `webPage`] route=/login";
+    const loginSnapshot = {
+      rawNodes: [
+        {
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "/login",
+            route: "/login",
+            accessType: "public",
+            sections: [
+              {
+                id: "sec-main",
+                name: "Main Content",
+                localHooks: [
+                  { id: "h1", name: "email", hookType: "useState" },
+                  { id: "h2", name: "password", hookType: "useState" },
+                ],
+                actions: [
+                  {
+                    id: "act-submit",
+                    name: "handleSubmit",
+                    event: "submit",
+                    actionSteps: [{ id: "s1", order: 1, type: "auth", authOperation: "signInWithEmail" }],
+                  },
+                ],
+                componentBindings: [],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const initialPlan = [
+      "Existing actions on `/login`: `handleSubmit` (`submit`).",
+      "",
+      "### Proposed Plan",
+      "1. Add a **Remember Me** checkbox (`rememberMe` local hook + `handleRememberMeChange`).",
+      "2. Add a **Forgot Password** link navigating to `/forgot-password`.",
+      "3. Add a **Google Sign-In** button calling `auth.signInSocial`.",
+      "",
+      "Would you like me to proceed this way?",
+    ].join("\n");
+
+    const revisedPlan = [
+      "Updated the plan per your feedback:",
+      "",
+      "### Proposed Plan",
+      "1. Add a **Remember Me** checkbox (`rememberMe` local hook + `handleRememberMeChange`).",
+      "2. Add a **Forgot Password** link navigating to `/forgot-password`.",
+      "3. Skip Google Sign-In and add a **Terms & Conditions** checkbox instead.",
+      "",
+      "Would you like me to proceed this way?",
+    ].join("\n");
+
+    const routerModel = createStubChatModel();
+    vi.spyOn(routerModel, "invoke")
+      // Turn 1: "add new UI components to @/login" -> DIRECT_CANVAS_EDIT
+      .mockResolvedValueOnce(
+        new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["webPage"],
+            resolvedInstruction: "Add new UI components to /login.",
+          }),
+        }),
+      )
+      // Turn 2 (revision): even if LLM leans CONFIRM_ASSISTANT_PROPOSAL, programmatic guard downgrades to DIRECT_CANVAS_EDIT
+      .mockResolvedValueOnce(
+        new AIMessageChunk({
+          content: JSON.stringify({
+            route: "CONFIRM_ASSISTANT_PROPOSAL",
+            targetDomains: ["webPage"],
+            resolvedInstruction: "Skip Google Sign-In and add a Terms checkbox instead.",
+          }),
+        }),
+      )
+      // Turn 3 (approval): "plan is ok" -> CONFIRM_ASSISTANT_PROPOSAL
+      .mockResolvedValueOnce(
+        new AIMessageChunk({
+          content: JSON.stringify({
+            route: "CONFIRM_ASSISTANT_PROPOSAL",
+            targetDomains: ["webPage"],
+          }),
+        }),
+      );
+
+    const builderModel = createStubChatModel();
+    const allowClarificationFlags: boolean[] = [];
+    let builderToolsCalled = false;
+    vi.spyOn(builderModel, "withStructuredOutput").mockImplementation(() => ({
+      invoke: async (input: unknown) => {
+        const msgs = extractMessagesArray(input);
+        const sys = String(msgs[0]?.content ?? "");
+        const user = String(msgs[1]?.content ?? "");
+        const allowClarification = sys.includes("AMBIGUITY & PLAN PROPOSAL");
+        allowClarificationFlags.push(allowClarification);
+        if (!allowClarification) {
+          return {
+            raw: new AIMessage("{}"),
+            parsed: {
+              isValid: true,
+              needsClarification: false,
+              steps: [
+                {
+                  title: "Add Remember Me, Forgot Password, and Terms checkbox on /login",
+                  operation: "update" as const,
+                  target: "/login",
+                },
+              ],
+            },
+          };
+        }
+        const isRevision = user.includes("Skip Google Sign-In");
+        const parsed = {
+          isValid: true,
+          needsClarification: true,
+          clarificationMessage: isRevision ? revisedPlan : initialPlan,
+          steps: [],
+        };
+        return { raw: new AIMessage(JSON.stringify(parsed)), parsed };
+      },
+    }) as unknown as ReturnType<ChatOpenAICompletions["withStructuredOutput"]>);
+
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
+    vi.spyOn(builderModel, "invoke").mockImplementation(async () => {
+      builderToolsCalled = true;
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "tc_login_ui",
+            name: "upsert_web_page_component",
+            args: { webPageNodeId: "page-login", component: "checkbox", name: "RememberMeCheckbox" },
+          },
+        ],
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+
+    // Turn 1: User asks underspecified UI request -> drafts Proposed Plan (no tools executed, does not bypass via single-slice fast path)
+    const turn1State = makeTestState({
+      projectId: "",
+      convexUrl: "",
+      messages: [new HumanMessage("add new UI components to @/login")],
+      referencedEntities: [{ kind: "node", id: "page-login", name: "/login", nodeType: "webPage" }],
+      canvasStateContext: loginCanvas,
+      canvasSnapshot: loginSnapshot as unknown as typeof GraphAnnotation.State["canvasSnapshot"],
+    });
+    const turn1Intent = await nodes.intentIdentifier(turn1State, {});
+    const turn1Canvas = await nodes.canvasAgent({ ...turn1State, ...turn1Intent }, {});
+    expect(builderToolsCalled).toBe(false);
+    expect(allowClarificationFlags).toEqual([true]);
+    expect(String(turn1Canvas.messages[0]?.content)).toContain("### Proposed Plan");
+    expect(String(turn1Canvas.messages[0]?.content)).toContain("Google Sign-In");
+
+    // Turn 2: User suggests changes -> re-analyzes and drafts UPDATED Proposed Plan (still no tools executed!)
+    const turn2State = makeTestState({
+      projectId: "",
+      convexUrl: "",
+      messages: [
+        ...turn1State.messages,
+        ...turn1Canvas.messages,
+        new HumanMessage("Skip Google Sign-In and add a Terms checkbox instead"),
+      ],
+      referencedEntities: [{ kind: "node", id: "page-login", name: "/login", nodeType: "webPage" }],
+      canvasStateContext: loginCanvas,
+      canvasSnapshot: loginSnapshot as unknown as typeof GraphAnnotation.State["canvasSnapshot"],
+      activeBuilder: turn1Canvas.activeBuilder ?? "",
+    });
+    const turn2Intent = await nodes.intentIdentifier(turn2State, {});
+    expect(turn2Intent.directCanvasEdit).toBe(true);
+    expect(turn2Intent.activeSpecialistTask).toBeNull();
+    const turn2Canvas = await nodes.canvasAgent({ ...turn2State, ...turn2Intent }, {});
+    expect(builderToolsCalled).toBe(false);
+    expect(allowClarificationFlags).toEqual([true, true]);
+    expect(String(turn2Canvas.messages[0]?.content)).toContain("Terms & Conditions");
+
+    // Turn 3: User approves ("plan is ok") -> now implements!
+    const turn3State = makeTestState({
+      projectId: "",
+      convexUrl: "",
+      messages: [
+        ...turn2State.messages,
+        ...turn2Canvas.messages,
+        new HumanMessage("plan is ok"),
+      ],
+      referencedEntities: [{ kind: "node", id: "page-login", name: "/login", nodeType: "webPage" }],
+      canvasStateContext: loginCanvas,
+      canvasSnapshot: loginSnapshot as unknown as typeof GraphAnnotation.State["canvasSnapshot"],
+      activeBuilder: turn2Canvas.activeBuilder ?? "",
+    });
+    const turn3Intent = await nodes.intentIdentifier(turn3State, {});
+    expect(turn3Intent.activeSpecialistTask?.instruction).toContain("Confirmed Assistant Proposal:");
+    expect(turn3Intent.activeSpecialistTask?.instruction).toContain("Terms & Conditions");
+    const turn3Canvas = await nodes.canvasAgent({ ...turn3State, ...turn3Intent }, {});
+    expect(allowClarificationFlags).toEqual([true, true, false]);
+    expect(builderToolsCalled).toBe(true);
+    expect((turn3Canvas.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe(
+      "upsert_web_page_component",
+    );
+  });
 });
