@@ -16,8 +16,7 @@ import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Badge } from "@workspace/ui/components/badge";
 import { Switch } from "@workspace/ui/components/switch";
-import { Button } from "@workspace/ui/components/button";
-import { Database, Repeat, Settings2, Sparkles } from "lucide-react";
+import { Repeat } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -47,10 +46,6 @@ interface InspectorDataTabProps {
   previewStateValues?: Record<string, unknown>;
   onChangePreviewStateValue?: (stateName: string, value: unknown) => void;
   onEnsureStateSubscribed?: (opt: StudioCatalogDataOption) => void;
-  onCreateSectionAction?: (name: string, event: string) => UIEventItem | null;
-  onEditActionFlow?: (actionId: string) => void;
-  onOpenDataAndActions?: (subTab: "data" | "actions") => void;
-  onOpenGenerateFromEndpoint?: () => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
   onSelectNode?: (nodeId: string, options?: { toggle?: boolean }) => void;
 }
@@ -69,10 +64,6 @@ export function InspectorDataTab({
   previewStateValues,
   onChangePreviewStateValue,
   onEnsureStateSubscribed,
-  onCreateSectionAction,
-  onEditActionFlow,
-  onOpenDataAndActions,
-  onOpenGenerateFromEndpoint,
   onUpdateNode,
   onSelectNode,
 }: InspectorDataTabProps) {
@@ -122,7 +113,7 @@ export function InspectorDataTab({
         </div>
       )}
 
-      {selectedNode.nodeType === "component" ? (
+      {selectedNode.nodeType === "component" && (
         <StudioBindingInspector
           selectedNode={selectedNode}
           studioRoot={studioRoot}
@@ -132,58 +123,9 @@ export function InspectorDataTab({
           realtimeConnections={realtimeConnections}
           typeMismatches={typeMismatches}
           onEnsureStateSubscribed={onEnsureStateSubscribed}
-          onCreateSectionAction={onCreateSectionAction}
-          onEditActionFlow={onEditActionFlow}
-          onOpenDataAndActions={onOpenDataAndActions}
           onUpdateNode={onUpdateNode}
           onSelectNode={onSelectNode}
         />
-      ) : (
-        (onOpenDataAndActions || onOpenGenerateFromEndpoint) && (
-          <div className="space-y-1.5 rounded-md border border-border/60 bg-background/40 p-2">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-              Page Data &amp; Actions
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {onOpenDataAndActions && (
-                <>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-6 px-2 text-[10px] gap-1 flex-1"
-                    onClick={() => onOpenDataAndActions("data")}
-                  >
-                    <Database className="w-3 h-3 text-cyan-500" />
-                    <span>State &amp; Stores</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-6 px-2 text-[10px] gap-1 flex-1"
-                    onClick={() => onOpenDataAndActions("actions")}
-                  >
-                    <Settings2 className="w-3 h-3 text-amber-500" />
-                    <span>Actions</span>
-                  </Button>
-                </>
-              )}
-              {onOpenGenerateFromEndpoint && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-6 px-2 text-[10px] gap-1 w-full border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20"
-                  onClick={onOpenGenerateFromEndpoint}
-                >
-                  <Sparkles className="w-3 h-3" />
-                  <span>Generate Form from Endpoint</span>
-                </Button>
-              )}
-            </div>
-          </div>
-        )
       )}
 
       {/* Array Repeat (.map) for non-root containers & elements */}

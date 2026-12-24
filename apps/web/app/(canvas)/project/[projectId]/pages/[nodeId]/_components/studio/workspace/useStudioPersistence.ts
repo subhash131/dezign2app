@@ -81,9 +81,6 @@ export function useStudioPersistence({
   const [localStudioDocs, setLocalStudioDocs] = useState<
     Record<string, StudioDocumentRecord>
   >({});
-  const [localSectionsByTarget, setLocalSectionsByTarget] = useState<
-    Record<string, { sections: PageSection[]; baseNodeSectionsRef: unknown }>
-  >({});
 
   const studioDocsMap = useMemo(() => {
     const merged = buildStudioDocsMap(dbStudioDocs, dbStudioNodes);
@@ -99,22 +96,10 @@ export function useStudioPersistence({
   const studioDocsMapRef = useRef<Record<string, StudioDocumentRecord>>({});
   studioDocsMapRef.current = studioDocsMap;
 
-  const effectiveAllNodes = useMemo(() => {
-    const merged = mergeStudioDocumentsIntoNodes(allNodes, studioDocsMap);
-    if (Object.keys(localSectionsByTarget).length === 0) return merged;
-    return merged.map((n) => {
-      const localSec = localSectionsByTarget[n.id];
-      if (!localSec) return n;
-      if (n.data?.sections !== localSec.baseNodeSectionsRef) return n;
-      return {
-        ...n,
-        data: {
-          ...n.data,
-          sections: localSec.sections,
-        },
-      };
-    });
-  }, [allNodes, studioDocsMap, localSectionsByTarget]);
+  const effectiveAllNodes = useMemo(
+    () => mergeStudioDocumentsIntoNodes(allNodes, studioDocsMap),
+    [allNodes, studioDocsMap],
+  );
   const effectiveWebAppNode = useMemo(() => {
     if (webAppNode) {
       return effectiveAllNodes.find((n) => n.id === webAppNode.id) || webAppNode;
@@ -178,7 +163,6 @@ export function useStudioPersistence({
       lastProjectedSignatureByTargetRef.current = {};
       reconciledSectionsTsByTargetRef.current = {};
       setLocalStudioDocs({});
-      setLocalSectionsByTarget({});
     }
   }, [externalStudioSyncVersion]);
 
@@ -642,11 +626,6 @@ export function useStudioPersistence({
         ...(storeNode?.data?.metadata || activeTargetNode.data?.metadata || {}),
         sectionsUpdatedAt: updatedAt,
       };
-      const baseNodeSectionsRef = allNodes.find((n) => n.id === targetId)?.data?.sections;
-      setLocalSectionsByTarget((prev) => ({
-        ...prev,
-        [targetId]: { sections: nextSections, baseNodeSectionsRef },
-      }));
       if (storeNode) {
         storeState.updateNode(targetId, {
           data: {
@@ -666,109 +645,6 @@ export function useStudioPersistence({
       activeTargetNode.id,
       activeTargetNode.data?.metadata,
       activeSections,
-      allNodes,
-      resolveTargetSectionIdForSelection,
-      patchNodeData,
-      projectId,
-    ],
-  );
-
-  const handleUpdateSections = useCallback(
-    (nextSections: PageSection[]) => {
-      const targetId = activeTargetNode.id;
-      const storeState = useBackendCanvasStore.getState();
-      const storeNode = storeState.nodes.find((n) => n.id === targetId);
-      const updatedAt = Date.now();
-      const nextMeta = {
-        ...(storeNode?.data?.metadata || activeTargetNode.data?.metadata || {}),
-        sectionsUpdatedAt: updatedAt,
-      };
-      const baseNodeSectionsRef = allNodes.find((n) => n.id === targetId)?.data?.sections;
-      setLocalSectionsByTarget((prev) => ({
-        ...prev,
-        [targetId]: { sections: nextSections, baseNodeSectionsRef },
-      }));
-      if (storeNode) {
-        storeState.updateNode(targetId, {
-          data: {
-            ...storeNode.data,
-            sections: nextSections,
-            metadata: nextMeta,
-          },
-        });
-      }
-      void patchNodeData({
-        projectId: projectId as Id<"projects">,
-        nodeId: targetId,
-        patch: { sections: nextSections, metadata: nextMeta },
-      }).catch(() => {});
-    },
-    [activeTargetNode.id, activeTargetNode.data?.metadata, allNodes, patchNodeData, projectId],
-  );
-
-  const handleCreateSectionAction = useCallback(
-    (name: string, event: string): UIEventItem | null => {
-      const targetId = activeTargetNode.id;
-      const storeState = useBackendCanvasStore.getState();
-      const storeNode = storeState.nodes.find((n) => n.id === targetId);
-      const baseSections: PageSection[] = Array.isArray(storeNode?.data?.sections)
-        ? storeNode!.data.sections
-        : activeSections;
-      const ensuredSections: PageSection[] =
-        baseSections.length > 0
-          ? baseSections
-          : [
-              {
-                id: `sec-${Date.now()}`,
-                name: "Main",
-                renderMode: "client",
-                loadStrategy: "eager",
-                actions: [],
-                componentBindings: [],
-              },
-            ];
-      const chosenSecId = resolveTargetSectionIdForSelection() || ensuredSections[0]!.id;
-      const newAction: UIEventItem = {
-        id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name: name || "handleAction",
-        event: event || "click",
-      };
-      const nextSections = ensuredSections.map((sec) =>
-        sec.id === chosenSecId
-          ? { ...sec, actions: [...(sec.actions || []), newAction] }
-          : sec,
-      );
-      const updatedAt = Date.now();
-      const nextMeta = {
-        ...(storeNode?.data?.metadata || activeTargetNode.data?.metadata || {}),
-        sectionsUpdatedAt: updatedAt,
-      };
-      const baseNodeSectionsRef = allNodes.find((n) => n.id === targetId)?.data?.sections;
-      setLocalSectionsByTarget((prev) => ({
-        ...prev,
-        [targetId]: { sections: nextSections, baseNodeSectionsRef },
-      }));
-      if (storeNode) {
-        storeState.updateNode(targetId, {
-          data: {
-            ...storeNode.data,
-            sections: nextSections,
-            metadata: nextMeta,
-          },
-        });
-      }
-      void patchNodeData({
-        projectId: projectId as Id<"projects">,
-        nodeId: targetId,
-        patch: { sections: nextSections, metadata: nextMeta },
-      }).catch(() => {});
-      return newAction;
-    },
-    [
-      activeTargetNode.id,
-      activeTargetNode.data?.metadata,
-      activeSections,
-      allNodes,
       resolveTargetSectionIdForSelection,
       patchNodeData,
       projectId,
@@ -932,8 +808,6 @@ export function useStudioPersistence({
     handleRedo,
     persistStudioRoot,
     handleEnsureStateSubscribed,
-    handleUpdateSections,
-    handleCreateSectionAction,
     handleSaveCustomComponent,
     handleUpdateThemeTokens,
   };

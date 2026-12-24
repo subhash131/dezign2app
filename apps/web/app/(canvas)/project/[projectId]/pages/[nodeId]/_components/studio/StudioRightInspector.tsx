@@ -50,10 +50,6 @@ export interface StudioRightInspectorProps {
   previewStateValues?: Record<string, unknown>;
   onChangePreviewStateValue?: (stateName: string, value: unknown) => void;
   onEnsureStateSubscribed?: (opt: StudioCatalogDataOption) => void;
-  onCreateSectionAction?: (name: string, event: string) => UIEventItem | null;
-  onEditActionFlow?: (actionId: string) => void;
-  onOpenDataAndActions?: (subTab: "data" | "actions") => void;
-  onOpenGenerateFromEndpoint?: () => void;
   onSelectNode?: (nodeId: string, options?: { toggle?: boolean }) => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
   onDeleteNode: (nodeId: string) => void;
@@ -82,10 +78,6 @@ export function StudioRightInspector({
   previewStateValues,
   onChangePreviewStateValue,
   onEnsureStateSubscribed,
-  onCreateSectionAction,
-  onEditActionFlow,
-  onOpenDataAndActions,
-  onOpenGenerateFromEndpoint,
   onSelectNode,
   onUpdateNode,
   onDeleteNode,
@@ -263,10 +255,6 @@ export function StudioRightInspector({
               previewStateValues={previewStateValues}
               onChangePreviewStateValue={onChangePreviewStateValue}
               onEnsureStateSubscribed={onEnsureStateSubscribed}
-              onCreateSectionAction={onCreateSectionAction}
-              onEditActionFlow={onEditActionFlow}
-              onOpenDataAndActions={onOpenDataAndActions}
-              onOpenGenerateFromEndpoint={onOpenGenerateFromEndpoint}
               onUpdateNode={onUpdateNode}
               onSelectNode={onSelectNode}
             />

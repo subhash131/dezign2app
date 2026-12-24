@@ -48,43 +48,6 @@ vi.mock("sonner", () => ({
   },
 }));
 
-vi.mock("@workspace/ui/components/dialog", () => ({
-  Dialog: ({
-    children,
-    open,
-    onOpenChange,
-  }: {
-    children: React.ReactNode;
-    open: boolean;
-    onOpenChange?: (o: boolean) => void;
-  }) =>
-    open ? (
-      <div data-testid="mock-dialog">
-        <button type="button" onClick={() => onOpenChange?.(false)}>
-          Close Mock Dialog
-        </button>
-        {children}
-      </div>
-    ) : null,
-  DialogContent: ({
-    children,
-    className,
-  }: {
-    children: React.ReactNode;
-    className?: string;
-  }) => (
-    <div data-testid="dialog-content" className={className}>
-      {children}
-    </div>
-  ),
-  DialogHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DialogTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DialogDescription: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  DialogFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-}));
-
 vi.mock("@workspace/ui/components/select", () => {
   const SelectCtx = React.createContext<{
     value?: string;
@@ -197,7 +160,7 @@ function makeTestNodes() {
           name: "Main Section",
           renderMode: "client",
           loadStrategy: "eager",
-          states: [],
+          states: [{ id: "st-1", name: "searchQuery", type: "string", defaultValue: "" }],
           stateObjects: [],
           actions: [
             {
@@ -238,9 +201,7 @@ function makeTwoSectionNodes() {
     data: {
       label: "UserStore",
       storeName: "UserStore",
-      fields: [
-        { id: "f-email", name: "email", type: "string", defaultValue: "" },
-      ],
+      fields: [{ id: "f-email", name: "email", type: "string", defaultValue: "" }],
       actions: [],
     },
   };
@@ -259,7 +220,9 @@ function makeTwoSectionNodes() {
           renderMode: "client",
           loadStrategy: "eager",
           states: [{ id: "st-a", name: "heroTitle", type: "string", defaultValue: "Hi" }],
-          localHooks: [{ id: "hk-a", name: "heroMemo", hookType: "useMemo", valueType: "string" }],
+          localHooks: [
+            { id: "hk-a", name: "heroMemo", hookType: "useMemo", valueType: "string" },
+          ],
           stateObjects: [],
           actions: [{ id: "act-a", name: "onHeroClick", event: "click" }],
           componentBindings: [
@@ -277,7 +240,9 @@ function makeTwoSectionNodes() {
           name: "Form Section",
           renderMode: "client",
           loadStrategy: "eager",
-          states: [{ id: "st-b", name: "formInputVal", type: "string", defaultValue: "" }],
+          states: [
+            { id: "st-b", name: "formInputVal", type: "string", defaultValue: "" },
+          ],
           localHooks: [],
           stateObjects: [],
           actions: [{ id: "act-b", name: "onFormChange", event: "change" }],
@@ -365,57 +330,20 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
     );
 
     const leftSidebar = screen.getByTestId("studio-left-sidebar");
-    const sectionLayer = within(leftSidebar).getByText("Main Section").closest("[data-layer-node-id]");
+    const sectionLayer = within(leftSidebar)
+      .getByText("Main Section")
+      .closest("[data-layer-node-id]");
     expect(sectionLayer).not.toBeNull();
     expect(within(sectionLayer! as HTMLElement).getByText("Section")).toBeInTheDocument();
     expect(within(sectionLayer! as HTMLElement).queryByTitle("Delete")).toBeNull();
 
-    // Selecting section frame allows editing styles/layout, but hides Delete and Ungroup
     fireEvent.click(within(leftSidebar).getByText("Main Section"));
     const rightSidebar = screen.getByTestId("studio-right-sidebar");
     expect(within(rightSidebar).queryByTitle("Delete")).toBeNull();
     expect(within(rightSidebar).queryByRole("button", { name: /Ungroup/i })).toBeNull();
   });
 
-  it("allows adding local state and subscribing store fields in Data & Actions panel", () => {
-    const { pageNode, storeNode } = makeTestNodes();
-    render(
-      <WebpageStudioWorkspace
-        projectId="proj-1"
-        projectName="Test"
-        pageNode={pageNode}
-        webAppNode={null}
-        allNodes={[pageNode, storeNode]}
-        allEdges={[]}
-        outputDir=""
-      />,
-    );
-
-    const rightSidebar = screen.getByTestId("studio-right-sidebar");
-    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
-
-    fireEvent.change(within(rightSidebar).getByLabelText("New local state name"), {
-      target: { value: "searchQuery" },
-    });
-    fireEvent.click(within(rightSidebar).getByRole("button", { name: /^Add$/i }));
-
-    const updatedPage = useBackendCanvasStore.getState().nodes.find((n) => n.id === "page-1");
-    expect(updatedPage?.data.sections?.[0]?.states).toEqual([
-      expect.objectContaining({ name: "searchQuery", type: "string" }),
-    ]);
-
-    fireEvent.click(within(rightSidebar).getByRole("button", { name: /email\s*string/i }));
-    const afterSub = useBackendCanvasStore.getState().nodes.find((n) => n.id === "page-1");
-    expect(afterSub?.data.sections?.[0]?.stateObjects).toEqual([
-      expect.objectContaining({
-        name: "email",
-        storeId: "store-1",
-        storeName: "UserStore",
-      }),
-    ]);
-  });
-
-  it("creates actions and opens the Action Flow dialog from Data & Actions and Inspector", () => {
+  it("shows available WebPageNode state and actions as read-only without add/edit/delete options", () => {
     const { pageNode, storeNode } = makeTestNodes();
     const { container } = render(
       <WebpageStudioWorkspace
@@ -431,49 +359,31 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
 
     const rightSidebar = screen.getByTestId("studio-right-sidebar");
     fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+
+    // Available state & stores are displayed
+    expect(within(rightSidebar).getByText("searchQuery")).toBeInTheDocument();
+    expect(within(rightSidebar).getByText("UserStore")).toBeInTheDocument();
+
+    // No WebPageNode editing/creation controls in Data tab
+    expect(within(rightSidebar).queryByLabelText("New local state name")).toBeNull();
+    expect(within(rightSidebar).queryByRole("button", { name: /From Endpoint/i })).toBeNull();
+    expect(within(rightSidebar).queryByRole("button", { name: /Stores & Schema/i })).toBeNull();
+    expect(within(rightSidebar).queryByRole("button", { name: /Manage Hooks/i })).toBeNull();
+
+    // Switch to Actions tab: displays available actions without New Action / Edit Flow / Delete
     fireEvent.click(within(rightSidebar).getByRole("button", { name: /Actions \(1\)/i }));
-
     expect(within(rightSidebar).getByText("handleSubmit")).toBeInTheDocument();
+    expect(within(rightSidebar).queryByRole("button", { name: /New Action/i })).toBeNull();
+    expect(within(rightSidebar).queryByRole("button", { name: /Edit Flow/i })).toBeNull();
 
-    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Edit Flow/i }));
-    expect(screen.getByText(/Action Flow & Data Mapping/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Close Mock Dialog" }));
-    expect(screen.queryByText(/Action Flow & Data Mapping/i)).not.toBeInTheDocument();
-
+    // Inspector -> Data tab also does not expose New Action or Flow editing
     fireEvent.click(within(rightSidebar).getByRole("button", { name: /Inspector/i }));
     const brickEl = container.querySelector('[data-brick-id="btn-1"]');
     expect(brickEl).not.toBeNull();
     fireEvent.click(brickEl!);
-
     fireEvent.click(within(rightSidebar).getByRole("button", { name: /^Data$/i }));
-    fireEvent.click(
-      within(rightSidebar).getByTitle("Edit action steps, endpoints & store updates"),
-    );
-    expect(screen.getByText(/Action Flow & Data Mapping/i)).toBeInTheDocument();
-  });
-
-  it("opens the From Endpoint generator dialog from Studio", () => {
-    const { pageNode, storeNode } = makeTestNodes();
-    render(
-      <WebpageStudioWorkspace
-        projectId="proj-1"
-        projectName="Test"
-        pageNode={pageNode}
-        webAppNode={null}
-        allNodes={[pageNode, storeNode]}
-        allEdges={[]}
-        outputDir=""
-      />,
-    );
-
-    const rightSidebar = screen.getByTestId("studio-right-sidebar");
-    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
-    fireEvent.click(within(rightSidebar).getByRole("button", { name: /From Endpoint/i }));
-
-    expect(
-      screen.getByText(/Generate Form & State Store from Endpoint/i),
-    ).toBeInTheDocument();
+    expect(within(rightSidebar).queryByRole("button", { name: /New Action/i })).toBeNull();
+    expect(within(rightSidebar).queryByTitle("Edit action steps, endpoints & store updates")).toBeNull();
   });
 
   it("scopes section actions and local/hook states to the component's section while keeping Zustand stores global", () => {
@@ -499,34 +409,28 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
 
     const rightSidebar = screen.getByTestId("studio-right-sidebar");
 
-    // Select Input inside Form Section (sec-b)
     const inputBrick = container.querySelector('[data-brick-id="input-b"]');
     expect(inputBrick).not.toBeNull();
     fireEvent.click(inputBrick!);
 
-    // In Inspector -> Data, Input sees sec-b's action (onFormChange) and NOT sec-a's action (onHeroClick)
     fireEvent.click(within(rightSidebar).getByRole("button", { name: /^Data$/i }));
     expect(within(rightSidebar).getAllByText("onFormChange").length).toBeGreaterThan(0);
     expect(within(rightSidebar).queryByText("onHeroClick")).toBeNull();
 
-    // Switch to Data & Actions: defaults to Form Section (sec-b)
     fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
     expect(within(rightSidebar).getByText("formInputVal")).toBeInTheDocument();
     expect(within(rightSidebar).queryByText("heroTitle")).toBeNull();
-    // Global Zustand store field `email` is visible and bindable
     expect(within(rightSidebar).getByLabelText("Map email to prop")).not.toBeDisabled();
 
-    // Select HeroBtn (in Hero Section sec-a) while Data & Actions is still viewing sec-b
     const heroBtn = container.querySelector('[data-brick-id="btn-a"]');
     expect(heroBtn).not.toBeNull();
     fireEvent.click(heroBtn!);
 
-    // Local state from sec-b is disabled for cross-section binding; Zustand store `email` remains enabled
     expect(within(rightSidebar).getByLabelText("Map formInputVal to prop")).toBeDisabled();
     expect(within(rightSidebar).getByLabelText("Map email to prop")).not.toBeDisabled();
   });
 
-  it("maps state variables to specific props (placeholder, className, etc.) and binds matching actions", () => {
+  it("maps and unmaps state variables to specific props and binds/unbinds matching actions", () => {
     const { pageNode, storeNode } = makeTwoSectionNodes();
     useBackendCanvasStore.setState({
       nodes: [pageNode, storeNode],
@@ -554,7 +458,7 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
     const rightSidebar = screen.getByTestId("studio-right-sidebar");
     fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
 
-    // Bind `formInputVal` specifically to `placeholder`
+    // Bind `formInputVal` specifically to `placeholder` then remove it
     const propPickerWrap = within(rightSidebar)
       .getByLabelText("Map formInputVal to prop")
       .parentElement!;
@@ -564,8 +468,10 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
       }),
     );
     expect(within(rightSidebar).getByText("→ placeholder")).toBeInTheDocument();
+    fireEvent.click(within(rightSidebar).getByLabelText("Remove placeholder binding"));
+    expect(within(rightSidebar).queryByText("→ placeholder")).toBeNull();
 
-    // Bind global Zustand `email` to `className`
+    // Bind global Zustand `email` to `className` then remove it
     const storePropPickerWrap = within(rightSidebar)
       .getByLabelText("Map email to prop")
       .parentElement!;
@@ -575,11 +481,16 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
       }),
     );
     expect(within(rightSidebar).getAllByText("→ className").length).toBeGreaterThan(0);
+    fireEvent.click(within(rightSidebar).getAllByLabelText("Remove className binding")[0]!);
+    expect(within(rightSidebar).queryByText("→ className")).toBeNull();
 
-    // Bind matching `onFormChange` (change) action to EmailInput
+    // Bind matching `onFormChange` (change) action to EmailInput, then unbind it
     fireEvent.click(within(rightSidebar).getByRole("button", { name: /Actions \(1\)/i }));
     fireEvent.click(within(rightSidebar).getByRole("button", { name: /Bind \(change\)/i }));
-    expect(within(rightSidebar).getByRole("button", { name: /^Bound$/i })).toBeInTheDocument();
+    const boundBtn = within(rightSidebar).getByRole("button", { name: /^Bound$/i });
+    expect(boundBtn).toBeInTheDocument();
+    fireEvent.click(boundBtn);
+    expect(within(rightSidebar).getByRole("button", { name: /Bind \(change\)/i })).toBeInTheDocument();
   });
 
   it("configures Frame Repeat (.map) inside Inspector Data tab", () => {

@@ -10,7 +10,8 @@
     "./ai-context": "./ai-context.ts",
     "./canvas": "./canvas.ts",
     "./frontend-steps": "./frontend-steps.ts",
-    "./pipeline-steps": "./pipeline-steps.ts"
+    "./pipeline-steps": "./pipeline-steps.ts",
+    "./studio": "./studio.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",
