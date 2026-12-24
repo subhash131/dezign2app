@@ -63,6 +63,7 @@ import {
 } from "./nodeMentionUtils";
 
 interface AiPanelChatViewProps {
+  sessionKey?: string;
   messages: Message[];
   input: string;
   setInput: (value: string) => void;
@@ -207,6 +208,7 @@ export function CopyMessageButton({ text }: { text: string }) {
 }
 
 export function AiPanelChatView({
+  sessionKey,
   messages,
   input,
   setInput,
@@ -228,6 +230,11 @@ export function AiPanelChatView({
 }: AiPanelChatViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const shouldAutoScrollRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const prevMessagesLengthRef = useRef(messages.length);
+  const prevSessionKeyRef = useRef(sessionKey);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const canvasNodes = useBackendCanvasStore((s) => s.nodes);
   const canvasEdges = useBackendCanvasStore((s) => s.edges);
   const canvasEndpoints = useBackendCanvasStore((s) => s.endpoints);
@@ -348,11 +355,67 @@ export function AiPanelChatView({
     applyMentionInputUpdate(nextText, nextCursor);
   }, [activeMentionQuery, input, applyMentionInputUpdate]);
 
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  const scrollToBottom = useCallback(() => {
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
     }
-  }, [messages, streamingStatus]);
+  }, []);
+
+  const handleMessagesScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (e.target !== e.currentTarget) return;
+      const el = scrollRef.current;
+      if (!el) return;
+      const distanceFromBottom =
+        el.scrollHeight - el.scrollTop - el.clientHeight;
+      const scrolledUp = el.scrollTop < lastScrollTopRef.current;
+      lastScrollTopRef.current = el.scrollTop;
+
+      if (scrolledUp && distanceFromBottom > 4) {
+        shouldAutoScrollRef.current = false;
+      } else {
+        shouldAutoScrollRef.current = distanceFromBottom <= 16;
+      }
+
+      const hasOverflow = el.scrollHeight - el.clientHeight > 16;
+      setShowScrollToBottom(!shouldAutoScrollRef.current && hasOverflow);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const sessionChanged = prevSessionKeyRef.current !== sessionKey;
+    prevSessionKeyRef.current = sessionKey;
+
+    const prevLength = prevMessagesLengthRef.current;
+    prevMessagesLengthRef.current = messages.length;
+    const lastMsg = messages[messages.length - 1];
+    const appendedUserMessage =
+      messages.length > prevLength && lastMsg?.role === "user";
+
+    if (sessionChanged || messages.length === 0 || appendedUserMessage) {
+      shouldAutoScrollRef.current = true;
+      setShowScrollToBottom(false);
+    }
+
+    const el = scrollRef.current;
+    if (!el) return;
+
+    if (shouldAutoScrollRef.current) {
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+      setShowScrollToBottom(false);
+    } else {
+      const hasOverflow = el.scrollHeight - el.clientHeight > 16;
+      const distanceFromBottom =
+        el.scrollHeight - el.scrollTop - el.clientHeight;
+      setShowScrollToBottom(hasOverflow && distanceFromBottom > 16);
+    }
+  }, [messages, streamingStatus, isLoading, sessionKey]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -370,13 +433,34 @@ export function AiPanelChatView({
     ? "AI Architect is working..."
     : "Ask a question, request a feature, or give a direct command (e.g., Add a Postgres table, /users API, or wire auth)...";
 
+  const handleComposerSubmit = useCallback(
+    (e?: React.FormEvent | React.KeyboardEvent) => {
+      if (input.trim()) {
+        shouldAutoScrollRef.current = true;
+        setShowScrollToBottom(false);
+      }
+      onSubmit(e);
+    },
+    [input, onSubmit],
+  );
+
+  const handleContinueClick = useCallback(() => {
+    if (!onContinue) return;
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
+    onContinue();
+  }, [onContinue]);
+
   return (
     <>
       {/* Messages Scroll Area */}
-      <div
-        className="flex-1 overflow-y-auto px-3 py-3 space-y-4 text-xs bg-sidebar select-text"
-        ref={scrollRef}
-      >
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          className="flex-1 overflow-y-auto px-3 py-3 space-y-4 text-xs bg-sidebar select-text"
+          ref={scrollRef}
+          onScroll={handleMessagesScroll}
+          data-testid="ai-panel-messages-scroll"
+        >
         {messages.length === 0 && !isLoading && (
           <div className="flex flex-col gap-2.5 py-0.5">
             <Card
@@ -677,7 +761,7 @@ export function AiPanelChatView({
                         size="sm"
                         variant="outline"
                         className="h-6 text-[11px] px-2 border-destructive/40 bg-destructive/10 hover:bg-destructive/20 text-destructive gap-1 rounded-md"
-                        onClick={onContinue}
+                        onClick={handleContinueClick}
                       >
                         <Play className="w-3 h-3" />
                         Continue
@@ -746,11 +830,24 @@ export function AiPanelChatView({
             </div>
           </div>
         )}
+        </div>
+        {showScrollToBottom && (
+          <button
+            type="button"
+            onClick={scrollToBottom}
+            aria-label="Scroll to latest messages"
+            title="Scroll to latest messages"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-sidebar-border bg-sidebar/95 backdrop-blur-xs shadow-md text-[11px] font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors cursor-pointer"
+          >
+            <ChevronDown className="w-3 h-3" />
+            <span>{isLoading ? "Latest" : "Bottom"}</span>
+          </button>
+        )}
       </div>
 
       {/* Unified Input Composer */}
       <div className="p-2.5 border-t border-sidebar-border/80 bg-sidebar shrink-0">
-        <form className="relative" onSubmit={(e) => onSubmit(e)}>
+        <form className="relative" onSubmit={handleComposerSubmit}>
           {mentionMenuState && (
             <NodeMentionPopover
               menuState={mentionMenuState}
@@ -849,7 +946,7 @@ export function AiPanelChatView({
 
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  onSubmit(e);
+                  handleComposerSubmit(e);
                 }
               }}
               placeholder={composerPlaceholder}

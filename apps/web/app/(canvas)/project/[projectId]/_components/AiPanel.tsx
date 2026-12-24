@@ -195,6 +195,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           />
         ) : (
           <AiPanelChatView
+            sessionKey={activeSessionKey}
             messages={messages}
             input={input}
             setInput={setInput}
