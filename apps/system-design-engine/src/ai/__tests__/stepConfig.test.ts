@@ -205,6 +205,7 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
         {
           type: "auth",
           authOperation: "signInWithEmail",
+          onExecutingSteps: [{ type: "notification", notifyMessage: "Signing in..." }],
           onSuccessSteps: [{ type: "navigation", targetRoute: "/dashboard" }],
           onErrorSteps: [{ type: "notification", notifyMessage: "Bad credentials" }],
         },
@@ -232,6 +233,8 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
     expect(steps[0]?.id).toMatch(/^astep-/);
     expect(steps[0]?.order).toBe(1);
     expect(steps[0]?.authNodeId).toBe("auth-1");
+    expect(steps[0]?.enableOnExecuting).toBe(true);
+    expect(steps[0]?.onExecutingSteps?.[0]?.notifyType).toBe("toast");
     expect(steps[0]?.enableOnSuccess).toBe(true);
     expect(steps[0]?.enableOnError).toBe(true);
     expect(steps[0]?.onSuccessSteps?.[0]?.targetPageId).toBe("page-dash");
@@ -700,7 +703,12 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
       webRtcConfig: { signalingServer: "wss://rtc.example.com", dataChannel: true },
       actionSteps: [
         { type: "api_call", method: "POST", route: "/invoices", strayStepKey: "drop-me" },
-        { type: "auth", authOperation: "signInWithEmail" },
+        {
+          type: "auth",
+          authOperation: "signInWithEmail",
+          enableOnExecuting: true,
+          onExecutingSteps: [{ type: "notification", notifyLevel: "info", notifyMessage: "Signing in..." }],
+        },
         {
           type: "variable",
           variableOperation: "declare",
@@ -792,6 +800,8 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
     const legacy = stripLegacyUnsupportedWebPageActionFields(sanitizedAction);
     const legacySteps = legacy.actionSteps as Array<Record<string, unknown>>;
     expect(legacySteps[1]).not.toHaveProperty("authNodeId");
+    expect(legacySteps[1]).not.toHaveProperty("enableOnExecuting");
+    expect(legacySteps[1]).not.toHaveProperty("onExecutingSteps");
     expect(legacySteps[2]).not.toHaveProperty("outputVariable");
     expect(legacySteps[4]).not.toHaveProperty("outputVariable");
     expect(legacySteps[4]).not.toHaveProperty("functionRef");

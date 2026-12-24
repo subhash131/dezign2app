@@ -73,6 +73,11 @@ export function resolveAuthImports(actionSteps?: FrontendActionStepDraft[]): {
   }
 
   const hasToast = authSteps.some((step) => {
+    const executingToast =
+      step.enableOnExecuting &&
+      step.onExecutingSteps?.some(
+        (s) => s.type === "notification" && (!s.notifyType || s.notifyType === "toast"),
+      );
     const successToast =
       step.enableOnSuccess &&
       step.onSuccessSteps?.some(
@@ -83,7 +88,7 @@ export function resolveAuthImports(actionSteps?: FrontendActionStepDraft[]): {
       step.onErrorSteps?.some(
         (s) => s.type === "notification" && (!s.notifyType || s.notifyType === "toast"),
       );
-    return Boolean(successToast || errorToast);
+    return Boolean(executingToast || successToast || errorToast);
   });
 
   let importStatement = `import { authClient } from "@/lib/auth-client";\n`;
@@ -131,6 +136,7 @@ export function resolveAuthStepRequirements(steps: FrontendActionStepDraft[]): {
     ].forEach(collectSourceReqs);
 
     const childSteps = [
+      ...(step.enableOnExecuting ? step.onExecutingSteps || [] : []),
       ...(step.enableOnSuccess ? step.onSuccessSteps || [] : []),
       ...(step.enableOnError ? step.onErrorSteps || [] : []),
     ];
@@ -432,6 +438,20 @@ export function renderAuthStep(
       }
   }
 
+  const hasExecutingBranch = Boolean(
+    step.enableOnExecuting && step.onExecutingSteps && step.onExecutingSteps.length > 0,
+  );
+  const executingCode = hasExecutingBranch
+    ? renderChildActionStepList(
+        step.onExecutingSteps || [],
+        stepOutputMap,
+        fullCtx,
+        indent,
+        outputVar,
+        false,
+      )
+    : "";
+
   let branchCode = "";
   const hasErrorBranch = Boolean(step.enableOnError && step.onErrorSteps && step.onErrorSteps.length > 0);
   const hasSuccessBranch = Boolean(step.enableOnSuccess && step.onSuccessSteps && step.onSuccessSteps.length > 0);
@@ -466,7 +486,7 @@ export function renderAuthStep(
     }
   }
 
-  return `${callStatement}${branchCode}`;
+  return `${executingCode}${callStatement}${branchCode}`;
 }
 
 export function renderAuthStepList(

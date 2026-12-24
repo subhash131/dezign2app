@@ -624,7 +624,7 @@ export function getActionStepTypeMismatches(
       }
     }
 
-    for (const nestedKey of ["thenSteps", "elseSteps", "onSuccessSteps", "onErrorSteps"]) {
+    for (const nestedKey of ["thenSteps", "elseSteps", "onExecutingSteps", "onSuccessSteps", "onErrorSteps"]) {
       if (Array.isArray(step[nestedKey])) {
         mismatches.push(
           ...getActionStepTypeMismatches(step[nestedKey] as unknown[], allNodes, {

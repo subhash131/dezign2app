@@ -175,6 +175,19 @@ describe("frontendActionStepSchema", () => {
         type: "auth",
         authNodeId: "auth-1",
         authOperation: "signOut",
+        enableOnExecuting: true,
+        onExecutingSteps: [
+          {
+            id: "s-exec-1",
+            order: 1,
+            type: "hook_call",
+            hookNodeId: "local:section:sec-1",
+            hookName: "isLoading",
+            hookCallMode: "setter",
+            hookSetterName: "setIsLoading",
+            hookValueSource: { kind: "literal", value: "true" },
+          },
+        ],
       },
     ];
 

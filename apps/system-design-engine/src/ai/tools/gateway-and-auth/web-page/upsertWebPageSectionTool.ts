@@ -648,6 +648,7 @@ function sanitizeActionStepRoutes(
     for (const nestedKey of [
       "thenSteps",
       "elseSteps",
+      "onExecutingSteps",
       "onSuccessSteps",
       "onErrorSteps",
       "loopSteps",

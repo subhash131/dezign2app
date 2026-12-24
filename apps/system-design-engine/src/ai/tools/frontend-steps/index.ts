@@ -59,6 +59,9 @@ export function enrichActionSteps(
     if (Array.isArray(step.elseSteps)) {
       step.elseSteps = enrichActionSteps(step.elseSteps, ctx);
     }
+    if (Array.isArray(step.onExecutingSteps)) {
+      step.onExecutingSteps = enrichActionSteps(step.onExecutingSteps, ctx);
+    }
     if (Array.isArray(step.onSuccessSteps)) {
       step.onSuccessSteps = enrichActionSteps(step.onSuccessSteps, ctx);
     }

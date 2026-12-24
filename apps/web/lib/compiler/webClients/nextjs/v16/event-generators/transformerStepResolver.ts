@@ -115,6 +115,7 @@ export function collectEventTargetRefs(
     (step.loopSteps || []).forEach(visitStep);
     (step.trySteps || []).forEach(visitStep);
     (step.catchSteps || []).forEach(visitStep);
+    (step.onExecutingSteps || []).forEach(visitStep);
     (step.onSuccessSteps || []).forEach(visitStep);
     (step.onErrorSteps || []).forEach(visitStep);
     (step.parallelBranches || []).forEach((br) => (br.steps || []).forEach(visitStep));

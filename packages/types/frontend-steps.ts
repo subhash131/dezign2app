@@ -214,6 +214,8 @@ export type FrontendActionStepDraft = {
   authOrgIdSource?: FrontendFieldSource;
   authCallbackUrl?: string;
   authOutputVariable?: string;
+  enableOnExecuting?: boolean;
+  onExecutingSteps?: FrontendActionStepDraft[];
   enableOnSuccess?: boolean;
   onSuccessSteps?: FrontendActionStepDraft[];
   enableOnError?: boolean;
@@ -292,6 +294,7 @@ export type FrontendActionStepLike = Omit<
   | "type"
   | "thenSteps"
   | "elseSteps"
+  | "onExecutingSteps"
   | "onSuccessSteps"
   | "onErrorSteps"
   | "loopSteps"
@@ -314,6 +317,7 @@ export type FrontendActionStepLike = Omit<
   functionRef?: { name?: string; importPath?: string;[k: string]: unknown };
   thenSteps?: FrontendActionStepLike[];
   elseSteps?: FrontendActionStepLike[];
+  onExecutingSteps?: FrontendActionStepLike[];
   onSuccessSteps?: FrontendActionStepLike[];
   onErrorSteps?: FrontendActionStepLike[];
   loopSteps?: FrontendActionStepLike[];

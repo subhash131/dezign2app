@@ -25,6 +25,8 @@ export function createDefaultFrontendStep(
         name: "Auth Action",
         authOperation: "signOut",
         authOutputVariable: "authResult",
+        enableOnExecuting: false,
+        onExecutingSteps: [],
         enableOnSuccess: false,
         onSuccessSteps: [],
         enableOnError: false,

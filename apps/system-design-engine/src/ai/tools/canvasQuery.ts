@@ -111,6 +111,7 @@ export function formatActionStepSummary(step: unknown, depth = 0): string {
 
   if (type === "auth") {
     const op = typeof st.authOperation === "string" ? st.authOperation : "auth";
+    const onExecutingPreview = formatNestedSteps(st.onExecutingSteps, depth);
     const onSuccessPreview = formatNestedSteps(st.onSuccessSteps, depth);
     const onErrorPreview = formatNestedSteps(st.onErrorSteps, depth);
     const detailParts = [`op=${op}`];
@@ -138,6 +139,9 @@ export function formatActionStepSummary(step: unknown, depth = 0): string {
     }
     if (typeof st.authOutputVariable === "string" && st.authOutputVariable) {
       detailParts.push(`out=${st.authOutputVariable}`);
+    }
+    if (onExecutingPreview) {
+      detailParts.push(`onExecuting=[${onExecutingPreview}]`);
     }
     detailParts.push(
       `onSuccess=${onSuccessPreview ? `[${onSuccessPreview}]` : st.authCallbackUrl ? "callbackUrl" : "MISSING"}`,

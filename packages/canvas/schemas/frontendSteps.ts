@@ -316,6 +316,8 @@ function createFrontendActionStepSchema(depth: number): z.ZodTypeAny {
       authOrgIdSource: frontendFieldSourceSchema.optional(),
       authCallbackUrl: z.string().optional(),
       authOutputVariable: z.string().optional(),
+      enableOnExecuting: z.boolean().optional(),
+      onExecutingSteps: z.array(childStep).optional(),
       enableOnSuccess: z.boolean().optional(),
       onSuccessSteps: z.array(childStep).optional(),
       enableOnError: z.boolean().optional(),

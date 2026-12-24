@@ -1609,13 +1609,15 @@ export function formatCanvasState(
                       if (stType === "auth") {
                         const aStep = st as {
                           authOperation?: string;
+                          onExecutingSteps?: unknown[];
                           onSuccessSteps?: unknown[];
                           onErrorSteps?: unknown[];
                         };
                         const op = aStep.authOperation || "auth";
+                        const execCount = Array.isArray(aStep.onExecutingSteps) ? aStep.onExecutingSteps.length : 0;
                         const okCount = Array.isArray(aStep.onSuccessSteps) ? aStep.onSuccessSteps.length : 0;
                         const errCount = Array.isArray(aStep.onErrorSteps) ? aStep.onErrorSteps.length : 0;
-                        return `auth(${op}, onSuccess=${okCount}, onError=${errCount})`;
+                        return `auth(${op}${execCount > 0 ? `, onExecuting=${execCount}` : ""}, onSuccess=${okCount}, onError=${errCount})`;
                       }
                       if (stType === "hook_call") {
                         const hStep = st as {

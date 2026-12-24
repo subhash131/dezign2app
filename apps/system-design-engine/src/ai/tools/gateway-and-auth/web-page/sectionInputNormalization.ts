@@ -479,6 +479,7 @@ export function normalizeActionStepItem(raw: unknown): unknown {
   for (const nestedKey of [
     "thenSteps",
     "elseSteps",
+    "onExecutingSteps",
     "onSuccessSteps",
     "onErrorSteps",
     "loopSteps",
@@ -1002,6 +1003,8 @@ export const webPageActionStepInputSchema = webPageActionLeafStepInputSchema.ext
   authOrgIdSource: frontendFieldSourceInputSchema.optional(),
   authCallbackUrl: z.string().optional(),
   authOutputVariable: z.string().optional(),
+  enableOnExecuting: z.boolean().optional(),
+  onExecutingSteps: z.array(webPageActionLeafStepInputSchema).optional(),
   enableOnSuccess: z.boolean().optional(),
   onSuccessSteps: z.array(webPageActionLeafStepInputSchema).optional(),
   enableOnError: z.boolean().optional(),
@@ -1965,6 +1968,16 @@ export function sanitizeFrontendActionStepForConvex(
         ...(typeof s.authOutputVariable === "string"
           ? { authOutputVariable: s.authOutputVariable }
           : {}),
+        ...(typeof s.enableOnExecuting === "boolean"
+          ? { enableOnExecuting: s.enableOnExecuting }
+          : {}),
+        ...(Array.isArray(s.onExecutingSteps)
+          ? {
+              onExecutingSteps: s.onExecutingSteps.map((st, cIdx) =>
+                sanitizeFrontendActionStepForConvex(st, cIdx),
+              ),
+            }
+          : {}),
         ...(typeof s.enableOnSuccess === "boolean"
           ? { enableOnSuccess: s.enableOnSuccess }
           : {}),
@@ -2358,6 +2371,8 @@ export function stripLegacyUnsupportedWebPageActionFields(
     const step = { ...raw };
     if (step.type === "auth") {
       delete step.authNodeId;
+      delete step.enableOnExecuting;
+      delete step.onExecutingSteps;
     } else if (step.type === "hook_call" || step.type === "variable") {
       delete step.outputVariable;
     } else if (step.type === "websocket_emit" || step.type === "webrtc_emit") {

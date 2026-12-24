@@ -376,6 +376,8 @@ function createFrontendActionStepValidator(depth: number): GenericValidator {
       authOrgIdSource: v.optional(frontendFieldSourceConvexValidator),
       authCallbackUrl: v.optional(v.string()),
       authOutputVariable: v.optional(v.string()),
+      enableOnExecuting: v.optional(v.boolean()),
+      onExecutingSteps: v.optional(v.array(childStep)),
       enableOnSuccess: v.optional(v.boolean()),
       onSuccessSteps: v.optional(v.array(childStep)),
       enableOnError: v.optional(v.boolean()),

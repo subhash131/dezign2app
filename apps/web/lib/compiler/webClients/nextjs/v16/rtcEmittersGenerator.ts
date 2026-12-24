@@ -55,6 +55,7 @@ function collectWebPageRtcEmitSteps(
     }
     if (s.thenSteps) collectWebPageRtcEmitSteps(s.thenSteps, acc);
     if (s.elseSteps) collectWebPageRtcEmitSteps(s.elseSteps, acc);
+    if (s.onExecutingSteps) collectWebPageRtcEmitSteps(s.onExecutingSteps, acc);
     if (s.onSuccessSteps) collectWebPageRtcEmitSteps(s.onSuccessSteps, acc);
     if (s.onErrorSteps) collectWebPageRtcEmitSteps(s.onErrorSteps, acc);
   }

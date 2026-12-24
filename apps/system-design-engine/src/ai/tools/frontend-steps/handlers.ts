@@ -161,6 +161,7 @@ export function configureAuthActionStep(
       ? authNodes.find((n) => n.id === step.authNodeId)
       : undefined) || authNodes[0];
 
+  const hasExecutingSteps = Array.isArray(step.onExecutingSteps) && step.onExecutingSteps.length > 0;
   const hasSuccessSteps = Array.isArray(step.onSuccessSteps) && step.onSuccessSteps.length > 0;
   const hasErrorSteps = Array.isArray(step.onErrorSteps) && step.onErrorSteps.length > 0;
   const authEmailSource = normalizeFrontendFieldSource(step.authEmailSource, ctx);
@@ -176,6 +177,9 @@ export function configureAuthActionStep(
     ...(authPasswordSource ? { authPasswordSource } : {}),
     ...(authNameSource ? { authNameSource } : {}),
     ...(authOrgIdSource ? { authOrgIdSource } : {}),
+    ...(hasExecutingSteps && step.enableOnExecuting === undefined
+      ? { enableOnExecuting: true }
+      : {}),
     ...(hasSuccessSteps && step.enableOnSuccess === undefined
       ? { enableOnSuccess: true }
       : {}),
