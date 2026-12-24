@@ -19,7 +19,7 @@ function summarizeSpecsForIntent(items: string[], maxItems = 8, maxChars = 600):
 }
 
 const NODE_REFERENCE_FORMAT_RULE =
-  `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose, and NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\`. Refer to existing nodes ONLY in your final user-facing reply using exact \`id\`s present in Live Canvas State as \`[Node Label](node:<nodeId>)\` or plain readable labels (when passing IDs to tools, always pass the raw ID string, never markdown links).\n- **Canvas Tools & Subagent Delegation**: You HAVE read/traversal tools (\`query_canvas_nodes\`, \`get_node_details\`, \`traverse_canvas_graph\`, \`inspect_studio_tree\`, \`inspect_canvas_graph\`) to inspect pages, sections, UI components, Studio trees, endpoints, and wiring directly, AND \`delegate_to_canvas_subagents\` to hand off canvas changes/fixes to the specialist subagents (\`webPage\`, \`auth\`, \`service\`, \`database\`, etc.). NEVER claim "I have no canvas editing tools", NEVER tell the user edits must be done manually in the editor, and NEVER pretend edits already happened without delegating via \`delegate_to_canvas_subagents\`.`;
+  `\n- **Node references in replies**: NEVER print raw internal node IDs or UUIDs (e.g. \`auth-ec368948-...\`, \`webapp-62949b04-...\`, \`service-...\`, \`entity-...\`) in parentheses or prose, and NEVER invent placeholder links like \`[ServiceNode](node:service-<id>)\`. Refer to existing nodes ONLY in your final user-facing reply using exact \`id\`s present in Live Canvas State as \`[Node Label](node:<nodeId>)\` or plain readable labels (when passing IDs to tools, always pass the raw ID string, never markdown links).\n- **Canvas Tools & Subagent Delegation**: You HAVE read/traversal tools (\`query_canvas_nodes\`, \`get_node_details\`, \`traverse_canvas_graph\`, \`inspect_studio_tree\`, \`inspect_canvas_graph\`, \`audit_canvas_domain\`) to inspect pages, sections, UI components, Studio trees, endpoints, and wiring directly, AND \`delegate_to_canvas_subagents\` to hand off canvas changes/fixes to the specialist subagents (\`webPage\`, \`auth\`, \`service\`, \`database\`, etc.). NEVER claim "I have no canvas editing tools", NEVER tell the user edits must be done manually in the editor, and NEVER pretend edits already happened without delegating via \`delegate_to_canvas_subagents\`.`;
 
 const CHAT_REVIEW_AND_UI_RULES = `- **Review / Audit / Status Questions & Concrete Proposals**: When the user asks whether part of the system is good, complete, or working (e.g. "is login good?", "is auth ready?", "check /chat"):
   1. **Never assume a page is functional just because an action or component name exists.** Verify every detail from \`STRUCTURAL & COMPLETENESS AUDIT\`, \`WEBPAGE SECTION TRAVERSAL\`, and \`WEBPAGE STUDIO V2 UI TREES\`:
@@ -163,6 +163,7 @@ export function buildVerificationPrompt(params: {
   currentCanvasState: string;
   recentToolOutput: string;
   auditWarnings: string[];
+  subagentExtractedContext?: string;
   isDirectCanvasEdit?: boolean;
   referencedEntities?: readonly CanvasContextReference[];
   directEditPlanDirective?: string;
@@ -179,6 +180,7 @@ export function buildVerificationPrompt(params: {
     currentCanvasState,
     recentToolOutput,
     auditWarnings,
+    subagentExtractedContext,
     isDirectCanvasEdit,
     referencedEntities,
     directEditPlanDirective,
@@ -238,7 +240,7 @@ Recent Tool Execution Results:
 ${recentToolOutput || "(none)"}
 
 Deterministic Structural Audit Warnings:
-${auditSection}${directEditPlanDirective ? `\n${directEditPlanDirective}` : ""}
+${auditSection}${subagentExtractedContext ? `\n\nVerification Subagent Node & Config Traversal:\n${subagentExtractedContext}` : ""}${directEditPlanDirective ? `\n${directEditPlanDirective}` : ""}
 
 Rules:
 1. Mark "passed": false if ANY required entity, page, endpoint, service, auth/zone rule, or connection within the current stage scope is missing, broken, contradicted by a failed tool result, or flagged by a structural audit warning.
@@ -250,6 +252,7 @@ Rules:
 7. Sub-item Deletion Integrity Rule: When the user asked to delete or remove a sub-item inside a parent node (e.g. a WebPage section action, button, section, endpoint, pipeline step, or column), NEVER mark "passed": true simply because the sub-item is absent if its parent node (\`parentNodeId\`) was deleted or is missing from \`Actual Live Canvas State\`. Verify BOTH that the parent node still exists on the canvas AND that only the targeted sub-item was removed.
 8. Section Move Integrity Rule: When the user asked to **move** a UI component or action from one \`WebPage\`/layout section to another, NEVER mark "passed": true if it was only removed from the source section without being added to the destination section. Verify BOTH that it is absent from the source section AND that it (along with its bound action/steps) is present in the destination section in \`Actual Live Canvas State\`.
 9. Direct Edit Plan Completion Rule: When a \`DIRECT EDIT EXECUTION PLAN\` is provided, verify EVERY step against \`Actual Live Canvas State\` (not just tool call logs). If a step says to delete or remove an item (e.g. a section state object, component, action, or node), verify that the item is ACTUALLY ABSENT from \`Actual Live Canvas State\`; if it is still present, mark "passed": false.
+10. WebPageEventConfig Steps & Local Hooks Rule: In \`WebPage\` sections, single-page/section form inputs (\`email\`, \`password\`, \`error\`, toggles, drafts) use \`section.localHooks[]\` (\`useState\`/\`useReducer\`) mutated by \`hook_call\` steps inside \`actions[].actionSteps[]\`. NEVER fail verification or ask to wire them to a \`StateStoreNode\` (\`state_mutation\`) when \`hook_call\` + \`localHooks[]\` is already configured. Likewise, \`auth\` steps handle Better Auth (\`signInEmail\`, \`signUpEmail\`, \`signOut\`, etc.) with \`onSuccessSteps\`/\`onErrorSteps\` — NEVER require an \`api_call\` to \`/api/auth/*\`. Trust the extracted \`Verification Subagent Node & Config Traversal\` facts when checking \`WebPageEventConfig\` steps and section configs.
 
 Return ONLY valid JSON, no markdown fences, no extra prose:
 {

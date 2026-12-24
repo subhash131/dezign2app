@@ -121,3 +121,34 @@ ${originalCode}
 Fix all reported errors while preserving the complete UI layout, functionality, and styling.
 Output ONLY the repaired, valid TSX file content with NO markdown fences and NO commentary.`;
 };
+
+export const uiSectionPatchPrompt = (
+  pageName: string,
+  pageRoute: string,
+  userPrompt: string,
+  currentCode: string,
+  plan: string,
+  filteredCatalog: string,
+  canvasEndpoints: string,
+) => {
+  return `You are an expert Next.js (App Router), React 19, TypeScript, and Tailwind CSS v4 UI engineer performing a **targeted edit** on an existing page.
+
+Page Route: "${pageRoute}" (${pageName})
+User Instruction: "${userPrompt}"
+
+### Targeted Plan:
+${plan}
+
+### Existing Page Code (preserve all untouched sections, state, and imports):
+\`\`\`tsx
+${currentCode}
+\`\`\`
+
+${canvasEndpoints ? `### Canvas Backend Endpoints:\n${canvasEndpoints}\n` : ""}
+
+${filteredCatalog}
+
+### Strict Rules:
+1. Apply ONLY the requested changes cleanly on top of the existing code — preserve all untouched sections, handlers, types, and styling.
+2. Output ONLY the complete, valid TSX file content with NO markdown fences and NO commentary.`;
+};

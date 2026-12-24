@@ -5,6 +5,7 @@ import { logger } from "@workspace/logger";
 import type { SupportedChatModel } from "../../llmFactory";
 import { GraphAnnotation } from "../../state";
 import { allTools, expandToolCallsWithActionGenerators } from "../../tools";
+import { auditCanvasDomainTool } from "./chat";
 import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import { formatSnapshotCanvasState } from "../../utils";
 import { getMessageToolCalls } from "../utils";
@@ -31,7 +32,7 @@ const SCHEMA_HINTS_BY_TOOL: Record<string, string> = {
 };
 
 export function createToolExecutorNode(generatorLlm?: SupportedChatModel) {
-  const toolNode = new ToolNode(allTools);
+  const toolNode = new ToolNode([...allTools, auditCanvasDomainTool]);
 
   const customToolNode = async (
     state: typeof GraphAnnotation.State,

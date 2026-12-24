@@ -1571,15 +1571,46 @@ export function formatCanvasState(
                               : "";
                         return [stType, m, r].filter(Boolean).join(" ");
                       }
+                      if (stType === "auth") {
+                        const aStep = st as {
+                          authOperation?: string;
+                          onSuccessSteps?: unknown[];
+                          onErrorSteps?: unknown[];
+                        };
+                        const op = aStep.authOperation || "auth";
+                        const okCount = Array.isArray(aStep.onSuccessSteps) ? aStep.onSuccessSteps.length : 0;
+                        const errCount = Array.isArray(aStep.onErrorSteps) ? aStep.onErrorSteps.length : 0;
+                        return `auth(${op}, onSuccess=${okCount}, onError=${errCount})`;
+                      }
                       if (stType === "hook_call") {
                         const hStep = st as {
                           hookName?: string;
                           hookCallMode?: string;
                           hookSetterName?: string;
+                          hookScope?: string;
+                          hookValueSource?: { kind?: string; targetRef?: string; propPath?: string; value?: unknown };
                         };
                         const hTarget = hStep.hookSetterName || hStep.hookName || "hook";
                         const hMode = hStep.hookCallMode ? `(${hStep.hookCallMode})` : "";
-                        return `hook_call ${hTarget}${hMode}`;
+                        const hScope = hStep.hookScope ? `[${hStep.hookScope}]` : "";
+                        const valKind = hStep.hookValueSource?.kind
+                          ? hStep.hookValueSource.kind === "event_target"
+                            ? `<-e.${hStep.hookValueSource.targetRef || "target"}.${hStep.hookValueSource.propPath || "value"}`
+                            : `<-${hStep.hookValueSource.kind}`
+                          : "";
+                        return `hook_call${hScope} ${hTarget}${hMode}${valKind}`;
+                      }
+                      if (stType === "state_mutation") {
+                        const sStep = st as {
+                          storeName?: string;
+                          stateKey?: string;
+                          stateActionName?: string;
+                          stateUpdateType?: string;
+                        };
+                        const prefix = sStep.storeName ? `${sStep.storeName}.` : "";
+                        const key = sStep.stateKey || "state";
+                        const op = sStep.stateActionName || sStep.stateUpdateType || "set";
+                        return `state_mutation(${prefix}${key}.${op})`;
                       }
                       if (stType === "navigation" && typeof st.targetRoute === "string") {
                         return `navigation ${st.targetRoute}`;

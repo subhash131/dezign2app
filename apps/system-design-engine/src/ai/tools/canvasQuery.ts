@@ -24,11 +24,12 @@ import { buildGraph } from "../../graph/engine/builder";
 import { fetchStudioSummaryBlock } from "./gateway-and-auth/web-page/studioHelpers";
 
 function formatSourcePreview(src: unknown): string {
-  if (!src || typeof src !== "object") return "?";
+  if (src === null || src === undefined) return "?";
+  if (typeof src !== "object") return JSON.stringify(String(src));
   const s = src as Record<string, unknown>;
   switch (s.kind) {
     case "literal":
-      return JSON.stringify(String(s.value ?? ""));
+      return JSON.stringify(s.value ?? "");
     case "event_target": {
       const ref = String(s.targetRef || "currentTarget");
       const prop = String(s.propPath || "value");
@@ -38,6 +39,13 @@ function formatSourcePreview(src: unknown): string {
       return s.storeName
         ? `${String(s.storeName)}.${String(s.stateKey || "")}`
         : `state.${String(s.stateKey || "")}`;
+    case "local_hook":
+    case "hook":
+      return s.hookName
+        ? `hook.${String(s.hookName)}`
+        : s.hookId
+          ? `hook(${String(s.hookId)})`
+          : "hook";
     case "user_input":
       return s.fieldName ? `input.${String(s.fieldName)}` : "state";
     case "prev_response":
@@ -56,22 +64,50 @@ function formatSourcePreview(src: unknown): string {
       return "auth.token";
     case "realtime_payload":
       return s.fieldPath ? `stream.${String(s.fieldPath)}` : "stream";
+    case "env":
+      return `env.${String(s.envKey || s.key || "")}`;
     default:
+      if (typeof s.hookName === "string") return `hook.${s.hookName}`;
+      if (typeof s.stateKey === "string") return `state.${s.stateKey}`;
+      if (typeof s.fieldName === "string") return `input.${s.fieldName}`;
       return String(s.kind || "?");
   }
 }
 
-function formatActionStepSummary(step: unknown): string {
+function formatBindingsPreview(bindings: unknown): string {
+  if (!Array.isArray(bindings) || bindings.length === 0) return "";
+  return bindings
+    .slice(0, 8)
+    .map((b) => {
+      if (!b || typeof b !== "object") return "?";
+      const rec = b as Record<string, unknown>;
+      const key = String(rec.argName || rec.targetField || rec.field || rec.key || "arg");
+      const val =
+        rec.source !== undefined
+          ? formatSourcePreview(rec.source)
+          : rec.value !== undefined
+            ? JSON.stringify(rec.value)
+            : "?";
+      return `${key}=${val}`;
+    })
+    .join(", ");
+}
+
+function formatNestedSteps(steps: unknown, depth: number): string {
+  if (!Array.isArray(steps) || steps.length === 0) return "";
+  if (depth >= 3) return `[${steps.length} step(s)]`;
+  return steps.map((s) => formatActionStepSummary(s, depth + 1)).join(" -> ");
+}
+
+export function formatActionStepSummary(step: unknown, depth = 0): string {
   if (!step || typeof step !== "object") return "step";
   const st = step as Record<string, unknown>;
   const type = String(st.type || "step");
 
   if (type === "auth") {
     const op = typeof st.authOperation === "string" ? st.authOperation : "auth";
-    const hasSuccess =
-      (Array.isArray(st.onSuccessSteps) && st.onSuccessSteps.length > 0) ||
-      Boolean(st.authCallbackUrl);
-    const hasError = Array.isArray(st.onErrorSteps) && st.onErrorSteps.length > 0;
+    const onSuccessPreview = formatNestedSteps(st.onSuccessSteps, depth);
+    const onErrorPreview = formatNestedSteps(st.onErrorSteps, depth);
     const detailParts = [`op=${op}`];
     if (op === "signInEmail" || op === "signUpEmail") {
       detailParts.push(
@@ -92,45 +128,91 @@ function formatActionStepSummary(step: unknown): string {
         `orgId=${st.authOrgIdSource ? formatSourcePreview(st.authOrgIdSource) : "MISSING"}`,
       );
     }
-    detailParts.push(`onSuccess=${hasSuccess ? "configured" : "MISSING"}`);
-    detailParts.push(`onError=${hasError ? "configured" : "MISSING"}`);
+    if (typeof st.authCallbackUrl === "string" && st.authCallbackUrl) {
+      detailParts.push(`callbackUrl=${st.authCallbackUrl}`);
+    }
+    if (typeof st.authOutputVariable === "string" && st.authOutputVariable) {
+      detailParts.push(`out=${st.authOutputVariable}`);
+    }
+    detailParts.push(
+      `onSuccess=${onSuccessPreview ? `[${onSuccessPreview}]` : st.authCallbackUrl ? "callbackUrl" : "MISSING"}`,
+    );
+    detailParts.push(
+      `onError=${onErrorPreview ? `[${onErrorPreview}]` : "MISSING"}`,
+    );
     return `auth(${detailParts.join(", ")})`;
   }
 
   if (type === "hook_call") {
     const hookName = String(st.hookName || "hook");
     const mode = String(st.hookCallMode || "call");
+    const scope = typeof st.hookScope === "string" ? st.hookScope : undefined;
+    const outVar = typeof st.outputVariable === "string" && st.outputVariable ? ` -> ${st.outputVariable}` : "";
+    const scopeSuffix = scope ? `[${scope}]` : "";
     if (mode === "setter") {
       const setter =
         (typeof st.hookSetterName === "string" && st.hookSetterName.trim()) ||
         `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`;
-      return `hook_call(${setter}(${formatSourcePreview(st.hookValueSource)}))`;
+      const valSrc = st.hookValueSource ?? st.hookPayloadSource;
+      return `hook_call${scopeSuffix}(${setter}(${formatSourcePreview(valSrc)})${outVar})`;
     }
     if (mode === "dispatch") {
-      return `hook_call(dispatch:${String(st.hookActionName || "ACTION")})`;
+      const payload = st.hookPayloadSource ? `, ${formatSourcePreview(st.hookPayloadSource)}` : "";
+      return `hook_call${scopeSuffix}(dispatch:${String(st.hookActionName || "ACTION")}${payload}${outVar})`;
     }
+    const bindings = formatBindingsPreview(st.hookBindings);
     const argCount = Array.isArray(st.hookBindings) ? st.hookBindings.length : 0;
-    return `hook_call(${hookName}(${argCount} args))`;
+    return `hook_call${scopeSuffix}(${hookName}(${bindings || `${argCount} args`})${outVar})`;
   }
 
   if (type === "state_mutation") {
+    const storePrefix =
+      typeof st.storeName === "string" && st.storeName ? `${st.storeName}.` : "";
     const key = String(st.stateKey || "state");
     const op = String(st.stateActionName || st.stateUpdateType || "set");
-    return `state_mutation(${key}.${op}${st.stateValueSource ? `(${formatSourcePreview(st.stateValueSource)})` : ""})`;
+    const val = st.stateValueSource ? `(${formatSourcePreview(st.stateValueSource)})` : "";
+    return `state_mutation(${storePrefix}${key}.${op}${val})`;
   }
 
   if (type === "api_call") {
+    const method = typeof st.method === "string" ? st.method.toUpperCase() : "";
+    const route =
+      typeof st.route === "string"
+        ? st.route
+        : typeof st.url === "string"
+          ? st.url
+          : "";
     const ep = String(st.endpointId || "endpoint");
-    const count = Array.isArray(st.requestBindings) ? st.requestBindings.length : 0;
-    return `api_call(${ep}, bindings=${count})`;
+    const reqB = formatBindingsPreview(st.requestBindings);
+    const resB = formatBindingsPreview(st.responseBindings);
+    const parts = [method && route ? `${method} ${route}` : ep];
+    if (reqB) parts.push(`req={${reqB}}`);
+    if (resB) parts.push(`res={${resB}}`);
+    if (typeof st.outputVariable === "string" && st.outputVariable) {
+      parts.push(`out=${st.outputVariable}`);
+    }
+    const onSuccessPreview = formatNestedSteps(st.onSuccessSteps, depth);
+    const onErrorPreview = formatNestedSteps(st.onErrorSteps, depth);
+    if (onSuccessPreview) parts.push(`onSuccess=[${onSuccessPreview}]`);
+    if (onErrorPreview) parts.push(`onError=[${onErrorPreview}]`);
+    return `api_call(${parts.join(", ")})`;
   }
 
   if (type === "navigation") {
-    return `navigation(${String(st.targetRoute || "/")})`;
+    const route = String(st.targetRoute || st.targetPageId || "/");
+    const extras = [
+      typeof st.navigationType === "string" ? st.navigationType : "",
+      typeof st.navCondition === "string" && st.navCondition !== "direct" ? st.navCondition : "",
+    ]
+      .filter(Boolean)
+      .join(",");
+    return `navigation(${route}${extras ? ` [${extras}]` : ""})`;
   }
 
   if (type === "notification") {
-    return `notification(${String(st.notifyLevel || "info")})`;
+    const lvl = String(st.notifyLevel || "info");
+    const msg = typeof st.notifyMessage === "string" && st.notifyMessage ? `: ${JSON.stringify(st.notifyMessage)}` : "";
+    return `notification(${lvl}${msg})`;
   }
 
   if (type === "variable") {
@@ -140,25 +222,131 @@ function formatActionStepSummary(step: unknown): string {
 
   if (type === "transform") {
     const fn = String(st.transformerName || (st.functionRef as Record<string, unknown> | undefined)?.name || "transform");
-    return `transform(${fn})`;
+    const bindings = formatBindingsPreview(st.transformBindings);
+    const out = typeof st.outputVariable === "string" && st.outputVariable ? ` -> ${st.outputVariable}` : "";
+    return `transform(${fn}(${bindings})${out})`;
   }
 
   if (type === "browser_storage") {
-    return `browser_storage(${String(st.storageEngine || "localStorage")}.${String(st.storageOperation || "set")}(${String(st.storageKey || "")}))`;
+    const val = st.storageValueSource ? `=${formatSourcePreview(st.storageValueSource)}` : "";
+    const out = typeof st.outputVariable === "string" && st.outputVariable ? ` -> ${st.outputVariable}` : "";
+    return `browser_storage(${String(st.storageEngine || "localStorage")}.${String(st.storageOperation || "set")}(${String(st.storageKey || "")}${val})${out})`;
   }
 
   if (type === "update_query_params") {
-    const updates = Array.isArray(st.queryParamsUpdates) ? st.queryParamsUpdates.length : 0;
-    return updates > 1
-      ? `update_query_params(${updates} params)`
-      : `update_query_params(${String(st.queryParamKey || "param")})`;
+    if (Array.isArray(st.queryParamsUpdates) && st.queryParamsUpdates.length > 0) {
+      const items = st.queryParamsUpdates
+        .slice(0, 5)
+        .map((u) => {
+          const rec = (u && typeof u === "object" ? u : {}) as Record<string, unknown>;
+          return `${String(rec.key || "param")}=${formatSourcePreview(rec.source)}`;
+        })
+        .join(", ");
+      return `update_query_params(${items})`;
+    }
+    return `update_query_params(${String(st.queryParamKey || "param")})`;
+  }
+
+  if (type === "websocket_emit") {
+    const target = String(st.websocketEmitterName || st.websocketEmitterId || "emit");
+    const bindings = formatBindingsPreview(st.websocketBindings);
+    return `websocket_emit(${target}${bindings ? `(${bindings})` : ""})`;
+  }
+
+  if (type === "webrtc_emit") {
+    const target = String(st.webrtcEmitterName || st.webrtcEmitterId || "emit");
+    const bindings = formatBindingsPreview(st.webrtcBindings);
+    return `webrtc_emit(${target}${bindings ? `(${bindings})` : ""})`;
   }
 
   if (type === "condition") {
-    return `condition(${String(st.conditionExpr || "expr")})`;
+    const thenP = formatNestedSteps(st.thenSteps, depth);
+    const elseP = formatNestedSteps(st.elseSteps, depth);
+    return `condition(${String(st.conditionExpr || "expr")}${thenP ? `, then=[${thenP}]` : ""}${elseP ? `, else=[${elseP}]` : ""})`;
+  }
+
+  if (type === "try_catch") {
+    const tryP = formatNestedSteps(st.trySteps, depth);
+    const catchP = formatNestedSteps(st.catchSteps, depth);
+    return `try_catch(try=[${tryP || "empty"}], catch=[${catchP || "empty"}])`;
+  }
+
+  if (type === "loop" || type === "for_each") {
+    const bodyP = formatNestedSteps(st.loopBody, depth);
+    return `${type}(var=${String(st.loopItemVar || "item")}, body=[${bodyP || "empty"}])`;
+  }
+
+  if (type === "parallel") {
+    const count = Array.isArray(st.parallelBranches) ? st.parallelBranches.length : 0;
+    return `parallel(${count} branches)`;
+  }
+
+  if (type === "storage_put" || type === "storage_get" || type === "storage_delete") {
+    return `${type}(${String(st.bucketId || st.storageNodeId || "bucket")})`;
+  }
+
+  if (type === "delay" || type === "wait") {
+    return `${type}(${String(st.delayMs ?? st.ms ?? 0)}ms)`;
   }
 
   return type;
+}
+
+export function formatWebPageActionConfigSummary(action: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (action.mountConfig && typeof action.mountConfig === "object") {
+    const mc = action.mountConfig as Record<string, unknown>;
+    parts.push(`mount={strategy:${String(mc.strategy || "client")},cache:${String(mc.cacheMode || "no-store")}}`);
+  }
+  if (action.effectConfig && typeof action.effectConfig === "object") {
+    const ec = action.effectConfig as Record<string, unknown>;
+    const deps = Array.isArray(ec.dependencies) ? ec.dependencies.join(",") : "";
+    const vars = Array.isArray(ec.variableMappings)
+      ? ec.variableMappings
+          .map((v) => String((v as Record<string, unknown>)?.variableName || ""))
+          .filter(Boolean)
+          .join(",")
+      : "";
+    parts.push(`effect={deps:[${deps}]${vars ? `,vars:[${vars}]` : ""}${ec.debounceMs ? `,debounce:${ec.debounceMs}ms` : ""}}`);
+  }
+  if (action.intervalConfig && typeof action.intervalConfig === "object") {
+    const ic = action.intervalConfig as Record<string, unknown>;
+    parts.push(`interval={${String(ic.intervalMs ?? 5000)}ms,immediate:${Boolean(ic.runImmediately)}}`);
+  }
+  if (action.paramChangeConfig && typeof action.paramChangeConfig === "object") {
+    const pc = action.paramChangeConfig as Record<string, unknown>;
+    const wp = Array.isArray(pc.watchPathParams) ? pc.watchPathParams.join(",") : "";
+    const wq = Array.isArray(pc.watchQueryParams) ? pc.watchQueryParams.join(",") : "";
+    parts.push(`paramChange={path:[${wp}],query:[${wq}]}`);
+  }
+  if (action.unmountConfig && typeof action.unmountConfig === "object") {
+    const uc = action.unmountConfig as Record<string, unknown>;
+    parts.push(`unmount={scope:${String(uc.scope || "page")},keepalive:${Boolean(uc.keepalive)}}`);
+  }
+  if (action.timingConfig && typeof action.timingConfig === "object") {
+    const tc = action.timingConfig as Record<string, unknown>;
+    if (tc.mode && tc.mode !== "none") {
+      parts.push(`timing={${String(tc.mode)}:${String(tc.delayMs ?? 300)}ms}`);
+    }
+  }
+  if (action.eventHandlerConfig && typeof action.eventHandlerConfig === "object") {
+    const ehc = action.eventHandlerConfig as Record<string, unknown>;
+    const flags = [
+      ehc.preventDefault ? "preventDefault" : "",
+      ehc.stopPropagation ? "stopPropagation" : "",
+      ehc.ignoreWhilePending ? "ignoreWhilePending" : "",
+      Array.isArray(ehc.keyFilter) && ehc.keyFilter.length > 0 ? `keys:[${ehc.keyFilter.join(",")}]` : "",
+      ehc.defaultTargetRef ? `ref:${String(ehc.defaultTargetRef)}` : "",
+    ].filter(Boolean);
+    if (flags.length > 0) parts.push(`handler={${flags.join(",")}}`);
+  }
+  if (typeof action.navigationCondition === "string" && action.navigationCondition !== "direct") {
+    parts.push(`navCond=${action.navigationCondition}`);
+  }
+  if (typeof action.targetRoute === "string" && action.targetRoute) {
+    parts.push(`targetRoute=${action.targetRoute}`);
+  }
+  return parts.join(", ");
 }
 
 /**
@@ -236,25 +424,57 @@ export function formatWebPageSectionTraversal(
         : undefined;
       webAppAuthPart = `, webApp="${webAppLabel}"(${authId ? `auth=CONNECTED:"${authLabel}"` : "auth=NONE"})`;
     }
+    const renderMode = String(page.data?.renderMode || "client");
+    const isAuthPage = Boolean(page.data?.isAuthPage);
+    const isLayout = Boolean(page.data?.isLayout);
     const lines: string[] = [
-      `Page "${pageTitle}" (${page.id}, access=${accessType}, zone=${zoneId}, requireAuth=${requireAuth}${webAppAuthPart}):`,
+      `Page "${pageTitle}" (${page.id}, access=${accessType}, zone=${zoneId}, requireAuth=${requireAuth}, renderMode=${renderMode}${isAuthPage ? ", isAuthPage=true" : ""}${isLayout ? ", isLayout=true" : ""}${webAppAuthPart}):`,
     ];
     if (pageLocalHooks.length > 0) {
       lines.push(
-        `  pageLocalHooks: ${pageLocalHooks.map((h) => `${h.name || "hook"}:${h.hookType || "useState"}`).join(", ")}`,
+        `  pageLocalHooks: ${pageLocalHooks
+          .map((h) => {
+            const rec = h as Record<string, unknown>;
+            const setter = typeof rec.setterName === "string" && rec.setterName ? `, setter=${rec.setterName}` : "";
+            const valType = typeof rec.valueType === "string" && rec.valueType ? `:${rec.valueType}` : "";
+            return `${h.name || "hook"}${valType}:${h.hookType || "useState"}(id="${String(rec.id || "")}"${setter})`;
+          })
+          .join(", ")}`,
       );
+    }
+    const wsListeners = Array.isArray(page.data?.websocketListeners)
+      ? (page.data.websocketListeners as Array<Record<string, unknown>>)
+      : [];
+    if (page.data?.websocketEnabled || wsListeners.length > 0) {
+      lines.push(
+        `  websocketListeners: ${wsListeners.length > 0 ? wsListeners.map((l) => String(l.eventName || l.name || l.id || "ws")).join(", ") : "(enabled, none)"}`,
+      );
+    }
+    const rtcListeners = Array.isArray(page.data?.webrtcListeners)
+      ? (page.data.webrtcListeners as Array<Record<string, unknown>>)
+      : [];
+    if (page.data?.webrtcEnabled || rtcListeners.length > 0) {
+      lines.push(
+        `  webrtcListeners: ${rtcListeners.length > 0 ? rtcListeners.map((l) => String(l.eventName || l.name || l.id || "rtc")).join(", ") : "(enabled, none)"}`,
+      );
+    }
+    if (page.data?.unmountCleanup && typeof page.data.unmountCleanup === "object") {
+      const uc = page.data.unmountCleanup as Record<string, unknown>;
+      if (uc.enabled) {
+        lines.push(`  unmountCleanup: enabled=true`);
+      }
     }
 
     for (const sec of sections) {
       lines.push(
-        `  - Section "${sec.name || sec.id}" (id="${sec.id}", renderMode=${sec.renderMode || "client"})`,
+        `  - Section "${sec.name || sec.id}" (id="${sec.id}", renderMode=${sec.renderMode || "client"}${sec.loadStrategy ? `, loadStrategy=${sec.loadStrategy}` : ""})`,
       );
       if (sec.stateObjects?.length) {
         lines.push(
           `      states: ${sec.stateObjects
             .map(
               (st) =>
-                `${st.name}:${st.type || "any"}${st.storeId ? `(store=${nodeLabelById.get(st.storeId) || st.storeId})` : ""}`,
+                `${st.name}:${st.type || "any"}(id="${st.id}"${st.storeId ? `, store=${nodeLabelById.get(st.storeId) || st.storeId}` : ""}${st.fieldId ? `, fieldId=${st.fieldId}` : ""}${st.customTypeId ? `, typeId=${st.customTypeId}` : ""})`,
             )
             .join(", ")}`,
         );
@@ -263,10 +483,15 @@ export function formatWebPageSectionTraversal(
       }
       const hooks = [
         ...(sec.hookRefs || []).map(
-          (r) => `ref:${r.hookName || r.hookId}@${nodeLabelById.get(r.hookNodeId) || r.hookNodeId}`,
+          (r) => `ref:${r.hookName || r.hookId}@${nodeLabelById.get(r.hookNodeId) || r.hookNodeId}(id="${r.hookId}")`,
         ),
         ...(sec.localHooks || []).map(
-          (h) => `local:${h.name}:${h.hookType || "useState"}`,
+          (h) => {
+            const rec = h as unknown as Record<string, unknown>;
+            const setter = typeof rec.setterName === "string" && rec.setterName ? `, setter=${rec.setterName}` : "";
+            const valType = typeof rec.valueType === "string" && rec.valueType ? `:${rec.valueType}` : "";
+            return `local:${h.name}${valType}:${h.hookType || "useState"}(id="${String(rec.id || "")}"${setter})`;
+          },
         ),
       ];
       if (hooks.length > 0) {
@@ -312,11 +537,14 @@ export function formatWebPageSectionTraversal(
               const steps = (a.actionSteps || [])
                 .map((s) => formatActionStepSummary(s))
                 .join("->");
+              const cfgSummary = formatWebPageActionConfigSummary(
+                a as unknown as Record<string, unknown>,
+              );
               const outHandle = getWebPageActionOutHandle(a.id);
               const targets = edges
                 .filter((e) => e.source === page.id && e.sourceHandle === outHandle)
                 .map((e) => `${nodeLabelById.get(e.target) || e.target}${e.targetHandle ? `(${e.targetHandle})` : ""}`);
-              return `${a.name}[${a.event || "click"}]${steps ? `(${steps})` : "(no steps)"}${targets.length > 0 ? ` -> [${targets.join(",")}]` : ""}`;
+              return `${a.name}[id="${a.id}", event=${a.event || "click"}${cfgSummary ? `, ${cfgSummary}` : ""}]${steps ? `(${steps})` : "(no steps)"}${targets.length > 0 ? ` -> [${targets.join(",")}]` : ""}`;
             })
             .join("; ")}`,
         );

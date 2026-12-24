@@ -1018,15 +1018,19 @@ canvasAiRouter.post("/", async (req, res) => {
           }
           if (
             event.event === "on_custom_event" &&
-            event.name === "webpage_subagent" &&
+            (event.name === "webpage_subagent" || event.name === "verify_subagent") &&
             event.data &&
             typeof event.data === "object"
           ) {
             const subData = event.data as Record<string, unknown>;
+            const fallbackAgent =
+              event.name === "verify_subagent" ? "verifySubagent" : "webPageSubagent";
+            const fallbackLabel =
+              event.name === "verify_subagent" ? "Verification Subagent" : "WebPage Subagent";
             const subAgentName =
-              typeof subData.agent === "string" ? subData.agent : "webPageSubagent";
+              typeof subData.agent === "string" ? subData.agent : fallbackAgent;
             const subLabel =
-              typeof subData.label === "string" ? subData.label : "WebPage Subagent";
+              typeof subData.label === "string" ? subData.label : fallbackLabel;
             const subPhase = subData.phase === "end" ? "end" : "start";
             emitAgentEvent({
               phase: subPhase,

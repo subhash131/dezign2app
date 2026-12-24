@@ -19,6 +19,7 @@ import {
   CANVAS_QUERY_TOOLS,
   connectGraphNodesTool,
   deleteEdgeTool,
+  inspectCanvasGraphTool,
   patchNodeDataTool,
   removeGraphElementTool,
   snapshotToCanvasRecords,
@@ -107,17 +108,11 @@ function resolveReflectTools(params: {
     }
   }
 
-  if (
-    !params.hasFailure &&
-    !params.hasAuditWarnings &&
-    !params.hasVerificationFeedback &&
-    params.hasAnySuccessTool &&
-    recentMatchedTools.length > 0
-  ) {
+  if (recentMatchedTools.length > 0) {
     return dedupeTools([...recentMatchedTools, ...repairAndQueryTools]);
   }
 
-  return dedupeTools([...allTools, ...CANVAS_QUERY_TOOLS]);
+  return dedupeTools([inspectCanvasGraphTool, ...repairAndQueryTools]);
 }
 
 export function createReflectNode(llm: SupportedChatModel) {

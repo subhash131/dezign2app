@@ -58,6 +58,10 @@ import {
   planWebPageSubagents,
   runWebPageCoordinatorStep,
 } from "./webPageSubagents";
+import {
+  getServiceSubagentPromptAndTools,
+  planServiceSubagents,
+} from "./serviceSubagents";
 
 export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (1 feature end-to-end at a time — follow this vertical order for the CURRENT feature ONLY, skip any step not needed by this feature, NEVER start GraphView with \`db_ref\` nodes, and NEVER jump to other endpoints or other features):
 1. **Auth & Identity (if needed by THIS feature)**: Create/update the \`auth\` node (\`AuthNode\` via \`configure_auth\` / \`upsert_auth_node\`, plus \`payments\` / \`email\` if needed by this feature) FIRST whenever this feature requires auth, protected routes, or \`requireAuth\` / \`auth_verify\`.
@@ -92,6 +96,22 @@ export function resolveDirectEditDomainScope(
         liveCanvas: options?.liveCanvas,
       });
       const sub = getWebPageSubagentPromptAndTools(subagentKinds);
+      promptParts.push(sub.prompt);
+      for (const t of sub.tools) {
+        if (!seenToolNames.has(t.name)) {
+          seenToolNames.add(t.name);
+          scopedTools.push(t);
+        }
+      }
+      continue;
+    }
+    if (domain === "service") {
+      const subagentKinds = planServiceSubagents({
+        instruction: options?.userText ?? "",
+        userText: options?.userText,
+        liveCanvas: options?.liveCanvas,
+      });
+      const sub = getServiceSubagentPromptAndTools(subagentKinds);
       promptParts.push(sub.prompt);
       for (const t of sub.tools) {
         if (!seenToolNames.has(t.name)) {

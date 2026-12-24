@@ -18,7 +18,6 @@ import {
   formatToolErrorSummary,
   getConvexClient,
   fetchTransformerTestCases,
-  syncTransformerTestCases,
 } from "../../utils";
 import { executeTransformerTests } from "../../tools/transformerRunner";
 import { getMessageToolCalls, invokeStructuredOutputLLM } from "../utils";
@@ -40,6 +39,7 @@ import { getReferenceParentNodeId } from "../../tools/nodes";
 import { snapshotToCanvasRecords } from "../../tools";
 import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
 import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
+import { runVerificationSubagents } from "./verifySubagents";
 
 export const MAX_VERIFY_RETRIES = 2;
 export const MAX_VERIFY_BATCHES = 12;
@@ -314,6 +314,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
       .join("\n");
 
     let currentCanvasState = state.canvasStateContext ?? "";
+    let subagentExtractedContext = "";
     let auditWarnings: string[] = [];
     const missingParentErrors: string[] = [];
     let parentMissingFromLiveCanvas = false;
@@ -321,6 +322,10 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const explicitNodeRefIds = new Set(
       refs.filter((r) => r.kind === "node").map((r) => r.id),
     );
+    const directEditPlanDirective =
+      state.directEditPlan && state.directEditPlan.length > 0
+        ? formatDirectEditPlanDirective(state.directEditPlan)
+        : "";
     const hasConvex = Boolean(state.projectId && state.convexUrl);
     const convex = hasConvex ? getConvexClient(state) : null;
 
@@ -375,6 +380,21 @@ export function createVerifyNode(llm: SupportedChatModel) {
       auditWarnings = state.directCanvasEdit
         ? filterAuditWarningsForDirectEdit(rawWarnings, { isWebPageOrAuthEdit })
         : rawWarnings;
+
+      const subagentResult = await runVerificationSubagents({
+        llm,
+        config,
+        snapshot,
+        studioSummary,
+        recentToolNames,
+        recentToolOutput,
+        referencedEntities: state.referencedEntities,
+        isDirectCanvasEdit: state.directCanvasEdit,
+        latestUserMessage,
+        approvedPlanContent: plan.content,
+        directEditPlanDirective,
+      });
+      subagentExtractedContext = subagentResult.extractedContextBlock;
 
       const touchedTransformerTool = recentToolNames.some(
         (n) =>
@@ -435,12 +455,6 @@ export function createVerifyNode(llm: SupportedChatModel) {
             testCases: dbTestCases.length > 0 ? dbTestCases : undefined,
           });
           if (!testResult.skipped && !testResult.skippedExecution) {
-            await syncTransformerTestCases(
-              convex,
-              state.projectId,
-              trNode.nodeId,
-              testResult.updatedTestCases,
-            );
             for (const r of testResult.results) {
               transformerRunSummaries.push(
                 `- Transformer \`${testResult.functionName}\` (${trNode.nodeId}) test "${r.label}" inputs=${JSON.stringify(r.inputs)} -> ${r.passed ? `PASSED output=${JSON.stringify(r.output)}` : `FAILED error=${r.error}`}`,
@@ -522,10 +536,6 @@ export function createVerifyNode(llm: SupportedChatModel) {
       }
     }
 
-    const directEditPlanDirective =
-      state.directEditPlan && state.directEditPlan.length > 0
-        ? formatDirectEditPlanDirective(state.directEditPlan)
-        : "";
     const featureProgress =
       !state.directCanvasEdit && plan.status === "approved"
         ? getActiveFeatureProgress(plan.content, latestUserMessage)
@@ -543,6 +553,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
         currentCanvasState,
         recentToolOutput,
         auditWarnings: [...auditWarnings, ...missingParentErrors],
+        subagentExtractedContext,
         isDirectCanvasEdit: state.directCanvasEdit,
         referencedEntities: state.referencedEntities,
         directEditPlanDirective,

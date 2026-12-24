@@ -309,6 +309,46 @@ Always use semantic color tokens:
 }
 
 /**
+ * Filters the @workspace/ui component catalog to only components referenced by
+ * the architectural plan, user prompt, or existing page imports.
+ */
+export function formatFilteredComponentCatalog(
+  planAndPrompt: string,
+  existingCode = "",
+): string {
+  const haystack = `${planAndPrompt}\n${existingCode}`.toLowerCase();
+  const matchedEntries = Object.entries(COMPONENT_REGISTRY).filter(
+    ([key, comp]) =>
+      haystack.includes(key.toLowerCase()) ||
+      haystack.includes(comp.name.toLowerCase()) ||
+      comp.exports.some((e) => haystack.includes(e.toLowerCase())),
+  );
+
+  if (matchedEntries.length < 2) {
+    return formatComponentCatalog();
+  }
+
+  const componentSummaries = matchedEntries
+    .map(
+      ([key, comp]) =>
+        `- **${comp.name}** (\`${comp.importPath}\`, key: \`${key}\`)\n  - Exports: \`${comp.exports.join("`, `")}\`\n  - Purpose: ${comp.description}${comp.propsDescription ? `\n  - Props: ${comp.propsDescription}` : ""}${comp.usageSnippet ? `\n  - Example:\n\`\`\`tsx\n${comp.usageSnippet}\n\`\`\`` : ""}`,
+    )
+    .join("\n\n");
+
+  return `### Filtered Monorepo Design System Components (@workspace/ui)
+
+All standard UI components MUST be imported from \`@workspace/ui/components/<component-name>\` or utility \`cn\` from \`@workspace/ui/lib/utils\`.
+Icons should be imported from \`lucide-react\`.
+
+Matched Components (${matchedEntries.length} of ${Object.keys(COMPONENT_REGISTRY).length}):
+${componentSummaries}
+
+### Tailwind CSS v4 Theme Tokens
+Always use semantic color tokens (\`bg-background\`, \`text-foreground\`, \`bg-card\`, \`border-border\`, \`bg-primary\`, \`text-primary-foreground\`, \`text-muted-foreground\`, \`text-destructive\`).
+`;
+}
+
+/**
  * Generates an up-to-date Studio v2 component catalog directly from
  * `LEGO_COMPONENT_REGISTRY` in `@workspace/canvas`.
  */

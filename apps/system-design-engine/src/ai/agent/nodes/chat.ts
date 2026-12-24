@@ -16,8 +16,19 @@ import {
 } from "../../tools";
 import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
 import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
-import { formatSnapshotCanvasState, getConvexClient } from "../../utils";
+import {
+  formatSnapshotCanvasState,
+  formatSnapshotTopologyState,
+  getConvexClient,
+} from "../../utils";
 import { auditCanvasInvariants } from "./audit";
+import {
+  extractAuthAndPlatformVerificationData,
+  extractBackendServiceVerificationData,
+  extractDataAndRealtimeVerificationData,
+  extractWebPageVerificationData,
+  VERIFY_SUBAGENT_KINDS,
+} from "./verifySubagents";
 import {
   getMessageToolCalls,
   invokeTextOnlyLLM,
@@ -50,10 +61,76 @@ const delegateToCanvasSubagentsTool = tool(
   },
 );
 
+export const auditCanvasDomainTool = tool(
+  async (
+    args: { domain?: (typeof VERIFY_SUBAGENT_KINDS)[number] | "all" },
+    config?: RunnableConfig,
+  ) => {
+    const state = (config?.configurable as { state?: typeof GraphAnnotation.State } | undefined)?.state;
+    if (!state?.projectId || !state?.convexUrl) {
+      return "Canvas state unavailable (missing projectId or convexUrl).";
+    }
+    const fresh = await ensureFreshCanvasSnapshot(state, {
+      ignoreTargetedRefs: true,
+    });
+    const snapshot = fresh.snapshot;
+    if (!snapshot) return "Canvas snapshot is empty.";
+
+    const domain = args.domain ?? "all";
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+    const auditWarnings = auditCanvasInvariants(snapshot);
+    const sections: string[] = [];
+
+    if (auditWarnings.length > 0) {
+      sections.push(
+        `### STRUCTURAL & COMPLETENESS AUDIT (${auditWarnings.length})\n${auditWarnings.map((w) => `- ${w}`).join("\n")}`,
+      );
+    }
+
+    if (domain === "all" || domain === "webPageTraversal") {
+      const studioSummary = await fetchStudioSummaryBlock({
+        convex: getConvexClient(state),
+        projectId: state.projectId,
+        nodes,
+      });
+      const sectionTraversal = formatWebPageSectionTraversal(nodes, edges);
+      const wpData = extractWebPageVerificationData(snapshot, studioSummary);
+      if (sectionTraversal) sections.push(sectionTraversal);
+      if (wpData) sections.push(wpData);
+    }
+    if (domain === "all" || domain === "backendServiceTraversal") {
+      const svcData = extractBackendServiceVerificationData(snapshot);
+      if (svcData) sections.push(svcData);
+    }
+    if (domain === "all" || domain === "authAndPlatformTraversal") {
+      const authData = extractAuthAndPlatformVerificationData(snapshot);
+      if (authData) sections.push(authData);
+    }
+    if (domain === "all" || domain === "dataAndRealtimeTraversal") {
+      const dataRealtime = extractDataAndRealtimeVerificationData(snapshot);
+      if (dataRealtime) sections.push(dataRealtime);
+    }
+
+    return sections.filter(Boolean).join("\n\n") || "No issues or nodes found in this domain.";
+  },
+  {
+    name: "audit_canvas_domain",
+    description:
+      "Run a deep read-only domain audit & traversal (WebPage sections/actions/Studio trees, Backend Services/pipelines, Auth/WebApp zones, or Data/Realtime) when reviewing completeness, checking if a feature is ready, or diagnosing bugs.",
+    schema: z.object({
+      domain: z
+        .enum(["all", ...VERIFY_SUBAGENT_KINDS])
+        .optional()
+        .describe("Specific domain to audit, or 'all' for a full-system audit."),
+    }),
+  },
+);
+
 const CHAT_TOOLS = [
   ...CANVAS_QUERY_TOOLS,
   inspectStudioTreeTool,
   inspectCanvasGraphTool,
+  auditCanvasDomainTool,
   delegateToCanvasSubagentsTool,
 ];
 
@@ -69,29 +146,13 @@ export function createChatNode(llm: SupportedChatModel) {
           ignoreTargetedRefs: true,
         });
         if (fresh.snapshot) {
-          const { nodes, edges } = snapshotToCanvasRecords(fresh.snapshot);
-          const baseCanvas = formatSnapshotCanvasState(fresh.snapshot, {
-            includeToon: false,
-          });
+          const topologyCanvas = formatSnapshotTopologyState(fresh.snapshot);
           const auditWarnings = auditCanvasInvariants(fresh.snapshot);
-          const auditBlock =
+          const auditHint =
             auditWarnings.length > 0
-              ? `### STRUCTURAL & COMPLETENESS AUDIT (${auditWarnings.length})\n${auditWarnings.map((w) => `- ${w}`).join("\n")}`
+              ? `### STRUCTURAL AUDIT HINT\n${auditWarnings.length} potential structural warning(s) detected. Call \`audit_canvas_domain\` if the user is asking for a review, audit, or readiness check.`
               : "";
-          const sectionTraversal = formatWebPageSectionTraversal(nodes, edges);
-          const studioSummary = await fetchStudioSummaryBlock({
-            convex: getConvexClient(state),
-            projectId: state.projectId,
-            nodes,
-          });
-          // Put audit warnings & page section traversal BEFORE baseCanvas so
-          // prompt truncation never drops critical page completeness gaps.
-          canvasText = [
-            auditBlock,
-            sectionTraversal,
-            studioSummary,
-            baseCanvas,
-          ]
+          canvasText = [auditHint, topologyCanvas]
             .filter(Boolean)
             .join("\n\n");
         }

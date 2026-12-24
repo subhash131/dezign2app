@@ -95,6 +95,7 @@ export interface StudioPipelineRuntime {
     treeJson: string,
     themeJson: string,
     sectionsJson: string,
+    opts?: { omitCatalog?: boolean },
   ) => string;
 }
 
@@ -339,6 +340,7 @@ export async function createStudioPipelineRuntime(
     treeJson: string,
     themeJson: string,
     sectionsJson: string,
+    opts?: { omitCatalog?: boolean },
   ) =>
     buildStudioSystemPrompt({
       pageId: targetPage.id,
@@ -350,6 +352,7 @@ export async function createStudioPipelineRuntime(
       themeJson,
       sectionsSummaryJson: sectionsJson,
       catalog,
+      omitCatalog: opts?.omitCatalog,
       historyText,
       mentionedText,
     });

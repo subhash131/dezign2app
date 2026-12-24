@@ -69,8 +69,11 @@ import {
   configureAuthTool,
   configureTransformerPackagesTool,
   configureWebPageRealtimeAndCleanupTool,
+  connectGraphNodesTool,
   connectHookEdgeTool,
+  deleteEdgeTool,
   designWebAppAndPagesTool,
+  EDGE_TOOL_ENTRIES,
   inspectCanvasGraphTool,
   inspectStudioComponentsTool,
   inspectStudioTreeTool,
@@ -154,9 +157,57 @@ import {
   getActiveFeatureProgress,
 } from "../featureSlices";
 import { runWebPageCoordinatorStep } from "./webPageSubagents";
+import { runServiceCoordinatorStep } from "./serviceSubagents";
 import type { StructuredToolInterface } from "@langchain/core/tools";
 
 export const MAX_ARCHITECT_DISPATCHES = 40;
+
+function resolveScopedEdgeWiringTools(
+  snapshot: FetchedCanvasElements | undefined,
+  targetNodeIds?: string[],
+): StructuredToolInterface[] {
+  const baseTools: StructuredToolInterface[] = [
+    inspectCanvasGraphTool,
+    connectGraphNodesTool,
+    deleteEdgeTool,
+    ...CANVAS_QUERY_TOOLS,
+  ];
+  if (!snapshot || snapshot.rawNodes.length === 0) {
+    return [...baseTools, ...EDGE_TOOL_ENTRIES.map((e) => e.tool)];
+  }
+  const targetSet =
+    targetNodeIds && targetNodeIds.length > 0 ? new Set(targetNodeIds) : null;
+  const relevantNodes = targetSet
+    ? snapshot.rawNodes.filter((n) => targetSet.has(n.nodeId))
+    : snapshot.rawNodes;
+  const activeTypes = new Set(
+    (relevantNodes.length > 0 ? relevantNodes : snapshot.rawNodes).map((n) =>
+      String(n.type || ""),
+    ),
+  );
+
+  const matched = EDGE_TOOL_ENTRIES.filter(({ metadata }) => {
+    const { allowedSourceNodeTypes, allowedTargetNodeTypes, requireAnyNodeTypes } =
+      metadata;
+    if (
+      !allowedSourceNodeTypes?.length &&
+      !allowedTargetNodeTypes?.length &&
+      !requireAnyNodeTypes?.length
+    ) {
+      return true;
+    }
+    const candidates = [
+      ...(requireAnyNodeTypes ?? []),
+      ...(allowedSourceNodeTypes ?? []),
+      ...(allowedTargetNodeTypes ?? []),
+    ];
+    return candidates.some((t) => activeTypes.has(t));
+  }).map((e) => e.tool);
+
+  return matched.length > 0
+    ? [...baseTools, ...matched]
+    : [...baseTools, ...EDGE_TOOL_ENTRIES.map((e) => e.tool)];
+}
 
 interface SpecialistNodeDefinition {
   nodeName: string;
@@ -1239,6 +1290,19 @@ ${architectTopologyCanvas}`,
           loadFreshCanvasContext,
         });
     }
+    if (kind === "service") {
+      return async (
+        state: typeof GraphAnnotation.State,
+        config: RunnableConfig,
+      ) =>
+        runServiceCoordinatorStep({
+          state,
+          config,
+          builderLlm,
+          architectLlm: routerLlm,
+          loadFreshCanvasContext,
+        });
+    }
     const cfg = SPECIALIST_CONFIGS[kind];
     return async (
       state: typeof GraphAnnotation.State,
@@ -1324,10 +1388,13 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
       );
 
       const seenTools = new Set(cfg.tools.map((t) => t.name));
-      const specialistTools = [
-        ...cfg.tools,
-        ...CANVAS_QUERY_TOOLS.filter((t) => !seenTools.has(t.name)),
-      ];
+      const specialistTools =
+        kind === "edgeWiring"
+          ? resolveScopedEdgeWiringTools(snapshot, task.targetNodeIds)
+          : [
+              ...cfg.tools,
+              ...CANVAS_QUERY_TOOLS.filter((t) => !seenTools.has(t.name)),
+            ];
 
       const boundSpecialistTools = toActionIntentTools(specialistTools);
       let response = await invokeWithToolsRecovery(

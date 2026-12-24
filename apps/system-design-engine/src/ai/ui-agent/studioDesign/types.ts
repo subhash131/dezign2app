@@ -152,6 +152,9 @@ export const AGENT_NODE_META: Record<
   editPlannerAgent: { label: "Edit Planner", isSubagent: false },
   approvePlanAgent: { label: "Locking approved roadmap", isSubagent: false },
   studioBuilderAgent: { label: "Studio UI Builder", isSubagent: true },
+  studioLayoutAgent: { label: "Studio Layout Subagent", isSubagent: true },
+  studioThemeAgent: { label: "Studio Theme Subagent", isSubagent: true },
+  studioBindingsAgent: { label: "Studio Bindings Subagent", isSubagent: true },
   verifyAgent: { label: "Studio Verifier", isSubagent: false },
   summarizeAgent: { label: "Summary", isSubagent: false },
 };
