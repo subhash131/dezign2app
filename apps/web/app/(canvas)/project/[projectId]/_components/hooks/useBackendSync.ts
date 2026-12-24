@@ -90,6 +90,7 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
   });
 
   const upsertNode = useMutation(api.canvas.upsertBackendNode);
+  const syncWebPageSubResources = useMutation(api.canvas.syncWebPageSubResources);
   const removeNode = useMutation(api.canvas.removeBackendNode);
   const upsertEdge = useMutation(api.canvas.upsertBackendEdge);
   const removeEdge = useMutation(api.canvas.removeBackendEdge);
@@ -902,14 +903,51 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
             const finalData = sanitizeForConvex(baseData) as typeof baseData;
 
             try {
-              await upsertNode({
-                projectId: pid,
-                nodeId: n.id,
-                type: n.type,
-                position: position,
-                data: finalData,
-                fractionalIndex: n.fractionalIndex,
-              });
+              if (n.type === "webPage" && finalData && typeof finalData === "object") {
+                const {
+                  sections: wpSections,
+                  events: wpEvents,
+                  localHooks: wpLocalHooks,
+                  realtimeConnections: wpRealtimeConnections,
+                  ...pageNodeData
+                } = finalData as Record<string, unknown>;
+
+                await upsertNode({
+                  projectId: pid,
+                  nodeId: n.id,
+                  type: n.type,
+                  position: position,
+                  data: pageNodeData as typeof finalData,
+                  fractionalIndex: n.fractionalIndex,
+                });
+
+                if (
+                  wpSections !== undefined ||
+                  wpEvents !== undefined ||
+                  wpLocalHooks !== undefined ||
+                  wpRealtimeConnections !== undefined
+                ) {
+                  await syncWebPageSubResources({
+                    projectId: pid,
+                    nodeId: n.id,
+                    ...(wpSections !== undefined ? { sections: wpSections as never } : {}),
+                    ...(wpEvents !== undefined ? { events: wpEvents as never } : {}),
+                    ...(wpLocalHooks !== undefined ? { localHooks: wpLocalHooks as never } : {}),
+                    ...(wpRealtimeConnections !== undefined
+                      ? { realtimeConnections: wpRealtimeConnections as never }
+                      : {}),
+                  });
+                }
+              } else {
+                await upsertNode({
+                  projectId: pid,
+                  nodeId: n.id,
+                  type: n.type,
+                  position: position,
+                  data: finalData,
+                  fractionalIndex: n.fractionalIndex,
+                });
+              }
             } catch (err) {
               failedNodeIds.add(n.id);
               console.warn(`[useBackendSync] Error upserting node ${n.id}:`, err);

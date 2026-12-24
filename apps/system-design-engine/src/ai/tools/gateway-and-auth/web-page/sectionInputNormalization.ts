@@ -1069,12 +1069,12 @@ export const upsertWebPageSectionBaseSchema = z.object({
         logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
         prompt: z.string().optional(),
         code: z.string().optional(),
-        actionSteps: z.array(z.any()).optional(),
+        actionSteps: z.array(webPageActionStepInputSchema).optional(),
         hasCleanup: z.boolean().optional(),
         cleanupMode: z.enum(["natural_language", "code", "steps"]).optional(),
         cleanupPrompt: z.string().optional(),
         cleanupCode: z.string().optional(),
-        cleanupSteps: z.array(z.any()).optional(),
+        cleanupSteps: z.array(webPageActionStepInputSchema).optional(),
       }),
     )
     .optional()

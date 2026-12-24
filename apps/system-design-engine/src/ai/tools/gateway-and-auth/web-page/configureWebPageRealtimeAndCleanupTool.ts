@@ -1,4 +1,6 @@
 import { tool } from "@langchain/core/tools";
+import { api } from "@workspace/backend/_generated/api";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   generateCanvasId,
   WEBRTC_HANDLE_PREFIXES,
@@ -482,6 +484,14 @@ export const configureWebPageRealtimeAndCleanupTool = tool(
     }
 
     await convexPatchNodeData(convex, projectId, page.id, patch);
+
+    if (patch.realtimeConnections !== undefined) {
+      await convex.mutation(api.canvas.syncWebPageSubResources, {
+        projectId: projectId as Id<"projects">,
+        nodeId: page.id,
+        realtimeConnections: patch.realtimeConnections as never,
+      });
+    }
 
     const pageLabel = String(page.data?.label || page.data?.route || page.id);
     return JSON.stringify({

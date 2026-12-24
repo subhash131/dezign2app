@@ -1,4 +1,6 @@
 import { tool } from "@langchain/core/tools";
+import { api } from "@workspace/backend/_generated/api";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import { z } from "zod";
 import {
   buildWebAppData,
@@ -571,6 +573,26 @@ export const upsertWebPageTool = tool(
       });
 
     await convexUpsertNode(convex, projectId, nodeId, "webPage", position, mergedData);
+
+    const wpSections = (mergedData as Record<string, unknown>).sections;
+    const wpEvents = (mergedData as Record<string, unknown>).events;
+    const wpLocalHooks = (mergedData as Record<string, unknown>).localHooks;
+    const wpRealtime = (mergedData as Record<string, unknown>).realtimeConnections;
+    if (
+      wpSections !== undefined ||
+      wpEvents !== undefined ||
+      wpLocalHooks !== undefined ||
+      wpRealtime !== undefined
+    ) {
+      await convex.mutation(api.canvas.syncWebPageSubResources, {
+        projectId: projectId as Id<"projects">,
+        nodeId,
+        ...(wpSections !== undefined ? { sections: wpSections as never } : {}),
+        ...(wpEvents !== undefined ? { events: wpEvents as never } : {}),
+        ...(wpLocalHooks !== undefined ? { localHooks: wpLocalHooks as never } : {}),
+        ...(wpRealtime !== undefined ? { realtimeConnections: wpRealtime as never } : {}),
+      });
+    }
 
     let wiringMessage = autoCreatedWebAppNote;
     if (existing && !built.isLayout) {

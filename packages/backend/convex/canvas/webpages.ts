@@ -4,6 +4,7 @@ import { assertActiveSubscriptionForProject } from "../auth_guards";
 import { bumpCanvasRevision } from "./snapshotHelpers";
 import {
   hookItemConvexValidator,
+  pageSectionConvexValidator,
   pageStateObjectConvexValidator,
   realtimeConnectionConvexValidator,
   sectionComponentBindingConvexValidator,
@@ -415,5 +416,246 @@ export const removeWebPageRealtimeConnection = mutation({
       await ctx.db.delete(existing._id);
       await bumpCanvasRevision(ctx, args.projectId);
     }
+  },
+});
+
+/**
+ * Atomically syncs a WebPage node's normalized sub-resources (sections, actions,
+ * component bindings, local hooks, and realtime connections) into the dedicated
+ * `canvas_webpage_*` tables in a single transaction.
+ */
+export const syncWebPageSubResources = mutation({
+  args: {
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    sections: v.optional(v.array(pageSectionConvexValidator)),
+    events: v.optional(v.array(webPageEventConvexValidator)),
+    localHooks: v.optional(v.array(hookItemConvexValidator)),
+    realtimeConnections: v.optional(v.array(realtimeConnectionConvexValidator)),
+  },
+  async handler(ctx, args) {
+    await assertActiveSubscriptionForProject(ctx, args.projectId);
+
+    const [
+      existingSections,
+      existingActions,
+      existingBindings,
+      existingHooks,
+      existingRealtime,
+    ] = await Promise.all([
+      ctx.db
+        .query("canvas_webpage_sections")
+        .withIndex("by_project_node", (q) =>
+          q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+        )
+        .collect(),
+      ctx.db
+        .query("canvas_webpage_actions")
+        .withIndex("by_project_node", (q) =>
+          q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+        )
+        .collect(),
+      ctx.db
+        .query("canvas_webpage_component_bindings")
+        .withIndex("by_project_node", (q) =>
+          q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+        )
+        .collect(),
+      ctx.db
+        .query("canvas_webpage_hooks")
+        .withIndex("by_project_node", (q) =>
+          q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+        )
+        .collect(),
+      ctx.db
+        .query("canvas_webpage_realtime_connections")
+        .withIndex("by_project_node", (q) =>
+          q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+        )
+        .collect(),
+    ]);
+
+    const secById = new Map(existingSections.map((s) => [s.sectionId, s]));
+    const actById = new Map(existingActions.map((a) => [a.actionId, a]));
+    const bindById = new Map(existingBindings.map((b) => [b.bindingId, b]));
+    const hookById = new Map(existingHooks.map((h) => [h.hookId, h]));
+    const rtById = new Map(existingRealtime.map((r) => [r.connectionId, r]));
+
+    const seenSecIds = new Set<string>();
+    const seenActIds = new Set<string>();
+    const seenBindIds = new Set<string>();
+    const seenHookIds = new Set<string>();
+    const seenRtIds = new Set<string>();
+
+    const sections = args.sections ?? [];
+    for (let sIdx = 0; sIdx < sections.length; sIdx++) {
+      const sec = sections[sIdx];
+      seenSecIds.add(sec.id);
+      const secPayload = {
+        nodeId: args.nodeId,
+        sectionId: sec.id,
+        name: sec.name,
+        order: sec.order ?? sIdx,
+        renderMode: sec.renderMode,
+        loadStrategy: sec.loadStrategy,
+        description: sec.description,
+        uiPrompt: sec.uiPrompt,
+        title: sec.title,
+        libraries: sec.libraries,
+        stateObjects: sec.stateObjects,
+        hookRefs: sec.hookRefs,
+        separateUiAndCode: sec.separateUiAndCode,
+      };
+      const prevSec = secById.get(sec.id);
+      if (prevSec) {
+        await ctx.db.patch(prevSec._id, secPayload);
+      } else {
+        await ctx.db.insert("canvas_webpage_sections", {
+          projectId: args.projectId,
+          ...secPayload,
+        });
+      }
+
+      for (const act of sec.actions ?? []) {
+        const actionId = act.id;
+        if (!actionId) continue;
+        seenActIds.add(actionId);
+        const prevAct = actById.get(actionId);
+        if (prevAct) {
+          await ctx.db.patch(prevAct._id, {
+            sectionId: sec.id,
+            data: act,
+          });
+        } else {
+          await ctx.db.insert("canvas_webpage_actions", {
+            projectId: args.projectId,
+            nodeId: args.nodeId,
+            sectionId: sec.id,
+            actionId,
+            data: act,
+          });
+        }
+      }
+
+      const bindings = sec.componentBindings ?? [];
+      for (let bIdx = 0; bIdx < bindings.length; bIdx++) {
+        const binding = bindings[bIdx];
+        if (!binding.id) continue;
+        seenBindIds.add(binding.id);
+        const prevBind = bindById.get(binding.id);
+        if (prevBind) {
+          await ctx.db.patch(prevBind._id, {
+            sectionId: sec.id,
+            order: bIdx,
+            data: binding,
+          });
+        } else {
+          await ctx.db.insert("canvas_webpage_component_bindings", {
+            projectId: args.projectId,
+            nodeId: args.nodeId,
+            sectionId: sec.id,
+            bindingId: binding.id,
+            order: bIdx,
+            data: binding,
+          });
+        }
+      }
+
+      for (const hook of sec.localHooks ?? []) {
+        seenHookIds.add(hook.id);
+        const prevHook = hookById.get(hook.id);
+        if (prevHook) {
+          await ctx.db.patch(prevHook._id, {
+            sectionId: sec.id,
+            scope: "section",
+            data: hook,
+          });
+        } else {
+          await ctx.db.insert("canvas_webpage_hooks", {
+            projectId: args.projectId,
+            nodeId: args.nodeId,
+            sectionId: sec.id,
+            hookId: hook.id,
+            scope: "section",
+            data: hook,
+          });
+        }
+      }
+    }
+
+    for (const evt of args.events ?? []) {
+      const actionId = evt.id;
+      if (!actionId) continue;
+      seenActIds.add(actionId);
+      const prevAct = actById.get(actionId);
+      if (prevAct) {
+        await ctx.db.patch(prevAct._id, {
+          sectionId: undefined,
+          data: evt,
+        });
+      } else {
+        await ctx.db.insert("canvas_webpage_actions", {
+          projectId: args.projectId,
+          nodeId: args.nodeId,
+          sectionId: undefined,
+          actionId,
+          data: evt,
+        });
+      }
+    }
+
+    for (const hook of args.localHooks ?? []) {
+      seenHookIds.add(hook.id);
+      const prevHook = hookById.get(hook.id);
+      if (prevHook) {
+        await ctx.db.patch(prevHook._id, {
+          sectionId: undefined,
+          scope: "page",
+          data: hook,
+        });
+      } else {
+        await ctx.db.insert("canvas_webpage_hooks", {
+          projectId: args.projectId,
+          nodeId: args.nodeId,
+          sectionId: undefined,
+          hookId: hook.id,
+          scope: "page",
+          data: hook,
+        });
+      }
+    }
+
+    for (const rt of args.realtimeConnections ?? []) {
+      seenRtIds.add(rt.id);
+      const prevRt = rtById.get(rt.id);
+      if (prevRt) {
+        await ctx.db.patch(prevRt._id, { data: rt });
+      } else {
+        await ctx.db.insert("canvas_webpage_realtime_connections", {
+          projectId: args.projectId,
+          nodeId: args.nodeId,
+          connectionId: rt.id,
+          data: rt,
+        });
+      }
+    }
+
+    for (const row of existingSections) {
+      if (!seenSecIds.has(row.sectionId)) await ctx.db.delete(row._id);
+    }
+    for (const row of existingActions) {
+      if (!seenActIds.has(row.actionId)) await ctx.db.delete(row._id);
+    }
+    for (const row of existingBindings) {
+      if (!seenBindIds.has(row.bindingId)) await ctx.db.delete(row._id);
+    }
+    for (const row of existingHooks) {
+      if (!seenHookIds.has(row.hookId)) await ctx.db.delete(row._id);
+    }
+    for (const row of existingRealtime) {
+      if (!seenRtIds.has(row.connectionId)) await ctx.db.delete(row._id);
+    }
+
+    await bumpCanvasRevision(ctx, args.projectId);
   },
 });
