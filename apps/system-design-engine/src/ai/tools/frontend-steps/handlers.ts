@@ -137,6 +137,13 @@ export function configureApiCallStep(
       }))
     : [];
 
+  const hasExecutingSteps =
+    Array.isArray(step.onExecutingSteps) && step.onExecutingSteps.length > 0;
+  const hasSuccessSteps =
+    Array.isArray(step.onSuccessSteps) && step.onSuccessSteps.length > 0;
+  const hasErrorSteps =
+    Array.isArray(step.onErrorSteps) && step.onErrorSteps.length > 0;
+
   return {
     ...step,
     ...(matchedEp
@@ -148,6 +155,15 @@ export function configureApiCallStep(
         }
       : {}),
     requestBindings,
+    ...(hasExecutingSteps && step.enableOnExecuting === undefined
+      ? { enableOnExecuting: true }
+      : {}),
+    ...(hasSuccessSteps && step.enableOnSuccess === undefined
+      ? { enableOnSuccess: true }
+      : {}),
+    ...(hasErrorSteps && step.enableOnError === undefined
+      ? { enableOnError: true }
+      : {}),
   };
 }
 

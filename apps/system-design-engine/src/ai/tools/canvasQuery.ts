@@ -200,8 +200,10 @@ export function formatActionStepSummary(step: unknown, depth = 0): string {
     if (typeof st.outputVariable === "string" && st.outputVariable) {
       parts.push(`out=${st.outputVariable}`);
     }
+    const onExecutingPreview = formatNestedSteps(st.onExecutingSteps, depth);
     const onSuccessPreview = formatNestedSteps(st.onSuccessSteps, depth);
     const onErrorPreview = formatNestedSteps(st.onErrorSteps, depth);
+    if (onExecutingPreview) parts.push(`onExecuting=[${onExecutingPreview}]`);
     if (onSuccessPreview) parts.push(`onSuccess=[${onSuccessPreview}]`);
     if (onErrorPreview) parts.push(`onError=[${onErrorPreview}]`);
     return `api_call(${parts.join(", ")})`;

@@ -702,7 +702,15 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
       wsConfig: { heartbeatInterval: 15000, autoReconnect: true },
       webRtcConfig: { signalingServer: "wss://rtc.example.com", dataChannel: true },
       actionSteps: [
-        { type: "api_call", method: "POST", route: "/invoices", strayStepKey: "drop-me" },
+        {
+          type: "api_call",
+          method: "POST",
+          route: "/invoices",
+          strayStepKey: "drop-me",
+          onExecutingSteps: [{ type: "notification", notifyMessage: "Saving invoice..." }],
+          onSuccessSteps: [{ type: "notification", notifyLevel: "success", notifyMessage: "Saved!" }],
+          onErrorSteps: [{ type: "notification", notifyLevel: "error", notifyMessage: "Save failed" }],
+        },
         {
           type: "auth",
           authOperation: "signInWithEmail",
@@ -794,11 +802,22 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
     const sanitizedSteps = sanitizedAction.actionSteps as Array<Record<string, unknown>>;
     expect(sanitizedSteps[0]).not.toHaveProperty("method");
     expect(sanitizedSteps[0]).not.toHaveProperty("route");
+    expect(sanitizedSteps[0]).toMatchObject({
+      enableOnExecuting: true,
+      enableOnSuccess: true,
+      enableOnError: true,
+    });
     expect(webPageEventSchema.safeParse(sanitizedAction).success).toBe(true);
 
     // Verify legacy fallback strips newer optional step fields cleanly
     const legacy = stripLegacyUnsupportedWebPageActionFields(sanitizedAction);
     const legacySteps = legacy.actionSteps as Array<Record<string, unknown>>;
+    expect(legacySteps[0]).not.toHaveProperty("enableOnExecuting");
+    expect(legacySteps[0]).not.toHaveProperty("onExecutingSteps");
+    expect(legacySteps[0]).not.toHaveProperty("enableOnSuccess");
+    expect(legacySteps[0]).not.toHaveProperty("onSuccessSteps");
+    expect(legacySteps[0]).not.toHaveProperty("enableOnError");
+    expect(legacySteps[0]).not.toHaveProperty("onErrorSteps");
     expect(legacySteps[1]).not.toHaveProperty("authNodeId");
     expect(legacySteps[1]).not.toHaveProperty("enableOnExecuting");
     expect(legacySteps[1]).not.toHaveProperty("onExecutingSteps");

@@ -109,13 +109,6 @@ const stepFunctionRefSchema = z.object({
 const leafStepSchemas = [
   z.object({
     ...baseStepFields,
-    type: z.literal("api_call"),
-    serviceNodeId: z.string().optional(),
-    endpointId: z.string().optional(),
-    requestBindings: z.array(frontendRequestFieldBindingSchema).optional(),
-  }),
-  z.object({
-    ...baseStepFields,
     type: z.literal("storage_put"),
     storageNodeId: z.string().optional(),
     storageRefNodeId: z.string().optional(),
@@ -277,13 +270,29 @@ const leafStepSchemas = [
   }),
 ] as const;
 
+const leafApiCallSchema = z.object({
+  ...baseStepFields,
+  type: z.literal("api_call"),
+  serviceNodeId: z.string().optional(),
+  endpointId: z.string().optional(),
+  requestBindings: z.array(frontendRequestFieldBindingSchema).optional(),
+});
+
 function createFrontendActionStepSchema(depth: number): z.ZodTypeAny {
   if (depth <= 0) {
-    return z.discriminatedUnion("type", [...leafStepSchemas]);
+    return z.discriminatedUnion("type", [...leafStepSchemas, leafApiCallSchema]);
   }
   const childStep = createFrontendActionStepSchema(depth - 1);
   return z.discriminatedUnion("type", [
     ...leafStepSchemas,
+    leafApiCallSchema.extend({
+      enableOnExecuting: z.boolean().optional(),
+      onExecutingSteps: z.array(childStep).optional(),
+      enableOnSuccess: z.boolean().optional(),
+      onSuccessSteps: z.array(childStep).optional(),
+      enableOnError: z.boolean().optional(),
+      onErrorSteps: z.array(childStep).optional(),
+    }),
     z.object({
       ...baseStepFields,
       type: z.literal("condition"),

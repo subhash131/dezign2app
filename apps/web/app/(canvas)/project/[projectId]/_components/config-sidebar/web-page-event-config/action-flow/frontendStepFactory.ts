@@ -14,6 +14,12 @@ export function createDefaultFrontendStep(
         order,
         type: "api_call",
         requestBindings: [],
+        enableOnExecuting: false,
+        onExecutingSteps: [],
+        enableOnSuccess: false,
+        onSuccessSteps: [],
+        enableOnError: false,
+        onErrorSteps: [],
         ...defaults,
       };
 

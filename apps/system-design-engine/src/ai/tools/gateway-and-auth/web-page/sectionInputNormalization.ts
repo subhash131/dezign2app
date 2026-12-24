@@ -1530,6 +1530,7 @@ function sanitizeArgSourceBindings(raw: unknown): Array<Record<string, unknown>>
 export function sanitizeFrontendActionStepForConvex(
   raw: unknown,
   idx = 0,
+  depth = 0,
 ): Record<string, unknown> {
   if (!isPlainObject(raw)) {
     return {
@@ -1570,11 +1571,42 @@ export function sanitizeFrontendActionStepForConvex(
               source: sanitizeFieldSourceForConvex(b.source),
             }))
         : undefined;
+      const includeBranches = depth === 0;
       return {
         ...base,
         ...(typeof s.serviceNodeId === "string" ? { serviceNodeId: s.serviceNodeId } : {}),
         ...(typeof s.endpointId === "string" ? { endpointId: s.endpointId } : {}),
         ...(requestBindings !== undefined ? { requestBindings } : {}),
+        ...(includeBranches && typeof s.enableOnExecuting === "boolean"
+          ? { enableOnExecuting: s.enableOnExecuting }
+          : {}),
+        ...(includeBranches && Array.isArray(s.onExecutingSteps)
+          ? {
+              onExecutingSteps: s.onExecutingSteps.map((st, cIdx) =>
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+              ),
+            }
+          : {}),
+        ...(includeBranches && typeof s.enableOnSuccess === "boolean"
+          ? { enableOnSuccess: s.enableOnSuccess }
+          : {}),
+        ...(includeBranches && Array.isArray(s.onSuccessSteps)
+          ? {
+              onSuccessSteps: s.onSuccessSteps.map((st, cIdx) =>
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+              ),
+            }
+          : {}),
+        ...(includeBranches && typeof s.enableOnError === "boolean"
+          ? { enableOnError: s.enableOnError }
+          : {}),
+        ...(includeBranches && Array.isArray(s.onErrorSteps)
+          ? {
+              onErrorSteps: s.onErrorSteps.map((st, cIdx) =>
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+              ),
+            }
+          : {}),
       };
     }
 
@@ -1931,14 +1963,14 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.thenSteps)
           ? {
               thenSteps: s.thenSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
               ),
             }
           : {}),
         ...(Array.isArray(s.elseSteps)
           ? {
               elseSteps: s.elseSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
               ),
             }
           : {}),
@@ -1974,7 +2006,7 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.onExecutingSteps)
           ? {
               onExecutingSteps: s.onExecutingSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
               ),
             }
           : {}),
@@ -1984,7 +2016,7 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.onSuccessSteps)
           ? {
               onSuccessSteps: s.onSuccessSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
               ),
             }
           : {}),
@@ -1994,7 +2026,7 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.onErrorSteps)
           ? {
               onErrorSteps: s.onErrorSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
               ),
             }
           : {}),
@@ -2024,7 +2056,7 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.loopSteps)
           ? {
               loopSteps: s.loopSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
               ),
             }
           : {}),
@@ -2036,14 +2068,14 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.trySteps)
           ? {
               trySteps: s.trySteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
               ),
             }
           : {}),
         ...(Array.isArray(s.catchSteps)
           ? {
               catchSteps: s.catchSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
               ),
             }
           : {}),
@@ -2062,7 +2094,7 @@ export function sanitizeFrontendActionStepForConvex(
                 typeof b.label === "string" && b.label ? b.label : `Branch ${bIdx + 1}`,
               steps: Array.isArray(b.steps)
                 ? b.steps.map((st, cIdx) =>
-                    sanitizeFrontendActionStepForConvex(st, cIdx),
+                    sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
                   )
                 : [],
             }))
@@ -2373,6 +2405,13 @@ export function stripLegacyUnsupportedWebPageActionFields(
       delete step.authNodeId;
       delete step.enableOnExecuting;
       delete step.onExecutingSteps;
+    } else if (step.type === "api_call") {
+      delete step.enableOnExecuting;
+      delete step.onExecutingSteps;
+      delete step.enableOnSuccess;
+      delete step.onSuccessSteps;
+      delete step.enableOnError;
+      delete step.onErrorSteps;
     } else if (step.type === "hook_call" || step.type === "variable") {
       delete step.outputVariable;
     } else if (step.type === "websocket_emit" || step.type === "webrtc_emit") {

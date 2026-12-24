@@ -189,6 +189,72 @@ describe("frontendActionStepSchema", () => {
           },
         ],
       },
+      {
+        id: "s-api",
+        order: 6,
+        type: "api_call",
+        serviceNodeId: "svc-1",
+        endpointId: "ep-1",
+        enableOnExecuting: true,
+        onExecutingSteps: [
+          {
+            id: "s-api-exec",
+            order: 1,
+            type: "hook_call",
+            hookNodeId: "local:section:sec-1",
+            hookName: "isLoading",
+            hookCallMode: "setter",
+            hookSetterName: "setIsLoading",
+            hookValueSource: { kind: "literal", value: "true" },
+          },
+        ],
+        enableOnSuccess: true,
+        onSuccessSteps: [
+          {
+            id: "s-api-ok",
+            order: 1,
+            type: "notification",
+            notifyType: "toast",
+            notifyLevel: "success",
+            notifyMessage: "Saved!",
+          },
+        ],
+        enableOnError: true,
+        onErrorSteps: [
+          {
+            id: "s-api-err",
+            order: 1,
+            type: "notification",
+            notifyType: "toast",
+            notifyLevel: "error",
+            notifyMessage: "Failed!",
+          },
+        ],
+      },
+      {
+        id: "s-try-api",
+        order: 7,
+        type: "try_catch",
+        trySteps: [
+          {
+            id: "s-try-1",
+            order: 1,
+            type: "api_call",
+            serviceNodeId: "svc-1",
+            endpointId: "ep-1",
+          },
+        ],
+        catchSteps: [
+          {
+            id: "s-catch-1",
+            order: 1,
+            type: "notification",
+            notifyType: "toast",
+            notifyLevel: "error",
+            notifyMessage: "Request failed",
+          },
+        ],
+      },
     ];
 
     for (const step of steps) {

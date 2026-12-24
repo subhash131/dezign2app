@@ -110,15 +110,6 @@ const stepFunctionRefConvexValidator = v.object({
 const leafStepValidators = [
   v.object({
     ...baseStepFields,
-    type: v.literal("api_call"),
-    serviceNodeId: v.optional(v.string()),
-    endpointId: v.optional(v.string()),
-    requestBindings: v.optional(
-      v.array(frontendRequestFieldBindingConvexValidator),
-    ),
-  }),
-  v.object({
-    ...baseStepFields,
     type: v.literal("storage_put"),
     storageNodeId: v.optional(v.string()),
     storageRefNodeId: v.optional(v.string()),
@@ -337,13 +328,38 @@ const leafStepValidators = [
   }),
 ];
 
+const leafApiCallValidator = v.object({
+  ...baseStepFields,
+  type: v.literal("api_call"),
+  serviceNodeId: v.optional(v.string()),
+  endpointId: v.optional(v.string()),
+  requestBindings: v.optional(
+    v.array(frontendRequestFieldBindingConvexValidator),
+  ),
+});
+
 function createFrontendActionStepValidator(depth: number): GenericValidator {
   if (depth <= 0) {
-    return v.union(...leafStepValidators);
+    return v.union(...leafStepValidators, leafApiCallValidator);
   }
   const childStep = createFrontendActionStepValidator(depth - 1);
   return v.union(
     ...leafStepValidators,
+    v.object({
+      ...baseStepFields,
+      type: v.literal("api_call"),
+      serviceNodeId: v.optional(v.string()),
+      endpointId: v.optional(v.string()),
+      requestBindings: v.optional(
+        v.array(frontendRequestFieldBindingConvexValidator),
+      ),
+      enableOnExecuting: v.optional(v.boolean()),
+      onExecutingSteps: v.optional(v.array(childStep)),
+      enableOnSuccess: v.optional(v.boolean()),
+      onSuccessSteps: v.optional(v.array(childStep)),
+      enableOnError: v.optional(v.boolean()),
+      onErrorSteps: v.optional(v.array(childStep)),
+    }),
     v.object({
       ...baseStepFields,
       type: v.literal("condition"),
