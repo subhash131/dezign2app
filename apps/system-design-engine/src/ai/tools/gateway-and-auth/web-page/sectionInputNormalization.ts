@@ -4,6 +4,7 @@ import {
 } from "@workspace/canvas";
 import { z } from "zod";
 import { isPlainObject, pickNonEmptyString, stripNullishFields } from "../helpers";
+import { normalizeWebPageActionTriggerEvent } from "./webPageActionConvention";
 
 export { pickNonEmptyString, stripNullishFields };
 
@@ -476,8 +477,13 @@ export function normalizeUpsertWebPageSectionInput(raw: unknown): unknown {
 
       if (typeof na.event !== "string" || !na.event.trim()) {
         const triggerAlias = pickNonEmptyString(na.trigger, na.eventName, na.on);
-        if (triggerAlias) na.event = triggerAlias;
-        else delete na.event;
+        if (triggerAlias) {
+          na.event = normalizeWebPageActionTriggerEvent(triggerAlias) ?? triggerAlias;
+        } else {
+          delete na.event;
+        }
+      } else {
+        na.event = normalizeWebPageActionTriggerEvent(na.event) ?? na.event;
       }
 
       if (typeof na.scope === "string") {
@@ -834,7 +840,11 @@ export const componentElementBindingInputSchema = z
 
 export const webPageActionInputSchema = z.object({
   id: z.string().optional(),
-  name: z.string().describe("Action name, e.g. 'handleLogin', 'onChangeEmail', 'loadOrders', 'sendChatMessage'"),
+  name: z
+    .string()
+    .describe(
+      "Canonical camelCase action name (`handle<Subject><Event>`), e.g. 'handleNameChange', 'handleSubmit', 'handleLoginSubmit', 'handleDeleteClick', 'handleMount'",
+    ),
   event: z
     .string()
     .optional()

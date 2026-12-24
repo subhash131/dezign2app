@@ -1430,6 +1430,10 @@ describe("WebPage subagents and auth-page isolation", () => {
         },
       ],
       rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
     };
 
     const result = await runWebPageCoordinatorStep({
@@ -1819,5 +1823,239 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(hookEvents.filter((e) => e.phase === "start")).toHaveLength(1);
     expect(hookEvents.filter((e) => e.phase === "end")).toHaveLength(1);
     expect(hookEvents[0]?.runId).toBe(hookEvents[1]?.runId);
+  });
+
+  it("enforces handle<Subject><Event> naming convention in prompts/audit and prevents event='click' on useState field value updates", async () => {
+    const {
+      auditSectionActionTriggersAndNaming,
+      isCanonicalWebPageActionName,
+      resolveWebPageActionTriggerEvent,
+    } = await import("../tools/gateway-and-auth/web-page/webPageActionConvention");
+    const { SPECIALIST_CONFIGS } = await import("../agent/nodes/specialists");
+
+    expect(WEBPAGE_SUBAGENT_CONFIGS.actionsAndEvents.systemPrompt).toContain("handleNameChange");
+    expect(WEBPAGE_SUBAGENT_CONFIGS.actionsAndEvents.systemPrompt).toContain("handleSubmit");
+    expect(SPECIALIST_CONFIGS.webPage.systemPrompt).toContain("handleNameChange");
+    expect(SPECIALIST_CONFIGS.webPage.systemPrompt).toContain("handleSubmit");
+
+    // 1. useState setter reading event_target.value never resolves to "click"
+    expect(
+      resolveWebPageActionTriggerEvent({
+        rawEvent: "click",
+        actionName: "handleNameChange",
+        actionSteps: [
+          {
+            type: "hook_call",
+            hookCallMode: "setter",
+            hookName: "name",
+            hookValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" },
+          },
+        ],
+      }),
+    ).toBe("change");
+
+    // Omitted event with non-matching name still resolves to "change" for setter + event_target.value
+    expect(
+      resolveWebPageActionTriggerEvent({
+        actionName: "nameFieldUpdate",
+        actionSteps: [
+          {
+            type: "hook_call",
+            hookCallMode: "setter",
+            hookName: "name",
+            hookValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" },
+          },
+        ],
+      }),
+    ).toBe("change");
+
+    // Button click setting a literal boolean (e.g. modal open) or toggling preserves "click"
+    expect(
+      resolveWebPageActionTriggerEvent({
+        rawEvent: "click",
+        actionName: "handleOpenModalClick",
+        componentTypes: ["button"],
+        actionSteps: [
+          {
+            type: "hook_call",
+            hookCallMode: "setter",
+            hookName: "isOpen",
+            hookValueSource: { kind: "literal", value: true },
+          },
+        ],
+      }),
+    ).toBe("click");
+
+    // 2. add_web_page_action & upsert_web_page_section coerce accidental "click" on useState field update to "change"
+    mockStore.nodes.set("page-profile", {
+      nodeId: "page-profile",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "/profile",
+        route: "/profile",
+        accessType: "private",
+        sections: [
+          {
+            id: "sec-profile",
+            name: "Profile Form",
+            localHooks: [
+              { id: "hk-name", name: "name", hookType: "useState", setterName: "setName", valueType: "string" },
+              { id: "hk-open", name: "isOpen", hookType: "useState", setterName: "setIsOpen", valueType: "boolean" },
+            ],
+            actions: [],
+            stateObjects: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    });
+
+    const addFieldRes = JSON.parse(
+      String(
+        await addWebPageActionTool.invoke(
+          {
+            webPageNodeId: "page-profile",
+            sectionId: "sec-profile",
+            actionName: "handleNameChange",
+            event: "click",
+            hookName: "name",
+            hookCallMode: "setter",
+            hookSetterName: "setName",
+            componentType: "input",
+          },
+          toolCfg,
+        ),
+      ),
+    );
+    expect(addFieldRes.ok).toBe(true);
+    expect(addFieldRes.action.event).toBe("change");
+    expect(addFieldRes.componentBinding.triggerEvent).toBe("change");
+
+    const addModalClickRes = JSON.parse(
+      String(
+        await addWebPageActionTool.invoke(
+          {
+            webPageNodeId: "page-profile",
+            sectionId: "sec-profile",
+            actionName: "handleOpenModalClick",
+            event: "click",
+            hookName: "isOpen",
+            hookCallMode: "setter",
+            hookSetterName: "setIsOpen",
+            hookValueSource: { kind: "literal", value: true },
+            buttonLabel: "Edit Profile",
+            componentType: "button",
+          },
+          toolCfg,
+        ),
+      ),
+    );
+    expect(addModalClickRes.ok).toBe(true);
+    expect(addModalClickRes.action.event).toBe("click");
+
+    // 3. Naming convention validator + audit checks
+    expect(isCanonicalWebPageActionName("handleNameChange", "change")).toBe(true);
+    expect(isCanonicalWebPageActionName("handleSubmit", "submit")).toBe(true);
+    expect(isCanonicalWebPageActionName("handleLoginSubmit", "submit")).toBe(true);
+    expect(isCanonicalWebPageActionName("handleDeleteClick", "click")).toBe(true);
+    expect(isCanonicalWebPageActionName("handleMount", "onMount")).toBe(true);
+    expect(isCanonicalWebPageActionName("loadTasks", "onMount")).toBe(true);
+    expect(isCanonicalWebPageActionName("signInWithEmail", "submit", { hasAuthStep: true })).toBe(true);
+    expect(isCanonicalWebPageActionName("onChangeEmail", "change")).toBe(false);
+    expect(isCanonicalWebPageActionName("updateName", "change")).toBe(false);
+    expect(isCanonicalWebPageActionName("submitForm", "submit")).toBe(false);
+
+    const auditIssues = auditSectionActionTriggersAndNaming({
+      pageLabel: "/profile",
+      pageId: "page-profile",
+      sectionName: "Profile Form",
+      actions: [
+        {
+          id: "act-bad-trigger",
+          name: "handleBioChange",
+          event: "click",
+          actionSteps: [
+            {
+              type: "hook_call",
+              hookCallMode: "setter",
+              hookName: "bio",
+              hookValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" },
+            },
+          ],
+        },
+        {
+          id: "act-bad-name",
+          name: "updateTitle",
+          event: "change",
+          actionSteps: [
+            {
+              type: "hook_call",
+              hookCallMode: "setter",
+              hookName: "title",
+              hookValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" },
+            },
+          ],
+        },
+      ],
+      componentBindings: [],
+      checkNamingConvention: true,
+    });
+    expect(auditIssues.some((i) => i.includes('action "handleBioChange"') && i.includes('event="change"'))).toBe(true);
+    expect(auditIssues.some((i) => i.includes('action "updateTitle"') && i.includes("rename_web_page_action"))).toBe(true);
+
+    // auditCanvasInvariants also flags hook_call field updates left on event="click"
+    const invariantWarnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "page-bad",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "/bad",
+            route: "/bad",
+            sections: [
+              {
+                id: "sec-1",
+                name: "Form",
+                localHooks: [{ id: "hk-1", name: "name", hookType: "useState" as const }],
+                actions: [
+                  {
+                    id: "act-1",
+                    name: "handleNameChange",
+                    event: "click",
+                    actionSteps: [
+                      {
+                        id: "st-1",
+                        order: 1,
+                        type: "hook_call",
+                        hookNodeId: "local:section:sec-1",
+                        hookId: "hk-1",
+                        hookName: "name",
+                        hookCallMode: "setter" as const,
+                        hookSetterName: "setName",
+                        hookValueSource: {
+                          kind: "event_target" as const,
+                          targetRef: "currentTarget" as const,
+                          propPath: "value",
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(
+      invariantWarnings.some((w) => w.includes('action "handleNameChange"') && w.includes('event="change"')),
+    ).toBe(true);
   });
 });

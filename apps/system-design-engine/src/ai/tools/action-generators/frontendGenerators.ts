@@ -31,6 +31,10 @@ import {
   webPageComponentBindingInputSchema,
   webPageStateObjectInputSchema,
 } from "../gateway-and-auth/web-page/sectionInputNormalization";
+import {
+  resolveWebPageActionTriggerEvent,
+  WEBPAGE_ACTION_NAMING_CONVENTION,
+} from "../gateway-and-auth/web-page/webPageActionConvention";
 import { configureWebPageRealtimeAndCleanupBaseSchema } from "../gateway-and-auth/web-page/configureWebPageRealtimeAndCleanupTool";
 import { isAuthRoutePage } from "../gateway-and-auth/web-page/authPageGuard";
 import {
@@ -707,8 +711,10 @@ export const addWebPageActionGenerator = defineActionGenerator({
       toolName: "add_web_page_action",
       semanticSchema: addWebPageActionOutputSchema,
       systemPrompt:
-        `Target WebPage: ${targetPageDesc}. Choose exact \`webPageNodeId\`, \`sectionId\`, \`actionName\`, and the RIGHT \`event\` trigger ('click', 'submit', 'change', 'input', 'onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'focus', 'blur', 'hover', 'keydown', 'keyup', 'navigateToPage'). Match step fields to the action type:
-- Input change / state updates (\`onChange*\`, \`update*\`, \`set*\` with \`event: "change"\` or \`"input"\`): set \`hookNodeId\`/\`hookName\`/\`hookCallMode: "setter"\`/\`hookSetterName\`/\`hookValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\` for local \`useState\`/\`useReducer\` hooks, OR \`stateTargetKind: "store"\`/\`stateStoreNodeId\`/\`stateKey\`/\`stateUpdateType: "set"\`/\`stateValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\` for shared Zustand stores. NEVER attach \`api_call\` or \`/api/auth/*\` routes to state-update or onChange actions!
+        `Target WebPage: ${targetPageDesc}. Choose exact \`webPageNodeId\`, \`sectionId\`, \`actionName\`, and the RIGHT \`event\` trigger ('click', 'submit', 'change', 'input', 'onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'focus', 'blur', 'hover', 'keydown', 'keyup', 'navigateToPage').
+${WEBPAGE_ACTION_NAMING_CONVENTION}
+Match step fields to the action type:
+- Input change / \`useState\` field value updates (\`handle<Field>Change\` with \`event: "change"\` or \`"input"\` — NEVER \`"click"\`): set \`hookNodeId\`/\`hookName\`/\`hookCallMode: "setter"\`/\`hookSetterName\`/\`hookValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\` for local \`useState\`/\`useReducer\` hooks, OR \`stateTargetKind: "store"\`/\`stateStoreNodeId\`/\`stateKey\`/\`stateUpdateType: "set"\`/\`stateValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\` for shared Zustand stores. NEVER attach \`api_call\` or \`/api/auth/*\` routes to state-update or onChange actions!
 - Better Auth client actions (\`signOut\`, \`signInWithEmail\`, \`signUpWithEmail\`, \`signInSocial\`): set \`authOperation\`/\`authProvider\`/\`authCallbackUrl\`.
 - Domain Service API calls: set \`serviceNodeId\`/\`endpointId\`/\`method\`/\`route\` from context (NEVER invent \`/api/auth/*\`).
 - WebSocket emit: set \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\`.
@@ -751,7 +757,7 @@ NEVER copy actions from other pages.`,
         : undefined);
 
     const resolvedActionName =
-      semantic?.actionName ?? intentArgs.actionName ?? "triggerAction";
+      semantic?.actionName ?? intentArgs.actionName ?? "handleActionClick";
     const resolvedHookName = semantic?.hookName ?? intentArgs.hookName;
     const resolvedHookCallMode = semantic?.hookCallMode ?? intentArgs.hookCallMode;
     const resolvedHookSetterName = semantic?.hookSetterName ?? intentArgs.hookSetterName;
@@ -761,12 +767,43 @@ NEVER copy actions from other pages.`,
     const isLocalOrStateUpdate = Boolean(
       resolvedHookName || resolvedHookCallMode || resolvedStateKey || resolvedStateStoreNodeId,
     );
-    const resolvedEvent =
-      semantic?.event ??
-      intentArgs.event ??
-      (isLocalOrStateUpdate && /^(?:on?change|handle.*change|update|set)/i.test(resolvedActionName)
-        ? "change"
-        : "click");
+    const resolvedHookValueSource = semantic?.hookValueSource;
+    const resolvedStateValueSource = semantic?.stateValueSource;
+    const syntheticSteps: Array<Record<string, unknown>> = [];
+    if (resolvedHookName || resolvedHookCallMode || resolvedHookSetterName) {
+      syntheticSteps.push({
+        type: "hook_call",
+        ...(resolvedHookName ? { hookName: resolvedHookName } : {}),
+        ...(resolvedHookCallMode ? { hookCallMode: resolvedHookCallMode } : {}),
+        ...(resolvedHookSetterName ? { hookSetterName: resolvedHookSetterName } : {}),
+        ...(resolvedHookValueSource
+          ? { hookValueSource: resolvedHookValueSource }
+          : resolvedHookCallMode !== "call"
+            ? { hookValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" } }
+            : {}),
+      });
+    }
+    if (resolvedStateKey || resolvedStateStoreNodeId) {
+      syntheticSteps.push({
+        type: "state_mutation",
+        ...(resolvedStateKey ? { stateKey: resolvedStateKey } : {}),
+        ...(resolvedStateStoreNodeId ? { stateStoreNodeId: resolvedStateStoreNodeId } : {}),
+        ...(semantic?.stateUpdateType ?? intentArgs.stateUpdateType
+          ? { stateUpdateType: semantic?.stateUpdateType ?? intentArgs.stateUpdateType }
+          : {}),
+        ...(resolvedStateValueSource
+          ? { stateValueSource: resolvedStateValueSource }
+          : { stateValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" } }),
+      });
+    }
+    const resolvedEvent = resolveWebPageActionTriggerEvent({
+      rawEvent: semantic?.event ?? intentArgs.event,
+      actionName: resolvedActionName,
+      componentTypes: semantic?.componentType ? [semantic.componentType] : [],
+      actionSteps: syntheticSteps,
+      hasHookOrStateIntent: isLocalOrStateUpdate,
+      authOperation: semantic?.authOperation,
+    });
     const resolvedRawRoute = semantic?.route ?? intentArgs.route;
     const skipAuthPlaceholderRoute =
       typeof resolvedRawRoute === "string" &&
@@ -2160,17 +2197,28 @@ export const upsertWebPageActionGenerator = defineActionGenerator({
       toolName: "upsert_web_page_action",
       semanticSchema: upsertWebPageActionFullOutputSchema.omit({ webPageNodeId: true }),
       systemPrompt:
-        "Configure ONE WebPage action mirroring WebPageEventConfig.tsx: exact `name`, `event` ('onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'click', 'submit', 'change', 'input', 'focus', 'blur', 'hover', 'keydown', 'keyup', 'navigateToPage', etc.), `eventHandlerConfig` (`preventDefault`, `stopPropagation`, `stopImmediatePropagation`, `capture`, `passive`, `once`, `onlySelf`, `primaryButtonOnly`, `ignoreWhilePending`, `ignoreComposing`, `keyFilter`, `modifiers`, `defaultTargetRef`), matching config object (`mountConfig`, `effectConfig`, `intervalConfig`, `paramChangeConfig`, `unmountConfig`, `sseConfig`/`wsConfig`/`webRtcConfig`/`pollingConfig`), navigation fields (`navigationType`, `navigationCondition`, `conditionCode`, `targetRoute`), and complete declarative `actionSteps[]` (`hook_call` for local hooks on `change`/`input`, `state_mutation` for shared stores, `auth` for Better Auth, `api_call` ONLY for real Service endpoints — NEVER `/api/auth/*`, plus `loop`, `parallel`, `try_catch`, `variable`, `early_return`; use `{ kind: 'event_target', targetRef: 'currentTarget' | 'target' | 'event', propPath }` for DOM event element bindings).",
+        `Configure ONE WebPage action mirroring WebPageEventConfig.tsx: exact \`name\`, \`event\` ('onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'click', 'submit', 'change', 'input', 'focus', 'blur', 'hover', 'keydown', 'keyup', 'navigateToPage', etc.), \`eventHandlerConfig\` (\`preventDefault\`, \`stopPropagation\`, \`stopImmediatePropagation\`, \`capture\`, \`passive\`, \`once\`, \`onlySelf\`, \`primaryButtonOnly\`, \`ignoreWhilePending\`, \`ignoreComposing\`, \`keyFilter\`, \`modifiers\`, \`defaultTargetRef\`), matching config object (\`mountConfig\`, \`effectConfig\`, \`intervalConfig\`, \`paramChangeConfig\`, \`unmountConfig\`, \`sseConfig\`/\`wsConfig\`/\`webRtcConfig\`/\`pollingConfig\`), navigation fields (\`navigationType\`, \`navigationCondition\`, \`conditionCode\`, \`targetRoute\`), and complete declarative \`actionSteps[]\` (\`hook_call\` for local hooks on \`change\`/\`input\`, \`state_mutation\` for shared stores, \`auth\` for Better Auth, \`api_call\` ONLY for real Service endpoints — NEVER \`/api/auth/*\`, plus \`loop\`, \`parallel\`, \`try_catch\`, \`variable\`, \`early_return\`; use \`{ kind: 'event_target', targetRef: 'currentTarget' | 'target' | 'event', propPath }\` for DOM event element bindings).
+${WEBPAGE_ACTION_NAMING_CONVENTION}
+NEVER configure \`event: "click"\` for \`useState\` / \`state_mutation\` field-value updates — always use \`event: "change"\` (or \`"input"\`).`,
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints, page?.id)}`,
       config,
+    });
+    const nextName = semantic?.name ?? intentArgs.name ?? "handleActionClick";
+    const nextSteps = Array.isArray(semantic?.actionSteps)
+      ? (semantic.actionSteps as ReadonlyArray<Record<string, unknown>>)
+      : [];
+    const resolvedUpsertEvent = resolveWebPageActionTriggerEvent({
+      rawEvent: semantic?.event ?? intentArgs.event,
+      actionName: nextName,
+      actionSteps: nextSteps,
     });
     return {
       webPageNodeId: page?.id ?? intentArgs.webPageNodeId ?? "",
       ...(intentArgs.sectionId ? { sectionId: intentArgs.sectionId } : {}),
       ...(intentArgs.sectionName ? { sectionName: intentArgs.sectionName } : {}),
       ...semantic,
-      name: semantic?.name ?? intentArgs.name ?? "action",
-      ...(semantic?.event ?? intentArgs.event ? { event: semantic?.event ?? intentArgs.event } : {}),
+      name: nextName,
+      event: resolvedUpsertEvent,
     };
   },
 });

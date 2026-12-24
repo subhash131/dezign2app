@@ -328,7 +328,7 @@ STRICT RULES:
    - Valid emitter \`action\` values: ${SOCKET_IO_ACTIONS.join(", ")} — NEVER use \`action: "io"\`, \`"socket"\`, or \`"client"\`.
 5. Valid listener modes: ${WEBSOCKET_LISTENER_MODES.join(", ")}.
 6. Enforce connection-first (\`serverConfig.enabled: true\`, \`clientConfig.enabled: true\`) and bidirectional flow: \`clientEmitters[]\` -> server \`listeners[]\` -> server \`emitters[]\` -> \`clientListeners[]\`.
-7. **WebPage Emitters & Subscriptions**: For outbound \`clientEmitters[]\`, call \`add_web_page_action\` with \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (adds \`websocket_emit\`, sets \`websocketEnabled: true\`, wires \`events-<actId>\` -> \`ws-client-emit-in-<ceId>\`). For inbound \`clientListeners[]\`, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
+7. **WebPage Emitters & Subscriptions**: For outbound \`clientEmitters[]\`, call \`add_web_page_action\` with \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (use canonical camelCase \`handle<Target>Click\` / \`handleSubmit\` action names, e.g. \`handleSendClick\`; adds \`websocket_emit\`, sets \`websocketEnabled: true\`, wires \`events-<actId>\` -> \`ws-client-emit-in-<ceId>\`). For inbound \`clientListeners[]\`, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
 8. For any room action (${SOCKET_IO_ROOM_ACTIONS.join(", ")}) or room broadcast, ALWAYS maintain a room ID via \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` field in \`payloadFields\`.
 9. Server/client listener \`pipelineSteps[]\` follow PipelineStepEditor schemas (support \`ws_event_meta\` bindings).`,
   },
@@ -349,7 +349,7 @@ STRICT RULES:
 1. Use \`upsert_webrtc\` / \`upsert_service_webrtc_listener\` (reusing existing \`nodeId\` if present).
 2. Configure \`topology\` (${WEBRTC_TOPOLOGIES.join(" | ")}), \`signalingTransport\` (${WEBRTC_SIGNALING_TRANSPORTS.join(" | ")}), \`attachMode\` (\`"attach"\` with \`hostServiceNodeId\` or \`"standalone"\` with \`standalonePort\`), \`rtcServerConfig\` (including \`iceServers\`), and \`rtcClientConfig\` (media audio/video/screen + dataChannel settings).
 3. Configure the 4 WebRTC signal/data sections cleanly: \`rtcClientEmitters[]\`, \`rtcListeners[]\`, \`rtcEmitters[]\`, and \`rtcClientListeners[]\` (valid listener modes: ${WEBRTC_LISTENER_MODES.join(", ")}).
-4. **WebPage Emitters & Subscriptions**: For outbound \`rtcClientEmitters[]\`, call \`add_web_page_action\` with \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (adds \`webrtc_emit\`, sets \`webrtcEnabled: true\`, wires \`events-<actId>\` -> \`${WEBRTC_HANDLE_PREFIXES.CLIENT_EMIT_IN}<ceId>\`). For inbound \`rtcClientListeners[]\`, call \`upsert_web_page\` with \`webrtcEnabled: true\` and \`webrtcListeners: [{ webrtcNodeId, webrtcListenerId, eventName }]\`.`,
+4. **WebPage Emitters & Subscriptions**: For outbound \`rtcClientEmitters[]\`, call \`add_web_page_action\` with \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (use canonical camelCase \`handle<Target>Click\` action names, e.g. \`handleCallClick\`; adds \`webrtc_emit\`, sets \`webrtcEnabled: true\`, wires \`events-<actId>\` -> \`${WEBRTC_HANDLE_PREFIXES.CLIENT_EMIT_IN}<ceId>\`). For inbound \`rtcClientListeners[]\`, call \`upsert_web_page\` with \`webrtcEnabled: true\` and \`webrtcListeners: [{ webrtcNodeId, webrtcListenerId, eventName }]\`.`,
   },
   transformer: {
     nodeName: "transformerAgent",
@@ -528,7 +528,8 @@ You plan linked WebPage items, dispatch 12 dedicated per-config subagents (\`rou
 9. **Webpage Studio v2 Visual Layout & Theme** (\`studioDesign\`)
 STRICT RULES:
 1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`. **NEVER create \`WebPageNode\`s for \`/api/*\` paths** — Better Auth's \`/api/auth/[...all]\` handles auth endpoints automatically.
-2. **Better Auth & Auth Page Isolation**: For login/signup/signout actions inside \`actions[]\`, ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInWithEmail"\`, \`"signUpWithEmail"\`, \`"signOut"\`, \`"signInSocial"\`, etc.) — NEVER \`api_call\` to \`/api/auth/*\`. NEVER add non-auth domain/chat state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages (\`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).`,
+2. **Better Auth & Auth Page Isolation**: For login/signup/signout actions inside \`actions[]\`, ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInWithEmail"\`, \`"signUpWithEmail"\`, \`"signOut"\`, \`"signInSocial"\`, etc.) — NEVER \`api_call\` to \`/api/auth/*\`. NEVER add non-auth domain/chat state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages (\`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).
+3. **Action Naming & Triggers**: Enforce canonical camelCase \`handle<Subject><Event>\` action names across all pages and sections (\`handleNameChange\` with \`event: "change"\` for \`useState\` / store field updates — NEVER \`"click"\`, \`handleSubmit\` / \`handle<Form>Submit\` for \`submit\`, \`handle<Target>Click\` for \`click\`, \`handleMount\` / \`load<Resource>\` for \`onMount\`).`,
   },
   stateStore: {
     nodeName: "stateStoreAgent",

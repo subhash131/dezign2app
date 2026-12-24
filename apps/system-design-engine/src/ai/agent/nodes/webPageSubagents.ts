@@ -69,6 +69,10 @@ import {
   readApiCallStepRoute,
 } from "../../tools/gateway-and-auth/web-page/authPageGuard";
 import {
+  auditSectionActionTriggersAndNaming,
+  WEBPAGE_ACTION_NAMING_CONVENTION,
+} from "../../tools/gateway-and-auth/web-page/webPageActionConvention";
+import {
   fetchProjectStudioState,
   isLayoutWebPageNode,
   resolveStudioRootForNode,
@@ -262,8 +266,8 @@ STRICT RULES:
 You own ONLY \`section.componentBindings[]\` (single components or multi-element \`elements[]\`, Shadcn props, state/hook bindings, action bindings, and \`visibilityRule\`).
 STRICT RULES:
 1. Prefer \`upsert_web_page_component\` so sibling actions, hooks, and states stay untouched; use \`remove_web_page_component\` to delete bindings.
-2. Inspect the section first with \`get_webpage_components\` / \`get_webpage_sections\` (passing \`names\`/\`search\`/\`sectionNames\` for 1–3 targets or \`includeAll: true\` when all bindings are needed; NEVER pass \`sec-...\` or \`comp-...\` IDs to \`get_node_details\`) so \`stateName\` matches an existing \`stateObjects[].name\` OR \`localHooks[].name\` (NEVER bind \`stateName\`/\`valueStateName\` on \`button\`), and \`actionName\` matches an existing \`actions[].name\`. **NEVER put a raw hook UUID (\`hook-...\`) or state UUID (\`st-...\`) in \`stateName\`, \`valueStateName\`, or \`propMappings.valueBinding\`** — always use the hook/state **variable name** (e.g. \`"email"\`, \`"password"\`). For section-local hooks, set \`valueSourceType: "local"\`, \`stateName: "<hookName>"\`, \`propMappings: { valueBinding: "<hookName>", valueStoreId: "local:section:<sectionId>", valueStoreName: "<sectionName> Hooks" }\` so the editor binds the variable cleanly instead of rendering an Expression UUID.
-3. Use PascalCase component names (e.g. \`EmailInput\`, \`SignupCard\`, \`SubmitButton\`). Set \`triggerEvent: "change"\` on inputs/selects/switches and \`"click"\` on buttons.
+2. Inspect the section first with \`get_webpage_components\` / \`get_webpage_sections\` (passing \`names\`/\`search\`/\`sectionNames\` for 1–3 targets or \`includeAll: true\` when all bindings are needed; NEVER pass \`sec-...\` or \`comp-...\` IDs to \`get_node_details\`) so \`stateName\` matches an existing \`stateObjects[].name\` OR \`localHooks[].name\` (NEVER bind \`stateName\`/\`valueStateName\` on \`button\`), and \`actionName\` matches an existing \`actions[].name\` (e.g. \`handleEmailChange\` with \`triggerEvent: "change"\` for inputs, \`handleSubmit\` / \`handleLoginSubmit\` for submit buttons). **NEVER put a raw hook UUID (\`hook-...\`) or state UUID (\`st-...\`) in \`stateName\`, \`valueStateName\`, or \`propMappings.valueBinding\`** — always use the hook/state **variable name** (e.g. \`"email"\`, \`"password"\`). For section-local hooks, set \`valueSourceType: "local"\`, \`stateName: "<hookName>"\`, \`propMappings: { valueBinding: "<hookName>", valueStoreId: "local:section:<sectionId>", valueStoreName: "<sectionName> Hooks" }\` so the editor binds the variable cleanly instead of rendering an Expression UUID.
+3. Use PascalCase component names (e.g. \`EmailInput\`, \`SignupCard\`, \`SubmitButton\`). Set \`triggerEvent: "change"\` on inputs/selects/switches/checkboxes (NEVER \`"click"\`) and \`"click"\` on buttons.
 4. On auth pages (\`/login\`, \`/signup\`, \`/register\`), bind actual \`input\` components to form fields (email, password, confirmPassword, displayName) — never placeholder cards alone.`,
   },
 
@@ -289,14 +293,15 @@ STRICT RULES:
 You own ONLY \`section.actions[]\` and their declarative \`actionSteps[]\`.
 STRICT RULES:
 1. **INSPECT THE SECTION SLICE FIRST** with \`get_webpage_actions\` (and \`get_webpage_hooks\` / \`get_webpage_sections\` if not already provided by the architect) so you see exact \`sectionId\`, existing \`localHooks[]\`, \`stateObjects[]\`, \`actions[]\`, and Service endpoints. Filter with \`names\` / \`search\` / \`sectionNames\` when targeting 1–3 items, or pass \`includeAll: true\` when the request asks for all items/hooks/actions. NEVER invent IDs, copy actions from other pages, or pass \`sec-...\` / \`act-...\` IDs to \`get_node_details\`.
-2. **PICK THE EXACT \`event\` TRIGGER — NEVER DEFAULT \`onChange\`/\`input\` TO \`"click"\`!**
-   - Input/select/switch updates (\`onChangeEmail\`, \`onChangePassword\`, etc.): \`event: "change"\` (or \`"input"\`) with \`hook_call\` (\`hookNodeId: "local:section:<sectionId>"\`, \`hookName\`, \`hookCallMode: "setter"\`, \`hookSetterName\`, \`hookValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\`, or \`propPath: "checked"\` for checkboxes/switches) for local \`useState\`/\`useReducer\` hooks, OR \`state_mutation\` (\`stateTargetKind: "store"\`, \`stateStoreNodeId\`, \`stateKey\`, \`stateUpdateType: "set"\`, \`stateValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\`) for shared Zustand stores. For \`useReducer\` hooks use \`hookCallMode: "dispatch"\` + \`hookActionName\`; for custom hooks use \`hookCallMode: "call"\` + \`hookBindings[]\` + optional \`outputVariable\`. **NEVER use \`api_call\` or \`/api/auth/*\` for state updates or onChange handlers!**
-   - **Form submits / auth buttons on \`/login\`, \`/signup\`, \`/register\`**: \`event: "submit"\` or \`"click"\` with declarative \`type: "auth"\` (\`authOperation: "signInWithEmail" | "signUpWithEmail" | "signOut" | "signInSocial"\`). NEVER use \`hook_call\` for auth operations like \`signInWithEmail\`/\`signUpWithEmail\`, and NEVER create duplicate auth submit actions or \`api_call\` to \`/api/auth/*\`.
+2. ${WEBPAGE_ACTION_NAMING_CONVENTION}
+3. **PICK THE EXACT \`event\` TRIGGER — NEVER DEFAULT \`useState\` / \`state_mutation\` FIELD UPDATES TO \`"click"\`!**
+   - Input/select/switch/checkbox updates (\`handleNameChange\`, \`handleEmailChange\`, \`handlePasswordChange\`, etc.): ALWAYS set \`event: "change"\` (or \`"input"\`) — NEVER \`"click"\`! Use \`hook_call\` (\`hookNodeId: "local:section:<sectionId>"\`, \`hookName\`, \`hookCallMode: "setter"\`, \`hookSetterName\`, \`hookValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\`, or \`propPath: "checked"\` for checkboxes/switches) for local \`useState\`/\`useReducer\` hooks, OR \`state_mutation\` (\`stateTargetKind: "store"\`, \`stateStoreNodeId\`, \`stateKey\`, \`stateUpdateType: "set"\`, \`stateValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\`) for shared Zustand stores. For \`useReducer\` hooks use \`hookCallMode: "dispatch"\` + \`hookActionName\`; for custom hooks use \`hookCallMode: "call"\` + \`hookBindings[]\` + optional \`outputVariable\`. Only use \`event: "click"\` for button clicks (including button-triggered literal setters/toggles like \`handleModalOpenClick\` setting \`isOpen = true\`). **NEVER use \`api_call\` or \`/api/auth/*\` for state updates or onChange handlers!**
+   - **Form submits / auth buttons on \`/login\`, \`/signup\`, \`/register\`**: \`event: "submit"\` (\`handleSubmit\` / \`handleLoginSubmit\` / \`handleSignupSubmit\`) or \`"click"\` (\`signInWithEmail\` / \`signUpWithEmail\` / \`signOut\` / \`signInSocial\` / \`handleSignOutClick\`) with declarative \`type: "auth"\`. NEVER use \`hook_call\` for auth operations like \`signInWithEmail\`/\`signUpWithEmail\`, and NEVER create duplicate auth submit actions or \`api_call\` to \`/api/auth/*\`.
    - Page lifecycle & reactive effects: \`onMount\` (+ \`mountConfig: { strategy: "client" | "ssr", cacheMode? }\`), \`effect\` (+ \`effectConfig: { dependencies, variableMappings, debounceMs }\`), \`interval\` (+ \`intervalConfig: { intervalMs, runImmediately }\`), \`paramChange\` (+ \`paramChangeConfig: { watchPathParams, watchQueryParams }\`), \`visibilityChange\`, \`beforeUnload\`, \`unmount\` (+ \`unmountConfig: { scope: "page" | "section", keepalive, resetStoreNodeIds }\`).
    - **This Element / Event (\`event_target\`) bindings** in \`actionSteps[]\`: use \`{ kind: "event_target", targetRef: "currentTarget" | "target" | "event", propPath }\` (e.g. \`e.currentTarget.dataset.id\`, \`e.currentTarget.value\`, \`e.currentTarget.checked\`, \`e.key\` with \`targetRef: "event"\`).
    - **Event Handler Options (\`eventHandlerConfig\`)**: use \`ignoreWhilePending: true\` on async \`submit\`/\`click\` actions to prevent double-submits; \`stopPropagation: true\` on nested row/card buttons; \`keyFilter\` (e.g. \`["Enter"]\`) + \`ignoreComposing: true\` on \`keydown\`/\`keyup\`; \`defaultTargetRef: "event"\` for keyboard/pointer-coordinate actions.
    - **Execution Timing (\`timingConfig\`)**: for interactive events (never \`onMount\`/\`unmount\`/\`interval\`/\`effect\`/\`beforeUnload\`/\`navigateToPage\`/realtime), set \`timingConfig: { mode: "debounce", delayMs: 300 }\` on search/filter \`change\`/\`input\`/\`keydown\`/\`paramChange\` actions, or \`{ mode: "throttle", delayMs: 200 }\` on high-frequency \`drag\`/\`hover\`/\`scroll\` actions.
-3. **TOOL CHOICE**:
+4. **TOOL CHOICE**:
    - Prefer \`upsert_web_page_action\` for full \`WebPageEventConfig\` objects (\`eventHandlerConfig\`, \`mountConfig\`, \`effectConfig\`, \`intervalConfig\`, \`paramChangeConfig\`, \`unmountConfig\`, control-flow \`actionSteps[]\`, multi-step pipelines, or any \`onChange\`/\`state_mutation\`/\`hook_call\` action). Every entry in \`actionSteps[]\` MUST specify an explicit \`type\` (e.g. \`"auth"\`, \`"hook_call"\`, \`"state_mutation"\`, \`"api_call"\`, \`"navigation"\`, \`"notification"\`).
    - NEVER call \`patch_node_data\` with an action ID (\`act-...\`) or wire \`events-<actId>\` to the same page's \`page-in\` handle (\`page-in\` is only for \`webApp\` zone -> \`webPage\`).
    - Use \`add_web_page_action\` only for quick single-step additions (explicitly passing \`event\`, e.g. \`event: "change"\` + \`hookName\`/\`hookCallMode\`).
@@ -848,21 +853,23 @@ async function runProgrammaticWebPageAudit(params: {
         if (h.name) stateNamesOnPage.add(h.name);
       }
 
+      issues.push(
+        ...auditSectionActionTriggersAndNaming({
+          pageLabel,
+          pageId: page.id,
+          sectionName: String(sec.name || sec.id || "Main Content"),
+          actions: sec.actions || [],
+          componentBindings: sec.componentBindings || [],
+          checkNamingConvention: true,
+        }),
+      );
+
       for (const act of sec.actions || []) {
         if (act.name) actionNamesOnPage.add(act.name);
         const steps = Array.isArray(act.actionSteps) ? act.actionSteps : [];
         if (act.event !== "navigateToPage" && act.event !== "unmount" && steps.length === 0) {
           issues.push(
             `WebPage "${pageLabel}" action "${act.name}" (${act.event}) has 0 actionSteps; configure declarative actionSteps[] in actionsAndEvents.`,
-          );
-        }
-        if (
-          /^(?:on?change|handle.*change|update|set)[A-Z_]/.test(String(act.name || "")) &&
-          (act.event === "click" || !act.event) &&
-          steps.some((st) => st.type === "api_call")
-        ) {
-          issues.push(
-            `WebPage "${pageLabel}" action "${act.name}" looks like an input/state change handler but has event="${act.event || "click"}" and an api_call step; reconfigure it in \`actionsAndEvents\` with event="change" and a \`hook_call\` (local hook) or \`state_mutation\` (Zustand store) step instead.`,
           );
         }
         if (
@@ -1160,7 +1167,7 @@ ${step2Directive}
    - \`sectionShell\`: \`WebPageSectionConfig.tsx\` General/Dependencies/UI Design tabs (\`name\`, \`renderMode\`, \`loadStrategy\`, \`libraries[]\`, \`uiPrompt\`, \`images[]\`)
    - \`sectionState\`: \`WebPageStateConfig.tsx\` (\`section.stateObjects[]\` bound to shared \`storeId\`+\`fieldId\`+\`customTypeId\` + \`renderConfig\`)
    - \`sectionComponents\`: \`WebPageComponentConfig.tsx\` (\`componentBindings[]\`, \`elements[]\`, \`visibilityRule\`, \`propMappings\`, bindings to \`stateObjects[]\` or \`localHooks[]\` & \`actions[]\`)
-   - \`actionsAndEvents\`: \`WebPageEventConfig.tsx\` (\`actions[]\` with exact \`event\` trigger — \`change\`/\`input\` + \`hook_call\`/\`state_mutation\` for state updates, \`onMount\`, \`effect\`, \`interval\`, \`paramChange\`, \`unmount\`, \`submit\`, \`click\`, \`eventHandlerConfig\`, and full 19-type \`actionSteps[]\`)
+   - \`actionsAndEvents\`: \`WebPageEventConfig.tsx\` (\`actions[]\` using canonical \`handle<Subject><Event>\` naming — e.g. \`handleNameChange\` with \`event: "change"\` + \`hook_call\`/\`state_mutation\` for \`useState\`/store field updates NEVER \`"click"\`, \`handleSubmit\`/\`handle<Form>Submit\` for \`submit\`, \`handle<Target>Click\` for \`click\`, \`handleMount\`/\`load<Resource>\` for \`onMount\`, plus \`effect\`, \`interval\`, \`paramChange\`, \`unmount\`, \`eventHandlerConfig\`, and full 19-type \`actionSteps[]\`)
    - \`realtimeConnections\`: \`WebPageRealtimeConnectionConfig.tsx\` (\`realtimeConnections[]\`, \`subscriptionBindings[]\`, WebRTC media & LangGraph stream flags)
    - \`wsListeners\`: \`WebPageWebSocketListenerConfig.tsx\` (\`websocketEnabled\`, \`websocketListeners[]\`)
    - \`rtcListeners\`: \`WebPageWebRtcListenerConfig.tsx\` (\`webrtcEnabled\`, \`webrtcListeners[]\`)

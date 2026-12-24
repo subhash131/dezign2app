@@ -21,6 +21,7 @@ import {
   stripNullishFields,
   webPageActionInputSchema,
 } from "./sectionInputNormalization";
+import { normalizeWebPageActionTriggerEvent } from "./webPageActionConvention";
 import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import {
   buildSectionActions,
@@ -54,7 +55,7 @@ function normalizeUpsertWebPageActionInput(raw: unknown): unknown {
   const actionName = pickNonEmptyString(next.name, next.actionName, next.title);
   if (actionName) next.name = actionName;
   const trigger = pickNonEmptyString(next.event, next.trigger, next.eventName, next.on);
-  if (trigger) next.event = trigger;
+  if (trigger) next.event = normalizeWebPageActionTriggerEvent(trigger) ?? trigger;
 
   let rawSteps = parseJsonIfString(next.actionSteps ?? next.steps);
   if (isPlainObject(rawSteps)) rawSteps = [rawSteps];
@@ -139,6 +140,8 @@ export const upsertWebPageActionTool = tool(
       ...actionInput
     } = input;
 
+    const prevBindings =
+      existingIdx >= 0 ? readPlainObjectArray(prevSection?.componentBindings) : [];
     const builtActions = buildSectionActions({
       inputActions: [actionInput],
       prevActions,
@@ -157,6 +160,7 @@ export const upsertWebPageActionTool = tool(
       sectionLocalHooks,
       pageLocalHooks,
       sectionHookRefs,
+      componentBindings: prevBindings,
     });
     const builtActionRaw = builtActions[0]!;
     const existingActionMatch = prevActions.find(
@@ -224,8 +228,6 @@ export const upsertWebPageActionTool = tool(
       removedHookRefs: [],
     });
 
-    const prevBindings =
-      existingIdx >= 0 ? readPlainObjectArray(prevSection?.componentBindings) : [];
     const hasBoundComponent = prevBindings.some(
       (cb) =>
         cb.actionId === builtAction.id ||

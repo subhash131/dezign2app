@@ -33,6 +33,7 @@ import {
   isPlaceholderApiCallRoute,
   readApiCallStepRoute,
 } from "../../tools/gateway-and-auth/web-page/authPageGuard";
+import { auditSectionActionTriggersAndNaming } from "../../tools/gateway-and-auth/web-page/webPageActionConvention";
 import { findUnmappedDbOperationArgs } from "../../tools/dbOperationBindings";
 import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
@@ -666,6 +667,17 @@ export function auditCanvasInvariants(
             }
           }
         }
+        const pageLabel = String(n.data?.route || n.data?.label || n.id);
+        warnings.push(
+          ...auditSectionActionTriggersAndNaming({
+            pageLabel,
+            pageId: n.id,
+            sectionName: String(sec.name || sec.id || "Main Content"),
+            actions: sec.actions || [],
+            componentBindings: sec.componentBindings || [],
+            checkNamingConvention: false,
+          }),
+        );
         for (const act of sec.actions || []) {
           for (const step of act.actionSteps || []) {
             if (step.type === "define_hook") {
@@ -1246,7 +1258,8 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("placeholder or built-in `api_call` route") ||
       w.includes("unconfigured `api_call` step") ||
       w.includes("duplicate `") ||
-      w.includes("no `input` component bindings")
+      w.includes("no `input` component bindings") ||
+      w.includes("updates a field/state value")
     ) {
       return true;
     }

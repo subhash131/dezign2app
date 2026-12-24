@@ -71,6 +71,7 @@ import {
   upsertWebPageSectionBaseSchema,
   type UpsertWebPageSectionInput,
 } from "./sectionInputNormalization";
+import { resolveWebPageActionTriggerEvent } from "./webPageActionConvention";
 
 interface StoreFieldSummary {
   id?: string;
@@ -671,6 +672,7 @@ export function buildSectionActions(params: {
   sectionLocalHooks?: readonly HookItem[];
   pageLocalHooks?: readonly HookItem[];
   sectionHookRefs?: readonly SectionHookRef[];
+  componentBindings?: ReadonlyArray<Record<string, unknown>>;
 }) {
   const {
     inputActions,
@@ -685,6 +687,7 @@ export function buildSectionActions(params: {
     sectionLocalHooks,
     pageLocalHooks,
     sectionHookRefs,
+    componentBindings = [],
   } = params;
   return (inputActions || []).map((act) => {
     const matchedPrevAction = prevActions.find(
@@ -707,6 +710,24 @@ export function buildSectionActions(params: {
           userText,
         )
       : [];
+    const boundComponentTypes = componentBindings
+      .filter(
+        (cb) =>
+          (id && cb.actionId === id) ||
+          (act.name &&
+            typeof cb.actionName === "string" &&
+            cb.actionName.trim().toLowerCase() === act.name.trim().toLowerCase()),
+      )
+      .map((cb) => String(cb.componentType || cb.component || ""))
+      .filter(Boolean);
+    const preResolvedEvent = resolveWebPageActionTriggerEvent({
+      rawEvent: act.event,
+      prevEvent:
+        typeof matchedPrevAction?.event === "string" ? matchedPrevAction.event : undefined,
+      actionName: act.name,
+      componentTypes: boundComponentTypes,
+      actionSteps: (sanitizedInputSteps || []) as ReadonlyArray<Record<string, unknown>>,
+    });
     const builtSteps = hasExplicitSteps
       ? enrichActionSteps((sanitizedInputSteps || []) as FrontendActionStepLike[], {
           nodes,
@@ -717,22 +738,21 @@ export function buildSectionActions(params: {
           sectionLocalHooks,
           pageLocalHooks,
           sectionHookRefs,
-          actionEvent: act.event,
+          actionEvent: preResolvedEvent,
           defaultTargetRef: act.eventHandlerConfig?.defaultTargetRef,
         })
       : Array.isArray(matchedPrevAction?.actionSteps)
         ? (matchedPrevAction.actionSteps as FrontendActionStepLike[])
         : [];
     const derivedStoreBindings = deriveStoreActionBindings(builtSteps, stateStores);
-    const resolvedEvent =
-      act.event ||
-      (typeof matchedPrevAction?.event === "string" && matchedPrevAction.event
-        ? matchedPrevAction.event
-        : undefined) ||
-      ((builtSteps.some((s) => s.type === "hook_call" || s.type === "state_mutation") &&
-        /^(?:on?change|handle.*change|update|set)/i.test(act.name.trim()))
-        ? "change"
-        : "click");
+    const resolvedEvent = resolveWebPageActionTriggerEvent({
+      rawEvent: act.event,
+      prevEvent:
+        typeof matchedPrevAction?.event === "string" ? matchedPrevAction.event : undefined,
+      actionName: act.name,
+      componentTypes: boundComponentTypes,
+      actionSteps: builtSteps as ReadonlyArray<Record<string, unknown>>,
+    });
 
     const nextAction = {
       id,
@@ -907,7 +927,14 @@ export function buildSectionComponents(
             : matchedState
               ? "local"
               : undefined);
-    const resolvedTriggerEvent = comp.triggerEvent || matchedAction?.event;
+    const isInputControl =
+      /^(?:input|textarea|select|checkbox|switch|radio|slider)$/i.test(comp.component);
+    const resolvedTriggerEvent =
+      isInputControl &&
+      (matchedAction?.event === "change" || matchedAction?.event === "input") &&
+      (!comp.triggerEvent || comp.triggerEvent === "click")
+        ? matchedAction.event
+        : comp.triggerEvent || matchedAction?.event;
 
     const nextComp = {
       id: comp.id || (typeof matchedPrevComp?.id === "string" ? matchedPrevComp.id : undefined) || generateCanvasId("comp"),
@@ -1397,6 +1424,10 @@ export const upsertWebPageSectionTool = tool(
       sectionLocalHooks: workingLocalHooks,
       pageLocalHooks,
       sectionHookRefs: mergedHookRefs,
+      componentBindings: [
+        ...prevComponents,
+        ...((input.componentBindings ?? []) as Array<Record<string, unknown>>),
+      ],
     });
     const builtComponents = buildSectionComponents(
       input.componentBindings,
