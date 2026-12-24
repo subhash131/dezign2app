@@ -109,7 +109,7 @@ export function detectAuthPageDomainPollution(
   return {
     ok: false,
     error: "auth_page_domain_pollution",
-    message: `Blocked adding non-auth chat/messaging items (${flagged.join(", ")}) to authentication WebPage "${pageLabel}" (${input.page?.id}). Put chat/messaging state, hooks, and actions on the dedicated domain WebPage (e.g. "/chat" or "/"), and keep auth pages limited to auth-only state/actions (\`signInEmail\`, \`signUpEmail\`, \`signInSocial\`, email/password/name fields) or Better Auth's built-in form.`,
+    message: `Blocked adding non-auth chat/messaging items (${flagged.join(", ")}) to authentication WebPage "${pageLabel}" (${input.page?.id}). Put chat/messaging state, hooks, and actions on the dedicated domain WebPage (e.g. "/chat" or "/"), and keep auth pages limited to auth-only state/actions (\`signInWithEmail\`, \`signUpWithEmail\`, \`signInSocial\`, email/password/name fields) or Better Auth's built-in form.`,
   };
 }
 
@@ -171,8 +171,8 @@ export function auditAuthWebPageStructure(
   const pageLabel = String(page.data?.route || page.data?.label || page.id);
   const warnings: string[] = [];
 
-  // 1. Detect duplicate auth submit actions (e.g. both signUpSubmit and signUpEmail)
-  // and incomplete signInEmail / signUpEmail auth steps.
+  // 1. Detect duplicate auth submit actions (e.g. both signUpSubmit and signUpWithEmail)
+  // and incomplete signInWithEmail / signUpWithEmail auth steps.
   const actionsByAuthOp = new Map<string, string[]>();
   let hasEmailPasswordAuthOp = false;
   for (const sec of sections) {
@@ -187,18 +187,24 @@ export function auditAuthWebPageStructure(
         : [];
       for (const st of steps) {
         if (st.type === "auth" && typeof st.authOperation === "string") {
-          const op = st.authOperation.trim();
+          const rawOp = st.authOperation.trim();
+          const op =
+            rawOp === "signInEmail"
+              ? "signInWithEmail"
+              : rawOp === "signUpEmail"
+                ? "signUpWithEmail"
+                : rawOp;
           if (!op || op === "signInSocial") continue;
           const list = actionsByAuthOp.get(op) ?? [];
           if (!list.includes(actName)) list.push(actName);
           actionsByAuthOp.set(op, list);
 
-          if (op === "signInEmail" || op === "signUpEmail") {
+          if (op === "signInWithEmail" || op === "signUpWithEmail") {
             hasEmailPasswordAuthOp = true;
             const missingStepParts: string[] = [];
             if (!st.authEmailSource) missingStepParts.push("email field binding (`authEmailSource`)");
             if (!st.authPasswordSource) missingStepParts.push("password field binding (`authPasswordSource`)");
-            if (op === "signUpEmail" && !st.authNameSource) {
+            if (op === "signUpWithEmail" && !st.authNameSource) {
               missingStepParts.push("name field binding (`authNameSource`)");
             }
             const successSteps = Array.isArray(st.onSuccessSteps) ? st.onSuccessSteps : [];

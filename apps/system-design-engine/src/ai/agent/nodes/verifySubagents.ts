@@ -54,7 +54,7 @@ You receive the EXACT extracted data of all \`webPage\` nodes, their \`sections[
 CRITICAL \`WebPageEventConfig.tsx\` & STATE RULES (never violate these):
 1. \`hook_call\` steps target \`section.localHooks[]\`, \`page.localHooks[]\`, or \`HookNode\`. Single-page/section form inputs (\`email\`, \`password\`, \`error\`, toggles, drafts) SHOULD use \`section.localHooks[]\` (\`useState\`/\`useReducer\`) + \`hook_call\` — NEVER flag them as missing a \`StateStoreNode\` or \`state_mutation\`!
 2. \`state_mutation\` steps target shared \`StateStoreNode\` (\`section.stateObjects[]\`), used ONLY for cross-page, layout-to-page, or multi-section shared Zustand state.
-3. \`auth\` steps handle Better Auth (\`signInEmail\`, \`signUpEmail\`, \`signOut\`, \`signInSocial\`, \`setActiveOrg\`, \`leaveOrg\`, \`getSession\`) with \`onSuccessSteps[]\` and \`onErrorSteps[]\` — NEVER expect a separate \`api_call\` to \`/api/auth/*\`.
+3. \`auth\` steps handle Better Auth (\`signInWithEmail\`, \`signUpWithEmail\`, \`signOut\`, \`signInSocial\`, \`setActiveOrg\`, \`leaveOrg\`, \`getSession\`) with \`onSuccessSteps[]\` and \`onErrorSteps[]\` — NEVER expect a separate \`api_call\` to \`/api/auth/*\`.
 4. \`api_call\` steps invoke backend \`ServiceNode\` endpoints (\`events-<actId>\` -> \`endpoint-in-<epId>\`).
 5. \`navigation\`, \`notification\`, \`variable\`, \`transform\`, \`browser_storage\`, \`update_query_params\`, \`websocket_emit\`, \`webrtc_emit\`, \`condition\`, \`try_catch\`, \`loop\`, \`parallel\`, \`storage_put\`/\`get\`/\`delete\`, \`delay\` are all valid declarative \`WebPageEventConfig.tsx\` steps.
 6. Check that the requested action/step/component/hook/state in the user's request or plan actually matches the extracted \`actions[]\` (\`event\`, \`actionSteps[]\`, \`mountConfig\`/\`effectConfig\`/\`eventHandlerConfig\`, etc.), \`componentBindings[]\`, \`localHooks[]\`, and \`stateObjects[]\`. Report ONLY genuine missing or broken items in \`gaps\`; if the extracted config already satisfies the request, return \`gaps: []\`.`,
@@ -374,8 +374,8 @@ export function extractBackendServiceVerificationData(
     const epLines = eps.map((ep) => {
       const steps = Array.isArray(ep.pipelineSteps)
         ? ep.pipelineSteps
-            .map((s) => String((s as Record<string, unknown>)?.type || "step"))
-            .join(" -> ")
+          .map((s) => String((s as Record<string, unknown>)?.type || "step"))
+          .join(" -> ")
         : "";
       return `    * ${String(ep.type || "GET")} ${String(ep.name || "/")} (id="${ep.id}", requireAuth=${Boolean(ep.requireAuth)}): pipeline=[${steps || "none"}]`;
     });

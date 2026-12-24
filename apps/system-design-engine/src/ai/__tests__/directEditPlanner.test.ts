@@ -121,7 +121,7 @@ describe("directEditPlanner", () => {
       {
         name: "add_web_page_action",
         status: "success",
-        content: 'Added action "signInEmail" (submit) on WebPage "/login"',
+        content: 'Added action "signInWithEmail" (submit) on WebPage "/login"',
       },
     ]);
     expect(afterBareAction[1]?.status).not.toBe("done");
@@ -133,14 +133,14 @@ describe("directEditPlanner", () => {
       { id: "s1", order: 1, title: "Add EmailInput component with email hook", operation: "create" as const, target: "/login", status: "in_progress" as const },
       { id: "s2", order: 2, title: "Add PasswordInput component with password hook", operation: "create" as const, target: "/login", status: "pending" as const },
       { id: "s3", order: 3, title: "Add SignInButton component", operation: "create" as const, target: "/login", status: "pending" as const },
-      { id: "s4", order: 4, title: "Bind email/password hooks to signInEmail action", operation: "update" as const, target: "/login", status: "pending" as const },
-      { id: "s5", order: 5, title: "Wire onClick to signInEmail action", operation: "wire" as const, target: "/login", status: "pending" as const },
+      { id: "s4", order: 4, title: "Bind email/password hooks to signInWithEmail action", operation: "update" as const, target: "/login", status: "pending" as const },
+      { id: "s5", order: 5, title: "Wire onClick to signInWithEmail action", operation: "wire" as const, target: "/login", status: "pending" as const },
     ];
     const afterPartialEmailSection = reconcileDirectEditStepsWithToolOutcomes(loginSteps, [
       {
         name: "upsert_web_page_section",
         status: "success",
-        content: 'Updated section "EmailInput" on WebPage "/login" with localHooks=[email], actions=[signInEmail], componentBindings=[]',
+        content: 'Updated section "EmailInput" on WebPage "/login" with localHooks=[email], actions=[signInWithEmail], componentBindings=[]',
       },
     ]);
     expect(afterPartialEmailSection[0]?.status).not.toBe("done");

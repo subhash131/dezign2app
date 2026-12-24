@@ -291,6 +291,9 @@ function createFrontendActionStepSchema(depth: number): z.ZodTypeAny {
       authOperation: z
         .enum([
           "signOut",
+          "signInWithEmail",
+          "signUpWithEmail",
+          // Legacy aliases kept for backwards compatibility with existing stored records
           "signInEmail",
           "signUpEmail",
           "signInSocial",

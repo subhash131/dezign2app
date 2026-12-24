@@ -876,7 +876,7 @@ describe("Action Body Generators", () => {
         webPageNodeId: "page-1",
         name: "submitLogin",
         event: "submit",
-        actionSteps: [{ authOperation: "signInEmail" }],
+        actionSteps: [{ authOperation: "signInWithEmail" }],
       }),
     ).toBe(false);
     expect(
@@ -884,7 +884,7 @@ describe("Action Body Generators", () => {
         webPageNodeId: "page-1",
         name: "submitLogin",
         event: "submit",
-        actionSteps: [{ type: "auth", authOperation: "signInEmail" }],
+        actionSteps: [{ type: "auth", authOperation: "signInWithEmail" }],
       }),
     ).toBe(true);
 
@@ -914,7 +914,7 @@ describe("Action Body Generators", () => {
       webPageNodeId: "page-1",
       name: "submitLogin",
       event: "submit",
-      actionSteps: [{ authOperation: "signInEmail" }],
+      actionSteps: [{ authOperation: "signInWithEmail" }],
     });
     expect(parsed.success).toBe(true);
     if (parsed.success) {

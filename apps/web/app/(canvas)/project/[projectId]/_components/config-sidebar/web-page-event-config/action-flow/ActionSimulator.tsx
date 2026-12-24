@@ -447,8 +447,8 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
                 resolvedVal !== undefined && resolvedVal !== "" && resolvedVal !== "Bearer <token>"
                   ? resolvedVal
                   : isProtected
-                  ? activeToken
-                  : resolvedVal ?? ""
+                    ? activeToken
+                    : resolvedVal ?? ""
               );
             } else if (resolvedVal !== undefined) {
               simHeaders[b.targetField] = String(resolvedVal);
@@ -816,7 +816,13 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
               },
             },
           });
-        } else if (op === "signInEmail" || op === "signUpEmail" || op === "signInSocial") {
+        } else if (
+          op === "signInWithEmail" ||
+          op === "signUpWithEmail" ||
+          op === "signInEmail" ||
+          op === "signUpEmail" ||
+          op === "signInSocial"
+        ) {
           const resolvedEmail = step.authEmailSource
             ? resolveSourceValue(step.authEmailSource)
             : undefined;
@@ -1014,13 +1020,13 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
         </div>
 
         {boundStoreKeys.length === 0 &&
-        boundLocalStateKeys.length === 0 &&
-        !isRealtime &&
-        Object.keys(testContext.inputs).length === 0 &&
-        Object.keys(testContext.sessionStorage || {}).length === 0 &&
-        Object.keys(testContext.localStorage || {}).length === 0 &&
-        Object.keys(testContext.cookies || {}).length === 0 &&
-        Object.keys(testContext.eventTarget || {}).length === 0 ? (
+          boundLocalStateKeys.length === 0 &&
+          !isRealtime &&
+          Object.keys(testContext.inputs).length === 0 &&
+          Object.keys(testContext.sessionStorage || {}).length === 0 &&
+          Object.keys(testContext.localStorage || {}).length === 0 &&
+          Object.keys(testContext.cookies || {}).length === 0 &&
+          Object.keys(testContext.eventTarget || {}).length === 0 ? (
           <div className="text-[11px] text-muted-foreground/80 py-1 italic">
             No dynamic store bindings or inputs detected. Configure an API request with store variables or browser storage to test bindings.
           </div>
@@ -1427,10 +1433,10 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
                             {log.details.navigation.method === "history_push"
                               ? "History pushState: "
                               : log.details.navigation.method === "history_replace"
-                              ? "History replaceState: "
-                              : log.details.navigation.method === "router_replace"
-                              ? "Router replace: "
-                              : "Navigated to: "}
+                                ? "History replaceState: "
+                                : log.details.navigation.method === "router_replace"
+                                  ? "Router replace: "
+                                  : "Navigated to: "}
                             {log.details.navigation.resolvedRoute ||
                               log.details.navigation.targetRoute}
                           </span>

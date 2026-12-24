@@ -351,6 +351,9 @@ function createFrontendActionStepValidator(depth: number): GenericValidator {
       authOperation: v.optional(
         v.union(
           v.literal("signOut"),
+          v.literal("signInWithEmail"),
+          v.literal("signUpWithEmail"),
+          // Legacy aliases kept for backwards compatibility with existing stored records
           v.literal("signInEmail"),
           v.literal("signUpEmail"),
           v.literal("signInSocial"),

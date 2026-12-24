@@ -96,11 +96,11 @@ function extractMessagesArray(input: unknown): BaseMessage[] {
 
 describe("assistant proposal confirmation via LLM intent matching", () => {
   const loginProposalText = [
-    "Current state of `/login`: wired to public zone, but missing sign-in form and `signInEmail` action.",
+    "Current state of `/login`: wired to public zone, but missing sign-in form and `signInWithEmail` action.",
     "",
     "### Proposed Design & Flow",
     "- Add `email` and `password` inputs plus `isSubmitting` / `error` state on `/login`.",
-    "- Add a Sign In button calling Better Auth `signInEmail` (`type: \"auth\"`) and redirect to `/chat`.",
+    "- Add a Sign In button calling Better Auth `signInWithEmail` (`type: \"auth\"`) and redirect to `/chat`.",
     "",
     "Would you like me to proceed with adding the sign-in form and Better-Auth action to the /login page? (yes / no)",
   ].join("\n");
@@ -122,16 +122,16 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
     expect(ctx).not.toBeNull();
     expect(ctx?.latestUserText).toBe("yes please");
     expect(ctx?.initiatingUserText).toBe("is login good?");
-    expect(ctx?.assistantMessageText).toContain("signInEmail");
+    expect(ctx?.assistantMessageText).toContain("signInWithEmail");
     expect(ctx?.assistantMessageText).not.toContain("AGENT_TRACE");
 
     const built = buildConfirmedProposalInstruction({
       ctx,
-      resolvedInstruction: "Add email/password form and signInEmail action on /login",
+      resolvedInstruction: "Add email/password form and signInWithEmail action on /login",
     });
     expect(built).toContain("yes please");
     expect(built).toContain("is login good?");
-    expect(built).toContain("Add email/password form and signInEmail action on /login");
+    expect(built).toContain("Add email/password form and signInWithEmail action on /login");
     expect(built).toContain("Confirmed Assistant Proposal:");
 
     expect(
@@ -154,7 +154,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
           route: "CONFIRM_ASSISTANT_PROPOSAL",
           targetDomains: ["webPage", "auth", "stateStore"],
           resolvedInstruction:
-            "Update /login with email/password inputs, Sign In button bound to Better Auth signInEmail, and post-login redirect to /chat.",
+            "Update /login with email/password inputs, Sign In button bound to Better Auth signInWithEmail, and post-login redirect to /chat.",
         }),
       });
     });
@@ -170,7 +170,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
           isValid: true,
           steps: [
             {
-              title: "Update /login section with email/password form and signInEmail",
+              title: "Update /login section with email/password form and signInWithEmail",
               operation: "update" as const,
               target: "/login",
             },
@@ -207,7 +207,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
         content: JSON.stringify({
           passed: true,
           missingItems: [],
-          summary: "Updated /login with email/password inputs and signInEmail action.",
+          summary: "Updated /login with email/password inputs and signInWithEmail action.",
         }),
       });
     });
@@ -237,13 +237,13 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
     expect(capturedIntentPrompt).toContain("CONFIRM_ASSISTANT_PROPOSAL");
     expect(intentRes.directCanvasEdit).toBe(true);
     expect(intentRes.intent).toBe("EDIT_SYSTEM");
-    expect(intentRes.activeSpecialistTask?.instruction).toContain("signInEmail");
+    expect(intentRes.activeSpecialistTask?.instruction).toContain("signInWithEmail");
     expect(routeAfterIntent({ ...state, ...intentRes })).toBe("canvasAgent");
 
     const canvasRes = await nodes.canvasAgent({ ...state, ...intentRes }, {});
     expect(plannerUserPrompt).toContain("Confirmed Assistant Proposal:");
     expect(plannerUserPrompt).toContain("Recent Conversation History:");
-    expect(plannerUserPrompt).toContain("signInEmail");
+    expect(plannerUserPrompt).toContain("signInWithEmail");
     expect(builderInvokedWithTools).toBe(true);
     expect((canvasRes.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe(
       "upsert_web_page_section",
@@ -251,7 +251,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
 
     await nodes.verifyAgent({ ...state, ...intentRes }, {});
     expect(capturedVerifyPrompt).toContain("Confirmed Assistant Proposal:");
-    expect(capturedVerifyPrompt).toContain("signInEmail");
+    expect(capturedVerifyPrompt).toContain("signInWithEmail");
 
     expect(
       shouldContinue(
@@ -305,7 +305,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
 
   it("resumes interrupted proposal or direct-edit verification failures on 'continue' instead of jumping to an old approved roadmap", async () => {
     const signupProposal = [
-      "Current state of `/signup`: `signUpSubmit` has a stray `post(\"/api\")` step, duplicate `signUpEmail` action, and generic `card` bindings.",
+      "Current state of `/signup`: `signUpSubmit` has a stray `post(\"/api\")` step, duplicate `signUpWithEmail` action, and generic `card` bindings.",
       "",
       "Would you like me to proceed this way?",
     ].join("\n");
@@ -424,22 +424,22 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
         const sys = String(msgs[0]?.content ?? "");
         const parsed = sys.includes("AMBIGUITY & PLAN PROPOSAL")
           ? {
-              isValid: true,
-              needsClarification: true,
-              clarificationMessage: proposedClarification,
-              steps: [],
-            }
+            isValid: true,
+            needsClarification: true,
+            clarificationMessage: proposedClarification,
+            steps: [],
+          }
           : {
-              isValid: true,
-              needsClarification: false,
-              steps: [
-                {
-                  title: "Add email/password hook_call actions and clearForm on /signup",
-                  operation: "update" as const,
-                  target: "/signup",
-                },
-              ],
-            };
+            isValid: true,
+            needsClarification: false,
+            steps: [
+              {
+                title: "Add email/password hook_call actions and clearForm on /signup",
+                operation: "update" as const,
+                target: "/signup",
+              },
+            ],
+          };
         return {
           raw: new AIMessage(JSON.stringify(parsed)),
           parsed,
@@ -528,7 +528,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
       "What currently exists: `/signup` page exists in the Public zone.",
       "",
       "### Proposed Plan",
-      "1. Create form section and bind `submitSignup` to Better Auth `signUpEmail`.",
+      "1. Create form section and bind `submitSignup` to Better Auth `signUpWithEmail`.",
       "",
       "Would you like me to proceed this way?",
     ].join("\n");
@@ -642,7 +642,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
 
   it("resumes an errored proposal confirmation on 'Continue' via CONFIRM_ASSISTANT_PROPOSAL", async () => {
     const signupProposal = [
-      "Current state of `/signup`: missing `signUpEmail` action.",
+      "Current state of `/signup`: missing `signUpWithEmail` action.",
       "",
       "Would you like me to proceed this way?",
     ].join("\n");

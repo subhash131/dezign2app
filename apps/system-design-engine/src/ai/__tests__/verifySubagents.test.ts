@@ -92,7 +92,7 @@ function makeSnapshot(): FetchedCanvasElements {
                     {
                       id: "step-auth-signin",
                       type: "auth",
-                      authOperation: "signInEmail",
+                      authOperation: "signInWithEmail",
                       authEmailSource: { kind: "local_hook", hookName: "email" },
                       authPasswordSource: { kind: "local_hook", hookName: "password" },
                       onSuccessSteps: [
@@ -168,7 +168,7 @@ describe("WebPageEventConfig extraction & verification subagents", () => {
 
     const authSummary = formatActionStepSummary({
       type: "auth",
-      authOperation: "signInEmail",
+      authOperation: "signInWithEmail",
       authEmailSource: { kind: "local_hook", hookName: "email" },
       authPasswordSource: { kind: "local_hook", hookName: "password" },
       onSuccessSteps: [{ type: "navigation", targetRoute: "/chat", navigationType: "router" }],

@@ -445,8 +445,8 @@ export async function applyConnectionWithEffects({
         Boolean(upsertExisting) &&
         Boolean(
           (extraEdgeData && Object.keys(extraEdgeData).length > 0) ||
-            extraLabel ||
-            (extraNodePatches && extraNodePatches.length > 0),
+          extraLabel ||
+          (extraNodePatches && extraNodePatches.length > 0),
         );
       if (hasUpsertData) {
         const mergedExistingPatches = new Map<string, Record<string, unknown>>();
@@ -460,10 +460,10 @@ export async function applyConnectionWithEffects({
         const mergedData =
           existingEdge.data || extraEdgeData || extraLabel
             ? {
-                ...(existingEdge.data || {}),
-                ...(extraEdgeData || {}),
-                ...(extraLabel ? { label: extraLabel } : {}),
-              }
+              ...(existingEdge.data || {}),
+              ...(extraEdgeData || {}),
+              ...(extraLabel ? { label: extraLabel } : {}),
+            }
             : undefined;
         await convexUpsertEdge(convex, projectId, {
           edgeId: existingEdge.id,
@@ -507,7 +507,7 @@ export async function applyConnectionWithEffects({
     return {
       ok: false,
       message: isAuthToPageAttempt
-        ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): AuthNode connects ONLY to WebAppNode (\`auth-out\` -> \`auth-in\`), NEVER directly to a WebPage node. Better Auth client actions (\`signInEmail\`, \`signUpEmail\`, \`signOut\`) use declarative \`type: "auth"\` steps inside \`sections[].actions[]\` with NO graph edge to AuthNode.`
+        ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): AuthNode connects ONLY to WebAppNode (\`auth-out\` -> \`auth-in\`), NEVER directly to a WebPage node. Better Auth client actions (\`signInWithEmail\`, \`signUpWithEmail\`, \`signOut\`) use declarative \`type: "auth"\` steps inside \`sections[].actions[]\` with NO graph edge to AuthNode.`
         : isWebPageSelfLoop
           ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): A WebPage action (\`events-<actId>\`) CANNOT connect to its own \`page-in\` handle (\`page-in\` is ONLY for \`webApp\` zone -> \`webPage\` via \`connect_web_page_to_zone\`). Configure the action's behavior declaratively inside \`upsert_web_page_action\` (\`actionSteps[]\` with \`type: "auth"\` for Better Auth, \`type: "navigation"\` for routing, \`type: "hook_call"\` / \`"state_mutation"\` for state updates) with NO self-edge.`
           : `Invalid connection (${sourceNodeId} -> ${targetNodeId}): ${effects.reason || "Rule rejected"}`,
@@ -561,9 +561,9 @@ export async function applyConnectionWithEffects({
       };
       const enrichedEndpoint = Array.isArray(mergedEndpoint.pipelineSteps)
         ? enrichEndpointDbOperationSteps(
-            mergedEndpoint as EndpointDataForBinding,
-            nodes,
-          )
+          mergedEndpoint as EndpointDataForBinding,
+          nodes,
+        )
         : mergedEndpoint;
       await convexUpsertEndpoint(
         convex,
@@ -614,10 +614,10 @@ export async function applyConnectionWithEffects({
     const mergedData =
       effects.edgeData || extraEdgeData || extraLabel
         ? {
-            ...(effects.edgeData || {}),
-            ...(extraEdgeData || {}),
-            ...(extraLabel ? { label: extraLabel } : {}),
-          }
+          ...(effects.edgeData || {}),
+          ...(extraEdgeData || {}),
+          ...(extraLabel ? { label: extraLabel } : {}),
+        }
         : undefined;
     persistedEdgeData = mergedData;
     await convexUpsertEdge(convex, projectId, {

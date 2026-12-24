@@ -154,7 +154,7 @@ ${clarificationRules}
 - Respect canonical graph topology & Better Auth rules (NEVER plan illegal edges):
   - \`auth\` connects ONLY to \`webApp\` (\`auth-out\` -> \`auth-in\`), **NEVER** directly to a \`webPage\` (\`auth <-> webPage\` is INVALID).
   - \`webApp\` connects to \`webPage\` via a zone handle (\`public-in\` / \`protected-in\` / \`<zoneId>-in\` -> \`page-in\`). Auth pages (\`/login\`, \`/signin\`, \`/register\`, \`/signup\`) MUST stay in \`public\`.
-  - Better Auth client actions (\`type: "auth"\`, e.g. \`signInEmail\`, \`signUpEmail\`, \`signOut\`) call \`/api/auth/[...all]\` automatically with **NO** graph edge to \`auth\` or any backend endpoint.
+  - Better Auth client actions (\`type: "auth"\`, e.g. \`signInWithEmail\`, \`signUpWithEmail\`, \`signOut\`) call \`/api/auth/[...all]\` automatically with **NO** graph edge to \`auth\` or any backend endpoint.
 - Think through ALL linked items required by the request and include them in dependency order:
   - For WebPage UI / feature edits, plan linked frontend dependencies as needed:
     1. \`TypesNode\` custom interfaces/DTOs/enums (when non-primitive/structured data is needed)
@@ -385,7 +385,7 @@ function extractKeyStepTokens(title: string): string[] {
     .replace(/[`"'()[\]{},.;:!?/\\]/g, " ")
     .split(/\s+/)
     .filter((t) => t.length >= 4 && !STOP_TITLE_TOKENS.has(t));
-  // Prefer specific PascalCase/camelCase identifiers (e.g. EmailInput, PasswordInput, SignInButton, signInEmail)
+  // Prefer specific PascalCase/camelCase identifiers (e.g. EmailInput, PasswordInput, SignInButton, signInWithEmail)
   const identifiers = title.match(/\b(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[a-z]+[A-Z][A-Za-z0-9]*)\b/g);
   if (identifiers && identifiers.length > 0) {
     return Array.from(new Set(identifiers.map((id) => id.toLowerCase())));
@@ -436,7 +436,7 @@ function isStepOperationMatchedByTool(
     return false;
   }
   // When a create/update/wire step names specific identifiers (e.g. EmailInput,
-  // PasswordInput, SignInButton, signInEmail), require ALL of them to appear in
+  // PasswordInput, SignInButton, signInWithEmail), require ALL of them to appear in
   // the tool output so updating one item never marks sibling items done.
   if (operation === "create" || operation === "update" || operation === "wire") {
     const keyTokens = extractKeyStepTokens(title);

@@ -155,7 +155,7 @@ export const upsertWebPageTool = tool(
     const userText = extractHumanConversationText(state);
     const rawRouteInput = !input.isLayout
       ? input.route?.trim() ||
-        (input.label.trim().toLowerCase() !== "layout" ? input.label.trim() : undefined)
+      (input.label.trim().toLowerCase() !== "layout" ? input.label.trim() : undefined)
       : undefined;
     const sanitizedPageIdentity = sanitizeWebPageLabelAndRoute({
       label: input.label,
@@ -166,9 +166,9 @@ export const upsertWebPageTool = tool(
     const effectiveInputRoute = input.isLayout
       ? undefined
       : sanitizedPageIdentity.route ||
-        (sanitizedPageIdentity.label.startsWith("/")
-          ? sanitizedPageIdentity.label
-          : `/${sanitizedPageIdentity.label}`);
+      (sanitizedPageIdentity.label.startsWith("/")
+        ? sanitizedPageIdentity.label
+        : `/${sanitizedPageIdentity.label}`);
     // On WebPageNode & WebPageConfig, label and route are unified as the route (or "layout").
     const effectiveInputLabel = input.isLayout ? "layout" : effectiveInputRoute || "/";
 
@@ -176,7 +176,7 @@ export const upsertWebPageTool = tool(
       return JSON.stringify({
         ok: false,
         error: "invalid_page_route_api",
-        message: `Cannot create WebPage for API path "${effectiveInputRoute}". \`/api/*\` routes are Next.js API route handlers, NOT UI \`WebPage\` nodes. Connecting \`AuthNode\` -> \`WebAppNode\` automatically generates \`/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`), \`lib/auth.ts\`, \`lib/auth-client.ts\`, and server session guards; auth UI actions use \`type: "auth"\` steps (\`authOperation\`: \`signInEmail\` | \`signUpEmail\` | \`signOut\` | \`signInSocial\`). Domain APIs belong on \`ServiceNode\` endpoints.`,
+        message: `Cannot create WebPage for API path "${effectiveInputRoute}". \`/api/*\` routes are Next.js API route handlers, NOT UI \`WebPage\` nodes. Connecting \`AuthNode\` -> \`WebAppNode\` automatically generates \`/api/auth/[...all]/route.ts\` (\`toNextJsHandler(auth)\`), \`lib/auth.ts\`, \`lib/auth-client.ts\`, and server session guards; auth UI actions use \`type: "auth"\` steps (\`authOperation\`: \`signInWithEmail\` | \`signUpWithEmail\` | \`signOut\` | \`signInSocial\`). Domain APIs belong on \`ServiceNode\` endpoints.`,
       });
     }
 
@@ -212,12 +212,12 @@ export const upsertWebPageTool = tool(
         : undefined) ??
       (!input.isLayout && normalizedInputRoute
         ? nodes.find((n) => {
-            if (n.type !== "webPage" || n.data?.isLayout) return false;
-            const nRoute = normalizePageRoute(
-              readOptionalString(n.data, "route") || readOptionalString(n.data, "label") || "/",
-            );
-            return nRoute === normalizedInputRoute;
-          })
+          if (n.type !== "webPage" || n.data?.isLayout) return false;
+          const nRoute = normalizePageRoute(
+            readOptionalString(n.data, "route") || readOptionalString(n.data, "label") || "/",
+          );
+          return nRoute === normalizedInputRoute;
+        })
         : undefined);
     const nodeId = existing?.id || generateCanvasId("page");
 
@@ -228,8 +228,8 @@ export const upsertWebPageTool = tool(
     }));
     const requestedZone = input.zoneId
       ? webAppZones.find(
-          (z) => z.id === input.zoneId || z.handleId === input.zoneId,
-        )
+        (z) => z.id === input.zoneId || z.handleId === input.zoneId,
+      )
       : undefined;
 
     const existingAccessType = readOptionalString(existing?.data, "accessType") as
@@ -241,10 +241,10 @@ export const upsertWebPageTool = tool(
       | undefined;
     const inferredFromZone =
       requestedZone?.accessType === "protected" ||
-      (input.zoneId !== undefined &&
-        input.zoneId !== "public" &&
-        input.zoneId !== "public-in" &&
-        input.zoneId !== "zone-public")
+        (input.zoneId !== undefined &&
+          input.zoneId !== "public" &&
+          input.zoneId !== "public-in" &&
+          input.zoneId !== "zone-public")
         ? "private"
         : undefined;
     const effectiveAccessType =
@@ -350,29 +350,29 @@ export const upsertWebPageTool = tool(
     const effectiveZoneId = isProtectedPage
       ? resolvedProtectedZone?.id || input.zoneId || "private"
       : requestedZone?.id ||
-        input.zoneId ||
-        webAppZones.find((z) => z.accessType === "public")?.id ||
-        "public";
+      input.zoneId ||
+      webAppZones.find((z) => z.accessType === "public")?.id ||
+      "public";
 
     const existingSections = readPlainObjectArray(existing?.data?.sections);
     const derivedLayoutNavItems =
       input.isLayout && targetWebApp
         ? nodes
-            .filter((n) => {
-              if (n.type !== "webPage" || n.data?.isLayout) return false;
-              const pageZone = readOptionalString(n.data, "zoneId") || "public";
-              if (pageZone !== effectiveZoneId) return false;
-              const r = readOptionalString(n.data, "route") || "/";
-              return !r.includes("[") && r !== "/not-found";
-            })
-            .map((n, idx) => ({
-              id: `nav-${idx + 1}`,
-              name:
-                readOptionalString(n.data, "label") ||
-                readOptionalString(n.data, "route") ||
-                `Page ${idx + 1}`,
-              link: readOptionalString(n.data, "route") || "/",
-            }))
+          .filter((n) => {
+            if (n.type !== "webPage" || n.data?.isLayout) return false;
+            const pageZone = readOptionalString(n.data, "zoneId") || "public";
+            if (pageZone !== effectiveZoneId) return false;
+            const r = readOptionalString(n.data, "route") || "/";
+            return !r.includes("[") && r !== "/not-found";
+          })
+          .map((n, idx) => ({
+            id: `nav-${idx + 1}`,
+            name:
+              readOptionalString(n.data, "label") ||
+              readOptionalString(n.data, "route") ||
+              `Page ${idx + 1}`,
+            link: readOptionalString(n.data, "route") || "/",
+          }))
         : undefined;
 
     let autoCreatedWebAppNote = "";
@@ -440,31 +440,31 @@ export const upsertWebPageTool = tool(
     const resolvedWsListeners =
       input.websocketListeners !== undefined
         ? input.websocketListeners.map((wl) => {
-            const wsNode = wl.websocketNodeId
-              ? nodes.find((n) => n.id === wl.websocketNodeId && n.type === "websocket")
-              : nodes.find((n) => n.type === "websocket");
-            const clientListeners = readPlainObjectArray(wsNode?.data?.clientListeners);
-            const matchedCl =
-              (wl.websocketListenerId
-                ? clientListeners.find((c) => readOptionalString(c, "id") === wl.websocketListenerId)
-                : undefined) ||
-              (wl.eventName
-                ? clientListeners.find(
-                    (c) =>
-                      String(readOptionalString(c, "name") || "").toLowerCase() ===
-                      wl.eventName!.trim().toLowerCase(),
-                  )
-                : undefined);
-            return {
-              id: wl.id || generateCanvasId("wscl"),
-              websocketNodeId: wsNode?.id || wl.websocketNodeId,
-              websocketListenerId:
-                readOptionalString(matchedCl, "id") || wl.websocketListenerId,
-              eventName:
-                wl.eventName || readOptionalString(matchedCl, "name") || undefined,
-              ...(wl.description ? { description: wl.description } : {}),
-            };
-          })
+          const wsNode = wl.websocketNodeId
+            ? nodes.find((n) => n.id === wl.websocketNodeId && n.type === "websocket")
+            : nodes.find((n) => n.type === "websocket");
+          const clientListeners = readPlainObjectArray(wsNode?.data?.clientListeners);
+          const matchedCl =
+            (wl.websocketListenerId
+              ? clientListeners.find((c) => readOptionalString(c, "id") === wl.websocketListenerId)
+              : undefined) ||
+            (wl.eventName
+              ? clientListeners.find(
+                (c) =>
+                  String(readOptionalString(c, "name") || "").toLowerCase() ===
+                  wl.eventName!.trim().toLowerCase(),
+              )
+              : undefined);
+          return {
+            id: wl.id || generateCanvasId("wscl"),
+            websocketNodeId: wsNode?.id || wl.websocketNodeId,
+            websocketListenerId:
+              readOptionalString(matchedCl, "id") || wl.websocketListenerId,
+            eventName:
+              wl.eventName || readOptionalString(matchedCl, "name") || undefined,
+            ...(wl.description ? { description: wl.description } : {}),
+          };
+        })
         : existingWsListeners;
 
     const websocketEnabled =
@@ -485,8 +485,8 @@ export const upsertWebPageTool = tool(
     let workingPageLocalHooks: HookItem[] = input.clearLocalHooks
       ? []
       : prevPageLocalHooks.filter(
-          (h) => !removePageHookNames.has(h.name.trim().toLowerCase()),
-        );
+        (h) => !removePageHookNames.has(h.name.trim().toLowerCase()),
+      );
     for (const draft of input.localHooks ?? []) {
       const existingLocal = workingPageLocalHooks.find(
         (h) =>
@@ -507,8 +507,8 @@ export const upsertWebPageTool = tool(
       }
       workingPageLocalHooks = existingLocal
         ? workingPageLocalHooks.map((h) =>
-            h.id === existingLocal.id ? builtLocal.hook : h,
-          )
+          h.id === existingLocal.id ? builtLocal.hook : h,
+        )
         : [...workingPageLocalHooks, builtLocal.hook];
     }
     const hasPageLocalHooksField =
@@ -557,10 +557,10 @@ export const upsertWebPageTool = tool(
 
     const zonePagesCount = effectiveWebAppId
       ? edges.filter(
-          (e) =>
-            e.source === effectiveWebAppId &&
-            e.sourceHandle === getWebAppZoneHandleId(effectiveZoneId),
-        ).length
+        (e) =>
+          e.source === effectiveWebAppId &&
+          e.sourceHandle === getWebAppZoneHandleId(effectiveZoneId),
+      ).length
       : 0;
 
     const position =
@@ -694,10 +694,10 @@ export const upsertWebPageTool = tool(
     const sections = readSectionSummaries(mergedData.sections);
     const localHooksSummary = Array.isArray(wpLocalHooks)
       ? wpLocalHooks.map((h) => ({
-          id: (h as { id?: string }).id,
-          name: (h as { name?: string }).name,
-          hookType: (h as { hookType?: string }).hookType,
-        }))
+        id: (h as { id?: string }).id,
+        name: (h as { name?: string }).name,
+        hookType: (h as { hookType?: string }).hookType,
+      }))
       : [];
     return JSON.stringify({
       ok: true,

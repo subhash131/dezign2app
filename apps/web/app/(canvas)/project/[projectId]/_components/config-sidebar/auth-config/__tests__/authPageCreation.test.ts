@@ -299,7 +299,7 @@ describe("AuthConfig On-Demand WebPage Creation & Route Linking", () => {
       nodeId: pageId,
       oldLabel: "/dashboard",
       newLabel: "/c",
-      onConfirm: () => {},
+      onConfirm: () => { },
     });
 
     const simPage = res.nextNodes.find((n) => n.id === pageId);
@@ -355,12 +355,12 @@ describe("AuthConfig On-Demand WebPage Creation & Route Linking", () => {
     expect(loginSec.states).toEqual([]);
     expect(loginSec.stateObjects?.map((s) => s.name)).toEqual(["email", "password"]);
     expect(loginSec.stateObjects?.every((s) => s.storeId === loginTpl.stateStore!.id && s.storeName === "LoginFormStore")).toBe(true);
-    expect(loginSec.actions.map((a) => a.name)).toEqual(["signInEmail", "signInWithGoogle"]);
+    expect(loginSec.actions.map((a) => a.name)).toEqual(["signInWithEmail", "signInWithGoogle"]);
 
     const signInAction = loginSec.actions[0]!;
     expect(signInAction.actionSteps?.[0]).toMatchObject({
       type: "auth",
-      authOperation: "signInEmail",
+      authOperation: "signInWithEmail",
       authEmailSource: {
         kind: "state_var",
         sourceType: "store",
@@ -426,7 +426,7 @@ describe("AuthConfig On-Demand WebPage Creation & Route Linking", () => {
     expect(regSec.stateObjects?.map((s) => s.name)).toEqual(["name", "email", "password"]);
     expect(regSec.actions[0]?.actionSteps?.[0]).toMatchObject({
       type: "auth",
-      authOperation: "signUpEmail",
+      authOperation: "signUpWithEmail",
       authNameSource: {
         kind: "state_var",
         sourceType: "store",

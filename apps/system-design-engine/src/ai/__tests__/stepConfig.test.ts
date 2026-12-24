@@ -196,7 +196,7 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
       [
         {
           type: "auth",
-          authOperation: "signInEmail",
+          authOperation: "signInWithEmail",
           onSuccessSteps: [{ type: "navigation", targetRoute: "/dashboard" }],
           onErrorSteps: [{ type: "notification", notifyMessage: "Bad credentials" }],
         },

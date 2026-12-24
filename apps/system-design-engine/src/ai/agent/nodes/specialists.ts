@@ -528,7 +528,7 @@ You plan linked WebPage items, dispatch 12 dedicated per-config subagents (\`rou
 9. **Webpage Studio v2 Visual Layout & Theme** (\`studioDesign\`)
 STRICT RULES:
 1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`. **NEVER create \`WebPageNode\`s for \`/api/*\` paths** — Better Auth's \`/api/auth/[...all]\` handles auth endpoints automatically.
-2. **Better Auth & Auth Page Isolation**: For login/signup/signout actions inside \`actions[]\`, ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInEmail"\`, \`"signUpEmail"\`, \`"signOut"\`, \`"signInSocial"\`, etc.) — NEVER \`api_call\` to \`/api/auth/*\`. NEVER add non-auth domain/chat state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages (\`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).`,
+2. **Better Auth & Auth Page Isolation**: For login/signup/signout actions inside \`actions[]\`, ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInWithEmail"\`, \`"signUpWithEmail"\`, \`"signOut"\`, \`"signInSocial"\`, etc.) — NEVER \`api_call\` to \`/api/auth/*\`. NEVER add non-auth domain/chat state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages (\`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).`,
   },
   stateStore: {
     nodeName: "stateStoreAgent",
@@ -1392,9 +1392,9 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
         kind === "edgeWiring"
           ? resolveScopedEdgeWiringTools(snapshot, task.targetNodeIds)
           : [
-              ...cfg.tools,
-              ...CANVAS_QUERY_TOOLS.filter((t) => !seenTools.has(t.name)),
-            ];
+            ...cfg.tools,
+            ...CANVAS_QUERY_TOOLS.filter((t) => !seenTools.has(t.name)),
+          ];
 
       const boundSpecialistTools = toActionIntentTools(specialistTools);
       let response = await invokeWithToolsRecovery(

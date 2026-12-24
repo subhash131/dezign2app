@@ -245,8 +245,8 @@ export function auditCanvasInvariants(
     );
     const connectedAuth = authEdge
       ? nodes.find(
-          (n) => n.id === (authEdge.source === app.id ? authEdge.target : authEdge.source),
-        )
+        (n) => n.id === (authEdge.source === app.id ? authEdge.target : authEdge.source),
+      )
       : app.data?.authNodeId
         ? nodes.find((n) => n.id === app.data?.authNodeId && n.type === "auth")
         : undefined;
@@ -621,10 +621,10 @@ export function auditCanvasInvariants(
             const matchedStoreField = targetFieldId
               ? storeFields.find((f) => f.id === targetFieldId)
               : storeFields.find(
-                  (f) =>
-                    String(f.name || "").trim().toLowerCase() ===
-                    String(st.name || "").trim().toLowerCase(),
-                );
+                (f) =>
+                  String(f.name || "").trim().toLowerCase() ===
+                  String(st.name || "").trim().toLowerCase(),
+              );
             if (matchedStoreField) {
               const stType = String(st.type || "").trim().toLowerCase();
               const sfType = String(matchedStoreField.type || "").trim().toLowerCase();
@@ -648,9 +648,9 @@ export function auditCanvasInvariants(
           const boundStateName =
             comp.componentType === "chat"
               ? (typeof pm?.chatMessagesBinding === "string" && pm.chatMessagesBinding.trim()) ||
-                comp.valueStateName
+              comp.valueStateName
               : (typeof pm?.sidebarNavBinding === "string" && pm.sidebarNavBinding.trim()) ||
-                comp.valueStateName;
+              comp.valueStateName;
           if (!boundStateName) continue;
           const boundState = (sec.stateObjects || []).find(
             (st) =>
@@ -867,7 +867,7 @@ export function auditCanvasInvariants(
         if (hasCustomBindingsOrState && !hasAuthAction) {
           const authPageLabel = String(n.data?.route || n.data?.label || n.id);
           warnings.push(
-            `Auth WebPage "${authPageLabel}" (${n.id}) defines section UI/state/hooks without any \`type: "auth"\` action (\`signInEmail\`, \`signUpEmail\`, \`signInSocial\`). Configure a declarative \`type: "auth"\` submit action via \`upsert_web_page_section\` or \`add_web_page_action\` (and remove stray non-auth hooks) so login/signup actually submits to Better Auth.`,
+            `Auth WebPage "${authPageLabel}" (${n.id}) defines section UI/state/hooks without any \`type: "auth"\` action (\`signInWithEmail\`, \`signUpWithEmail\`, \`signInSocial\`). Configure a declarative \`type: "auth"\` submit action via \`upsert_web_page_section\` or \`add_web_page_action\` (and remove stray non-auth hooks) so login/signup actually submits to Better Auth.`,
           );
         }
         warnings.push(...auditAuthWebPageStructure(n));
@@ -975,7 +975,7 @@ export function auditCanvasInvariants(
             (ceId && ls.sourceEmitterId === ceId) ||
             (ceName &&
               String(ls.name || ls.eventName || "").trim().toLowerCase() ===
-                ceName.toLowerCase()),
+              ceName.toLowerCase()),
         ) ||
         edges.some(
           (e) =>
@@ -1042,8 +1042,8 @@ export function auditCanvasInvariants(
       const delivery = isObjectRecord(item.deliveryOptions) ? item.deliveryOptions : {};
       const action = String(
         sio.action ||
-          item.action ||
-          "emit",
+        item.action ||
+        "emit",
       );
       const isRoomAction =
         action === "join" ||

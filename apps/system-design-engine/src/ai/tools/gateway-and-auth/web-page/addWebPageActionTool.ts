@@ -209,29 +209,29 @@ const addWebPageActionSchema = z.object({
   authOperation: z
     .enum([
       "signOut",
-      "signInEmail",
-      "signUpEmail",
+      "signInWithEmail",
+      "signUpWithEmail",
       "signInSocial",
       "setActiveOrg",
       "leaveOrg",
       "getSession",
     ])
     .optional()
-    .describe("Better Auth client operation (`authClient.*`) for auth UI buttons (e.g. 'signOut', 'signInEmail', 'signUpEmail', 'signInSocial')"),
+    .describe("Better Auth client operation (`authClient.*`) for auth UI buttons (e.g. 'signOut', 'signInWithEmail', 'signUpWithEmail', 'signInSocial')"),
   authProvider: z.string().optional().describe("OAuth provider when authOperation='signInSocial' (e.g. 'google', 'github')"),
   authCallbackUrl: z.string().optional().describe("Optional callback/redirect URL for Better Auth client call"),
   authEmailSource: z
     .union([z.string(), z.object({ kind: z.string() }).passthrough()])
     .optional()
-    .describe("Email field variable name or source object for signInEmail/signUpEmail (e.g. 'email'; raw hook UUIDs are auto-resolved)"),
+    .describe("Email field variable name or source object for signInWithEmail/signUpWithEmail (e.g. 'email'; raw hook UUIDs are auto-resolved)"),
   authPasswordSource: z
     .union([z.string(), z.object({ kind: z.string() }).passthrough()])
     .optional()
-    .describe("Password field variable name or source object for signInEmail/signUpEmail (e.g. 'password'; raw hook UUIDs are auto-resolved)"),
+    .describe("Password field variable name or source object for signInWithEmail/signUpWithEmail (e.g. 'password'; raw hook UUIDs are auto-resolved)"),
   authNameSource: z
     .union([z.string(), z.object({ kind: z.string() }).passthrough()])
     .optional()
-    .describe("Name field variable name or source object for signUpEmail (e.g. 'name')"),
+    .describe("Name field variable name or source object for signUpWithEmail (e.g. 'name')"),
   onSuccess: z
     .string()
     .optional()
@@ -342,10 +342,10 @@ export const addWebPageActionTool = tool(
       (input.sectionId ? prevSections.find((s) => s.id === input.sectionId) : undefined) ??
       (input.sectionName
         ? prevSections.find(
-            (s) =>
-              typeof s.name === "string" &&
-              s.name.trim().toLowerCase() === input.sectionName!.trim().toLowerCase(),
-          )
+          (s) =>
+            typeof s.name === "string" &&
+            s.name.trim().toLowerCase() === input.sectionName!.trim().toLowerCase(),
+        )
         : undefined) ??
       prevSections[0];
 
@@ -432,35 +432,35 @@ export const addWebPageActionTool = tool(
       const onErrorRaw = input.onError?.trim();
       const matchedErrorHook = onErrorRaw
         ? allLocalHooks.find(
-            (h) => h.id === onErrorRaw || h.name.trim().toLowerCase() === onErrorRaw.toLowerCase(),
-          )
+          (h) => h.id === onErrorRaw || h.name.trim().toLowerCase() === onErrorRaw.toLowerCase(),
+        )
         : undefined;
       const onErrorSteps: FrontendActionStepLike[] = matchedErrorHook
         ? [
-            {
-              type: "hook_call",
-              hookNodeId: sectionLocalHooks.some((h) => h.id === matchedErrorHook.id)
-                ? `local:section:${sectionId}`
-                : `local:page:${page.id}`,
-              hookId: matchedErrorHook.id,
-              hookName: matchedErrorHook.name,
-              hookCallMode: "setter",
-              hookValueSource: {
-                kind: "prev_response",
-                stepId: input.authOperation,
-                fieldPath: "error.message",
-              },
+          {
+            type: "hook_call",
+            hookNodeId: sectionLocalHooks.some((h) => h.id === matchedErrorHook.id)
+              ? `local:section:${sectionId}`
+              : `local:page:${page.id}`,
+            hookId: matchedErrorHook.id,
+            hookName: matchedErrorHook.name,
+            hookCallMode: "setter",
+            hookValueSource: {
+              kind: "prev_response",
+              stepId: input.authOperation,
+              fieldPath: "error.message",
             },
-          ]
+          },
+        ]
         : onErrorRaw
           ? [
-              {
-                type: "notification",
-                notifyType: "toast",
-                notifyLevel: "error",
-                notifyMessage: onErrorRaw,
-              },
-            ]
+            {
+              type: "notification",
+              notifyType: "toast",
+              notifyLevel: "error",
+              notifyMessage: onErrorRaw,
+            },
+          ]
           : [];
       rawSteps.push({
         type: "auth",
@@ -497,12 +497,12 @@ export const addWebPageActionTool = tool(
           ? { hookValueSource: input.hookValueSource as FrontendFieldSource }
           : input.hookCallMode !== "call"
             ? {
-                hookValueSource: {
-                  kind: "event_target",
-                  targetRef: defaultTargetRef,
-                  propPath: "value",
-                } as FrontendFieldSource,
-              }
+              hookValueSource: {
+                kind: "event_target",
+                targetRef: defaultTargetRef,
+                propPath: "value",
+              } as FrontendFieldSource,
+            }
             : {}),
       });
     }
@@ -600,10 +600,10 @@ export const addWebPageActionTool = tool(
     };
     const resolvedEvent =
       normalizeTriggerEvent(input.event) ||
-      (input.authOperation && /signInEmail|signUpEmail/i.test(input.authOperation)
+      (input.authOperation && /signInWithEmail|signUpWithEmail/i.test(input.authOperation)
         ? "submit"
         : (input.hookCallMode || input.hookName || input.stateKey) &&
-            /^(?:on?change|handle.*change|update|set)/i.test(input.actionName.trim())
+          /^(?:on?change|handle.*change|update|set)/i.test(input.actionName.trim())
           ? "change"
           : "click");
 
@@ -642,30 +642,30 @@ export const addWebPageActionTool = tool(
     const compLabel = input.buttonLabel || input.actionName;
     const matchedPrevComp = shouldAddComponent
       ? prevComponents.find(
-          (pc) =>
-            (pc.actionId === actionId ||
-              (typeof pc.actionName === "string" &&
-                pc.actionName.trim().toLowerCase() === input.actionName.trim().toLowerCase()) ||
-              (typeof pc.label === "string" &&
-                pc.label.trim().toLowerCase() === compLabel.trim().toLowerCase())) &&
-            typeof pc.id === "string",
-        )
+        (pc) =>
+          (pc.actionId === actionId ||
+            (typeof pc.actionName === "string" &&
+              pc.actionName.trim().toLowerCase() === input.actionName.trim().toLowerCase()) ||
+            (typeof pc.label === "string" &&
+              pc.label.trim().toLowerCase() === compLabel.trim().toLowerCase())) &&
+          typeof pc.id === "string",
+      )
       : undefined;
     const builtComponent = shouldAddComponent
       ? {
-          ...(matchedPrevComp || {}),
-          id:
-            (typeof matchedPrevComp?.id === "string" ? matchedPrevComp.id : undefined) ||
-            generateCanvasId("comp"),
-          name: compLabel,
-          label: compLabel,
-          componentType: compType,
-          variant:
-            typeof matchedPrevComp?.variant === "string" ? matchedPrevComp.variant : "default",
-          actionId,
-          actionName: input.actionName,
-          triggerEvent: builtAction.event,
-        }
+        ...(matchedPrevComp || {}),
+        id:
+          (typeof matchedPrevComp?.id === "string" ? matchedPrevComp.id : undefined) ||
+          generateCanvasId("comp"),
+        name: compLabel,
+        label: compLabel,
+        componentType: compType,
+        variant:
+          typeof matchedPrevComp?.variant === "string" ? matchedPrevComp.variant : "default",
+        actionId,
+        actionName: input.actionName,
+        triggerEvent: builtAction.event,
+      }
       : undefined;
     if (builtComponent && compType === "button" && "valueStateName" in builtComponent) {
       delete (builtComponent as Record<string, unknown>).valueStateName;

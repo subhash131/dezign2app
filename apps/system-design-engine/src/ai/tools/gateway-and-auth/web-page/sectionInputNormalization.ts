@@ -201,7 +201,7 @@ const EVENT_TARGET_KIND_ALIASES = new Set([
   "element",
 ]);
 
-function normalizeFieldSource(raw: unknown): { kind: string; [k: string]: unknown } | undefined {
+function normalizeFieldSource(raw: unknown): { kind: string;[k: string]: unknown } | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
     return { kind: "literal", value: String(raw) };
@@ -705,8 +705,8 @@ export const webPageActionStepInputSchema = z
     authOperation: z
       .enum([
         "signOut",
-        "signInEmail",
-        "signUpEmail",
+        "signInWithEmail",
+        "signUpWithEmail",
         "signInSocial",
         "setActiveOrg",
         "leaveOrg",

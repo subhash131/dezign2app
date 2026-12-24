@@ -559,7 +559,7 @@ export const upsertWebPageGenerator = defineActionGenerator({
     const unifiedRoute =
       !isLayout
         ? sanitized.route ||
-          (sanitized.label.startsWith("/") ? sanitized.label : `/${sanitized.label}`)
+        (sanitized.label.startsWith("/") ? sanitized.label : `/${sanitized.label}`)
         : undefined;
     return {
       ...(existingPage ? { nodeId: existingPage.id } : {}),
@@ -603,8 +603,8 @@ const addWebPageActionOutputSchema = z.object({
   authOperation: z
     .enum([
       "signOut",
-      "signInEmail",
-      "signUpEmail",
+      "signInWithEmail",
+      "signUpWithEmail",
       "signInSocial",
       "setActiveOrg",
       "leaveOrg",
@@ -699,7 +699,7 @@ export const addWebPageActionGenerator = defineActionGenerator({
       intentArgs.sectionId ??
       (parsedSections?.success ? parsedSections.data.sections?.[0]?.id : undefined);
     const targetPageDesc = page
-      ? `"${String(page.data?.route || page.data?.label || page.id)}" (${page.id})${isAuthRoutePage(page) ? " [AUTH PAGE: allow ONLY auth operations like signInEmail/signUpEmail/signInSocial — NEVER chat/messages/sendMessage or unrelated domain actions]" : ""}`
+      ? `"${String(page.data?.route || page.data?.label || page.id)}" (${page.id})${isAuthRoutePage(page) ? " [AUTH PAGE: allow ONLY auth operations like signInWithEmail/signUpWithEmail/signInSocial — NEVER chat/messages/sendMessage or unrelated domain actions]" : ""}`
       : "(pick exact matching webPageNodeId from context)";
 
     const semantic = await invokeSemanticGenerator({
@@ -709,7 +709,7 @@ export const addWebPageActionGenerator = defineActionGenerator({
       systemPrompt:
         `Target WebPage: ${targetPageDesc}. Choose exact \`webPageNodeId\`, \`sectionId\`, \`actionName\`, and the RIGHT \`event\` trigger ('click', 'submit', 'change', 'input', 'onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'focus', 'blur', 'hover', 'keydown', 'keyup', 'navigateToPage'). Match step fields to the action type:
 - Input change / state updates (\`onChange*\`, \`update*\`, \`set*\` with \`event: "change"\` or \`"input"\`): set \`hookNodeId\`/\`hookName\`/\`hookCallMode: "setter"\`/\`hookSetterName\`/\`hookValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\` for local \`useState\`/\`useReducer\` hooks, OR \`stateTargetKind: "store"\`/\`stateStoreNodeId\`/\`stateKey\`/\`stateUpdateType: "set"\`/\`stateValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" }\` for shared Zustand stores. NEVER attach \`api_call\` or \`/api/auth/*\` routes to state-update or onChange actions!
-- Better Auth client actions (\`signOut\`, \`signInEmail\`, \`signUpEmail\`, \`signInSocial\`): set \`authOperation\`/\`authProvider\`/\`authCallbackUrl\`.
+- Better Auth client actions (\`signOut\`, \`signInWithEmail\`, \`signUpWithEmail\`, \`signInSocial\`): set \`authOperation\`/\`authProvider\`/\`authCallbackUrl\`.
 - Domain Service API calls: set \`serviceNodeId\`/\`endpointId\`/\`method\`/\`route\` from context (NEVER invent \`/api/auth/*\`).
 - WebSocket emit: set \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\`.
 NEVER copy actions from other pages.`,
@@ -743,11 +743,11 @@ NEVER copy actions from other pages.`,
         : undefined) ??
       (requestedWsEmitterName
         ? matchedClientEmitters.find(
-            (e) =>
-              String(e.name || e.eventName || "")
-                .trim()
-                .toLowerCase() === requestedWsEmitterName.trim().toLowerCase(),
-          )
+          (e) =>
+            String(e.name || e.eventName || "")
+              .trim()
+              .toLowerCase() === requestedWsEmitterName.trim().toLowerCase(),
+        )
         : undefined);
 
     const resolvedActionName =
@@ -802,27 +802,27 @@ NEVER copy actions from other pages.`,
       ...(semantic?.stateValueSource ? { stateValueSource: semantic.stateValueSource } : {}),
       ...(matchedEp && !isLocalOrStateUpdate
         ? {
-            serviceNodeId: matchedEp.nodeId,
-            endpointId: matchedEp.id,
-            method: String(matchedEp.type || "GET").toUpperCase(),
-            route: matchedEp.name,
-          }
+          serviceNodeId: matchedEp.nodeId,
+          endpointId: matchedEp.id,
+          method: String(matchedEp.type || "GET").toUpperCase(),
+          route: matchedEp.name,
+        }
         : !isLocalOrStateUpdate && !skipAuthPlaceholderRoute
           ? {
-              ...(semantic?.serviceNodeId ? { serviceNodeId: semantic.serviceNodeId } : {}),
-              ...(semantic?.endpointId ? { endpointId: semantic.endpointId } : {}),
-              ...(semantic?.method ?? intentArgs.method
-                ? { method: semantic?.method ?? intentArgs.method }
-                : {}),
-              ...(resolvedRawRoute
-                ? {
-                    route: sanitizeServiceEndpointRoute(
-                      resolvedRawRoute,
-                      extractHumanConversationText(ctx.state),
-                    ),
-                  }
-                : {}),
-            }
+            ...(semantic?.serviceNodeId ? { serviceNodeId: semantic.serviceNodeId } : {}),
+            ...(semantic?.endpointId ? { endpointId: semantic.endpointId } : {}),
+            ...(semantic?.method ?? intentArgs.method
+              ? { method: semantic?.method ?? intentArgs.method }
+              : {}),
+            ...(resolvedRawRoute
+              ? {
+                route: sanitizeServiceEndpointRoute(
+                  resolvedRawRoute,
+                  extractHumanConversationText(ctx.state),
+                ),
+              }
+              : {}),
+          }
           : {}),
       ...(matchedWsNode ? { websocketNodeId: matchedWsNode.id } : requestedWsNodeId ? { websocketNodeId: requestedWsNodeId } : {}),
       ...(matchedWsEmitter?.id
@@ -832,11 +832,11 @@ NEVER copy actions from other pages.`,
           : {}),
       ...(matchedWsEmitter?.name || matchedWsEmitter?.eventName || requestedWsEmitterName
         ? {
-            websocketEmitterName:
-              matchedWsEmitter?.name ||
-              matchedWsEmitter?.eventName ||
-              requestedWsEmitterName,
-          }
+          websocketEmitterName:
+            matchedWsEmitter?.name ||
+            matchedWsEmitter?.eventName ||
+            requestedWsEmitterName,
+        }
         : {}),
       ...(semantic?.notifyMessage ? { notifyMessage: semantic.notifyMessage } : {}),
       ...(semantic?.authOperation ? { authOperation: semantic.authOperation } : {}),
@@ -1174,15 +1174,15 @@ export const upsertWebPageSectionGenerator = defineActionGenerator({
       );
     const existingSection = parsedSections?.success
       ? parsedSections.data.sections?.find(
-          (s) =>
-            (intentArgs.sectionId && s.id === intentArgs.sectionId) ||
-            (intentArgs.name &&
-              s.name.trim().toLowerCase() === intentArgs.name.trim().toLowerCase()),
-        ) ??
-        (!intentArgs.name && !wantsNewSection ? parsedSections.data.sections?.[0] : undefined)
+        (s) =>
+          (intentArgs.sectionId && s.id === intentArgs.sectionId) ||
+          (intentArgs.name &&
+            s.name.trim().toLowerCase() === intentArgs.name.trim().toLowerCase()),
+      ) ??
+      (!intentArgs.name && !wantsNewSection ? parsedSections.data.sections?.[0] : undefined)
       : undefined;
     const targetPageDesc = page
-      ? `"${String(page.data?.route || page.data?.label || page.id)}" (${page.id})${isAuthRoutePage(page) ? " [AUTH PAGE: ONLY auth fields/actions like email/password/signInEmail/signUpEmail — NEVER add chat/messages/inputText/sendMessage or unrelated domain state/actions]" : ""}`
+      ? `"${String(page.data?.route || page.data?.label || page.id)}" (${page.id})${isAuthRoutePage(page) ? " [AUTH PAGE: ONLY auth fields/actions like email/password/signInWithEmail/signUpWithEmail — NEVER add chat/messages/inputText/sendMessage or unrelated domain state/actions]" : ""}`
       : "(unspecified WebPage)";
 
     const semantic = await invokeSemanticGenerator({
@@ -1200,16 +1200,16 @@ export const upsertWebPageSectionGenerator = defineActionGenerator({
       existingSection ??
       (parsedSections?.success && !wantsNewSection
         ? parsedSections.data.sections?.find(
-            (s) => s.name.trim().toLowerCase() === resolvedName.trim().toLowerCase(),
-          )
+          (s) => s.name.trim().toLowerCase() === resolvedName.trim().toLowerCase(),
+        )
         : undefined);
 
     return {
       webPageNodeId: page?.id ?? intentArgs.webPageNodeId ?? "",
       ...(matchedSectionByResolvedName &&
-      (intentArgs.sectionId ||
-        (!intentArgs.name && !wantsNewSection) ||
-        matchedSectionByResolvedName.name.trim().toLowerCase() === resolvedName.trim().toLowerCase())
+        (intentArgs.sectionId ||
+          (!intentArgs.name && !wantsNewSection) ||
+          matchedSectionByResolvedName.name.trim().toLowerCase() === resolvedName.trim().toLowerCase())
         ? { sectionId: matchedSectionByResolvedName.id }
         : {}),
       ...semantic,
@@ -1254,13 +1254,13 @@ export const upsertPageRefGenerator = defineActionGenerator({
     const semantic = directPage
       ? null
       : await invokeSemanticGenerator({
-          llm,
-          toolName: "upsert_page_ref",
-          semanticSchema: upsertPageRefOutputSchema,
-          systemPrompt: "Pick the exact target `webPage` `targetPageId` from context.",
-          userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints)}`,
-          config,
-        });
+        llm,
+        toolName: "upsert_page_ref",
+        semanticSchema: upsertPageRefOutputSchema,
+        systemPrompt: "Pick the exact target `webPage` `targetPageId` from context.",
+        userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceFrontendContext(nodes, endpoints)}`,
+        config,
+      });
 
     const targetPage =
       directPage ??
@@ -1425,10 +1425,10 @@ export const upsertBrowserStorageGenerator = defineActionGenerator({
     );
     const parsedExisting = existing
       ? safeParseAuthoritativeNodeData(
-          "browser_storage",
-          existing.data,
-          browserStorageNodeDataSchema,
-        )
+        "browser_storage",
+        existing.data,
+        browserStorageNodeDataSchema,
+      )
       : undefined;
     const webApp = nodes.find((n) => n.type === "webApp");
 
@@ -1840,11 +1840,11 @@ export const upsertStudioTreeGenerator = defineActionGenerator({
       rawRootFrame && typeof rawRootFrame === "object" && !Array.isArray(rawRootFrame)
         ? (rawRootFrame as z.infer<typeof studioDraftNodeSchema>)
         : {
-            name: "Page Root",
-            nodeType: "frame" as const,
-            frameLayout: { display: "stack-v" as const, gap: 16 },
-            children: [],
-          };
+          name: "Page Root",
+          nodeType: "frame" as const,
+          frameLayout: { display: "stack-v" as const, gap: 16 },
+          children: [],
+        };
     return {
       ...(page ? { webPageNodeId: page.id } : intentArgs.webPageNodeId ? { webPageNodeId: intentArgs.webPageNodeId } : {}),
       ...(intentArgs.route ? { route: intentArgs.route } : {}),
@@ -1936,9 +1936,9 @@ export const mutateStudioNodeGenerator = defineActionGenerator({
         const node = rec.node;
         return Boolean(
           node &&
-            typeof node === "object" &&
-            !Array.isArray(node) &&
-            hasNonEmptyStringProp(node, "name"),
+          typeof node === "object" &&
+          !Array.isArray(node) &&
+          hasNonEmptyStringProp(node, "name"),
         );
       }
       case "update": {
@@ -1947,9 +1947,9 @@ export const mutateStudioNodeGenerator = defineActionGenerator({
           hasNonEmptyStringProp(raw, "targetNodeId") &&
           Boolean(
             patch &&
-              typeof patch === "object" &&
-              !Array.isArray(patch) &&
-              Object.keys(patch).length > 0,
+            typeof patch === "object" &&
+            !Array.isArray(patch) &&
+            Object.keys(patch).length > 0,
           )
         );
       }
@@ -2035,10 +2035,10 @@ export const upsertStudioThemeAndComponentsGenerator = defineActionGenerator({
   hasRequiredStructure: (raw) =>
     Boolean(
       raw &&
-        typeof raw === "object" &&
-        ("themeTokens" in raw ||
-          "upsertCustomComponents" in raw ||
-          "removeCustomComponentIds" in raw),
+      typeof raw === "object" &&
+      ("themeTokens" in raw ||
+        "upsertCustomComponents" in raw ||
+        "removeCustomComponentIds" in raw),
     ),
   generate: async (ctx) => {
     const { intentArgs, nodes, llm, config } = ctx;
@@ -2079,13 +2079,13 @@ export const configureWebPageRealtimeAndCleanupGenerator = defineActionGenerator
     hasNonEmptyStringProp(raw, "webPageNodeId") &&
     Boolean(
       raw &&
-        typeof raw === "object" &&
-        ("websocketListeners" in raw ||
-          "webrtcListeners" in raw ||
-          "realtimeConnections" in raw ||
-          "unmountCleanup" in raw ||
-          "websocketEnabled" in raw ||
-          "webrtcEnabled" in raw),
+      typeof raw === "object" &&
+      ("websocketListeners" in raw ||
+        "webrtcListeners" in raw ||
+        "realtimeConnections" in raw ||
+        "unmountCleanup" in raw ||
+        "websocketEnabled" in raw ||
+        "webrtcEnabled" in raw),
     ),
   generate: async (ctx) => {
     const { intentArgs, nodes, endpoints, llm, config } = ctx;
