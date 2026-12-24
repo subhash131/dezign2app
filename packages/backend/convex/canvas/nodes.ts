@@ -178,6 +178,27 @@ export const removeBackendNode = mutation({
     if (studioDoc) {
       await ctx.db.delete(studioDoc._id);
     }
+
+    // Also remove any normalized WebPage sub-resources belonging to this node
+    const webpageTables = [
+      "canvas_webpage_sections",
+      "canvas_webpage_actions",
+      "canvas_webpage_component_bindings",
+      "canvas_webpage_hooks",
+      "canvas_webpage_realtime_connections",
+    ] as const;
+    for (const table of webpageTables) {
+      const rows = await ctx.db
+        .query(table)
+        .withIndex("by_project_node", (q) =>
+          q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+        )
+        .collect();
+      for (const row of rows) {
+        await ctx.db.delete(row._id);
+      }
+    }
+
     await bumpCanvasRevision(ctx, args.projectId);
   },
 });

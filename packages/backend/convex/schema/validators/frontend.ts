@@ -7,6 +7,17 @@ import {
   envVarConvexValidator,
   nodeDependencyItemConvexValidator,
 } from "./shared";
+import { frontendActionStepConvexValidator } from "./frontendSteps";
+
+const baseHookItemConvexValidator = zodToConvex(
+  hookItemSchema.omit({ actionSteps: true, cleanupSteps: true }),
+);
+
+export const hookItemConvexValidator = v.object({
+  ...baseHookItemConvexValidator.fields,
+  actionSteps: v.optional(v.array(frontendActionStepConvexValidator)),
+  cleanupSteps: v.optional(v.array(frontendActionStepConvexValidator)),
+});
 
 // Simulation Case Validator
 export const webPageSimulationCaseValidator = v.object({
@@ -245,7 +256,7 @@ export const webPageEventConvexValidator = v.object({
   uploadMaxFileSizeMb: v.optional(v.number()),
   uploadAcceptedMimeTypes: v.optional(v.union(v.string(), v.array(v.string()))),
   eventType: v.optional(v.string()),
-  actionSteps: v.optional(v.array(v.any())),
+  actionSteps: v.optional(v.array(frontendActionStepConvexValidator)),
   pathParamBindings: v.optional(v.any()),
   queryParamBindings: v.optional(v.any()),
   eventHandlerConfig: v.optional(eventHandlerConfigConvexValidator),
@@ -440,7 +451,7 @@ export const pageSectionConvexValidator = v.object({
       }),
     ),
   ),
-  localHooks: v.optional(v.array(zodToConvex(hookItemSchema))),
+  localHooks: v.optional(v.array(hookItemConvexValidator)),
   componentBindings: v.optional(
     v.array(sectionComponentBindingConvexValidator),
   ),
@@ -538,7 +549,7 @@ export const realtimeConnectionConvexValidator = v.object({
   subscriptionBindings: v.optional(v.array(v.any())),
   pathParamBindings: v.optional(v.record(v.string(), v.string())),
   queryParamBindings: v.optional(v.record(v.string(), v.string())),
-  actionSteps: v.optional(v.array(v.any())),
+  actionSteps: v.optional(v.array(frontendActionStepConvexValidator)),
   isLangGraph: v.optional(v.boolean()),
   langGraphStreamModes: v.optional(v.array(v.string())),
   langGraphStreamingFields: v.optional(v.array(v.string())),
@@ -631,7 +642,7 @@ export const webPageConvexDataValidator = v.object({
   events: v.optional(v.array(webPageEventConvexValidator)),
   sections: v.optional(v.array(pageSectionConvexValidator)),
   stateObjects: v.optional(v.array(pageStateObjectConvexValidator)),
-  localHooks: v.optional(v.array(zodToConvex(hookItemSchema))),
+  localHooks: v.optional(v.array(hookItemConvexValidator)),
   pageStores: v.optional(v.array(v.any())),
   realtimeConnections: v.optional(v.array(realtimeConnectionConvexValidator)),
   websocketEnabled: v.optional(v.boolean()),
@@ -690,7 +701,7 @@ export const webPageConvexDataValidator = v.object({
           }),
         ),
       ),
-      actionSteps: v.optional(v.array(v.any())),
+      actionSteps: v.optional(v.array(frontendActionStepConvexValidator)),
       keepalive: v.optional(v.boolean()),
     }),
   ),

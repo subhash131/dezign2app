@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { baseNodeDataSchema } from "./base";
 import { parameterSchema, parameterInputSchema } from "../shared";
+import { frontendActionStepSchema } from "../frontendSteps";
 
 export const reactHookTypeSchema = z.enum([
   // State Hooks
@@ -61,12 +62,12 @@ export const hookItemSchema = z.object({
   logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
   prompt: z.string().optional(),
   code: z.string().optional(),
-  actionSteps: z.array(z.any()).optional(),
+  actionSteps: z.array(frontendActionStepSchema).optional(),
   hasCleanup: z.boolean().optional(),
   cleanupMode: z.enum(["natural_language", "code", "steps"]).optional(),
   cleanupPrompt: z.string().optional(),
   cleanupCode: z.string().optional(),
-  cleanupSteps: z.array(z.any()).optional(),
+  cleanupSteps: z.array(frontendActionStepSchema).optional(),
   targetEndpointId: z.string().optional(),
   targetEventId: z.string().optional(),
 });

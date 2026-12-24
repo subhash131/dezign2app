@@ -20,6 +20,7 @@ import {
   publishedEventSchema,
   publishedEventInputSchema,
 } from "../events";
+import { frontendActionStepSchema } from "../frontendSteps";
 import {
   baseNodeDataSchema,
   resourceItemSchema,
@@ -336,7 +337,7 @@ export const clientEventInputSchema = z.object({
   uploadMaxFileSizeMb: z.number().optional(),
   uploadAcceptedMimeTypes: z.union([z.string(), z.array(z.string())]).optional(),
   eventType: z.string().optional(),
-  actionSteps: z.array(z.any()).optional(),
+  actionSteps: z.array(frontendActionStepSchema).optional(),
   pathParamBindings: z.any().optional(),
   queryParamBindings: z.any().optional(),
   url: z.string().optional(),
@@ -593,7 +594,7 @@ export const realtimeConnectionSchema = z.object({
   subscriptionBindings: z.array(z.any()).optional().describe("Parameter and auth mappings to establish subscription"),
   pathParamBindings: z.record(z.string(), z.string()).optional().describe("URL path parameter bindings"),
   queryParamBindings: z.record(z.string(), z.string()).optional().describe("URL query parameter bindings"),
-  actionSteps: z.array(z.any()).optional().describe("Sequential action steps to execute on realtime message"),
+  actionSteps: z.array(frontendActionStepSchema).optional().describe("Sequential action steps to execute on realtime message"),
   isLangGraph: z.boolean().optional().describe("Whether this connection is pushed by a LangGraph agent"),
   langGraphStreamModes: z.array(z.string()).optional().describe("Active stream modes configured in LangGraph invoke step"),
   langGraphStreamingFields: z.array(z.string()).optional().describe("Streamed state channels"),
@@ -619,7 +620,7 @@ export const pageUnmountCleanupSchema = z.object({
       }),
     )
     .optional(),
-  actionSteps: z.array(z.any()).optional(),
+  actionSteps: z.array(frontendActionStepSchema).optional(),
   keepalive: z.boolean().optional(),
 });
 
