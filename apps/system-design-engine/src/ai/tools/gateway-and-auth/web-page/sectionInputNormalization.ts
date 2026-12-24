@@ -767,7 +767,12 @@ export function normalizeUpsertWebPageSectionInput(raw: unknown): unknown {
   return next;
 }
 
-const frontendFieldSourceInputSchema = z.object({ kind: z.string() }).passthrough();
+const frontendFieldSourceInputSchema = z
+  .object({ kind: z.string() })
+  .passthrough()
+  .describe(
+    "Value mapping source. Kinds: 'state_var' ({ kind: 'state_var', stateKey, sourceType: 'local' | 'store', storeName? }) to read bound local useState hooks or Zustand store fields (use for submit/auth/API steps); 'event_target' ({ kind: 'event_target', targetRef: 'currentTarget' | 'target' | 'event', propPath }) ONLY for DOM event/element properties during change/input/keydown (e.g. propPath: 'value', 'checked', 'dataset.id', 'key') or 'formData.<field>' on uncontrolled <form> submit (NEVER e.currentTarget.email); 'prev_response' ({ kind: 'prev_response', stepId, fieldPath }); 'literal' ({ kind: 'literal', value }); 'route_param' | 'query_param' ({ paramName }); 'local_storage' | 'session_storage' ({ key }).",
+  );
 
 const functionSchemaFieldInputSchema = z.object({
   id: z.string().optional(),
@@ -997,10 +1002,26 @@ export const webPageActionStepInputSchema = webPageActionLeafStepInputSchema.ext
     ])
     .optional(),
   authProvider: z.string().optional(),
-  authEmailSource: frontendFieldSourceInputSchema.optional(),
-  authPasswordSource: frontendFieldSourceInputSchema.optional(),
-  authNameSource: frontendFieldSourceInputSchema.optional(),
-  authOrgIdSource: frontendFieldSourceInputSchema.optional(),
+  authEmailSource: frontendFieldSourceInputSchema
+    .optional()
+    .describe(
+      "Email source for signInWithEmail/signUpWithEmail. Bind to form hook/state via { kind: 'state_var', stateKey: 'email', sourceType: 'local' } (or sourceType: 'store' + storeName). Do NOT use event_target e.currentTarget.email.",
+    ),
+  authPasswordSource: frontendFieldSourceInputSchema
+    .optional()
+    .describe(
+      "Password source for signInWithEmail/signUpWithEmail. Bind to form hook/state via { kind: 'state_var', stateKey: 'password', sourceType: 'local' } (or sourceType: 'store' + storeName). Do NOT use event_target e.currentTarget.password.",
+    ),
+  authNameSource: frontendFieldSourceInputSchema
+    .optional()
+    .describe(
+      "Display name source for signUpWithEmail. Bind to form hook/state via { kind: 'state_var', stateKey: 'name', sourceType: 'local' } (or sourceType: 'store' + storeName).",
+    ),
+  authOrgIdSource: frontendFieldSourceInputSchema
+    .optional()
+    .describe(
+      "Organization ID source for setActiveOrg/leaveOrg (e.g. { kind: 'state_var', stateKey: 'organizationId', sourceType: 'store' } or route_param/prev_response).",
+    ),
   authCallbackUrl: z.string().optional(),
   authOutputVariable: z.string().optional(),
   enableOnExecuting: z.boolean().optional(),

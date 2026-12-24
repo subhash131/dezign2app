@@ -1313,6 +1313,61 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(warnings.some((w) => w.includes('invalid triggerEvent "add SignInForm"'))).toBe(true);
   });
 
+  it("flags signInWithEmail auth steps that map authEmailSource/authPasswordSource to e.currentTarget.email/password", async () => {
+    const { auditAuthWebPageStructure } = await import(
+      "../tools/gateway-and-auth/web-page/authPageGuard"
+    );
+    const warnings = auditAuthWebPageStructure({
+      id: "page-login",
+      type: "webPage",
+      data: {
+        label: "/login",
+        route: "/login",
+        accessType: "public",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Content",
+            localHooks: [
+              { id: "h-1", name: "email", hookType: "useState" },
+              { id: "h-2", name: "password", hookType: "useState" },
+            ],
+            actions: [
+              {
+                id: "act-1",
+                name: "handleLoginSubmit",
+                event: "submit",
+                actionSteps: [
+                  {
+                    id: "astep-1",
+                    order: 1,
+                    type: "auth",
+                    authOperation: "signInWithEmail",
+                    authEmailSource: {
+                      kind: "event_target",
+                      targetRef: "currentTarget",
+                      propPath: "email",
+                    },
+                    authPasswordSource: {
+                      kind: "event_target",
+                      targetRef: "currentTarget",
+                      propPath: "password",
+                    },
+                    onSuccessSteps: [{ id: "nav-1", order: 1, type: "navigation", targetRoute: "/chat" }],
+                    onErrorSteps: [{ id: "not-1", order: 1, type: "notification", notifyMessage: "Failed" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(warnings.some((w) => w.includes("authEmailSource") && w.includes("e.currentTarget.email"))).toBe(true);
+    expect(warnings.some((w) => w.includes("authPasswordSource") && w.includes("e.currentTarget.password"))).toBe(true);
+  });
+
   it("resolves raw hook UUIDs in buildSectionComponents into local hook variable names and hook source IDs", async () => {
     const { buildSectionComponents } = await import(
       "../tools/gateway-and-auth/web-page/upsertWebPageSectionTool"

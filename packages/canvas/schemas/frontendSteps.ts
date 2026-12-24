@@ -2,41 +2,53 @@ import { z } from "zod";
 
 export const eventTargetRefSchema = z.enum(["currentTarget", "target", "event"]);
 
-export const frontendFieldSourceSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("literal"), value: z.string() }),
-  z.object({
-    kind: z.literal("state_var"),
-    stateKey: z.string(),
-    sourceType: z.enum(["store", "local"]).optional(),
-    storeNodeId: z.string().optional(),
-    storeName: z.string().optional(),
-    fieldPath: z.string().optional(),
-  }),
-  z.object({
-    kind: z.literal("prev_response"),
-    stepId: z.string(),
-    fieldPath: z.string(),
-  }),
-  z.object({ kind: z.literal("user_input"), fieldName: z.string() }),
-  z.object({ kind: z.literal("route_param"), paramName: z.string() }),
-  z.object({ kind: z.literal("query_param"), paramName: z.string() }),
-  z.object({ kind: z.literal("session_storage"), key: z.string() }),
-  z.object({
-    kind: z.literal("event_target"),
-    targetRef: eventTargetRefSchema.optional(),
-    propPath: z.string(),
-  }),
-  z.object({ kind: z.literal("local_storage"), key: z.string() }),
-  z.object({ kind: z.literal("cookie"), cookieName: z.string() }),
-  z.object({
-    kind: z.literal("auth_token"),
-    tokenType: z.enum(["session", "cookie", "local_storage"]).optional(),
-  }),
-  z.object({
-    kind: z.literal("realtime_payload"),
-    fieldPath: z.string().optional(),
-  }),
-]);
+export const frontendFieldSourceSchema = z
+  .discriminatedUnion("kind", [
+    z.object({ kind: z.literal("literal"), value: z.string() }),
+    z
+      .object({
+        kind: z.literal("state_var"),
+        stateKey: z.string(),
+        sourceType: z.enum(["store", "local"]).optional(),
+        storeNodeId: z.string().optional(),
+        storeName: z.string().optional(),
+        fieldPath: z.string().optional(),
+      })
+      .describe(
+        "Read from a React local hook (sourceType: 'local') or Zustand store field (sourceType: 'store', storeName). Use for form submit/auth/API steps reading bound state like email or password.",
+      ),
+    z.object({
+      kind: z.literal("prev_response"),
+      stepId: z.string(),
+      fieldPath: z.string(),
+    }),
+    z.object({ kind: z.literal("user_input"), fieldName: z.string() }),
+    z.object({ kind: z.literal("route_param"), paramName: z.string() }),
+    z.object({ kind: z.literal("query_param"), paramName: z.string() }),
+    z.object({ kind: z.literal("session_storage"), key: z.string() }),
+    z
+      .object({
+        kind: z.literal("event_target"),
+        targetRef: eventTargetRefSchema.optional(),
+        propPath: z.string(),
+      })
+      .describe(
+        "Read a DOM element/event property on change/input/keydown (e.g. propPath: 'value', 'checked', 'dataset.id', 'key') or 'formData.<field>' on uncontrolled <form> submit — never e.currentTarget.<fieldName>.",
+      ),
+    z.object({ kind: z.literal("local_storage"), key: z.string() }),
+    z.object({ kind: z.literal("cookie"), cookieName: z.string() }),
+    z.object({
+      kind: z.literal("auth_token"),
+      tokenType: z.enum(["session", "cookie", "local_storage"]).optional(),
+    }),
+    z.object({
+      kind: z.literal("realtime_payload"),
+      fieldPath: z.string().optional(),
+    }),
+  ])
+  .describe(
+    "Value mapping source: use 'state_var' for local useState hooks / Zustand store fields (e.g. email/password on submit), 'event_target' only for DOM event/element properties (value, checked, dataset.*, key, or formData.*), 'prev_response' for prior step output, or 'literal' for constants.",
+  );
 
 export const bindingSlotSchema = z.enum([
   "header",
@@ -319,10 +331,26 @@ function createFrontendActionStepSchema(depth: number): z.ZodTypeAny {
         ])
         .optional(),
       authProvider: z.string().optional(),
-      authEmailSource: frontendFieldSourceSchema.optional(),
-      authPasswordSource: frontendFieldSourceSchema.optional(),
-      authNameSource: frontendFieldSourceSchema.optional(),
-      authOrgIdSource: frontendFieldSourceSchema.optional(),
+      authEmailSource: frontendFieldSourceSchema
+        .optional()
+        .describe(
+          "Email value source for signInWithEmail/signUpWithEmail (typically { kind: 'state_var', stateKey: 'email', sourceType: 'local' } or 'store'; never event_target e.currentTarget.email).",
+        ),
+      authPasswordSource: frontendFieldSourceSchema
+        .optional()
+        .describe(
+          "Password value source for signInWithEmail/signUpWithEmail (typically { kind: 'state_var', stateKey: 'password', sourceType: 'local' } or 'store'; never event_target e.currentTarget.password).",
+        ),
+      authNameSource: frontendFieldSourceSchema
+        .optional()
+        .describe(
+          "Display name value source for signUpWithEmail (typically { kind: 'state_var', stateKey: 'name', sourceType: 'local' } or 'store').",
+        ),
+      authOrgIdSource: frontendFieldSourceSchema
+        .optional()
+        .describe(
+          "Organization ID value source for setActiveOrg/leaveOrg (e.g. state_var, route_param, or prev_response).",
+        ),
       authCallbackUrl: z.string().optional(),
       authOutputVariable: z.string().optional(),
       enableOnExecuting: z.boolean().optional(),

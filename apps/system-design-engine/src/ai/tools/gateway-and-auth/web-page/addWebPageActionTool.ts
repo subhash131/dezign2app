@@ -232,15 +232,15 @@ const addWebPageActionSchema = z.object({
   authEmailSource: z
     .union([z.string(), z.object({ kind: z.string() }).passthrough()])
     .optional()
-    .describe("Email field variable name or source object for signInWithEmail/signUpWithEmail (e.g. 'email'; raw hook UUIDs are auto-resolved)"),
+    .describe("Email field variable name or state_var source object for signInWithEmail/signUpWithEmail (e.g. 'email' or { kind: 'state_var', stateKey: 'email', sourceType: 'local' }; do NOT use event_target e.currentTarget.email)"),
   authPasswordSource: z
     .union([z.string(), z.object({ kind: z.string() }).passthrough()])
     .optional()
-    .describe("Password field variable name or source object for signInWithEmail/signUpWithEmail (e.g. 'password'; raw hook UUIDs are auto-resolved)"),
+    .describe("Password field variable name or state_var source object for signInWithEmail/signUpWithEmail (e.g. 'password' or { kind: 'state_var', stateKey: 'password', sourceType: 'local' }; do NOT use event_target e.currentTarget.password)"),
   authNameSource: z
     .union([z.string(), z.object({ kind: z.string() }).passthrough()])
     .optional()
-    .describe("Name field variable name or source object for signUpWithEmail (e.g. 'name')"),
+    .describe("Name field variable name or state_var source object for signUpWithEmail (e.g. 'name' or { kind: 'state_var', stateKey: 'name', sourceType: 'local' })"),
   onSuccess: z
     .string()
     .optional()

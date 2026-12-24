@@ -904,4 +904,71 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
       }),
     ).rejects.toThrow(/Convex upsertWebPageAction failed.*nodeId=page-login.*actionName=handleLoginSubmit/);
   });
+
+  it("repairs invalid event_target (e.currentTarget.email / password) and identifier literal auth sources to state_var while preserving formData", () => {
+    const steps = enrichActionSteps(
+      [
+        {
+          type: "auth",
+          authOperation: "signInWithEmail",
+          authEmailSource: { kind: "event_target", targetRef: "currentTarget", propPath: "email" },
+          authPasswordSource: { kind: "event_target", targetRef: "currentTarget", propPath: "password" },
+        },
+        {
+          type: "auth",
+          authOperation: "signUpWithEmail",
+          authEmailSource: { kind: "literal", value: "email" },
+          authPasswordSource: { kind: "literal", value: "password" },
+          authNameSource: { kind: "event_target", targetRef: "currentTarget", propPath: "formData.name" },
+        },
+      ],
+      {
+        nodes: [
+          ...mockNodes,
+          {
+            id: "store-auth",
+            type: "state_store",
+            data: {
+              storeName: "useAuthFormStore",
+              fields: [{ id: "f-pass", name: "password", type: "string" }],
+            },
+          },
+        ],
+        endpoints: [],
+        sectionStates: [],
+        sectionLocalHooks: [{ id: "h-email", name: "email", hookType: "useState" }],
+      },
+    );
+
+    expect(steps[0]?.authEmailSource).toEqual({
+      kind: "state_var",
+      stateKey: "email",
+      sourceType: "local",
+    });
+    expect(steps[0]?.authPasswordSource).toEqual({
+      kind: "state_var",
+      stateKey: "password",
+      sourceType: "store",
+      storeNodeId: "store-auth",
+      storeName: "useAuthFormStore",
+    });
+
+    expect(steps[1]?.authEmailSource).toEqual({
+      kind: "state_var",
+      stateKey: "email",
+      sourceType: "local",
+    });
+    expect(steps[1]?.authPasswordSource).toEqual({
+      kind: "state_var",
+      stateKey: "password",
+      sourceType: "store",
+      storeNodeId: "store-auth",
+      storeName: "useAuthFormStore",
+    });
+    expect(steps[1]?.authNameSource).toEqual({
+      kind: "event_target",
+      targetRef: "currentTarget",
+      propPath: "formData.name",
+    });
+  });
 });

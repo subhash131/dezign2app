@@ -167,6 +167,145 @@ export function configureApiCallStep(
   };
 }
 
+function findMatchingAuthStateVar(
+  candidates: readonly string[],
+  ctx: EnrichFrontendStepContext,
+): FrontendFieldSource | undefined {
+  const normalizedCandidates = candidates
+    .map((c) => c.trim().toLowerCase())
+    .filter(Boolean);
+  if (normalizedCandidates.length === 0) return undefined;
+
+  const allLocalHooks = [
+    ...(ctx.sectionLocalHooks ?? []),
+    ...(ctx.pageLocalHooks ?? []),
+  ];
+  for (const cand of normalizedCandidates) {
+    const matchedHook = allLocalHooks.find(
+      (h) =>
+        h.id === cand ||
+        h.name.trim().toLowerCase() === cand ||
+        h.name.trim().replace(/^use(?=[A-Z_])/, "").toLowerCase() === cand,
+    );
+    if (matchedHook) {
+      const cleanKey = matchedHook.name.trim().replace(/^use(?=[A-Z_])/, "");
+      const stateKey =
+        cleanKey && cleanKey !== matchedHook.name.trim()
+          ? cleanKey.charAt(0).toLowerCase() + cleanKey.slice(1)
+          : matchedHook.name.trim();
+      return {
+        kind: "state_var",
+        stateKey,
+        sourceType: "local",
+      };
+    }
+  }
+
+  for (const cand of normalizedCandidates) {
+    const matchedState = (ctx.sectionStates ?? []).find(
+      (s) => typeof s.name === "string" && s.name.trim().toLowerCase() === cand,
+    ) as
+      | { id?: string; name?: string; storeNodeId?: string; storeId?: string; storeName?: string }
+      | undefined;
+    if (matchedState?.name) {
+      const storeNodeId = matchedState.storeNodeId || matchedState.storeId;
+      return {
+        kind: "state_var",
+        stateKey: matchedState.name,
+        sourceType: storeNodeId || matchedState.storeName ? "store" : "local",
+        ...(storeNodeId ? { storeNodeId } : {}),
+        ...(matchedState.storeName ? { storeName: matchedState.storeName } : {}),
+      };
+    }
+  }
+
+  for (const node of ctx.nodes) {
+    if (node.type !== "state_store") continue;
+    const fields = Array.isArray(node.data?.fields)
+      ? (node.data.fields as Array<{ name?: string }>)
+      : [];
+    const storeName = String(node.data?.storeName || node.data?.label || "").trim();
+    for (const cand of normalizedCandidates) {
+      const matchedField = fields.find(
+        (f) => typeof f.name === "string" && f.name.trim().toLowerCase() === cand,
+      );
+      if (matchedField?.name) {
+        return {
+          kind: "state_var",
+          stateKey: matchedField.name,
+          sourceType: "store",
+          storeNodeId: node.id,
+          ...(storeName ? { storeName } : {}),
+        };
+      }
+    }
+  }
+
+  return undefined;
+}
+
+const AUTH_DOM_EVENT_PROP_RE = /^(?:formData\.|dataset\.|aria-|value$|checked$|files$|id$|name$|type$)/i;
+
+function normalizeAuthFieldSource(
+  source: FieldSourceLike | undefined,
+  defaultFieldNames: readonly string[],
+  ctx: EnrichFrontendStepContext,
+): FrontendFieldSource | undefined {
+  if (!source || typeof source !== "object") return source as FrontendFieldSource | undefined;
+
+  if (source.kind === "local_hook" || source.kind === "hook") {
+    const rawName =
+      typeof source.hookName === "string" && source.hookName.trim()
+        ? source.hookName.trim()
+        : typeof source.hookId === "string" && source.hookId.trim()
+          ? source.hookId.trim()
+          : "";
+    return (
+      findMatchingAuthStateVar(
+        rawName ? [rawName, ...defaultFieldNames] : defaultFieldNames,
+        ctx,
+      ) ?? {
+        kind: "state_var",
+        stateKey: rawName || defaultFieldNames[0] || "",
+        sourceType: "local",
+      }
+    );
+  }
+
+  // Repair invalid `event_target` mappings like `e.currentTarget.email` / `e.currentTarget.password`
+  // on auth submit/click steps, while preserving intentional `formData.<field>` bindings.
+  if (source.kind === "event_target") {
+    const rawProp = typeof source.propPath === "string" ? source.propPath.trim() : "";
+    if (!rawProp.startsWith("formData.")) {
+      const matched = findMatchingAuthStateVar(
+        rawProp ? [rawProp, ...defaultFieldNames] : defaultFieldNames,
+        ctx,
+      );
+      if (matched) return matched;
+      if (rawProp && !AUTH_DOM_EVENT_PROP_RE.test(rawProp)) {
+        const normalizedKey = rawProp.includes(".") ? rawProp.split(".").pop() || rawProp : rawProp;
+        return {
+          kind: "state_var",
+          stateKey: normalizedKey,
+          sourceType: "local",
+        };
+      }
+    }
+  }
+
+  // Resolve shorthand literal identifier strings (e.g. "email" / "password") when a matching hook/state exists.
+  if (source.kind === "literal") {
+    const rawVal =
+      source.value === undefined || source.value === null ? "" : String(source.value).trim();
+    if (rawVal && /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(rawVal)) {
+      const matched = findMatchingAuthStateVar([rawVal], ctx);
+      if (matched) return matched;
+    }
+  }
+
+  return normalizeFrontendFieldSource(source, ctx);
+}
+
 export function configureAuthActionStep(
   step: FrontendActionStepLike,
   ctx: EnrichFrontendStepContext,
@@ -180,10 +319,18 @@ export function configureAuthActionStep(
   const hasExecutingSteps = Array.isArray(step.onExecutingSteps) && step.onExecutingSteps.length > 0;
   const hasSuccessSteps = Array.isArray(step.onSuccessSteps) && step.onSuccessSteps.length > 0;
   const hasErrorSteps = Array.isArray(step.onErrorSteps) && step.onErrorSteps.length > 0;
-  const authEmailSource = normalizeFrontendFieldSource(step.authEmailSource, ctx);
-  const authPasswordSource = normalizeFrontendFieldSource(step.authPasswordSource, ctx);
-  const authNameSource = normalizeFrontendFieldSource(step.authNameSource, ctx);
-  const authOrgIdSource = normalizeFrontendFieldSource(step.authOrgIdSource, ctx);
+  const authEmailSource = normalizeAuthFieldSource(step.authEmailSource, ["email"], ctx);
+  const authPasswordSource = normalizeAuthFieldSource(step.authPasswordSource, ["password"], ctx);
+  const authNameSource = normalizeAuthFieldSource(
+    step.authNameSource,
+    ["name", "displayName", "fullName"],
+    ctx,
+  );
+  const authOrgIdSource = normalizeAuthFieldSource(
+    step.authOrgIdSource,
+    ["organizationId", "orgId"],
+    ctx,
+  );
 
   return {
     ...step,
