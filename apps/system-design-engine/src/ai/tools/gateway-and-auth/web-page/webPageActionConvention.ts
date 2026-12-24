@@ -1,45 +1,20 @@
-const VALID_WEBPAGE_TRIGGER_EVENTS = [
-  "click",
-  "submit",
-  "change",
-  "input",
-  "onMount",
-  "unmount",
-  "effect",
-  "interval",
-  "paramChange",
-  "visibilityChange",
-  "beforeUnload",
-  "focus",
-  "blur",
-  "hover",
-  "drag",
-  "dblclick",
-  "keydown",
-  "keyup",
-  "mouseenter",
-  "mouseleave",
-  "navigateToPage",
-  "sse",
-  "websocket",
-  "webrtc",
-  "polling",
-] as const;
+import { WEB_PAGE_EVENTS, type WebPageEventType } from "@workspace/canvas";
 
-const VALID_TRIGGER_EVENT_SET = new Set<string>(VALID_WEBPAGE_TRIGGER_EVENTS);
-
-const TRIGGER_EVENT_ALIASES: Record<string, string> = {
+const TRIGGER_EVENT_ALIASES: Record<string, WebPageEventType> = {
   onclick: "click",
   "on click": "click",
   onsubmit: "submit",
   "on submit": "submit",
   onchange: "change",
   "on change": "change",
-  oninput: "input",
-  "on input": "input",
+  input: "change",
+  oninput: "change",
+  "on input": "change",
   mount: "onMount",
   onmount: "onMount",
   "on mount": "onMount",
+  pageload: "onMount",
+  "page load": "onMount",
   onunmount: "unmount",
   "on unmount": "unmount",
   oneffect: "effect",
@@ -109,13 +84,14 @@ export const WEBPAGE_ACTION_NAMING_CONVENTION = `**ACTION NAMING CONVENTION (STR
  */
 export function normalizeWebPageActionTriggerEvent(
   rawEvent: string | undefined,
-): string | undefined {
+): WebPageEventType | undefined {
   if (!rawEvent) return undefined;
   const trimmed = rawEvent.trim();
   if (!trimmed) return undefined;
-  if (VALID_TRIGGER_EVENT_SET.has(trimmed)) return trimmed;
+  const exact = WEB_PAGE_EVENTS.find((valid) => valid === trimmed);
+  if (exact) return exact;
   const lower = trimmed.toLowerCase();
-  for (const valid of VALID_WEBPAGE_TRIGGER_EVENTS) {
+  for (const valid of WEB_PAGE_EVENTS) {
     if (valid.toLowerCase() === lower) return valid;
   }
   return TRIGGER_EVENT_ALIASES[lower];
@@ -226,12 +202,12 @@ export function resolveWebPageActionTriggerEvent(params: {
   actionSteps?: ReadonlyArray<Record<string, unknown>>;
   hasHookOrStateIntent?: boolean;
   authOperation?: string;
-}): string {
+}): WebPageEventType {
   const normalizedExplicit = normalizeWebPageActionTriggerEvent(params.rawEvent);
   const normalizedPrev = normalizeWebPageActionTriggerEvent(params.prevEvent);
   const candidate = normalizedExplicit ?? normalizedPrev;
 
-  if (candidate === "change" || candidate === "input") {
+  if (candidate === "change") {
     return candidate;
   }
 
@@ -276,9 +252,6 @@ export function isCanonicalWebPageActionName(
   const normalizedEvent = normalizeWebPageActionTriggerEvent(event) || "click";
   if (normalizedEvent === "change") {
     return /^handle[A-Z][A-Za-z0-9]*Change$/.test(trimmed);
-  }
-  if (normalizedEvent === "input") {
-    return /^handle[A-Z][A-Za-z0-9]*(?:Input|Change)$/.test(trimmed);
   }
   if (normalizedEvent === "submit") {
     return /^handle(?:[A-Z][A-Za-z0-9]*)?Submit$/.test(trimmed);

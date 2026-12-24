@@ -1,4 +1,5 @@
 import type { JSONValue } from "./canvas-core";
+import type { WebPageEventType } from "../graph-rules";
 import type { BackendNodeType, BackendNode } from "./nodes";
 import type { BackendEdgeType, BackendEdge } from "./edges";
 import type { StudioFrameNode } from "./studio";
@@ -1033,7 +1034,7 @@ export interface MountConfig {
 export type UIEventItem = {
   id: string;
   name: string;
-  event?: string;
+  event?: WebPageEventType | (string & {});
   url?: string;
   method?: string;
   schema?: string;

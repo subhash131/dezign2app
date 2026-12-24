@@ -16,7 +16,6 @@ import {
 } from "@workspace/ui/components/select";
 import {
   WEB_PAGE_EVENTS,
-  PAGE_LIFECYCLE_EVENTS,
   PAGE_EFFECT_EVENTS,
   UI_INTERACTION_EVENTS,
   CANVAS_ROW_HANDLE_CLASS,
@@ -629,16 +628,6 @@ export const SectionActionRow = ({
                   <SelectItem value="onMount" className="text-xs">
                     onMount
                   </SelectItem>
-                  {editEvent === "mount" && (
-                    <SelectItem value="mount" className="text-xs">
-                      onMount (mount)
-                    </SelectItem>
-                  )}
-                  {editEvent === "pageLoad" && (
-                    <SelectItem value="pageLoad" className="text-xs">
-                      onMount (pageLoad)
-                    </SelectItem>
-                  )}
                   <SelectItem value="unmount" className="text-xs">
                     unmount
                   </SelectItem>
@@ -682,8 +671,10 @@ export const SectionActionRow = ({
             setIsEditing(true);
             setEditName(action.name || "");
             const evt = action.event || "click";
-            const isStandard = isStandardWebPageEvent(evt);
-            setEditEvent(isStandard ? evt : "click");
+            const normalizedEvt =
+              evt === "mount" || evt === "pageLoad" ? "onMount" : evt;
+            const isStandard = isStandardWebPageEvent(normalizedEvt);
+            setEditEvent(isStandard ? normalizedEvt : "click");
           }}
         >
           <div className="flex flex-col gap-1 overflow-hidden">

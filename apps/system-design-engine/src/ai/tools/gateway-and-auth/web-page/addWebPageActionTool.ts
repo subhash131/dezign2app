@@ -1,6 +1,7 @@
 import { tool } from "@langchain/core/tools";
 import { logger } from "@workspace/logger";
 import {
+  WEB_PAGE_EVENTS,
   generateCanvasId,
   getWebPageActionInHandle,
   getWebPageActionOutHandle,
@@ -32,7 +33,10 @@ import {
   pickNonEmptyString,
   stripNullishFields,
 } from "./sectionInputNormalization";
-import { resolveWebPageActionTriggerEvent } from "./webPageActionConvention";
+import {
+  normalizeWebPageActionTriggerEvent,
+  resolveWebPageActionTriggerEvent,
+} from "./webPageActionConvention";
 
 function normalizeAddWebPageActionInput(raw: unknown): unknown {
   if (!isPlainObject(raw)) return raw;
@@ -53,7 +57,9 @@ function normalizeAddWebPageActionInput(raw: unknown): unknown {
   if (actionName) next.actionName = actionName;
 
   const triggerEvent = pickNonEmptyString(next.event, next.trigger, next.eventName, next.on);
-  if (triggerEvent) next.event = triggerEvent;
+  if (triggerEvent) {
+    next.event = normalizeWebPageActionTriggerEvent(triggerEvent) ?? triggerEvent;
+  }
 
   const buttonLabel = pickNonEmptyString(next.buttonLabel, next.label);
   if (buttonLabel) next.buttonLabel = buttonLabel;
@@ -92,10 +98,10 @@ const addWebPageActionSchema = z.object({
       "Canonical camelCase action name (`handle<Subject><Event>`), e.g. 'handleNameChange', 'handleSubmit', 'handleDeleteClick', 'handleMount'",
     ),
   event: z
-    .string()
+    .enum(WEB_PAGE_EVENTS)
     .optional()
     .describe(
-      "Trigger event: 'click', 'submit', 'change', 'input', 'onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'focus', 'blur', 'hover', 'drag', 'dblclick', 'keydown', 'keyup', 'mouseenter', 'mouseleave', 'navigateToPage'",
+      "Trigger event: 'click', 'submit', 'change', 'onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'focus', 'blur', 'hover', 'drag', 'dblclick', 'keydown', 'keyup', 'mouseenter', 'mouseleave', 'navigateToPage'",
     ),
   buttonLabel: z
     .string()

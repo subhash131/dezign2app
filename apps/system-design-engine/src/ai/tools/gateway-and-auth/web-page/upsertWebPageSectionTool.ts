@@ -931,7 +931,7 @@ export function buildSectionComponents(
       /^(?:input|textarea|select|checkbox|switch|radio|slider)$/i.test(comp.component);
     const resolvedTriggerEvent =
       isInputControl &&
-      (matchedAction?.event === "change" || matchedAction?.event === "input") &&
+      matchedAction?.event === "change" &&
       (!comp.triggerEvent || comp.triggerEvent === "click")
         ? matchedAction.event
         : comp.triggerEvent || matchedAction?.event;

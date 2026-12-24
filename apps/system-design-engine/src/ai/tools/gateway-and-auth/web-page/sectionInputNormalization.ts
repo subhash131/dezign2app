@@ -3,6 +3,7 @@ import {
   reactHookTypeSchema,
 } from "@workspace/canvas";
 import { z } from "zod";
+import { WEB_PAGE_EVENTS } from "@workspace/canvas";
 import { isPlainObject, pickNonEmptyString, stripNullishFields } from "../helpers";
 import { normalizeWebPageActionTriggerEvent } from "./webPageActionConvention";
 
@@ -846,10 +847,10 @@ export const webPageActionInputSchema = z.object({
       "Canonical camelCase action name (`handle<Subject><Event>`), e.g. 'handleNameChange', 'handleSubmit', 'handleLoginSubmit', 'handleDeleteClick', 'handleMount'",
     ),
   event: z
-    .string()
+    .enum(WEB_PAGE_EVENTS)
     .optional()
     .describe(
-      "Trigger: 'click', 'submit', 'change', 'input', 'onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'focus', 'blur', 'hover', 'drag', 'dblclick', 'keydown', 'keyup', 'mouseenter', 'mouseleave', 'navigateToPage', 'sse', 'websocket', 'webrtc', 'polling'",
+      "Trigger event: 'click', 'submit', 'change', 'onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'focus', 'blur', 'hover', 'drag', 'dblclick', 'keydown', 'keyup', 'mouseenter', 'mouseleave', 'navigateToPage'",
     ),
   description: z.string().optional(),
   navigationType: z.enum(["link", "router"]).optional(),

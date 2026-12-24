@@ -15,6 +15,7 @@ import {
 } from "./sectionInputNormalization";
 import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import { buildSectionComponents } from "./upsertWebPageSectionTool";
+import { normalizeWebPageActionTriggerEvent } from "./webPageActionConvention";
 
 export const upsertWebPageComponentBaseSchema = webPageComponentBindingInputSchema.extend({
   webPageNodeId: z
@@ -147,7 +148,10 @@ export const upsertWebPageComponentTool = tool(
       prevActions.map((act) => ({
         id: String(act.id || ""),
         name: String(act.name || ""),
-        event: String(act.event || "click"),
+        event:
+          normalizeWebPageActionTriggerEvent(
+            typeof act.event === "string" ? act.event : undefined,
+          ) ?? "click",
         actionSteps: [],
       })),
       [...sectionLocalHooks, ...pageLocalHooks],

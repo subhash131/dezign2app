@@ -12,9 +12,9 @@ import type { MountConfig, EventTimingConfig, EventHandlerConfig } from "@worksp
 import {
   Endpoint,
   WEB_PAGE_EVENTS,
-  PAGE_LIFECYCLE_EVENTS,
   PAGE_EFFECT_EVENTS,
   UI_INTERACTION_EVENTS,
+  type WebPageEventType,
 } from "@workspace/canvas";
 import {
   EventNavigationSection,
@@ -28,7 +28,6 @@ import {
   getClientOnlySsrBlockers,
   formatSsrDisabledReason,
 } from "./web-page-event-config/ssrCompatibility";
-import { ActionFlowCombobox } from "./web-page-event-config/action-flow";
 import { useWebPageConnectedContext } from "./web-page-config/hooks/useWebPageConnectedContext";
 import { ActionStepItem } from "./web-page-event-config/TargetEndpointSection";
 import { isStorageRefNode } from "@/lib/stores/backendCanvas/edge/utils";
@@ -46,10 +45,6 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import {
-  Radio,
-  Wifi,
-  Video,
-  RefreshCw,
   Layers,
   Zap,
   Play,
@@ -69,19 +64,11 @@ interface EventTriggerExplanation {
   description: string;
 }
 
-const EVENT_TRIGGER_DESCRIPTIONS: Record<string, EventTriggerExplanation> = {
+const EVENT_TRIGGER_DESCRIPTIONS: Record<WebPageEventType, EventTriggerExplanation> = {
   // Page Lifecycle
   onMount: {
     title: "On Component Mount",
     description: "Triggers once when the page loads in the browser (or pre-renders on the server if SSR is enabled).",
-  },
-  mount: {
-    title: "On Component Mount",
-    description: "Triggers once when the page loads in the browser (or pre-renders on the server if SSR is enabled).",
-  },
-  pageLoad: {
-    title: "On Page Load",
-    description: "Triggers on initial page load to fetch initial data and populate stores.",
   },
   unmount: {
     title: "On Unmount",
@@ -115,7 +102,7 @@ const EVENT_TRIGGER_DESCRIPTIONS: Record<string, EventTriggerExplanation> = {
     title: "On Element Click",
     description: "Triggers when the user clicks or taps on this element or button.",
   },
-  doubleClick: {
+  dblclick: {
     title: "On Double Click",
     description: "Triggers when the user quickly double-clicks on this element.",
   },
@@ -127,10 +114,6 @@ const EVENT_TRIGGER_DESCRIPTIONS: Record<string, EventTriggerExplanation> = {
     title: "On Value Change",
     description: "Triggers when the input, select, or checkbox value changes.",
   },
-  input: {
-    title: "On Value Input",
-    description: "Triggers synchronously on every keystroke or character input.",
-  },
   focus: {
     title: "On Element Focus",
     description: "Triggers when the user focuses or clicks into this field.",
@@ -139,25 +122,29 @@ const EVENT_TRIGGER_DESCRIPTIONS: Record<string, EventTriggerExplanation> = {
     title: "On Element Blur",
     description: "Triggers when this field loses focus as the user moves away.",
   },
-  mouseEnter: {
+  hover: {
+    title: "On Hover",
+    description: "Triggers when the pointer hovers over this element.",
+  },
+  drag: {
+    title: "On Drag",
+    description: "Triggers while the user drags this element.",
+  },
+  mouseenter: {
     title: "On Mouse Enter (Hover)",
     description: "Triggers when the mouse pointer moves over this element.",
   },
-  mouseLeave: {
+  mouseleave: {
     title: "On Mouse Leave",
     description: "Triggers when the mouse pointer moves out of this element.",
   },
-  keyDown: {
+  keydown: {
     title: "On Key Down",
     description: "Triggers when the user presses a physical key on the keyboard.",
   },
-  keyUp: {
+  keyup: {
     title: "On Key Up",
     description: "Triggers when the user releases a key on the keyboard.",
-  },
-  scroll: {
-    title: "On Container Scroll",
-    description: "Triggers as the user scrolls within this element or container.",
   },
   navigateToPage: {
     title: "On Page Navigation",
@@ -307,10 +294,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   >(item?.navigationCondition || "direct");
   const [condCode, setCondCode] = useState(item?.conditionCode || "");
 
-  const [sseConfig, setSseConfig] = useState(item?.sseConfig || {});
-  const [wsConfig, setWsConfig] = useState(item?.wsConfig || {});
-  const [webRtcConfig, setWebRtcConfig] = useState(item?.webRtcConfig || {});
-  const [pollingConfig, setPollingConfig] = useState(item?.pollingConfig || {});
   const [intervalConfig, setIntervalConfig] = useState(
     item?.intervalConfig || { intervalMs: 5000, runImmediately: true },
   );
@@ -346,16 +329,14 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   useEffect(() => {
     if (item) {
       setEventName(item.name || "");
-      const evt = item.event || "click";
+      const rawEvt = item.event || "click";
+      const evt =
+        rawEvt === "mount" || rawEvt === "pageLoad" ? "onMount" : rawEvt;
       const isStd = EVENT_OPTIONS.some((opt) => opt === evt);
       setEventType(isStd ? evt : "click");
       setNavType(item.navigationType || "link");
       setNavCond(item.navigationCondition || "direct");
       setCondCode(item.conditionCode || "");
-      setSseConfig(item.sseConfig || {});
-      setWsConfig(item.wsConfig || {});
-      setWebRtcConfig(item.webRtcConfig || {});
-      setPollingConfig(item.pollingConfig || {});
       setIntervalConfig(item.intervalConfig || { intervalMs: 5000, runImmediately: true });
       setParamChangeConfig(item.paramChangeConfig || { watchPathParams: [], watchQueryParams: [] });
       setEffectConfig(item.effectConfig || { dependencies: [], debounceMs: 0 });
@@ -588,16 +569,11 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   };
 
   const isNavigateToPage = eventType === "navigateToPage";
-  const isSse = eventType === "sse";
-  const isWebsocket = eventType === "websocket";
-  const isWebrtc = eventType === "webrtc";
-  const isPolling = eventType === "polling";
-  const isMount = eventType === "mount" || eventType === "pageLoad" || eventType === "onMount";
+  const isMount = eventType === "onMount";
   const isUnmount = eventType === "unmount";
   const isInterval = eventType === "interval";
   const isParamChange = eventType === "paramChange";
   const isEffect = eventType === "effect";
-  const isVisibilityChange = eventType === "visibilityChange";
   const isBeforeUnload = eventType === "beforeUnload";
   const supportsTimingConfig =
     !isMount &&
@@ -605,34 +581,17 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
     !isInterval &&
     !isEffect &&
     !isBeforeUnload &&
-    !isNavigateToPage &&
-    !isSse &&
-    !isWebsocket &&
-    !isWebrtc &&
-    !isPolling;
+    !isNavigateToPage;
   const recommendedTimingMode: "debounce" | "throttle" =
     eventType === "drag" ||
     eventType === "hover" ||
     eventType === "mouseenter" ||
     eventType === "mouseleave" ||
-    eventType === "mouseEnter" ||
-    eventType === "mouseLeave" ||
-    eventType === "scroll" ||
     eventType === "click" ||
     eventType === "dblclick" ||
-    eventType === "doubleClick" ||
     eventType === "submit"
       ? "throttle"
       : "debounce";
-  const isLifecycleOrEffect =
-    isMount ||
-    isUnmount ||
-    isInterval ||
-    isParamChange ||
-    isEffect ||
-    isVisibilityChange ||
-    isBeforeUnload ||
-    isPolling;
 
   const ssrBlockers = React.useMemo(
     () => getClientOnlySsrBlockers(item?.actionSteps, steps),
@@ -678,8 +637,7 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
     }
   }, [isMount, item?.mountConfig, ssrBlockers.length, wasAutoSwitchedToClient, actionKey]);
   const currentTriggerExplanation =
-    EVENT_TRIGGER_DESCRIPTIONS[eventType] ||
-    (isMount ? EVENT_TRIGGER_DESCRIPTIONS["onMount"] : undefined);
+    EVENT_TRIGGER_DESCRIPTIONS[eventType as WebPageEventType];
   const sectionStateObjects = parentSection?.stateObjects || [];
 
   const stateStores = React.useMemo(() => {
@@ -763,16 +721,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                   <SelectItem value="onMount" className="text-xs font-mono">
                     onMount
                   </SelectItem>
-                  {eventType === "mount" && (
-                    <SelectItem value="mount" className="text-xs font-mono">
-                      onMount (mount)
-                    </SelectItem>
-                  )}
-                  {eventType === "pageLoad" && (
-                    <SelectItem value="pageLoad" className="text-xs font-mono">
-                      onMount (pageLoad)
-                    </SelectItem>
-                  )}
                   <SelectItem value="unmount" className="text-xs font-mono">
                     unmount
                   </SelectItem>
@@ -843,10 +791,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
             : [
                 "connection",
                 "simulator",
-                "sse_config",
-                "ws_config",
-                "webrtc_config",
-                "polling_config",
                 "mount_config",
                 "interval_config",
                 "param_change_config",
@@ -965,56 +909,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
               </AccordionContent>
             </AccordionItem>
           </>
-        )}
-
-        {isSse && (
-          <AccordionItem value="sse_config" className="border border-amber-500/30 rounded-lg bg-amber-500/5 overflow-hidden">
-            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-amber-600 dark:text-amber-400">
-              <span className="flex items-center gap-2"><Radio size={14} /> SSE Setup</span>
-            </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
-              <div className="space-y-1">
-                <Label className="text-xs">Reconnect Strategy</Label>
-                <Select value={sseConfig.reconnectStrategy || "exponential"} onValueChange={(val: "exponential" | "linear" | "none") => { const next = { ...sseConfig, reconnectStrategy: val }; setSseConfig(next); updateEventFields({ sseConfig: next }); }}>
-                  <SelectTrigger className="h-8 text-xs bg-background"><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="exponential">Exponential</SelectItem><SelectItem value="linear">Linear</SelectItem><SelectItem value="none">None</SelectItem></SelectContent>
-                </Select>
-              </div>
-            </AccordionContent>
-          </AccordionItem>
-        )}
-
-        {isWebsocket && (
-          <AccordionItem value="ws_config" className="border border-cyan-500/30 rounded-lg bg-cyan-500/5 overflow-hidden">
-            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-cyan-600 dark:text-cyan-400">
-              <span className="flex items-center gap-2"><Wifi size={14} /> WebSocket Setup</span>
-            </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
-              <div className="space-y-1"><Label className="text-xs">Heartbeat Interval (ms)</Label><Input type="number" value={wsConfig.heartbeatInterval ?? 30000} onChange={(e) => { const next = { ...wsConfig, heartbeatInterval: parseInt(e.target.value, 10) }; setWsConfig(next); updateEventFields({ wsConfig: next }); }} className="h-8 text-xs bg-background" /></div>
-            </AccordionContent>
-          </AccordionItem>
-        )}
-
-        {isWebrtc && (
-          <AccordionItem value="webrtc_config" className="border border-cyan-500/30 rounded-lg bg-cyan-500/5 overflow-hidden">
-            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-cyan-600 dark:text-cyan-400">
-              <span className="flex items-center gap-2"><Video size={14} /> WebRTC Setup</span>
-            </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
-              <div className="space-y-1"><Label className="text-xs">Signaling Server URL</Label><Input value={webRtcConfig.signalingServer || ""} onChange={(e) => { const next = { ...webRtcConfig, signalingServer: e.target.value }; setWebRtcConfig(next); updateEventFields({ webRtcConfig: next }); }} className="h-8 text-xs bg-background" /></div>
-            </AccordionContent>
-          </AccordionItem>
-        )}
-
-        {isPolling && (
-          <AccordionItem value="polling_config" className="border border-blue-500/30 rounded-lg bg-blue-500/5 overflow-hidden">
-            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-blue-600 dark:text-blue-400">
-              <span className="flex items-center gap-2"><RefreshCw size={14} /> Polling Setup</span>
-            </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
-              <div className="space-y-1"><Label className="text-xs">Interval (ms)</Label><Input type="number" value={pollingConfig.intervalMs ?? 5000} onChange={(e) => { const next = { ...pollingConfig, intervalMs: parseInt(e.target.value, 10) }; setPollingConfig(next); updateEventFields({ pollingConfig: next }); }} className="h-8 text-xs bg-background" /></div>
-            </AccordionContent>
-          </AccordionItem>
         )}
 
         {isMount && (
