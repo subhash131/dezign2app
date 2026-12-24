@@ -98,6 +98,8 @@ export function buildReflectionPrompt(params: {
   stageClosingInstruction: string;
   isDirectCanvasEdit?: boolean;
   omitCanvasState?: boolean;
+  agentEditsSummary?: string;
+  userRequestText?: string;
 }): string {
   const {
     hasFailure,
@@ -108,36 +110,45 @@ export function buildReflectionPrompt(params: {
     stageClosingInstruction,
     isDirectCanvasEdit,
     omitCanvasState,
+    agentEditsSummary,
+    userRequestText,
   } = params;
 
   const canvasBlock = omitCanvasState
     ? ""
     : `\n\nCurrent Canvas State:\n${currentCanvasState}`;
 
-  if (hasFailure) {
-    return `Some tool calls returned errors or validation rejections. Inspect the messages below, fix ONLY the failing calls with accurate node IDs and modern handles via \`connect_graph_nodes\` / cluster upsert tools, and do not re-create already succeeded nodes.\n\nRecent tool results:\n${recentToolOutput}${canvasBlock}${auditBlock}`;
-  }
+  const editsBlock = agentEditsSummary
+    ? `\n\nAI Agent Edits Made This Turn:\n${agentEditsSummary}`
+    : "";
+
+  const requestBlock = userRequestText
+    ? `\n\nUser Request:\n${userRequestText}`
+    : "";
+
+  const failureNote = hasFailure
+    ? "\nNote: One or more tool calls returned errors or validation rejections—flag any unresolved failures in your review."
+    : "";
 
   if (isDirectCanvasEdit) {
-    return `Verify the live Canvas State against the user's latest direct edit request (do NOT rebuild unrelated parts of any prior plan or ask for confirmation).
-- Ensure requested parent nodes AND sub-configs/wirings are complete (e.g. \`service\` + \`upsert_service_endpoint\`; \`webPage\` action/control + \`connect_graph_nodes\` edge \`events-<actId>\` -> \`endpoint-in-<epId>\` / \`ws-client-emit-in-<emId>\`; protected routes/endpoints backed by a wired \`auth\` node; renames via \`rename_web_page_action\`; deletes via \`remove_web_page_action\` / \`remove_web_page_component\` without deleting parent nodes; moves remove from source AND add to destination).
-- **Do NOT stop early** while ANY step in \`DIRECT EDIT EXECUTION PLAN\` is still \`[IN_PROGRESS]\`/\`[PENDING]\` or ANY item in \`DETECTED STRUCTURAL WARNINGS\` / \`PRIOR VERIFICATION FEEDBACK\` remains unresolved on the live canvas. Call the exact tools to complete ALL remaining items (you can batch independent tool calls in one turn!).
-- Only if EVERY requested item is verified complete in the live canvas state, respond concisely WITHOUT calling tools.${auditBlock}${canvasBlock}
+    return `Review the AI agent's edits against the user's request and chat history.
+Reply with plain markdown text only (tools are NOT available in this review step; do NOT emit tool calls).
+Check whether the edits made on the live canvas match what the user asked for, note the exact changes made, and highlight any remaining gaps or structural warnings for the verifier.${failureNote}${requestBlock}${editsBlock}${auditBlock}${canvasBlock}
 
 Recent tool results:
-${recentToolOutput}`;
+${recentToolOutput || "(none)"}`;
   }
 
   const planBlock = omitCanvasState
     ? ""
     : `\n\nApproved Implementation Plan:\n${approvedPlanContent || "none"}`;
 
-  return `Verify the live Canvas State against the approved plan for the CURRENT STAGE ONLY.
-If everything required for this stage is created and properly wired (no missing entities, zones, layouts, sections, interactable UI components/bindings, state stores, endpoints, or connections), respond concisely WITHOUT calling tools.
-If anything is still missing or disconnected for the current stage, call the exact modern tools now.${auditBlock}${canvasBlock}${planBlock}
+  return `Review the AI agent's edits against the user's request and the approved plan for the CURRENT STAGE ONLY.
+Reply with plain markdown text only (tools are NOT available in this review step; do NOT emit tool calls).
+Summarize the changes made and note any missing items, disconnected edges, or structural warnings for the verifier.${failureNote}${requestBlock}${editsBlock}${auditBlock}${canvasBlock}${planBlock}
 
 Recent tool results:
-${recentToolOutput}${stageClosingInstruction}`;
+${recentToolOutput || "(none)"}${stageClosingInstruction}`;
 }
 
 export function buildReflectionClosingPrompt(params: {
@@ -146,8 +157,8 @@ export function buildReflectionClosingPrompt(params: {
   stageClosingInstruction: string;
 }): string {
   const { currentCanvasState, auditBlock, stageClosingInstruction } = params;
-  return `You are a concise Dezign2App system architecture assistant summarizing the completed stage.
-Reply with plain markdown text only. Base your summary strictly on the Current Canvas State below, highlight any remaining structural warnings, and tell the user what to review or confirm next.${stageClosingInstruction}
+  return `You are a concise Dezign2App system architecture review assistant.
+Reply with plain markdown text only. Check the AI agent's edits against the user request and Current Canvas State below, summarize the exact changes made, and highlight any remaining gaps or structural warnings for the Architecture Verifier.${stageClosingInstruction}
 
 Current Canvas State:
 ${currentCanvasState}${auditBlock}`;
@@ -155,6 +166,8 @@ ${currentCanvasState}${auditBlock}`;
 
 export function buildVerificationPrompt(params: {
   latestUserMessage: string;
+  chatHistory?: string;
+  agentChangesSummary?: string;
   functionalRequirements: string[];
   nonFunctionalRequirements: string[];
   assumptions: string[];
@@ -172,6 +185,8 @@ export function buildVerificationPrompt(params: {
 }): string {
   const {
     latestUserMessage,
+    chatHistory,
+    agentChangesSummary,
     functionalRequirements,
     nonFunctionalRequirements,
     assumptions,
@@ -223,7 +238,7 @@ ${stageExpectation}
 ${NEXTJS_BETTER_AUTH_ARCHITECTURE}
 
 Latest User Message:
-${latestUserMessage || "(none)"}${referencedBlock}
+${latestUserMessage || "(none)"}${referencedBlock}${chatHistory ? `\n\nChat History:\n${chatHistory}` : ""}
 
 Confirmed Requirements:
 - Functional: ${functionalRequirements.join("; ") || "none"}
@@ -234,7 +249,7 @@ Approved Implementation Plan (${planStatus}):
 ${approvedPlanContent || "(none)"}
 
 Actual Live Canvas State:
-${currentCanvasState || "(empty)"}
+${currentCanvasState || "(empty)"}${agentChangesSummary ? `\n\nAI Agent Changes & Review Summary:\n${agentChangesSummary}` : ""}
 
 Recent Tool Execution Results:
 ${recentToolOutput || "(none)"}

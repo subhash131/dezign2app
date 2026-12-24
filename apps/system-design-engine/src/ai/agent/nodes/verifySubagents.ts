@@ -566,6 +566,8 @@ export async function runVerificationSubagents(params: {
   referencedEntities?: readonly CanvasContextReference[];
   isDirectCanvasEdit?: boolean;
   latestUserMessage: string;
+  chatHistory?: string;
+  agentChangesSummary?: string;
   approvedPlanContent: string;
   directEditPlanDirective?: string;
 }): Promise<{
@@ -583,6 +585,8 @@ export async function runVerificationSubagents(params: {
     referencedEntities,
     isDirectCanvasEdit,
     latestUserMessage,
+    chatHistory,
+    agentChangesSummary,
     approvedPlanContent,
     directEditPlanDirective,
   } = params;
@@ -651,7 +655,7 @@ export async function runVerificationSubagents(params: {
         `${cfg.systemPrompt}
 
 User Request:
-${latestUserMessage || "(none)"}
+${latestUserMessage || "(none)"}${chatHistory ? `\n\nChat History:\n${chatHistory}` : ""}${agentChangesSummary ? `\n\nAI Agent Changes & Review Summary:\n${agentChangesSummary}` : ""}
 
 ${directEditPlanDirective ? `${directEditPlanDirective}\n\n` : ""}${!isDirectCanvasEdit && approvedPlanContent ? `Approved Plan:\n${approvedPlanContent.slice(0, 2500)}\n\n` : ""}Recent Tool Results:
 ${recentToolOutput ? recentToolOutput.slice(0, 2000) : "(none)"}

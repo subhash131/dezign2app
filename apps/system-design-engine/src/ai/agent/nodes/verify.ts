@@ -20,7 +20,8 @@ import {
   fetchTransformerTestCases,
 } from "../../utils";
 import { executeTransformerTests } from "../../tools/transformerRunner";
-import { getMessageToolCalls, invokeStructuredOutputLLM } from "../utils";
+import { getMessageToolCalls, invokeStructuredOutputLLM, sanitizeMessages } from "../utils";
+import { summarizeAgentEditsInTurn } from "./reflect";
 import {
   auditCanvasInvariants,
   filterAuditWarningsForDirectEdit,
@@ -280,10 +281,34 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const req = state.requirements ?? DEFAULT_REQUIREMENTS;
     const rawEffectiveRequest = getEffectiveUserRequestText(state.messages);
+    const taskInstruction = state.activeSpecialistTask?.instruction?.trim();
     const latestUserMessage =
-      state.directCanvasEdit && state.activeSpecialistTask?.instruction?.trim()
-        ? state.activeSpecialistTask.instruction.trim()
+      state.directCanvasEdit && taskInstruction
+        ? rawEffectiveRequest && rawEffectiveRequest !== taskInstruction
+          ? `${rawEffectiveRequest}\n[Task]: ${taskInstruction}`
+          : taskInstruction
         : rawEffectiveRequest;
+    const chatHistory = sanitizeMessages(state.messages)
+      .slice(-10)
+      .map((m) => {
+        const role = m.type === "human" ? "User" : "Assistant";
+        const text = getMessageText(m).trim();
+        const clipped = text.length > 500 ? `${text.slice(0, 500)}... [truncated]` : text;
+        return `${role}: ${clipped}`;
+      })
+      .filter((line) => !line.endsWith(": "))
+      .join("\n");
+    const turnEdits = summarizeAgentEditsInTurn(state.messages);
+    const reflectReviewMsg = [...state.messages]
+      .reverse()
+      .find((m) => m.type === "ai" && (m as { name?: string }).name === "reflectAgent");
+    const reflectReviewText = reflectReviewMsg ? getMessageText(reflectReviewMsg).trim() : "";
+    const agentChangesSummary = [
+      turnEdits ? `Edits executed:\n${turnEdits}` : "",
+      reflectReviewText ? `Review against user request:\n${reflectReviewText}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
     const recentToolMsgs = state.messages
       .slice(-12)
@@ -391,6 +416,8 @@ export function createVerifyNode(llm: SupportedChatModel) {
         referencedEntities: state.referencedEntities,
         isDirectCanvasEdit: state.directCanvasEdit,
         latestUserMessage,
+        chatHistory,
+        agentChangesSummary,
         approvedPlanContent: plan.content,
         directEditPlanDirective,
       });
@@ -545,6 +572,8 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const verificationPrompt = new SystemMessage(
       buildVerificationPrompt({
         latestUserMessage,
+        chatHistory,
+        agentChangesSummary,
         functionalRequirements: req.functional,
         nonFunctionalRequirements: req.nonFunctional,
         assumptions: req.assumptions,

@@ -85,20 +85,20 @@ export const shouldContinue = (state: typeof GraphAnnotation.State) => {
     !state.verificationResult.passed &&
     state.verificationResult.canRetry
   ) {
-    return "verifyAgent";
+    return "reflectAgent";
   }
   if (
     state.directCanvasEdit &&
     (state.directEditPlan?.length ?? 0) > 0 &&
     (state.verifyRetries ?? 0) === 0
   ) {
-    return "verifyAgent";
+    return "reflectAgent";
   }
   if (!state.directCanvasEdit && state.implementationPlan?.status === "approved") {
-    return "verifyAgent";
+    return "reflectAgent";
   }
   if ((state.verifyRetries ?? 0) === 0 && didTurnTouchTransformerTools(state.messages)) {
-    return "verifyAgent";
+    return "reflectAgent";
   }
   return "__end__";
 };
@@ -117,6 +117,9 @@ export const routeAfterChat = (state: typeof GraphAnnotation.State) => {
 export const afterTools = (state: typeof GraphAnnotation.State) => {
   if (state.activeBuilder === "chatAgent") {
     return "chatAgent";
+  }
+  if (state.activeBuilder === "canvasAgent") {
+    return "canvasAgent";
   }
   if (state.activeBuilder && SPECIALIST_NODE_NAMES.has(state.activeBuilder)) {
     return state.activeBuilder;

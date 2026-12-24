@@ -1,34 +1,21 @@
 import { RunnableConfig } from "@langchain/core/runnables";
 import {
+  AIMessage,
   BaseMessage,
   HumanMessage,
   SystemMessage,
 } from "@langchain/core/messages";
-import type { StructuredToolInterface } from "@langchain/core/tools";
 import { findAndRemoveOrphanedGraphEdges } from "@workspace/canvas";
-import {
-  groupContextReferencesToQueryInput,
-  type SpecialistAgentKind,
-} from "@workspace/types";
 import {
   DEFAULT_PLAN,
   GraphAnnotation,
 } from "../../state";
 import {
-  allTools,
-  CANVAS_QUERY_TOOLS,
-  connectGraphNodesTool,
-  deleteEdgeTool,
-  inspectCanvasGraphTool,
-  patchNodeDataTool,
-  removeGraphElementTool,
   snapshotToCanvasRecords,
-  toActionIntentTools,
 } from "../../tools";
 import {
   buildReflectionClosingPrompt,
   buildReflectionPrompt,
-  systemPromptTemplate,
 } from "../../prompts";
 import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import {
@@ -41,11 +28,8 @@ import { SupportedChatModel } from "../../llmFactory";
 import {
   getMessageToolCalls,
   invokeTextOnlyLLM,
-  invokeWithToolsRecovery,
   sanitizeMessages,
-  sliceCurrentSpecialistMessages,
 } from "../utils";
-import { resolveDirectEditDomainScope } from "./canvasBuilders";
 import {
   auditCanvasInvariants,
   filterAuditWarningsForDirectEdit,
@@ -53,73 +37,74 @@ import {
 } from "./audit";
 import { analyzeWebPageAdditionConversation } from "../webpageClarification";
 import {
-  DIRECT_EDIT_BATCH_SIZE,
   formatDirectEditPlanDirective,
   reconcileDirectEditStepsWithToolOutcomes,
 } from "../directEditPlanner";
 import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
 import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
 
-function resolveReflectTools(params: {
-  directEditDomains?: readonly SpecialistAgentKind[];
-  recentToolNames: readonly string[];
-  hasFailure: boolean;
-  hasAuditWarnings: boolean;
-  hasVerificationFeedback: boolean;
-  hasAnySuccessTool: boolean;
-  latestUserText?: string;
-  includeAuth?: boolean;
-  topologyCanvasState: string;
-}): StructuredToolInterface[] {
-  const recentToolSet = new Set(params.recentToolNames);
-  const recentMatchedTools = allTools.filter((t) => recentToolSet.has(t.name));
-  const repairAndQueryTools: StructuredToolInterface[] = [
-    connectGraphNodesTool,
-    deleteEdgeTool,
-    patchNodeDataTool,
-    removeGraphElementTool,
-    ...CANVAS_QUERY_TOOLS,
-  ];
+/**
+ * Summarizes the AI agent's tool calls and outcomes in the current human turn
+ * so both the review node and the verification node see exactly what changed.
+ */
+export function summarizeAgentEditsInTurn(messages: readonly BaseMessage[]): string {
+  const turnMessages: BaseMessage[] = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg) continue;
+    if (msg.type === "human") break;
+    turnMessages.unshift(msg);
+  }
 
-  const dedupeTools = (list: StructuredToolInterface[]): StructuredToolInterface[] => {
-    const seen = new Set<string>();
-    const out: StructuredToolInterface[] = [];
-    for (const tool of list) {
-      if (!seen.has(tool.name)) {
-        seen.add(tool.name);
-        out.push(tool);
+  const toolResultById = new Map<string, { status: string; preview: string }>();
+  for (const msg of turnMessages) {
+    if (msg.type !== "tool") continue;
+    const callId = (msg as { tool_call_id?: string }).tool_call_id;
+    const raw =
+      typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content ?? "");
+    const isErr =
+      (msg as { status?: string }).status === "error" ||
+      raw.startsWith("Failed") ||
+      raw.startsWith("Error:") ||
+      /"ok"\s*:\s*false/.test(raw);
+    const preview = raw.length > 220 ? `${raw.slice(0, 220)}... [truncated]` : raw;
+    if (callId) {
+      toolResultById.set(callId, {
+        status: isErr ? "failed" : "ok",
+        preview,
+      });
+    }
+  }
+
+  const lines: string[] = [];
+  for (const msg of turnMessages) {
+    const calls = getMessageToolCalls(msg);
+    for (const call of calls) {
+      let argsPreview = "";
+      try {
+        const serialized = JSON.stringify(call.args ?? {});
+        argsPreview =
+          serialized.length > 180
+            ? `${serialized.slice(0, 180)}...`
+            : serialized;
+      } catch {
+        argsPreview = "{}";
       }
-    }
-    return out;
-  };
-
-  if (params.directEditDomains && params.directEditDomains.length > 0) {
-    const scoped = resolveDirectEditDomainScope(params.directEditDomains, {
-      includeAuth: params.includeAuth,
-      userText: params.latestUserText,
-      liveCanvas: params.topologyCanvasState,
-    });
-    if (scoped) {
-      return dedupeTools([
-        ...scoped.tools,
-        ...recentMatchedTools,
-        ...repairAndQueryTools,
-      ]);
+      const outcome = call.id ? toolResultById.get(call.id) : undefined;
+      const statusLabel = outcome ? outcome.status : "executed";
+      const detail = outcome?.preview ? ` -> ${outcome.preview}` : "";
+      lines.push(`- ${call.name}(${argsPreview}) [${statusLabel}]${detail}`);
     }
   }
 
-  if (recentMatchedTools.length > 0) {
-    return dedupeTools([...recentMatchedTools, ...repairAndQueryTools]);
+  if (lines.length === 0) {
+    return "";
   }
-
-  return dedupeTools([inspectCanvasGraphTool, ...repairAndQueryTools]);
+  const joined = lines.join("\n");
+  return joined.length > 2400 ? `${joined.slice(0, 2400)}... [truncated]` : joined;
 }
 
 export function createReflectNode(llm: SupportedChatModel) {
-  if (!llm.bindTools) {
-    throw new Error("Configured LLM model does not support tool calling.");
-  }
-
   const reflectAgent = async (
     state: typeof GraphAnnotation.State,
     config: RunnableConfig,
@@ -135,9 +120,6 @@ export function createReflectNode(llm: SupportedChatModel) {
     );
 
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
-    const hasTargetedRefs =
-      Array.isArray(state.referencedEntities) &&
-      state.referencedEntities.length > 0;
     const initialFresh = await ensureFreshCanvasSnapshot(state, {
       ignoreTargetedRefs: true,
     });
@@ -220,30 +202,6 @@ export function createReflectNode(llm: SupportedChatModel) {
       verificationBlock +
       directEditPlanDirective;
 
-    let toolCallsSinceLastHuman = 0;
-    let alreadyInspectedThisTurn = false;
-    for (let i = state.messages.length - 1; i >= 0; i--) {
-      const msg = state.messages[i];
-      if (!msg) continue;
-      if (msg.type === "human") break;
-      const calls = getMessageToolCalls(msg);
-      if (calls.length > 0) {
-        toolCallsSinceLastHuman += 1;
-        if (calls.some((c) => c.name === "inspect_canvas_graph")) {
-          alreadyInspectedThisTurn = true;
-        }
-      }
-    }
-    const effectiveReflectTurns = toolCallsSinceLastHuman;
-    const batchTurnBudget =
-      state.directCanvasEdit && (state.directEditPlan?.length ?? 0) > 2
-        ? DIRECT_EDIT_BATCH_SIZE + 2
-        : 4;
-    // Grant a fresh batchTurnBudget for every verify/batch round so later batches
-    // never get starved after Batch 1 consumes tool turns.
-    const maxAllowedToolTurns = (1 + (state.verifyRetries ?? 0)) * batchTurnBudget;
-    const allowMoreToolCalls = effectiveReflectTurns < maxAllowedToolTurns;
-
     const compactToolOutput = recentToolMsgs
       .slice(-6)
       .map((m) => {
@@ -254,7 +212,24 @@ export function createReflectNode(llm: SupportedChatModel) {
       .join("\n")
       .slice(0, 2400);
 
-    const reflectionPrompt = new HumanMessage(
+    const latestHumanMsg = [...state.messages]
+      .reverse()
+      .find((m) => m.type === "human");
+    const latestUserText =
+      typeof latestHumanMsg?.content === "string"
+        ? latestHumanMsg.content
+        : undefined;
+    const agentEditsSummary = summarizeAgentEditsInTurn(state.messages);
+
+    const reviewSystemMsg = new SystemMessage(
+      buildReflectionClosingPrompt({
+        currentCanvasState: topologyCanvasState,
+        auditBlock,
+        stageClosingInstruction,
+      }),
+    );
+
+    const reviewPrompt = new HumanMessage(
       buildReflectionPrompt({
         hasFailure,
         recentToolOutput: compactToolOutput,
@@ -263,137 +238,31 @@ export function createReflectNode(llm: SupportedChatModel) {
         auditBlock,
         stageClosingInstruction,
         isDirectCanvasEdit: state.directCanvasEdit,
-        omitCanvasState: allowMoreToolCalls,
+        omitCanvasState: true,
+        agentEditsSummary,
+        userRequestText: latestUserText,
       }),
     );
 
-    let response: BaseMessage;
-    if (allowMoreToolCalls) {
-      const latestHumanMsg = [...state.messages]
-        .reverse()
-        .find((m) => m.type === "human");
-      const latestUserText =
-        typeof latestHumanMsg?.content === "string"
-          ? latestHumanMsg.content
-          : undefined;
-      const effectiveTaskText =
-        state.activeSpecialistTask?.instruction?.trim() || latestUserText;
-      const hasExistingWiredAuth = (() => {
-        const rawNodes = snapshot?.rawNodes ?? [];
-        const authNodes = rawNodes.filter((n) => n.type === "auth");
-        if (authNodes.length === 0) return false;
-        const authIds = new Set(authNodes.map((n) => n.nodeId));
-        const webApps = rawNodes.filter((n) => n.type === "webApp");
-        if (webApps.length === 0) return true;
-        const rawEdges = snapshot?.rawEdges ?? [];
-        return webApps.some(
-          (app) =>
-            (typeof app.data?.authNodeId === "string" && authIds.has(app.data.authNodeId)) ||
-            rawEdges.some(
-              (e) =>
-                (e.target === app.nodeId && authIds.has(e.source)) ||
-                (e.source === app.nodeId && authIds.has(e.target)),
-            ),
-        );
-      })();
-      const authNodeExplicitlyRequested = Boolean(
-        effectiveTaskText &&
-          /\b(?:oauth|google|github|facebook|discord|apple|rbac|roles?|org(?:anization)?|multi[\s-]?tenant|passkey|two[\s-]?factor|2fa|magic[\s-]?link|session|jwt|jwks|trusted[\s-]?origins?|secondary[\s-]?storage|revocation|configure_auth|upsert_auth_node|auth\s+node|better\s*auth\s+config|rename\s+(?:the\s+)?auth)\b/i.test(
-            effectiveTaskText,
-          ),
-      );
-      const includeAuthInReflect =
-        (!hasExistingWiredAuth || authNodeExplicitlyRequested) &&
-        Boolean(
-          state.directEditDomains?.some(
-            (d) => d === "webApp" || d === "webPage" || d === "service",
-          ),
-        ) &&
-        Boolean(
-          effectiveTaskText &&
-            /\b(?:auth|betterauth|better-auth|oauth|rbac|login|signin|sign-in|signup|sign-up|register|session|private|protected|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|requireauth|auth_verify)\b/i.test(
-              effectiveTaskText,
-            ),
-        );
-      const effectiveReflectDomains =
-        hasExistingWiredAuth &&
-        !authNodeExplicitlyRequested &&
-        state.directEditDomains?.includes("webPage") &&
-        state.directEditDomains?.includes("auth")
-          ? state.directEditDomains.filter((d) => d !== "auth")
-          : state.directEditDomains;
-      const reflectFocusDirective = state.activeSpecialistTask?.instruction?.trim()
-        ? `ACTIVE TASK TO FINISH COMPLETELY:\n${state.activeSpecialistTask.instruction.trim()}`
-        : undefined;
-      const systemMsg = new SystemMessage(
-        systemPromptTemplate(
-          topologyCanvasState,
-          state.requirements,
-          plan,
-          state.phase,
-          state.priorPhasesContext,
-          reflectFocusDirective,
-          state.directCanvasEdit,
-          state.referencedEntities,
-          state.directEditDomains,
-        ),
-      );
-      // Fresh canvas state is already in SystemMessage (unless targeted refs narrowed it);
-      // disallow repeated inspect_canvas_graph loops once full canvas is present,
-      // already inspected, or a mutation already succeeded with 0 audit warnings.
-      const hasAnySuccessTool = recentToolMsgs.some(
-        (m) =>
-          (m as { status?: string }).status !== "error" &&
-          typeof m.name === "string" &&
-          m.name !== "inspect_canvas_graph",
-      );
-      const baseReflectTools = resolveReflectTools({
-        directEditDomains: effectiveReflectDomains,
-        recentToolNames,
-        hasFailure,
-        hasAuditWarnings: auditWarnings.length > 0,
-        hasVerificationFeedback: verificationFeedbackItems.length > 0,
-        hasAnySuccessTool,
-        latestUserText: effectiveTaskText,
-        includeAuth: includeAuthInReflect,
-        topologyCanvasState,
-      });
-      const effectiveReflectTools =
-        !hasTargetedRefs ||
-        alreadyInspectedThisTurn ||
-        (hasAnySuccessTool && !hasFailure && auditWarnings.length === 0)
-          ? baseReflectTools.filter((t) => t.name !== "inspect_canvas_graph")
-          : baseReflectTools;
-      response = await invokeWithToolsRecovery(
-        llm,
-        toActionIntentTools(effectiveReflectTools),
-        [systemMsg, ...sliceCurrentSpecialistMessages(state.messages, 4), reflectionPrompt],
-        config,
-      );
-    } else {
-      // Never pass tool-calling directives or raw tool_calls history when tools are unbound;
-      // doing so triggers `400 Tool choice is none, but model called a tool`.
-      const closingSystemMsg = new SystemMessage(
-        buildReflectionClosingPrompt({
-          currentCanvasState: topologyCanvasState,
-          auditBlock,
-          stageClosingInstruction,
-        }),
-      );
-      const closingHumanMsg = new HumanMessage(
-        state.directCanvasEdit
-          ? "Summarize the canvas updates just made."
-          : "Summarize what was just built or updated for the current stage and ask the user how they would like to proceed.",
-      );
-      response = await invokeTextOnlyLLM(
-        llm,
-        [closingSystemMsg, ...sanitizeMessages(state.messages).slice(-6), closingHumanMsg],
-        config,
-      );
-    }
+    // Review node is strictly text-only: it checks the AI agent's edits against
+    // the user request and forwards the changes + chat history to verifyAgent.
+    const response = await invokeTextOnlyLLM(
+      llm,
+      [reviewSystemMsg, ...sanitizeMessages(state.messages).slice(-8), reviewPrompt],
+      config,
+    );
+
+    const reviewText =
+      typeof response.content === "string"
+        ? response.content.trim()
+        : JSON.stringify(response.content ?? "");
+    const reviewMessage = new AIMessage({
+      content: reviewText || "Reviewed AI agent edits against the user request.",
+      name: "reflectAgent",
+    });
 
     return {
-      messages: [response],
+      messages: [reviewMessage],
       canvasSnapshot: snapshot,
       ...(resolvedRevision !== undefined ? { canvasRevision: resolvedRevision } : {}),
       canvasStateContext: currentCanvasState,

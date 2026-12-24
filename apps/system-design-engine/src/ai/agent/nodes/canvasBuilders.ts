@@ -30,6 +30,7 @@ import {
   getMessageToolCalls,
   invokeTextOnlyLLM,
   invokeWithToolsRecovery,
+  sanitizeMessages,
   sliceCurrentTurnMessages,
 } from "../utils";
 import {
@@ -243,12 +244,70 @@ export function createCanvasBuilderNodes(
           ),
         ]
         : [];
-    const response = await invokeWithToolsRecovery(
-      llm,
-      toActionIntentTools(opts.tools),
-      [systemMsg, ...sliceCurrentTurnMessages(state.messages, 6), ...repairFeedbackMessages],
-      config,
-    );
+    let toolTurnsInCurrentTurn = 0;
+    const recentSuccessfulSignatures: string[] = [];
+    const toolErrorIds = new Set<string>();
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const msg = state.messages[i];
+      if (!msg) continue;
+      if (msg.type === "human") break;
+      if (msg.type === "tool") {
+        const raw =
+          typeof msg.content === "string"
+            ? msg.content
+            : JSON.stringify(msg.content ?? "");
+        const isErr =
+          (msg as { status?: string }).status === "error" ||
+          raw.startsWith("Failed") ||
+          raw.startsWith("Error:") ||
+          /"ok"\s*:\s*false/.test(raw);
+        const callId = (msg as { tool_call_id?: string }).tool_call_id;
+        if (isErr && callId) toolErrorIds.add(callId);
+        continue;
+      }
+      const calls = getMessageToolCalls(msg);
+      if (calls.length > 0) {
+        toolTurnsInCurrentTurn += 1;
+        if (calls.every((c) => !c.id || !toolErrorIds.has(c.id))) {
+          const sig = calls
+            .map((c) => {
+              try {
+                return `${c.name}:${JSON.stringify(c.args ?? {})}`;
+              } catch {
+                return c.name;
+              }
+            })
+            .join("|");
+          recentSuccessfulSignatures.push(sig);
+        }
+      }
+    }
+    const hasRepeatedIdenticalSuccessCall =
+      recentSuccessfulSignatures.length >= 2 &&
+      recentSuccessfulSignatures[0] === recentSuccessfulSignatures[1];
+    const maxBuilderToolTurns = (1 + (state.verifyRetries ?? 0)) * 8;
+    const forceCloseBuilder =
+      toolTurnsInCurrentTurn >= maxBuilderToolTurns ||
+      hasRepeatedIdenticalSuccessCall;
+
+    const response = forceCloseBuilder
+      ? await invokeTextOnlyLLM(
+          llm,
+          [
+            systemMsg,
+            ...sanitizeMessages(state.messages).slice(-6),
+            new HumanMessage(
+              "Finalize this build pass without calling more tools and summarize the edits made.",
+            ),
+          ],
+          config,
+        )
+      : await invokeWithToolsRecovery(
+          llm,
+          toActionIntentTools(opts.tools),
+          [systemMsg, ...sliceCurrentTurnMessages(state.messages, 6), ...repairFeedbackMessages],
+          config,
+        );
     return {
       messages: [response],
       ...(resolvedSnapshot ? { canvasSnapshot: resolvedSnapshot } : {}),
