@@ -1,3 +1,4 @@
+import { dispatchCustomEvent } from "@langchain/core/callbacks/dispatch";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { AIMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
@@ -63,6 +64,9 @@ import {
   getServiceSubagentPromptAndTools,
   planServiceSubagents,
 } from "./serviceSubagents";
+import { auditCanvasInvariants } from "./audit";
+import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
+import { hydrateSnapshotWebPagesById } from "../../tools/gateway-and-auth/web-page/webPageReadHelpers";
 
 export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (1 feature end-to-end at a time — follow this vertical order for the CURRENT feature ONLY, skip any step not needed by this feature, NEVER start GraphView with \`db_ref\` nodes, and NEVER jump to other endpoints or other features):
 1. **Auth & Identity (if needed by THIS feature)**: Create/update the \`auth\` node (\`AuthNode\` via \`configure_auth\` / \`upsert_auth_node\`, plus \`payments\` / \`email\` if needed by this feature) FIRST whenever this feature requires auth, protected routes, or \`requireAuth\` / \`auth_verify\`.
@@ -617,12 +621,90 @@ export function createCanvasBuilderNodes(
       !directConnectionResolution?.resolvedAllEndpoints &&
       !isDirectWebSocketSubItemEdit
     ) {
+      let targetWebPageInspectionSummary: string | undefined;
+      if (!isConfirmedOrDelegatedEdit && fullSnapshot) {
+        const refPageIds = new Set(
+          (state.referencedEntities ?? [])
+            .map((r) =>
+              "nodeType" in r && r.nodeType === "webPage"
+                ? r.id
+                : "parentNodeType" in r && r.parentNodeType === "webPage"
+                  ? r.parentNodeId
+                  : undefined,
+            )
+            .filter((id): id is string => Boolean(id)),
+        );
+        if (refPageIds.size === 0) {
+          const lowerMsg = effectiveUserText.toLowerCase();
+          for (const n of fullSnapshot.rawNodes) {
+            if (n.type !== "webPage") continue;
+            const route =
+              typeof n.data?.route === "string" ? n.data.route.trim().toLowerCase() : "";
+            const label =
+              typeof n.data?.label === "string" ? n.data.label.trim().toLowerCase() : "";
+            if (
+              (route && route !== "/" && lowerMsg.includes(route)) ||
+              (label && label !== "/" && lowerMsg.includes(label))
+            ) {
+              refPageIds.add(n.nodeId);
+            }
+          }
+        }
+        if (refPageIds.size > 0) {
+          try {
+            const hydratedSnapshot =
+              state.projectId && state.convexUrl
+                ? await hydrateSnapshotWebPagesById({
+                    convex: getConvexClient(state),
+                    projectId: state.projectId,
+                    snapshot: fullSnapshot,
+                    targetNodeIds: refPageIds,
+                  })
+                : fullSnapshot;
+            const targetPages = hydratedSnapshot.rawNodes.filter(
+              (n) => n.type === "webPage" && refPageIds.has(n.nodeId),
+            );
+            const nonPageNodes = hydratedSnapshot.rawNodes.filter(
+              (n) => n.type !== "webPage",
+            );
+            const traversal = formatWebPageSectionTraversal(
+              [...targetPages, ...nonPageNodes].map((n) => ({
+                id: n.nodeId,
+                type: n.type,
+                data: n.data as Record<string, unknown> | undefined,
+              })),
+              hydratedSnapshot.rawEdges,
+            );
+            const targetLabels = targetPages.map((p) =>
+              String(p.data?.route || p.data?.label || p.nodeId),
+            );
+            const relevantWarnings = auditCanvasInvariants(hydratedSnapshot).filter(
+              (w) =>
+                targetPages.some((p) => w.includes(p.nodeId)) ||
+                targetLabels.some((lbl) => lbl && w.includes(lbl)),
+            );
+            const parts = [
+              traversal,
+              relevantWarnings.length > 0
+                ? `### TARGETED AUDIT FINDINGS (${relevantWarnings.length})\n${relevantWarnings.map((w) => `- ${w}`).join("\n")}`
+                : "",
+            ].filter(Boolean);
+            if (parts.length > 0) {
+              targetWebPageInspectionSummary = parts.join("\n\n");
+            }
+          } catch {
+            // Non-fatal: fall back to liveCanvasContext alone
+          }
+        }
+      }
+
       const planResult = await planDirectCanvasEdit({
         llm,
         userMessage: effectiveUserText,
         liveCanvasContext,
         referencedEntities: state.referencedEntities,
         recentMessages: state.messages,
+        targetWebPageInspectionSummary,
         allowClarification: !isConfirmedOrDelegatedEdit,
         config,
       });
@@ -645,6 +727,15 @@ export function createCanvasBuilderNodes(
       }
       if (planResult.steps.length > 0) {
         plannedDirectEditSteps = planResult.steps;
+        try {
+          await dispatchCustomEvent(
+            "direct_edit_plan",
+            { steps: plannedDirectEditSteps },
+            config,
+          );
+        } catch {
+          // Non-LangGraph environments in tests may lack a callback manager
+        }
       }
     }
     const activeDirectEditSteps =
@@ -827,6 +918,21 @@ export function createCanvasBuilderNodes(
           ? { directEditPlan: plannedDirectEditSteps }
           : {}),
       };
+    }
+
+    if (plannedDirectEditSteps && plannedDirectEditSteps.length > 0) {
+      const planLines = plannedDirectEditSteps
+        .map((s) => `${s.order}. ${s.title}`)
+        .join("\n");
+      try {
+        await dispatchCustomEvent(
+          "direct_edit_plan_text",
+          { text: `**Plan:**\n${planLines}\n\n` },
+          config,
+        );
+      } catch {
+        // Non-LangGraph environments in tests may lack a callback manager
+      }
     }
 
     return runCanvasBuilder(state, config, {

@@ -375,4 +375,44 @@ describe("directEditPlanner", () => {
     expect(afterHookSliceInspect[0]?.status).toBe("done");
     expect(afterHookSliceInspect[1]?.status).toBe("in_progress");
   });
+
+  it("passes hydrated Target WebPage Inspection & Audit to planner and treats open-ended 'fix @/login actions' as requiring a proposed plan", async () => {
+    let capturedSystem = "";
+    let capturedUser = "";
+    const llm = {
+      withStructuredOutput: () => ({
+        invoke: async (input: unknown) => {
+          const msgs = Array.isArray(input) ? input : [];
+          capturedSystem = String((msgs[0] as { content?: unknown })?.content ?? "");
+          capturedUser = String((msgs[1] as { content?: unknown })?.content ?? "");
+          const parsed = {
+            isValid: true,
+            needsClarification: true,
+            clarificationMessage:
+              "`/login` is connected to the `public` zone and currently has `email`/`password` `hook_call` actions.\n\n### Proposed Plan\n1. Add missing `onErrorSteps` notification on `signInWithEmail`.\n\nWould you like me to proceed this way?",
+            steps: [],
+          };
+          return {
+            raw: new AIMessage(JSON.stringify(parsed)),
+            parsed,
+          };
+        },
+      }),
+    } as unknown as SupportedChatModel;
+
+    const result = await planDirectCanvasEdit({
+      llm,
+      userMessage: "fix the @/login actions",
+      liveCanvasContext: "### EXISTING CANVAS NODES (1)\n- **/login** [id: `page-login`, type: `webPage`] route=/login",
+      targetWebPageInspectionSummary:
+        '### WEBPAGE SECTION TRAVERSAL (1)\nPage "/login" (page-login, access=public, zone=public)',
+    });
+
+    expect(capturedSystem).toContain('fix the @/login actions');
+    expect(capturedUser).toContain("Target WebPage Inspection & Audit (live hydrated slices):");
+    expect(capturedUser).toContain('Page "/login"');
+    expect(result.needsClarification).toBe(true);
+    expect(result.clarificationMessage).toContain("### Proposed Plan");
+    expect(result.clarificationMessage).toContain("Would you like me to proceed this way?");
+  });
 });

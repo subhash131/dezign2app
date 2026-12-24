@@ -1152,4 +1152,92 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(routeOut).toContain("page-login");
     expect(routeOut).toContain("/login");
   });
+
+  it("does not emit false DISCONNECTED on connected WebPages during downstream traverse_canvas_graph, edge-omitted get_node_details, or inspect_canvas_graph", async () => {
+    const { inspectCanvasGraphTool } = await import("../tools/nodes");
+    const snapshot = buildRichSnapshot();
+    const authNode = {
+      id: "auth-1",
+      nodeId: "auth-1",
+      type: "auth",
+      position: { x: -200, y: 0 },
+      data: { label: "BetterAuth Server", framework: "better_auth" },
+    };
+    const webAppNode = snapshot.rawNodes.find((n) => n.nodeId === "webapp-1")!;
+    webAppNode.data = {
+      ...webAppNode.data,
+      label: "My Web App",
+      authNodeId: "auth-1",
+    };
+    snapshot.rawNodes.push(authNode);
+    snapshot.rawEdges.push({
+      edgeId: "edge-auth-webapp",
+      source: "auth-1",
+      target: "webapp-1",
+      type: "identity-connection",
+      sourceHandle: "auth-out",
+      targetHandle: "auth-in",
+    });
+
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: snapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    // 1. Downstream traversal from /chat does not visit upstream webapp-1 along traversed edges,
+    // yet must still report connectedWebAppId=webapp-1 and NEVER false DISCONNECTED.
+    const downstreamTraversal = await traverseCanvasGraphTool.invoke(
+      { startNodeId: "page-chat", direction: "downstream", maxDepth: 2 },
+      cfg,
+    );
+    expect(downstreamTraversal).toContain("connectedWebAppId=webapp-1");
+    expect(downstreamTraversal).not.toContain("DISCONNECTED");
+    expect(downstreamTraversal).toContain('webApp="My Web App"(auth=CONNECTED:"BetterAuth Server")');
+
+    // 2. get_node_details with includeConnectedEdges: false must not emit false DISCONNECTED
+    const detailsNoEdges = await getNodeDetailsTool.invoke(
+      { nodeIds: ["page-chat"], includeConnectedEdges: false },
+      cfg,
+    );
+    expect(detailsNoEdges).toContain("connectedWebAppId=webapp-1");
+    expect(detailsNoEdges).not.toContain("DISCONNECTED");
+
+    // 3. inspect_canvas_graph with targeted nodeIds and includeConnectedEdges: false must not emit false DISCONNECTED
+    mockConvexQuery.mockReset();
+    mockConvexQuery.mockImplementation(async (_ref: unknown, args: Record<string, unknown>) => {
+      if ("nodeIds" in args) {
+        return {
+          nodes: snapshot.rawNodes.filter((n) => (args.nodeIds as string[]).includes(n.nodeId)),
+          edges: args.includeConnectedEdges === false ? [] : snapshot.rawEdges,
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        };
+      }
+      return { revision: 1 };
+    });
+
+    const inspectNoEdges = await inspectCanvasGraphTool.invoke(
+      { nodeIds: ["page-chat"], includeConnectedEdges: false },
+      {
+        configurable: {
+          state: {
+            projectId: "proj-1",
+            convexUrl: "https://mock.convex.cloud",
+            canvasSnapshot: snapshot,
+            canvasRevision: 1,
+          } as unknown as typeof GraphAnnotation.State,
+        },
+      },
+    );
+    expect(inspectNoEdges).not.toContain("DISCONNECTED");
+    expect(inspectNoEdges).toContain("connected=unknown (edges omitted)");
+  });
 });

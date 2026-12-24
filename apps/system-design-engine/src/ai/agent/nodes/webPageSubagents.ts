@@ -560,6 +560,23 @@ async function emitSubagentEventSafe(
   }
 }
 
+async function emitPlanOverviewSafe(
+  planSummary: string,
+  config: RunnableConfig,
+) {
+  const clean = planSummary.trim();
+  if (!clean) return;
+  try {
+    await dispatchCustomEvent(
+      "direct_edit_plan_text",
+      { text: `**Plan:**\n${clean}\n\n` },
+      config,
+    );
+  } catch {
+    // Non-LangGraph callback environments (unit tests) may not have a callback manager.
+  }
+}
+
 export interface RunWebPageCoordinatorParams {
   state: typeof GraphAnnotation.State;
   config: RunnableConfig;
@@ -1095,6 +1112,7 @@ export async function runWebPageCoordinatorStep({
 
   let fallbackQueueInitialized = returningFromTools && queue.length > 0;
   let usingFallbackQueue = !architectLlm;
+  let emittedPlanOverview = returningFromTools || priorSummaries.length > 0;
 
   let latestResponse: BaseMessage | undefined;
   let localMsgs = [...turnMsgs];
@@ -1192,6 +1210,10 @@ Return ONLY valid JSON:
             if (decision.planSummary?.trim()) {
               architectPlan = decision.planSummary.trim();
             }
+            const shouldStatePlan =
+              !emittedPlanOverview &&
+              decision.action === "dispatch" &&
+              Boolean(decision.planSummary?.trim());
             await emitSubagentEventSafe(
               {
                 phase: "end",
@@ -1200,12 +1222,16 @@ Return ONLY valid JSON:
                 status: "done",
                 summary:
                   decision.action === "dispatch" && decision.subagent
-                    ? `Dispatching ${decision.subagent}: ${truncateText(decision.instruction || decision.rationale || "", 120)}`
+                    ? `${shouldStatePlan ? `Plan: ${truncateText(architectPlan, 90)} | ` : ""}Dispatching ${decision.subagent}: ${truncateText(decision.instruction || decision.rationale || "", 120)}`
                     : `Ready to verify: ${truncateText(decision.rationale || "All planned subagents completed", 120)}`,
                 finishedAt: Date.now(),
               },
               config,
             );
+            if (shouldStatePlan) {
+              emittedPlanOverview = true;
+              await emitPlanOverviewSafe(architectPlan, config);
+            }
 
             if (decision.action === "dispatch" && decision.subagent) {
               activeKind = decision.subagent;

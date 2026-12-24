@@ -708,6 +708,69 @@ function formatAssociatedConnectedNodes(params: {
   return `\n\n### ASSOCIATED CONNECTED NODES (${associatedNodes.length}) (call get_node_details or traverse_canvas_graph on any ID for full internals)\n${lines.join("\n")}`;
 }
 
+function collectWebAppConnectivityContext(
+  snapshot: FetchedCanvasElements,
+  includedNodes: ReadonlyArray<FetchedCanvasNode>,
+  includedEdges: FetchedCanvasElements["rawEdges"],
+): {
+  connectedNodes: FetchedCanvasNode[];
+  connectedEdges: FetchedCanvasElements["rawEdges"];
+} {
+  const includedNodeIds = new Set(includedNodes.map((n) => n.nodeId));
+  const includedEdgeIds = new Set(includedEdges.map((e) => e.edgeId));
+  const nodeById = new Map(snapshot.rawNodes.map((n) => [n.nodeId, n]));
+  const extraNodeMap = new Map<string, FetchedCanvasNode>();
+  const extraEdgeMap = new Map<string, FetchedCanvasElements["rawEdges"][number]>();
+  const connectedWebAppIds = new Set<string>();
+
+  for (const node of includedNodes) {
+    if (node.type === "webPage") {
+      for (const edge of snapshot.rawEdges) {
+        if (edge.source !== node.nodeId && edge.target !== node.nodeId) continue;
+        const otherId = edge.source === node.nodeId ? edge.target : edge.source;
+        const other = nodeById.get(otherId);
+        if (other?.type === "webApp") {
+          connectedWebAppIds.add(other.nodeId);
+          if (!includedNodeIds.has(other.nodeId)) {
+            extraNodeMap.set(other.nodeId, other);
+          }
+          if (!includedEdgeIds.has(edge.edgeId)) {
+            extraEdgeMap.set(edge.edgeId, edge);
+          }
+        }
+      }
+    } else if (node.type === "webApp") {
+      connectedWebAppIds.add(node.nodeId);
+    }
+  }
+
+  for (const appId of connectedWebAppIds) {
+    for (const edge of snapshot.rawEdges) {
+      if (edge.source !== appId && edge.target !== appId) continue;
+      const otherId = edge.source === appId ? edge.target : edge.source;
+      const other = nodeById.get(otherId);
+      if (
+        other &&
+        ["auth", "payments", "email", "identity_provider"].includes(
+          String(other.type || ""),
+        )
+      ) {
+        if (!includedNodeIds.has(other.nodeId)) {
+          extraNodeMap.set(other.nodeId, other);
+        }
+        if (!includedEdgeIds.has(edge.edgeId)) {
+          extraEdgeMap.set(edge.edgeId, edge);
+        }
+      }
+    }
+  }
+
+  return {
+    connectedNodes: Array.from(extraNodeMap.values()),
+    connectedEdges: Array.from(extraEdgeMap.values()),
+  };
+}
+
 async function resolveFreshSnapshotWithState(config: {
   configurable?: Record<string, unknown>;
 }): Promise<{
@@ -1027,6 +1090,11 @@ export const getNodeDetailsTool = tool(
     const neighborNodes = snapshot.rawNodes.filter(
       (n) => !requestedNodeIds.has(n.nodeId) && visibleNodeIds.has(n.nodeId),
     );
+    const connectivityFallback = !includeEdges
+      ? collectWebAppConnectivityContext(snapshot, selectedNodes, connectedEdges)
+      : { connectedNodes: [], connectedEdges: [] };
+    const effectiveConnectedNodes =
+      neighborNodes.length > 0 ? neighborNodes : connectivityFallback.connectedNodes;
 
     const fullSelected = formatCanvasState(
       {
@@ -1058,12 +1126,16 @@ export const getNodeDetailsTool = tool(
       {
         detail: "full",
         includeToon: false,
-        connectedNodes: neighborNodes.map((n) => ({
+        connectedNodes: effectiveConnectedNodes.map((n) => ({
           id: n.nodeId,
           nodeId: n.nodeId,
           type: n.type,
           data: n.data,
         })),
+        ...(connectivityFallback.connectedEdges.length > 0
+          ? { connectedEdges: connectivityFallback.connectedEdges }
+          : {}),
+        ...(!includeEdges ? { omitDisconnectedDiagnostics: true } : {}),
       },
     );
 
@@ -1180,6 +1252,11 @@ export const traverseCanvasGraphTool = tool(
     const traversedEdges = snapshot.rawEdges.filter((e) =>
       traversedEdgeIds.has(e.edgeId),
     );
+    const connectivityContext = collectWebAppConnectivityContext(
+      snapshot,
+      traversedNodes,
+      traversedEdges,
+    );
 
     const hopGroups = new Map<number, string[]>();
     for (const n of traversedNodes) {
@@ -1223,16 +1300,37 @@ export const traverseCanvasGraphTool = tool(
       {
         detail: input.includeNodeDetails ? "full" : "topology",
         includeToon: false,
+        ...(connectivityContext.connectedNodes.length > 0
+          ? {
+              connectedNodes: connectivityContext.connectedNodes.map((n) => ({
+                id: n.nodeId,
+                nodeId: n.nodeId,
+                type: n.type,
+                data: n.data,
+              })),
+            }
+          : {}),
+        ...(connectivityContext.connectedEdges.length > 0
+          ? { connectedEdges: connectivityContext.connectedEdges }
+          : {}),
       },
     );
 
+    const sectionTraversalNodes = [
+      ...traversedNodes,
+      ...connectivityContext.connectedNodes,
+    ];
+    const sectionTraversalEdges = [
+      ...traversedEdges,
+      ...connectivityContext.connectedEdges,
+    ];
     const sectionTraversal = formatWebPageSectionTraversal(
-      traversedNodes.map((n) => ({
+      sectionTraversalNodes.map((n) => ({
         id: n.nodeId,
         type: n.type,
         data: n.data as Record<string, unknown> | undefined,
       })),
-      traversedEdges,
+      sectionTraversalEdges,
     );
     const studioSummary = input.includeNodeDetails
       ? await fetchStudioSummaryBlock({

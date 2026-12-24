@@ -102,6 +102,7 @@ export async function planDirectCanvasEdit(params: {
   liveCanvasContext: string;
   referencedEntities?: readonly CanvasContextReference[];
   recentMessages?: readonly BaseMessage[];
+  targetWebPageInspectionSummary?: string;
   allowClarification?: boolean;
   config?: RunnableConfig;
 }): Promise<DirectEditPlanResult> {
@@ -111,6 +112,7 @@ export async function planDirectCanvasEdit(params: {
     liveCanvasContext,
     referencedEntities,
     recentMessages,
+    targetWebPageInspectionSummary,
     allowClarification = true,
     config,
   } = params;
@@ -123,15 +125,15 @@ export async function planDirectCanvasEdit(params: {
     ? `
 2. AMBIGUITY & PLAN PROPOSAL (before guessing on underspecified edits):
 - IMPORTANT — LIGHTWEIGHT TOPOLOGY INDEX: \`Live Canvas State\` intentionally omits \`webPage\` internal \`sections[]\`, \`localHooks[]\`, \`stateObjects[]\`, \`actions[]\`, and \`componentBindings[]\` to keep context compact. Subagents fetch those slices on demand via \`get_webpage_hooks\`, \`get_webpage_actions\`, \`get_webpage_sections\`, \`get_webpage_components\`, and \`get_webpage_realtime\`.
-- NEVER set "needsClarification": true simply because a \`webPage\` node's internal \`sections\`, \`localHooks\`, \`actions\`, or \`componentBindings\` are absent from \`Live Canvas State\`! When the user targets an existing \`webPage\` and references its existing hooks/state/actions/sections (e.g., "add actions to update the hook state vars", "wire the existing form inputs to actions", "update the submit action"), set "needsClarification": false and plan an \`inspect\` step first (e.g. \`Inspect /login hooks and sections\`) followed by the \`create\`/\`update\`/\`wire\` steps so \`WebPage Architect\` and its subagents fetch the live slices and execute immediately.
-- Do NOT guess and execute immediately ONLY when the request itself is genuinely ambiguous/underspecified EVEN WITH full page knowledge and multiple materially different designs exist (unless the user already confirmed a proposal or answered clarifying questions in Recent Conversation History):
-  - Broad/vague requests like "update @/page", "improve @/service", or "make @/page better" with no stated goal (neither hooks, actions, components, nor behavior).
+- NEVER set "needsClarification": true simply because a \`webPage\` node's internal \`sections\`, \`localHooks\`, \`actions\`, or \`componentBindings\` are absent from \`Live Canvas State\`! When the user gives a **specific, actionable** edit targeting an existing \`webPage\`'s slices (e.g., "add actions to update the hook state vars", "wire the existing form inputs to actions", "remove the duplicate submit action", "update the submit action to redirect to /chat"), set "needsClarification": false and plan an \`inspect\` step first (e.g. \`Inspect /login hooks and sections\`) followed by the \`create\`/\`update\`/\`wire\` steps so \`WebPage Architect\` and its subagents fetch the live slices and execute immediately.
+- Do NOT guess and execute immediately when the request itself is genuinely ambiguous/underspecified EVEN WITH full page knowledge and multiple materially different designs or fixes exist (unless the user already confirmed a proposal or answered clarifying questions in Recent Conversation History):
+  - Broad/vague requests like "update @/page", "improve @/service", "make @/page better", or open-ended fix requests like "fix the @/login actions", "fix @/page", or "fix @/service endpoints" where the user has NOT specified what is broken, which specific flaw/error to resolve, or what desired behavior to implement.
   - Asking to add brand-new state/handlers/endpoints from scratch where target state names, local vs shared store choice, or business behavior are completely unstated AND cannot be derived from existing page hooks/sections.
-- When the request IS specific or resolvable by inspecting the target \`webPage\`'s existing hooks/actions/sections, set "needsClarification": false and plan "steps" immediately.
+- When the request IS specific or unambiguously resolvable by inspecting the target \`webPage\`'s existing hooks/actions/sections, set "needsClarification": false and plan "steps" immediately.
 - When "needsClarification": true, write "clarificationMessage" in concise, user-facing markdown (NEVER print raw internal node UUIDs):
-  1. Briefly note **what currently exists** on the target node from Live Canvas State (without claiming internal WebPage config doesn't exist when it simply wasn't preloaded).
-  2. List 1–3 concise **clarifying questions** covering the missing choices.
-  3. Include a **Proposed Plan** with numbered concrete steps tailored to the request so the user can simply approve it as-is.
+  1. Briefly note **what currently exists** on the target node from Live Canvas State / Target WebPage Inspection (if provided; without claiming internal WebPage config doesn't exist when it simply wasn't preloaded).
+  2. List 1–3 concise **clarifying questions** covering the missing choices or detected gaps to address.
+  3. Include a **### Proposed Plan** section with numbered concrete steps tailored to the request so the user can simply approve it as-is.
   4. End with the exact confirmation line: **Would you like me to proceed this way?**`
     : `
 2. CONFIRMED EXECUTION MODE:
@@ -171,12 +173,15 @@ ${clarificationRules}
 
   const compactTopology = compactCanvasTextToTopology(liveCanvasContext);
   const recentHistoryBlock = formatRecentConversationForPlanner(recentMessages);
+  const targetInspectionBlock = targetWebPageInspectionSummary?.trim()
+    ? `\n\nTarget WebPage Inspection & Audit (live hydrated slices):\n${targetWebPageInspectionSummary.trim()}`
+    : "";
 
   const userPrompt = `User Request:
 ${userMessage}${recentHistoryBlock}
 
 Referenced Entities:
-${formatReferencedEntitiesSummary(referencedEntities)}
+${formatReferencedEntitiesSummary(referencedEntities)}${targetInspectionBlock}
 
 Live Canvas State:
 ${compactTopology || "(empty)"}`;

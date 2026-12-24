@@ -1067,6 +1067,36 @@ canvasAiRouter.post("/", async (req, res) => {
             });
             continue;
           }
+          if (
+            event.event === "on_custom_event" &&
+            event.name === "direct_edit_plan" &&
+            event.data &&
+            typeof event.data === "object"
+          ) {
+            const planSteps = (event.data as { steps?: unknown }).steps;
+            if (Array.isArray(planSteps) && planSteps.length > 0) {
+              const serialized = JSON.stringify(planSteps);
+              if (serialized !== lastEmittedPlanStepsJson) {
+                lastEmittedPlanStepsJson = serialized;
+                res.write(
+                  JSON.stringify({ type: "plan_steps", steps: planSteps }) + "\n",
+                );
+              }
+            }
+            continue;
+          }
+          if (
+            event.event === "on_custom_event" &&
+            event.name === "direct_edit_plan_text" &&
+            event.data &&
+            typeof event.data === "object"
+          ) {
+            const planText = (event.data as { text?: unknown }).text;
+            if (typeof planText === "string" && planText.trim()) {
+              emitText(planText);
+            }
+            continue;
+          }
           if (event.event === "on_chat_model_stream") {
             const chunk = event.data.chunk;
             const { reasoning: explicitReasoning, rawText } =

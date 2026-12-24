@@ -64,7 +64,12 @@ export const inspectCanvasGraphTool = tool(
         identityProviders: snapshot.identityProviders,
         testCases: snapshot.testCases,
       },
-      { includeToon: false },
+      {
+        includeToon: false,
+        ...(hasFilters && input.includeConnectedEdges === false
+          ? { omitDisconnectedDiagnostics: true }
+          : {}),
+      },
     );
   },
   {

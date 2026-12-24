@@ -676,4 +676,124 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
     );
     expect(routeAfterIntent({ ...state, ...intentRes })).toBe("canvasAgent");
   });
+
+  it("passes hydrated WebPage traversal and audit findings into planDirectCanvasEdit for targeted 'fix @/login actions' requests", async () => {
+    const loginCanvas = [
+      "### EXISTING CANVAS NODES (2)",
+      "- **My Web App** [id: `webapp-1`, type: `webApp`] port=3000",
+      "- **/login** [id: `page-login`, type: `webPage`] route=/login, zoneId=public, access=public, connectedWebAppId=webapp-1",
+      "### EXISTING CONNECTIONS (1)",
+      "- [edge-1] `webapp-1` (public-in) --> `page-login` (page-in)",
+    ].join("\n");
+
+    const loginSnapshot = {
+      rawNodes: [
+        {
+          id: "webapp-1",
+          nodeId: "webapp-1",
+          type: "webApp",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "My Web App",
+            zones: [{ id: "public", name: "Public", handleId: "public-in", accessType: "public" }],
+          },
+        },
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 300, y: 0 },
+          data: {
+            label: "/login",
+            route: "/login",
+            zoneId: "public",
+            accessType: "public",
+            sections: [
+              {
+                id: "sec-main",
+                name: "Main Content",
+                actions: [
+                  {
+                    id: "act-submit",
+                    name: "submitLogin",
+                    event: "submit",
+                    actionSteps: [{ id: "s1", order: 1, type: "auth", authOperation: "signInWithEmail" }],
+                  },
+                ],
+                componentBindings: [],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [
+        {
+          edgeId: "edge-1",
+          source: "webapp-1",
+          target: "page-login",
+          type: "connection",
+          sourceHandle: "public-in",
+          targetHandle: "page-in",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const routerModel = createStubChatModel();
+    vi.spyOn(routerModel, "invoke").mockResolvedValueOnce(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          route: "DIRECT_CANVAS_EDIT",
+          targetDomains: ["webPage"],
+          resolvedInstruction: "Fix the /login actions.",
+        }),
+      }),
+    );
+
+    const builderModel = createStubChatModel();
+    let capturedPlannerUserPrompt = "";
+    vi.spyOn(builderModel, "withStructuredOutput").mockImplementation(() => ({
+      invoke: async (input: unknown) => {
+        const msgs = extractMessagesArray(input);
+        capturedPlannerUserPrompt = String(msgs[1]?.content ?? "");
+        const parsed = {
+          isValid: true,
+          needsClarification: true,
+          clarificationMessage:
+            "`/login` is connected to `My Web App` (`public` zone), and `submitLogin` is missing `email`/`password` bindings and `onError` handling.\n\n### Proposed Plan\n1. Bind `email` and `password` localHooks to `submitLogin` and add `onSuccess`/`onError` steps.\n\nWould you like me to proceed this way?",
+          steps: [],
+        };
+        return { raw: new AIMessage(JSON.stringify(parsed)), parsed };
+      },
+    }) as unknown as ReturnType<ChatOpenAICompletions["withStructuredOutput"]>);
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+
+    const state = makeTestState({
+      projectId: "",
+      convexUrl: "",
+      messages: [new HumanMessage("fix the @/login actions")],
+      referencedEntities: [{ kind: "node", id: "page-login", name: "/login", nodeType: "webPage" }],
+      canvasStateContext: loginCanvas,
+      canvasSnapshot: loginSnapshot as unknown as typeof GraphAnnotation.State["canvasSnapshot"],
+    });
+
+    const intentRes = await nodes.intentIdentifier(state, {});
+    const canvasRes = await nodes.canvasAgent({ ...state, ...intentRes }, {});
+    expect(capturedPlannerUserPrompt).toContain("Target WebPage Inspection & Audit");
+    expect(capturedPlannerUserPrompt).toContain("submitLogin");
+    expect(capturedPlannerUserPrompt).toContain("TARGETED AUDIT FINDINGS");
+    expect(String(canvasRes.messages[0]?.content)).toContain("### Proposed Plan");
+    expect(String(canvasRes.messages[0]?.content)).toContain("Would you like me to proceed this way?");
+  });
 });

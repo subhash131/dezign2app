@@ -332,6 +332,13 @@ export interface FormatCanvasStateOptions {
     type?: string;
     data?: CanvasNodeDataRecord | Record<string, unknown>;
   }>;
+  /** Optional incident edges used only for connectivity resolution without expanding the displayed edge list. */
+  connectedEdges?: ReadonlyArray<{
+    source?: string;
+    target?: string;
+  }>;
+  /** Suppress false-positive disconnection errors when formatting a partial subgraph whose edges were omitted. */
+  omitDisconnectedDiagnostics?: boolean;
 }
 
 export function formatSnapshotCanvasState(
@@ -1371,6 +1378,10 @@ export function formatCanvasState(
   const detectedErrors: string[] = [];
   const rawNodes = elements?.nodes || [];
   const rawEdges = elements?.edges || [];
+  const allKnownEdges: ReadonlyArray<{ source?: string; target?: string }> =
+    options?.connectedEdges?.length
+      ? [...rawEdges, ...options.connectedEdges]
+      : rawEdges;
   const endpoints = elements?.endpoints || [];
   const events = elements?.events || [];
 
@@ -1430,7 +1441,7 @@ export function formatCanvasState(
     if (!isTopology && data.description) lines.push(`  desc: ${data.description}`);
 
     if (type === "webApp") {
-      const connectedAuthEdge = rawEdges.find((e) => {
+      const connectedAuthEdge = allKnownEdges.find((e) => {
         if (e.source !== nid && e.target !== nid) return false;
         const otherId = e.source === nid ? e.target : e.source;
         const otherNode = allKnownNodes.find((kn) => (kn.nodeId || kn.id) === otherId);
@@ -1471,7 +1482,7 @@ export function formatCanvasState(
         );
       }
     } else if (type === "webPage") {
-      const connectedWebAppEdge = rawEdges.find((e) => {
+      const connectedWebAppEdge = allKnownEdges.find((e) => {
         const isTarget = e.target === nid;
         const isSource = e.source === nid;
         if (!isTarget && !isSource) return false;
@@ -1485,15 +1496,23 @@ export function formatCanvasState(
           : connectedWebAppEdge.source
         : null;
       const isDisconnected = !connectedWebAppId;
-      if (isDisconnected) {
+      const suppressDisconnected = Boolean(options?.omitDisconnectedDiagnostics);
+      if (isDisconnected && !suppressDisconnected) {
         detectedErrors.push(
           `WebPage "${label}" [id: \`${nid}\`, route: ${data.route ?? "/"}] is DISCONNECTED (not connected to any WebApp node — call \`connect_web_page_to_zone(webPageNodeId='${nid}', zone='<zoneId or handleId>')\` to connect it).`,
         );
       }
+      const connectionLabel = !isDisconnected
+        ? `connectedWebAppId=${connectedWebAppId}`
+        : suppressDisconnected
+          ? "connected=unknown (edges omitted)"
+          : isTopology
+            ? "connected=false (DISCONNECTED)"
+            : "connected=false (DISCONNECTED: not connected to any WebApp node)";
       lines.push(
         isTopology
-          ? `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, ${isDisconnected ? "connected=false (DISCONNECTED)" : `connectedWebAppId=${connectedWebAppId}`}`
-          : `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}, ${isDisconnected ? "connected=false (DISCONNECTED: not connected to any WebApp node)" : `connectedWebAppId=${connectedWebAppId}`}`,
+          ? `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, ${connectionLabel}`
+          : `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}, ${connectionLabel}`,
       );
       if (!isTopology) {
         lines.push(`  handles: target=\`page-in\``);
