@@ -145,7 +145,7 @@ export const AGENT_NODE_META: Record<
   string,
   { label: string; isSubagent: boolean }
 > = {
-  intentIdentifier: { label: "Understanding request", isSubagent: false },
+  intentIdentifier: { label: "Analysing request", isSubagent: false },
   chatAgent: { label: "Studio Design Assistant", isSubagent: false },
   clarifyAgent: { label: "Requirements Clarifier", isSubagent: false },
   designPlannerAgent: { label: "Studio Design Planner", isSubagent: false },

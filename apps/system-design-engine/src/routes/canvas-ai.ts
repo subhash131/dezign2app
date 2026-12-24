@@ -57,7 +57,7 @@ const NON_MUTATION_TOOL_NAMES = new Set([
 ]);
 
 const AGENT_NODE_META: Record<string, { label: string; isSubagent: boolean }> = {
-  intentIdentifier: { label: "Understanding request", isSubagent: false },
+  intentIdentifier: { label: "Analysing request", isSubagent: false },
   chatAgent: { label: "Architecture Assistant", isSubagent: false },
   miniClarifyAgent: { label: "Requirements Clarifier", isSubagent: false },
   miniDesignAgent: { label: "Design Planner", isSubagent: false },
@@ -720,15 +720,15 @@ canvasAiRouter.post("/", async (req, res) => {
     const priorPhasesContext =
       rawPriorPhasesContext.length > MAX_PRIOR_CONTEXT_CHARS
         ? await compressPriorPhasesContext(rawPriorPhasesContext, {
-            llm: createChatModel({
-              role: "router",
-              temperature: 0,
-              thinkingEnabled: false,
-              llmOverride,
-            }),
-            maxChars: MAX_PRIOR_CONTEXT_CHARS,
-            separator: "\n\n",
-          })
+          llm: createChatModel({
+            role: "router",
+            temperature: 0,
+            thinkingEnabled: false,
+            llmOverride,
+          }),
+          maxChars: MAX_PRIOR_CONTEXT_CHARS,
+          separator: "\n\n",
+        })
         : rawPriorPhasesContext;
 
     // Fetch targeted canvas elements when user referenced specific entities, otherwise full project canvas
@@ -736,18 +736,18 @@ canvasAiRouter.post("/", async (req, res) => {
     const [elements, initialCanvasRevision] = await Promise.all([
       useTargetedFetch
         ? queryWithTransientRetry("getTargetedBackendElements", () =>
-            client.query(api.canvas.getTargetedBackendElements, {
-              projectId: typedProjectId,
-              ...groupContextReferencesToQueryInput(referencedEntities, {
-                includeConnectedEdges: true,
-              }),
+          client.query(api.canvas.getTargetedBackendElements, {
+            projectId: typedProjectId,
+            ...groupContextReferencesToQueryInput(referencedEntities, {
+              includeConnectedEdges: true,
             }),
-          )
+          }),
+        )
         : queryWithTransientRetry("getBackendElements", () =>
-            client.query(api.canvas.getBackendElements, {
-              projectId: typedProjectId,
-            }),
-          ),
+          client.query(api.canvas.getBackendElements, {
+            projectId: typedProjectId,
+          }),
+        ),
       fetchCanvasRevision(client, projectId),
     ]);
     const initialCanvasSnapshot: FetchedCanvasElements = {
@@ -967,7 +967,7 @@ canvasAiRouter.post("/", async (req, res) => {
                   : undefined;
               const taskObj =
                 inputObj?.activeSpecialistTask &&
-                typeof inputObj.activeSpecialistTask === "object"
+                  typeof inputObj.activeSpecialistTask === "object"
                   ? (inputObj.activeSpecialistTask as { instruction?: unknown })
                   : undefined;
               const rawDetail =
@@ -1122,7 +1122,15 @@ canvasAiRouter.post("/", async (req, res) => {
               : [];
             for (const call of toolCalls) {
               const name = call?.name;
-              if (!name || name === "deliver_response" || name === "delegate_to_canvas_subagents") continue;
+              if (
+                !name ||
+                name === "deliver_response" ||
+                name === "delegate_to_canvas_subagents" ||
+                name === "webpage_architect_decision" ||
+                name === "webpage_verifier_result"
+              ) {
+                continue;
+              }
               const callId = typeof call?.id === "string" ? call.id : undefined;
               const message = formatToolCallLog(name, call.args, nodeLabelLookup);
               const previewArgs = sanitizeToolPayloadPreview(call.args);
@@ -1199,13 +1207,13 @@ canvasAiRouter.post("/", async (req, res) => {
                 formattedFromFinal === "Inspecting live canvas architecture";
               const message =
                 pending?.args &&
-                "intent" in pending.args &&
-                formattedFromFinal &&
-                !isGenericInspectFallback
+                  "intent" in pending.args &&
+                  formattedFromFinal &&
+                  !isGenericInspectFallback
                   ? formattedFromFinal
                   : pending?.message ||
-                    formattedFromFinal ||
-                    formatToolCallLog(name, {}, nodeLabelLookup);
+                  formattedFromFinal ||
+                  formatToolCallLog(name, {}, nodeLabelLookup);
               const outcome = inspectToolOutcome(tm);
               const outputPreview = summarizeToolResultOutput(tm);
               const logFn = outcome.isError ? logger.error : logger.info;
@@ -1241,6 +1249,8 @@ canvasAiRouter.post("/", async (req, res) => {
           } else if (
             event.event === "on_chain_end" &&
             (nodeName === "canvasAgent" ||
+              nodeName === "webPageAgent" ||
+              nodeName === "serviceAgent" ||
               nodeName === "reflectAgent" ||
               nodeName === "verifyAgent")
           ) {
@@ -1262,8 +1272,8 @@ canvasAiRouter.post("/", async (req, res) => {
               const rawFallback = extractMessageTextContent(lastOut);
               const fallbackText = rawFallback
                 ? stripInlineThinkTags(rawFallback)
-                    .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
-                    .trim()
+                  .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
+                  .trim()
                 : "";
               if (!streamedTextNodes.has(nodeName)) {
                 if (fallbackText) {
@@ -1283,8 +1293,8 @@ canvasAiRouter.post("/", async (req, res) => {
             const rawFallback = extractMessageTextContent(lastOut);
             const fallbackText = rawFallback
               ? stripInlineThinkTags(rawFallback)
-                  .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
-                  .trim()
+                .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
+                .trim()
               : "";
             if (!streamedTextNodes.has(nodeName)) {
               if (fallbackText) {
@@ -1398,9 +1408,9 @@ canvasAiRouter.post("/", async (req, res) => {
         ? existingPlan
         : (inferredPendingDesign ??
           existingPlan ?? {
-            content: "",
-            status: "none" as const,
-          });
+          content: "",
+          status: "none" as const,
+        });
 
     const heartbeatTimer = setInterval(() => {
       if (clientDisconnected || res.writableEnded) return;

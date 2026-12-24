@@ -189,4 +189,133 @@ describe("directEditPlanner", () => {
     expect(directive2).toContain("Step item 11");
     expect(directive2).toContain("Step item 14");
   });
+
+  it("reconciles inspect steps via get_node_details and localHooks steps via upsert_web_page", () => {
+    const steps = [
+      {
+        id: "step-1",
+        order: 1,
+        title: "Inspect /signup page current configuration",
+        operation: "inspect" as const,
+        target: "/signup",
+        status: "in_progress" as const,
+      },
+      {
+        id: "step-2",
+        order: 2,
+        title: "Add localHooks for form inputs (name, email, password, confirmPassword)",
+        operation: "update" as const,
+        target: "/signup",
+        status: "pending" as const,
+      },
+      {
+        id: "step-3",
+        order: 3,
+        title: "Add localHooks for UI state (isLoading, error, showPassword, success)",
+        operation: "update" as const,
+        target: "/signup",
+        status: "pending" as const,
+      },
+    ];
+
+    const afterInspect = reconcileDirectEditStepsWithToolOutcomes(steps, [
+      {
+        name: "get_node_details",
+        content: JSON.stringify({
+          id: "page-signup",
+          route: "/signup",
+          localHooks: [],
+        }),
+      },
+    ]);
+
+    expect(afterInspect.map((s) => s.status)).toEqual([
+      "done",
+      "in_progress",
+      "pending",
+    ]);
+
+    const afterUpsert = reconcileDirectEditStepsWithToolOutcomes(afterInspect, [
+      {
+        name: "upsert_web_page",
+        content: JSON.stringify({
+          ok: true,
+          nodeId: "page-signup",
+          route: "/signup",
+          localHooks: [
+            { id: "h1", name: "name", hookType: "useState" },
+            { id: "h2", name: "email", hookType: "useState" },
+            { id: "h3", name: "password", hookType: "useState" },
+            { id: "h4", name: "confirmPassword", hookType: "useState" },
+            { id: "h5", name: "isLoading", hookType: "useState" },
+            { id: "h6", name: "error", hookType: "useState" },
+            { id: "h7", name: "showPassword", hookType: "useState" },
+            { id: "h8", name: "success", hookType: "useState" },
+          ],
+          message: 'Updated WebPage "/signup" (/signup, access=public) [id=page-signup].',
+        }),
+      },
+    ]);
+
+    expect(afterUpsert.map((s) => s.status)).toEqual(["done", "done", "done"]);
+  });
+
+  it("proposes a plan and asks clarification for ambiguous direct edits when allowClarification is true, and executes when false", async () => {
+    let capturedSystemPrompt = "";
+    const llm = {
+      withStructuredOutput: () => ({
+        invoke: async (msgs: Array<{ content?: unknown }>) => {
+          capturedSystemPrompt = String(msgs[0]?.content ?? "");
+          const parsed = {
+            isValid: true,
+            needsClarification: true,
+            clarificationMessage:
+              "On `/signup`, please clarify which state variables and triggers to add.\n\n### Proposed Plan\n1. Add `onChange` `hook_call` handlers for `email` and `password`.\n\nWould you like me to proceed this way?",
+            steps: [],
+          };
+          return {
+            raw: new AIMessage(JSON.stringify(parsed)),
+            parsed,
+          };
+        },
+      }),
+    } as unknown as SupportedChatModel;
+
+    const ambiguousResult = await planDirectCanvasEdit({
+      llm,
+      userMessage: "in @/signup add actions to handle the state variable updates",
+      liveCanvasContext: "WebPage: /signup",
+    });
+
+    expect(capturedSystemPrompt).toContain("AMBIGUITY & PLAN PROPOSAL");
+    expect(ambiguousResult.isValid).toBe(true);
+    expect(ambiguousResult.needsClarification).toBe(true);
+    expect(ambiguousResult.clarificationMessage).toContain("Would you like me to proceed this way?");
+    expect(ambiguousResult.steps).toEqual([]);
+
+    const confirmedLlm = makeStructuredMockLlm({
+      isValid: true,
+      needsClarification: true,
+      clarificationMessage: "Should be ignored because allowClarification=false",
+      steps: [
+        {
+          title: "Add onChange hook_call handlers on /signup",
+          operation: "update",
+          target: "/signup",
+        },
+      ],
+    });
+
+    const confirmedResult = await planDirectCanvasEdit({
+      llm: confirmedLlm,
+      userMessage: "Implement the proposed design/changes that the user just confirmed (\"proceed\").",
+      liveCanvasContext: "WebPage: /signup",
+      allowClarification: false,
+    });
+
+    expect(confirmedResult.isValid).toBe(true);
+    expect(confirmedResult.needsClarification).toBeUndefined();
+    expect(confirmedResult.steps).toHaveLength(1);
+    expect(confirmedResult.steps[0]?.title).toContain("/signup");
+  });
 });

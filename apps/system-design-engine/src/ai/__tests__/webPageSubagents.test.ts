@@ -1327,4 +1327,131 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(emailComp.propMappings?.valueStoreId).toBe("local:section:sec-main");
     expect(emailComp.propMappings?.valueStoreName).toBe("Main Content Hooks");
   });
+
+  it("scopes directCanvasEdit WebPage Architect + Verifier to directEditPlan and suppresses unrelated auth audit findings", async () => {
+    const architectPrompts: string[] = [];
+    let architectTurn = 0;
+
+    const architectLlm = z.custom<SupportedChatModel>().parse({
+      invoke: async (msgs: Array<{ content?: unknown }>) => {
+        const promptText = msgs.map((m) => String(m?.content ?? "")).join("\n");
+        architectPrompts.push(promptText);
+        architectTurn += 1;
+
+        if (promptText.includes("WebPage Implementation Verifier")) {
+          return new AIMessage(
+            JSON.stringify({
+              passed: true,
+              missingItems: [],
+              summary: "Verified requested local state hooks on /login Main Content section.",
+            }),
+          );
+        }
+
+        if (architectTurn === 1) {
+          return new AIMessage(
+            JSON.stringify({
+              planSummary: "1. pageLocalHooks: add email/password useState hooks on /login Main Content",
+              action: "dispatch",
+              subagent: "pageLocalHooks",
+              instruction: "Add local state hooks to Main Content section on /login (page-login).",
+            }),
+          );
+        }
+
+        return new AIMessage(
+          JSON.stringify({
+            planSummary: "Requested hooks added; ready to verify.",
+            action: "verify",
+            rationale: "All 3 direct edit steps completed.",
+          }),
+        );
+      },
+    });
+
+    const builderLlm = z.custom<SupportedChatModel>().parse({
+      bindTools: () => ({
+        invoke: async () =>
+          new AIMessage("Added email and password useState hooks to Main Content on /login."),
+      }),
+    });
+
+    const loginSnapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: {
+            route: "/login",
+            label: "Login",
+            sections: [
+              {
+                id: "sec-main",
+                name: "Main Content",
+                actions: [],
+                stateObjects: [],
+                componentBindings: [],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [],
+    };
+
+    const result = await runWebPageCoordinatorStep({
+      state: makeBaseState({
+        directCanvasEdit: true,
+        directEditPlan: [
+          {
+            id: "step-1",
+            order: 1,
+            title: "Inspect /login page and Main Content section",
+            operation: "inspect",
+            status: "in_progress",
+          },
+          {
+            id: "step-2",
+            order: 2,
+            title: "Add local state hooks to Main Content section",
+            operation: "update",
+            status: "pending",
+          },
+          {
+            id: "step-3",
+            order: 3,
+            title: "Verify state hooks configured on /login",
+            operation: "verify",
+            status: "pending",
+          },
+        ],
+        activeSpecialistTask: {
+          specialist: "webPage",
+          instruction: "Add state hooks to the /login web page.",
+          targetNodeIds: ["page-login"],
+        },
+        messages: [new HumanMessage("Add state hooks to the /login web page.")],
+      }),
+      config: {},
+      builderLlm,
+      architectLlm,
+      loadFreshCanvasContext: async () => ({
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/login** [id: `page-login`, type: `webPage`]",
+        snapshot: loginSnapshot,
+      }),
+    });
+
+    expect(architectPrompts.length).toBe(3);
+    // Neither architect nor verifier should receive unrelated auth action audit findings
+    for (const prompt of architectPrompts) {
+      expect(prompt).not.toContain('NO `type: "auth"` action');
+      expect(prompt).not.toContain("PROGRAMMATIC AUDIT FINDINGS");
+    }
+    expect(architectPrompts[0]).toContain("Scope your work STRICTLY to the Assigned Task");
+    expect(architectPrompts[2]).toContain("TARGETED DIRECT EDIT VERIFICATION");
+    expect(result.activeSpecialistTask?.activeWebPageSubagent).toBeUndefined();
+    expect(result.completedSpecialistSteps?.[0]?.specialist).toBe("webPage");
+  });
 });

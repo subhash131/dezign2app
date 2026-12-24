@@ -377,4 +377,149 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
     expect(intentAfterVerifyFail.activeSpecialistTask?.instruction).toContain("fix /signup");
     expect(intentAfterVerifyFail.activeSpecialistTask?.instruction).toContain("Missing email input binding");
   });
+
+  it("pauses ambiguous direct edits in canvasAgent with a proposed plan and executes when user replies 'proceed'", async () => {
+    const signupCanvas =
+      "### EXISTING CANVAS NODES (1)\n- **/signup** [id: `page_signup`, type: `webPage`] route=/signup";
+    const proposedClarification = [
+      "`/signup` currently has no state-update handlers configured.",
+      "",
+      "### Proposed Plan",
+      "1. Bind `email` and `password` local state hooks to input `onChange` `hook_call` actions.",
+      "2. Add a `clearForm` reset action on `/signup`.",
+      "",
+      "Would you like me to proceed this way?",
+    ].join("\n");
+
+    const routerModel = createStubChatModel();
+    vi.spyOn(routerModel, "invoke")
+      // Turn 1: ambiguous request -> DIRECT_CANVAS_EDIT with resolvedInstruction
+      .mockResolvedValueOnce(
+        new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["webPage", "stateStore"],
+            resolvedInstruction:
+              "On the /signup page, add actions (handlers/buttons) to handle state variable updates.",
+          }),
+        }),
+      )
+      // Turn 2: user says "proceed" -> even if classifier leans MINI_DESIGN because of old approved plan, rescued to CONFIRM_ASSISTANT_PROPOSAL
+      .mockResolvedValueOnce(
+        new AIMessageChunk({
+          content: JSON.stringify({
+            route: "MINI_DESIGN",
+            targetDomains: [],
+          }),
+        }),
+      );
+
+    const builderModel = createStubChatModel();
+    let allowClarificationPlannerCalls = 0;
+    let builderToolsCalled = false;
+    vi.spyOn(builderModel, "withStructuredOutput").mockImplementation(() => ({
+      invoke: async (input: unknown) => {
+        allowClarificationPlannerCalls += 1;
+        const msgs = extractMessagesArray(input);
+        const sys = String(msgs[0]?.content ?? "");
+        const parsed = sys.includes("AMBIGUITY & PLAN PROPOSAL")
+          ? {
+              isValid: true,
+              needsClarification: true,
+              clarificationMessage: proposedClarification,
+              steps: [],
+            }
+          : {
+              isValid: true,
+              needsClarification: false,
+              steps: [
+                {
+                  title: "Add email/password hook_call actions and clearForm on /signup",
+                  operation: "update" as const,
+                  target: "/signup",
+                },
+              ],
+            };
+        return {
+          raw: new AIMessage(JSON.stringify(parsed)),
+          parsed,
+        };
+      },
+    }) as unknown as ReturnType<ChatOpenAICompletions["withStructuredOutput"]>);
+
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
+    vi.spyOn(builderModel, "invoke").mockImplementation(async () => {
+      builderToolsCalled = true;
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "tc_signup_1",
+            name: "upsert_web_page_section",
+            args: { webPageNodeId: "page_signup", name: "Main Content" },
+          },
+        ],
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+
+    // Turn 1: Ambiguous request should NOT run WebPage Architect / tools — it should propose the plan and stop
+    const turn1State = makeTestState({
+      messages: [
+        new HumanMessage("in @/signup\n add actions to handle the state variable updates"),
+      ],
+      canvasStateContext: signupCanvas,
+      implementationPlan: { content: "Old approved roadmap", status: "approved" },
+    });
+    const turn1Intent = await nodes.intentIdentifier(turn1State, {});
+    expect(routeAfterIntent({ ...turn1State, ...turn1Intent })).toBe("canvasAgent");
+
+    const turn1Canvas = await nodes.canvasAgent({ ...turn1State, ...turn1Intent }, {});
+    expect(allowClarificationPlannerCalls).toBe(1);
+    expect(builderToolsCalled).toBe(false);
+    expect(String(turn1Canvas.messages[0]?.content)).toContain(
+      "Would you like me to proceed this way?",
+    );
+    expect(
+      shouldContinue({
+        ...turn1State,
+        ...turn1Intent,
+        ...turn1Canvas,
+      }),
+    ).toBe("__end__");
+
+    // Turn 2: User replies "proceed" -> executes the confirmed plan via CONFIRM_ASSISTANT_PROPOSAL
+    const turn2State = makeTestState({
+      messages: [
+        ...turn1State.messages,
+        ...turn1Canvas.messages,
+        new HumanMessage("proceed"),
+      ],
+      canvasStateContext: signupCanvas,
+      implementationPlan: { content: "Old approved roadmap", status: "approved" },
+      activeBuilder: turn1Canvas.activeBuilder ?? "",
+    });
+    const turn2Intent = await nodes.intentIdentifier(turn2State, {});
+    expect(turn2Intent.directCanvasEdit).toBe(true);
+    expect(turn2Intent.activeBuilder).toBe("");
+    expect(turn2Intent.activeSpecialistTask?.instruction).toContain(
+      "Confirmed Assistant Proposal:",
+    );
+    expect(turn2Intent.activeSpecialistTask?.instruction).toContain("clearForm");
+    expect(routeAfterIntent({ ...turn2State, ...turn2Intent })).toBe("canvasAgent");
+
+    const turn2Canvas = await nodes.canvasAgent({ ...turn2State, ...turn2Intent }, {});
+    expect(allowClarificationPlannerCalls).toBe(2);
+    expect(builderToolsCalled).toBe(true);
+    expect((turn2Canvas.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe(
+      "upsert_web_page_section",
+    );
+  });
 });

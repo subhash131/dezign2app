@@ -12,7 +12,9 @@ import {
   buildContinuationInstruction,
   extractInterruptedEditContext,
   extractPrecedingAssistantContext,
+  isAssistantProposalOrClarificationPrompt,
   isGenericContinuationText,
+  isProposalConfirmationReply,
 } from "../proposalConfirmation";
 
 const intentClassificationSchema = z.object({
@@ -225,6 +227,16 @@ ${conversationContext}`,
         : "DIRECT_CANVAS_EDIT";
     }
 
+    if (
+      plan.status !== "proposed" &&
+      precedingContext &&
+      isProposalConfirmationReply(latestUserText) &&
+      isAssistantProposalOrClarificationPrompt(precedingContext.assistantMessageText) &&
+      (route === "MINI_DESIGN" || route === "DIRECT_CANVAS_EDIT")
+    ) {
+      route = "CONFIRM_ASSISTANT_PROPOSAL";
+    }
+
     const inferFallbackDomainsFromText = (text: string): SpecialistAgentKind[] => {
       const domains: SpecialistAgentKind[] = [];
       if (/\b(page|route|signup|sign-up|login|signin|sign-in|register|form|button|input|ui|section|component|layout|redirect)\b/i.test(text)) {
@@ -256,7 +268,14 @@ ${conversationContext}`,
                 interruptedCtx.failureSummary ?? "",
               ].join("\n"),
             )
-          : classified.targetDomains;
+          : route === "CONFIRM_ASSISTANT_PROPOSAL" && precedingContext
+            ? inferFallbackDomainsFromText(
+                [
+                  precedingContext.initiatingUserText,
+                  precedingContext.assistantMessageText,
+                ].join("\n"),
+              )
+            : classified.targetDomains;
 
     if (route === "CHAT") {
       return {
@@ -264,6 +283,7 @@ ${conversationContext}`,
         planDecision: "not_applicable" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeBuilder: "",
         activeSpecialistTask: null,
       };
     }
@@ -274,6 +294,7 @@ ${conversationContext}`,
         planDecision: "approve" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeBuilder: "",
         activeSpecialistTask: null,
       };
     }
@@ -284,6 +305,7 @@ ${conversationContext}`,
         planDecision: "revise" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeBuilder: "",
         activeSpecialistTask: null,
       };
     }
@@ -312,6 +334,7 @@ ${conversationContext}`,
         planDecision: "not_applicable" as const,
         directCanvasEdit: true,
         directEditDomains: resolvedDomains,
+        activeBuilder: "",
         ...(instruction
           ? {
               activeSpecialistTask: {
@@ -338,6 +361,7 @@ ${conversationContext}`,
         planDecision: "not_applicable" as const,
         directCanvasEdit: true,
         directEditDomains: resolvedDomains,
+        activeBuilder: "",
         ...(continuationInstruction
           ? {
               activeSpecialistTask: {
@@ -355,6 +379,7 @@ ${conversationContext}`,
       planDecision: "not_applicable" as const,
       directCanvasEdit: false,
       directEditDomains: [],
+      activeBuilder: "",
       activeSpecialistTask: null,
     };
   };

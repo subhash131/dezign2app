@@ -19,12 +19,16 @@ export const DIRECT_EDIT_BATCH_SIZE = 10;
 
 const directEditPlanResponseSchema = z.object({
   isValid: z.boolean(),
+  needsClarification: z.boolean().optional(),
+  clarificationMessage: z.string().optional(),
   validationMessage: z.string().optional(),
   steps: z.array(directEditStepSchema).optional(),
 });
 
 export interface DirectEditPlanResult {
   isValid: boolean;
+  needsClarification?: boolean;
+  clarificationMessage?: string;
   validationMessage?: string;
   steps: DirectEditPlanStep[];
 }
@@ -98,6 +102,7 @@ export async function planDirectCanvasEdit(params: {
   liveCanvasContext: string;
   referencedEntities?: readonly CanvasContextReference[];
   recentMessages?: readonly BaseMessage[];
+  allowClarification?: boolean;
   config?: RunnableConfig;
 }): Promise<DirectEditPlanResult> {
   const {
@@ -106,6 +111,7 @@ export async function planDirectCanvasEdit(params: {
     liveCanvasContext,
     referencedEntities,
     recentMessages,
+    allowClarification = true,
     config,
   } = params;
 
@@ -113,18 +119,37 @@ export async function planDirectCanvasEdit(params: {
     return { isValid: true, steps: [] };
   }
 
+  const clarificationRules = allowClarification
+    ? `
+2. AMBIGUITY & PLAN PROPOSAL (before guessing on underspecified edits):
+- Do NOT guess and execute immediately when the request is ambiguous or underspecified and multiple materially different implementations exist (unless the user already confirmed a proposal or answered clarifying questions in Recent Conversation History).
+- Flag "isValid": true, "needsClarification": true, "steps": [] when key decisions are missing, for example:
+  - Asking to "add actions to handle state variable updates", "add state handlers", or "wire state updates" on a page without specifying: (a) which state variables should be updated (and whether they are page-local \`localHooks\` vs shared \`StateStore\` \`stateObjects\`), (b) which UI controls/events should trigger them (e.g. \`onChange\` on inputs, \`onClick\` on toggle/reset/submit buttons, \`onMount\`), or (c) what exact update behavior each action should perform.
+  - Broad/vague requests like "update @/page", "add actions/buttons/handlers to @/page", "improve @/service", or "wire @/page to state" where target section, action names, triggers, state variables, or target endpoints/stores are unstated.
+  - Target node has multiple candidate sections, state stores/variables, or endpoints and the request doesn't specify which ones to bind.
+- When the request IS specific and unambiguous (clear target, clear action/component/state/endpoint, or a clear move/rename/delete/connect command), set "needsClarification": false and plan "steps" immediately.
+- When "needsClarification": true, write "clarificationMessage" in concise, user-facing markdown (NEVER print raw internal node UUIDs):
+  1. Briefly note **what currently exists** on the target node from Live Canvas State (e.g. existing sections, \`localHooks\`, \`stateObjects\` / \`StateStore\` vars, \`componentBindings\`, \`actions\`).
+  2. List 1–3 concise **clarifying questions** covering the missing choices (e.g. which variables, local vs shared state, which UI triggers/buttons/handlers).
+  3. Include a **Proposed Plan** with numbered concrete steps tailored to the current canvas state so the user can simply approve it as-is.
+  4. End with the exact confirmation line: **Would you like me to proceed this way?**`
+    : `
+2. CONFIRMED EXECUTION MODE:
+- The user already confirmed or clarified this edit. NEVER set "needsClarification": true — set "needsClarification": false, "isValid": true, and output the complete ordered "steps" now.`;
+
   const systemPrompt = `You are a Direct Canvas Edit Validator & Planner.
 Inspect the user's request (and Recent Conversation History, if provided) against the Live Canvas State and Referenced Entities.
 
 1. VALIDATION:
 - Check whether the request is valid and actionable against the Live Canvas State:
-  - If the User Request is a confirmation or follow-up (e.g. "yes", "yes please", "yes proceed", "go ahead", "do option 1") to an Assistant proposal or question in Recent Conversation History, resolve the concrete target and actions from that history and set "isValid": true.
+  - If the User Request is a confirmation or follow-up (e.g. "yes", "yes please", "proceed", "yes proceed", "go ahead", "sounds good", "use defaults", "do option 1", or answers to prior questions) to an Assistant proposal or question in Recent Conversation History, resolve the concrete target and actions from that history and set "isValid": true, "needsClarification": false.
   - If the user asks to modify, move, rename, connect, or delete an existing node, section, component, action, endpoint, or table, verify that the referenced source element exists in Live Canvas State (or Referenced Entities).
-  - Creating a NEW destination section, node, endpoint, or table that does not exist yet is VALID.
-  - Only if the source element to move/modify/delete is missing from the canvas, or the request remains genuinely ambiguous/contradictory EVEN WITH Recent Conversation History, set "isValid": false and provide a clear, concise "validationMessage" explaining what is missing or unclear.
+  - Creating a NEW destination section, node, endpoint, or table that does not exist yet is VALID (subject to the ambiguity check below).
+  - Only if the source element to move/modify/delete is missing from the canvas, or the request is contradictory EVEN WITH Recent Conversation History, set "isValid": false, "needsClarification": false, and provide a clear, concise "validationMessage" explaining what is missing or contradictory.
   - If the request is valid, set "isValid": true.
+${clarificationRules}
 
-2. ORDERED EXECUTION STEPS (when isValid is true):
+3. ORDERED EXECUTION STEPS (when isValid is true and needsClarification is false):
 - List ALL exact ordered operations needed to fully satisfy the request (no artificial cap — they will be executed automatically in batches of ${DIRECT_EDIT_BATCH_SIZE}, verified after each batch until 100% complete).
 - Respect canonical graph topology & Better Auth rules (NEVER plan illegal edges):
   - \`auth\` connects ONLY to \`webApp\` (\`auth-out\` -> \`auth-in\`), **NEVER** directly to a \`webPage\` (\`auth <-> webPage\` is INVALID).
@@ -167,6 +192,21 @@ ${compactTopology || "(empty)"}`;
 
     if (!parsed) {
       return { isValid: true, steps: [] };
+    }
+
+    const clarificationText = parsed.clarificationMessage?.trim() || "";
+    if (
+      allowClarification &&
+      clarificationText &&
+      (parsed.needsClarification ||
+        (!parsed.steps?.length && parsed.isValid))
+    ) {
+      return {
+        isValid: true,
+        needsClarification: true,
+        clarificationMessage: clarificationText,
+        steps: [],
+      };
     }
 
     if (!parsed.isValid) {
@@ -294,6 +334,15 @@ const WIRE_TOOLS = new Set([
   "connect_hook_edge",
 ]);
 
+const INSPECT_TOOLS = new Set([
+  "inspect_canvas_graph",
+  "get_node_details",
+  "query_canvas_nodes",
+  "traverse_canvas_graph",
+  "inspect_studio_tree",
+  "inspect_studio_components",
+]);
+
 interface ToolOutcomeRecord {
   name: string;
   content: string;
@@ -413,7 +462,7 @@ function isStepOperationMatchedByTool(
     case "wire":
       return WIRE_TOOLS.has(toolName) || CREATE_UPDATE_TOOLS.has(toolName);
     case "inspect":
-      return toolName === "inspect_canvas_graph";
+      return INSPECT_TOOLS.has(toolName);
     case "verify":
       return false;
   }

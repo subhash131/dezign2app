@@ -599,6 +599,15 @@ export function createCanvasBuilderNodes(
         latestUserText.replace(/@[^\s]+/g, " "),
       );
 
+    const isConfirmedOrDelegatedEdit =
+      state.activeBuilder === "canvasAgent" ||
+      Boolean(
+        state.activeSpecialistTask?.instruction &&
+          /^(?:Implement the proposed design\/changes that the user just confirmed|Continue and complete this requested canvas edit:)/i.test(
+            state.activeSpecialistTask.instruction.trim(),
+          ),
+      );
+
     let plannedDirectEditSteps: DirectEditPlanStep[] | undefined;
     if (
       state.directCanvasEdit &&
@@ -614,6 +623,7 @@ export function createCanvasBuilderNodes(
         liveCanvasContext,
         referencedEntities: state.referencedEntities,
         recentMessages: state.messages,
+        allowClarification: !isConfirmedOrDelegatedEdit,
         config,
       });
       if (!planResult.isValid) {
@@ -624,6 +634,12 @@ export function createCanvasBuilderNodes(
                 "I couldn't validate this request against the current canvas state.",
             ),
           ],
+          activeBuilder: "canvasAgent",
+        };
+      }
+      if (planResult.needsClarification && planResult.clarificationMessage) {
+        return {
+          messages: [new AIMessage(planResult.clarificationMessage)],
           activeBuilder: "canvasAgent",
         };
       }
@@ -780,6 +796,9 @@ export function createCanvasBuilderNodes(
         state: {
           ...state,
           canvasStateContext: liveCanvasContext,
+          ...(plannedDirectEditSteps
+            ? { directEditPlan: plannedDirectEditSteps }
+            : {}),
           activeSpecialistTask: {
             specialist: "webPage",
             instruction: webPageInstruction,

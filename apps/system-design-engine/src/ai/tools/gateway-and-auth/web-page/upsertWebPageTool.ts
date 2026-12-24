@@ -692,6 +692,13 @@ export const upsertWebPageTool = tool(
     }
 
     const sections = readSectionSummaries(mergedData.sections);
+    const localHooksSummary = Array.isArray(wpLocalHooks)
+      ? wpLocalHooks.map((h) => ({
+          id: (h as { id?: string }).id,
+          name: (h as { name?: string }).name,
+          hookType: (h as { hookType?: string }).hookType,
+        }))
+      : [];
     return JSON.stringify({
       ok: true,
       nodeId,
@@ -703,6 +710,7 @@ export const upsertWebPageTool = tool(
       zoneId: effectiveZoneId,
       isLayout: built.isLayout,
       defaultSectionId: sections[0]?.id,
+      ...(localHooksSummary.length > 0 ? { localHooks: localHooksSummary } : {}),
       message: `${existing ? "Updated" : "Created"} WebPage "${built.label}" (${built.isLayout ? "Zone Layout" : built.route}, access=${built.accessType}) [id=${nodeId}, sectionId=${sections[0]?.id}].${wiringMessage}`,
     });
   },

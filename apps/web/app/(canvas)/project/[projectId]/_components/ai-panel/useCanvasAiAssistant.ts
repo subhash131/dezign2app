@@ -684,12 +684,36 @@ export function useCanvasAiAssistant({
               }));
             } else if (data.phase === "end") {
               const nextStatus = data.status === "error" ? "error" : "done";
-              if (existingIdx >= 0) {
+              const agentName = String(data.agent || "agent");
+              let targetIdx = existingIdx;
+              if (targetIdx < 0) {
+                for (let i = agentTraceSteps.length - 1; i >= 0; i--) {
+                  const candidate = agentTraceSteps[i];
+                  if (
+                    candidate &&
+                    candidate.agent === agentName &&
+                    candidate.status === "running"
+                  ) {
+                    targetIdx = i;
+                    break;
+                  }
+                }
+              }
+              if (targetIdx >= 0) {
                 agentTraceSteps = agentTraceSteps.map((s, i) =>
-                  i === existingIdx
+                  i === targetIdx
                     ? {
                         ...s,
                         status: nextStatus,
+                        ...(s.tools && s.tools.some((t) => t.status === "running")
+                          ? {
+                              tools: s.tools.map((t) =>
+                                t.status === "running"
+                                  ? { ...t, status: nextStatus }
+                                  : t,
+                              ),
+                            }
+                          : {}),
                         ...(typeof data.summary === "string" && data.summary
                           ? { summary: data.summary }
                           : {}),

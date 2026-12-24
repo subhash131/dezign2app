@@ -24,6 +24,7 @@ import { z } from "zod";
 import type { SupportedChatModel } from "../../llmFactory";
 import { hasLiveCanvasState } from "../../prompts";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../../state";
+import { reconcileDirectEditStepsWithToolOutcomes } from "../directEditPlanner";
 import {
   addWebPageActionTool,
   CANVAS_QUERY_TOOLS,
@@ -633,8 +634,9 @@ async function runProgrammaticWebPageAudit(params: {
   state: typeof GraphAnnotation.State;
   snapshot?: Awaited<ReturnType<typeof fetchCanvasElements>>;
   targetNodeIds?: readonly string[];
+  isDirectCanvasEdit?: boolean;
 }): Promise<WebPageAuditReport> {
-  const { state, snapshot, targetNodeIds } = params;
+  const { state, snapshot, targetNodeIds, isDirectCanvasEdit } = params;
   if (!snapshot) {
     return { issues: [], sectionSummaryBlock: "", studioSummaryBlock: "" };
   }
@@ -893,7 +895,7 @@ async function runProgrammaticWebPageAudit(params: {
   );
 
   return {
-    issues,
+    issues: isDirectCanvasEdit ? [] : issues,
     sectionSummaryBlock: sectionTraversal ? `\n\n${sectionTraversal}` : "",
     studioSummaryBlock:
       studioSummaries.length > 0 ? `\n\n${studioSummaries.join("\n\n")}` : "",
@@ -993,9 +995,35 @@ export async function runWebPageCoordinatorStep({
   const activeFeatureSection = activeFeature
     ? `\n\nACTIVE FEATURE SCOPE (implement ONLY this 1 feature — NEVER create or jump to endpoints, pages, tables, or nodes belonging to other features):\n- Feature ${activeFeature.order}: ${activeFeature.title}${activeFeature.description ? ` — ${activeFeature.description}` : ""}`
     : "";
+  const isTargetedDirectEdit =
+    Boolean(state.directCanvasEdit) || (state.directEditPlan?.length ?? 0) > 0;
 
   const lastIncomingMsg = state.messages[state.messages.length - 1];
   const returningFromTools = lastIncomingMsg?.type === "tool";
+
+  let activeDirectEditPlan = state.directEditPlan;
+  if (
+    returningFromTools &&
+    Array.isArray(activeDirectEditPlan) &&
+    activeDirectEditPlan.length > 0
+  ) {
+    const recentToolMsgs: Array<{ name?: unknown; content?: unknown; status?: unknown }> = [];
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const m = state.messages[i];
+      if (!m || m.type !== "tool") break;
+      recentToolMsgs.unshift({
+        name: (m as { name?: unknown }).name,
+        content: m.content,
+        status: (m as { status?: unknown }).status,
+      });
+    }
+    if (recentToolMsgs.length > 0) {
+      activeDirectEditPlan = reconcileDirectEditStepsWithToolOutcomes(
+        activeDirectEditPlan,
+        recentToolMsgs,
+      );
+    }
+  }
 
   const isValidKind = (k: unknown): k is WebPageSubagentKind =>
     typeof k === "string" &&
@@ -1032,6 +1060,7 @@ export async function runWebPageCoordinatorStep({
         state,
         snapshot,
         targetNodeIds: task.targetNodeIds,
+        isDirectCanvasEdit: isTargetedDirectEdit,
       });
 
       if (!usingFallbackQueue && architectLlm) {
@@ -1050,11 +1079,18 @@ export async function runWebPageCoordinatorStep({
             config,
           );
 
+          const step2Directive = isTargetedDirectEdit
+            ? "2. Scope your work STRICTLY to the Assigned Task and any `DIRECT EDIT EXECUTION PLAN` steps, dispatching ONLY the dedicated per-config subagent(s) needed for that exact edit (do NOT dispatch subagents for unrequested sections, actions, events, components, Studio UI, or missing full-page features):"
+            : "2. Think through ALL linked items needed for a complete, type-safe, interactive page — using the dedicated per-config subagents:";
+          const step4Directive = isTargetedDirectEdit
+            ? '4. Choose `"action": "verify"` immediately once the requested edit / `DIRECT EDIT EXECUTION PLAN` steps are completed.'
+            : '4. Choose `"action": "verify"` once all required subagents have implemented the linked items and any programmatic audit issues are resolved.';
+
           const architectPrompt = new SystemMessage(
             `You are the **WebPage Architect**, supervising a closed-loop team of focused WebPage subagents.
 Your job is to:
 1. Understand the user / system-architect requirement for the WebPage(s).
-2. Think through ALL linked items needed for a complete, type-safe, interactive page — using the dedicated per-config subagents:
+${step2Directive}
    - \`routeAndAccess\`: \`WebPageConfig.tsx\` (route, \`pathParams\`, \`queryParams\`, zone/access/layout, \`page_ref\`)
    - \`pageLocalHooks\`: \`WebPageLocalHooksSection\`, \`SectionHooksTab\`, and shared \`HookConfig.tsx\` (\`useState\`/\`useReducer\`/\`useRef\`/\`useMemo\`/\`useCallback\`/\`useEffect\` for single-page/section form inputs like \`email\`, \`password\`, toggles, drafts)
    - \`stateAndTypes\`: \`TypesConfig\`, \`BrowserStorageConfig\`, and shared cross-page \`StateStoreConfig\` (Zustand ONLY for shared cross-page/layout/multi-section state — NEVER single-page form stores)
@@ -1068,7 +1104,7 @@ Your job is to:
    - \`unmountCleanup\`: \`WebPageUnmountCleanupSection.tsx\` (page-level \`unmountCleanup\`)
    - \`studioDesign\`: Webpage Studio v2 UI (\`WebpageStudioWorkspace\`)
 3. Dispatch ONE subagent at a time with exact node IDs, routes, store/type names, and clear instructions.
-4. Choose \`"action": "verify"\` once all required subagents have implemented the linked items and any programmatic audit issues are resolved.
+${step4Directive}
 
 Available Subagents:
 ${getWebPageSubagentCatalogBlock()}
@@ -1176,14 +1212,20 @@ Return ONLY valid JSON:
             ? `Programmatic WebPage checks found ${audit.issues.length} issue(s).`
             : "Programmatic WebPage checks passed.";
 
-        const verifyPrompt = new SystemMessage(
-          `You are the **WebPage Implementation Verifier**.
-Inspect the user requirement, WebPage Architect Plan, programmatic audit findings, Live Canvas State, and Studio tree.
-Verify that:
+        const verifyCriteriaBlock = isTargetedDirectEdit
+          ? `TARGETED DIRECT EDIT VERIFICATION:
+Verify ONLY that the Assigned Task (and every step in any \`DIRECT EDIT EXECUTION PLAN\`) has been completed accurately in the Live Canvas Topology / section summary.
+Do NOT fail verification for pre-existing or unrequested items (such as missing auth actions, components, state stores, or Studio UI) that are outside the scope of the Assigned Task.`
+          : `Verify that:
 1. All requested routes/access rules are configured cleanly.
 2. Required TypesNode schemas, \`localHooks[]\` vs. \`StateStoreNode\` placement (single-page form inputs and ephemeral UI state use \`section.localHooks[]\` \`useState\`/\`useReducer\` + \`hook_call\`, while shared cross-page/layout/multi-section state uses \`StateStoreNode\` + \`section.stateObjects[]\` with consistent type mappings).
 3. Required hooks, interactable UI \`componentBindings[]\`, and declarative \`actions[]\` + \`actionSteps[]\` (\`onMount\`/\`effect\`/\`click\`/\`submit\`/etc.) match what is needed for this feature/page and are wired cleanly.
-4. Realtime listeners / unmount cleanup and Studio v2 UI (\`WebpageStudioWorkspace\`) match the request when applicable.
+4. Realtime listeners / unmount cleanup and Studio v2 UI (\`WebpageStudioWorkspace\`) match the request when applicable.`;
+
+        const verifyPrompt = new SystemMessage(
+          `You are the **WebPage Implementation Verifier**.
+Inspect the user requirement, WebPage Architect Plan, programmatic audit findings, Live Canvas State, and Studio tree.
+${verifyCriteriaBlock}
 
 Assigned Task: ${task.instruction}${targetHint}
 User Request: ${latestHumanText || "(none)"}
@@ -1335,6 +1377,9 @@ Execute ONLY your subagent's responsibility using your focused tools. When your 
         canvasStateContext: liveCanvas,
         ...(snapshot ? { canvasSnapshot: snapshot } : {}),
         ...(revision !== undefined ? { canvasRevision: revision } : {}),
+        ...(activeDirectEditPlan && activeDirectEditPlan.length > 0
+          ? { directEditPlan: activeDirectEditPlan }
+          : {}),
         activeBuilder: "webPageAgent",
         activeSpecialistTask: {
           ...task,
@@ -1400,6 +1445,9 @@ Execute ONLY your subagent's responsibility using your focused tools. When your 
     canvasStateContext: liveCanvas,
     ...(snapshot ? { canvasSnapshot: snapshot } : {}),
     ...(revision !== undefined ? { canvasRevision: revision } : {}),
+    ...(activeDirectEditPlan && activeDirectEditPlan.length > 0
+      ? { directEditPlan: activeDirectEditPlan }
+      : {}),
     activeBuilder: "webPageAgent",
     activeSpecialistTask: null,
     completedSpecialistSteps: [
