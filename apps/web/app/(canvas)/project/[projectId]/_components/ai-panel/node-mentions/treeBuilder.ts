@@ -76,7 +76,7 @@ function buildNodeChildren(
     case "transformer_ref":
       return buildTransformerChildren(node);
     case "hook":
-      return buildHookChildren(node);
+      return buildHookChildren(node, allNodes);
     case "entity":
       return buildEntityChildren(node);
     case "db_ref":
@@ -191,6 +191,7 @@ function resolveWebPageZoneName(
 function getNodeSummaryDetail(
   node: BackendNode,
   endpoints: EndpointWithNode[],
+  allNodes: BackendNode[],
   zoneName?: string,
 ): string | undefined {
   const data = node.data;
@@ -228,6 +229,18 @@ function getNodeSummaryDetail(
   if (node.type === "state_store") {
     return `${data.fields?.length ?? 0} fields`;
   }
+  if (node.type === "hook") {
+    const count = Array.isArray(data.reactHooks) ? data.reactHooks.length : 0;
+    const scope = data.scope === "app" ? "app" : "zone";
+    const resolvedZone =
+      scope === "zone"
+        ? allNodes
+            .find((n) => n.id === data.targetWebAppId && n.type === "webApp")
+            ?.data?.zones?.find((z) => z.id === data.zoneId)?.name
+        : undefined;
+    const prefix = resolvedZone ? `${scope} (${resolvedZone})` : scope;
+    return `${prefix} · ${count} hook${count === 1 ? "" : "s"}`;
+  }
   if (node.type === "external") {
     return (
       `${data.method ?? "GET"} ${data.endpointPath ?? data.url ?? ""}`.trim() ||
@@ -262,7 +275,7 @@ export function buildMentionNodeTree(
     const zoneName = isWebPageLayout(node)
       ? resolveWebPageZoneName(node, nodes, edges)
       : undefined;
-    const detail = getNodeSummaryDetail(node, endpoints, zoneName);
+    const detail = getNodeSummaryDetail(node, endpoints, nodes, zoneName);
     const children = assignUniquePartSlugs(
       buildNodeChildren(node, nodes, endpoints, events, testCases, edges),
     );

@@ -1,3 +1,4 @@
+import { dispatchCustomEvent } from "@langchain/core/callbacks/dispatch";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { AIMessage, HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
@@ -30,6 +31,7 @@ import {
   getMessageToolCalls,
   invokeTextOnlyLLM,
   invokeWithToolsRecovery,
+  sanitizeMessages,
   sliceCurrentTurnMessages,
 } from "../utils";
 import {
@@ -58,6 +60,13 @@ import {
   planWebPageSubagents,
   runWebPageCoordinatorStep,
 } from "./webPageSubagents";
+import {
+  getServiceSubagentPromptAndTools,
+  planServiceSubagents,
+} from "./serviceSubagents";
+import { auditCanvasInvariants } from "./audit";
+import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
+import { hydrateSnapshotWebPagesById } from "../../tools/gateway-and-auth/web-page/webPageReadHelpers";
 
 export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (1 feature end-to-end at a time — follow this vertical order for the CURRENT feature ONLY, skip any step not needed by this feature, NEVER start GraphView with \`db_ref\` nodes, and NEVER jump to other endpoints or other features):
 1. **Auth & Identity (if needed by THIS feature)**: Create/update the \`auth\` node (\`AuthNode\` via \`configure_auth\` / \`upsert_auth_node\`, plus \`payments\` / \`email\` if needed by this feature) FIRST whenever this feature requires auth, protected routes, or \`requireAuth\` / \`auth_verify\`.
@@ -67,7 +76,7 @@ export const NODE_BUILD_FLOW_DIRECTIVE = `NODE BUILD FLOW (1 feature end-to-end 
 5. **Refs & End-to-End Wiring for THIS feature**: Implement and wire ONLY the GraphView ref nodes used by this feature's \`pipelineSteps[]\` — \`db_ref\` (\`upsert_db_ref\` with \`wireToService\`), \`redis_cache_ref\` / \`vector_db_ref\`, \`storage\` / \`storage_operation_ref\`, \`kafka\`, \`transformer\`, \`langgraph\`, \`external\` — and verify all end-to-end edges for this feature.`;
 
 const DIRECT_CANVAS_EDIT_FOCUS =
-  "Execute the user's targeted canvas edit immediately using dedicated node tools (`design_web_app_and_pages`, `upsert_web_app`, `manage_web_app_zone`, `connect_web_page_to_zone`, `upsert_web_page`, `upsert_web_page_section`, `add_web_page_action`, `rename_web_page_action`, `remove_web_page_action`, `remove_web_page_component`, `upsert_state_store`, `upsert_service`, `upsert_service_endpoint`, `upsert_endpoint_pipeline_steps`, `upsert_langgraph_invoke_step`, `upsert_websocket`, `upsert_service_websocket_listener`, `upsert_webrtc`, `upsert_service_webrtc_listener`, `upsert_transformer`, `update_transformer_function`, `configure_transformer_packages`, `upsert_database_and_entity`, `upsert_entity_db_operation`, `upsert_db_ref`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). RULES: (1) Inspect `Current Canvas State` first and REUSE existing `nodeId`s, `endpointId`s, and `sectionId`s — never create duplicates. (2) NEVER use `patch_node_data` to create a new node or with a guessed `nodeId`, and NEVER use `remove_graph_element` on a parent node when removing a sub-item (use `remove_web_page_action` / `remove_web_page_component`). When **moving** a UI component or action from one `WebPage`/layout section to another, you MUST do BOTH steps: remove it from the source section (`remove_web_page_component` / `remove_web_page_action`) AND add it (including its `componentBindings[]` and `actions[]`) to the destination section (`upsert_web_page_section` / `add_web_page_action`). (3) `webApp` (`WebAppNode`, port 3000) is distinct from `service` (`ServiceNode`, port 3001+); keep `webPage` routes/labels unified as clean paths (never `-page`) and endpoint routes clean (never `-endpoint`/`-route`). (4) On `WebPage` sections, use `section.localHooks[]` (`useState`/`useReducer`/etc., mutated via `hook_call`) for single-page/section form inputs (`email`, `password`, etc.) and ephemeral UI state (toggles, drafts, refs, derived values); `StateStoreNode` + `section.stateObjects[]` (`RENDER STATE`) is ONLY for shared cross-page, layout-to-page, or multi-section Zustand state (with background store vars on `StateStoreNode` mutated via `state_mutation`, and `api_call` actions wired `events-<actId>` -> `endpoint-in-<endpointId>` via `add_web_page_action` / `upsert_web_page_section`). (5) Follow `NODE_BUILD_FLOW_DIRECTIVE` when creating multiple layers (SchemaView DB -> `webApp` + `auth` -> zones + `webPage` -> `service`/`websocket` -> `pipelineSteps[]` + `db_ref`s).";
+  "Execute the user's targeted canvas edit immediately using dedicated node tools (`design_web_app_and_pages`, `upsert_web_app`, `manage_web_app_zone`, `connect_web_page_to_zone`, `upsert_web_page`, `upsert_web_page_section`, `add_web_page_action`, `upsert_web_page_action`, `upsert_web_page_state`, `upsert_web_page_component`, `rename_web_page_action`, `remove_web_page_action`, `remove_web_page_component`, `upsert_state_store`, `upsert_service`, `upsert_service_endpoint`, `upsert_endpoint_pipeline_steps`, `upsert_langgraph_invoke_step`, `upsert_websocket`, `upsert_service_websocket_listener`, `upsert_webrtc`, `upsert_service_webrtc_listener`, `upsert_transformer`, `update_transformer_function`, `configure_transformer_packages`, `upsert_database_and_entity`, `upsert_entity_db_operation`, `upsert_db_ref`, `connect_graph_nodes`, `patch_node_data`, `remove_graph_element`). RULES: (1) Inspect `Current Canvas State` first and REUSE existing `nodeId`s, `endpointId`s, and `sectionId`s — never create duplicates. (2) NEVER use `patch_node_data` to create a new node or with a guessed `nodeId` or a `sectionId` (`sec-...` is a sub-item inside `webPageNodeId`, NOT a canvas node ID!), and NEVER use `remove_graph_element` on a parent node when removing a sub-item (use `remove_web_page_action` / `remove_web_page_component`). When **moving** a UI component or action from one `WebPage`/layout section to another, you MUST do BOTH steps: remove it from the source section (`remove_web_page_component` / `remove_web_page_action`) AND add it (including its `componentBindings[]` and `actions[]`) to the destination section (`upsert_web_page_section` / `upsert_web_page_action` / `add_web_page_action`). (3) `webApp` (`WebAppNode`, port 3000) is distinct from `service` (`ServiceNode`, port 3001+); keep `webPage` routes/labels unified as clean paths (never `-page`) and endpoint routes clean (never `-endpoint`/`-route`). (4) On `WebPage` sections, use `section.localHooks[]` (`useState`/`useReducer`/etc., mutated via `hook_call`) for single-page/section form inputs (`email`, `password`, etc.) and ephemeral UI state (toggles, drafts, refs, derived values); `StateStoreNode` + `section.stateObjects[]` (`RENDER STATE`) is ONLY for shared cross-page, layout-to-page, or multi-section Zustand state (with background store vars on `StateStoreNode` mutated via `state_mutation`, and `api_call` actions wired `events-<actId>` -> `endpoint-in-<endpointId>` via `add_web_page_action` / `upsert_web_page_section`). (5) Follow `NODE_BUILD_FLOW_DIRECTIVE` when creating multiple layers (SchemaView DB -> `webApp` + `auth` -> zones + `webPage` -> `service`/`websocket` -> `pipelineSteps[]` + `db_ref`s).";
 
 const DIRECT_EDIT_AUTH_SIGNAL_RE =
   /\b(?:auth|betterauth|better-auth|oauth|rbac|login|signin|sign-in|signup|sign-up|register|session|private|protected|role[\s-]?gated|org[\s-]?gated|payment[\s-]?gated|requireauth|auth_verify)\b/i;
@@ -92,6 +101,22 @@ export function resolveDirectEditDomainScope(
         liveCanvas: options?.liveCanvas,
       });
       const sub = getWebPageSubagentPromptAndTools(subagentKinds);
+      promptParts.push(sub.prompt);
+      for (const t of sub.tools) {
+        if (!seenToolNames.has(t.name)) {
+          seenToolNames.add(t.name);
+          scopedTools.push(t);
+        }
+      }
+      continue;
+    }
+    if (domain === "service") {
+      const subagentKinds = planServiceSubagents({
+        instruction: options?.userText ?? "",
+        userText: options?.userText,
+        liveCanvas: options?.liveCanvas,
+      });
+      const sub = getServiceSubagentPromptAndTools(subagentKinds);
       promptParts.push(sub.prompt);
       for (const t of sub.tools) {
         if (!seenToolNames.has(t.name)) {
@@ -157,7 +182,9 @@ export function createCanvasBuilderNodes(
 
     if (!opts.usePreloadedContext && state.projectId && state.convexUrl) {
       try {
-        const fresh = await ensureFreshCanvasSnapshot(state);
+        const fresh = await ensureFreshCanvasSnapshot(state, {
+          ignoreTargetedRefs: true,
+        });
         if (fresh.snapshot) {
           resolvedSnapshot = fresh.snapshot;
           resolvedRevision = fresh.revision;
@@ -217,16 +244,74 @@ export function createCanvasBuilderNodes(
       isVerificationRepair && feedbackItems.length > 0
         ? [
           new HumanMessage(
-            `Verification failed on the previous attempt. Fix ONLY the following issues on the live canvas now using tool calls (update existing nodes/edges in place; do not create duplicates):\n- ${feedbackItems.join("\n- ")}`,
+            `Continue executing the next batch / remaining gaps on the live canvas now using tool calls (update existing nodes/edges in place; do not create duplicates; do not stop until all items below are implemented):\n- ${feedbackItems.join("\n- ")}`,
           ),
         ]
         : [];
-    const response = await invokeWithToolsRecovery(
-      llm,
-      toActionIntentTools(opts.tools),
-      [systemMsg, ...sliceCurrentTurnMessages(state.messages, 6), ...repairFeedbackMessages],
-      config,
-    );
+    let toolTurnsInCurrentTurn = 0;
+    const recentSuccessfulSignatures: string[] = [];
+    const toolErrorIds = new Set<string>();
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+      const msg = state.messages[i];
+      if (!msg) continue;
+      if (msg.type === "human") break;
+      if (msg.type === "tool") {
+        const raw =
+          typeof msg.content === "string"
+            ? msg.content
+            : JSON.stringify(msg.content ?? "");
+        const isErr =
+          (msg as { status?: string }).status === "error" ||
+          raw.startsWith("Failed") ||
+          raw.startsWith("Error:") ||
+          /"ok"\s*:\s*false/.test(raw);
+        const callId = (msg as { tool_call_id?: string }).tool_call_id;
+        if (isErr && callId) toolErrorIds.add(callId);
+        continue;
+      }
+      const calls = getMessageToolCalls(msg);
+      if (calls.length > 0) {
+        toolTurnsInCurrentTurn += 1;
+        if (calls.every((c) => !c.id || !toolErrorIds.has(c.id))) {
+          const sig = calls
+            .map((c) => {
+              try {
+                return `${c.name}:${JSON.stringify(c.args ?? {})}`;
+              } catch {
+                return c.name;
+              }
+            })
+            .join("|");
+          recentSuccessfulSignatures.push(sig);
+        }
+      }
+    }
+    const hasRepeatedIdenticalSuccessCall =
+      recentSuccessfulSignatures.length >= 2 &&
+      recentSuccessfulSignatures[0] === recentSuccessfulSignatures[1];
+    const maxBuilderToolTurns = (1 + (state.verifyRetries ?? 0)) * 8;
+    const forceCloseBuilder =
+      toolTurnsInCurrentTurn >= maxBuilderToolTurns ||
+      hasRepeatedIdenticalSuccessCall;
+
+    const response = forceCloseBuilder
+      ? await invokeTextOnlyLLM(
+          llm,
+          [
+            systemMsg,
+            ...sanitizeMessages(state.messages).slice(-6),
+            new HumanMessage(
+              "Finalize this build pass without calling more tools and summarize the edits made.",
+            ),
+          ],
+          config,
+        )
+      : await invokeWithToolsRecovery(
+          llm,
+          toActionIntentTools(opts.tools),
+          [systemMsg, ...sliceCurrentTurnMessages(state.messages, 6), ...repairFeedbackMessages],
+          config,
+        );
     return {
       messages: [response],
       ...(resolvedSnapshot ? { canvasSnapshot: resolvedSnapshot } : {}),
@@ -251,7 +336,9 @@ export function createCanvasBuilderNodes(
       state.referencedEntities.length > 0;
     if (state.projectId && state.convexUrl) {
       try {
-        const fresh = await ensureFreshCanvasSnapshot(state);
+        const fresh = await ensureFreshCanvasSnapshot(state, {
+          ignoreTargetedRefs: true,
+        });
         if (fresh.snapshot) {
           fullSnapshot = fresh.snapshot;
           const fetchedState = formatSnapshotCanvasState(fresh.snapshot, {
@@ -516,6 +603,15 @@ export function createCanvasBuilderNodes(
         latestUserText.replace(/@[^\s]+/g, " "),
       );
 
+    const isConfirmedOrDelegatedEdit =
+      state.activeBuilder === "canvasAgent" ||
+      Boolean(
+        state.activeSpecialistTask?.instruction &&
+          /^(?:Implement the proposed design\/changes that the user just confirmed|Continue and complete this requested canvas edit:)/i.test(
+            state.activeSpecialistTask.instruction.trim(),
+          ),
+      );
+
     let plannedDirectEditSteps: DirectEditPlanStep[] | undefined;
     if (
       state.directCanvasEdit &&
@@ -525,12 +621,91 @@ export function createCanvasBuilderNodes(
       !directConnectionResolution?.resolvedAllEndpoints &&
       !isDirectWebSocketSubItemEdit
     ) {
+      let targetWebPageInspectionSummary: string | undefined;
+      if (!isConfirmedOrDelegatedEdit && fullSnapshot) {
+        const refPageIds = new Set(
+          (state.referencedEntities ?? [])
+            .map((r) =>
+              "nodeType" in r && r.nodeType === "webPage"
+                ? r.id
+                : "parentNodeType" in r && r.parentNodeType === "webPage"
+                  ? r.parentNodeId
+                  : undefined,
+            )
+            .filter((id): id is string => Boolean(id)),
+        );
+        if (refPageIds.size === 0) {
+          const lowerMsg = effectiveUserText.toLowerCase();
+          for (const n of fullSnapshot.rawNodes) {
+            if (n.type !== "webPage") continue;
+            const route =
+              typeof n.data?.route === "string" ? n.data.route.trim().toLowerCase() : "";
+            const label =
+              typeof n.data?.label === "string" ? n.data.label.trim().toLowerCase() : "";
+            if (
+              (route && route !== "/" && lowerMsg.includes(route)) ||
+              (label && label !== "/" && lowerMsg.includes(label))
+            ) {
+              refPageIds.add(n.nodeId);
+            }
+          }
+        }
+        if (refPageIds.size > 0) {
+          try {
+            const hydratedSnapshot =
+              state.projectId && state.convexUrl
+                ? await hydrateSnapshotWebPagesById({
+                    convex: getConvexClient(state),
+                    projectId: state.projectId,
+                    snapshot: fullSnapshot,
+                    targetNodeIds: refPageIds,
+                  })
+                : fullSnapshot;
+            const targetPages = hydratedSnapshot.rawNodes.filter(
+              (n) => n.type === "webPage" && refPageIds.has(n.nodeId),
+            );
+            const nonPageNodes = hydratedSnapshot.rawNodes.filter(
+              (n) => n.type !== "webPage",
+            );
+            const traversal = formatWebPageSectionTraversal(
+              [...targetPages, ...nonPageNodes].map((n) => ({
+                id: n.nodeId,
+                type: n.type,
+                data: n.data as Record<string, unknown> | undefined,
+              })),
+              hydratedSnapshot.rawEdges,
+            );
+            const targetLabels = targetPages.map((p) =>
+              String(p.data?.route || p.data?.label || p.nodeId),
+            );
+            const relevantWarnings = auditCanvasInvariants(hydratedSnapshot).filter(
+              (w) =>
+                targetPages.some((p) => w.includes(p.nodeId)) ||
+                targetLabels.some((lbl) => lbl && w.includes(lbl)),
+            );
+            const parts = [
+              traversal,
+              relevantWarnings.length > 0
+                ? `### TARGETED AUDIT FINDINGS (${relevantWarnings.length})\n${relevantWarnings.map((w) => `- ${w}`).join("\n")}`
+                : "",
+            ].filter(Boolean);
+            if (parts.length > 0) {
+              targetWebPageInspectionSummary = parts.join("\n\n");
+            }
+          } catch {
+            // Non-fatal: fall back to liveCanvasContext alone
+          }
+        }
+      }
+
       const planResult = await planDirectCanvasEdit({
         llm,
         userMessage: effectiveUserText,
         liveCanvasContext,
         referencedEntities: state.referencedEntities,
         recentMessages: state.messages,
+        targetWebPageInspectionSummary,
+        allowClarification: !isConfirmedOrDelegatedEdit,
         config,
       });
       if (!planResult.isValid) {
@@ -544,8 +719,23 @@ export function createCanvasBuilderNodes(
           activeBuilder: "canvasAgent",
         };
       }
+      if (planResult.needsClarification && planResult.clarificationMessage) {
+        return {
+          messages: [new AIMessage(planResult.clarificationMessage)],
+          activeBuilder: "canvasAgent",
+        };
+      }
       if (planResult.steps.length > 0) {
         plannedDirectEditSteps = planResult.steps;
+        try {
+          await dispatchCustomEvent(
+            "direct_edit_plan",
+            { steps: plannedDirectEditSteps },
+            config,
+          );
+        } catch {
+          // Non-LangGraph environments in tests may lack a callback manager
+        }
       }
     }
     const activeDirectEditSteps =
@@ -584,25 +774,59 @@ export function createCanvasBuilderNodes(
     const connectionResolutionSuffix = directConnectionResolution?.directive
       ? `\n\n${directConnectionResolution.directive}`
       : "";
-    const includeAuthInDirectScope =
-      Boolean(focusDirective && /\b(?:configure_auth|upsert_auth_node|AuthNode)\b/.test(focusDirective)) ||
-      (Boolean(
-        state.directEditDomains?.some(
-          (d) => d === "webApp" || d === "webPage" || d === "service",
+    const userTextWithoutRefs = effectiveUserText.replace(/@[^\s]+/g, " ");
+  const includeAuthInDirectScope =
+    Boolean(focusDirective && /\b(?:configure_auth|upsert_auth_node|AuthNode)\b/.test(focusDirective)) ||
+    (Boolean(
+      state.directEditDomains?.some(
+        (d) => d === "webApp" || d === "webPage" || d === "service",
+      ),
+    ) &&
+      DIRECT_EDIT_AUTH_SIGNAL_RE.test(userTextWithoutRefs));
+  const hasExistingWiredAuth = (() => {
+    const rawNodes = fullSnapshot?.rawNodes ?? [];
+    const authNodes = rawNodes.filter((n) => n.type === "auth");
+    if (authNodes.length === 0) return false;
+    const authIds = new Set(authNodes.map((n) => n.nodeId));
+    const webApps = rawNodes.filter((n) => n.type === "webApp");
+    if (webApps.length === 0) return true;
+    const rawEdges = fullSnapshot?.rawEdges ?? [];
+    return webApps.some(
+      (app) =>
+        (typeof app.data?.authNodeId === "string" && authIds.has(app.data.authNodeId)) ||
+        rawEdges.some(
+          (e) =>
+            (e.target === app.nodeId && authIds.has(e.source)) ||
+            (e.source === app.nodeId && authIds.has(e.target)),
         ),
-      ) &&
-        DIRECT_EDIT_AUTH_SIGNAL_RE.test(effectiveUserText));
-    const domainScope =
-      state.directCanvasEdit &&
-      !isDirectZoneWireRequest &&
-      !directConnectionResolution?.resolvedAllEndpoints &&
-      !isDirectWebSocketSubItemEdit
-        ? resolveDirectEditDomainScope(state.directEditDomains, {
-            includeAuth: includeAuthInDirectScope,
-            userText: effectiveUserText,
-            liveCanvas: liveCanvasContext,
-          })
-        : undefined;
+    );
+  })();
+  const AUTH_NODE_CONFIG_CHANGE_RE =
+    /\b(?:oauth|google|github|facebook|discord|apple|rbac|roles?|org(?:anization)?|multi[\s-]?tenant|passkey|two[\s-]?factor|2fa|magic[\s-]?link|session|jwt|jwks|trusted[\s-]?origins?|secondary[\s-]?storage|revocation|configure_auth|upsert_auth_node|auth\s+node|better\s*auth\s+config|rename\s+(?:the\s+)?auth)\b/i;
+  const authNodeExplicitlyRequested =
+    Boolean(focusDirective && /\b(?:configure_auth|upsert_auth_node)\b/.test(focusDirective)) ||
+    AUTH_NODE_CONFIG_CHANGE_RE.test(userTextWithoutRefs);
+  const effectiveIncludeAuth =
+    includeAuthInDirectScope && (!hasExistingWiredAuth || authNodeExplicitlyRequested);
+  const effectiveDirectEditDomains =
+    hasExistingWiredAuth &&
+    !authNodeExplicitlyRequested &&
+    Array.isArray(state.directEditDomains) &&
+    state.directEditDomains.includes("webPage") &&
+    state.directEditDomains.includes("auth")
+      ? state.directEditDomains.filter((d) => d !== "auth")
+      : state.directEditDomains;
+  const domainScope =
+    state.directCanvasEdit &&
+    !isDirectZoneWireRequest &&
+    !directConnectionResolution?.resolvedAllEndpoints &&
+    !isDirectWebSocketSubItemEdit
+      ? resolveDirectEditDomainScope(effectiveDirectEditDomains, {
+          includeAuth: effectiveIncludeAuth,
+          userText: effectiveUserText,
+          liveCanvas: liveCanvasContext,
+        })
+      : undefined;
 
     const focusExtraSuffix =
       domainScope && focusDirective && focusDirective.startsWith(DIRECT_CANVAS_EDIT_FOCUS)
@@ -634,12 +858,12 @@ export function createCanvasBuilderNodes(
     ]);
     const isPureWebPageDirectEdit =
       state.directCanvasEdit &&
-      Array.isArray(state.directEditDomains) &&
-      state.directEditDomains.includes("webPage") &&
-      state.directEditDomains.every((d) =>
+      Array.isArray(effectiveDirectEditDomains) &&
+      effectiveDirectEditDomains.includes("webPage") &&
+      effectiveDirectEditDomains.every((d) =>
         WEBPAGE_COORDINATOR_COMPATIBLE_DOMAINS.has(d),
       ) &&
-      !includeAuthInDirectScope &&
+      !effectiveIncludeAuth &&
       !isDirectZoneWireRequest &&
       !directConnectionResolution?.resolvedAllEndpoints &&
       !isDirectWebSocketSubItemEdit;
@@ -659,21 +883,30 @@ export function createCanvasBuilderNodes(
           ? `\n\nFix verification gaps: ${(state.verificationResult.missingItems.length > 0 ? state.verificationResult.missingItems : [state.verificationResult.summary]).join("; ")}`
           : "";
       const webPageInstruction = `${effectiveUserText || "Implement the requested WebPage changes."}${focusExtraSuffix}${directEditPlanDirective}${repairNotes}`.trim();
+      const resumingWebPageCoordinator =
+        state.activeSpecialistTask?.specialist === "webPage" &&
+        Boolean(state.activeSpecialistTask.activeWebPageSubagent);
       const coordinatorResult = await runWebPageCoordinatorStep({
         state: {
           ...state,
           canvasStateContext: liveCanvasContext,
-          activeSpecialistTask: {
-            specialist: "webPage",
-            instruction: webPageInstruction,
-            ...(targetWebPageIds.length > 0
-              ? { targetNodeIds: Array.from(new Set(targetWebPageIds)) }
-              : {}),
-          },
+          ...(plannedDirectEditSteps
+            ? { directEditPlan: plannedDirectEditSteps }
+            : {}),
+          activeSpecialistTask: resumingWebPageCoordinator
+            ? state.activeSpecialistTask
+            : {
+                specialist: "webPage",
+                instruction: webPageInstruction,
+                ...(targetWebPageIds.length > 0
+                  ? { targetNodeIds: Array.from(new Set(targetWebPageIds)) }
+                  : {}),
+              },
         },
         config,
         builderLlm: llm,
         architectLlm: semanticMatcherLlm,
+        builderNodeName: "canvasAgent",
         loadFreshCanvasContext: async () => ({
           liveCanvas: liveCanvasContext,
           snapshot: fullSnapshot,
@@ -685,6 +918,21 @@ export function createCanvasBuilderNodes(
           ? { directEditPlan: plannedDirectEditSteps }
           : {}),
       };
+    }
+
+    if (plannedDirectEditSteps && plannedDirectEditSteps.length > 0) {
+      const planLines = plannedDirectEditSteps
+        .map((s) => `${s.order}. ${s.title}`)
+        .join("\n");
+      try {
+        await dispatchCustomEvent(
+          "direct_edit_plan_text",
+          { text: `**Plan:**\n${planLines}\n\n` },
+          config,
+        );
+      } catch {
+        // Non-LangGraph environments in tests may lack a callback manager
+      }
     }
 
     return runCanvasBuilder(state, config, {

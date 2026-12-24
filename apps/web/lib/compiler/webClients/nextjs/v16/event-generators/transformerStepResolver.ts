@@ -33,6 +33,131 @@ export interface NavigationRenderResult {
   storeNames: string[];
 }
 
+export interface EventTargetRefEntry {
+  targetRef: "currentTarget" | "target" | "event";
+  propPath: string;
+  key: string;
+}
+
+const VALID_JS_IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/**
+ * Formats an arbitrary DOM/event prop path into a safe optional-chaining expression
+ * relative to a root expression (e.g. `dataset.id` -> `?.dataset?.id`,
+ * `files[0].name` -> `?.files?.[0]?.name`, `aria-label` -> `?.["aria-label"]`).
+ */
+function formatSafeOptionalPropChain(propPath: string): string {
+  const clean = propPath.trim();
+  if (!clean) return "";
+  const segments = clean.split(".").filter(Boolean);
+  let out = "";
+  for (const seg of segments) {
+    const bracketMatch = seg.match(/^([^[\]]+)((?:\[\d+\])+)$/);
+    if (bracketMatch) {
+      const head = bracketMatch[1]!;
+      const indices = bracketMatch[2]!;
+      out += VALID_JS_IDENT.test(head) ? `?.${head}` : `?.[${JSON.stringify(head)}]`;
+      const idxMatches = indices.matchAll(/\[(\d+)\]/g);
+      for (const im of idxMatches) {
+        out += `?.[${im[1]}]`;
+      }
+    } else if (/^\d+$/.test(seg)) {
+      out += `?.[${seg}]`;
+    } else if (VALID_JS_IDENT.test(seg)) {
+      out += `?.${seg}`;
+    } else {
+      out += `?.[${JSON.stringify(seg)}]`;
+    }
+  }
+  return out;
+}
+
+/**
+ * Collects every `event_target` field source referenced anywhere in an action's pipeline
+ * steps (including hook calls, auth bindings, query params, realtime emits, and nested branches).
+ */
+export function collectEventTargetRefs(
+  steps?: FrontendActionStepDraft[],
+): EventTargetRefEntry[] {
+  const seen = new Set<string>();
+  const out: EventTargetRefEntry[] = [];
+  const visitSource = (src?: FrontendFieldSource) => {
+    if (!src || src.kind !== "event_target") return;
+    const targetRef = src.targetRef || "currentTarget";
+    const propPath = (src.propPath || "value").trim();
+    const key = `${targetRef}.${propPath}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ targetRef, propPath, key });
+  };
+  const visitStep = (step: FrontendActionStepDraft) => {
+    (step.requestBindings || []).forEach((b) => visitSource(b.source));
+    (step.transformBindings || []).forEach((b) => visitSource(b.source));
+    (step.pathParamBindings || []).forEach((b) => visitSource(b.source));
+    (step.queryParamBindings || []).forEach((b) => visitSource(b.source));
+    (step.queryParamsUpdates || []).forEach((u) => visitSource(u.valueSource));
+    (step.websocketBindings || []).forEach((b) => visitSource(b.source));
+    (step.webrtcBindings || []).forEach((b) => visitSource(b.source));
+    (step.hookBindings || []).forEach((b) => visitSource(b.source));
+    visitSource(step.hookValueSource);
+    visitSource(step.stateValueSource);
+    visitSource(step.storageValueSource);
+    visitSource(step.queryParamValueSource);
+    visitSource(step.authEmailSource);
+    visitSource(step.authPasswordSource);
+    visitSource(step.authNameSource);
+    visitSource(step.authOrgIdSource);
+    visitSource(step.variableSource);
+    visitSource(step.returnValueSource);
+    visitSource(step.loopSource);
+    (step.thenSteps || []).forEach(visitStep);
+    (step.elseSteps || []).forEach(visitStep);
+    (step.loopSteps || []).forEach(visitStep);
+    (step.trySteps || []).forEach(visitStep);
+    (step.catchSteps || []).forEach(visitStep);
+    (step.onSuccessSteps || []).forEach(visitStep);
+    (step.onErrorSteps || []).forEach(visitStep);
+    (step.parallelBranches || []).forEach((br) => (br.steps || []).forEach(visitStep));
+  };
+  (steps || []).forEach(visitStep);
+  return out;
+}
+
+/**
+ * Generates synchronous snapshot capture code for all referenced `event_target` values
+ * before any async work or debounce runs.
+ */
+export function buildEventTargetSnapshotCode(
+  refs: EventTargetRefEntry[],
+  indent = "    ",
+): string {
+  if (refs.length === 0) return "";
+  const needsFormData = refs.some(
+    (r) => r.targetRef !== "event" && r.propPath.startsWith("formData."),
+  );
+  const lines: string[] = [];
+  if (needsFormData) {
+    lines.push(
+      `${indent}const _formData = e.currentTarget instanceof HTMLFormElement ? new FormData(e.currentTarget) : undefined;`,
+    );
+  }
+  lines.push(`${indent}const eventTarget: Record<string, unknown> = {`);
+  for (const r of refs) {
+    if (r.targetRef !== "event" && r.propPath.startsWith("formData.")) {
+      const field = r.propPath.slice("formData.".length);
+      lines.push(`${indent}  ${JSON.stringify(r.key)}: _formData?.get(${JSON.stringify(field)}) ?? "",`);
+    } else if (r.targetRef === "event") {
+      const chain = formatSafeOptionalPropChain(r.propPath);
+      lines.push(`${indent}  ${JSON.stringify(r.key)}: (e as unknown as Record<string, unknown>)${chain},`);
+    } else {
+      const chain = formatSafeOptionalPropChain(r.propPath);
+      lines.push(`${indent}  ${JSON.stringify(r.key)}: (e.${r.targetRef} as unknown as Record<string, unknown>)${chain},`);
+    }
+  }
+  lines.push(`${indent}};`);
+  return lines.join("\n") + "\n";
+}
+
 /**
  * Filters action steps for transformer/transform steps.
  */
@@ -200,9 +325,11 @@ export function resolveFieldSourceExpression(
     case "query_param": {
       return `(routeSearchParams?.get("${source.paramName}") ?? "")`;
     }
-    case "item_prop": {
-      const field = source.propPath || source.fieldPath || "id";
-      return `props?.item?.${field}`;
+    case "event_target": {
+      const ref = source.targetRef || "currentTarget";
+      const prop = (source.propPath || "value").trim();
+      const key = `${ref}.${prop}`;
+      return `eventTarget?.["${key}"]`;
     }
     case "session_storage": {
       return `(typeof window !== "undefined" ? sessionStorage.getItem("${source.key}") : null)`;
@@ -630,9 +757,11 @@ export function renderActionStepNavigation(
       needsUseSearchParams = true;
       const key = src.paramName || param;
       expr = `(routeSearchParams?.get("${key}") ?? "")`;
-    } else if (src.kind === "item_prop") {
-      const field = src.propPath || src.fieldPath || param;
-      expr = `String(props?.item?.${field} ?? "")`;
+    } else if (src.kind === "event_target") {
+      const ref = src.targetRef || "currentTarget";
+      const prop = (src.propPath || param).trim();
+      const key = `${ref}.${prop}`;
+      expr = `String(eventTarget?.["${key}"] ?? "")`;
     }
 
     const replacement = `\${${expr}}`;

@@ -4,6 +4,7 @@ import {
   getNodeDetailsTool,
   queryCanvasNodesTool,
   traverseCanvasGraphTool,
+  WEBPAGE_SLICE_QUERY_TOOLS,
 } from "./canvasQuery";
 import {
   ALL_EDGE_TOOLS,
@@ -45,7 +46,10 @@ import {
   upsertStudioThemeAndComponentsTool,
   upsertStudioTreeTool,
   upsertWebAppTool,
+  upsertWebPageActionTool,
+  upsertWebPageComponentTool,
   upsertWebPageSectionTool,
+  upsertWebPageStateTool,
   upsertWebPageTool,
 } from "./gatewayAndAuth";
 import {
@@ -115,6 +119,9 @@ export const FRONTEND_AND_AUTH_TOOLS = [
   upsertWebAppTool,
   manageWebAppZoneTool,
   upsertWebPageTool,
+  upsertWebPageActionTool,
+  upsertWebPageComponentTool,
+  upsertWebPageStateTool,
   configureWebPageRealtimeAndCleanupTool,
   addWebPageActionTool,
   removeWebPageActionTool,
@@ -144,6 +151,9 @@ export const CLIENT_STATE_TYPES_TOOLS = [
 export const FRONTEND_SECTIONS_TOOLS = [
   inspectCanvasGraphTool,
   addWebPageActionTool,
+  upsertWebPageActionTool,
+  upsertWebPageStateTool,
+  upsertWebPageComponentTool,
   removeWebPageActionTool,
   removeWebPageComponentTool,
   renameWebPageActionTool,
@@ -200,6 +210,7 @@ export const UNIVERSAL_WIRING_AND_EDIT_TOOLS = [
 export const allTools = [
   inspectCanvasGraphTool,
   ...CANVAS_QUERY_TOOLS,
+  ...WEBPAGE_SLICE_QUERY_TOOLS,
   upsertDatabaseAndEntityTool,
   upsertEntityDbOperationTool,
   upsertRedisInstanceAndSchemaTool,
@@ -233,6 +244,9 @@ export const allTools = [
   upsertWebAppTool,
   manageWebAppZoneTool,
   upsertWebPageTool,
+  upsertWebPageActionTool,
+  upsertWebPageComponentTool,
+  upsertWebPageStateTool,
   configureWebPageRealtimeAndCleanupTool,
   addWebPageActionTool,
   removeWebPageActionTool,

@@ -273,7 +273,7 @@ export function renderChildActionStep(
       if (mode === "setter") {
         const setter = toVarName(
           child.hookSetterName?.trim() ||
-            `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`,
+          `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`,
         );
         const valExpr = child.hookValueSource
           ? resolveFieldSourceExpression(child.hookValueSource, ctx)
@@ -371,7 +371,8 @@ export function renderAuthStep(
       }
       break;
     }
-    case "signInEmail": {
+    case "signInEmail":
+    case "signInWithEmail": {
       const emailExpr = step.authEmailSource
         ? resolveFieldSourceExpression(step.authEmailSource, fullCtx)
         : `${ctx.payloadVar || "bodyFields"}?.["email"] || ""`;
@@ -382,7 +383,8 @@ export function renderAuthStep(
       callStatement = `${indent}const ${outputVar} = await authClient.signIn.email({ email: String(${emailExpr}), password: String(${passExpr})${cb} });\n`;
       break;
     }
-    case "signUpEmail": {
+    case "signUpEmail":
+    case "signUpWithEmail": {
       const emailExpr = step.authEmailSource
         ? resolveFieldSourceExpression(step.authEmailSource, fullCtx)
         : `${ctx.payloadVar || "bodyFields"}?.["email"] || ""`;

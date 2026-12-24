@@ -232,6 +232,7 @@ export function generateEventComponent(
     pathParamBindings: effectivePathParamBindings,
     queryParamBindings: effectiveQueryParamBindings,
     hasEndpointLink: Boolean(endpointLink),
+    eventHandlerConfig: eventItem?.eventHandlerConfig,
   });
 }
 

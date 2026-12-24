@@ -23,6 +23,7 @@ import {
   extractErrorMessage,
   isTransientModelOrNetworkError,
 } from "../ai/agent/utils";
+import { isGenericContinuationText } from "../ai/agent/proposalConfirmation";
 import {
   createChatModel,
   parseLlmRequestConfig,
@@ -53,11 +54,16 @@ const NON_MUTATION_TOOL_NAMES = new Set([
   "query_canvas_nodes",
   "get_node_details",
   "traverse_canvas_graph",
+  "get_webpage_sections",
+  "get_webpage_hooks",
+  "get_webpage_actions",
+  "get_webpage_components",
+  "get_webpage_realtime",
   "deliver_response",
 ]);
 
 const AGENT_NODE_META: Record<string, { label: string; isSubagent: boolean }> = {
-  intentIdentifier: { label: "Understanding request", isSubagent: false },
+  intentIdentifier: { label: "Analysing request", isSubagent: false },
   chatAgent: { label: "Architecture Assistant", isSubagent: false },
   miniClarifyAgent: { label: "Requirements Clarifier", isSubagent: false },
   miniDesignAgent: { label: "Design Planner", isSubagent: false },
@@ -539,6 +545,11 @@ export function resolveReferencedEntitiesForTurn(
 
   const collected: CanvasContextReference[] = [...bodyRefs];
 
+  const latestUserMsg = [...messages].reverse().find((m) => m?.role === "user");
+  const isLatestUserContinuation =
+    typeof latestUserMsg?.content === "string" &&
+    isGenericContinuationText(latestUserMsg.content);
+
   let seenLatestUser = false;
   let expectingPriorExchangeRefs = bodyRefs.length === 0;
   let userTurnsChecked = 0;
@@ -550,7 +561,13 @@ export function resolveReferencedEntitiesForTurn(
     if (m.role === "assistant") {
       if (!seenLatestUser) continue;
       const aiText = typeof m.content === "string" ? m.content.trim() : "";
-      const askedFollowUp = aiText.includes("?");
+      const isErrorOrVerifyFailure =
+        /Sorry,\s*I\s+encountered\s+an\s+error\s+while\s+designing\s+the\s+architecture:/i.test(
+          aiText,
+        ) || /^Verification found unresolved gaps:/im.test(aiText);
+      const askedFollowUp =
+        aiText.includes("?") ||
+        (isLatestUserContinuation && isErrorOrVerifyFailure);
       if (!askedFollowUp) {
         break;
       }
@@ -720,15 +737,15 @@ canvasAiRouter.post("/", async (req, res) => {
     const priorPhasesContext =
       rawPriorPhasesContext.length > MAX_PRIOR_CONTEXT_CHARS
         ? await compressPriorPhasesContext(rawPriorPhasesContext, {
-            llm: createChatModel({
-              role: "router",
-              temperature: 0,
-              thinkingEnabled: false,
-              llmOverride,
-            }),
-            maxChars: MAX_PRIOR_CONTEXT_CHARS,
-            separator: "\n\n",
-          })
+          llm: createChatModel({
+            role: "router",
+            temperature: 0,
+            thinkingEnabled: false,
+            llmOverride,
+          }),
+          maxChars: MAX_PRIOR_CONTEXT_CHARS,
+          separator: "\n\n",
+        })
         : rawPriorPhasesContext;
 
     // Fetch targeted canvas elements when user referenced specific entities, otherwise full project canvas
@@ -736,18 +753,18 @@ canvasAiRouter.post("/", async (req, res) => {
     const [elements, initialCanvasRevision] = await Promise.all([
       useTargetedFetch
         ? queryWithTransientRetry("getTargetedBackendElements", () =>
-            client.query(api.canvas.getTargetedBackendElements, {
-              projectId: typedProjectId,
-              ...groupContextReferencesToQueryInput(referencedEntities, {
-                includeConnectedEdges: true,
-              }),
+          client.query(api.canvas.getTargetedBackendElements, {
+            projectId: typedProjectId,
+            ...groupContextReferencesToQueryInput(referencedEntities, {
+              includeConnectedEdges: true,
             }),
-          )
+          }),
+        )
         : queryWithTransientRetry("getBackendElements", () =>
-            client.query(api.canvas.getBackendElements, {
-              projectId: typedProjectId,
-            }),
-          ),
+          client.query(api.canvas.getBackendElements, {
+            projectId: typedProjectId,
+          }),
+        ),
       fetchCanvasRevision(client, projectId),
     ]);
     const initialCanvasSnapshot: FetchedCanvasElements = {
@@ -870,7 +887,7 @@ canvasAiRouter.post("/", async (req, res) => {
           requirements: passRequirements,
           implementationPlan: passPlan,
         },
-        { version: "v2", recursionLimit: 100 },
+        { version: "v2", recursionLimit: 250 },
       );
 
       const streamedTextNodes = new Set<string>();
@@ -967,7 +984,7 @@ canvasAiRouter.post("/", async (req, res) => {
                   : undefined;
               const taskObj =
                 inputObj?.activeSpecialistTask &&
-                typeof inputObj.activeSpecialistTask === "object"
+                  typeof inputObj.activeSpecialistTask === "object"
                   ? (inputObj.activeSpecialistTask as { instruction?: unknown })
                   : undefined;
               const rawDetail =
@@ -1018,19 +1035,27 @@ canvasAiRouter.post("/", async (req, res) => {
           }
           if (
             event.event === "on_custom_event" &&
-            event.name === "webpage_subagent" &&
+            (event.name === "webpage_subagent" || event.name === "verify_subagent") &&
             event.data &&
             typeof event.data === "object"
           ) {
             const subData = event.data as Record<string, unknown>;
+            const fallbackAgent =
+              event.name === "verify_subagent" ? "verifySubagent" : "webPageSubagent";
+            const fallbackLabel =
+              event.name === "verify_subagent" ? "Verification Subagent" : "WebPage Subagent";
             const subAgentName =
-              typeof subData.agent === "string" ? subData.agent : "webPageSubagent";
+              typeof subData.agent === "string" ? subData.agent : fallbackAgent;
             const subLabel =
-              typeof subData.label === "string" ? subData.label : "WebPage Subagent";
+              typeof subData.label === "string" ? subData.label : fallbackLabel;
             const subPhase = subData.phase === "end" ? "end" : "start";
+            const subRunKey =
+              typeof subData.runId === "string" && subData.runId
+                ? subData.runId
+                : (activeAgentStep?.id ?? String(agentStepSeq));
             emitAgentEvent({
               phase: subPhase,
-              id: `sub_${subAgentName}_${activeAgentStep?.id ?? agentStepSeq}`,
+              id: `sub_${subAgentName}_${subRunKey}`,
               agent: subAgentName,
               label: subLabel,
               isSubagent: true,
@@ -1040,6 +1065,36 @@ canvasAiRouter.post("/", async (req, res) => {
               ...(typeof subData.startedAt === "number" ? { startedAt: subData.startedAt } : {}),
               ...(typeof subData.finishedAt === "number" ? { finishedAt: subData.finishedAt } : {}),
             });
+            continue;
+          }
+          if (
+            event.event === "on_custom_event" &&
+            event.name === "direct_edit_plan" &&
+            event.data &&
+            typeof event.data === "object"
+          ) {
+            const planSteps = (event.data as { steps?: unknown }).steps;
+            if (Array.isArray(planSteps) && planSteps.length > 0) {
+              const serialized = JSON.stringify(planSteps);
+              if (serialized !== lastEmittedPlanStepsJson) {
+                lastEmittedPlanStepsJson = serialized;
+                res.write(
+                  JSON.stringify({ type: "plan_steps", steps: planSteps }) + "\n",
+                );
+              }
+            }
+            continue;
+          }
+          if (
+            event.event === "on_custom_event" &&
+            event.name === "direct_edit_plan_text" &&
+            event.data &&
+            typeof event.data === "object"
+          ) {
+            const planText = (event.data as { text?: unknown }).text;
+            if (typeof planText === "string" && planText.trim()) {
+              emitText(planText);
+            }
             continue;
           }
           if (event.event === "on_chat_model_stream") {
@@ -1118,7 +1173,15 @@ canvasAiRouter.post("/", async (req, res) => {
               : [];
             for (const call of toolCalls) {
               const name = call?.name;
-              if (!name || name === "deliver_response" || name === "delegate_to_canvas_subagents") continue;
+              if (
+                !name ||
+                name === "deliver_response" ||
+                name === "delegate_to_canvas_subagents" ||
+                name === "webpage_architect_decision" ||
+                name === "webpage_verifier_result"
+              ) {
+                continue;
+              }
               const callId = typeof call?.id === "string" ? call.id : undefined;
               const message = formatToolCallLog(name, call.args, nodeLabelLookup);
               const previewArgs = sanitizeToolPayloadPreview(call.args);
@@ -1195,13 +1258,13 @@ canvasAiRouter.post("/", async (req, res) => {
                 formattedFromFinal === "Inspecting live canvas architecture";
               const message =
                 pending?.args &&
-                "intent" in pending.args &&
-                formattedFromFinal &&
-                !isGenericInspectFallback
+                  "intent" in pending.args &&
+                  formattedFromFinal &&
+                  !isGenericInspectFallback
                   ? formattedFromFinal
                   : pending?.message ||
-                    formattedFromFinal ||
-                    formatToolCallLog(name, {}, nodeLabelLookup);
+                  formattedFromFinal ||
+                  formatToolCallLog(name, {}, nodeLabelLookup);
               const outcome = inspectToolOutcome(tm);
               const outputPreview = summarizeToolResultOutput(tm);
               const logFn = outcome.isError ? logger.error : logger.info;
@@ -1237,6 +1300,8 @@ canvasAiRouter.post("/", async (req, res) => {
           } else if (
             event.event === "on_chain_end" &&
             (nodeName === "canvasAgent" ||
+              nodeName === "webPageAgent" ||
+              nodeName === "serviceAgent" ||
               nodeName === "reflectAgent" ||
               nodeName === "verifyAgent")
           ) {
@@ -1258,8 +1323,8 @@ canvasAiRouter.post("/", async (req, res) => {
               const rawFallback = extractMessageTextContent(lastOut);
               const fallbackText = rawFallback
                 ? stripInlineThinkTags(rawFallback)
-                    .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
-                    .trim()
+                  .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
+                  .trim()
                 : "";
               if (!streamedTextNodes.has(nodeName)) {
                 if (fallbackText) {
@@ -1279,8 +1344,8 @@ canvasAiRouter.post("/", async (req, res) => {
             const rawFallback = extractMessageTextContent(lastOut);
             const fallbackText = rawFallback
               ? stripInlineThinkTags(rawFallback)
-                  .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
-                  .trim()
+                .replace(/<!--\s*MINI_DESIGN_CARD\s*-->/g, "")
+                .trim()
               : "";
             if (!streamedTextNodes.has(nodeName)) {
               if (fallbackText) {
@@ -1394,9 +1459,9 @@ canvasAiRouter.post("/", async (req, res) => {
         ? existingPlan
         : (inferredPendingDesign ??
           existingPlan ?? {
-            content: "",
-            status: "none" as const,
-          });
+          content: "",
+          status: "none" as const,
+        });
 
     const heartbeatTimer = setInterval(() => {
       if (clientDisconnected || res.writableEnded) return;

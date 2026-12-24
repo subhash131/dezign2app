@@ -660,11 +660,18 @@ export const connectGraphNodesGenerator = defineActionGenerator({
   toolName: "connect_graph_nodes",
   intentSchema: connectNodesIntentSchema,
   outputSchema: connectNodesOutputSchema,
-  hasRequiredStructure: (raw) =>
-    hasNonEmptyStringProp(raw, "sourceNodeId") &&
-    hasNonEmptyStringProp(raw, "targetNodeId") &&
-    hasNonEmptyStringProp(raw, "sourceHandle") &&
-    hasNonEmptyStringProp(raw, "targetHandle"),
+  hasRequiredStructure: (raw) => {
+    if (
+      !hasNonEmptyStringProp(raw, "sourceNodeId") ||
+      !hasNonEmptyStringProp(raw, "targetNodeId") ||
+      !hasNonEmptyStringProp(raw, "sourceHandle") ||
+      !hasNonEmptyStringProp(raw, "targetHandle")
+    ) {
+      return false;
+    }
+    const rec = raw as Record<string, unknown>;
+    return rec.sourceNodeId !== rec.targetNodeId;
+  },
   generate: async (ctx) => {
     const { intentArgs, nodes, edges, endpoints, events, llm, config } = ctx;
     const semantic = await invokeSemanticGenerator({
@@ -672,7 +679,7 @@ export const connectGraphNodesGenerator = defineActionGenerator({
       toolName: "connect_graph_nodes",
       semanticSchema: connectNodesOutputSchema,
       systemPrompt:
-        "Resolve exact `sourceNodeId`, `targetNodeId`, `sourceHandle`, and `targetHandle` using canonical handle IDs from the canvas topology:\n- WebApp -> WebPage: `sourceNodeId` is the `webApp` node ID, `sourceHandle` is the exact `zone.handleId` (e.g. `public-in`, `private-in`, `protected-in`), `targetNodeId` is the `webPage` node ID, and `targetHandle` is `page-in` (NEVER pass a `sec-...` section ID as a node ID).\n- WebPage action -> Service endpoint: `events-<actId>` -> `endpoint-in-<epId>`.\n- WebPage action -> WebSocket client emit: `sourceNodeId` is the `webPage` ID, `sourceHandle` is `events-<actId>`, `targetNodeId` is the `websocket` ID, `targetHandle` is `ws-client-emit-in-<clientEmitterId>`.\n- WebPage subscription -> WebSocket client listen: `ws-client-listen-out-<wlId>` -> `ws-client-listen-in-<clientListenerId>`.\n- WebSocket internal flow: client emit -> server listen (`ws-client-emit-out-<ceId>` -> `ws-listen-in-<lsId>`); server emit -> client listen (`ws-emit-out-<emId>` -> `ws-client-listen-in-<clId>`).\n- WebSocket server listener -> host Service: `ws-listen-out-<lsId>` -> `ws-listen-in-wsl-<wsId>-<lsId>`.\n- Service endpoint -> WebSocket emit/node: `endpoint-out-<epId>` -> `ws-emit-in-<emId>` or `ws-node-in` (ServiceNode has NO `service-out`).\n- Other canonical handles: `auth-out`->`auth-in`, `store-field-out-<fId>`->`section-state-in-<secId>-<stId>`, `events-<actId>`->`store-field-in-<fId>`, `func-out-<op>`->`endpoint-in-<epId>`, `endpoint-out-<epId>`->`database-target`, `langgraph-out`->`endpoint-in-<epId>`, `ref-out`->`rtc-right-in-<rtcId>`, `topics:out:<tId>`->`consumedEvents-in-<evId>`, `publishedEvents-out-<evId>`->`topics:in:<tId>`.",
+        "Resolve exact `sourceNodeId`, `targetNodeId`, `sourceHandle`, and `targetHandle` using canonical handle IDs from the canvas topology:\n- NEVER connect a node to itself (e.g. NEVER wire a `webPage` action `events-<actId>` to the same page's `page-in` handle — auth/navigation/state updates are declarative `actionSteps[]` inside `upsert_web_page_action`).\n- WebApp -> WebPage: `sourceNodeId` is the `webApp` node ID, `sourceHandle` is the exact `zone.handleId` (e.g. `public-in`, `private-in`, `protected-in`), `targetNodeId` is the `webPage` node ID, and `targetHandle` is `page-in` (NEVER pass a `sec-...` section ID as a node ID).\n- WebPage action -> Service endpoint: `events-<actId>` -> `endpoint-in-<epId>`.\n- WebPage action -> WebSocket client emit: `sourceNodeId` is the `webPage` ID, `sourceHandle` is `events-<actId>`, `targetNodeId` is the `websocket` ID, `targetHandle` is `ws-client-emit-in-<clientEmitterId>`.\n- WebPage subscription -> WebSocket client listen: `ws-client-listen-out-<wlId>` -> `ws-client-listen-in-<clientListenerId>`.\n- WebSocket internal flow: client emit -> server listen (`ws-client-emit-out-<ceId>` -> `ws-listen-in-<lsId>`); server emit -> client listen (`ws-emit-out-<emId>` -> `ws-client-listen-in-<clId>`).\n- WebSocket server listener -> host Service: `ws-listen-out-<lsId>` -> `ws-listen-in-wsl-<wsId>-<lsId>`.\n- Service endpoint -> WebSocket emit/node: `endpoint-out-<epId>` -> `ws-emit-in-<emId>` or `ws-node-in` (ServiceNode has NO `service-out`).\n- Other canonical handles: `auth-out`->`auth-in`, `store-field-out-<fId>`->`section-state-in-<secId>-<stId>`, `events-<actId>`->`store-field-in-<fId>`, `func-out-<op>`->`endpoint-in-<epId>`, `endpoint-out-<epId>`->`database-target`, `langgraph-out`->`endpoint-in-<epId>`, `ref-out`->`rtc-right-in-<rtcId>`, `topics:out:<tId>`->`consumedEvents-in-<evId>`, `publishedEvents-out-<evId>`->`topics:in:<tId>`.",
       userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceGraphTopologyContext(nodes, edges, endpoints, events)}`,
       config,
     });

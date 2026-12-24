@@ -3,7 +3,7 @@ import { GitBranch } from "lucide-react";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import type { BackendNode, Endpoint, UIEventItem } from "@workspace/canvas";
-import type { AvailablePath, FrontendActionStepDraft } from "./types";
+import type { AvailablePath, EventTargetRef, FrontendActionStepDraft } from "./types";
 import { ActionFlowCombobox, type ComboboxOption } from "./ActionFlowCombobox";
 import { extractPageMappingContext } from "./fieldSourceUtils";
 import { SubActionStepList } from "./SubActionStepList";
@@ -20,10 +20,8 @@ export interface ConditionStepProps {
   actionItem?: UIEventItem;
   isProtected?: boolean;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -47,10 +45,8 @@ export const ConditionStep: React.FC<ConditionStepProps> = ({
   actionItem,
   isProtected,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions = [],
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const [activeTab, setActiveTab] = useState<"then" | "else">("then");
@@ -87,13 +83,6 @@ export const ConditionStep: React.FC<ConditionStepProps> = ({
       pushOpt(st);
     }
 
-    for (const prop of itemPropSuggestions) {
-      pushOpt({
-        ...prop,
-        value: prop.value.startsWith("item.") ? prop.value : `item.${prop.value}`,
-      });
-    }
-
     for (const p of incomingPaths || []) {
       pushOpt({
         value: p.path,
@@ -104,7 +93,7 @@ export const ConditionStep: React.FC<ConditionStepProps> = ({
     }
 
     return opts;
-  }, [allSteps, stepIndex, mappingCtx.allStateVarOptions, itemPropSuggestions, incomingPaths]);
+  }, [allSteps, stepIndex, mappingCtx.allStateVarOptions, incomingPaths]);
 
   const handleInsertVariable = (varName: string) => {
     if (!varName) return;
@@ -224,10 +213,8 @@ export const ConditionStep: React.FC<ConditionStepProps> = ({
             actionItem={actionItem}
             isProtected={isProtected}
             incomingPaths={incomingPaths}
-            isItemScoped={isItemScoped}
-            itemKeyField={itemKeyField}
-            itemSourceStateName={itemSourceStateName}
-            itemPropSuggestions={itemPropSuggestions}
+            eventType={eventType}
+            defaultTargetRef={defaultTargetRef}
             emptyDescription="No steps in the THEN branch yet. Add actions to run when the condition is true."
           />
         ) : (
@@ -245,10 +232,8 @@ export const ConditionStep: React.FC<ConditionStepProps> = ({
             actionItem={actionItem}
             isProtected={isProtected}
             incomingPaths={incomingPaths}
-            isItemScoped={isItemScoped}
-            itemKeyField={itemKeyField}
-            itemSourceStateName={itemSourceStateName}
-            itemPropSuggestions={itemPropSuggestions}
+            eventType={eventType}
+            defaultTargetRef={defaultTargetRef}
             emptyDescription="No steps in the ELSE branch yet. Add actions to run when the condition is false."
           />
         )}

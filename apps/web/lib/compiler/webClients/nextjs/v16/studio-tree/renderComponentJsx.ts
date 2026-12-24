@@ -26,7 +26,7 @@ export function renderComponentInnerJsx(
     if (customComp) {
       const compSymbol = toPascalCase(customComp.name || "CustomBrick");
       ctx.customImports.add(`import { ${compSymbol} } from "@/components/custom/${compSymbol}";`);
-      return `<${compSymbol}${hasAction && ctx.needsController ? ` onAction={() => void ctrl.actions.on_${safeId}()}` : ""} />`;
+      return `<${compSymbol}${hasAction && ctx.needsController ? ` onAction={(e) => void ctrl.actions.on_${safeId}(e)}` : ""} />`;
     }
   }
 

@@ -698,8 +698,6 @@ export const EDGE_TYPE_MAP: Record<string, string> = {
 // valid section action event types.
 export const PAGE_LIFECYCLE_EVENTS = [
   "onMount",
-  "mount",
-  "pageLoad",
   "unmount",
 ] as const;
 export const PAGE_EFFECT_EVENTS = [

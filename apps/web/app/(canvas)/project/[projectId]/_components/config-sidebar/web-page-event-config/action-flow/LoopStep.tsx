@@ -12,7 +12,7 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import type { BackendNode, Endpoint, UIEventItem } from "@workspace/canvas";
-import type { AvailablePath, FrontendActionStepDraft } from "./types";
+import type { AvailablePath, EventTargetRef, FrontendActionStepDraft } from "./types";
 import type { ComboboxOption } from "./ActionFlowCombobox";
 import { FrontendFieldSourceInput } from "./FrontendFieldSourceInput";
 import { SubActionStepList } from "./SubActionStepList";
@@ -29,10 +29,8 @@ export interface LoopStepProps {
   actionItem?: UIEventItem;
   isProtected?: boolean;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -48,10 +46,8 @@ export const LoopStep: React.FC<LoopStepProps> = ({
   actionItem,
   isProtected,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions,
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const loopKind = draft.loopKind || "for_each";
@@ -116,10 +112,8 @@ export const LoopStep: React.FC<LoopStepProps> = ({
                 webPageNodeId={webPageNodeId}
                 actionId={actionId}
                 incomingPaths={incomingPaths}
-                isItemScoped={isItemScoped}
-                itemKeyField={itemKeyField}
-                itemSourceStateName={itemSourceStateName}
-                itemPropSuggestions={itemPropSuggestions}
+                eventType={eventType}
+                defaultTargetRef={defaultTargetRef}
               />
             </div>
 
@@ -237,10 +231,8 @@ export const LoopStep: React.FC<LoopStepProps> = ({
         actionItem={actionItem}
         isProtected={isProtected}
         incomingPaths={incomingPaths}
-        isItemScoped={isItemScoped}
-        itemKeyField={itemKeyField}
-        itemSourceStateName={itemSourceStateName}
-        itemPropSuggestions={itemPropSuggestions}
+        eventType={eventType}
+        defaultTargetRef={defaultTargetRef}
         emptyDescription="No steps inside this loop yet. Add actions to run on each iteration."
       />
     </div>

@@ -82,7 +82,7 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
         id: "a1",
         order: 1,
         type: "auth",
-        authOperation: "signInEmail",
+        authOperation: "signInWithEmail",
         authEmailSource: { kind: "state_var", storeName: "UserStore", stateKey: "email" },
         authPasswordSource: { kind: "route_param", paramName: "token" },
       },
@@ -341,7 +341,7 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
       id: "step-auth-login",
       order: 1,
       type: "auth",
-      authOperation: "signInEmail",
+      authOperation: "signInWithEmail",
       authOutputVariable: "authResult",
       enableOnError: true,
       onErrorSteps: [
@@ -632,11 +632,11 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
     expect(loginSectionFile?.content).toContain('type="password"');
     expect(loginSectionFile?.content).toContain("onChange={(e) => setEmail(e.target.value)}");
     expect(loginSectionFile?.content).toContain("onChange={(e) => setPassword(e.target.value)}");
-    expect(loginSectionFile?.content).toContain("handleSigninemailAction({ onTrigger })");
+    expect(loginSectionFile?.content).toContain("handleSigninwithemailAction({ onTrigger })");
     expect(loginSectionFile?.content).toContain("handleSigninwithgoogleAction");
 
     const loginActionFile = result.files.find((f) =>
-      f.filename.endsWith("login/_components/sign-in-form/SigninemailAction.tsx"),
+      f.filename.endsWith("login/_components/sign-in-form/SigninwithemailAction.tsx"),
     );
     expect(loginActionFile).toBeDefined();
     expect(loginActionFile?.content).toContain('import { useLoginFormStore } from "@/lib/stores";');
@@ -645,7 +645,7 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
     expect(loginActionFile?.content).not.toContain("executeApiAction");
 
     const regActionFile = result.files.find((f) =>
-      f.filename.endsWith("register/_components/registration-form/SignupemailAction.tsx"),
+      f.filename.endsWith("register/_components/registration-form/SignupwithemailAction.tsx"),
     );
     expect(regActionFile).toBeDefined();
     expect(regActionFile?.content).toContain('import { useRegisterFormStore } from "@/lib/stores";');

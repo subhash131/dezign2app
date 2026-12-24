@@ -7,8 +7,11 @@ export interface PrecedingAssistantContext {
   initiatingUserText: string;
 }
 
+const ASSISTANT_ERROR_MARKER_RE =
+  /Sorry,\s*I\s+encountered\s+an\s+error\s+while\s+designing\s+the\s+architecture:/i;
+
 const CARD_OR_FAILURE_MARKER_RE =
-  /<!--\s*(?:MINI_DESIGN_CARD|DISCOVERY_CARD|STAGE_APPROVAL_CARD)\s*-->|^Verification found unresolved gaps/im;
+  /<!--\s*(?:MINI_DESIGN_CARD|DISCOVERY_CARD|STAGE_APPROVAL_CARD)\s*-->|^Verification found unresolved gaps|Sorry,\s*I\s+encountered\s+an\s+error\s+while\s+designing\s+the\s+architecture:/im;
 
 const DIRECT_EDIT_VERIFICATION_FAILURE_RE =
   /^Verification found unresolved gaps:/i;
@@ -19,15 +22,37 @@ const GENERIC_CONTINUATION_RE =
 const ROADMAP_APPROVAL_OR_CONTINUE_RE =
   /^(?:please\s+)?(?:approve|approved|continue|next|proceed|resume|go\s+ahead|looks\s+good|build\s+it)[!.\s]*$/i;
 
+const PROPOSAL_CONFIRMATION_REPLY_RE =
+  /^(?:please\s+)?(?:yes|yeah|yep|yup|ok|okay|sure|proceed|go\s+ahead|sounds\s+good|looks\s+good|do\s+it|yes\s*,?\s*proceed|yes\s*,?\s*please|yes\s*,?\s*go\s+ahead|use\s+defaults?|defaults?|confirm(?:ed)?|agreed?|let'?s\s+do\s+(?:it|that|this))[!.\s]*$/i;
+
+const ROADMAP_NEXT_FEATURE_PROMPT_RE =
+  /Reply\s+\*{0,2}continue\*{0,2}\s+to\s+implement\s+the\s+next\s+feature/i;
+
 export interface InterruptedEditContext {
-  kind: "interrupted_turn" | "direct_edit_failure";
+  kind: "interrupted_turn" | "error_turn" | "direct_edit_failure";
   unresolvedUserText: string;
+  unresolvedHumanIndex?: number;
   failureSummary?: string;
   precedingProposal: PrecedingAssistantContext | null;
 }
 
 export function isGenericContinuationText(text: string): boolean {
   return GENERIC_CONTINUATION_RE.test(text.trim());
+}
+
+export function isProposalConfirmationReply(text: string): boolean {
+  return PROPOSAL_CONFIRMATION_REPLY_RE.test(text.trim());
+}
+
+export function isAssistantProposalOrClarificationPrompt(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (ROADMAP_NEXT_FEATURE_PROMPT_RE.test(trimmed)) return false;
+  return (
+    trimmed.includes("?") ||
+    /Would\s+you\s+like\s+me\s+to\s+proceed/i.test(trimmed) ||
+    /###\s+Proposed\s+(?:Plan|Design)/i.test(trimmed)
+  );
 }
 
 function extractRawMessageText(msg: BaseMessage | undefined): string {
@@ -178,11 +203,13 @@ export function extractInterruptedEditContext(
     return {
       kind: "interrupted_turn",
       unresolvedUserText,
+      unresolvedHumanIndex: lastUnansweredHumanIdx,
       precedingProposal,
     };
   }
 
-  // Case 2: Immediately preceding AI message is a direct-edit verification failure
+  // Case 2 & 3: Immediately preceding AI message is a direct-edit verification failure
+  // or a failed turn with an assistant error message.
   let prevAiIdx = -1;
   for (let i = latestHumanIdx - 1; i >= 0; i--) {
     const msg = messages[i];
@@ -199,17 +226,60 @@ export function extractInterruptedEditContext(
     const failureText = stripAssistantTraceNoise(
       extractRawMessageText(messages[prevAiIdx]),
     );
-    if (DIRECT_EDIT_VERIFICATION_FAILURE_RE.test(failureText)) {
+    const isDirectVerifyFailure =
+      DIRECT_EDIT_VERIFICATION_FAILURE_RE.test(failureText);
+    const isAssistantError = ASSISTANT_ERROR_MARKER_RE.test(failureText);
+
+    if (isDirectVerifyFailure || isAssistantError) {
+      // Walk backwards past any chained ("Continue" -> error) pairs to recover the
+      // original user request that failed.
       let initiatingHumanIdx = -1;
-      for (let i = prevAiIdx - 1; i >= 0; i--) {
-        if (messages[i]?.type === "human") {
-          const txt = extractRawMessageText(messages[i]).trim();
-          if (txt && !GENERIC_CONTINUATION_RE.test(txt)) {
-            initiatingHumanIdx = i;
+      let scanIdx = prevAiIdx - 1;
+      while (scanIdx >= 0) {
+        let foundHumanIdx = -1;
+        for (let i = scanIdx; i >= 0; i--) {
+          if (messages[i]?.type === "human") {
+            foundHumanIdx = i;
             break;
           }
         }
+        if (foundHumanIdx === -1) break;
+        const txt = extractRawMessageText(messages[foundHumanIdx]).trim();
+        if (txt && !GENERIC_CONTINUATION_RE.test(txt)) {
+          initiatingHumanIdx = foundHumanIdx;
+          break;
+        }
+        // Check if the message immediately before this generic continuation is
+        // another failed/error AI message (or unanswered), and keep walking back.
+        let earlierAiIdx = -1;
+        for (let j = foundHumanIdx - 1; j >= 0; j--) {
+          const m = messages[j];
+          if (!m) continue;
+          if (m.type === "human") break;
+          if (m.type === "ai" && getMessageToolCalls(m).length === 0) {
+            if (extractRawMessageText(m).trim()) {
+              earlierAiIdx = j;
+              break;
+            }
+          }
+        }
+        if (earlierAiIdx === -1) {
+          scanIdx = foundHumanIdx - 1;
+          continue;
+        }
+        const earlierText = stripAssistantTraceNoise(
+          extractRawMessageText(messages[earlierAiIdx]),
+        );
+        if (
+          DIRECT_EDIT_VERIFICATION_FAILURE_RE.test(earlierText) ||
+          ASSISTANT_ERROR_MARKER_RE.test(earlierText)
+        ) {
+          scanIdx = earlierAiIdx - 1;
+          continue;
+        }
+        break;
       }
+
       const unresolvedUserText =
         initiatingHumanIdx !== -1
           ? extractRawMessageText(messages[initiatingHumanIdx]).trim()
@@ -220,9 +290,19 @@ export function extractInterruptedEditContext(
               messages.slice(0, initiatingHumanIdx + 1),
             )
           : null;
+      if (
+        !isDirectVerifyFailure &&
+        ROADMAP_APPROVAL_OR_CONTINUE_RE.test(unresolvedUserText) &&
+        !precedingProposal
+      ) {
+        return null;
+      }
       return {
-        kind: "direct_edit_failure",
+        kind: isDirectVerifyFailure ? "direct_edit_failure" : "error_turn",
         unresolvedUserText,
+        ...(initiatingHumanIdx !== -1
+          ? { unresolvedHumanIndex: initiatingHumanIdx }
+          : {}),
         failureSummary: failureText,
         precedingProposal,
       };

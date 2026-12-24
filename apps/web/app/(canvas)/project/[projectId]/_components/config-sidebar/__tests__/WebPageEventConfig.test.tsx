@@ -75,6 +75,7 @@ vi.mock("../web-page-event-config", () => ({
   ActionSimulator: () => <div data-testid="mock-action-simulator">ActionSimulator</div>,
   EffectVariableMappingSection: () => <div data-testid="mock-effect-variable-mapping">EffectVariableMappingSection</div>,
   MountExecutionStrategySection: () => <div data-testid="mock-mount-execution-strategy">MountExecutionStrategySection</div>,
+  EventHandlerOptionsSection: () => <div data-testid="mock-event-handler-options">EventHandlerOptionsSection</div>,
 }));
 
 vi.mock("@workspace/ui/components/select", () => ({

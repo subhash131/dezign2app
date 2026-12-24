@@ -445,8 +445,8 @@ export async function applyConnectionWithEffects({
         Boolean(upsertExisting) &&
         Boolean(
           (extraEdgeData && Object.keys(extraEdgeData).length > 0) ||
-            extraLabel ||
-            (extraNodePatches && extraNodePatches.length > 0),
+          extraLabel ||
+          (extraNodePatches && extraNodePatches.length > 0),
         );
       if (hasUpsertData) {
         const mergedExistingPatches = new Map<string, Record<string, unknown>>();
@@ -460,10 +460,10 @@ export async function applyConnectionWithEffects({
         const mergedData =
           existingEdge.data || extraEdgeData || extraLabel
             ? {
-                ...(existingEdge.data || {}),
-                ...(extraEdgeData || {}),
-                ...(extraLabel ? { label: extraLabel } : {}),
-              }
+              ...(existingEdge.data || {}),
+              ...(extraEdgeData || {}),
+              ...(extraLabel ? { label: extraLabel } : {}),
+            }
             : undefined;
         await convexUpsertEdge(convex, projectId, {
           edgeId: existingEdge.id,
@@ -499,9 +499,18 @@ export async function applyConnectionWithEffects({
         createdNodeIds: [],
       };
     }
+    const isAuthToPageAttempt =
+      (sourceNode.type === "auth" && targetNode.type === "webPage") ||
+      (sourceNode.type === "webPage" && targetNode.type === "auth");
+    const isWebPageSelfLoop =
+      sourceNodeId === targetNodeId && sourceNode.type === "webPage";
     return {
       ok: false,
-      message: `Invalid connection (${sourceNodeId} -> ${targetNodeId}): ${effects.reason || "Rule rejected"}`,
+      message: isAuthToPageAttempt
+        ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): AuthNode connects ONLY to WebAppNode (\`auth-out\` -> \`auth-in\`), NEVER directly to a WebPage node. Better Auth client actions (\`signInWithEmail\`, \`signUpWithEmail\`, \`signOut\`) use declarative \`type: "auth"\` steps inside \`sections[].actions[]\` with NO graph edge to AuthNode.`
+        : isWebPageSelfLoop
+          ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): A WebPage action (\`events-<actId>\`) CANNOT connect to its own \`page-in\` handle (\`page-in\` is ONLY for \`webApp\` zone -> \`webPage\` via \`connect_web_page_to_zone\`). Configure the action's behavior declaratively inside \`upsert_web_page_action\` (\`actionSteps[]\` with \`type: "auth"\` for Better Auth, \`type: "navigation"\` for routing, \`type: "hook_call"\` / \`"state_mutation"\` for state updates) with NO self-edge.`
+          : `Invalid connection (${sourceNodeId} -> ${targetNodeId}): ${effects.reason || "Rule rejected"}`,
       createdNodeIds: [],
     };
   }
@@ -552,9 +561,9 @@ export async function applyConnectionWithEffects({
       };
       const enrichedEndpoint = Array.isArray(mergedEndpoint.pipelineSteps)
         ? enrichEndpointDbOperationSteps(
-            mergedEndpoint as EndpointDataForBinding,
-            nodes,
-          )
+          mergedEndpoint as EndpointDataForBinding,
+          nodes,
+        )
         : mergedEndpoint;
       await convexUpsertEndpoint(
         convex,
@@ -605,10 +614,10 @@ export async function applyConnectionWithEffects({
     const mergedData =
       effects.edgeData || extraEdgeData || extraLabel
         ? {
-            ...(effects.edgeData || {}),
-            ...(extraEdgeData || {}),
-            ...(extraLabel ? { label: extraLabel } : {}),
-          }
+          ...(effects.edgeData || {}),
+          ...(extraEdgeData || {}),
+          ...(extraLabel ? { label: extraLabel } : {}),
+        }
         : undefined;
     persistedEdgeData = mergedData;
     await convexUpsertEdge(convex, projectId, {
@@ -775,6 +784,40 @@ export function resolveCustomTypeRef(
   return {};
 }
 
+export function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Recursively merges `patch` into `base` for plain objects, preserving
+ * unmentioned keys at every nesting level. Arrays and primitives in `patch`
+ * replace `base`; `undefined` values in `patch` are ignored.
+ */
+export function deepMergePlainObjects<
+  TBase extends Record<string, unknown>,
+  TPatch extends Record<string, unknown> = Record<string, unknown>,
+>(
+  base: TBase | undefined,
+  patch: TPatch | undefined,
+): TPatch & TBase {
+  const result: Record<string, unknown> = base ? { ...base } : {};
+  if (!patch) return result as TPatch & TBase;
+  for (const [key, patchVal] of Object.entries(patch)) {
+    if (patchVal === undefined) continue;
+    const baseVal = result[key];
+    if (isPlainObjectRecord(baseVal) && isPlainObjectRecord(patchVal)) {
+      result[key] = deepMergePlainObjects(baseVal, patchVal);
+    } else {
+      result[key] = patchVal;
+    }
+  }
+  return result as TPatch & TBase;
+}
+
 /**
  * Merges incoming named items into existing ones by `id` or normalized `name`,
  * preserving existing IDs (so canvas edges stay wired) and keeping unmentioned items intact.
@@ -800,10 +843,12 @@ export function mergeNamedItemsByIdOrName<T extends { id?: string; name: string 
       usedExistingIndices.add(matchIdx);
       const prev = existingItems[matchIdx]!;
       merged.push({
-        ...prev,
-        ...item,
+        ...deepMergePlainObjects(
+          prev as Record<string, unknown>,
+          item as Record<string, unknown>,
+        ),
         id: item.id || prev.id,
-      });
+      } as T);
     } else {
       merged.push(item);
     }

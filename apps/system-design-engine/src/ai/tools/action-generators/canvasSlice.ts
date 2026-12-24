@@ -99,7 +99,18 @@ export function sliceAuthAndWebAppContext(nodes: readonly NodeLike[]): string {
       const route = parsed.success ? parsed.data.route ?? "" : "";
       const zoneId = parsed.success ? parsed.data.zoneId ?? "" : "";
       const isLayout = parsed.success ? Boolean(parsed.data.isLayout) : false;
-      lines.push(`- webPage ${n.id} "${label}" route="${route}" zone=${zoneId} isLayout=${isLayout}`);
+      const accessType = parsed.success ? parsed.data.accessType ?? "public" : "public";
+      const isAuthPage = parsed.success ? Boolean(parsed.data.isAuthPage) : false;
+      const pathParams = parsed.success && parsed.data.pathParams?.length
+        ? ` pathParams=[${parsed.data.pathParams.map((pp) => `${pp.name}:${pp.type || "string"}`).join(",")}]`
+        : "";
+      const queryParams = parsed.success && parsed.data.queryParams?.length
+        ? ` queryParams=[${parsed.data.queryParams.map((qp) => `${qp.name}:${qp.type || "string"}`).join(",")}]`
+        : "";
+      const localHooks = parsed.success && parsed.data.localHooks?.length
+        ? ` localHooks=[${parsed.data.localHooks.map((h) => `${h.name}:${h.hookType}`).join(",")}]`
+        : "";
+      lines.push(`- webPage ${n.id} "${label}" route="${route}" zone=${zoneId} access=${accessType} isLayout=${isLayout}${isAuthPage ? " isAuthPage=true" : ""}${pathParams}${queryParams}${localHooks}`);
     } else if (n.type === "auth") {
       const parsed = safeParseAuthoritativeNodeData("auth", n.data, authDataSchema);
       if (!parsed.success) {
@@ -136,35 +147,90 @@ export function sliceFrontendContext(
     const sections = parsed.success && parsed.data.sections
       ? parsed.data.sections
           .map((s) => {
-            const states = (s.stateObjects ?? []).map((st) => st.name).join(",");
-            const hookRefs = (s.hookRefs ?? [])
-              .map(
-                (r) =>
-                  `${r.hookName || r.hookId}(node=${r.hookNodeId}, in="${getSectionHookInHandle(s.id, r.hookId)}")`,
-              )
-              .join(",");
-            const localHooks = (s.localHooks ?? [])
-              .map((h) => `${h.id}:${h.name}:${h.hookType}`)
-              .join(",");
-            const acts = (s.actions ?? [])
-              .map((a) =>
-                a.id
-                  ? `${a.id}:${a.name}(out="${getWebPageActionOutHandle(a.id)}")`
-                  : a.name,
-              )
-              .join(",");
-            return `${s.id}:"${s.name}"(states=[${states}],hookRefs=[${hookRefs}],localHooks=[${localHooks}],actions=[${acts}])`;
-          })
-          .join("; ")
+              const states = (s.stateObjects ?? [])
+                .map((st) => `${st.id}:${st.name}:${st.type || "string"}${st.storeName ? `@${st.storeName}` : ""}`)
+                .join(",");
+              const hookRefs = (s.hookRefs ?? [])
+                .map(
+                  (r) =>
+                    `${r.hookName || r.hookId}(node=${r.hookNodeId}, in="${getSectionHookInHandle(s.id, r.hookId)}")`,
+                )
+                .join(",");
+              const localHooks = (s.localHooks ?? [])
+                .map((h) => `${h.id}:${h.name}:${h.hookType}`)
+                .join(",");
+              const acts = (s.actions ?? [])
+                .map((a) => {
+                  const stepTypes = Array.isArray(a.actionSteps)
+                    ? a.actionSteps.map((st) => String((st as { type?: unknown }).type || "")).filter(Boolean).join("|")
+                    : "";
+                  const meta = `event=${a.event || "click"}${stepTypes ? `,steps=[${stepTypes}]` : ""}`;
+                  return a.id
+                    ? `${a.id}:${a.name}(${meta},out="${getWebPageActionOutHandle(a.id)}")`
+                    : `${a.name}(${meta})`;
+                })
+                .join(",");
+              const comps = (s.componentBindings ?? [])
+                .map((c) => {
+                  const vis = (c as { visibilityRule?: { mode?: string } }).visibilityRule?.mode;
+                  const details = [
+                    c.componentType || "card",
+                    c.valueStateName ? `val=${c.valueStateName}` : "",
+                    c.actionName ? `act=${c.actionName}` : "",
+                    c.triggerEvent ? `evt=${c.triggerEvent}` : "",
+                    vis && vis !== "always" ? `vis=${vis}` : "",
+                  ].filter(Boolean).join(",");
+                  return `${c.id}:${c.name || c.componentType}(${details})`;
+                })
+                .join(",");
+              const libs = Array.isArray((s as { libraries?: unknown }).libraries) && (s as { libraries?: string[] }).libraries!.length
+                ? `,libs=[${(s as { libraries?: string[] }).libraries!.join(",")}]`
+                : "";
+              const renderMode = s.renderMode ? `,render=${s.renderMode}` : "";
+              const loadStrategy = s.loadStrategy ? `,load=${s.loadStrategy}` : "";
+              const uiPrompt = typeof s.uiPrompt === "string" && s.uiPrompt.trim()
+                ? `,uiPrompt="${truncate(s.uiPrompt, 50)}"`
+                : "";
+              return `${s.id}:"${s.name}"(states=[${states}],hookRefs=[${hookRefs}],localHooks=[${localHooks}],actions=[${acts}],components=[${comps}]${renderMode}${loadStrategy}${libs}${uiPrompt})`;
+            })
+            .join("; ")
       : "";
     const pageLocalHooks =
       parsed.success && parsed.data.localHooks?.length
         ? ` localHooks=[${parsed.data.localHooks.map((h) => `${h.id}:${h.name}:${h.hookType}`).join(",")}]`
         : "";
+    const pagePathParams =
+      parsed.success && parsed.data.pathParams?.length
+        ? ` pathParams=[${parsed.data.pathParams.map((pp) => `${pp.name}:${pp.type || "string"}`).join(",")}]`
+        : "";
+    const pageQueryParams =
+      parsed.success && parsed.data.queryParams?.length
+        ? ` queryParams=[${parsed.data.queryParams.map((qp) => `${qp.name}:${qp.type || "string"}`).join(",")}]`
+        : "";
+    const wsListenersRaw = Array.isArray(p.data?.websocketListeners)
+      ? (p.data.websocketListeners as Array<{ id?: string; eventName?: string; websocketNodeId?: string; websocketListenerId?: string }>)
+      : [];
+    const wsListeners = wsListenersRaw.length
+      ? ` wsListeners=[${wsListenersRaw.map((l) => `${l.id}:${l.eventName || l.websocketListenerId || "?"}@${l.websocketNodeId || "?"}`).join(",")}]`
+      : "";
+    const rtcListenersRaw = Array.isArray(p.data?.webrtcListeners)
+      ? (p.data.webrtcListeners as Array<{ id?: string; eventName?: string; webrtcNodeId?: string; webrtcListenerId?: string }>)
+      : [];
+    const rtcListeners = rtcListenersRaw.length
+      ? ` rtcListeners=[${rtcListenersRaw.map((l) => `${l.id}:${l.eventName || l.webrtcListenerId || "?"}@${l.webrtcNodeId || "?"}`).join(",")}]`
+      : "";
+    const realtimeConns =
+      parsed.success && parsed.data.realtimeConnections?.length
+        ? ` realtimeConnections=[${parsed.data.realtimeConnections.map((r) => `${r.id}:${r.protocol}:${r.eventName || ""}`).join(",")}]`
+        : "";
+    const unmountCleanup =
+      p.data?.unmountCleanup && typeof p.data.unmountCleanup === "object"
+        ? ` unmountCleanup=${JSON.stringify(p.data.unmountCleanup).slice(0, 120)}`
+        : "";
     const accessType = parsed.success ? parsed.data.accessType ?? "public" : "public";
     const isAuthPage = parsed.success ? Boolean(parsed.data.isAuthPage) : false;
     lines.push(
-      `WebPage ${p.id} "${label}" route="${route}" zone=${parsed.success ? parsed.data.zoneId ?? "" : ""} access=${accessType}${isAuthPage ? " isAuthPage=true" : ""}${pageLocalHooks} sections=[${sections}]`,
+      `WebPage ${p.id} "${label}" route="${route}" zone=${parsed.success ? parsed.data.zoneId ?? "" : ""} access=${accessType}${isAuthPage ? " isAuthPage=true" : ""}${pagePathParams}${pageQueryParams}${pageLocalHooks}${wsListeners}${rtcListeners}${realtimeConns}${unmountCleanup} sections=[${sections}]`,
     );
   }
   if (targetPage && pages.length > 1) {

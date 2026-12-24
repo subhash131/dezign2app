@@ -23,10 +23,8 @@ export const BrowserStorageStep: React.FC<BrowserStorageStepProps> = ({
   webPageNodeId,
   actionId,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions,
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const browserStorageNodes = allNodes.filter((n) => n.type === "browser_storage");
@@ -204,10 +202,8 @@ export const BrowserStorageStep: React.FC<BrowserStorageStepProps> = ({
             webPageNodeId={webPageNodeId}
             actionId={actionId}
             incomingPaths={incomingPaths}
-            isItemScoped={isItemScoped}
-            itemKeyField={itemKeyField}
-            itemSourceStateName={itemSourceStateName}
-            itemPropSuggestions={itemPropSuggestions}
+            eventType={eventType}
+            defaultTargetRef={defaultTargetRef}
             defaultFieldName={currentKey}
             literalPlaceholder="Value to write..."
             userInputPlaceholder="e.g. email, token, rememberMe"

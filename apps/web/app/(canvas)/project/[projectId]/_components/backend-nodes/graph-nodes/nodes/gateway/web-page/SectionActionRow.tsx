@@ -16,7 +16,6 @@ import {
 } from "@workspace/ui/components/select";
 import {
   WEB_PAGE_EVENTS,
-  PAGE_LIFECYCLE_EVENTS,
   PAGE_EFFECT_EVENTS,
   UI_INTERACTION_EVENTS,
   CANVAS_ROW_HANDLE_CLASS,
@@ -329,6 +328,12 @@ export const SectionActionRow = ({
       badgeClass = "bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20 font-semibold";
     }
 
+    const timing = action.timingConfig;
+    const timingLabel =
+      timing && timing.mode !== "none" && timing.delayMs > 0
+        ? `${timing.mode === "debounce" ? "debounce" : "throttle"} ${timing.delayMs}ms`
+        : null;
+
     return (
       <div className="flex items-center gap-1">
         <span
@@ -339,6 +344,19 @@ export const SectionActionRow = ({
         >
           {badgeText}
         </span>
+        {timingLabel && (
+          <span
+            className={cn(
+              "text-[7.5px] font-mono px-1 py-0.2 rounded border font-semibold shrink-0",
+              timing!.mode === "debounce"
+                ? "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30"
+                : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
+            )}
+            title={`Execution timing: ${timing!.mode} (${timing!.delayMs}ms)`}
+          >
+            {timingLabel}
+          </span>
+        )}
         {(() => {
           const rawBindings =
             Array.isArray(action.storeActionBindings) && action.storeActionBindings.length > 0
@@ -414,11 +432,6 @@ export const SectionActionRow = ({
       (e.source === nodeId && e.sourceHandle === `events-${action.id}`),
   );
 
-  const parentSection = sections.find((s) => s.id === sectionId);
-  const sourceState = action.itemSourceStateId
-    ? parentSection?.stateObjects?.find((st) => st.id === action.itemSourceStateId)
-    : undefined;
-
   const hasError = typeMismatches.length > 0;
   const errorTooltip = typeMismatches.map((m) => m.message).join("\n");
 
@@ -426,7 +439,6 @@ export const SectionActionRow = ({
     <div
       className={cn(
         "flex flex-col px-3 py-1.5 border-b border-border/40 text-xs relative group/row hover:bg-secondary/20 nodrag",
-        action.scope === "item" && "border-l-2 border-l-violet-500 bg-violet-500/[0.03]",
         hasError && "bg-destructive/10 hover:bg-destructive/15 border-l-2 border-l-destructive",
       )}
       title={hasError ? errorTooltip : undefined}
@@ -547,20 +559,6 @@ export const SectionActionRow = ({
           style={{ top: "50%" }}
           title="webrtc (in): Wire from WebRTC connection"
         />
-      ) : action.scope === "item" ? (
-        <Handle
-          type="target"
-          position={Position.Left}
-          id={`event-in-${action.id}`}
-          className={cn(
-            CANVAS_ROW_HANDLE_CLASS,
-            CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
-            "!border-2 !border-background !bg-violet-500 transition-all",
-            isActionConnected && CANVAS_HANDLE_CONNECTED_CLASS,
-          )}
-          style={{ top: "50%" }}
-          title={`${action.name || "item action"} (in): Item-scoped click event${sourceState ? ` for ${sourceState.name}[]` : ""}`}
-        />
       ) : (
         <Handle
           type="target"
@@ -630,16 +628,6 @@ export const SectionActionRow = ({
                   <SelectItem value="onMount" className="text-xs">
                     onMount
                   </SelectItem>
-                  {editEvent === "mount" && (
-                    <SelectItem value="mount" className="text-xs">
-                      onMount (mount)
-                    </SelectItem>
-                  )}
-                  {editEvent === "pageLoad" && (
-                    <SelectItem value="pageLoad" className="text-xs">
-                      onMount (pageLoad)
-                    </SelectItem>
-                  )}
                   <SelectItem value="unmount" className="text-xs">
                     unmount
                   </SelectItem>
@@ -675,51 +663,6 @@ export const SectionActionRow = ({
               </SelectContent>
             </Select>
           </div>
-
-          <div className="flex items-center gap-1.5 px-0.5 pt-0.5">
-            <input
-              type="checkbox"
-              id={`item-scope-${action.id}`}
-              checked={action.scope === "item"}
-              onChange={(e) => {
-                const isItem = e.target.checked;
-                const nextScope: UIEventItem["scope"] = isItem ? "item" : "section";
-                const defaultStateId = parentSection?.stateObjects?.[0]?.id;
-                const updated = sections.map((s) =>
-                  s.id === sectionId
-                    ? {
-                        ...s,
-                        actions: (s.actions || []).map((a) =>
-                          a.id === action.id
-                            ? {
-                                ...a,
-                                scope: nextScope,
-                                itemSourceStateId: isItem
-                                  ? a.itemSourceStateId || defaultStateId
-                                  : undefined,
-                                itemContextFields: isItem
-                                  ? a.itemContextFields || ["id"]
-                                  : undefined,
-                              }
-                            : a,
-                        ),
-                      }
-                    : s,
-                );
-                updateSections(updated);
-              }}
-              className="h-3 w-3 rounded cursor-pointer accent-violet-500"
-            />
-            <label
-              htmlFor={`item-scope-${action.id}`}
-              className="text-[9px] text-muted-foreground cursor-pointer select-none flex items-center gap-1"
-            >
-              <span>Array item action</span>
-              {action.scope === "item" && sourceState && (
-                <span className="text-violet-400 font-mono">({sourceState.name}[])</span>
-              )}
-            </label>
-          </div>
         </div>
       ) : (
         <div
@@ -728,21 +671,33 @@ export const SectionActionRow = ({
             setIsEditing(true);
             setEditName(action.name || "");
             const evt = action.event || "click";
-            const isStandard = isStandardWebPageEvent(evt);
-            setEditEvent(isStandard ? evt : "click");
+            const normalizedEvt =
+              evt === "mount" || evt === "pageLoad" ? "onMount" : evt;
+            const isStandard = isStandardWebPageEvent(normalizedEvt);
+            setEditEvent(isStandard ? normalizedEvt : "click");
           }}
         >
           <div className="flex flex-col gap-1 overflow-hidden">
             <div className="flex items-center gap-1.5 truncate">
-              {action.scope === "item" && (
-                <span className="text-[7.5px] px-1 py-0.2 rounded bg-violet-500/15 text-violet-400 border border-violet-500/30 font-semibold shrink-0">
-                  {sourceState ? `${sourceState.name}[]` : "item"}
-                </span>
-              )}
               <span className={cn("font-medium text-xs truncate", hasError && "text-destructive font-semibold")}>
                 {action.name}
               </span>
               {getEventBadge()}
+              {action.eventHandlerConfig?.preventDefault && (
+                <span className="text-[7px] px-1 py-0.2 rounded bg-violet-500/15 text-violet-400 border border-violet-500/30 font-mono shrink-0">
+                  prevent
+                </span>
+              )}
+              {action.eventHandlerConfig?.stopPropagation && (
+                <span className="text-[7px] px-1 py-0.2 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 font-mono shrink-0">
+                  stopProp
+                </span>
+              )}
+              {action.eventHandlerConfig?.capture && (
+                <span className="text-[7px] px-1 py-0.2 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 font-mono shrink-0">
+                  capture
+                </span>
+              )}
               {hasError && (
                 <span
                   className="flex items-center gap-0.5 text-[8px] font-mono font-semibold px-1 py-0.2 rounded border bg-destructive/15 text-destructive border-destructive/40 shrink-0"

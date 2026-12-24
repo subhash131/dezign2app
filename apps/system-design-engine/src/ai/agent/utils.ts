@@ -228,6 +228,11 @@ const QUERY_TOOL_NAMES = new Set([
   "query_canvas_nodes",
   "get_node_details",
   "traverse_canvas_graph",
+  "get_webpage_sections",
+  "get_webpage_hooks",
+  "get_webpage_actions",
+  "get_webpage_components",
+  "get_webpage_realtime",
 ]);
 
 function withPreservedLatestHuman(
@@ -649,6 +654,9 @@ const CORE_RECOVERY_TOOL_NAMES = new Set([
   "upsert_entity_db_operation",
   "upsert_db_ref",
   "add_web_page_action",
+  "upsert_web_page_action",
+  "upsert_web_page_state",
+  "upsert_web_page_component",
   "remove_web_page_action",
   "remove_web_page_component",
   "rename_web_page_action",
@@ -703,6 +711,9 @@ function selectReducedCoreTools(
       !isFrontendActionRequest &&
       (name === "upsert_web_page_section" ||
         name === "add_web_page_action" ||
+        name === "upsert_web_page_action" ||
+        name === "upsert_web_page_state" ||
+        name === "upsert_web_page_component" ||
         name === "remove_web_page_action" ||
         name === "remove_web_page_component" ||
         name === "rename_web_page_action")

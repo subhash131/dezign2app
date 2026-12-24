@@ -14,7 +14,7 @@ import {
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import type {
-  FrontendActionStepDraft,
+  EventTargetRef, FrontendActionStepDraft,
   FrontendActionStepType,
   BackendNode,
   Endpoint,
@@ -60,10 +60,8 @@ export interface SubActionStepListProps {
   actionItem?: UIEventItem;
   isProtected?: boolean;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   emptyDescription?: string;
 }
 
@@ -82,10 +80,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
   actionItem,
   isProtected,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions,
+  eventType,
+  defaultTargetRef,
   emptyDescription,
 }) => {
   const [expandedIndices, setExpandedIndices] = useState<Record<number, boolean>>({});
@@ -302,9 +298,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionId={actionId}
                         actionItem={actionItem}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -327,9 +322,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionId={actionId}
                         actionItem={actionItem}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -345,10 +339,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionId={actionId}
                         actionItem={actionItem}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -371,10 +363,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionId={actionId}
                         actionItem={actionItem}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -390,10 +380,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionId={actionId}
                         actionItem={actionItem}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -409,10 +397,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionId={actionId}
                         actionItem={actionItem}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -431,10 +417,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionItem={actionItem}
                         isProtected={isProtected}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -465,10 +449,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionId={actionId}
                         actionItem={actionItem}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -486,10 +468,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionItem={actionItem}
                         isProtected={isProtected}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -517,10 +497,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionId={actionId}
                         actionItem={actionItem}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -538,10 +516,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionItem={actionItem}
                         isProtected={isProtected}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -559,10 +535,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionItem={actionItem}
                         isProtected={isProtected}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -580,10 +554,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionItem={actionItem}
                         isProtected={isProtected}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}
@@ -599,10 +571,8 @@ export const SubActionStepList: React.FC<SubActionStepListProps> = ({
                         actionId={actionId}
                         actionItem={actionItem}
                         incomingPaths={incomingPaths}
-                        isItemScoped={isItemScoped}
-                        itemKeyField={itemKeyField}
-                        itemSourceStateName={itemSourceStateName}
-                        itemPropSuggestions={itemPropSuggestions}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
                         onChange={(updated) => handleUpdateStep(i, updated)}
                       />
                     )}

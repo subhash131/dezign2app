@@ -18,6 +18,7 @@ import {
 } from "../utils";
 import {
   applyConnectionWithEffects,
+  deepMergePlainObjects,
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
@@ -35,20 +36,37 @@ export const upsertKafkaAndEventsTool = tool(
       : undefined;
     const brokerId = existing?.id || generateCanvasId("kafka");
 
+    const existingData = existing?.data as Record<string, unknown> | undefined;
     const built = buildKafkaData({
-      label: input.label,
-      description: input.description,
-      topics: input.topics,
-      partitions: input.partitions,
-      replication: input.replication,
-      delivery: input.delivery,
+      label: input.label ?? (typeof existingData?.label === "string" ? existingData.label : undefined),
+      description:
+        input.description ??
+        (typeof existingData?.description === "string" ? existingData.description : undefined),
+      topics: input.topics ?? (existingData?.topics as typeof input.topics),
+      partitions:
+        input.partitions ??
+        (typeof existingData?.partitions === "number" ? existingData.partitions : undefined),
+      replication:
+        input.replication ??
+        (typeof existingData?.replication === "number" ? existingData.replication : undefined),
+      delivery:
+        input.delivery ??
+        (typeof existingData?.delivery === "string"
+          ? (existingData.delivery as NonNullable<typeof input.delivery>)
+          : undefined),
     });
 
     const position = existing?.position || computeNextTierPosition(nodes, "kafka");
-    await convexUpsertNode(convex, projectId, brokerId, "kafka", position, {
-      ...(existing?.data || {}),
-      ...built,
-    });
+    await convexUpsertNode(
+      convex,
+      projectId,
+      brokerId,
+      "kafka",
+      position,
+      existing
+        ? deepMergePlainObjects(existingData, built as unknown as Record<string, unknown>)
+        : built,
+    );
 
     const wiredPubs: string[] = [];
     for (const pub of input.producers || []) {

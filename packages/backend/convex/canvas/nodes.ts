@@ -178,14 +178,61 @@ export const removeBackendNode = mutation({
     if (studioDoc) {
       await ctx.db.delete(studioDoc._id);
     }
+
+    // Also remove any normalized WebPage sub-resources belonging to this node
+    const webpageTables = [
+      "canvas_webpage_sections",
+      "canvas_webpage_actions",
+      "canvas_webpage_component_bindings",
+      "canvas_webpage_hooks",
+      "canvas_webpage_realtime_connections",
+    ] as const;
+    for (const table of webpageTables) {
+      const rows = await ctx.db
+        .query(table)
+        .withIndex("by_project_node", (q) =>
+          q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+        )
+        .collect();
+      for (const row of rows) {
+        await ctx.db.delete(row._id);
+      }
+    }
+
     await bumpCanvasRevision(ctx, args.projectId);
   },
 });
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function deepMergePlainObjects(
+  base: Record<string, unknown> | undefined,
+  patch: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = base ? { ...base } : {};
+  if (!patch) return result;
+  for (const [key, patchVal] of Object.entries(patch)) {
+    if (patchVal === undefined) continue;
+    const baseVal = result[key];
+    if (isPlainObject(baseVal) && isPlainObject(patchVal)) {
+      result[key] = deepMergePlainObjects(baseVal, patchVal);
+    } else {
+      result[key] = patchVal;
+    }
+  }
+  return result;
+}
+
 /**
  * Lightweight mutation used by the system-design-engine page editor to
  * patch specific fields on a node's `data` object without requiring the
- * full node payload. Merges the provided fields into the existing data.
+ * full node payload. Deep-merges plain objects into the existing data.
  */
 export const patchNodeData = mutation({
   args: {
@@ -210,7 +257,10 @@ export const patchNodeData = mutation({
       );
     }
 
-    const mergedData = { ...existing.data, ...args.patch };
+    const mergedData = deepMergePlainObjects(
+      isPlainObject(existing.data) ? existing.data : {},
+      isPlainObject(args.patch) ? args.patch : {},
+    );
     await ctx.db.patch(existing._id, { data: mergedData });
     await bumpCanvasRevision(ctx, args.projectId);
   },

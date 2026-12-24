@@ -2,9 +2,14 @@ import type { BackendNode, Parameter, PageSection } from "@workspace/canvas";
 import type { ComboboxOption } from "./ActionFlowCombobox";
 import type {
   AvailablePath,
+  EventTargetRef,
   FrontendActionStepDraft,
   FrontendFieldSource,
 } from "./types";
+import {
+  formatEventTargetExpr,
+  getDefaultEventTargetProp,
+} from "./eventTargetProps";
 
 export interface StateVarOption extends ComboboxOption {
   storeName?: string;
@@ -442,7 +447,8 @@ export function createDefaultFieldSourceForKind(
   options?: {
     priorSteps?: FrontendActionStepDraft[];
     incomingPaths?: AvailablePath[];
-    itemKeyField?: string;
+    eventType?: string;
+    defaultTargetRef?: EventTargetRef;
     defaultFieldName?: string;
     defaultLiteral?: string;
   },
@@ -518,12 +524,14 @@ export function createDefaultFieldSourceForKind(
       };
     case "cookie":
       return { kind: "cookie", cookieName: "" };
-    case "item_prop":
+    case "event_target": {
+      const ref: EventTargetRef = options?.defaultTargetRef || "currentTarget";
       return {
-        kind: "item_prop",
-        propPath: options?.itemKeyField || "id",
-        fieldPath: options?.itemKeyField || "id",
+        kind: "event_target",
+        targetRef: ref,
+        propPath: getDefaultEventTargetProp(options?.eventType, ref),
       };
+    }
     case "realtime_payload":
       return {
         kind: "realtime_payload",
@@ -544,7 +552,6 @@ export function autoMatchFieldSource(
   options?: {
     priorSteps?: FrontendActionStepDraft[];
     incomingPaths?: AvailablePath[];
-    itemPropSuggestions?: ComboboxOption[];
     fallbackKind?: "state_var" | "user_input" | "literal";
   },
 ): FrontendFieldSource {
@@ -600,18 +607,6 @@ export function autoMatchFieldSource(
       storeNodeId: matchedStoreOption.storeId,
       storeName: matchedStoreOption.storeName,
       stateKey: matchedStoreOption.value,
-    };
-  }
-
-  // Next check item properties if item-scoped
-  const matchedItemProp = (options?.itemPropSuggestions || []).find(
-    (p) => p.value.toLowerCase() === lower,
-  );
-  if (matchedItemProp) {
-    return {
-      kind: "item_prop",
-      propPath: matchedItemProp.value,
-      fieldPath: matchedItemProp.value,
     };
   }
 
@@ -706,12 +701,16 @@ export function formatFieldSourceSummary(
       return `"${src.value || ""}"`;
     case "state_var": {
       if (src.fieldPath) return src.fieldPath;
-      if (src.storeName) return `${src.storeName}.${src.stateKey}`;
+      if (src.storeName) return `${src.storeName}.${src.stateKey || "value"}`;
       const cleanKey = (ctx && src.stateKey && ctx.rawToCleanStateMap[src.stateKey]) || src.stateKey;
-      return `state.${cleanKey}`;
+      return cleanKey ? `state.${cleanKey}` : "state";
     }
-    case "user_input":
-      return `input.${src.fieldName}`;
+    case "user_input": {
+      const cleanName = (src.fieldName || "").trim();
+      if (!cleanName) return "state";
+      const mapped = ctx?.rawToCleanStateMap[cleanName];
+      return mapped ? `state.${mapped}` : `input.${cleanName}`;
+    }
     case "prev_response":
       return src.fieldPath ? `step.${src.fieldPath}` : "step";
     case "route_param":
@@ -724,8 +723,8 @@ export function formatFieldSourceSummary(
       return `localStorage.${src.key}`;
     case "cookie":
       return `cookie.${src.cookieName}`;
-    case "item_prop":
-      return `item.${src.propPath || src.fieldPath || "id"}`;
+    case "event_target":
+      return formatEventTargetExpr(src.targetRef || "currentTarget", src.propPath);
     case "realtime_payload":
       return `stream.${src.fieldPath || "payload"}`;
     case "auth_token":

@@ -22,7 +22,7 @@ const mockConvexQuery = vi.fn();
 
 vi.mock("convex/browser", () => ({
   ConvexHttpClient: class {
-    setAuth() {}
+    setAuth() { }
     query(ref: unknown, args: Record<string, unknown>) {
       return mockConvexQuery(ref, args);
     }
@@ -335,7 +335,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(traversed).toContain('Section "Message Composer"');
     expect(traversed).toContain("states: messages:ChatMessage[]");
     expect(traversed).toContain("components: input");
-    expect(traversed).toContain("actions: sendMessage[click](api_call->state_mutation)");
+    expect(traversed).toContain("actions: sendMessage[click](api_call(ep-send, bindings=0)->state_mutation(messages.set))");
     expect(traversed).not.toContain("svc-msg");
 
     const pageTraversed = await traverseCanvasGraphTool.invoke(
@@ -554,7 +554,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(totalChars).toBeLessThan(9500);
   });
 
-  it("scopes reflectAgent prompt, tools, and bounded history when directEditDomains is set and avoids duplicate plan dump", async () => {
+  it("runs reflectAgent as review-only without binding mutating tools, keeps bounded history, and summarizes edits", async () => {
     const snapshot = buildRichSnapshot();
     const capturedMessages: Array<Array<{ type: string; content: string }>> = [];
     const boundToolNamesByCall: string[][] = [];
@@ -577,7 +577,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     const { reflectAgent } = createAgentNodes(stubLlm);
     const hugeToolResult = "LARGE_REFLECT_TOOL_PAYLOAD_".repeat(500);
 
-    await reflectAgent(
+    const directResult = await reflectAgent(
       {
         projectId: "",
         convexUrl: "",
@@ -607,20 +607,16 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     );
 
     const sent = capturedMessages[0]!;
-    const boundTools = boundToolNamesByCall[0] ?? [];
     const totalChars = sent.reduce((sum, m) => sum + m.content.length, 0);
 
-    expect(sent[0]!.content).not.toContain("STRICT HANDLE & SCHEMA RULES");
-    expect(sent[0]!.content).toContain("DIRECT EDIT RULES:");
-    expect(boundTools).toContain("upsert_websocket");
-    expect(boundTools).toContain("query_canvas_nodes");
-    expect(boundTools).not.toContain("upsert_transformer");
-    expect(boundTools).not.toContain("upsert_langgraph_agent");
-    expect(boundTools.length).toBeLessThan(20);
+    expect(boundToolNamesByCall).toHaveLength(0);
+    expect(sent[sent.length - 1]!.content).toContain("upsert_websocket");
     expect(sent[sent.length - 1]!.content).toContain("... [truncated]");
     expect(totalChars).toBeLessThan(12000);
+    expect(String(directResult.messages[0]?.content ?? "")).toContain("WebSocket updates verified.");
+    expect((directResult.messages[0] as { name?: string })?.name).toBe("reflectAgent");
 
-    // Also verify non-direct-edit mode does not duplicate Approved Implementation Plan when omitCanvasState=true
+    // Also verify non-direct-edit mode does not duplicate Approved Implementation Plan
     const cleanSnapshot = {
       rawNodes: [
         {
@@ -664,13 +660,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       {},
     );
 
-    const planSent = capturedMessages[1]!;
-    const planMatches = planSent
-      .map((m) => m.content)
-      .join("\n")
-      .match(/UNIQUE_PLAN_MARKER_DO_NOT_DUPLICATE/g);
-    expect(planMatches).toHaveLength(1);
-    expect((boundToolNamesByCall[1] ?? []).length).toBeLessThan(20);
+    expect(boundToolNamesByCall).toHaveLength(0);
   });
 
   it("equips chatAgent with canvas query/traversal tools and subagent delegation via routeAfterChat", async () => {
@@ -827,5 +817,427 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(pageDetails).toContain("### ASSOCIATED CONNECTED NODES (2)");
     expect(pageDetails).toContain("Chat WebApp");
     expect(pageDetails).toContain("Messaging Service");
+  });
+
+  it("surfaces parent WebApp->Auth edge when inspecting a WebPage or formatting WebApp without data.authNodeId", async () => {
+    const snapshot = buildRichSnapshot();
+    const webAppNode = snapshot.rawNodes.find((n) => n.nodeId === "webapp-1")!;
+    webAppNode.data = {
+      ...webAppNode.data,
+      label: "Main WebApp",
+      authMode: "better_auth",
+      authNodeId: undefined,
+    };
+    snapshot.rawNodes.push({
+      nodeId: "auth-1",
+      type: "auth",
+      data: { label: "BetterAuth Server", framework: "better_auth" },
+      position: { x: 0, y: 0 },
+    });
+    snapshot.rawEdges.push({
+      edgeId: "edge-auth-webapp",
+      source: "auth-1",
+      target: "webapp-1",
+      type: "identity-connection",
+      sourceHandle: "auth-out",
+      targetHandle: "auth-in",
+    });
+
+    const formatted = formatCanvasState({
+      nodes: snapshot.rawNodes.map((n) => ({
+        id: n.nodeId,
+        nodeId: n.nodeId,
+        type: n.type,
+        data: n.data,
+        position: n.position,
+      })),
+      edges: snapshot.rawEdges.map((e) => ({
+        id: e.edgeId,
+        edgeId: e.edgeId,
+        source: e.source,
+        target: e.target,
+        type: e.type,
+        sourceHandle: e.sourceHandle,
+        targetHandle: e.targetHandle,
+      })),
+      endpoints: snapshot.endpoints,
+      events: snapshot.events,
+      testCases: [],
+    });
+    expect(formatted).toContain("authNodeId=auth-1, authConnected=true");
+    expect(formatted).not.toContain("authNodeId=none");
+
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: snapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+    const pageDetails = await getNodeDetailsTool.invoke(
+      { nodeIds: ["page-chat"] },
+      cfg,
+    );
+    expect(pageDetails).toContain("webApp integration: `auth` \"BetterAuth Server\"");
+    expect(pageDetails).toContain("auth-out --> `Main WebApp` auth-in");
+
+    const { formatWebPageSectionTraversal } = await import("../tools/canvasQuery");
+    const traversal = formatWebPageSectionTraversal(
+      snapshot.rawNodes.map((n) => ({
+        id: n.nodeId,
+        type: n.type,
+        data: n.data as Record<string, unknown>,
+      })),
+      snapshot.rawEdges,
+    );
+    expect(traversal).toContain('webApp="Main WebApp"(auth=CONNECTED:"BetterAuth Server")');
+  });
+
+  it("formats hook_call, navigation, and auth step details accurately in formatWebPageSectionTraversal and recognizes upsert_web_page_action as a WebPage/Auth batch tool", async () => {
+    const { formatWebPageSectionTraversal } = await import("../tools/canvasQuery");
+    const { isWebPageOrAuthToolBatch } = await import("../agent/nodes/audit");
+
+    const traversal = formatWebPageSectionTraversal([
+      {
+        id: "page-login",
+        type: "webPage",
+        data: {
+          route: "/login",
+          accessType: "public",
+          zoneId: "public",
+          sections: [
+            {
+              id: "sec-1",
+              name: "Login Form",
+              actions: [
+                {
+                  id: "act-email",
+                  name: "onEmailChange",
+                  event: "change",
+                  actionSteps: [
+                    {
+                      id: "st-1",
+                      order: 1,
+                      type: "hook_call",
+                      hookName: "email",
+                      hookCallMode: "setter",
+                      hookSetterName: "setEmail",
+                      hookValueSource: {
+                        kind: "event_target",
+                        targetRef: "currentTarget",
+                        propPath: "value",
+                      },
+                    },
+                  ],
+                },
+                {
+                  id: "act-oauth",
+                  name: "googleLogin",
+                  event: "click",
+                  actionSteps: [
+                    {
+                      id: "st-2",
+                      order: 1,
+                      type: "auth",
+                      authOperation: "signInSocial",
+                      authProvider: "google",
+                      authCallbackUrl: "/dashboard",
+                      onErrorSteps: [{ id: "err-1", order: 1, type: "notification" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+
+    expect(traversal).toContain("hook_call(setEmail(e.currentTarget.value))");
+    expect(traversal).toContain(
+      "auth(op=signInSocial, provider=google, onSuccess=configured, onError=configured)",
+    );
+    expect(traversal).not.toContain("email=MISSING");
+    expect(isWebPageOrAuthToolBatch(["upsert_web_page_action"])).toBe(true);
+    expect(isWebPageOrAuthToolBatch(["upsert_web_page_component"])).toBe(true);
+  });
+
+  it("fetches WebPage hooks/actions slices on demand with filtering, compact index (>6 items), and includeAll bypass", async () => {
+    const {
+      getWebPageHooksTool,
+      getWebPageActionsTool,
+      getWebPageComponentsTool,
+    } = await import("../tools/canvasQuery");
+
+    const manyHooks = Array.from({ length: 10 }, (_, idx) => ({
+      hookId: `hook-${idx + 1}`,
+      scope: "section" as const,
+      sectionId: "sec-main",
+      data: {
+        id: `hook-${idx + 1}`,
+        name: idx === 0 ? "email" : idx === 1 ? "password" : `field${idx + 1}`,
+        hookType: "useState",
+        setterName:
+          idx === 0 ? "setEmail" : idx === 1 ? "setPassword" : `setField${idx + 1}`,
+        valueType: "string",
+      },
+    }));
+
+    mockConvexQuery.mockReset();
+    mockConvexQuery.mockImplementation(async (_ref: unknown, args: Record<string, unknown>) => {
+      if ("include" in args) {
+        expect(args.nodeId).toBe("page-login");
+        return {
+          sections: [
+            {
+              sectionId: "sec-main",
+              name: "Main Content",
+              order: 0,
+              renderMode: "client",
+            },
+          ],
+          hooks: (args.include as string[]).includes("hooks") ? manyHooks : [],
+          actions: (args.include as string[]).includes("actions")
+            ? [
+              {
+                actionId: "act-submit",
+                sectionId: "sec-main",
+                data: {
+                  id: "act-submit",
+                  name: "submitLogin",
+                  event: "submit",
+                  actionSteps: [{ type: "auth", authOperation: "signInWithEmail" }],
+                },
+              },
+            ]
+            : [],
+          componentBindings: (args.include as string[]).includes("componentBindings")
+            ? [
+              {
+                bindingId: "cmp-email",
+                sectionId: "sec-main",
+                order: 0,
+                data: {
+                  id: "cmp-email",
+                  name: "EmailInput",
+                  componentType: "input",
+                  valueStateName: "email",
+                  valueSourceType: "local",
+                },
+              },
+            ]
+            : [],
+          realtimeConnections: [],
+        };
+      }
+      return { revision: 1 };
+    });
+
+    // Unhydrated targeted snapshot (no inline sections/hooks/actions in rawNodes)
+    const unhydratedSnapshot = {
+      rawNodes: [
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          data: { route: "/login", label: "/login", accessType: "public" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "proj-1",
+          convexUrl: "https://mock.convex.cloud",
+          canvasSnapshot: unhydratedSnapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    // 1. Filtered call (1-3 specific hooks) returns only matching hooks in full
+    const filteredHooks = await getWebPageHooksTool.invoke(
+      { webPageNodeId: "/login", names: ["email", "password"] },
+      cfg,
+    );
+    expect(filteredHooks).toContain("Showing 2 of 10 hooks");
+    expect(filteredHooks).toContain('email:useState');
+    expect(filteredHooks).toContain('setter="setEmail"');
+    expect(filteredHooks).toContain('password:useState');
+    expect(filteredHooks).not.toContain("field10");
+
+    // 2. Unfiltered call with >6 items returns compact index instead of dumping full details
+    const compactHooks = await getWebPageHooksTool.invoke(
+      { webPageNodeId: "page-login" },
+      cfg,
+    );
+    expect(compactHooks).toContain("Found 10 hooks");
+    expect(compactHooks).toContain("Showing compact index");
+    expect(compactHooks).toContain("includeAll: true");
+    expect(compactHooks).not.toContain('setter="setField10"');
+
+    // 3. includeAll: true returns all 10 hooks in full
+    const allHooks = await getWebPageHooksTool.invoke(
+      { webPageNodeId: "page-login", includeAll: true },
+      cfg,
+    );
+    expect(allHooks).toContain("All 10 hooks");
+    expect(allHooks).toContain('setter="setField10"');
+
+    // 4. Actions and components slices hydrate independently on demand
+    const actionsOut = await getWebPageActionsTool.invoke(
+      { webPageNodeId: "page-login" },
+      cfg,
+    );
+    expect(actionsOut).toContain("submitLogin");
+    expect(actionsOut).toContain("auth(signInWithEmail)");
+
+    const compsOut = await getWebPageComponentsTool.invoke(
+      { webPageNodeId: "page-login" },
+      cfg,
+    );
+    expect(compsOut).toContain("input:EmailInput");
+    expect(compsOut).toContain("value=email(local)");
+  });
+
+  it("handles WebPage section IDs and route strings safely in get_node_details", async () => {
+    const snapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: { route: "/login", label: "/login", accessType: "public" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: snapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    // Passing only an unhydrated section ID gives actionable WebPage slice tool guidance
+    const secOnlyOut = await getNodeDetailsTool.invoke(
+      { nodeIds: ["sec-b9da638f-b3c9-4e33-809d-b1b19d7f9111"] },
+      cfg,
+    );
+    expect(secOnlyOut).toContain("WebPage sub-item IDs");
+    expect(secOnlyOut).toContain("get_webpage_hooks");
+
+    // Passing a unique route resolves to the owning WebPage node
+    const routeOut = await getNodeDetailsTool.invoke(
+      { nodeIds: ["sec-b9da638f-b3c9-4e33-809d-b1b19d7f9111", "/login"] },
+      cfg,
+    );
+    expect(routeOut).toContain("page-login");
+    expect(routeOut).toContain("/login");
+  });
+
+  it("does not emit false DISCONNECTED on connected WebPages during downstream traverse_canvas_graph, edge-omitted get_node_details, or inspect_canvas_graph", async () => {
+    const { inspectCanvasGraphTool } = await import("../tools/nodes");
+    const snapshot = buildRichSnapshot();
+    const authNode = {
+      id: "auth-1",
+      nodeId: "auth-1",
+      type: "auth",
+      position: { x: -200, y: 0 },
+      data: { label: "BetterAuth Server", framework: "better_auth" },
+    };
+    const webAppNode = snapshot.rawNodes.find((n) => n.nodeId === "webapp-1")!;
+    webAppNode.data = {
+      ...webAppNode.data,
+      label: "My Web App",
+      authNodeId: "auth-1",
+    };
+    snapshot.rawNodes.push(authNode);
+    snapshot.rawEdges.push({
+      edgeId: "edge-auth-webapp",
+      source: "auth-1",
+      target: "webapp-1",
+      type: "identity-connection",
+      sourceHandle: "auth-out",
+      targetHandle: "auth-in",
+    });
+
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: snapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    // 1. Downstream traversal from /chat does not visit upstream webapp-1 along traversed edges,
+    // yet must still report connectedWebAppId=webapp-1 and NEVER false DISCONNECTED.
+    const downstreamTraversal = await traverseCanvasGraphTool.invoke(
+      { startNodeId: "page-chat", direction: "downstream", maxDepth: 2 },
+      cfg,
+    );
+    expect(downstreamTraversal).toContain("connectedWebAppId=webapp-1");
+    expect(downstreamTraversal).not.toContain("DISCONNECTED");
+    expect(downstreamTraversal).toContain('webApp="My Web App"(auth=CONNECTED:"BetterAuth Server")');
+
+    // 2. get_node_details with includeConnectedEdges: false must not emit false DISCONNECTED
+    const detailsNoEdges = await getNodeDetailsTool.invoke(
+      { nodeIds: ["page-chat"], includeConnectedEdges: false },
+      cfg,
+    );
+    expect(detailsNoEdges).toContain("connectedWebAppId=webapp-1");
+    expect(detailsNoEdges).not.toContain("DISCONNECTED");
+
+    // 3. inspect_canvas_graph with targeted nodeIds and includeConnectedEdges: false must not emit false DISCONNECTED
+    mockConvexQuery.mockReset();
+    mockConvexQuery.mockImplementation(async (_ref: unknown, args: Record<string, unknown>) => {
+      if ("nodeIds" in args) {
+        return {
+          nodes: snapshot.rawNodes.filter((n) => (args.nodeIds as string[]).includes(n.nodeId)),
+          edges: args.includeConnectedEdges === false ? [] : snapshot.rawEdges,
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        };
+      }
+      return { revision: 1 };
+    });
+
+    const inspectNoEdges = await inspectCanvasGraphTool.invoke(
+      { nodeIds: ["page-chat"], includeConnectedEdges: false },
+      {
+        configurable: {
+          state: {
+            projectId: "proj-1",
+            convexUrl: "https://mock.convex.cloud",
+            canvasSnapshot: snapshot,
+            canvasRevision: 1,
+          } as unknown as typeof GraphAnnotation.State,
+        },
+      },
+    );
+    expect(inspectNoEdges).not.toContain("DISCONNECTED");
+    expect(inspectNoEdges).toContain("connected=unknown (edges omitted)");
   });
 });

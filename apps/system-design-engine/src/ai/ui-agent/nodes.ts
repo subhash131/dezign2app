@@ -1,8 +1,8 @@
 import { RunnableConfig } from "@langchain/core/runnables";
 import { SystemMessage, HumanMessage, AIMessage } from "@langchain/core/messages";
 import { UiEditorState } from "./state";
-import { formatComponentCatalog } from "./componentRegistry";
-import { uiPlannerPrompt, uiCodeGeneratorPrompt, uiRepairPrompt } from "./prompts";
+import { formatComponentCatalog, formatFilteredComponentCatalog } from "./componentRegistry";
+import { uiPlannerPrompt, uiCodeGeneratorPrompt, uiRepairPrompt, uiSectionPatchPrompt } from "./prompts";
 import { validateTsxCode } from "./validator";
 import { SupportedChatModel } from "../llmFactory";
 import { extractVisibleTextFromMessage } from "../reasoningStream";
@@ -68,17 +68,35 @@ export function createUiEditorNodes(llmOrModels: SupportedChatModel | UiEditorMo
   const uiCodeGenerator = async (state: UiEditorState, config?: RunnableConfig) => {
     console.log("[ui-agent:uiCodeGenerator] Starting TSX code generation...");
     const start = Date.now();
-    const catalog = state.componentCatalog || formatComponentCatalog();
-    const promptText = uiCodeGeneratorPrompt(
-      state.pageName || "Page",
-      state.pageRoute || "/",
-      state.prompt,
+    const filteredCatalog = formatFilteredComponentCatalog(
+      `${state.plan || ""}\n${state.prompt}`,
       state.currentCode || "",
-      state.plan || "",
-      catalog,
-      state.canvasEndpoints || "",
-      state.chatHistory
     );
+    const isTargetedEdit =
+      Boolean(state.currentCode && state.currentCode.trim().length > 300) &&
+      !/\b(redesign|rebuild|from\s+scratch|entire\s+page|complete\s+overhaul)\b/i.test(
+        state.prompt,
+      );
+    const promptText = isTargetedEdit
+      ? uiSectionPatchPrompt(
+          state.pageName || "Page",
+          state.pageRoute || "/",
+          state.prompt,
+          state.currentCode || "",
+          state.plan || "",
+          filteredCatalog,
+          state.canvasEndpoints || "",
+        )
+      : uiCodeGeneratorPrompt(
+          state.pageName || "Page",
+          state.pageRoute || "/",
+          state.prompt,
+          state.currentCode || "",
+          state.plan || "",
+          filteredCatalog,
+          state.canvasEndpoints || "",
+          state.chatHistory,
+        );
 
     const messages = [
       new SystemMessage(promptText),

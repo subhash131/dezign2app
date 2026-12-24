@@ -19,14 +19,14 @@ export type AuthTemplateNodeData =
   | Partial<BetterAuthV16NodeData>
   | Partial<BackendNodeData>
   | {
-      redirects?: RedirectsConfig;
-      providers?: {
-        emailPassword?: { enabled?: boolean };
-        socialEnabled?: boolean;
-        oauthEnabled?: boolean;
-        oauth?: OAuthProviderConfig[];
-      };
+    redirects?: RedirectsConfig;
+    providers?: {
+      emailPassword?: { enabled?: boolean };
+      socialEnabled?: boolean;
+      oauthEnabled?: boolean;
+      oauth?: OAuthProviderConfig[];
     };
+  };
 
 export interface AuthTemplateStateStore {
   id: string;
@@ -210,15 +210,15 @@ function buildCredentialsAuthSection(options: {
     const fieldSpecs: AuthInputFieldSpec[] = [
       ...(isSignUp
         ? [
-            {
-              name: "name" as const,
-              elementName: "NameInput",
-              label: "Full Name",
-              placeholder: "John Doe",
-              inputType: "text" as const,
-              description: "User display name",
-            },
-          ]
+          {
+            name: "name" as const,
+            elementName: "NameInput",
+            label: "Full Name",
+            placeholder: "John Doe",
+            inputType: "text" as const,
+            description: "User display name",
+          },
+        ]
         : []),
       {
         name: "email",
@@ -293,7 +293,7 @@ function buildCredentialsAuthSection(options: {
     };
 
     const actionId = `act-auth-${isSignUp ? "signup" : "signin"}-${suffix}`;
-    const actionName = isSignUp ? "signUpEmail" : "signInEmail";
+    const actionName = isSignUp ? "signUpWithEmail" : "signInWithEmail";
 
     const makeStoreSource = (stateKey: "name" | "email" | "password") => ({
       kind: "state_var" as const,
@@ -308,7 +308,7 @@ function buildCredentialsAuthSection(options: {
       order: 1,
       type: "auth",
       name: isSignUp ? "Sign Up Email" : "Sign In Email",
-      authOperation: isSignUp ? "signUpEmail" : "signInEmail",
+      authOperation: isSignUp ? "signUpWithEmail" : "signInWithEmail",
       ...(isSignUp ? { authNameSource: makeStoreSource("name") } : {}),
       authEmailSource: makeStoreSource("email"),
       authPasswordSource: makeStoreSource("password"),

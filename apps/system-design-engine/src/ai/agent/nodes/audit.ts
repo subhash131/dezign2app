@@ -23,6 +23,7 @@ import {
 } from "../../tools/routeNaming";
 import {
   isHookNodeAccessibleToPage,
+  isTrivialStateWrapperHook,
   validateHookActionSteps,
 } from "../../tools/hookHelpers";
 import {
@@ -32,6 +33,7 @@ import {
   isPlaceholderApiCallRoute,
   readApiCallStepRoute,
 } from "../../tools/gateway-and-auth/web-page/authPageGuard";
+import { auditSectionActionTriggersAndNaming } from "../../tools/gateway-and-auth/web-page/webPageActionConvention";
 import { findUnmappedDbOperationArgs } from "../../tools/dbOperationBindings";
 import { detectWebAppServiceConfusion, fetchCanvasElements } from "../../utils";
 
@@ -221,7 +223,11 @@ export function auditCanvasInvariants(
           `WebPage "${page.id}" (${page.data?.route || page.data?.label}) has accessType "public" but requireAuth is true; set requireAuth to false.`,
         );
       }
-      if (pageProtected && zone.accessType === "public") {
+      if (isAuthRoutePage(page) && (pageProtected || zone.accessType === "protected")) {
+        warnings.push(
+          `Authentication WebPage "${page.id}" (${page.data?.route || page.data?.label}) MUST be public (accessType: "public", requireAuth: false) and wired to public zone "public-in"; otherwise unauthenticated users cannot reach it.`,
+        );
+      } else if (pageProtected && zone.accessType === "public") {
         warnings.push(
           `Protected WebPage "${page.id}" (${page.data?.route || page.data?.label}) is wired to public zone "${zone.id}"; wire it to a protected zone handle instead.`,
         );
@@ -240,8 +246,8 @@ export function auditCanvasInvariants(
     );
     const connectedAuth = authEdge
       ? nodes.find(
-          (n) => n.id === (authEdge.source === app.id ? authEdge.target : authEdge.source),
-        )
+        (n) => n.id === (authEdge.source === app.id ? authEdge.target : authEdge.source),
+      )
       : app.data?.authNodeId
         ? nodes.find((n) => n.id === app.data?.authNodeId && n.type === "auth")
         : undefined;
@@ -298,6 +304,15 @@ export function auditCanvasInvariants(
       );
     }
     const pageAccess = String(page.data?.accessType || "public");
+    if (
+      !page.data?.isLayout &&
+      isAuthRoutePage(page) &&
+      (Boolean(page.data?.requireAuth) || pageAccess !== "public")
+    ) {
+      warnings.push(
+        `Authentication WebPage "${page.id}" (${pageRoute}) must be public (accessType: "public", requireAuth: false) and wired to "public-in"; otherwise unauthenticated users cannot sign in.`,
+      );
+    }
     if ((Boolean(page.data?.requireAuth) || pageAccess !== "public") && authNodes.length === 0) {
       warnings.push(
         `Protected WebPage "${page.id}" (${page.data?.route || page.data?.label || ""}) requires authentication (${pageAccess}), but no \`auth\` node (BetterAuth) exists on the canvas; call \`configure_auth\` or \`upsert_auth_node\`.`,
@@ -607,10 +622,10 @@ export function auditCanvasInvariants(
             const matchedStoreField = targetFieldId
               ? storeFields.find((f) => f.id === targetFieldId)
               : storeFields.find(
-                  (f) =>
-                    String(f.name || "").trim().toLowerCase() ===
-                    String(st.name || "").trim().toLowerCase(),
-                );
+                (f) =>
+                  String(f.name || "").trim().toLowerCase() ===
+                  String(st.name || "").trim().toLowerCase(),
+              );
             if (matchedStoreField) {
               const stType = String(st.type || "").trim().toLowerCase();
               const sfType = String(matchedStoreField.type || "").trim().toLowerCase();
@@ -634,9 +649,9 @@ export function auditCanvasInvariants(
           const boundStateName =
             comp.componentType === "chat"
               ? (typeof pm?.chatMessagesBinding === "string" && pm.chatMessagesBinding.trim()) ||
-                comp.valueStateName
+              comp.valueStateName
               : (typeof pm?.sidebarNavBinding === "string" && pm.sidebarNavBinding.trim()) ||
-                comp.valueStateName;
+              comp.valueStateName;
           if (!boundStateName) continue;
           const boundState = (sec.stateObjects || []).find(
             (st) =>
@@ -652,6 +667,17 @@ export function auditCanvasInvariants(
             }
           }
         }
+        const pageLabel = String(n.data?.route || n.data?.label || n.id);
+        warnings.push(
+          ...auditSectionActionTriggersAndNaming({
+            pageLabel,
+            pageId: n.id,
+            sectionName: String(sec.name || sec.id || "Main Content"),
+            actions: sec.actions || [],
+            componentBindings: sec.componentBindings || [],
+            checkNamingConvention: false,
+          }),
+        );
         for (const act of sec.actions || []) {
           for (const step of act.actionSteps || []) {
             if (step.type === "define_hook") {
@@ -691,6 +717,26 @@ export function auditCanvasInvariants(
                     `WebPage "${n.id}" action "${act.name || "action"}" \`hook_call\` references missing HookNode "${hookNodeId}" / hook "${step.hookName || hookId}".`,
                   );
                 }
+              }
+              if (step.hookCallMode === "setter" && !step.hookSetterName) {
+                warnings.push(
+                  `WebPage "${n.id}" action "${act.name || "action"}" \`hook_call\` (setter mode) is missing \`hookSetterName\`.`,
+                );
+              }
+              if (step.hookCallMode === "dispatch" && !step.hookActionName) {
+                warnings.push(
+                  `WebPage "${n.id}" action "${act.name || "action"}" \`hook_call\` (dispatch mode) is missing \`hookActionName\`.`,
+                );
+              }
+              if (
+                step.hookValueSource &&
+                typeof step.hookValueSource === "object" &&
+                (step.hookValueSource as Record<string, unknown>).kind === "event_target" &&
+                !String((step.hookValueSource as Record<string, unknown>).propPath || "").trim()
+              ) {
+                warnings.push(
+                  `WebPage "${n.id}" action "${act.name || "action"}" \`hook_call\` has an \`event_target\` source missing \`propPath\`.`,
+                );
               }
               continue;
             }
@@ -833,7 +879,7 @@ export function auditCanvasInvariants(
         if (hasCustomBindingsOrState && !hasAuthAction) {
           const authPageLabel = String(n.data?.route || n.data?.label || n.id);
           warnings.push(
-            `Auth WebPage "${authPageLabel}" (${n.id}) defines section UI/state/hooks without any \`type: "auth"\` action (\`signInEmail\`, \`signUpEmail\`, \`signInSocial\`). Configure a declarative \`type: "auth"\` submit action via \`upsert_web_page_section\` or \`add_web_page_action\` (and remove stray non-auth hooks) so login/signup actually submits to Better Auth.`,
+            `Auth WebPage "${authPageLabel}" (${n.id}) defines section UI/state/hooks without any \`type: "auth"\` action (\`signInWithEmail\`, \`signUpWithEmail\`, \`signInSocial\`). Configure a declarative \`type: "auth"\` submit action via \`upsert_web_page_section\` or \`add_web_page_action\` (and remove stray non-auth hooks) so login/signup actually submits to Better Auth.`,
           );
         }
         warnings.push(...auditAuthWebPageStructure(n));
@@ -853,6 +899,10 @@ export function auditCanvasInvariants(
         if (!canUseHookInScope(h.hookType, hookScope)) {
           warnings.push(
             `HookNode "${n.id}" (${hookScope} scope) contains component-local hook "${h.name}" (${h.hookType}) which is disallowed at ${hookScope} scope; move it to WebPage or PageSection \`localHooks\`.`,
+          );
+        } else if (isTrivialStateWrapperHook(h)) {
+          warnings.push(
+            `HookNode "${n.id}" (${hookScope} scope) contains unnecessary simple state wrapper "${h.name}" (no custom steps/code/prompt/actions); replace it with a built-in \`useState\` hook inside WebPage or PageSection \`localHooks\`.`,
           );
         }
         if (Array.isArray(h.actionSteps) && h.actionSteps.length > 0) {
@@ -937,7 +987,7 @@ export function auditCanvasInvariants(
             (ceId && ls.sourceEmitterId === ceId) ||
             (ceName &&
               String(ls.name || ls.eventName || "").trim().toLowerCase() ===
-                ceName.toLowerCase()),
+              ceName.toLowerCase()),
         ) ||
         edges.some(
           (e) =>
@@ -1004,8 +1054,8 @@ export function auditCanvasInvariants(
       const delivery = isObjectRecord(item.deliveryOptions) ? item.deliveryOptions : {};
       const action = String(
         sio.action ||
-          item.action ||
-          "emit",
+        item.action ||
+        "emit",
       );
       const isRoomAction =
         action === "join" ||
@@ -1173,7 +1223,7 @@ export function auditCanvasInvariants(
 }
 
 const WEBPAGE_OR_AUTH_TOOL_RE =
-  /^(?:upsert_web_page|upsert_web_page_section|add_web_page_action|upsert_custom_hook|connect_hook_edge|design_web_app_and_pages|upsert_web_app|manage_web_app_zone|connect_web_page_to_zone|configure_auth|upsert_auth_node|upsert_payments_node|upsert_email_node)$/;
+  /^(?:upsert_web_page|upsert_web_page_section|add_web_page_action|upsert_web_page_action|remove_web_page_action|rename_web_page_action|upsert_web_page_component|remove_web_page_component|upsert_web_page_state|upsert_custom_hook|connect_hook_edge|design_web_app_and_pages|upsert_web_app|manage_web_app_zone|connect_web_page_to_zone|configure_auth|upsert_auth_node|upsert_payments_node|upsert_email_node)$/;
 
 export function filterAuditWarningsForDirectEdit(
   warnings: string[],
@@ -1208,7 +1258,8 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("placeholder or built-in `api_call` route") ||
       w.includes("unconfigured `api_call` step") ||
       w.includes("duplicate `") ||
-      w.includes("no `input` component bindings")
+      w.includes("no `input` component bindings") ||
+      w.includes("updates a field/state value")
     ) {
       return true;
     }
@@ -1217,6 +1268,7 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("has protected zones") ||
       w.includes("requires authentication (protected zones") ||
       w.includes("Protected WebPage") ||
+      w.includes("Authentication WebPage") ||
       w.includes("role-gated pages") ||
       w.includes("org-gated pages") ||
       w.includes("not connected to any WebApp zone handle") ||

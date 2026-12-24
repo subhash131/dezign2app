@@ -644,8 +644,6 @@ export function isAuthHeaderName(name?: string): boolean {
 export function getEndpointAuthHeaders(
   endpoint?: Endpoint | null,
   isProtected?: boolean,
-  isItemScoped?: boolean,
-  itemKeyField?: string,
 ): Array<{ name: string; value: string }> {
   if (endpoint?.requireAuth === false) {
     return [];
@@ -686,8 +684,6 @@ export function autoMapAuthBindings(
   bindings: FrontendRequestFieldBinding[] = [],
   endpoint?: Endpoint | null,
   isProtected?: boolean,
-  isItemScoped?: boolean,
-  itemKeyField?: string,
 ): FrontendRequestFieldBinding[] {
   const authHeaders = getEndpointAuthHeaders(endpoint, isProtected);
 
@@ -741,8 +737,6 @@ export function autoMapAuthBindings(
 export function buildInitialBindingsFromEndpoint(
   endpoint?: Endpoint | null,
   isProtected?: boolean,
-  isItemScoped?: boolean,
-  itemKeyField?: string,
 ): FrontendRequestFieldBinding[] {
   if (!endpoint) return [];
 
@@ -788,9 +782,7 @@ export function buildInitialBindingsFromEndpoint(
       id: `bind-p-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       slot: "path_param",
       targetField: p.name,
-      source: isItemScoped
-        ? { kind: "item_prop", propPath: itemKeyField || p.name, fieldPath: itemKeyField || p.name }
-        : { kind: "route_param", paramName: p.name },
+      source: { kind: "route_param", paramName: p.name },
     });
   }
 
@@ -1066,8 +1058,10 @@ export function formatFieldSource(src?: FrontendFieldSource): string {
   if (src.kind === "session_storage") return `sessionStorage.${src.key}`;
   if (src.kind === "local_storage") return `localStorage.${src.key}`;
   if (src.kind === "cookie") return `cookie.${src.cookieName}`;
-  if (src.kind === "item_prop")
-    return `item.${src.propPath || src.fieldPath || "id"}`;
+  if (src.kind === "event_target") {
+    const ref = src.targetRef || "currentTarget";
+    return ref === "event" ? `e.${src.propPath || "type"}` : `e.${ref}.${src.propPath || "value"}`;
+  }
   if (src.kind === "realtime_payload")
     return `stream.${src.fieldPath || "payload"}`;
   if (src.kind === "auth_token") {
@@ -1333,8 +1327,10 @@ export function getActionFlowRuntime(
                                   ? `localStorage.${b.source.key}`
                                   : b.source.kind === "cookie"
                                     ? `cookie.${b.source.cookieName}`
-                                    : b.source.kind === "item_prop"
-                                      ? `item.${b.source.propPath || b.source.fieldPath || "id"}`
+                                    : b.source.kind === "event_target"
+                                      ? ((b.source.targetRef || "currentTarget") === "event"
+                                          ? `e.${b.source.propPath || "type"}`
+                                          : `e.${b.source.targetRef || "currentTarget"}.${b.source.propPath || "value"}`)
                                       : b.source.kind === "realtime_payload"
                                         ? `stream.${b.source.fieldPath || "data"}`
                                         : b.source.kind === "auth_token"

@@ -67,6 +67,33 @@ export interface HookItemDraftInput {
 }
 
 /**
+ * Rejects obvious simple single-field form/UI state wrappers (e.g. `useEmail`,
+ * `usePassword`, `useError`, `useLoading`, `useIsOpen`) when placed on a
+ * shared `HookNode` with no custom logic/steps/code/prompt/actions.
+ */
+const SIMPLE_LOCAL_STATE_HOOK_NAME_RE =
+  /^use(?:email|password|confirmpassword|newpassword|currentpassword|username|displayname|fullname|firstname|lastname|name|phone|bio|title|description|error|errormessage|success|message|messagetext|inputtext|searchinput|searchquery|query|filter|filtertext|draft|drafttext|text|value|val|count|counter|loading|isloading|submitting|issubmitting|pending|ispending|open|isopen|closed|isclosed|visible|isvisible|show|modalopen|dialogopen|draweropen|selected|activetab|tab|step|page|checked|ischecked|enabled|isenabled|disabled|isdisabled|dirty|touched|focused|hovered|expanded|collapsed|flag|toggle)$/i;
+
+export function isTrivialStateWrapperHook(hook: {
+  name?: string;
+  hookType?: HookItem["hookType"];
+  actionSteps?: ReadonlyArray<unknown>;
+  code?: string;
+  prompt?: string;
+  actions?: ReadonlyArray<unknown>;
+}): boolean {
+  const hookType = hook.hookType ?? "custom";
+  if (hookType !== "custom") return false;
+  const name = typeof hook.name === "string" ? hook.name.trim() : "";
+  if (!SIMPLE_LOCAL_STATE_HOOK_NAME_RE.test(name)) return false;
+  const hasSteps = Array.isArray(hook.actionSteps) && hook.actionSteps.length > 0;
+  const hasCode = typeof hook.code === "string" && hook.code.trim().length > 0;
+  const hasPrompt = typeof hook.prompt === "string" && hook.prompt.trim().length > 0;
+  const hasActions = Array.isArray(hook.actions) && hook.actions.length > 0;
+  return !hasSteps && !hasCode && !hasPrompt && !hasActions;
+}
+
+/**
  * Normalizes and builds a `HookItem` while enforcing `@workspace/canvas` scope rules
  * and preserving extended fields (`logicMode: "steps"`, `effectTrigger`, cleanup).
  */

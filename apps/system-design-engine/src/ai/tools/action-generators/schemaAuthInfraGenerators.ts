@@ -42,7 +42,9 @@ import {
   getNodeDetailsSchema,
   queryCanvasNodesSchema,
   traverseCanvasGraphSchema,
+  webPageSliceQuerySchema,
 } from "../canvasQuery";
+import { dbOperationInputSchema } from "../databases";
 import { defineActionGenerator, type ActionBodyGenerator } from "./types";
 import { safeParseAuthoritativeNodeData } from "../convexSchemaAdapter";
 
@@ -1162,12 +1164,121 @@ export const traverseCanvasGraphGenerator = defineActionGenerator({
   generate: async ({ intentArgs }) => intentArgs,
 });
 
+const webPageSliceGenerators: ActionBodyGenerator[] = [
+  "get_webpage_sections",
+  "get_webpage_hooks",
+  "get_webpage_actions",
+  "get_webpage_components",
+  "get_webpage_realtime",
+].map((toolName) =>
+  defineActionGenerator({
+    toolName,
+    intentSchema: webPageSliceQuerySchema,
+    outputSchema: webPageSliceQuerySchema,
+    hasRequiredStructure: () => true,
+    generate: async ({ intentArgs }) => intentArgs,
+  }),
+);
+
+// ─── 2b. upsert_entity_db_operation ──────────────────────────────────────────
+
+const upsertEntityDbOperationOutputSchema = z.object({
+  entityNodeId: z.string().optional(),
+  tableName: z.string().optional(),
+  operation: dbOperationInputSchema.optional(),
+  operations: z.array(dbOperationInputSchema).optional(),
+});
+
+const upsertEntityDbOperationSemanticSchema = z.object({
+  tableName: z.string().optional(),
+  operations: z.array(dbOperationInputSchema).min(1),
+});
+
+const upsertEntityDbOperationIntentSchema = z
+  .object({
+    entityNodeId: z.string().optional(),
+    tableName: z.string().optional(),
+    operation: dbOperationInputSchema.optional(),
+    operations: z.array(dbOperationInputSchema).optional(),
+    intent: z.string().optional(),
+  })
+  .passthrough();
+
+export const upsertEntityDbOperationGenerator = defineActionGenerator({
+  toolName: "upsert_entity_db_operation",
+  intentSchema: upsertEntityDbOperationIntentSchema,
+  outputSchema: upsertEntityDbOperationOutputSchema,
+  hasRequiredStructure: (raw) => {
+    const hasTarget =
+      hasNonEmptyStringProp(raw, "entityNodeId") ||
+      hasNonEmptyStringProp(raw, "tableName");
+    if (!hasTarget) return false;
+    const rec = raw as Record<string, unknown>;
+    const hasSingleOp =
+      hasObjectProp(raw, "operation") &&
+      hasNonEmptyStringProp(rec.operation as object, "name");
+    const hasOpsArray =
+      hasNonEmptyArrayProp(raw, "operations") &&
+      (rec.operations as unknown[]).every(
+        (op) =>
+          Boolean(op && typeof op === "object" && !Array.isArray(op)) &&
+          hasNonEmptyStringProp(op as object, "name"),
+      );
+    return hasSingleOp || hasOpsArray;
+  },
+  generate: async (ctx) => {
+    const { intentArgs, nodes, llm, config } = ctx;
+    const targetNode = findNodeByIdOrName(
+      nodes,
+      ["entity", "redis_schema"],
+      intentArgs.entityNodeId,
+      intentArgs.tableName,
+    );
+    const hasIncomingOps =
+      Boolean(intentArgs.operation?.name) ||
+      Boolean(intentArgs.operations && intentArgs.operations.length > 0);
+    const semantic = hasIncomingOps
+      ? null
+      : await invokeSemanticGenerator({
+          llm,
+          toolName: "upsert_entity_db_operation",
+          semanticSchema: upsertEntityDbOperationSemanticSchema,
+          systemPrompt:
+            "Design one or more custom `dbOperations[]` for the target SchemaView `entity` or `redis_schema` node (camelCase `name`, `kind`, typed `params[]`, `returnType`, optional `pagination`, and clear `prompt`/`query` specification).",
+          userPrompt: `${extractAnchorDetails(ctx, intentArgs)}\n\n${sliceSchemaContext(nodes)}`,
+          config,
+        });
+    const resolvedTableName =
+      intentArgs.tableName ||
+      semantic?.tableName ||
+      (typeof targetNode?.data?.tableName === "string"
+        ? targetNode.data.tableName
+        : undefined);
+    const resolvedOps =
+      intentArgs.operations && intentArgs.operations.length > 0
+        ? intentArgs.operations
+        : semantic?.operations;
+    return {
+      ...(targetNode
+        ? { entityNodeId: targetNode.id }
+        : intentArgs.entityNodeId
+          ? { entityNodeId: intentArgs.entityNodeId }
+          : {}),
+      ...(resolvedTableName ? { tableName: resolvedTableName } : {}),
+      ...(intentArgs.operation ? { operation: intentArgs.operation } : {}),
+      ...(resolvedOps && resolvedOps.length > 0 ? { operations: resolvedOps } : {}),
+    };
+  },
+});
+
 export const SCHEMA_AUTH_INFRA_GENERATORS: ActionBodyGenerator[] = [
   inspectCanvasGraphGenerator,
   queryCanvasNodesGenerator,
   getNodeDetailsGenerator,
   traverseCanvasGraphGenerator,
+  ...webPageSliceGenerators,
   upsertDatabaseAndEntityGenerator,
+  upsertEntityDbOperationGenerator,
   upsertRedisInstanceAndSchemaGenerator,
   upsertTypesNodeGenerator,
   configureAuthGenerator,

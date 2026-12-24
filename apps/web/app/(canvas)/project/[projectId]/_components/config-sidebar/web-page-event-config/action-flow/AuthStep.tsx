@@ -49,13 +49,13 @@ const AUTH_OPERATIONS = [
     description: "Redirects to configured OAuth provider (authClient.signIn.social())",
   },
   {
-    value: "signInEmail",
+    value: "signInWithEmail",
     label: "Sign In with Email",
     icon: KeyRound,
     description: "Authenticates credentials (authClient.signIn.email())",
   },
   {
-    value: "signUpEmail",
+    value: "signUpWithEmail",
     label: "Sign Up with Email",
     icon: Sparkles,
     description: "Registers a new user (authClient.signUp.email())",
@@ -101,17 +101,21 @@ export const AuthStep: React.FC<AuthStepProps> = ({
   actionItem,
   isProtected,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions,
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const authNodes = allNodes.filter((n) => n.type === "auth" || n.type === "identity_provider");
   const authNode = authNodes[0];
   const authNodeLabel = authNode?.data?.label || "Better Auth";
 
-  const operation = draft.authOperation || "signOut";
+  const rawOperation = draft.authOperation || "signOut";
+  const operation =
+    rawOperation === "signInEmail"
+      ? "signInWithEmail"
+      : rawOperation === "signUpEmail"
+        ? "signUpWithEmail"
+        : rawOperation;
   const outputVariable = draft.authOutputVariable || "authResult";
 
   const mappingCtx = React.useMemo(
@@ -131,16 +135,16 @@ export const AuthStep: React.FC<AuthStepProps> = ({
         op === "signOut"
           ? "Sign Out Session"
           : op === "signInSocial"
-          ? "Social Sign In"
-          : op === "signInEmail"
-          ? "Sign In Email"
-          : op === "signUpEmail"
-          ? "Sign Up Email"
-          : op === "setActiveOrg"
-          ? "Set Active Org"
-          : op === "leaveOrg"
-          ? "Leave Organization"
-          : "Get Session",
+            ? "Social Sign In"
+            : op === "signInWithEmail"
+              ? "Sign In Email"
+              : op === "signUpWithEmail"
+                ? "Sign Up Email"
+                : op === "setActiveOrg"
+                  ? "Set Active Org"
+                  : op === "leaveOrg"
+                    ? "Leave Organization"
+                    : "Get Session",
     };
     onChange(nextDraft);
   };
@@ -253,34 +257,34 @@ export const AuthStep: React.FC<AuthStepProps> = ({
                 mappingCtx.pageRouteOptions.length > 0
                   ? mappingCtx.pageRouteOptions
                   : [
-                      { value: "/dashboard", label: "/dashboard", type: "route" },
-                      { value: "/", label: "/", type: "route" },
-                    ]
+                    { value: "/dashboard", label: "/dashboard", type: "route" },
+                    { value: "/", label: "/", type: "route" },
+                  ]
               }
             />
           </div>
         </div>
       )}
 
-      {(operation === "signInEmail" ||
-        operation === "signUpEmail" ||
+      {(operation === "signInWithEmail" ||
+        operation === "signUpWithEmail" ||
         operation === "setActiveOrg" ||
         operation === "leaveOrg") && (() => {
-        type AuthFieldKey =
-          | "authNameSource"
-          | "authEmailSource"
-          | "authPasswordSource"
-          | "authOrgIdSource";
+          type AuthFieldKey =
+            | "authNameSource"
+            | "authEmailSource"
+            | "authPasswordSource"
+            | "authOrgIdSource";
 
-        const fieldSpecs: Array<{
-          key: AuthFieldKey;
-          argName: string;
-          label: string;
-          placeholder: string;
-          defaultUserField: string;
-        }> =
-          operation === "signUpEmail"
-            ? [
+          const fieldSpecs: Array<{
+            key: AuthFieldKey;
+            argName: string;
+            label: string;
+            placeholder: string;
+            defaultUserField: string;
+          }> =
+            operation === "signUpWithEmail"
+              ? [
                 {
                   key: "authNameSource",
                   argName: "name",
@@ -303,142 +307,139 @@ export const AuthStep: React.FC<AuthStepProps> = ({
                   defaultUserField: "password",
                 },
               ]
-            : operation === "signInEmail"
-            ? [
-                {
-                  key: "authEmailSource",
-                  argName: "email",
-                  label: "Email Input",
-                  placeholder: "e.g. email",
-                  defaultUserField: "email",
-                },
-                {
-                  key: "authPasswordSource",
-                  argName: "password",
-                  label: "Password Input",
-                  placeholder: "e.g. password",
-                  defaultUserField: "password",
-                },
-              ]
-            : [
-                {
-                  key: "authOrgIdSource",
-                  argName: "organizationId",
-                  label: "Target Organization ID",
-                  placeholder: "e.g. organizationId, orgId",
-                  defaultUserField: "organizationId",
-                },
-              ];
+              : operation === "signInWithEmail"
+                ? [
+                  {
+                    key: "authEmailSource",
+                    argName: "email",
+                    label: "Email Input",
+                    placeholder: "e.g. email",
+                    defaultUserField: "email",
+                  },
+                  {
+                    key: "authPasswordSource",
+                    argName: "password",
+                    label: "Password Input",
+                    placeholder: "e.g. password",
+                    defaultUserField: "password",
+                  },
+                ]
+                : [
+                  {
+                    key: "authOrgIdSource",
+                    argName: "organizationId",
+                    label: "Target Organization ID",
+                    placeholder: "e.g. organizationId, orgId",
+                    defaultUserField: "organizationId",
+                  },
+                ];
 
-        const handleAutoMapAuthInputs = () => {
-          const updates: Partial<typeof draft> = {};
-          fieldSpecs.forEach((spec) => {
-            updates[spec.key] = autoMatchFieldSource(spec.argName, mappingCtx, {
-              priorSteps,
-              incomingPaths,
-              itemPropSuggestions,
-              fallbackKind: "state_var",
+          const handleAutoMapAuthInputs = () => {
+            const updates: Partial<typeof draft> = {};
+            fieldSpecs.forEach((spec) => {
+              updates[spec.key] = autoMatchFieldSource(spec.argName, mappingCtx, {
+                priorSteps,
+                incomingPaths,
+                fallbackKind: "state_var",
+              });
             });
-          });
-          onChange({ ...draft, ...updates });
-        };
+            onChange({ ...draft, ...updates });
+          };
 
-        return (
-          <div className="space-y-2.5 p-3 rounded-lg border border-border/60 bg-muted/20">
-            <div className="flex items-center justify-between">
-              <Label className="text-[10.5px] font-medium text-foreground">
-                Input Argument Mapping
-              </Label>
-              <button
-                type="button"
-                onClick={handleAutoMapAuthInputs}
-                className="flex items-center gap-1 px-1.5 py-0.5 text-[9.5px] font-medium rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/25 border border-indigo-500/30 transition-colors cursor-pointer select-none"
-                title="Automatically map auth parameters to matching page state, store fields, form inputs, or params"
-              >
-                <Sparkles size={10} />
-                <span>Auto-map</span>
-              </button>
-            </div>
+          return (
+            <div className="space-y-2.5 p-3 rounded-lg border border-border/60 bg-muted/20">
+              <div className="flex items-center justify-between">
+                <Label className="text-[10.5px] font-medium text-foreground">
+                  Input Argument Mapping
+                </Label>
+                <button
+                  type="button"
+                  onClick={handleAutoMapAuthInputs}
+                  className="flex items-center gap-1 px-1.5 py-0.5 text-[9.5px] font-medium rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/25 border border-indigo-500/30 transition-colors cursor-pointer select-none"
+                  title="Automatically map auth parameters to matching page state, store fields, form inputs, or params"
+                >
+                  <Sparkles size={10} />
+                  <span>Auto-map</span>
+                </button>
+              </div>
 
-            <div className="space-y-2">
-              {fieldSpecs.map((spec) => {
-                const currentSource: FrontendFieldSource = draft[spec.key] || {
-                  kind: "state_var",
-                  sourceType: "local",
-                  stateKey: spec.defaultUserField,
-                };
-                return (
-                  <div
-                    key={spec.key}
-                    className="p-2 rounded-md border border-border/50 bg-background/60 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                          {spec.argName}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground">
-                          ({spec.label})
+              <div className="space-y-2">
+                {fieldSpecs.map((spec) => {
+                  const currentSource: FrontendFieldSource = draft[spec.key] || {
+                    kind: "state_var",
+                    sourceType: "local",
+                    stateKey: spec.defaultUserField,
+                  };
+                  return (
+                    <div
+                      key={spec.key}
+                      className="p-2 rounded-md border border-border/50 bg-background/60 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                            {spec.argName}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground">
+                            ({spec.label})
+                          </span>
+                        </div>
+                        <span className="text-[9.5px] font-mono text-muted-foreground/80 truncate max-w-[140px]">
+                          {formatFieldSourceSummary(currentSource, "value", mappingCtx)}
                         </span>
                       </div>
-                      <span className="text-[9.5px] font-mono text-muted-foreground/80 truncate max-w-[140px]">
-                        {formatFieldSourceSummary(currentSource, "value", mappingCtx)}
-                      </span>
+
+                      <FrontendFieldSourceInput
+                        source={currentSource}
+                        onChange={(nextSource) =>
+                          onChange({
+                            ...draft,
+                            [spec.key]: nextSource,
+                          })
+                        }
+                        allNodes={allNodes}
+                        allSteps={allSteps}
+                        stepIndex={stepIndex}
+                        endpoints={endpoints}
+                        webPageNodeId={webPageNodeId}
+                        actionId={actionId}
+                        incomingPaths={incomingPaths}
+                        eventType={eventType}
+                        defaultTargetRef={defaultTargetRef}
+                        defaultFieldName={spec.defaultUserField}
+                        userInputPlaceholder={spec.placeholder}
+                        literalPlaceholder={`Static ${spec.argName}...`}
+                        mappingContext={mappingCtx}
+                        compact
+                      />
                     </div>
-
-                    <FrontendFieldSourceInput
-                      source={currentSource}
-                      onChange={(nextSource) =>
-                        onChange({
-                          ...draft,
-                          [spec.key]: nextSource,
-                        })
-                      }
-                      allNodes={allNodes}
-                      allSteps={allSteps}
-                      stepIndex={stepIndex}
-                      endpoints={endpoints}
-                      webPageNodeId={webPageNodeId}
-                      actionId={actionId}
-                      incomingPaths={incomingPaths}
-                      isItemScoped={isItemScoped}
-                      itemKeyField={itemKeyField}
-                      itemSourceStateName={itemSourceStateName}
-                      itemPropSuggestions={itemPropSuggestions}
-                      defaultFieldName={spec.defaultUserField}
-                      userInputPlaceholder={spec.placeholder}
-                      literalPlaceholder={`Static ${spec.argName}...`}
-                      mappingContext={mappingCtx}
-                      compact
-                    />
-                  </div>
-                );
-              })}
-            </div>
-
-            {(operation === "signInEmail" || operation === "signUpEmail") && (
-              <div className="space-y-1 pt-1 border-t border-border/40">
-                <Label className="text-[10px] text-muted-foreground">
-                  Optional Post-Auth Callback URL
-                </Label>
-                <ActionFlowCombobox
-                  value={draft.authCallbackUrl ?? ""}
-                  onChange={(val) =>
-                    onChange({
-                      ...draft,
-                      authCallbackUrl: val || undefined,
-                    })
-                  }
-                  placeholder="(optional, e.g. /dashboard)"
-                  headerLabel="Configured Page Routes"
-                  options={mappingCtx.pageRouteOptions}
-                  className="h-6 text-[11px]"
-                />
+                  );
+                })}
               </div>
-            )}
-          </div>
-        );
-      })()}
+
+              {(operation === "signInWithEmail" || operation === "signUpWithEmail") && (
+                <div className="space-y-1 pt-1 border-t border-border/40">
+                  <Label className="text-[10px] text-muted-foreground">
+                    Optional Post-Auth Callback URL
+                  </Label>
+                  <ActionFlowCombobox
+                    value={draft.authCallbackUrl ?? ""}
+                    onChange={(val) =>
+                      onChange({
+                        ...draft,
+                        authCallbackUrl: val || undefined,
+                      })
+                    }
+                    placeholder="(optional, e.g. /dashboard)"
+                    headerLabel="Configured Page Routes"
+                    options={mappingCtx.pageRouteOptions}
+                    className="h-6 text-[11px]"
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
       {operation === "getSession" && (
         <div className="p-3 rounded-lg border border-border/60 bg-muted/20 space-y-1 text-[11px]">
@@ -524,10 +525,8 @@ export const AuthStep: React.FC<AuthStepProps> = ({
                 actionItem={actionItem}
                 isProtected={isProtected}
                 incomingPaths={incomingPaths}
-                isItemScoped={isItemScoped}
-                itemKeyField={itemKeyField}
-                itemSourceStateName={itemSourceStateName}
-                itemPropSuggestions={itemPropSuggestions}
+                eventType={eventType}
+                defaultTargetRef={defaultTargetRef}
               />
             </div>
           )}
@@ -588,10 +587,8 @@ export const AuthStep: React.FC<AuthStepProps> = ({
                 actionItem={actionItem}
                 isProtected={isProtected}
                 incomingPaths={incomingPaths}
-                isItemScoped={isItemScoped}
-                itemKeyField={itemKeyField}
-                itemSourceStateName={itemSourceStateName}
-                itemPropSuggestions={itemPropSuggestions}
+                eventType={eventType}
+                defaultTargetRef={defaultTargetRef}
               />
             </div>
           )}

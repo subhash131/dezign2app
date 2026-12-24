@@ -1,4 +1,5 @@
 import type { JSONValue } from "./canvas-core";
+import type { WebPageEventType } from "../graph-rules";
 import type { BackendNodeType, BackendNode } from "./nodes";
 import type { BackendEdgeType, BackendEdge } from "./edges";
 import type { StudioFrameNode } from "./studio";
@@ -995,6 +996,35 @@ export interface EffectConfig {
   debounceMs?: number;
 }
 
+export interface EventTimingConfig {
+  mode: "none" | "debounce" | "throttle";
+  delayMs: number;
+}
+
+export interface EventHandlerModifiers {
+  ctrl?: boolean;
+  meta?: boolean;
+  shift?: boolean;
+  alt?: boolean;
+  exact?: boolean;
+}
+
+export interface EventHandlerConfig {
+  preventDefault?: boolean;
+  stopPropagation?: boolean;
+  stopImmediatePropagation?: boolean;
+  capture?: boolean;
+  passive?: boolean;
+  once?: boolean;
+  onlySelf?: boolean;
+  primaryButtonOnly?: boolean;
+  ignoreWhilePending?: boolean;
+  ignoreComposing?: boolean;
+  keyFilter?: string[];
+  modifiers?: EventHandlerModifiers;
+  defaultTargetRef?: "currentTarget" | "target" | "event";
+}
+
 export interface MountConfig {
   strategy?: "client" | "ssr";
   cacheMode?: "no-store" | "force-cache" | "revalidate";
@@ -1004,7 +1034,7 @@ export interface MountConfig {
 export type UIEventItem = {
   id: string;
   name: string;
-  event?: string;
+  event?: WebPageEventType | (string & {});
   url?: string;
   method?: string;
   schema?: string;
@@ -1093,16 +1123,14 @@ export type UIEventItem = {
     watchQueryParams?: string[];
   };
   effectConfig?: EffectConfig;
+  timingConfig?: EventTimingConfig;
+  eventHandlerConfig?: EventHandlerConfig;
   unmountConfig?: {
     scope?: "page" | "section";
     keepalive?: boolean;
     resetStoreNodeIds?: string[];
     triggerEndpointId?: string;
   };
-  // Item-scoped event for array state fields
-  scope?: "section" | "item";
-  itemSourceStateId?: string;
-  itemContextFields?: string[];
 };
 
 /** A global simulation scenario. */

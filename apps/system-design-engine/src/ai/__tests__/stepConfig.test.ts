@@ -196,7 +196,7 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
       [
         {
           type: "auth",
-          authOperation: "signInEmail",
+          authOperation: "signInWithEmail",
           onSuccessSteps: [{ type: "navigation", targetRoute: "/dashboard" }],
           onErrorSteps: [{ type: "notification", notifyMessage: "Bad credentials" }],
         },
@@ -535,5 +535,145 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
     expect(normalized.pipelineSteps[1]).not.toHaveProperty("tableNodeId");
     expect(normalized.pipelineSteps[1]).not.toHaveProperty("operationId");
     expect(normalized.pipelineSteps[2]).not.toHaveProperty("tableNodeId");
+  });
+
+  it("enriches hook_call steps per hookType and resolves event_target / legacy user_input sources", () => {
+    const steps = enrichActionSteps(
+      [
+        {
+          type: "hook_call",
+          hookName: "query",
+          hookCallMode: "call", // mismatched mode should be enforced to setter for useState
+          hookValueSource: { kind: "user_input", fieldName: "query" },
+        },
+        {
+          type: "hook_call",
+          hookName: "filterState",
+        },
+        {
+          type: "hook_call",
+          hookName: "useSearchHelper",
+        },
+        {
+          type: "state_mutation",
+          stateKey: "lastKey",
+          stateValueSource: { kind: "event_target", propPath: "" },
+        },
+      ],
+      {
+        nodes: [
+          ...mockNodes,
+          {
+            id: "hook-custom-1",
+            type: "hook",
+            data: {
+              label: "SearchHooks",
+              scope: "app",
+              reactHooks: [
+                {
+                  id: "h-custom",
+                  name: "useSearchHelper",
+                  hookType: "custom",
+                  inputParams: [{ id: "p1", name: "term", type: "string", defaultValue: "" }],
+                },
+              ],
+            },
+          },
+        ],
+        endpoints: [],
+        sectionStates: [],
+        pageNodeId: "page-dash",
+        sectionId: "sec-main",
+        actionEvent: "keydown",
+        defaultTargetRef: "event",
+        sectionLocalHooks: [
+          {
+            id: "h-query",
+            name: "query",
+            hookType: "useState",
+            valueType: "string",
+            initialValue: '""',
+          },
+          {
+            id: "h-reducer",
+            name: "filterState",
+            hookType: "useReducer",
+            actions: [{ id: "act-reset", name: "RESET" }],
+          },
+        ],
+      },
+    );
+
+    expect(steps[0]).toMatchObject({
+      type: "hook_call",
+      hookNodeId: "local:section:sec-main",
+      hookCallMode: "setter",
+      hookSetterName: "setQuery",
+      hookValueSource: {
+        kind: "event_target",
+        targetRef: "event",
+        propPath: "key",
+      },
+    });
+    expect(steps[1]).toMatchObject({
+      type: "hook_call",
+      hookNodeId: "local:section:sec-main",
+      hookCallMode: "dispatch",
+      hookActionName: "RESET",
+    });
+    expect(steps[2]).toMatchObject({
+      type: "hook_call",
+      hookNodeId: "hook-custom-1",
+      hookId: "h-custom",
+      hookCallMode: "call",
+      hookBindings: [{ argName: "term", source: { kind: "literal", value: "" } }],
+    });
+    expect(steps[2]).not.toHaveProperty("hookSetterName");
+    expect(steps[3]).toMatchObject({
+      type: "state_mutation",
+      stateValueSource: {
+        kind: "event_target",
+        targetRef: "event",
+        propPath: "key",
+      },
+    });
+
+    // Empty literal on a change/input hook_call is upgraded to event_target
+    const changeSteps = enrichActionSteps(
+      [
+        {
+          type: "hook_call",
+          hookName: "email",
+          hookValueSource: { kind: "literal", value: "" },
+        },
+      ],
+      {
+        nodes: mockNodes,
+        endpoints: [],
+        sectionStates: [],
+        pageNodeId: "page-dash",
+        sectionId: "sec-main",
+        actionEvent: "change",
+        sectionLocalHooks: [
+          {
+            id: "h-email",
+            name: "email",
+            hookType: "useState",
+            valueType: "string",
+            initialValue: '""',
+          },
+        ],
+      },
+    );
+    expect(changeSteps[0]).toMatchObject({
+      type: "hook_call",
+      hookCallMode: "setter",
+      hookSetterName: "setEmail",
+      hookValueSource: {
+        kind: "event_target",
+        targetRef: "currentTarget",
+        propPath: "value",
+      },
+    });
   });
 });

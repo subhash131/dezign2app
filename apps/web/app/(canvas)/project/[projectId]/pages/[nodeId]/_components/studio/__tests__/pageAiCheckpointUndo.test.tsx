@@ -200,7 +200,7 @@ describe("PageAiPanel Studio checkpoint undo UI", () => {
         {
           id: "studio_1_intent",
           agent: "intentIdentifier",
-          label: "Understanding request",
+          label: "Analysing request",
           status: "done",
           summary: "Targeted Studio edit",
         },

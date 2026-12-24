@@ -23,7 +23,7 @@ import {
 import { parseSchemaJson } from "@/lib/compiler/utils";
 import { toast } from "sonner";
 import type {
-  FrontendActionStepDraft,
+  EventTargetRef, FrontendActionStepDraft,
   FrontendFieldSource,
   FrontendTransformBinding,
   AvailablePath,
@@ -84,10 +84,8 @@ export interface WebSocketEmitStepProps {
   actionId?: string;
   actionItem?: UIEventItem;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -100,10 +98,8 @@ export const WebSocketEmitStep: React.FC<WebSocketEmitStepProps> = ({
   webPageNodeId,
   actionId,
   incomingPaths = [],
-  isItemScoped = false,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions = [],
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
@@ -187,7 +183,6 @@ export const WebSocketEmitStep: React.FC<WebSocketEmitStepProps> = ({
         source: autoMatchFieldSource(f.name, mappingCtx, {
           priorSteps,
           incomingPaths,
-          itemPropSuggestions,
           fallbackKind: "literal",
         }),
       };
@@ -303,7 +298,6 @@ export const WebSocketEmitStep: React.FC<WebSocketEmitStepProps> = ({
         source: autoMatchFieldSource(arg.name, mappingCtx, {
           priorSteps,
           incomingPaths,
-          itemPropSuggestions,
           fallbackKind: "literal",
         }),
       };
@@ -624,10 +618,8 @@ export const WebSocketEmitStep: React.FC<WebSocketEmitStepProps> = ({
                     webPageNodeId={webPageNodeId}
                     actionId={actionId}
                     incomingPaths={incomingPaths}
-                    isItemScoped={isItemScoped}
-                    itemKeyField={itemKeyField}
-                    itemSourceStateName={itemSourceStateName}
-                    itemPropSuggestions={itemPropSuggestions}
+                    eventType={eventType}
+                    defaultTargetRef={defaultTargetRef}
                     defaultFieldName={binding.argName}
                     literalPlaceholder="literal value..."
                     userInputPlaceholder="form field name..."

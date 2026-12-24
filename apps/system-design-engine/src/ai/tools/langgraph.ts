@@ -19,6 +19,7 @@ import { convexUpsertNode, fetchCanvasElements } from "../utils";
 import { validateNodeDataAgainstSchema } from "./nodeSchemaContext";
 import {
   applyConnectionWithEffects,
+  deepMergePlainObjects,
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
@@ -407,14 +408,27 @@ export const upsertLangGraphAgentTool = tool(
       checkpointerEnvVar = provisioned.checkpointerEnvVar;
     }
 
+    const existingData = existing?.data as Record<string, unknown> | undefined;
     const built = buildLangGraphData({
-      label: input.label,
-      description: input.description,
-      recursionLimit: input.recursionLimit,
-      stepTimeoutMs: input.stepTimeoutMs,
-      provider: input.provider,
-      model: input.model,
-      systemPrompt: input.systemPrompt,
+      label: input.label ?? (typeof existingData?.label === "string" ? existingData.label : "AI Agent"),
+      description:
+        input.description ??
+        (typeof existingData?.description === "string" ? existingData.description : undefined),
+      recursionLimit:
+        input.recursionLimit ??
+        (typeof existingData?.recursionLimit === "number" ? existingData.recursionLimit : undefined),
+      stepTimeoutMs:
+        input.stepTimeoutMs ??
+        (typeof existingData?.stepTimeoutMs === "number" ? existingData.stepTimeoutMs : undefined),
+      provider:
+        input.provider ??
+        (typeof existingData?.provider === "string" ? existingData.provider : undefined),
+      model:
+        input.model ??
+        (typeof existingData?.model === "string" ? existingData.model : undefined),
+      systemPrompt:
+        input.systemPrompt ??
+        (typeof existingData?.systemPrompt === "string" ? existingData.systemPrompt : undefined),
       checkpointer: resolvedCheckpointer,
       checkpointerNodeId,
       checkpointerEnvVar,
@@ -463,7 +477,12 @@ export const upsertLangGraphAgentTool = tool(
         (existing?.data?.agentDefinitions as Array<Record<string, unknown>> | undefined),
     });
 
-    const mergedData = existing ? { ...existing.data, ...built } : built;
+    const mergedData = existing
+      ? (deepMergePlainObjects(
+          existing.data as Record<string, unknown>,
+          built as unknown as Record<string, unknown>,
+        ) as typeof built)
+      : built;
     const schemaCheck = validateNodeDataAgainstSchema("langgraph", mergedData);
     if (!schemaCheck.ok) {
       return JSON.stringify({

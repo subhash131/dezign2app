@@ -2570,7 +2570,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       },
     });
 
-    expect(shouldContinue(repairState)).toBe("verifyAgent");
+    expect(shouldContinue(repairState)).toBe("reflectAgent");
 
     const nodes = createAgentNodes(mockLlm);
     const verifyRes = await nodes.verifyAgent(repairState, {});
@@ -3365,7 +3365,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(verify2.verificationResult.canRetry).toBe(true);
     expect(routeAfterVerify(makeTestState({ ...afterReflectState, ...verify2, verifyRetries: 2 }))).toBe("canvasAgent");
 
-    // Also verify shouldContinue routes non-directCanvasEdit retries without tool calls to verifyAgent
+    // Also verify shouldContinue routes non-directCanvasEdit retries without tool calls to reflectAgent
     expect(
       shouldContinue(
         makeTestState({
@@ -3378,7 +3378,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
           messages: [new HumanMessage("fix"), new AIMessage("Could not update")],
         }),
       ),
-    ).toBe("verifyAgent");
+    ).toBe("reflectAgent");
   });
 
   it("audits public WebPages wired to protected zones or with requireAuth=true", () => {
@@ -3526,7 +3526,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     }
   });
 
-  it("routes directCanvasEdit transformer turns to verifyAgent on first completion", () => {
+  it("routes directCanvasEdit transformer turns to reflectAgent on first completion and forwards reviewSummary and chatHistory to verifyAgent", async () => {
     expect(
       shouldContinue(
         makeTestState({
@@ -3542,7 +3542,96 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
           ],
         }),
       ),
+    ).toBe("reflectAgent");
+
+    expect(
+      afterTools(
+        makeTestState({
+          activeBuilder: "canvasAgent",
+        }),
+      ),
+    ).toBe("canvasAgent");
+
+    expect(
+      shouldContinueReflect(
+        makeTestState({
+          messages: [new HumanMessage("add state store"), new AIMessage("Review complete.")],
+        }),
+      ),
     ).toBe("verifyAgent");
+
+    const capturedVerifyPrompts: string[] = [];
+    const mockLlm = createStubChatModel();
+    vi.spyOn(mockLlm, "bindTools").mockImplementation(() => {
+      throw new Error("reflectAgent should never bindTools");
+    });
+    vi.spyOn(mockLlm, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const joined = msgs.map((m) => String(m.content ?? "")).join("\n");
+      if (joined.includes("System Architecture Verification Agent")) {
+        capturedVerifyPrompts.push(joined);
+        return new AIMessageChunk({
+          content: JSON.stringify({
+            passed: true,
+            missingItems: [],
+            summary: "Verified loginForm state store and /login wiring.",
+          }),
+        });
+      }
+      return new AIMessageChunk({
+        content: "Reviewed edits: created loginForm StateStoreNode and wired fields to /login.",
+      });
+    });
+
+    const nodes = createAgentNodes(mockLlm);
+    const turnMessages = [
+      new HumanMessage("Can you check /login?"),
+      new AIMessage("Sure, /login needs loginForm state."),
+      new HumanMessage("Add email and password to loginForm state store and wire to /login"),
+      new AIMessage({
+        content: "",
+        tool_calls: [
+          {
+            id: "tc_store",
+            name: "upsert_state_store",
+            args: { storeName: "loginForm", fields: [{ name: "email" }, { name: "password" }] },
+          },
+        ],
+      }),
+      new ToolMessage({
+        content: JSON.stringify({ ok: true, nodeId: "store-1" }),
+        tool_call_id: "tc_store",
+        name: "upsert_state_store",
+      }),
+      new AIMessage("Added email and password to loginForm."),
+    ];
+
+    const reflectRes = await nodes.reflectAgent(
+      makeTestState({
+        directCanvasEdit: true,
+        messages: turnMessages,
+      }),
+      {},
+    );
+    expect((reflectRes.messages[0] as { name?: string })?.name).toBe("reflectAgent");
+    expect(String(reflectRes.messages[0]?.content ?? "")).toContain(
+      "Reviewed edits: created loginForm StateStoreNode",
+    );
+
+    await nodes.verifyAgent(
+      makeTestState({
+        directCanvasEdit: true,
+        messages: [...turnMessages, ...reflectRes.messages],
+      }),
+      {},
+    );
+
+    const verifyPrompt = capturedVerifyPrompts[0] ?? "";
+    expect(verifyPrompt).toContain("Chat History:");
+    expect(verifyPrompt).toContain("Can you check /login?");
+    expect(verifyPrompt).toContain("AI Agent Changes & Review Summary:");
+    expect(verifyPrompt).toContain("upsert_state_store");
+    expect(verifyPrompt).toContain("Reviewed edits: created loginForm StateStoreNode");
 
     expect(
       shouldContinue(

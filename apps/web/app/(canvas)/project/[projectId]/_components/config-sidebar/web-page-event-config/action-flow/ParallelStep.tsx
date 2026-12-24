@@ -13,7 +13,7 @@ import {
 import type { BackendNode, Endpoint, UIEventItem } from "@workspace/canvas";
 import type {
   AvailablePath,
-  FrontendActionStepDraft,
+  EventTargetRef, FrontendActionStepDraft,
   FrontendParallelBranch,
 } from "./types";
 import type { ComboboxOption } from "./ActionFlowCombobox";
@@ -31,10 +31,8 @@ export interface ParallelStepProps {
   actionItem?: UIEventItem;
   isProtected?: boolean;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -48,10 +46,8 @@ export const ParallelStep: React.FC<ParallelStepProps> = ({
   actionItem,
   isProtected,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions,
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const branches = useMemo(
@@ -193,10 +189,8 @@ export const ParallelStep: React.FC<ParallelStepProps> = ({
               actionItem={actionItem}
               isProtected={isProtected}
               incomingPaths={incomingPaths}
-              isItemScoped={isItemScoped}
-              itemKeyField={itemKeyField}
-              itemSourceStateName={itemSourceStateName}
-              itemPropSuggestions={itemPropSuggestions}
+              eventType={eventType}
+              defaultTargetRef={defaultTargetRef}
               emptyDescription="No steps in this parallel branch yet."
             />
           </div>

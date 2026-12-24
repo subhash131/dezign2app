@@ -44,8 +44,8 @@ vi.mock("@workspace/ui/components/combobox", () => {
         <>
           {typeof children === "function"
             ? items.map((item: any, idx: number) => (
-                <React.Fragment key={item?.value ?? idx}>{children(item)}</React.Fragment>
-              ))
+              <React.Fragment key={item?.value ?? idx}>{children(item)}</React.Fragment>
+            ))
             : children}
         </>
       );
@@ -56,8 +56,8 @@ vi.mock("@workspace/ui/components/combobox", () => {
         <div role="listbox">
           {typeof children === "function"
             ? ctx.items.map((item: any, idx: number) => (
-                <React.Fragment key={item?.value ?? idx}>{children(item)}</React.Fragment>
-              ))
+              <React.Fragment key={item?.value ?? idx}>{children(item)}</React.Fragment>
+            ))
             : children}
         </div>
       );
@@ -203,7 +203,7 @@ describe("AuthStep and frontendStepFactory", () => {
       order: 1,
       type: "auth",
       name: "Email Login",
-      authOperation: "signInEmail",
+      authOperation: "signInWithEmail",
     };
     expect(formatStepCodePreview(emailStep, [], [])).toBe(
       "await authClient.signIn.email({ email, password })",
@@ -214,7 +214,7 @@ describe("AuthStep and frontendStepFactory", () => {
       order: 1,
       type: "auth",
       name: "Email Login Mapped",
-      authOperation: "signInEmail",
+      authOperation: "signInWithEmail",
       authEmailSource: { kind: "state_var", sourceType: "local", stateKey: "email" },
       authPasswordSource: { kind: "user_input", fieldName: "pass" },
     };
@@ -304,7 +304,7 @@ describe("AuthStep and frontendStepFactory", () => {
     );
   });
 
-  it("preserves and allows editing state_var, route_param, and prior step mappings for signUpEmail", () => {
+  it("preserves and allows editing state_var, route_param, and prior step mappings for signUpWithEmail", () => {
     const pageNode: BackendNode = {
       id: "wp-signup",
       type: "webPage",
@@ -351,7 +351,7 @@ describe("AuthStep and frontendStepFactory", () => {
       id: "step-auth-signup",
       order: 2,
       type: "auth",
-      authOperation: "signUpEmail",
+      authOperation: "signUpWithEmail",
       authNameSource: { kind: "state_var", sourceType: "local", stateKey: "fullName" },
       authEmailSource: { kind: "state_var", sourceType: "local", stateKey: "userEmail" },
       authPasswordSource: {
@@ -446,7 +446,7 @@ describe("AuthStep and frontendStepFactory", () => {
       id: "step-auth-login",
       order: 1,
       type: "auth",
-      authOperation: "signInEmail",
+      authOperation: "signInWithEmail",
     };
 
     const onUpdate = vi.fn();
@@ -513,7 +513,7 @@ describe("AuthStep and frontendStepFactory", () => {
       id: "step-auth-signup",
       order: 1,
       type: "auth",
-      authOperation: "signUpEmail",
+      authOperation: "signUpWithEmail",
       authNameSource: { kind: "state_var", sourceType: "local", stateKey: "useEmail" },
       authEmailSource: { kind: "state_var", sourceType: "local", stateKey: "useEmail" },
       authPasswordSource: { kind: "state_var", sourceType: "local", stateKey: "usePassword" },

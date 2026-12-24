@@ -5,7 +5,7 @@ import { ShieldAlert } from "lucide-react";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import type { BackendNode, Endpoint, UIEventItem } from "@workspace/canvas";
-import type { AvailablePath, FrontendActionStepDraft } from "./types";
+import type { AvailablePath, EventTargetRef, FrontendActionStepDraft } from "./types";
 import type { ComboboxOption } from "./ActionFlowCombobox";
 import { SubActionStepList } from "./SubActionStepList";
 
@@ -21,10 +21,8 @@ export interface TryCatchStepProps {
   actionItem?: UIEventItem;
   isProtected?: boolean;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -38,10 +36,8 @@ export const TryCatchStep: React.FC<TryCatchStepProps> = ({
   actionItem,
   isProtected,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions,
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const [activeTab, setActiveTab] = useState<"try" | "catch">("try");
@@ -122,10 +118,8 @@ export const TryCatchStep: React.FC<TryCatchStepProps> = ({
             actionItem={actionItem}
             isProtected={isProtected}
             incomingPaths={incomingPaths}
-            isItemScoped={isItemScoped}
-            itemKeyField={itemKeyField}
-            itemSourceStateName={itemSourceStateName}
-            itemPropSuggestions={itemPropSuggestions}
+            eventType={eventType}
+            defaultTargetRef={defaultTargetRef}
             emptyDescription="No steps in the TRY block yet. Add actions that may throw errors."
           />
         ) : (
@@ -144,10 +138,8 @@ export const TryCatchStep: React.FC<TryCatchStepProps> = ({
             actionItem={actionItem}
             isProtected={isProtected}
             incomingPaths={incomingPaths}
-            isItemScoped={isItemScoped}
-            itemKeyField={itemKeyField}
-            itemSourceStateName={itemSourceStateName}
-            itemPropSuggestions={itemPropSuggestions}
+            eventType={eventType}
+            defaultTargetRef={defaultTargetRef}
             emptyDescription="No steps in the CATCH block yet. Add error notifications or fallback actions."
           />
         )}

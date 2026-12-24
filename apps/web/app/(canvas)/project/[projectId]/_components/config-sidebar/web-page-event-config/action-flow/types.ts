@@ -1,4 +1,4 @@
-import type { FrontendParallelBranch } from "@workspace/types";
+import type { EventTargetRef, FrontendParallelBranch } from "@workspace/types";
 import type {
   BindingSlot,
   FrontendActionStepType,
@@ -20,6 +20,7 @@ import type { ComboboxOption } from "./ActionFlowCombobox";
 
 export type {
   BindingSlot,
+  EventTargetRef,
   FrontendActionStepType,
   FrontendFieldSource,
   FrontendRequestFieldBinding,
@@ -55,10 +56,8 @@ export interface ActionFlowEditorProps {
   sourceStepType?: string;
   sourceStepIndex?: number;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   isLangGraph?: boolean;
   langGraphStreamModes?: string[];
   payloadTypeName?: string;
@@ -83,10 +82,8 @@ export interface ActionFlowStepProps {
   isProtected?: boolean;
   isRealtime?: boolean;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
   onDelete: () => void;
 }
@@ -105,10 +102,8 @@ export interface ApiCallStepProps {
   actionItem?: UIEventItem;
   isProtected?: boolean;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -159,10 +154,8 @@ export interface BrowserStorageStepProps {
   actionId?: string;
   actionItem?: UIEventItem;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -178,10 +171,8 @@ export interface AuthStepProps {
   serviceNodes?: BackendNode[];
   isProtected?: boolean;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onDeleteStep?: (edgeId: string) => void;
   onChange: (updated: FrontendActionStepDraft) => void;
 }

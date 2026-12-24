@@ -245,7 +245,7 @@ describe("TransformerStep component", () => {
     expect(screen.getByDisplayValue("25")).toBeDefined();
   });
 
-  it("supports item_prop mapping and auto-map against page state/inputs", () => {
+  it("supports event_target mapping and auto-map against page state/inputs", () => {
     const handleChange = vi.fn();
     const pageNode: BackendNode = {
       id: "wp-1",
@@ -274,23 +274,22 @@ describe("TransformerStep component", () => {
         allNodes={[mockTransformerNode, pageNode]}
         webPageNodeId="wp-1"
         actionId="act-submit"
-        isItemScoped={true}
-        itemKeyField="userId"
-        itemPropSuggestions={[{ value: "userId", label: "userId", type: "string" }]}
+        eventType="change"
+        defaultTargetRef="currentTarget"
         onChange={handleChange}
       />,
     );
 
-    const itemPropOptions = screen.getAllByTestId("combobox-item-item_prop");
-    expect(itemPropOptions.length).toBeGreaterThan(0);
+    const eventTargetOptions = screen.getAllByTestId("combobox-item-event_target");
+    expect(eventTargetOptions.length).toBeGreaterThan(0);
 
-    fireEvent.click(itemPropOptions[0]!);
+    fireEvent.click(eventTargetOptions[0]!);
     expect(handleChange).toHaveBeenCalledWith(
       expect.objectContaining({
         transformBindings: expect.arrayContaining([
           expect.objectContaining({
             argName: "email",
-            source: { kind: "item_prop", propPath: "userId", fieldPath: "userId" },
+            source: { kind: "event_target", targetRef: "currentTarget", propPath: "value" },
           }),
         ]),
       }),

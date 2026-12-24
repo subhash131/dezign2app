@@ -5,6 +5,7 @@ import { logger } from "@workspace/logger";
 import type { SupportedChatModel } from "../../llmFactory";
 import { GraphAnnotation } from "../../state";
 import { allTools, expandToolCallsWithActionGenerators } from "../../tools";
+import { auditCanvasDomainTool } from "./chat";
 import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
 import { formatSnapshotCanvasState } from "../../utils";
 import { getMessageToolCalls } from "../utils";
@@ -14,6 +15,11 @@ const READ_ONLY_CANVAS_TOOLS = new Set([
   "query_canvas_nodes",
   "get_node_details",
   "traverse_canvas_graph",
+  "get_webpage_sections",
+  "get_webpage_hooks",
+  "get_webpage_actions",
+  "get_webpage_components",
+  "get_webpage_realtime",
   "search_npm_packages",
   "inspect_studio_components",
   "inspect_studio_tree",
@@ -31,7 +37,7 @@ const SCHEMA_HINTS_BY_TOOL: Record<string, string> = {
 };
 
 export function createToolExecutorNode(generatorLlm?: SupportedChatModel) {
-  const toolNode = new ToolNode(allTools);
+  const toolNode = new ToolNode([...allTools, auditCanvasDomainTool]);
 
   const customToolNode = async (
     state: typeof GraphAnnotation.State,
@@ -146,7 +152,10 @@ export function createToolExecutorNode(generatorLlm?: SupportedChatModel) {
     let snapshotUpdate: Partial<typeof GraphAnnotation.State> = {};
     if (hasMutatingSuccess && state.projectId && state.convexUrl) {
       try {
-        const fresh = await ensureFreshCanvasSnapshot(state, { force: true });
+        const fresh = await ensureFreshCanvasSnapshot(state, {
+          force: true,
+          ignoreTargetedRefs: true,
+        });
         if (fresh.snapshot) {
           snapshotUpdate = {
             canvasSnapshot: fresh.snapshot,

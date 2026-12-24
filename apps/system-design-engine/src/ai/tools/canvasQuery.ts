@@ -22,6 +22,337 @@ import {
 import { resolveHandleLabel } from "../../graph/engine/formatters";
 import { buildGraph } from "../../graph/engine/builder";
 import { fetchStudioSummaryBlock } from "./gateway-and-auth/web-page/studioHelpers";
+import {
+  fetchAndFormatWebPageSlice,
+  hydrateTargetedWebPagesInSnapshot,
+  type WebPageToolSliceType,
+} from "./gateway-and-auth/web-page/webPageReadHelpers";
+
+function formatSourcePreview(src: unknown): string {
+  if (src === null || src === undefined) return "?";
+  if (typeof src !== "object") return JSON.stringify(String(src));
+  const s = src as Record<string, unknown>;
+  switch (s.kind) {
+    case "literal":
+      return JSON.stringify(s.value ?? "");
+    case "event_target": {
+      const ref = String(s.targetRef || "currentTarget");
+      const prop = String(s.propPath || "value");
+      return ref === "event" ? `e.${prop}` : `e.${ref}.${prop}`;
+    }
+    case "state_var":
+      return s.storeName
+        ? `${String(s.storeName)}.${String(s.stateKey || "")}`
+        : `state.${String(s.stateKey || "")}`;
+    case "local_hook":
+    case "hook":
+      return s.hookName
+        ? `hook.${String(s.hookName)}`
+        : s.hookId
+          ? `hook(${String(s.hookId)})`
+          : "hook";
+    case "user_input":
+      return s.fieldName ? `input.${String(s.fieldName)}` : "state";
+    case "prev_response":
+      return s.fieldPath ? `step.${String(s.fieldPath)}` : "step";
+    case "route_param":
+      return `params.${String(s.paramName || "")}`;
+    case "query_param":
+      return `query.${String(s.paramName || "")}`;
+    case "local_storage":
+      return `localStorage.${String(s.key || "")}`;
+    case "session_storage":
+      return `sessionStorage.${String(s.key || "")}`;
+    case "cookie":
+      return `cookie.${String(s.cookieName || "")}`;
+    case "auth_token":
+      return "auth.token";
+    case "realtime_payload":
+      return s.fieldPath ? `stream.${String(s.fieldPath)}` : "stream";
+    case "env":
+      return `env.${String(s.envKey || s.key || "")}`;
+    default:
+      if (typeof s.hookName === "string") return `hook.${s.hookName}`;
+      if (typeof s.stateKey === "string") return `state.${s.stateKey}`;
+      if (typeof s.fieldName === "string") return `input.${s.fieldName}`;
+      return String(s.kind || "?");
+  }
+}
+
+function formatBindingsPreview(bindings: unknown): string {
+  if (!Array.isArray(bindings) || bindings.length === 0) return "";
+  return bindings
+    .slice(0, 8)
+    .map((b) => {
+      if (!b || typeof b !== "object") return "?";
+      const rec = b as Record<string, unknown>;
+      const key = String(rec.argName || rec.targetField || rec.field || rec.key || "arg");
+      const val =
+        rec.source !== undefined
+          ? formatSourcePreview(rec.source)
+          : rec.value !== undefined
+            ? JSON.stringify(rec.value)
+            : "?";
+      return `${key}=${val}`;
+    })
+    .join(", ");
+}
+
+function formatNestedSteps(steps: unknown, depth: number): string {
+  if (!Array.isArray(steps) || steps.length === 0) return "";
+  if (depth >= 3) return `[${steps.length} step(s)]`;
+  return steps.map((s) => formatActionStepSummary(s, depth + 1)).join(" -> ");
+}
+
+export function formatActionStepSummary(step: unknown, depth = 0): string {
+  if (!step || typeof step !== "object") return "step";
+  const st = step as Record<string, unknown>;
+  const type = String(st.type || "step");
+
+  if (type === "auth") {
+    const op = typeof st.authOperation === "string" ? st.authOperation : "auth";
+    const onSuccessPreview = formatNestedSteps(st.onSuccessSteps, depth);
+    const onErrorPreview = formatNestedSteps(st.onErrorSteps, depth);
+    const detailParts = [`op=${op}`];
+    if (op === "signInWithEmail" || op === "signUpWithEmail") {
+      detailParts.push(
+        `email=${st.authEmailSource ? formatSourcePreview(st.authEmailSource) : "MISSING"}`,
+      );
+      detailParts.push(
+        `password=${st.authPasswordSource ? formatSourcePreview(st.authPasswordSource) : "MISSING"}`,
+      );
+      if (op === "signUpWithEmail") {
+        detailParts.push(
+          `name=${st.authNameSource ? formatSourcePreview(st.authNameSource) : "MISSING"}`,
+        );
+      }
+    } else if (op === "signInSocial") {
+      detailParts.push(`provider=${String(st.authProvider || "google")}`);
+    } else if (op === "setActiveOrg" || op === "leaveOrg") {
+      detailParts.push(
+        `orgId=${st.authOrgIdSource ? formatSourcePreview(st.authOrgIdSource) : "MISSING"}`,
+      );
+    }
+    if (typeof st.authCallbackUrl === "string" && st.authCallbackUrl) {
+      detailParts.push(`callbackUrl=${st.authCallbackUrl}`);
+    }
+    if (typeof st.authOutputVariable === "string" && st.authOutputVariable) {
+      detailParts.push(`out=${st.authOutputVariable}`);
+    }
+    detailParts.push(
+      `onSuccess=${onSuccessPreview ? `[${onSuccessPreview}]` : st.authCallbackUrl ? "callbackUrl" : "MISSING"}`,
+    );
+    detailParts.push(
+      `onError=${onErrorPreview ? `[${onErrorPreview}]` : "MISSING"}`,
+    );
+    return `auth(${detailParts.join(", ")})`;
+  }
+
+  if (type === "hook_call") {
+    const hookName = String(st.hookName || "hook");
+    const mode = String(st.hookCallMode || "call");
+    const scope = typeof st.hookScope === "string" ? st.hookScope : undefined;
+    const outVar = typeof st.outputVariable === "string" && st.outputVariable ? ` -> ${st.outputVariable}` : "";
+    const scopeSuffix = scope ? `[${scope}]` : "";
+    if (mode === "setter") {
+      const setter =
+        (typeof st.hookSetterName === "string" && st.hookSetterName.trim()) ||
+        `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`;
+      const valSrc = st.hookValueSource ?? st.hookPayloadSource;
+      return `hook_call${scopeSuffix}(${setter}(${formatSourcePreview(valSrc)})${outVar})`;
+    }
+    if (mode === "dispatch") {
+      const payload = st.hookPayloadSource ? `, ${formatSourcePreview(st.hookPayloadSource)}` : "";
+      return `hook_call${scopeSuffix}(dispatch:${String(st.hookActionName || "ACTION")}${payload}${outVar})`;
+    }
+    const bindings = formatBindingsPreview(st.hookBindings);
+    const argCount = Array.isArray(st.hookBindings) ? st.hookBindings.length : 0;
+    return `hook_call${scopeSuffix}(${hookName}(${bindings || `${argCount} args`})${outVar})`;
+  }
+
+  if (type === "state_mutation") {
+    const storePrefix =
+      typeof st.storeName === "string" && st.storeName ? `${st.storeName}.` : "";
+    const key = String(st.stateKey || "state");
+    const op = String(st.stateActionName || st.stateUpdateType || "set");
+    const val = st.stateValueSource ? `(${formatSourcePreview(st.stateValueSource)})` : "";
+    return `state_mutation(${storePrefix}${key}.${op}${val})`;
+  }
+
+  if (type === "api_call") {
+    const method = typeof st.method === "string" ? st.method.toUpperCase() : "";
+    const route =
+      typeof st.route === "string"
+        ? st.route
+        : typeof st.url === "string"
+          ? st.url
+          : "";
+    const ep = String(st.endpointId || "endpoint");
+    const reqB = formatBindingsPreview(st.requestBindings);
+    const resB = formatBindingsPreview(st.responseBindings);
+    const parts = [method && route ? `${method} ${route}` : ep];
+    if (reqB) parts.push(`req={${reqB}}`);
+    if (resB) parts.push(`res={${resB}}`);
+    if (typeof st.outputVariable === "string" && st.outputVariable) {
+      parts.push(`out=${st.outputVariable}`);
+    }
+    const onSuccessPreview = formatNestedSteps(st.onSuccessSteps, depth);
+    const onErrorPreview = formatNestedSteps(st.onErrorSteps, depth);
+    if (onSuccessPreview) parts.push(`onSuccess=[${onSuccessPreview}]`);
+    if (onErrorPreview) parts.push(`onError=[${onErrorPreview}]`);
+    return `api_call(${parts.join(", ")})`;
+  }
+
+  if (type === "navigation") {
+    const route = String(st.targetRoute || st.targetPageId || "/");
+    const extras = [
+      typeof st.navigationType === "string" ? st.navigationType : "",
+      typeof st.navCondition === "string" && st.navCondition !== "direct" ? st.navCondition : "",
+    ]
+      .filter(Boolean)
+      .join(",");
+    return `navigation(${route}${extras ? ` [${extras}]` : ""})`;
+  }
+
+  if (type === "notification") {
+    const lvl = String(st.notifyLevel || "info");
+    const msg = typeof st.notifyMessage === "string" && st.notifyMessage ? `: ${JSON.stringify(st.notifyMessage)}` : "";
+    return `notification(${lvl}${msg})`;
+  }
+
+  if (type === "variable") {
+    const varName = String(st.outputVariable || "var");
+    return `variable(${varName}=${formatSourcePreview(st.variableSource)})`;
+  }
+
+  if (type === "transform") {
+    const fn = String(st.transformerName || (st.functionRef as Record<string, unknown> | undefined)?.name || "transform");
+    const bindings = formatBindingsPreview(st.transformBindings);
+    const out = typeof st.outputVariable === "string" && st.outputVariable ? ` -> ${st.outputVariable}` : "";
+    return `transform(${fn}(${bindings})${out})`;
+  }
+
+  if (type === "browser_storage") {
+    const val = st.storageValueSource ? `=${formatSourcePreview(st.storageValueSource)}` : "";
+    const out = typeof st.outputVariable === "string" && st.outputVariable ? ` -> ${st.outputVariable}` : "";
+    return `browser_storage(${String(st.storageEngine || "localStorage")}.${String(st.storageOperation || "set")}(${String(st.storageKey || "")}${val})${out})`;
+  }
+
+  if (type === "update_query_params") {
+    if (Array.isArray(st.queryParamsUpdates) && st.queryParamsUpdates.length > 0) {
+      const items = st.queryParamsUpdates
+        .slice(0, 5)
+        .map((u) => {
+          const rec = (u && typeof u === "object" ? u : {}) as Record<string, unknown>;
+          return `${String(rec.key || "param")}=${formatSourcePreview(rec.source)}`;
+        })
+        .join(", ");
+      return `update_query_params(${items})`;
+    }
+    return `update_query_params(${String(st.queryParamKey || "param")})`;
+  }
+
+  if (type === "websocket_emit") {
+    const target = String(st.websocketEmitterName || st.websocketEmitterId || "emit");
+    const bindings = formatBindingsPreview(st.websocketBindings);
+    return `websocket_emit(${target}${bindings ? `(${bindings})` : ""})`;
+  }
+
+  if (type === "webrtc_emit") {
+    const target = String(st.webrtcEmitterName || st.webrtcEmitterId || "emit");
+    const bindings = formatBindingsPreview(st.webrtcBindings);
+    return `webrtc_emit(${target}${bindings ? `(${bindings})` : ""})`;
+  }
+
+  if (type === "condition") {
+    const thenP = formatNestedSteps(st.thenSteps, depth);
+    const elseP = formatNestedSteps(st.elseSteps, depth);
+    return `condition(${String(st.conditionExpr || "expr")}${thenP ? `, then=[${thenP}]` : ""}${elseP ? `, else=[${elseP}]` : ""})`;
+  }
+
+  if (type === "try_catch") {
+    const tryP = formatNestedSteps(st.trySteps, depth);
+    const catchP = formatNestedSteps(st.catchSteps, depth);
+    return `try_catch(try=[${tryP || "empty"}], catch=[${catchP || "empty"}])`;
+  }
+
+  if (type === "loop" || type === "for_each") {
+    const bodyP = formatNestedSteps(st.loopBody, depth);
+    return `${type}(var=${String(st.loopItemVar || "item")}, body=[${bodyP || "empty"}])`;
+  }
+
+  if (type === "parallel") {
+    const count = Array.isArray(st.parallelBranches) ? st.parallelBranches.length : 0;
+    return `parallel(${count} branches)`;
+  }
+
+  if (type === "storage_put" || type === "storage_get" || type === "storage_delete") {
+    return `${type}(${String(st.bucketId || st.storageNodeId || "bucket")})`;
+  }
+
+  if (type === "delay" || type === "wait") {
+    return `${type}(${String(st.delayMs ?? st.ms ?? 0)}ms)`;
+  }
+
+  return type;
+}
+
+export function formatWebPageActionConfigSummary(action: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (action.mountConfig && typeof action.mountConfig === "object") {
+    const mc = action.mountConfig as Record<string, unknown>;
+    parts.push(`mount={strategy:${String(mc.strategy || "client")},cache:${String(mc.cacheMode || "no-store")}}`);
+  }
+  if (action.effectConfig && typeof action.effectConfig === "object") {
+    const ec = action.effectConfig as Record<string, unknown>;
+    const deps = Array.isArray(ec.dependencies) ? ec.dependencies.join(",") : "";
+    const vars = Array.isArray(ec.variableMappings)
+      ? ec.variableMappings
+        .map((v) => String((v as Record<string, unknown>)?.variableName || ""))
+        .filter(Boolean)
+        .join(",")
+      : "";
+    parts.push(`effect={deps:[${deps}]${vars ? `,vars:[${vars}]` : ""}${ec.debounceMs ? `,debounce:${ec.debounceMs}ms` : ""}}`);
+  }
+  if (action.intervalConfig && typeof action.intervalConfig === "object") {
+    const ic = action.intervalConfig as Record<string, unknown>;
+    parts.push(`interval={${String(ic.intervalMs ?? 5000)}ms,immediate:${Boolean(ic.runImmediately)}}`);
+  }
+  if (action.paramChangeConfig && typeof action.paramChangeConfig === "object") {
+    const pc = action.paramChangeConfig as Record<string, unknown>;
+    const wp = Array.isArray(pc.watchPathParams) ? pc.watchPathParams.join(",") : "";
+    const wq = Array.isArray(pc.watchQueryParams) ? pc.watchQueryParams.join(",") : "";
+    parts.push(`paramChange={path:[${wp}],query:[${wq}]}`);
+  }
+  if (action.unmountConfig && typeof action.unmountConfig === "object") {
+    const uc = action.unmountConfig as Record<string, unknown>;
+    parts.push(`unmount={scope:${String(uc.scope || "page")},keepalive:${Boolean(uc.keepalive)}}`);
+  }
+  if (action.timingConfig && typeof action.timingConfig === "object") {
+    const tc = action.timingConfig as Record<string, unknown>;
+    if (tc.mode && tc.mode !== "none") {
+      parts.push(`timing={${String(tc.mode)}:${String(tc.delayMs ?? 300)}ms}`);
+    }
+  }
+  if (action.eventHandlerConfig && typeof action.eventHandlerConfig === "object") {
+    const ehc = action.eventHandlerConfig as Record<string, unknown>;
+    const flags = [
+      ehc.preventDefault ? "preventDefault" : "",
+      ehc.stopPropagation ? "stopPropagation" : "",
+      ehc.ignoreWhilePending ? "ignoreWhilePending" : "",
+      Array.isArray(ehc.keyFilter) && ehc.keyFilter.length > 0 ? `keys:[${ehc.keyFilter.join(",")}]` : "",
+      ehc.defaultTargetRef ? `ref:${String(ehc.defaultTargetRef)}` : "",
+    ].filter(Boolean);
+    if (flags.length > 0) parts.push(`handler={${flags.join(",")}}`);
+  }
+  if (typeof action.navigationCondition === "string" && action.navigationCondition !== "direct") {
+    parts.push(`navCond=${action.navigationCondition}`);
+  }
+  if (typeof action.targetRoute === "string" && action.targetRoute) {
+    parts.push(`targetRoute=${action.targetRoute}`);
+  }
+  return parts.join(", ");
+}
 
 /**
  * Traverses `webPage` nodes' `sections[]` to produce a compact structural
@@ -62,37 +393,116 @@ export function formatWebPageSectionTraversal(
     if (sections.length === 0 && pageLocalHooks.length === 0) continue;
 
     const pageTitle = String(page.data?.route || page.data?.label || page.id);
-    const lines: string[] = [`Page "${pageTitle}" (${page.id}):`];
+    const accessType = String(page.data?.accessType || "public");
+    const zoneId = String(page.data?.zoneId || "public");
+    const requireAuth = Boolean(page.data?.requireAuth);
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    const parentWebAppEdge = edges.find((e) => {
+      if (e.source !== page.id && e.target !== page.id) return false;
+      const otherId = e.source === page.id ? e.target : e.source;
+      return nodeById.get(otherId)?.type === "webApp";
+    });
+    const parentWebAppId = parentWebAppEdge
+      ? parentWebAppEdge.source === page.id
+        ? parentWebAppEdge.target
+        : parentWebAppEdge.source
+      : undefined;
+    const parentWebApp = parentWebAppId ? nodeById.get(parentWebAppId) : undefined;
+    let webAppAuthPart = "";
+    if (parentWebApp) {
+      const webAppLabel = String(parentWebApp.data?.label || parentWebApp.id);
+      const authEdge = edges.find((e) => {
+        if (e.source !== parentWebApp.id && e.target !== parentWebApp.id) return false;
+        const otherId = e.source === parentWebApp.id ? e.target : e.source;
+        return nodeById.get(otherId)?.type === "auth";
+      });
+      const authId = authEdge
+        ? authEdge.source === parentWebApp.id
+          ? authEdge.target
+          : authEdge.source
+        : typeof parentWebApp.data?.authNodeId === "string" &&
+          nodeById.get(parentWebApp.data.authNodeId)?.type === "auth"
+          ? parentWebApp.data.authNodeId
+          : undefined;
+      const authLabel = authId
+        ? String(nodeById.get(authId)?.data?.label || authId)
+        : undefined;
+      webAppAuthPart = `, webApp="${webAppLabel}"(${authId ? `auth=CONNECTED:"${authLabel}"` : "auth=NONE"})`;
+    }
+    const renderMode = String(page.data?.renderMode || "client");
+    const isAuthPage = Boolean(page.data?.isAuthPage);
+    const isLayout = Boolean(page.data?.isLayout);
+    const lines: string[] = [
+      `Page "${pageTitle}" (${page.id}, access=${accessType}, zone=${zoneId}, requireAuth=${requireAuth}, renderMode=${renderMode}${isAuthPage ? ", isAuthPage=true" : ""}${isLayout ? ", isLayout=true" : ""}${webAppAuthPart}):`,
+    ];
     if (pageLocalHooks.length > 0) {
       lines.push(
-        `  pageLocalHooks: ${pageLocalHooks.map((h) => `${h.name || "hook"}:${h.hookType || "useState"}`).join(", ")}`,
+        `  pageLocalHooks: ${pageLocalHooks
+          .map((h) => {
+            const rec = h as Record<string, unknown>;
+            const setter = typeof rec.setterName === "string" && rec.setterName ? `, setter=${rec.setterName}` : "";
+            const valType = typeof rec.valueType === "string" && rec.valueType ? `:${rec.valueType}` : "";
+            return `${h.name || "hook"}${valType}:${h.hookType || "useState"}(id="${String(rec.id || "")}"${setter})`;
+          })
+          .join(", ")}`,
       );
+    }
+    const wsListeners = Array.isArray(page.data?.websocketListeners)
+      ? (page.data.websocketListeners as Array<Record<string, unknown>>)
+      : [];
+    if (page.data?.websocketEnabled || wsListeners.length > 0) {
+      lines.push(
+        `  websocketListeners: ${wsListeners.length > 0 ? wsListeners.map((l) => String(l.eventName || l.name || l.id || "ws")).join(", ") : "(enabled, none)"}`,
+      );
+    }
+    const rtcListeners = Array.isArray(page.data?.webrtcListeners)
+      ? (page.data.webrtcListeners as Array<Record<string, unknown>>)
+      : [];
+    if (page.data?.webrtcEnabled || rtcListeners.length > 0) {
+      lines.push(
+        `  webrtcListeners: ${rtcListeners.length > 0 ? rtcListeners.map((l) => String(l.eventName || l.name || l.id || "rtc")).join(", ") : "(enabled, none)"}`,
+      );
+    }
+    if (page.data?.unmountCleanup && typeof page.data.unmountCleanup === "object") {
+      const uc = page.data.unmountCleanup as Record<string, unknown>;
+      if (uc.enabled) {
+        lines.push(`  unmountCleanup: enabled=true`);
+      }
     }
 
     for (const sec of sections) {
       lines.push(
-        `  - Section "${sec.name || sec.id}" (id="${sec.id}", renderMode=${sec.renderMode || "client"})`,
+        `  - Section "${sec.name || sec.id}" (id="${sec.id}", renderMode=${sec.renderMode || "client"}${sec.loadStrategy ? `, loadStrategy=${sec.loadStrategy}` : ""})`,
       );
       if (sec.stateObjects?.length) {
         lines.push(
           `      states: ${sec.stateObjects
             .map(
               (st) =>
-                `${st.name}:${st.type || "any"}${st.storeId ? `(store=${nodeLabelById.get(st.storeId) || st.storeId})` : ""}`,
+                `${st.name}:${st.type || "any"}(id="${st.id}"${st.storeId ? `, store=${nodeLabelById.get(st.storeId) || st.storeId}` : ""}${st.fieldId ? `, fieldId=${st.fieldId}` : ""}${st.customTypeId ? `, typeId=${st.customTypeId}` : ""})`,
             )
             .join(", ")}`,
         );
+      } else {
+        lines.push("      states: (none)");
       }
       const hooks = [
         ...(sec.hookRefs || []).map(
-          (r) => `ref:${r.hookName || r.hookId}@${nodeLabelById.get(r.hookNodeId) || r.hookNodeId}`,
+          (r) => `ref:${r.hookName || r.hookId}@${nodeLabelById.get(r.hookNodeId) || r.hookNodeId}(id="${r.hookId}")`,
         ),
         ...(sec.localHooks || []).map(
-          (h) => `local:${h.name}:${h.hookType || "useState"}`,
+          (h) => {
+            const rec = h as unknown as Record<string, unknown>;
+            const setter = typeof rec.setterName === "string" && rec.setterName ? `, setter=${rec.setterName}` : "";
+            const valType = typeof rec.valueType === "string" && rec.valueType ? `:${rec.valueType}` : "";
+            return `local:${h.name}${valType}:${h.hookType || "useState"}(id="${String(rec.id || "")}"${setter})`;
+          },
         ),
       ];
       if (hooks.length > 0) {
         lines.push(`      hooks: ${hooks.join(", ")}`);
+      } else {
+        lines.push("      hooks: (none)");
       }
       if (sec.componentBindings?.length) {
         lines.push(
@@ -104,12 +514,17 @@ export function formatWebPageSectionTraversal(
                 typeof pm?.labelBinding === "string" && pm.labelBinding.trim()
                   ? pm.labelBinding.trim()
                   : c.name;
+              const rawTrigger =
+                typeof c.triggerEvent === "string" && c.triggerEvent.trim()
+                  ? c.triggerEvent.trim()
+                  : "";
               const extras = [
                 lbl && lbl !== kind ? `label="${lbl}"` : "",
-                c.valueStateName ? `value=${c.valueStateName}` : "",
+                c.valueStateName ? `value=${c.valueStateName}` : "value=UNBOUND",
                 c.actionName || c.actionId
                   ? `action=${c.actionName || c.actionId}`
-                  : "",
+                  : "action=UNBOUND",
+                rawTrigger ? `trigger="${rawTrigger}"` : "",
               ]
                 .filter(Boolean)
                 .join(", ");
@@ -117,20 +532,29 @@ export function formatWebPageSectionTraversal(
             })
             .join("; ")}`,
         );
+      } else {
+        lines.push("      components: (none)");
       }
       if (sec.actions?.length) {
         lines.push(
           `      actions: ${sec.actions
             .map((a) => {
-              const steps = (a.actionSteps || []).map((s) => s.type).join("->");
+              const steps = (a.actionSteps || [])
+                .map((s) => formatActionStepSummary(s))
+                .join("->");
+              const cfgSummary = formatWebPageActionConfigSummary(
+                a as unknown as Record<string, unknown>,
+              );
               const outHandle = getWebPageActionOutHandle(a.id);
               const targets = edges
                 .filter((e) => e.source === page.id && e.sourceHandle === outHandle)
                 .map((e) => `${nodeLabelById.get(e.target) || e.target}${e.targetHandle ? `(${e.targetHandle})` : ""}`);
-              return `${a.name}[${a.event || "click"}]${steps ? `(${steps})` : ""}${targets.length > 0 ? ` -> [${targets.join(",")}]` : ""}`;
+              return `${a.name}[id="${a.id}", event=${a.event || "click"}${cfgSummary ? `, ${cfgSummary}` : ""}]${steps ? `(${steps})` : "(no steps)"}${targets.length > 0 ? ` -> [${targets.join(",")}]` : ""}`;
             })
             .join("; ")}`,
         );
+      } else {
+        lines.push("      actions: (none)");
       }
     }
 
@@ -211,8 +635,8 @@ function formatAssociatedConnectedNodes(params: {
     const neighborSections =
       neighbor.type === "webPage" && Array.isArray(neighbor.data?.sections)
         ? (neighbor.data.sections as PageSection[])
-            .map((s) => s.name || s.id)
-            .filter(Boolean)
+          .map((s) => s.name || s.id)
+          .filter(Boolean)
         : [];
     const secPreview =
       neighborSections.length > 0
@@ -249,9 +673,102 @@ function formatAssociatedConnectedNodes(params: {
         `  connection: \`${srcLabel}\` (${srcHandleLbl}) --> \`${tgtLabel}\` (${tgtHandleLbl})`,
       );
     }
+
+    // Surface non-webPage integration connections (e.g. auth, payments, email) attached to a
+    // connected parent WebApp so inspecting a WebPage never falsely implies WebApp->Auth is missing.
+    if (neighbor.type === "webApp") {
+      const appIntegrationEdges = snapshot.rawEdges.filter((e) => {
+        if (e.source !== neighbor.nodeId && e.target !== neighbor.nodeId) return false;
+        const otherId = e.source === neighbor.nodeId ? e.target : e.source;
+        if (primaryNodeIds.has(otherId)) return false;
+        const otherNode = allNodeMap.get(otherId);
+        return (
+          otherNode !== undefined &&
+          otherNode.type !== "webPage" &&
+          ["auth", "payments", "email", "identity_provider"].includes(
+            String(otherNode.type || ""),
+          )
+        );
+      });
+      for (const edge of appIntegrationEdges.slice(0, 6)) {
+        const otherId = edge.source === neighbor.nodeId ? edge.target : edge.source;
+        const otherNode = allNodeMap.get(otherId);
+        const otherLabel = String(otherNode?.data?.label || otherId);
+        const srcHandle = edge.sourceHandle || "default";
+        const tgtHandle = edge.targetHandle || "default";
+        const srcLabel = String(allNodeMap.get(edge.source)?.data?.label || edge.source);
+        const tgtLabel = String(allNodeMap.get(edge.target)?.data?.label || edge.target);
+        lines.push(
+          `  webApp integration: \`${otherNode?.type || "node"}\` "${otherLabel}" [id: \`${otherId}\`] (\`${srcLabel}\` ${srcHandle} --> \`${tgtLabel}\` ${tgtHandle})`,
+        );
+      }
+    }
   }
 
   return `\n\n### ASSOCIATED CONNECTED NODES (${associatedNodes.length}) (call get_node_details or traverse_canvas_graph on any ID for full internals)\n${lines.join("\n")}`;
+}
+
+function collectWebAppConnectivityContext(
+  snapshot: FetchedCanvasElements,
+  includedNodes: ReadonlyArray<FetchedCanvasNode>,
+  includedEdges: FetchedCanvasElements["rawEdges"],
+): {
+  connectedNodes: FetchedCanvasNode[];
+  connectedEdges: FetchedCanvasElements["rawEdges"];
+} {
+  const includedNodeIds = new Set(includedNodes.map((n) => n.nodeId));
+  const includedEdgeIds = new Set(includedEdges.map((e) => e.edgeId));
+  const nodeById = new Map(snapshot.rawNodes.map((n) => [n.nodeId, n]));
+  const extraNodeMap = new Map<string, FetchedCanvasNode>();
+  const extraEdgeMap = new Map<string, FetchedCanvasElements["rawEdges"][number]>();
+  const connectedWebAppIds = new Set<string>();
+
+  for (const node of includedNodes) {
+    if (node.type === "webPage") {
+      for (const edge of snapshot.rawEdges) {
+        if (edge.source !== node.nodeId && edge.target !== node.nodeId) continue;
+        const otherId = edge.source === node.nodeId ? edge.target : edge.source;
+        const other = nodeById.get(otherId);
+        if (other?.type === "webApp") {
+          connectedWebAppIds.add(other.nodeId);
+          if (!includedNodeIds.has(other.nodeId)) {
+            extraNodeMap.set(other.nodeId, other);
+          }
+          if (!includedEdgeIds.has(edge.edgeId)) {
+            extraEdgeMap.set(edge.edgeId, edge);
+          }
+        }
+      }
+    } else if (node.type === "webApp") {
+      connectedWebAppIds.add(node.nodeId);
+    }
+  }
+
+  for (const appId of connectedWebAppIds) {
+    for (const edge of snapshot.rawEdges) {
+      if (edge.source !== appId && edge.target !== appId) continue;
+      const otherId = edge.source === appId ? edge.target : edge.source;
+      const other = nodeById.get(otherId);
+      if (
+        other &&
+        ["auth", "payments", "email", "identity_provider"].includes(
+          String(other.type || ""),
+        )
+      ) {
+        if (!includedNodeIds.has(other.nodeId)) {
+          extraNodeMap.set(other.nodeId, other);
+        }
+        if (!includedEdgeIds.has(edge.edgeId)) {
+          extraEdgeMap.set(edge.edgeId, edge);
+        }
+      }
+    }
+  }
+
+  return {
+    connectedNodes: Array.from(extraNodeMap.values()),
+    connectedEdges: Array.from(extraEdgeMap.values()),
+  };
 }
 
 async function resolveFreshSnapshotWithState(config: {
@@ -473,9 +990,54 @@ function unwrapRawNodeId(raw: string): string {
 export const getNodeDetailsTool = tool(
   async (input, config) => {
     const { state, snapshot } = await resolveFreshSnapshotWithState(config);
-    const requestedNodeIds = new Set(
-      (input.nodeIds ?? []).map(unwrapRawNodeId).filter(Boolean),
-    );
+    const rawRequestedIds = (input.nodeIds ?? []).map(unwrapRawNodeId).filter(Boolean);
+    const requestedNodeIds = new Set<string>();
+    const nonNodeSubItemIds: string[] = [];
+    const nodeIdSet = new Set(snapshot.rawNodes.map((n) => n.nodeId));
+    for (const rawId of rawRequestedIds) {
+      if (nodeIdSet.has(rawId)) {
+        requestedNodeIds.add(rawId);
+        continue;
+      }
+      if (/^(?:sec|act|hook|comp)-/i.test(rawId)) {
+        const ownerPage = snapshot.rawNodes.find((n) => {
+          if (n.type !== "webPage") return false;
+          const sections = Array.isArray(n.data?.sections)
+            ? (n.data.sections as Array<Record<string, unknown>>)
+            : [];
+          return sections.some(
+            (s) =>
+              s?.id === rawId ||
+              (Array.isArray(s?.actions) &&
+                s.actions.some((a: Record<string, unknown>) => a?.id === rawId)) ||
+              (Array.isArray(s?.localHooks) &&
+                s.localHooks.some((h: Record<string, unknown>) => h?.id === rawId)) ||
+              (Array.isArray(s?.componentBindings) &&
+                s.componentBindings.some((c: Record<string, unknown>) => c?.id === rawId)),
+          );
+        });
+        if (ownerPage) {
+          requestedNodeIds.add(ownerPage.nodeId);
+        } else {
+          nonNodeSubItemIds.push(rawId);
+        }
+        continue;
+      }
+      const lowerId = rawId.toLowerCase();
+      const routeMatches = snapshot.rawNodes.filter((n) => {
+        if (n.type !== "webPage") return false;
+        const route =
+          typeof n.data?.route === "string" ? n.data.route.trim().toLowerCase() : "";
+        const label =
+          typeof n.data?.label === "string" ? n.data.label.trim().toLowerCase() : "";
+        return route === lowerId || label === lowerId;
+      });
+      if (routeMatches.length === 1 && routeMatches[0]) {
+        requestedNodeIds.add(routeMatches[0].nodeId);
+      } else {
+        requestedNodeIds.add(rawId);
+      }
+    }
     const requestedEndpointIds = new Set(
       (input.endpointIds ?? []).map((id) => id.trim()).filter(Boolean),
     );
@@ -490,15 +1052,18 @@ export const getNodeDetailsTool = tool(
     }
 
     if (requestedNodeIds.size === 0) {
+      if (nonNodeSubItemIds.length > 0) {
+        return `ID(s) ${nonNodeSubItemIds.join(", ")} are WebPage sub-item IDs (not canvas nodeIds). Call \`get_webpage_sections\`, \`get_webpage_hooks\`, \`get_webpage_actions\`, or \`get_webpage_components\` with the parent \`webPageNodeId\` instead.`;
+      }
       return "Specify at least one nodeId or endpointId to inspect.";
     }
 
     const includeEdges = input.includeConnectedEdges !== false;
     const connectedEdges = includeEdges
       ? snapshot.rawEdges.filter(
-          (e) =>
-            requestedNodeIds.has(e.source) || requestedNodeIds.has(e.target),
-        )
+        (e) =>
+          requestedNodeIds.has(e.source) || requestedNodeIds.has(e.target),
+      )
       : [];
 
     const visibleNodeIds = new Set(requestedNodeIds);
@@ -507,16 +1072,29 @@ export const getNodeDetailsTool = tool(
       visibleNodeIds.add(edge.target);
     }
 
-    const selectedNodes = snapshot.rawNodes.filter((n) =>
+    const rawSelectedNodes = snapshot.rawNodes.filter((n) =>
       requestedNodeIds.has(n.nodeId),
     );
-    if (selectedNodes.length === 0) {
+    if (rawSelectedNodes.length === 0) {
       return `No matching nodes found for IDs: ${Array.from(requestedNodeIds).join(", ")}`;
     }
+
+    const convexClient = state.convexUrl ? getConvexClient(state) : null;
+    const selectedNodes = await hydrateTargetedWebPagesInSnapshot({
+      convex: convexClient,
+      projectId: state.projectId,
+      nodes: rawSelectedNodes,
+      targetNodeIds: requestedNodeIds,
+    });
 
     const neighborNodes = snapshot.rawNodes.filter(
       (n) => !requestedNodeIds.has(n.nodeId) && visibleNodeIds.has(n.nodeId),
     );
+    const connectivityFallback = !includeEdges
+      ? collectWebAppConnectivityContext(snapshot, selectedNodes, connectedEdges)
+      : { connectedNodes: [], connectedEdges: [] };
+    const effectiveConnectedNodes =
+      neighborNodes.length > 0 ? neighborNodes : connectivityFallback.connectedNodes;
 
     const fullSelected = formatCanvasState(
       {
@@ -548,17 +1126,21 @@ export const getNodeDetailsTool = tool(
       {
         detail: "full",
         includeToon: false,
-        connectedNodes: neighborNodes.map((n) => ({
+        connectedNodes: effectiveConnectedNodes.map((n) => ({
           id: n.nodeId,
           nodeId: n.nodeId,
           type: n.type,
           data: n.data,
         })),
+        ...(connectivityFallback.connectedEdges.length > 0
+          ? { connectedEdges: connectivityFallback.connectedEdges }
+          : {}),
+        ...(!includeEdges ? { omitDisconnectedDiagnostics: true } : {}),
       },
     );
 
     const studioSummary = await fetchStudioSummaryBlock({
-      convex: state.convexUrl ? getConvexClient(state) : null,
+      convex: convexClient,
       projectId: state.projectId,
       nodes: selectedNodes.map((n) => ({
         id: n.nodeId,
@@ -670,6 +1252,11 @@ export const traverseCanvasGraphTool = tool(
     const traversedEdges = snapshot.rawEdges.filter((e) =>
       traversedEdgeIds.has(e.edgeId),
     );
+    const connectivityContext = collectWebAppConnectivityContext(
+      snapshot,
+      traversedNodes,
+      traversedEdges,
+    );
 
     const hopGroups = new Map<number, string[]>();
     for (const n of traversedNodes) {
@@ -713,27 +1300,48 @@ export const traverseCanvasGraphTool = tool(
       {
         detail: input.includeNodeDetails ? "full" : "topology",
         includeToon: false,
+        ...(connectivityContext.connectedNodes.length > 0
+          ? {
+              connectedNodes: connectivityContext.connectedNodes.map((n) => ({
+                id: n.nodeId,
+                nodeId: n.nodeId,
+                type: n.type,
+                data: n.data,
+              })),
+            }
+          : {}),
+        ...(connectivityContext.connectedEdges.length > 0
+          ? { connectedEdges: connectivityContext.connectedEdges }
+          : {}),
       },
     );
 
+    const sectionTraversalNodes = [
+      ...traversedNodes,
+      ...connectivityContext.connectedNodes,
+    ];
+    const sectionTraversalEdges = [
+      ...traversedEdges,
+      ...connectivityContext.connectedEdges,
+    ];
     const sectionTraversal = formatWebPageSectionTraversal(
-      traversedNodes.map((n) => ({
+      sectionTraversalNodes.map((n) => ({
         id: n.nodeId,
         type: n.type,
         data: n.data as Record<string, unknown> | undefined,
       })),
-      traversedEdges,
+      sectionTraversalEdges,
     );
     const studioSummary = input.includeNodeDetails
       ? await fetchStudioSummaryBlock({
-          convex: state.convexUrl ? getConvexClient(state) : null,
-          projectId: state.projectId,
-          nodes: traversedNodes.map((n) => ({
-            id: n.nodeId,
-            type: n.type,
-            data: n.data,
-          })) as NodeLike[],
-        })
+        convex: state.convexUrl ? getConvexClient(state) : null,
+        projectId: state.projectId,
+        nodes: traversedNodes.map((n) => ({
+          id: n.nodeId,
+          type: n.type,
+          data: n.data,
+        })) as NodeLike[],
+      })
       : "";
 
     return `### GRAPH TRAVERSAL (start=${startId}, direction=${direction}, maxDepth=${maxDepth})\n${hopSummary}\n\n${formatted}${sectionTraversal ? `\n\n${sectionTraversal}` : ""}${studioSummary}`;
@@ -745,6 +1353,124 @@ export const traverseCanvasGraphTool = tool(
     schema: traverseCanvasGraphSchema,
   },
 );
+
+export const webPageSliceQuerySchema = z.object({
+  webPageNodeId: z
+    .string()
+    .describe("The target WebPage node ID (or route/label such as '/login')."),
+  sectionId: z
+    .string()
+    .optional()
+    .describe("Optional sectionId to narrow results to a single section."),
+  sectionNames: z
+    .array(z.string())
+    .optional()
+    .describe("Optional section names to filter by (e.g. ['Main Content'])."),
+  names: z
+    .array(z.string())
+    .optional()
+    .describe("Optional item names to filter to 1-3 specific items (e.g. ['email', 'password'])."),
+  ids: z
+    .array(z.string())
+    .optional()
+    .describe("Optional exact item IDs to filter by."),
+  search: z
+    .string()
+    .optional()
+    .describe("Optional case-insensitive keyword filter across item names, types, events, and targets."),
+  includeAll: z
+    .boolean()
+    .optional()
+    .describe("Set true ONLY when all items are explicitly requested (disables filtering and compact indexing)."),
+});
+
+function createWebPageSliceTool(params: {
+  name: string;
+  slice: WebPageToolSliceType;
+  description: string;
+}) {
+  return tool(
+    async (input, config) => {
+      const { state, snapshot } = await resolveFreshSnapshotWithState(config);
+      const rawRef = unwrapRawNodeId(input.webPageNodeId);
+      const lowerRef = rawRef.toLowerCase();
+      const targetNode = snapshot.rawNodes.find((n) => {
+        if (n.type !== "webPage") return false;
+        if (n.nodeId === rawRef) return true;
+        const route =
+          typeof n.data?.route === "string" ? n.data.route.trim().toLowerCase() : "";
+        const label =
+          typeof n.data?.label === "string" ? n.data.label.trim().toLowerCase() : "";
+        return route === lowerRef || label === lowerRef;
+      });
+      if (!targetNode) {
+        return `No WebPage node found matching "${rawRef}".`;
+      }
+      return fetchAndFormatWebPageSlice({
+        convex: state.convexUrl ? getConvexClient(state) : null,
+        projectId: state.projectId,
+        node: targetNode,
+        slice: params.slice,
+        filter: {
+          sectionId: input.sectionId,
+          sectionNames: input.sectionNames,
+          names: input.names,
+          ids: input.ids,
+          search: input.search,
+          includeAll: input.includeAll,
+        },
+      });
+    },
+    {
+      name: params.name,
+      description: params.description,
+      schema: webPageSliceQuerySchema,
+    },
+  );
+}
+
+export const getWebPageSectionsTool = createWebPageSliceTool({
+  name: "get_webpage_sections",
+  slice: "sections",
+  description:
+    "Fetch ONLY the sections (sectionId, name, renderMode, stateObjects[], hookRefs[]) of a WebPage on demand. Pass names/search for specific sections, or includeAll: true when all sections are needed.",
+});
+
+export const getWebPageHooksTool = createWebPageSliceTool({
+  name: "get_webpage_hooks",
+  slice: "hooks",
+  description:
+    "Fetch ONLY the page/section localHooks[] (useState/useReducer/etc. with id, name, hookType, setterName, valueType) and hookRefs[] of a WebPage on demand. Filter with names/search/sectionNames for 1-3 specific hooks, or pass includeAll: true when all hooks are needed.",
+});
+
+export const getWebPageActionsTool = createWebPageSliceTool({
+  name: "get_webpage_actions",
+  slice: "actions",
+  description:
+    "Fetch ONLY the section/page actions[] and actionSteps[] of a WebPage on demand. Filter with names/search/sectionNames for 1-3 specific actions, or pass includeAll: true when all actions are needed.",
+});
+
+export const getWebPageComponentsTool = createWebPageSliceTool({
+  name: "get_webpage_components",
+  slice: "componentBindings",
+  description:
+    "Fetch ONLY the section componentBindings[] (id, name, componentType, valueStateName, actionId, triggerEvent) of a WebPage on demand. Filter with names/search/sectionNames for 1-3 specific components, or pass includeAll: true when all components are needed.",
+});
+
+export const getWebPageRealtimeTool = createWebPageSliceTool({
+  name: "get_webpage_realtime",
+  slice: "realtime",
+  description:
+    "Fetch ONLY realtimeConnections[], websocketListeners[], webrtcListeners[], and unmountCleanup of a WebPage on demand. Filter with names/search or pass includeAll: true for all entries.",
+});
+
+export const WEBPAGE_SLICE_QUERY_TOOLS = [
+  getWebPageSectionsTool,
+  getWebPageHooksTool,
+  getWebPageActionsTool,
+  getWebPageComponentsTool,
+  getWebPageRealtimeTool,
+];
 
 export const CANVAS_QUERY_TOOLS = [
   queryCanvasNodesTool,

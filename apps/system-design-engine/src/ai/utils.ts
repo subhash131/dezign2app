@@ -332,6 +332,13 @@ export interface FormatCanvasStateOptions {
     type?: string;
     data?: CanvasNodeDataRecord | Record<string, unknown>;
   }>;
+  /** Optional incident edges used only for connectivity resolution without expanding the displayed edge list. */
+  connectedEdges?: ReadonlyArray<{
+    source?: string;
+    target?: string;
+  }>;
+  /** Suppress false-positive disconnection errors when formatting a partial subgraph whose edges were omitted. */
+  omitDisconnectedDiagnostics?: boolean;
 }
 
 export function formatSnapshotCanvasState(
@@ -975,6 +982,17 @@ export function formatToolCallLog(
         : "node";
       return `Traversing graph from ${start}`;
     }
+    case "get_webpage_sections":
+    case "get_webpage_hooks":
+    case "get_webpage_actions":
+    case "get_webpage_components":
+    case "get_webpage_realtime": {
+      const pageLabel = safeArgs.webPageNodeId
+        ? resolveNodeLabel(safeArgs.webPageNodeId, nodeLabelLookup)
+        : "page";
+      const sliceName = toolName.replace("get_webpage_", "");
+      return `Inspecting ${sliceName}: ${pageLabel}`;
+    }
     case "upsert_database_and_entity": {
       const entityNames = Array.isArray(safeArgs.entities)
         ? safeArgs.entities
@@ -1360,6 +1378,10 @@ export function formatCanvasState(
   const detectedErrors: string[] = [];
   const rawNodes = elements?.nodes || [];
   const rawEdges = elements?.edges || [];
+  const allKnownEdges: ReadonlyArray<{ source?: string; target?: string }> =
+    options?.connectedEdges?.length
+      ? [...rawEdges, ...options.connectedEdges]
+      : rawEdges;
   const endpoints = elements?.endpoints || [];
   const events = elements?.events || [];
 
@@ -1419,10 +1441,23 @@ export function formatCanvasState(
     if (!isTopology && data.description) lines.push(`  desc: ${data.description}`);
 
     if (type === "webApp") {
+      const connectedAuthEdge = allKnownEdges.find((e) => {
+        if (e.source !== nid && e.target !== nid) return false;
+        const otherId = e.source === nid ? e.target : e.source;
+        const otherNode = allKnownNodes.find((kn) => (kn.nodeId || kn.id) === otherId);
+        return otherNode?.type === "auth";
+      });
+      const connectedAuthId = connectedAuthEdge
+        ? connectedAuthEdge.source === nid
+          ? connectedAuthEdge.target
+          : connectedAuthEdge.source
+        : undefined;
+      const effectiveAuthNodeId = data.authNodeId || connectedAuthId || "none";
+      const connectedAuthNote = connectedAuthId ? `, authConnected=true` : "";
       lines.push(
         isTopology
-          ? `  port=${data.port ?? "3000"}, authNodeId=${data.authNodeId ?? "none"}`
-          : `  [WebAppNode - Next.js v16 Frontend] port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${data.authNodeId ?? "none"}, authMode=${data.authMode ?? "none"}`,
+          ? `  port=${data.port ?? "3000"}, authNodeId=${effectiveAuthNodeId}${connectedAuthNote}`
+          : `  [WebAppNode - Next.js v16 Frontend] port=${data.port ?? "3000"}, slug=${data.appSlug ?? ""}, authNodeId=${effectiveAuthNodeId}${connectedAuthNote}, authMode=${data.authMode ?? "none"}`,
       );
       const zones = data.zones || [];
       if (zones.length > 0) {
@@ -1447,7 +1482,7 @@ export function formatCanvasState(
         );
       }
     } else if (type === "webPage") {
-      const connectedWebAppEdge = rawEdges.find((e) => {
+      const connectedWebAppEdge = allKnownEdges.find((e) => {
         const isTarget = e.target === nid;
         const isSource = e.source === nid;
         if (!isTarget && !isSource) return false;
@@ -1461,15 +1496,23 @@ export function formatCanvasState(
           : connectedWebAppEdge.source
         : null;
       const isDisconnected = !connectedWebAppId;
-      if (isDisconnected) {
+      const suppressDisconnected = Boolean(options?.omitDisconnectedDiagnostics);
+      if (isDisconnected && !suppressDisconnected) {
         detectedErrors.push(
           `WebPage "${label}" [id: \`${nid}\`, route: ${data.route ?? "/"}] is DISCONNECTED (not connected to any WebApp node — call \`connect_web_page_to_zone(webPageNodeId='${nid}', zone='<zoneId or handleId>')\` to connect it).`,
         );
       }
+      const connectionLabel = !isDisconnected
+        ? `connectedWebAppId=${connectedWebAppId}`
+        : suppressDisconnected
+          ? "connected=unknown (edges omitted)"
+          : isTopology
+            ? "connected=false (DISCONNECTED)"
+            : "connected=false (DISCONNECTED: not connected to any WebApp node)";
       lines.push(
         isTopology
-          ? `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, ${isDisconnected ? "connected=false (DISCONNECTED)" : `connectedWebAppId=${connectedWebAppId}`}`
-          : `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}, ${isDisconnected ? "connected=false (DISCONNECTED: not connected to any WebApp node)" : `connectedWebAppId=${connectedWebAppId}`}`,
+          ? `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, ${connectionLabel}`
+          : `  route=${data.route ?? "/"}, isLayout=${Boolean(data.isLayout)}, zoneId=${data.zoneId ?? "none"}, access=${data.accessType ?? "public"}, renderMode=${data.renderMode ?? "client"}, ${connectionLabel}`,
       );
       if (!isTopology) {
         lines.push(`  handles: target=\`page-in\``);
@@ -1558,15 +1601,46 @@ export function formatCanvasState(
                               : "";
                         return [stType, m, r].filter(Boolean).join(" ");
                       }
+                      if (stType === "auth") {
+                        const aStep = st as {
+                          authOperation?: string;
+                          onSuccessSteps?: unknown[];
+                          onErrorSteps?: unknown[];
+                        };
+                        const op = aStep.authOperation || "auth";
+                        const okCount = Array.isArray(aStep.onSuccessSteps) ? aStep.onSuccessSteps.length : 0;
+                        const errCount = Array.isArray(aStep.onErrorSteps) ? aStep.onErrorSteps.length : 0;
+                        return `auth(${op}, onSuccess=${okCount}, onError=${errCount})`;
+                      }
                       if (stType === "hook_call") {
                         const hStep = st as {
                           hookName?: string;
                           hookCallMode?: string;
                           hookSetterName?: string;
+                          hookScope?: string;
+                          hookValueSource?: { kind?: string; targetRef?: string; propPath?: string; value?: unknown };
                         };
                         const hTarget = hStep.hookSetterName || hStep.hookName || "hook";
                         const hMode = hStep.hookCallMode ? `(${hStep.hookCallMode})` : "";
-                        return `hook_call ${hTarget}${hMode}`;
+                        const hScope = hStep.hookScope ? `[${hStep.hookScope}]` : "";
+                        const valKind = hStep.hookValueSource?.kind
+                          ? hStep.hookValueSource.kind === "event_target"
+                            ? `<-e.${hStep.hookValueSource.targetRef || "target"}.${hStep.hookValueSource.propPath || "value"}`
+                            : `<-${hStep.hookValueSource.kind}`
+                          : "";
+                        return `hook_call${hScope} ${hTarget}${hMode}${valKind}`;
+                      }
+                      if (stType === "state_mutation") {
+                        const sStep = st as {
+                          storeName?: string;
+                          stateKey?: string;
+                          stateActionName?: string;
+                          stateUpdateType?: string;
+                        };
+                        const prefix = sStep.storeName ? `${sStep.storeName}.` : "";
+                        const key = sStep.stateKey || "state";
+                        const op = sStep.stateActionName || sStep.stateUpdateType || "set";
+                        return `state_mutation(${prefix}${key}.${op})`;
                       }
                       if (stType === "navigation" && typeof st.targetRoute === "string") {
                         return `navigation ${st.targetRoute}`;

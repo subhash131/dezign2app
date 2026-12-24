@@ -13,6 +13,13 @@ import {
 } from "./canvasValidators";
 import { changeSummaryValidator } from "./canvasVersionsValidator";
 import {
+  hookItemConvexValidator,
+  pageStateObjectConvexValidator,
+  realtimeConnectionConvexValidator,
+  sectionComponentBindingConvexValidator,
+  webPageEventConvexValidator,
+} from "./validators/frontend";
+import {
   customStudioComponentValidator,
   studioNodeInputFields,
   themeDesignTokensValidator,
@@ -322,4 +329,93 @@ export const featureTables = {
     .index("by_project_page", ["projectId", "pageNodeId"])
     .index("by_project_node", ["projectId", "nodeId"])
     .index("by_parent", ["projectId", "pageNodeId", "parentId"]),
+
+  // WebPage sections separated from WebPageNode
+  canvas_webpage_sections: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    sectionId: v.string(),
+    name: v.string(),
+    order: v.optional(v.number()),
+    renderMode: v.optional(v.union(v.literal("server"), v.literal("client"))),
+    loadStrategy: v.optional(
+      v.union(
+        v.literal("eager"),
+        v.literal("dynamic"),
+        v.literal("dynamic-no-ssr"),
+      ),
+    ),
+    description: v.optional(v.string()),
+    uiPrompt: v.optional(v.string()),
+    title: v.optional(v.string()),
+    libraries: v.optional(v.array(v.string())),
+    stateObjects: v.optional(v.array(pageStateObjectConvexValidator)),
+    hookRefs: v.optional(
+      v.array(
+        v.object({
+          hookNodeId: v.string(),
+          hookId: v.string(),
+          hookName: v.optional(v.string()),
+          hookType: v.optional(v.string()),
+          hookScope: v.optional(v.union(v.literal("app"), v.literal("zone"))),
+        }),
+      ),
+    ),
+    separateUiAndCode: v.optional(v.boolean()),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"])
+    .index("by_node_section", ["nodeId", "sectionId"]),
+
+  // WebPage & section actions/events separated from WebPageNode
+  canvas_webpage_actions: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    sectionId: v.optional(v.string()),
+    actionId: v.string(),
+    data: webPageEventConvexValidator,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"])
+    .index("by_project_section", ["projectId", "nodeId", "sectionId"])
+    .index("by_node_action", ["nodeId", "actionId"]),
+
+  // Section component bindings separated from WebPageNode
+  canvas_webpage_component_bindings: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    sectionId: v.string(),
+    bindingId: v.string(),
+    order: v.optional(v.number()),
+    data: sectionComponentBindingConvexValidator,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"])
+    .index("by_project_section", ["projectId", "nodeId", "sectionId"])
+    .index("by_node_binding", ["nodeId", "bindingId"]),
+
+  // Page & section local hooks separated from WebPageNode
+  canvas_webpage_hooks: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    sectionId: v.optional(v.string()),
+    hookId: v.string(),
+    scope: v.union(v.literal("page"), v.literal("section")),
+    data: hookItemConvexValidator,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"])
+    .index("by_project_section", ["projectId", "nodeId", "sectionId"])
+    .index("by_node_hook", ["nodeId", "hookId"]),
+
+  // WebPage realtime connections separated from WebPageNode
+  canvas_webpage_realtime_connections: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    connectionId: v.string(),
+    data: realtimeConnectionConvexValidator,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"])
+    .index("by_node_connection", ["nodeId", "connectionId"]),
 };

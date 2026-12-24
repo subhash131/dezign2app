@@ -307,6 +307,123 @@ export async function reconcileExistingStudioDocWithSections(
  * Patches `WebPageNode.data.sections` with an updated `metadata.sectionsUpdatedAt`
  * timestamp and reconciles any existing Studio v2 document for that page.
  */
+export async function syncWebPageSectionsToTables(params: {
+  convex: ConvexHttpClient;
+  projectId: string;
+  nodeId: string;
+  prevSections: readonly PageSection[];
+  nextSections: readonly PageSection[];
+}): Promise<void> {
+  const { convex, projectId, nodeId, prevSections, nextSections } = params;
+  const typedProjectId = projectId as Id<"projects">;
+
+  const nextSectionIds = new Set(nextSections.map((s) => s.id));
+  const nextActionIds = new Set<string>();
+  const nextBindingIds = new Set<string>();
+  const nextHookIds = new Set<string>();
+
+  for (let sIdx = 0; sIdx < nextSections.length; sIdx++) {
+    const sec = nextSections[sIdx];
+    await convex.mutation(api.canvas.upsertWebPageSection, {
+      projectId: typedProjectId,
+      nodeId,
+      sectionId: sec.id,
+      name: sec.name,
+      order: sec.order ?? sIdx,
+      ...(sec.renderMode !== undefined ? { renderMode: sec.renderMode } : {}),
+      ...(sec.loadStrategy !== undefined ? { loadStrategy: sec.loadStrategy } : {}),
+      ...(sec.description !== undefined ? { description: sec.description } : {}),
+      ...(sec.uiPrompt !== undefined ? { uiPrompt: sec.uiPrompt } : {}),
+      ...(sec.title !== undefined ? { title: sec.title } : {}),
+      ...(sec.libraries !== undefined ? { libraries: sec.libraries } : {}),
+      ...(sec.stateObjects !== undefined ? { stateObjects: sec.stateObjects as never } : {}),
+      ...(sec.hookRefs !== undefined ? { hookRefs: sec.hookRefs as never } : {}),
+      ...(sec.separateUiAndCode !== undefined
+        ? { separateUiAndCode: sec.separateUiAndCode }
+        : {}),
+    });
+
+    for (const act of sec.actions ?? []) {
+      const actionId = act.id;
+      if (!actionId) continue;
+      nextActionIds.add(actionId);
+      await convex.mutation(api.canvas.upsertWebPageAction, {
+        projectId: typedProjectId,
+        nodeId,
+        sectionId: sec.id,
+        actionId,
+        data: act as never,
+      });
+    }
+
+    const bindings = sec.componentBindings ?? [];
+    for (let bIdx = 0; bIdx < bindings.length; bIdx++) {
+      const binding = bindings[bIdx];
+      if (!binding?.id) continue;
+      nextBindingIds.add(binding.id);
+      await convex.mutation(api.canvas.upsertWebPageComponentBinding, {
+        projectId: typedProjectId,
+        nodeId,
+        sectionId: sec.id,
+        bindingId: binding.id,
+        order: bIdx,
+        data: binding as never,
+      });
+    }
+
+    for (const hook of sec.localHooks ?? []) {
+      if (!hook?.id) continue;
+      nextHookIds.add(hook.id);
+      await convex.mutation(api.canvas.upsertWebPageHook, {
+        projectId: typedProjectId,
+        nodeId,
+        sectionId: sec.id,
+        hookId: hook.id,
+        scope: "section",
+        data: hook as never,
+      });
+    }
+  }
+
+  for (const prevSec of prevSections) {
+    if (!nextSectionIds.has(prevSec.id)) {
+      await convex.mutation(api.canvas.removeWebPageSection, {
+        projectId: typedProjectId,
+        nodeId,
+        sectionId: prevSec.id,
+      });
+      continue;
+    }
+    for (const act of prevSec.actions ?? []) {
+      if (act.id && !nextActionIds.has(act.id)) {
+        await convex.mutation(api.canvas.removeWebPageAction, {
+          projectId: typedProjectId,
+          nodeId,
+          actionId: act.id,
+        });
+      }
+    }
+    for (const binding of prevSec.componentBindings ?? []) {
+      if (binding?.id && !nextBindingIds.has(binding.id)) {
+        await convex.mutation(api.canvas.removeWebPageComponentBinding, {
+          projectId: typedProjectId,
+          nodeId,
+          bindingId: binding.id,
+        });
+      }
+    }
+    for (const hook of prevSec.localHooks ?? []) {
+      if (hook?.id && !nextHookIds.has(hook.id)) {
+        await convex.mutation(api.canvas.removeWebPageHook, {
+          projectId: typedProjectId,
+          nodeId,
+          hookId: hook.id,
+        });
+      }
+    }
+  }
+}
+
 export async function patchWebPageSectionsWithStudioSync(params: {
   convex: ConvexHttpClient;
   projectId: string;
@@ -318,6 +435,18 @@ export async function patchWebPageSectionsWithStudioSync(params: {
   const existingMetadata = isPlainObject(page.data?.metadata)
     ? page.data.metadata
     : {};
+  const prevSections = Array.isArray(page.data?.sections)
+    ? (page.data.sections as PageSection[])
+    : [];
+
+  await syncWebPageSectionsToTables({
+    convex,
+    projectId,
+    nodeId: page.id,
+    prevSections,
+    nextSections: nextSections as PageSection[],
+  });
+
   await convexPatchNodeData(convex, projectId, page.id, {
     sections: nextSections,
     metadata: {

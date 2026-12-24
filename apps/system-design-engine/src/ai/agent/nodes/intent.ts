@@ -12,7 +12,9 @@ import {
   buildContinuationInstruction,
   extractInterruptedEditContext,
   extractPrecedingAssistantContext,
+  isAssistantProposalOrClarificationPrompt,
   isGenericContinuationText,
+  isProposalConfirmationReply,
 } from "../proposalConfirmation";
 
 const intentClassificationSchema = z.object({
@@ -36,7 +38,7 @@ const DOMAIN_DIRECTORY = [
   '- "stateStore": `StateStoreNode` (`state_store`, Zustand fields, defaultValues, reducers/actions).',
   '- "browserStorage": `BrowserStorageNode` (`browser_storage`, `localStorage`/`sessionStorage` keys).',
   '- "types": `TypesNode` (`types`, shared TypeScript interfaces, DTOs, enums).',
-  '- "customHook": `HooksNode` (`hook`, scoped app/zone React hooks container).',
+  '- "customHook": `HooksNode` (`hook`, ONLY for complex reusable app/zone custom hooks, `useSyncExternalStore`, or `useContext` providers — NOT simple `useState`/form field updates, which belong in `webPage` `localHooks`).',
   '- "service": Backend API services (`service`), REST endpoints, endpoint `pipelineSteps[]`, workers, serverless (also include `"auth"` when protected/authenticated endpoints or `auth_verify` are requested).',
   '- "database": SchemaView `database`, `entity` (tables/columns/FKs/indexes), `db_ref` (service DB bindings).',
   '- "cache": Redis instance (`redis_instance`), `redis_schema`, `redis_cache_ref`, `vector_db_ref`.',
@@ -111,6 +113,21 @@ function parseIntentFallback(rawText: string): {
   return { route: "DIRECT_CANVAS_EDIT", targetDomains: [] };
 }
 
+const EDIT_OR_BUILD_INTENT_RE =
+  /\b(?:add|adding|create|creating|update|updating|edit|editing|implement|implementing|complete|completing|rename|renaming|delete|deleting|remove|removing|connect|connecting|wire|wiring|disconnect|disconnecting|fix|fixing|build|building|design|designing|architect|plan|change|changing|modify|modifying|set|setting|configure|configuring|replace|replacing|move|moving|use|using|make|making|proceed|approve|approved|confirm|confirmed|yes|yeah|yep|yup|ok|okay|sure)\b/i;
+
+function looksLikePureQuestion(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (EDIT_OR_BUILD_INTENT_RE.test(trimmed)) return false;
+  return (
+    trimmed.endsWith("?") ||
+    /^(?:what|which|how|why|where|when|who|is|are|does|do|can|could|would|should|list|show|explain|tell)\b/i.test(
+      trimmed,
+    )
+  );
+}
+
 export function createIntentIdentifierNode(llm: SupportedChatModel) {
   const intentIdentifier = async (
     state: typeof GraphAnnotation.State,
@@ -123,7 +140,29 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
     const req = state.requirements ?? DEFAULT_REQUIREMENTS;
     const hasLiveCanvas = hasLiveCanvasState(state.canvasStateContext);
 
-    const conversationContext = sanitizeMessages(state.messages)
+    const latestUserText =
+      typeof lastMessage.content === "string"
+        ? lastMessage.content
+        : JSON.stringify(lastMessage.content ?? "");
+    const interruptedCtx = extractInterruptedEditContext(state.messages);
+    const isGenericContinue = isGenericContinuationText(latestUserText);
+    const isResumingInterruptedNonVerifyTurn = Boolean(
+      isGenericContinue &&
+        interruptedCtx &&
+        interruptedCtx.kind !== "direct_edit_failure" &&
+        interruptedCtx.unresolvedUserText &&
+        interruptedCtx.unresolvedHumanIndex !== undefined &&
+        interruptedCtx.unresolvedHumanIndex >= 0,
+    );
+
+    // When retrying an interrupted or errored turn via generic "Continue",
+    // classify the interrupted user message directly so the trailing error and
+    // "Continue" token do not bias the classifier toward an earlier proposal or roadmap.
+    const messagesForClassifier = isResumingInterruptedNonVerifyTurn
+      ? state.messages.slice(0, (interruptedCtx!.unresolvedHumanIndex ?? 0) + 1)
+      : state.messages;
+
+    const conversationContext = sanitizeMessages(messagesForClassifier)
       .slice(-6)
       .map(
         (m: BaseMessage) =>
@@ -150,15 +189,10 @@ export function createIntentIdentifierNode(llm: SupportedChatModel) {
             .join(", ")
         : "none";
 
-    const latestUserText =
-      typeof lastMessage.content === "string"
-        ? lastMessage.content
-        : JSON.stringify(lastMessage.content ?? "");
-    const interruptedCtx = extractInterruptedEditContext(state.messages);
-    const isGenericContinue = isGenericContinuationText(latestUserText);
-
     const interruptedNotice = interruptedCtx
-      ? `\n- IMPORTANT CONTINUATION CONTEXT: The immediately preceding turn was an interrupted or failed targeted canvas edit ("${interruptedCtx.unresolvedUserText || "previous edit"}"), NOT an approved multi-feature roadmap checkpoint. If the user is saying "continue" / "resume" / "try again", classify as "${interruptedCtx.precedingProposal ? "CONFIRM_ASSISTANT_PROPOSAL" : "DIRECT_CANVAS_EDIT"}" to finish that edit rather than "MINI_DESIGN".`
+      ? interruptedCtx.kind === "direct_edit_failure"
+        ? `\n- IMPORTANT CONTINUATION CONTEXT: The immediately preceding turn was an interrupted or failed targeted canvas edit ("${interruptedCtx.unresolvedUserText || "previous edit"}"), NOT an approved multi-feature roadmap checkpoint. If the user is saying "continue" / "resume" / "try again", classify as "${interruptedCtx.precedingProposal && isProposalConfirmationReply(interruptedCtx.unresolvedUserText) ? "CONFIRM_ASSISTANT_PROPOSAL" : "DIRECT_CANVAS_EDIT"}" to finish that edit rather than "MINI_DESIGN".`
+        : `\n- IMPORTANT CONTINUATION CONTEXT: The user's previous turn ("${interruptedCtx.unresolvedUserText}") was interrupted or failed with an error before completing — it is NOT an approved multi-feature roadmap checkpoint. The user said "${latestUserText}" ONLY to retry/complete that exact request ("${interruptedCtx.unresolvedUserText}"). Classify the route for "${interruptedCtx.unresolvedUserText}" itself (use "CHAT" if it is a question/explanation, "CONFIRM_ASSISTANT_PROPOSAL" ONLY if "${interruptedCtx.unresolvedUserText}" itself confirms an immediately preceding proposal, "DIRECT_CANVAS_EDIT" if it asks to modify the canvas, or "MINI_DESIGN" if it asks to design/plan a system).`
       : "";
 
     const classifierPrompt = new SystemMessage(
@@ -205,7 +239,14 @@ ${conversationContext}`,
         }
       : parseIntentFallback(structured.rawText);
 
-    const precedingContext = extractPrecedingAssistantContext(state.messages);
+    const precedingContext =
+      isGenericContinue && interruptedCtx
+        ? interruptedCtx.precedingProposal
+        : extractPrecedingAssistantContext(state.messages);
+    const effectiveUserTextForMatch =
+      isGenericContinue && interruptedCtx?.unresolvedUserText
+        ? interruptedCtx.unresolvedUserText
+        : latestUserText;
 
     let route = classified.route;
     if (plan.status !== "proposed" && route === "APPROVE_PLAN") {
@@ -220,9 +261,32 @@ ${conversationContext}`,
       interruptedCtx &&
       route === "MINI_DESIGN"
     ) {
-      route = interruptedCtx.precedingProposal
-        ? "CONFIRM_ASSISTANT_PROPOSAL"
-        : "DIRECT_CANVAS_EDIT";
+      if (interruptedCtx.kind === "direct_edit_failure") {
+        route =
+          interruptedCtx.precedingProposal &&
+          isProposalConfirmationReply(effectiveUserTextForMatch)
+            ? "CONFIRM_ASSISTANT_PROPOSAL"
+            : "DIRECT_CANVAS_EDIT";
+      } else if (
+        interruptedCtx.precedingProposal &&
+        isProposalConfirmationReply(effectiveUserTextForMatch)
+      ) {
+        route = "CONFIRM_ASSISTANT_PROPOSAL";
+      } else if (looksLikePureQuestion(effectiveUserTextForMatch)) {
+        route = "CHAT";
+      } else {
+        route = "DIRECT_CANVAS_EDIT";
+      }
+    }
+
+    if (
+      plan.status !== "proposed" &&
+      precedingContext &&
+      isProposalConfirmationReply(effectiveUserTextForMatch) &&
+      isAssistantProposalOrClarificationPrompt(precedingContext.assistantMessageText) &&
+      (route === "MINI_DESIGN" || route === "DIRECT_CANVAS_EDIT")
+    ) {
+      route = "CONFIRM_ASSISTANT_PROPOSAL";
     }
 
     const inferFallbackDomainsFromText = (text: string): SpecialistAgentKind[] => {
@@ -256,7 +320,14 @@ ${conversationContext}`,
                 interruptedCtx.failureSummary ?? "",
               ].join("\n"),
             )
-          : classified.targetDomains;
+          : route === "CONFIRM_ASSISTANT_PROPOSAL" && precedingContext
+            ? inferFallbackDomainsFromText(
+                [
+                  precedingContext.initiatingUserText,
+                  precedingContext.assistantMessageText,
+                ].join("\n"),
+              )
+            : classified.targetDomains;
 
     if (route === "CHAT") {
       return {
@@ -264,6 +335,7 @@ ${conversationContext}`,
         planDecision: "not_applicable" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeBuilder: "",
         activeSpecialistTask: null,
       };
     }
@@ -274,6 +346,7 @@ ${conversationContext}`,
         planDecision: "approve" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeBuilder: "",
         activeSpecialistTask: null,
       };
     }
@@ -284,6 +357,7 @@ ${conversationContext}`,
         planDecision: "revise" as const,
         directCanvasEdit: false,
         directEditDomains: [],
+        activeBuilder: "",
         activeSpecialistTask: null,
       };
     }
@@ -312,6 +386,7 @@ ${conversationContext}`,
         planDecision: "not_applicable" as const,
         directCanvasEdit: true,
         directEditDomains: resolvedDomains,
+        activeBuilder: "",
         ...(instruction
           ? {
               activeSpecialistTask: {
@@ -338,6 +413,7 @@ ${conversationContext}`,
         planDecision: "not_applicable" as const,
         directCanvasEdit: true,
         directEditDomains: resolvedDomains,
+        activeBuilder: "",
         ...(continuationInstruction
           ? {
               activeSpecialistTask: {
@@ -355,6 +431,7 @@ ${conversationContext}`,
       planDecision: "not_applicable" as const,
       directCanvasEdit: false,
       directEditDomains: [],
+      activeBuilder: "",
       activeSpecialistTask: null,
     };
   };

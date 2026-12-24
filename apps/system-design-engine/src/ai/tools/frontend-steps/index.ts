@@ -30,7 +30,7 @@ const FRONTEND_STEP_CONFIGURATORS: Record<string, FrontendStepConfigurator> = {
   state_mutation: configureStateMutationStep,
   hook_call: configureHookCallStep,
   define_hook: (step) => configureDefineHookStep(step),
-  browser_storage: (step) => configureBrowserStorageStep(step),
+  browser_storage: (step, ctx) => configureBrowserStorageStep(step, ctx),
   navigation: configureNavigationStep,
   transform: configureFrontendTransformStep,
   notification: (step) => configureNotificationStep(step),

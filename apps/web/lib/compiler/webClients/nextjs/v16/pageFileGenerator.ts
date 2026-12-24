@@ -63,6 +63,7 @@ import { generateApiClientFile } from "./apiClientTemplate";
 import { toPascalCase as toStorePascalCase } from "./storeGenerators";
 import { deriveRouteFileName, toPascalCase, toPascalServiceName } from "../../../utils";
 import { compileStudioTreeToFiles } from "./studioTreeCompiler";
+import { resolveEventTiming } from "./eventTiming";
 
 export interface GeneratePageAndComponentFilesParams {
   webClientNodes: BackendNode[];
@@ -1974,6 +1975,9 @@ export function generatePageAndComponentFiles({
       .join("\n");
 
     const hasParamWatcher = paramChangeActions.length > 0;
+    const needsLifecycleUseRef = paramChangeActions.some(
+      (a) => resolveEventTiming(a)?.mode === "throttle",
+    );
 
     // Page-level localHooks + hook-reference edges targeting this page
     const pageLocalHooks: HookItem[] = Array.isArray(node.data?.localHooks)
@@ -2033,6 +2037,10 @@ export function generatePageAndComponentFiles({
       pageHookHelperLines.push(...decl.helperLines);
       pageHookDeclLines.push(...decl.lines);
     });
+
+    if (needsLifecycleUseRef && !pageHookReactImports.includes("useRef")) {
+      pageHookReactImports.push("useRef");
+    }
 
     const extraPageCodeOptions = {
       importStatements: [

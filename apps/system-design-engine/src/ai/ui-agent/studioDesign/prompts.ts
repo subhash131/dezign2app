@@ -27,6 +27,7 @@ export function buildStudioSystemPrompt(params: {
   themeJson: string;
   sectionsSummaryJson: string;
   catalog: string;
+  omitCatalog?: boolean;
   historyText: string;
   mentionedText: string;
 }): string {
@@ -40,6 +41,7 @@ export function buildStudioSystemPrompt(params: {
     themeJson,
     sectionsSummaryJson,
     catalog,
+    omitCatalog,
     historyText,
     mentionedText,
   } = params;
@@ -69,7 +71,7 @@ ${sectionsSummaryJson}
 \`\`\`
 
 ${mentionedText}${historyText ? `### Recent Conversation\n${historyText}\n` : ""}
-${catalog}
+${omitCatalog ? "" : catalog}
 
 ### Operating Rules
 1. Use real tool calls to mutate the Studio tree — never claim an edit without calling a Studio tool and verifying \`"ok": true\` in the tool result.

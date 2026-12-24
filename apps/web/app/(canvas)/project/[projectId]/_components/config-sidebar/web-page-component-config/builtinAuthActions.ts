@@ -3,8 +3,8 @@ import type { UIEventItem, FrontendActionStepDraft } from "@workspace/canvas";
 export type BuiltinAuthActionKey =
   | "auth:signOut"
   | "auth:signInSocial"
-  | "auth:signInEmail"
-  | "auth:signUpEmail"
+  | "auth:signInWithEmail"
+  | "auth:signUpWithEmail"
   | "auth:setActiveOrg"
   | "auth:leaveOrg";
 
@@ -55,24 +55,24 @@ export const BUILTIN_AUTH_ACTIONS: BuiltinAuthActionOption[] = [
     stepsDescription: "POST /api/auth/sign-in/social",
   },
   {
-    key: "auth:signInEmail",
+    key: "auth:signInWithEmail",
     label: "Sign In with Email",
     subLabel: "Better Auth credentials email/password verification",
     method: "POST",
     url: "/api/auth/sign-in/email",
-    defaultActionName: "signInEmail",
+    defaultActionName: "signInWithEmail",
     event: "click",
     suggestedLabels: ["login", "sign in", "signin", "log in", "submit login"],
     defaultRedirect: "/",
     stepsDescription: "POST /api/auth/sign-in/email → Redirect to /",
   },
   {
-    key: "auth:signUpEmail",
+    key: "auth:signUpWithEmail",
     label: "Sign Up with Email",
     subLabel: "Better Auth new user registration",
     method: "POST",
     url: "/api/auth/sign-up/email",
-    defaultActionName: "signUpEmail",
+    defaultActionName: "signUpWithEmail",
     event: "click",
     suggestedLabels: ["register", "sign up", "signup", "create account", "get started", "join"],
     defaultRedirect: "/",
@@ -136,16 +136,16 @@ export function createBuiltinAuthAction(
         def.key === "auth:signOut"
           ? "signOut"
           : def.key === "auth:signInSocial"
-          ? "signInSocial"
-          : def.key === "auth:signInEmail"
-          ? "signInEmail"
-          : def.key === "auth:signUpEmail"
-          ? "signUpEmail"
-          : def.key === "auth:setActiveOrg"
-          ? "setActiveOrg"
-          : def.key === "auth:leaveOrg"
-          ? "leaveOrg"
-          : "signOut",
+            ? "signInSocial"
+            : def.key === "auth:signInWithEmail"
+              ? "signInWithEmail"
+              : def.key === "auth:signUpWithEmail"
+                ? "signUpWithEmail"
+                : def.key === "auth:setActiveOrg"
+                  ? "setActiveOrg"
+                  : def.key === "auth:leaveOrg"
+                    ? "leaveOrg"
+                    : "signOut",
       authOutputVariable: "authResult",
     },
   ];

@@ -49,6 +49,7 @@ import {
   browserStorageConvexDataValidator,
   stateStoreConvexDataValidator,
   webPageConvexDataValidator,
+  hookItemConvexValidator,
 } from "./validators/frontend";
 import { langgraphConvexDataValidator } from "./validators/langgraph";
 
@@ -97,7 +98,13 @@ const webRtcConvexValidator = zodToConvex(safeWebRtcNodeDataSchema);
 const langgraphStepConvexValidator = zodToConvex(langgraphStepDataSchema);
 const transformerConvexValidator = zodToConvex(transformerNodeDataSchema);
 const transformerRefConvexValidator = zodToConvex(transformerRefDataSchema);
-const hookConvexValidator = zodToConvex(hookNodeDataSchema);
+const baseHookNodeConvexValidator = zodToConvex(
+  hookNodeDataSchema.omit({ reactHooks: true }),
+);
+const hookConvexValidator = v.object({
+  ...baseHookNodeConvexValidator.fields,
+  reactHooks: v.optional(v.array(hookItemConvexValidator)),
+});
 const stateStoreZodConvexValidator = zodToConvex(stateStoreNodeDataSchema);
 const browserStorageZodConvexValidator = zodToConvex(browserStorageNodeDataSchema);
 
