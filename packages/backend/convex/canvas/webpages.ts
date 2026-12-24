@@ -544,6 +544,7 @@ export const syncWebPageSubResources = mutation({
     const sections = args.sections ?? [];
     for (let sIdx = 0; sIdx < sections.length; sIdx++) {
       const sec = sections[sIdx];
+      if (!sec) continue;
       seenSecIds.add(sec.id);
       const secPayload = {
         nodeId: args.nodeId,
@@ -594,7 +595,7 @@ export const syncWebPageSubResources = mutation({
       const bindings = sec.componentBindings ?? [];
       for (let bIdx = 0; bIdx < bindings.length; bIdx++) {
         const binding = bindings[bIdx];
-        if (!binding.id) continue;
+        if (!binding?.id) continue;
         seenBindIds.add(binding.id);
         const prevBind = bindById.get(binding.id);
         if (prevBind) {
