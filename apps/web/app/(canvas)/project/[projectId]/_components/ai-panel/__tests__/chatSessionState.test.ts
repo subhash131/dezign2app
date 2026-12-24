@@ -756,4 +756,232 @@ describe("useCanvasAiAssistant session isolation", () => {
       content: "### Design: Recovered",
     });
   });
+
+  it("stacks follow-up messages in waiting mode during generation and runs them sequentially after completion", async () => {
+    const streams: Array<ReturnType<typeof createControllableNdjsonStream>> = [];
+
+    global.fetch = vi.fn().mockImplementation((_url, init?: RequestInit) => {
+      const ctrl = createControllableNdjsonStream(init?.signal ?? undefined);
+      streams.push(ctrl);
+      return Promise.resolve(
+        new Response(ctrl.stream, {
+          status: 200,
+          headers: { "Content-Type": "application/x-ndjson" },
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const chatQ = "chat_queue" as Id<"project_chats">;
+    const chatOther = "chat_other" as Id<"project_chats">;
+    const addMessage = vi.fn().mockResolvedValue("msg_id");
+    const createChat = vi.fn();
+    const updateChatTitleMutation = vi.fn().mockResolvedValue(null);
+
+    const { result, rerender } = renderHook(
+      (props: { activeChatId: Id<"project_chats">; activeSessionKey: string }) =>
+        useCanvasAiAssistant({
+          projectId: "proj_1",
+          activeChatId: props.activeChatId,
+          activeSessionKey: props.activeSessionKey,
+          setActiveChatId: vi.fn(),
+          convexMessages: [],
+          persistedMessages: [],
+          createChat,
+          addMessage,
+          updateChatTitleMutation,
+        }),
+      {
+        initialProps: {
+          activeChatId: chatQ,
+          activeSessionKey: chatQ as string,
+        },
+      },
+    );
+
+    // Start first request
+    act(() => {
+      result.current.setInput("Step 1: Add auth");
+    });
+    await act(async () => {
+      void result.current.handleSubmit();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.queuedMessages).toEqual([]);
+
+    // Queue two follow-up messages while Step 1 is still streaming
+    act(() => {
+      result.current.setInput("Step 2: Add billing");
+    });
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+
+    act(() => {
+      result.current.setInput("Step 3: Add notifications");
+    });
+    await act(async () => {
+      await result.current.handleSubmit();
+    });
+
+    // Neither queued message should have started fetching yet
+    expect(streams).toHaveLength(1);
+    expect(result.current.input).toBe("");
+    expect(result.current.queuedMessages.map((q) => q.content)).toEqual([
+      "Step 2: Add billing",
+      "Step 3: Add notifications",
+    ]);
+
+    // Switching to another chat isolates the queue
+    rerender({ activeChatId: chatOther, activeSessionKey: chatOther });
+    expect(result.current.queuedMessages).toEqual([]);
+    rerender({ activeChatId: chatQ, activeSessionKey: chatQ });
+    expect(result.current.queuedMessages).toHaveLength(2);
+
+    // Complete Step 1 -> Step 2 should pop and start automatically
+    await act(async () => {
+      streams[0]!.pushLine({ type: "text", content: "Auth ready" });
+      streams[0]!.close();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(streams).toHaveLength(2));
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.queuedMessages.map((q) => q.content)).toEqual([
+      "Step 3: Add notifications",
+    ]);
+    expect(addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: chatQ,
+        role: "user",
+        content: "Step 2: Add billing",
+      }),
+    );
+
+    // Complete Step 2 -> Step 3 should pop and start automatically
+    await act(async () => {
+      streams[1]!.pushLine({ type: "text", content: "Billing ready" });
+      streams[1]!.close();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(streams).toHaveLength(3));
+    expect(result.current.queuedMessages).toEqual([]);
+    expect(addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: chatQ,
+        role: "user",
+        content: "Step 3: Add notifications",
+      }),
+    );
+
+    // Complete Step 3 -> session finishes cleanly
+    await act(async () => {
+      streams[2]!.pushLine({ type: "text", content: "Notifications ready" });
+      streams[2]!.close();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.queuedMessages).toEqual([]);
+  });
+
+  it("pauses remaining queued messages on Stop and supports remove, clear, and manual resume", async () => {
+    const streams: Array<ReturnType<typeof createControllableNdjsonStream>> = [];
+
+    global.fetch = vi.fn().mockImplementation((_url, init?: RequestInit) => {
+      const ctrl = createControllableNdjsonStream(init?.signal ?? undefined);
+      streams.push(ctrl);
+      return Promise.resolve(
+        new Response(ctrl.stream, {
+          status: 200,
+          headers: { "Content-Type": "application/x-ndjson" },
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const chatStop = "chat_stop_q" as Id<"project_chats">;
+    const addMessage = vi.fn().mockResolvedValue("msg_id");
+
+    const { result } = renderHook(() =>
+      useCanvasAiAssistant({
+        projectId: "proj_1",
+        activeChatId: chatStop,
+        activeSessionKey: chatStop,
+        setActiveChatId: vi.fn(),
+        convexMessages: [],
+        persistedMessages: [],
+        createChat: vi.fn(),
+        addMessage,
+        updateChatTitleMutation: vi.fn().mockResolvedValue(null),
+      }),
+    );
+
+    act(() => {
+      result.current.setInput("Initial run");
+    });
+    await act(async () => {
+      void result.current.handleSubmit();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+    await act(async () => {
+      await result.current.handleSubmit(undefined, "Queued A");
+      await result.current.handleSubmit(undefined, "Queued B");
+      await result.current.handleSubmit(undefined, "Queued C");
+    });
+
+    expect(result.current.queuedMessages).toHaveLength(3);
+
+    // Remove middle queued item
+    const middleId = result.current.queuedMessages[1]!.id;
+    act(() => {
+      result.current.removeQueuedMessage(middleId);
+    });
+    expect(result.current.queuedMessages.map((q) => q.content)).toEqual([
+      "Queued A",
+      "Queued C",
+    ]);
+
+    // Stop active run -> remaining queued items stay waiting without auto-firing
+    await act(async () => {
+      result.current.handleStop();
+      await Promise.resolve();
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(streams).toHaveLength(1);
+    expect(result.current.queuedMessages.map((q) => q.content)).toEqual([
+      "Queued A",
+      "Queued C",
+    ]);
+
+    // Manually resume queue
+    await act(async () => {
+      result.current.runQueuedMessages();
+      await Promise.resolve();
+    });
+
+    await vi.waitFor(() => expect(streams).toHaveLength(2));
+    expect(result.current.queuedMessages.map((q) => q.content)).toEqual([
+      "Queued C",
+    ]);
+
+    // Clear remaining queue
+    act(() => {
+      result.current.clearQueuedMessages();
+    });
+    expect(result.current.queuedMessages).toEqual([]);
+
+    await act(async () => {
+      streams[1]!.close();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(streams).toHaveLength(2);
+  });
 });
