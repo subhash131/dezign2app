@@ -13,6 +13,7 @@ import {
   UIEventItem,
   areSectionsComponentBindingsEqual,
   ensureLayoutHasChildrenSlot,
+  findEnclosingSectionId,
   flattenStudioTreeToRecords,
   getWebPageTypeMismatches,
   projectStudioTreeToSectionBindings,
@@ -80,6 +81,9 @@ export function useStudioPersistence({
   const [localStudioDocs, setLocalStudioDocs] = useState<
     Record<string, StudioDocumentRecord>
   >({});
+  const [localSectionsByTarget, setLocalSectionsByTarget] = useState<
+    Record<string, { sections: PageSection[]; baseNodeSectionsRef: unknown }>
+  >({});
 
   const studioDocsMap = useMemo(() => {
     const merged = buildStudioDocsMap(dbStudioDocs, dbStudioNodes);
@@ -95,10 +99,22 @@ export function useStudioPersistence({
   const studioDocsMapRef = useRef<Record<string, StudioDocumentRecord>>({});
   studioDocsMapRef.current = studioDocsMap;
 
-  const effectiveAllNodes = useMemo(
-    () => mergeStudioDocumentsIntoNodes(allNodes, studioDocsMap),
-    [allNodes, studioDocsMap],
-  );
+  const effectiveAllNodes = useMemo(() => {
+    const merged = mergeStudioDocumentsIntoNodes(allNodes, studioDocsMap);
+    if (Object.keys(localSectionsByTarget).length === 0) return merged;
+    return merged.map((n) => {
+      const localSec = localSectionsByTarget[n.id];
+      if (!localSec) return n;
+      if (n.data?.sections !== localSec.baseNodeSectionsRef) return n;
+      return {
+        ...n,
+        data: {
+          ...n.data,
+          sections: localSec.sections,
+        },
+      };
+    });
+  }, [allNodes, studioDocsMap, localSectionsByTarget]);
   const effectiveWebAppNode = useMemo(() => {
     if (webAppNode) {
       return effectiveAllNodes.find((n) => n.id === webAppNode.id) || webAppNode;
@@ -162,6 +178,7 @@ export function useStudioPersistence({
       lastProjectedSignatureByTargetRef.current = {};
       reconciledSectionsTsByTargetRef.current = {};
       setLocalStudioDocs({});
+      setLocalSectionsByTarget({});
     }
   }, [externalStudioSyncVersion]);
 
@@ -246,6 +263,26 @@ export function useStudioPersistence({
     [activeTargetNode.data?.sections],
   );
 
+  const selectedEnclosingSectionId = useMemo(() => {
+    if (isLayoutTarget) {
+      return (
+        activeSections.find((s) => !s.name?.toLowerCase().includes("children"))?.id ??
+        null
+      );
+    }
+    if (selectedNodeId) {
+      const matched = findEnclosingSectionId(studioRoot, selectedNodeId);
+      if (matched) return matched;
+    }
+    const hasAnySectionFrames = studioRoot.children.some(
+      (c) => c.nodeType === "frame" && Boolean(c.sectionId),
+    );
+    if (!hasAnySectionFrames && activeSections.length === 1) {
+      return activeSections[0]!.id;
+    }
+    return null;
+  }, [isLayoutTarget, activeSections, selectedNodeId, studioRoot]);
+
   const studioCatalog = useMemo(
     () =>
       resolveStudioDataAndFunctionCatalog({
@@ -256,6 +293,7 @@ export function useStudioPersistence({
         sections: activeSections,
         studioRoot,
         appRouterEntries,
+        targetSectionId: selectedEnclosingSectionId,
       }),
     [
       activeTargetNode,
@@ -265,6 +303,7 @@ export function useStudioPersistence({
       activeSections,
       studioRoot,
       appRouterEntries,
+      selectedEnclosingSectionId,
     ],
   );
 
@@ -504,33 +543,13 @@ export function useStudioPersistence({
   ]);
 
   const resolveTargetSectionIdForSelection = useCallback((): string | null => {
-    if (selectedNodeId) {
-      const findEnclosingSectionId = (frame: StudioFrameNode, curSecId?: string): string | null => {
-        const nextSecId = frame.sectionId || curSecId;
-        if (frame.id === selectedNodeId) return nextSecId || null;
-        for (const child of frame.children) {
-          if (child.id === selectedNodeId) return nextSecId || null;
-          if (child.nodeType === "frame") {
-            const found = findEnclosingSectionId(child, nextSecId);
-            if (found) return found;
-          } else if (child.nodeType === "component" && child.slots) {
-            for (const slot of Object.values(child.slots)) {
-              const found = findEnclosingSectionId(slot, nextSecId);
-              if (found) return found;
-            }
-          }
-        }
-        return null;
-      };
-      const matched = findEnclosingSectionId(studioRoot);
-      if (matched) return matched;
-    }
+    if (selectedEnclosingSectionId) return selectedEnclosingSectionId;
     return (
       (isLayoutTarget
         ? activeSections.find((s) => !s.name?.toLowerCase().includes("children"))
         : activeSections[0])?.id || null
     );
-  }, [selectedNodeId, studioRoot, isLayoutTarget, activeSections]);
+  }, [selectedEnclosingSectionId, isLayoutTarget, activeSections]);
 
   const handleEnsureStateSubscribed = useCallback(
     (opt: StudioCatalogDataOption) => {
@@ -618,10 +637,16 @@ export function useStudioPersistence({
         };
       });
 
+      const updatedAt = Date.now();
       const nextMeta = {
         ...(storeNode?.data?.metadata || activeTargetNode.data?.metadata || {}),
-        sectionsUpdatedAt: Date.now(),
+        sectionsUpdatedAt: updatedAt,
       };
+      const baseNodeSectionsRef = allNodes.find((n) => n.id === targetId)?.data?.sections;
+      setLocalSectionsByTarget((prev) => ({
+        ...prev,
+        [targetId]: { sections: nextSections, baseNodeSectionsRef },
+      }));
       if (storeNode) {
         storeState.updateNode(targetId, {
           data: {
@@ -641,10 +666,44 @@ export function useStudioPersistence({
       activeTargetNode.id,
       activeTargetNode.data?.metadata,
       activeSections,
+      allNodes,
       resolveTargetSectionIdForSelection,
       patchNodeData,
       projectId,
     ],
+  );
+
+  const handleUpdateSections = useCallback(
+    (nextSections: PageSection[]) => {
+      const targetId = activeTargetNode.id;
+      const storeState = useBackendCanvasStore.getState();
+      const storeNode = storeState.nodes.find((n) => n.id === targetId);
+      const updatedAt = Date.now();
+      const nextMeta = {
+        ...(storeNode?.data?.metadata || activeTargetNode.data?.metadata || {}),
+        sectionsUpdatedAt: updatedAt,
+      };
+      const baseNodeSectionsRef = allNodes.find((n) => n.id === targetId)?.data?.sections;
+      setLocalSectionsByTarget((prev) => ({
+        ...prev,
+        [targetId]: { sections: nextSections, baseNodeSectionsRef },
+      }));
+      if (storeNode) {
+        storeState.updateNode(targetId, {
+          data: {
+            ...storeNode.data,
+            sections: nextSections,
+            metadata: nextMeta,
+          },
+        });
+      }
+      void patchNodeData({
+        projectId: projectId as Id<"projects">,
+        nodeId: targetId,
+        patch: { sections: nextSections, metadata: nextMeta },
+      }).catch(() => {});
+    },
+    [activeTargetNode.id, activeTargetNode.data?.metadata, allNodes, patchNodeData, projectId],
   );
 
   const handleCreateSectionAction = useCallback(
@@ -679,10 +738,16 @@ export function useStudioPersistence({
           ? { ...sec, actions: [...(sec.actions || []), newAction] }
           : sec,
       );
+      const updatedAt = Date.now();
       const nextMeta = {
         ...(storeNode?.data?.metadata || activeTargetNode.data?.metadata || {}),
-        sectionsUpdatedAt: Date.now(),
+        sectionsUpdatedAt: updatedAt,
       };
+      const baseNodeSectionsRef = allNodes.find((n) => n.id === targetId)?.data?.sections;
+      setLocalSectionsByTarget((prev) => ({
+        ...prev,
+        [targetId]: { sections: nextSections, baseNodeSectionsRef },
+      }));
       if (storeNode) {
         storeState.updateNode(targetId, {
           data: {
@@ -703,6 +768,7 @@ export function useStudioPersistence({
       activeTargetNode.id,
       activeTargetNode.data?.metadata,
       activeSections,
+      allNodes,
       resolveTargetSectionIdForSelection,
       patchNodeData,
       projectId,
@@ -866,6 +932,7 @@ export function useStudioPersistence({
     handleRedo,
     persistStudioRoot,
     handleEnsureStateSubscribed,
+    handleUpdateSections,
     handleCreateSectionAction,
     handleSaveCustomComponent,
     handleUpdateThemeTokens,

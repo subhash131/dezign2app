@@ -4,6 +4,7 @@ import React from "react";
 import {
   formatVisibilityRuleBadge,
   type PageSection,
+  type RealtimeConnection,
   type SectionTypeMismatch,
   type StackTier,
   type StudioFrameNode,
@@ -14,6 +15,9 @@ import {
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Badge } from "@workspace/ui/components/badge";
+import { Switch } from "@workspace/ui/components/switch";
+import { Button } from "@workspace/ui/components/button";
+import { Database, Repeat, Settings2, Sparkles } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -34,14 +38,19 @@ import { InspectorSelect } from "./InspectorSelect";
 interface InspectorDataTabProps {
   selectedNode: StudioNode;
   studioRoot?: StudioFrameNode;
+  isRootNode?: boolean;
   sections: PageSection[];
   appRouterEntries: AppRouterTreeEntry[];
   catalog?: StudioDataAndFunctionCatalog;
+  realtimeConnections?: RealtimeConnection[];
   typeMismatches?: SectionTypeMismatch[];
   previewStateValues?: Record<string, unknown>;
   onChangePreviewStateValue?: (stateName: string, value: unknown) => void;
   onEnsureStateSubscribed?: (opt: StudioCatalogDataOption) => void;
   onCreateSectionAction?: (name: string, event: string) => UIEventItem | null;
+  onEditActionFlow?: (actionId: string) => void;
+  onOpenDataAndActions?: (subTab: "data" | "actions") => void;
+  onOpenGenerateFromEndpoint?: () => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
   onSelectNode?: (nodeId: string, options?: { toggle?: boolean }) => void;
 }
@@ -51,14 +60,19 @@ const CUSTOM_VAR_VALUE = "__custom__";
 export function InspectorDataTab({
   selectedNode,
   studioRoot,
+  isRootNode = false,
   sections,
   appRouterEntries,
   catalog,
+  realtimeConnections = [],
   typeMismatches = [],
   previewStateValues,
   onChangePreviewStateValue,
   onEnsureStateSubscribed,
   onCreateSectionAction,
+  onEditActionFlow,
+  onOpenDataAndActions,
+  onOpenGenerateFromEndpoint,
   onUpdateNode,
   onSelectNode,
 }: InspectorDataTabProps) {
@@ -108,19 +122,185 @@ export function InspectorDataTab({
         </div>
       )}
 
-      {selectedNode.nodeType === "component" && (
+      {selectedNode.nodeType === "component" ? (
         <StudioBindingInspector
           selectedNode={selectedNode}
           studioRoot={studioRoot}
           sections={sections}
           appRouterEntries={appRouterEntries}
           catalog={catalog}
+          realtimeConnections={realtimeConnections}
           typeMismatches={typeMismatches}
           onEnsureStateSubscribed={onEnsureStateSubscribed}
           onCreateSectionAction={onCreateSectionAction}
+          onEditActionFlow={onEditActionFlow}
+          onOpenDataAndActions={onOpenDataAndActions}
           onUpdateNode={onUpdateNode}
           onSelectNode={onSelectNode}
         />
+      ) : (
+        (onOpenDataAndActions || onOpenGenerateFromEndpoint) && (
+          <div className="space-y-1.5 rounded-md border border-border/60 bg-background/40 p-2">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              Page Data &amp; Actions
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {onOpenDataAndActions && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2 text-[10px] gap-1 flex-1"
+                    onClick={() => onOpenDataAndActions("data")}
+                  >
+                    <Database className="w-3 h-3 text-cyan-500" />
+                    <span>State &amp; Stores</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2 text-[10px] gap-1 flex-1"
+                    onClick={() => onOpenDataAndActions("actions")}
+                  >
+                    <Settings2 className="w-3 h-3 text-amber-500" />
+                    <span>Actions</span>
+                  </Button>
+                </>
+              )}
+              {onOpenGenerateFromEndpoint && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-[10px] gap-1 w-full border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20"
+                  onClick={onOpenGenerateFromEndpoint}
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Generate Form from Endpoint</span>
+                </Button>
+              )}
+            </div>
+          </div>
+        )
+      )}
+
+      {/* Array Repeat (.map) for non-root containers & elements */}
+      {!isRootNode && selectedNode.nodeType !== "children-slot" && (
+        <div className="space-y-2 pt-2 border-t border-border/50">
+          <div className="flex items-center justify-between gap-2">
+            <Label className="text-[11px] font-semibold flex items-center gap-1.5">
+              <Repeat className="w-3 h-3 text-emerald-500" />
+              <span>Repeat (.map)</span>
+            </Label>
+            <Switch
+              checked={Boolean(selectedNode.repeat?.enabled)}
+              onCheckedChange={(checked) =>
+                onUpdateNode(selectedNode.id, {
+                  repeat: checked
+                    ? {
+                        enabled: true,
+                        arrayStateName:
+                          selectedNode.repeat?.arrayStateName ||
+                          dataOptions[0]?.stateName ||
+                          "items",
+                        itemAlias: selectedNode.repeat?.itemAlias || "item",
+                      }
+                    : undefined,
+                })
+              }
+            />
+          </div>
+
+          {selectedNode.repeat?.enabled && (
+            <div className="space-y-1.5">
+              {dataOptions.length > 0 && (
+                <Select
+                  value={
+                    dataOptions.find(
+                      (d) => d.stateName === selectedNode.repeat?.arrayStateName,
+                    )?.id || CUSTOM_VAR_VALUE
+                  }
+                  onValueChange={(key) => {
+                    if (key === CUSTOM_VAR_VALUE) return;
+                    const opt = dataOptions.find((d) => d.id === key);
+                    if (!opt) return;
+                    if (!opt.alreadySubscribed) {
+                      onEnsureStateSubscribed?.(opt);
+                    }
+                    onUpdateNode(selectedNode.id, {
+                      repeat: {
+                        ...selectedNode.repeat!,
+                        arrayStateName: opt.stateName,
+                      },
+                    });
+                  }}
+                >
+                  <SelectTrigger className="h-7 text-xs bg-background">
+                    <SelectValue placeholder="Pick array state, store, or hook..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={CUSTOM_VAR_VALUE} className="text-xs text-muted-foreground">
+                      Custom array variable...
+                    </SelectItem>
+                    {(() => {
+                      const groups = new Map<string, StudioCatalogDataOption[]>();
+                      for (const opt of dataOptions) {
+                        const arr = groups.get(opt.group) || [];
+                        arr.push(opt);
+                        groups.set(opt.group, arr);
+                      }
+                      return Array.from(groups.entries()).map(([grpName, items]) => (
+                        <SelectGroup key={grpName}>
+                          <SelectLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                            {grpName}
+                          </SelectLabel>
+                          {items.map((opt) => (
+                            <SelectItem key={opt.id} value={opt.id} className="text-xs">
+                              {opt.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      ));
+                    })()}
+                  </SelectContent>
+                </Select>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <Input
+                  value={selectedNode.repeat.arrayStateName || ""}
+                  onChange={(e) =>
+                    onUpdateNode(selectedNode.id, {
+                      repeat: {
+                        ...selectedNode.repeat!,
+                        arrayStateName: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="items"
+                  aria-label="Repeat array state name"
+                  className="h-7 text-xs font-mono"
+                />
+                <Input
+                  value={selectedNode.repeat.itemAlias || "item"}
+                  onChange={(e) =>
+                    onUpdateNode(selectedNode.id, {
+                      repeat: {
+                        ...selectedNode.repeat!,
+                        itemAlias: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="item"
+                  aria-label="Repeat item alias"
+                  className="h-7 text-xs font-mono"
+                />
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Conditional Rendering */}

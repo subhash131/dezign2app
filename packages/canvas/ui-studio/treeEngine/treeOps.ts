@@ -132,15 +132,56 @@ export function insertStudioNode(
   });
 }
 
+export function isSectionContainerFrame(node: StudioNode | null | undefined): boolean {
+  return Boolean(node && node.nodeType === "frame" && Boolean(node.sectionId));
+}
+
+export function containsSectionContainerFrame(node: StudioNode): boolean {
+  if (isSectionContainerFrame(node)) return true;
+  if (node.nodeType === "frame") {
+    return node.children.some(containsSectionContainerFrame);
+  }
+  if (node.nodeType === "component" && node.slots) {
+    return Object.values(node.slots).some(containsSectionContainerFrame);
+  }
+  return false;
+}
+
+export function findEnclosingSectionId(
+  root: StudioNode,
+  targetId: string,
+  curSectionId?: string,
+): string | null {
+  const activeSecId =
+    root.nodeType === "frame" && root.sectionId ? root.sectionId : curSectionId;
+  if (root.id === targetId) return activeSecId ?? null;
+  if (root.nodeType === "frame") {
+    for (const child of root.children) {
+      const found = findEnclosingSectionId(child, targetId, activeSecId);
+      if (found !== null) return found;
+    }
+  } else if (root.nodeType === "component" && root.slots) {
+    for (const slotFrame of Object.values(root.slots)) {
+      const found = findEnclosingSectionId(slotFrame, targetId, activeSecId);
+      if (found !== null) return found;
+    }
+  }
+  return null;
+}
+
 export function deleteStudioNode(
   root: StudioFrameNode,
   nodeId: string,
-  options?: { protectChildrenSlot?: boolean },
+  options?: { protectChildrenSlot?: boolean; allowDeleteSectionFrame?: boolean },
 ): StudioFrameNode {
   if (root.id === nodeId) return root;
 
+  const target = findStudioNodeById(root, nodeId);
+  if (!options?.allowDeleteSectionFrame && target && containsSectionContainerFrame(target)) {
+    return root;
+  }
+
   if (options?.protectChildrenSlot) {
-    const target = findStudioNodeById(root, nodeId);
     if (target?.nodeType === "children-slot" && countChildrenSlots(root) <= 1) {
       return root;
     }
@@ -256,7 +297,7 @@ export function duplicateStudioNode(
 ): { root: StudioFrameNode; duplicatedId: string | null } {
   if (root.id === nodeId) return { root, duplicatedId: null };
   const target = findStudioNodeById(root, nodeId);
-  if (!target || target.nodeType === "children-slot") {
+  if (!target || target.nodeType === "children-slot" || isSectionContainerFrame(target)) {
     return { root, duplicatedId: null };
   }
   const parentInfo = findParentFrame(root, nodeId);
@@ -463,7 +504,7 @@ export function unwrapStudioFrame(
   const parentInfo = findParentFrame(root, frameId);
   if (!parentInfo) return root;
   const target = parentInfo.parent.children[parentInfo.index];
-  if (!target || target.nodeType !== "frame") return root;
+  if (!target || target.nodeType !== "frame" || isSectionContainerFrame(target)) return root;
 
   return updateStudioNodeById(root, parentInfo.parent.id, (p) => {
     if (p.nodeType !== "frame") return p;

@@ -9,13 +9,16 @@ import {
   parsePageRoute,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { Palette, SlidersHorizontal } from "lucide-react";
+import { Database, Palette, SlidersHorizontal } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import { StudioLeftPanel } from "./StudioLeftPanel";
 import { StudioDesignStage } from "./StudioDesignStage";
 import { StudioRightInspector } from "./StudioRightInspector";
 import { StudioThemeSidebar } from "./StudioThemeSidebar";
+import { StudioDataAndActionsPanel } from "./StudioDataAndActionsPanel";
+import { StudioActionFlowDialog } from "./StudioActionFlowDialog";
 import { CustomComponentDialog } from "./CustomComponentDialog";
+import { GenerateFormFromEndpointDialog } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/web-page-component-config";
 import type { ActiveStudioDrag } from "./studioInteractions";
 import {
   LEFT_SIDEBAR_DEFAULT_WIDTH,
@@ -107,7 +110,14 @@ export function WebpageStudioWorkspace({
   // Sidebar & dialog UI state
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
-  const [rightSidebarMode, setRightSidebarMode] = useState<"inspector" | "theme">("inspector");
+  const [rightSidebarMode, setRightSidebarMode] = useState<"inspector" | "logic" | "theme">("inspector");
+  const [logicSubTab, setLogicSubTab] = useState<"data" | "actions">("data");
+  const [requestedInspectorTab, setRequestedInspectorTab] = useState<
+    { tab: "style" | "data" | "motion"; version: number } | undefined
+  >(undefined);
+  const [editingActionId, setEditingActionId] = useState<string | null>(null);
+  const [generateEndpointOpen, setGenerateEndpointOpen] = useState(false);
+  const [generateEndpointSectionId, setGenerateEndpointSectionId] = useState<string | undefined>(undefined);
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(LEFT_SIDEBAR_DEFAULT_WIDTH);
   const [rightSidebarWidth, setRightSidebarWidth] = useState(RIGHT_SIDEBAR_DEFAULT_WIDTH);
   const [customModalOpen, setCustomModalOpen] = useState(false);
@@ -171,10 +181,46 @@ export function WebpageStudioWorkspace({
     handleRedo,
     persistStudioRoot,
     handleEnsureStateSubscribed,
+    handleUpdateSections,
     handleCreateSectionAction,
     handleSaveCustomComponent,
     handleUpdateThemeTokens,
   } = persistence;
+
+  const editingAction = useMemo(
+    () =>
+      editingActionId
+        ? activeSections
+            .flatMap((s) => s.actions || [])
+            .find((a) => a.id === editingActionId) ?? null
+        : null,
+    [editingActionId, activeSections],
+  );
+
+  const openGenerateFromEndpoint = useCallback(
+    (sectionId?: string) => {
+      if (sectionId) {
+        setGenerateEndpointSectionId(sectionId);
+      } else if (activeSections.length > 0) {
+        setGenerateEndpointSectionId(activeSections[0]!.id);
+      } else {
+        const defaultSec = {
+          id: `sec-${Date.now()}`,
+          name: "Main",
+          renderMode: "client" as const,
+          loadStrategy: "eager" as const,
+          actions: [],
+          states: [],
+          stateObjects: [],
+          componentBindings: [],
+        };
+        handleUpdateSections([defaultSec]);
+        setGenerateEndpointSectionId(defaultSec.id);
+      }
+      setGenerateEndpointOpen(true);
+    },
+    [activeSections, handleUpdateSections],
+  );
 
   const selectedNodeId = selectedNodeIds[selectedNodeIds.length - 1] ?? studioRoot.id;
   const setSelectedNodeId = useCallback(
@@ -492,6 +538,15 @@ export function WebpageStudioWorkspace({
           onMoveNode={treeMutations.handleMoveNode}
           onOpenOverlay={(nId) => setActiveOverlayNodeId(nId)}
           onCloseOverlay={() => setActiveOverlayNodeId(null)}
+          onInspectNodeData={(nId) => {
+            handleSelectNode(nId);
+            setRightSidebarMode("inspector");
+            setRightSidebarCollapsed(false);
+            setRequestedInspectorTab((prev) => ({
+              tab: "data",
+              version: (prev?.version ?? 0) + 1,
+            }));
+          }}
           onNavigateRoute={handleNavigateRoute}
         />
 
@@ -507,26 +562,39 @@ export function WebpageStudioWorkspace({
           onWidthChange={setRightSidebarWidth}
         >
           <div className="w-full h-full flex flex-col overflow-hidden">
-            {effectiveWebAppNode && (
-              <div className="px-2 py-1.5 border-b border-sidebar-border bg-sidebar/95 flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setRightSidebarMode("inspector")}
-                  className={cn(
-                    "flex-1 flex items-center justify-center gap-1.5 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors",
-                    rightSidebarMode === "inspector"
-                      ? "bg-background text-foreground shadow-xs border border-border/60"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <SlidersHorizontal className="w-3 h-3" />
-                  <span>Inspector</span>
-                </button>
+            <div className="px-2 py-1.5 border-b border-sidebar-border bg-sidebar/95 flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setRightSidebarMode("inspector")}
+                className={cn(
+                  "flex-1 flex items-center justify-center gap-1 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors",
+                  rightSidebarMode === "inspector"
+                    ? "bg-background text-foreground shadow-xs border border-border/60"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>Inspector</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightSidebarMode("logic")}
+                className={cn(
+                  "flex-1 flex items-center justify-center gap-1 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors",
+                  rightSidebarMode === "logic"
+                    ? "bg-background text-foreground shadow-xs border border-border/60"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Database className="w-3 h-3" />
+                <span>Data &amp; Actions</span>
+              </button>
+              {effectiveWebAppNode && (
                 <button
                   type="button"
                   onClick={() => setRightSidebarMode("theme")}
                   className={cn(
-                    "flex-1 flex items-center justify-center gap-1.5 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors",
+                    "flex-1 flex items-center justify-center gap-1 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors",
                     rightSidebarMode === "theme"
                       ? "bg-background text-foreground shadow-xs border border-border/60"
                       : "text-muted-foreground hover:text-foreground",
@@ -535,8 +603,8 @@ export function WebpageStudioWorkspace({
                   <Palette className="w-3 h-3" />
                   <span>App Theme</span>
                 </button>
-              </div>
-            )}
+              )}
+            </div>
 
             {rightSidebarMode === "theme" && effectiveWebAppNode ? (
               <StudioThemeSidebar
@@ -551,6 +619,30 @@ export function WebpageStudioWorkspace({
                 }}
                 onUpdateThemeTokens={handleUpdateThemeTokens}
               />
+            ) : rightSidebarMode === "logic" ? (
+              <StudioDataAndActionsPanel
+                className="w-full flex-1 min-h-0 border-l-0"
+                nodeId={activeTargetNode.id}
+                sections={activeSections}
+                selectedNodeId={selectedNodeId}
+                selectedNode={selectedNode}
+                studioRoot={studioRoot}
+                isLayoutTarget={isLayoutTarget}
+                initialSubTab={logicSubTab}
+                onUpdateSections={handleUpdateSections}
+                onUpdateNode={treeMutations.handleUpdateNode}
+                onEditActionFlow={(actionId) => setEditingActionId(actionId)}
+                onOpenGenerateFromEndpoint={(sectionId) =>
+                  openGenerateFromEndpoint(sectionId)
+                }
+                onOpenComponentInspector={() => {
+                  setRightSidebarMode("inspector");
+                  setRequestedInspectorTab((prev) => ({
+                    tab: "data",
+                    version: (prev?.version ?? 0) + 1,
+                  }));
+                }}
+              />
             ) : (
               <StudioRightInspector
                 className="w-full flex-1 min-h-0"
@@ -562,8 +654,10 @@ export function WebpageStudioWorkspace({
                 sections={activeSections}
                 appRouterEntries={appRouterEntries}
                 catalog={studioCatalog}
+                realtimeConnections={activeTargetNode.data?.realtimeConnections || []}
                 typeMismatches={pageTypeMismatches}
                 previewStateValues={preview.previewStateValues}
+                requestedTab={requestedInspectorTab}
                 onChangePreviewStateValue={(stateName, val) =>
                   preview.setPreviewStateValues((prev) => {
                     const next = { ...prev };
@@ -574,6 +668,13 @@ export function WebpageStudioWorkspace({
                 }
                 onEnsureStateSubscribed={handleEnsureStateSubscribed}
                 onCreateSectionAction={handleCreateSectionAction}
+                onEditActionFlow={(actionId) => setEditingActionId(actionId)}
+                onOpenDataAndActions={(sub) => {
+                  setLogicSubTab(sub);
+                  setRightSidebarMode("logic");
+                  setRightSidebarCollapsed(false);
+                }}
+                onOpenGenerateFromEndpoint={() => openGenerateFromEndpoint()}
                 onSelectNode={handleSelectNode}
                 onUpdateNode={treeMutations.handleUpdateNode}
                 onDeleteNode={treeMutations.handleDeleteNode}
@@ -592,6 +693,24 @@ export function WebpageStudioWorkspace({
           </div>
         </ResizableStudioSidebar>
       </div>
+
+      <StudioActionFlowDialog
+        open={Boolean(editingAction)}
+        onOpenChange={(open) => {
+          if (!open) setEditingActionId(null);
+        }}
+        nodeId={activeTargetNode.id}
+        action={editingAction}
+      />
+
+      {generateEndpointOpen && (
+        <GenerateFormFromEndpointDialog
+          open={generateEndpointOpen}
+          onOpenChange={setGenerateEndpointOpen}
+          nodeId={activeTargetNode.id}
+          sectionId={generateEndpointSectionId}
+        />
+      )}
 
       <CustomComponentDialog
         open={customModalOpen}

@@ -5,6 +5,7 @@ import {
   ComponentPropMappings,
   PageSection,
   PrimitivePropDescriptor,
+  RealtimeConnection,
   SectionTypeMismatch,
   StudioBindingSource,
   StudioCollectionOption,
@@ -17,6 +18,7 @@ import {
   UIEventItem,
   createStudioSlotFrame,
   findEnclosingRepeatConfigs,
+  findEnclosingSectionId,
   getPrimitiveBindingSchema,
   resolveNodeBinding,
 } from "@workspace/canvas";
@@ -38,7 +40,7 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { Badge } from "@workspace/ui/components/badge";
-import { AlertCircle, Box, Plus, Trash2, Wand2 } from "lucide-react";
+import { AlertCircle, Box, Database, Plus, Settings2, Trash2, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppRouterTreeEntry } from "./studioLayoutUtils";
 import type {
@@ -450,9 +452,12 @@ interface StudioBindingInspectorProps {
   sections: PageSection[];
   appRouterEntries: AppRouterTreeEntry[];
   catalog?: StudioDataAndFunctionCatalog;
+  realtimeConnections?: RealtimeConnection[];
   typeMismatches?: SectionTypeMismatch[];
   onEnsureStateSubscribed?: (opt: StudioCatalogDataOption) => void;
   onCreateSectionAction?: (name: string, event: string) => UIEventItem | null;
+  onEditActionFlow?: (actionId: string) => void;
+  onOpenDataAndActions?: (subTab: "data" | "actions") => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
   onSelectNode?: (nodeId: string) => void;
 }
@@ -463,22 +468,48 @@ export function StudioBindingInspector({
   sections,
   appRouterEntries,
   catalog,
+  realtimeConnections = [],
   typeMismatches = [],
   onEnsureStateSubscribed,
   onCreateSectionAction,
+  onEditActionFlow,
+  onOpenDataAndActions,
   onUpdateNode,
   onSelectNode,
 }: StudioBindingInspectorProps) {
   const schema = getPrimitiveBindingSchema(selectedNode.componentType);
-  const allStates = sections.flatMap((s) => s.states || []);
-  const allStateObjects = sections.flatMap((s) => s.stateObjects || []);
-  const allLocalHooks = sections.flatMap((s) =>
+  const enclosingSectionId = React.useMemo(() => {
+    if (studioRoot) {
+      const matched = findEnclosingSectionId(studioRoot, selectedNode.id);
+      if (matched) return matched;
+      const hasAnySectionFrames = studioRoot.children.some(
+        (c) => c.nodeType === "frame" && Boolean(c.sectionId),
+      );
+      if (!hasAnySectionFrames && sections.length === 1) {
+        return sections[0]!.id;
+      }
+      return null;
+    }
+    return sections.length === 1 ? sections[0]!.id : null;
+  }, [studioRoot, selectedNode.id, sections]);
+
+  const scopedSections = React.useMemo(
+    () =>
+      enclosingSectionId
+        ? sections.filter((s) => s.id === enclosingSectionId)
+        : [],
+    [enclosingSectionId, sections],
+  );
+
+  const allStates = scopedSections.flatMap((s) => s.states || []);
+  const allStateObjects = scopedSections.flatMap((s) => s.stateObjects || []);
+  const allLocalHooks = scopedSections.flatMap((s) =>
     (s.localHooks || []).map((h) => ({ hook: h, sectionName: s.name || "Section" })),
   );
-  const allHookRefs = sections.flatMap((s) =>
+  const allHookRefs = scopedSections.flatMap((s) =>
     (s.hookRefs || []).map((r) => ({ ref: r, sectionName: s.name || "Section" })),
   );
-  const allActions = sections.flatMap((s) => s.actions || []);
+  const allActions = scopedSections.flatMap((s) => s.actions || []);
 
   const canvasStoreNodes = useBackendCanvasStore(
     useShallow((s) => s.nodes.filter((n) => n.type === "state_store")),
@@ -506,7 +537,22 @@ export function StudioBindingInspector({
       });
     });
 
-    sections.forEach((sec) => {
+    scopedSections.forEach((sec) => {
+      const localStates = Array.isArray(sec.states) ? sec.states : [];
+      if (localStates.length > 0) {
+        list.push({
+          id: `local:states:${sec.id}`,
+          name: `${sec.name || "Section"} Local State`,
+          scope: "section",
+          sourceKind: "store",
+          fields: localStates.map((st) => ({
+            id: st.id,
+            name: st.name,
+            type: st.type,
+          })),
+        });
+      }
+
       const localHooks = Array.isArray(sec.localHooks) ? sec.localHooks : [];
       if (localHooks.length > 0) {
         list.push({
@@ -542,7 +588,7 @@ export function StudioBindingInspector({
     });
 
     return list;
-  }, [canvasStoreNodes, canvasHookNodes, sections]);
+  }, [canvasStoreNodes, canvasHookNodes, scopedSections]);
 
   const stateOptions: StateOptionItem[] = catalog
     ? catalog.dataOptions.map((opt) => ({
@@ -1224,6 +1270,27 @@ export function StudioBindingInspector({
         </Button>
       </div>
 
+      {onOpenDataAndActions && (
+        <div className="flex items-center justify-between gap-1.5">
+          <button
+            type="button"
+            onClick={() => onOpenDataAndActions("data")}
+            className="flex-1 h-6 px-2 rounded border border-border/60 bg-background/50 hover:bg-accent text-[10px] font-medium flex items-center justify-center gap-1 text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+          >
+            <Database className="w-3 h-3 text-cyan-500" />
+            <span>Manage State &amp; Stores</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenDataAndActions("actions")}
+            className="flex-1 h-6 px-2 rounded border border-border/60 bg-background/50 hover:bg-accent text-[10px] font-medium flex items-center justify-center gap-1 text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+          >
+            <Settings2 className="w-3 h-3 text-amber-500" />
+            <span>Manage Actions</span>
+          </button>
+        </div>
+      )}
+
       {/* 1. Content & Props */}
       {contentProps.length > 0 && (
         <div className="space-y-2">
@@ -1703,7 +1770,7 @@ export function StudioBindingInspector({
       />
 
       {/* 8. Events & Functions (Actions, Setters, Navigation, Overlays) */}
-      {schema.events.length > 0 && (
+      {(schema.events.length > 0 || selectedNode.componentType === "chat") && (
         <div className="space-y-2 pt-2 border-t border-border/50">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -1714,16 +1781,31 @@ export function StudioBindingInspector({
                 type="button"
                 onClick={() => {
                   const defaultName = `on${(selectedNode.label || selectedNode.name || "Element").replace(/[^a-zA-Z0-9]/g, "")}`;
-                  const created = onCreateSectionAction(defaultName, schema.events[0]?.event || "click");
+                  const targetEvent =
+                    schema.events[0]?.event ||
+                    (selectedNode.componentType === "chat" ? "submit" : "click");
+                  const created = onCreateSectionAction(defaultName, targetEvent);
                   if (created) {
-                    const primaryEv = schema.events[0]?.event || "click";
-                    updateEventBinding(primaryEv, {
-                      event: primaryEv,
-                      targetKind: "action",
-                      actionId: created.id,
-                      actionName: created.name,
-                    });
-                    toast.success(`Created action "${created.name}" on WebPageNode`);
+                    if (selectedNode.componentType === "chat") {
+                      onUpdateNode(selectedNode.id, {
+                        actionId: created.id,
+                        actionName: created.name,
+                        propMappings: {
+                          ...(selectedNode.propMappings || {}),
+                          chatOnSendActionId: created.id,
+                          chatOnSendActionName: created.name,
+                        },
+                      });
+                    } else {
+                      updateEventBinding(targetEvent, {
+                        event: targetEvent,
+                        targetKind: "action",
+                        actionId: created.id,
+                        actionName: created.name,
+                      });
+                    }
+                    toast.success(`Created action "${created.name}"`);
+                    onEditActionFlow?.(created.id);
                   }
                 }}
                 className="text-[10px] text-primary hover:underline flex items-center gap-0.5 cursor-pointer"
@@ -1733,6 +1815,163 @@ export function StudioBindingInspector({
               </button>
             )}
           </div>
+
+          {selectedNode.componentType === "chat" && (
+            <div className="space-y-2 rounded-md border border-cyan-500/30 bg-cyan-500/5 p-2">
+              <div className="text-[10px] font-semibold text-cyan-600 dark:text-cyan-400">
+                Chat Action &amp; Stream Slots
+              </div>
+
+              {/* Fetch History Action */}
+              <div className="space-y-1">
+                <Label className="text-[10px] text-muted-foreground">
+                  Mount / Fetch History Action
+                </Label>
+                <div className="flex items-center gap-1">
+                  <Select
+                    value={selectedNode.propMappings?.chatOnFetchActionId || NONE_VALUE}
+                    onValueChange={(val) => {
+                      const act = allActions.find((a) => a.id === val);
+                      onUpdateNode(selectedNode.id, {
+                        propMappings: {
+                          ...(selectedNode.propMappings || {}),
+                          chatOnFetchActionId: val === NONE_VALUE ? undefined : val,
+                          chatOnFetchActionName: act?.name,
+                        },
+                      });
+                    }}
+                  >
+                    <SelectTrigger className="h-7 text-xs bg-background flex-1">
+                      <SelectValue placeholder="None" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE_VALUE} className="text-xs">
+                        None
+                      </SelectItem>
+                      {allActions
+                        .filter((a) => a.id.trim() !== "")
+                        .map((a) => (
+                          <SelectItem key={a.id} value={a.id} className="text-xs">
+                            {a.name || a.event || a.id}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                  {selectedNode.propMappings?.chatOnFetchActionId && onEditActionFlow && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-[10px] shrink-0"
+                      onClick={() =>
+                        onEditActionFlow(selectedNode.propMappings!.chatOnFetchActionId!)
+                      }
+                      title="Edit Fetch History action flow"
+                    >
+                      <Settings2 className="w-3 h-3" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {/* Send Message Action */}
+              <div className="space-y-1">
+                <Label className="text-[10px] text-muted-foreground">
+                  Send Message Action
+                </Label>
+                <div className="flex items-center gap-1">
+                  <Select
+                    value={
+                      selectedNode.propMappings?.chatOnSendActionId ||
+                      selectedNode.actionId ||
+                      NONE_VALUE
+                    }
+                    onValueChange={(val) => {
+                      const act = allActions.find((a) => a.id === val);
+                      onUpdateNode(selectedNode.id, {
+                        actionId: val === NONE_VALUE ? undefined : val,
+                        actionName: act?.name,
+                        propMappings: {
+                          ...(selectedNode.propMappings || {}),
+                          chatOnSendActionId: val === NONE_VALUE ? undefined : val,
+                          chatOnSendActionName: act?.name,
+                        },
+                      });
+                    }}
+                  >
+                    <SelectTrigger className="h-7 text-xs bg-background flex-1">
+                      <SelectValue placeholder="None" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE_VALUE} className="text-xs">
+                        None
+                      </SelectItem>
+                      {allActions
+                        .filter((a) => a.id.trim() !== "")
+                        .map((a) => (
+                          <SelectItem key={a.id} value={a.id} className="text-xs">
+                            {a.name || a.event || a.id}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                  {(selectedNode.propMappings?.chatOnSendActionId || selectedNode.actionId) &&
+                    onEditActionFlow && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-[10px] shrink-0"
+                        onClick={() =>
+                          onEditActionFlow(
+                            (selectedNode.propMappings?.chatOnSendActionId ||
+                              selectedNode.actionId)!,
+                          )
+                        }
+                        title="Edit Send Message action flow"
+                      >
+                        <Settings2 className="w-3 h-3" />
+                      </Button>
+                    )}
+                </div>
+              </div>
+
+              {/* Realtime Stream Connection */}
+              <div className="space-y-1">
+                <Label className="text-[10px] text-muted-foreground">
+                  Realtime Stream (SSE / WebSocket)
+                </Label>
+                <Select
+                  value={selectedNode.propMappings?.chatStreamConnectionId || NONE_VALUE}
+                  onValueChange={(val) => {
+                    const conn = realtimeConnections.find((c) => c.id === val);
+                    onUpdateNode(selectedNode.id, {
+                      propMappings: {
+                        ...(selectedNode.propMappings || {}),
+                        chatStreamConnectionId: val === NONE_VALUE ? undefined : val,
+                        chatStreamProtocol: conn?.protocol === "WEBSOCKET" ? "WEBSOCKET" : "SSE",
+                        chatStreamEventName: conn?.eventName,
+                      },
+                    });
+                  }}
+                >
+                  <SelectTrigger className="h-7 text-xs bg-background">
+                    <SelectValue placeholder="None" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE_VALUE} className="text-xs">
+                      None
+                    </SelectItem>
+                    {realtimeConnections.map((c) => (
+                      <SelectItem key={c.id} value={c.id} className="text-xs font-mono">
+                        {c.protocol}: {c.eventName || c.id}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
           {schema.events.map((ev) => {
             const existing = selectedNode.eventBindings?.[ev.event];
             const activeTargetKind: StudioEventBinding["targetKind"] =
@@ -1823,40 +2062,55 @@ export function StudioBindingInspector({
                 </div>
 
                 {activeTargetKind === "action" && (
-                  <Select
-                    value={currentActionId || NONE_VALUE}
-                    onValueChange={(nextVal) => {
-                      if (nextVal === NONE_VALUE) {
-                        updateEventBinding(ev.event, undefined);
-                        return;
-                      }
-                      const act = allActions.find((a) => a.id === nextVal);
-                      if (act) {
-                        updateEventBinding(ev.event, {
-                          event: ev.event,
-                          targetKind: "action",
-                          actionId: act.id,
-                          actionName: act.name,
-                        });
-                      }
-                    }}
-                  >
-                    <SelectTrigger className="h-7 text-xs bg-background">
-                      <SelectValue placeholder="None" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NONE_VALUE} className="text-xs">
-                        None
-                      </SelectItem>
-                      {allActions
-                        .filter((a) => a.id.trim() !== "")
-                        .map((a) => (
-                          <SelectItem key={a.id} value={a.id} className="text-xs">
-                            {a.name || a.event || a.id}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
+                  <div className="flex items-center gap-1">
+                    <Select
+                      value={currentActionId || NONE_VALUE}
+                      onValueChange={(nextVal) => {
+                        if (nextVal === NONE_VALUE) {
+                          updateEventBinding(ev.event, undefined);
+                          return;
+                        }
+                        const act = allActions.find((a) => a.id === nextVal);
+                        if (act) {
+                          updateEventBinding(ev.event, {
+                            event: ev.event,
+                            targetKind: "action",
+                            actionId: act.id,
+                            actionName: act.name,
+                          });
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="h-7 text-xs bg-background flex-1">
+                        <SelectValue placeholder="None" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={NONE_VALUE} className="text-xs">
+                          None
+                        </SelectItem>
+                        {allActions
+                          .filter((a) => a.id.trim() !== "")
+                          .map((a) => (
+                            <SelectItem key={a.id} value={a.id} className="text-xs">
+                              {a.name || a.event || a.id}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                    {currentActionId && onEditActionFlow && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-[10px] gap-1 shrink-0"
+                        onClick={() => onEditActionFlow(currentActionId)}
+                        title="Edit action steps, endpoints & store updates"
+                      >
+                        <Settings2 className="w-3 h-3" />
+                        <span>Flow</span>
+                      </Button>
+                    )}
+                  </div>
                 )}
 
                 {activeTargetKind === "setter" && (

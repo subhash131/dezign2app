@@ -12,6 +12,7 @@ import {
   StudioNode,
   StudioNodeLayoutPatch,
   getLegoComponentSpec,
+  isSectionContainerFrame,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
@@ -1154,7 +1155,7 @@ export function InspectorStyleTab({
               <Group className="w-3 h-3" />
               Wrap Stack
             </Button>
-            {selectedNode.nodeType === "frame" && (
+            {selectedNode.nodeType === "frame" && !isSectionContainerFrame(selectedNode) && (
               <Button
                 type="button"
                 variant="outline"
