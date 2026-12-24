@@ -3,7 +3,7 @@ import { AlertCircle } from "lucide-react";
 import { Draggable } from "@hello-pangea/dnd";
 import { getActionStepTypeMismatches, type BackendNode, type Endpoint, type UIEventItem } from "@workspace/canvas";
 import type { ActionStepItem } from "../TargetEndpointSection";
-import type { FrontendActionStepDraft, AvailablePath } from "./types";
+import type { EventTargetRef, FrontendActionStepDraft, AvailablePath } from "./types";
 import type { ComboboxOption } from "./ActionFlowCombobox";
 import { FrontendStepRowHeader } from "./FrontendStepRowHeader";
 import { ApiCallStep } from "./ApiCallStep";
@@ -41,10 +41,8 @@ export interface FrontendStepRowProps {
   actionItem?: UIEventItem;
   isProtected?: boolean;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
   onDelete: () => void;
 }
@@ -63,10 +61,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
   actionItem,
   isProtected,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions,
+  eventType,
+  defaultTargetRef,
   onChange,
   onDelete,
 }) => {
@@ -138,10 +134,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
 
                   isProtected={isProtected}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -159,10 +153,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionItem={actionItem}
                   isProtected={isProtected}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -195,9 +187,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionId={actionId}
                   actionItem={actionItem}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -213,10 +204,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionId={actionId}
                   actionItem={actionItem}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -236,10 +225,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionId={actionId}
                   actionItem={actionItem}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -255,9 +242,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionId={actionId}
                   actionItem={actionItem}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -285,10 +271,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionId={actionId}
                   actionItem={actionItem}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -306,10 +290,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionItem={actionItem}
                   isProtected={isProtected}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -339,10 +321,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionId={actionId}
                   actionItem={actionItem}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -358,10 +338,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionId={actionId}
                   actionItem={actionItem}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -377,10 +355,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionId={actionId}
                   actionItem={actionItem}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -398,10 +374,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionItem={actionItem}
                   isProtected={isProtected}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -419,10 +393,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionItem={actionItem}
                   isProtected={isProtected}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -440,10 +412,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionItem={actionItem}
                   isProtected={isProtected}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}
@@ -459,10 +429,8 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
                   actionId={actionId}
                   actionItem={actionItem}
                   incomingPaths={incomingPaths}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={itemSourceStateName}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={defaultTargetRef}
                   onChange={onChange}
                 />
               )}

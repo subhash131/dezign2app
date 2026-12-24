@@ -37,6 +37,7 @@ import {
 } from "../../hookHelpers";
 import {
   applyConnectionWithEffects,
+  deepMergePlainObjects,
   ensureCustomTypesOnGlobalNode,
   findMatchingServiceEndpointForApiCall,
   mergeNamedItemsByIdOrName,
@@ -70,6 +71,7 @@ import {
   upsertWebPageSectionBaseSchema,
   type UpsertWebPageSectionInput,
 } from "./sectionInputNormalization";
+import { resolveWebPageActionTriggerEvent } from "./webPageActionConvention";
 
 interface StoreFieldSummary {
   id?: string;
@@ -209,7 +211,7 @@ function inferComponentBoundStateTypes(
   });
 }
 
-async function ensureStateStoresForSectionStates(params: {
+export async function ensureStateStoresForSectionStates(params: {
   convex: Parameters<typeof convexUpsertNode>[0];
   projectId: string;
   page: NodeLike;
@@ -443,15 +445,21 @@ async function ensureStateStoresForSectionStates(params: {
   return provisioned;
 }
 
-function buildSectionStates(
+export function buildSectionStates(
   inputStates: UpsertWebPageSectionInput["stateObjects"],
   nodes: readonly NodeLike[],
   stateStores: readonly NodeLike[],
+  prevStates: ReturnType<typeof readPlainObjectArray> = [],
 ) {
   return (inputStates || []).map((st) => {
     const requestedStoreId = st.storeId || st.storeNodeId;
     const requestedStoreNameKey = st.storeName?.trim().toLowerCase();
     const stateNameKey = st.name.trim().toLowerCase();
+    const matchedPrevState = prevStates.find(
+      (ps) =>
+        (st.id && ps.id === st.id) ||
+        (typeof ps.name === "string" && ps.name.trim().toLowerCase() === stateNameKey),
+    );
     const matchedStore = requestedStoreId
       ? stateStores.find((s) => s.id === requestedStoreId)
       : requestedStoreNameKey
@@ -482,7 +490,13 @@ function buildSectionStates(
           ? matchedStore.data.label
           : undefined) || st.storeName;
     const resolvedFieldId = matchedStoreField?.id || requestedFieldId;
-    const resolvedType = st.type || matchedStoreField?.type || "string";
+    const resolvedType =
+      st.type ||
+      matchedStoreField?.type ||
+      (typeof matchedPrevState?.type === "string" && matchedPrevState.type
+        ? matchedPrevState.type
+        : undefined) ||
+      "string";
     const customType = resolveCustomTypeRef(
       resolvedType,
       nodes,
@@ -490,11 +504,15 @@ function buildSectionStates(
       matchedStoreField?.customTypeGroupId,
     );
 
-    return {
-      id: st.id || generateCanvasId("st"),
+    const nextState = {
+      id: st.id || (typeof matchedPrevState?.id === "string" ? matchedPrevState.id : undefined) || generateCanvasId("st"),
       name: st.name,
       type: resolvedType,
-      isArray: st.isArray ?? matchedStoreField?.isArray ?? resolvedType.endsWith("[]"),
+      isArray:
+        st.isArray ??
+        matchedStoreField?.isArray ??
+        (typeof matchedPrevState?.isArray === "boolean" ? matchedPrevState.isArray : undefined) ??
+        resolvedType.endsWith("[]"),
       ...(st.defaultValue !== undefined ? { defaultValue: st.defaultValue } : {}),
       ...(st.description ? { description: st.description } : {}),
       ...(st.renderConfig ? { renderConfig: st.renderConfig } : {}),
@@ -506,6 +524,7 @@ function buildSectionStates(
         ? { customTypeGroupId: customType.customTypeGroupId }
         : {}),
     };
+    return matchedPrevState ? deepMergePlainObjects(matchedPrevState, nextState) : nextState;
   });
 }
 
@@ -640,7 +659,7 @@ function sanitizeActionStepRoutes(
   });
 }
 
-function buildSectionActions(params: {
+export function buildSectionActions(params: {
   inputActions: UpsertWebPageSectionInput["actions"];
   prevActions: ReturnType<typeof readPlainObjectArray>;
   builtStates: ReturnType<typeof buildSectionStates>;
@@ -653,6 +672,7 @@ function buildSectionActions(params: {
   sectionLocalHooks?: readonly HookItem[];
   pageLocalHooks?: readonly HookItem[];
   sectionHookRefs?: readonly SectionHookRef[];
+  componentBindings?: ReadonlyArray<Record<string, unknown>>;
 }) {
   const {
     inputActions,
@@ -667,49 +687,94 @@ function buildSectionActions(params: {
     sectionLocalHooks,
     pageLocalHooks,
     sectionHookRefs,
+    componentBindings = [],
   } = params;
   return (inputActions || []).map((act) => {
-    const matchedPrevAction =
-      !act.id && act.name
-        ? prevActions.find(
-            (pa) =>
-              typeof pa.name === "string" &&
-              pa.name.trim().toLowerCase() === act.name.trim().toLowerCase() &&
-              typeof pa.id === "string",
-          )
-        : undefined;
+    const matchedPrevAction = prevActions.find(
+      (pa) =>
+        (act.id && pa.id === act.id) ||
+        (act.name &&
+          typeof pa.name === "string" &&
+          pa.name.trim().toLowerCase() === act.name.trim().toLowerCase()),
+    );
     const id =
       act.id ||
       (typeof matchedPrevAction?.id === "string" ? matchedPrevAction.id : undefined) ||
       generateCanvasId("act");
-    const sanitizedInputSteps = sanitizeActionStepRoutes(
-      act.actionSteps || [],
-      nodes,
-      endpoints,
-      userText,
-    );
-    const builtSteps = enrichActionSteps((sanitizedInputSteps || []) as FrontendActionStepLike[], {
-      nodes,
-      endpoints,
-      sectionStates: builtStates,
-      pageNodeId,
-      sectionId,
-      sectionLocalHooks,
-      pageLocalHooks,
-      sectionHookRefs,
+    const hasExplicitSteps = act.actionSteps !== undefined;
+    const sanitizedInputSteps = hasExplicitSteps
+      ? sanitizeActionStepRoutes(
+          act.actionSteps || [],
+          nodes,
+          endpoints,
+          userText,
+        )
+      : [];
+    const boundComponentTypes = componentBindings
+      .filter(
+        (cb) =>
+          (id && cb.actionId === id) ||
+          (act.name &&
+            typeof cb.actionName === "string" &&
+            cb.actionName.trim().toLowerCase() === act.name.trim().toLowerCase()),
+      )
+      .map((cb) => String(cb.componentType || cb.component || ""))
+      .filter(Boolean);
+    const preResolvedEvent = resolveWebPageActionTriggerEvent({
+      rawEvent: act.event,
+      prevEvent:
+        typeof matchedPrevAction?.event === "string" ? matchedPrevAction.event : undefined,
+      actionName: act.name,
+      componentTypes: boundComponentTypes,
+      actionSteps: (sanitizedInputSteps || []) as ReadonlyArray<Record<string, unknown>>,
     });
+    const builtSteps = hasExplicitSteps
+      ? enrichActionSteps((sanitizedInputSteps || []) as FrontendActionStepLike[], {
+          nodes,
+          endpoints,
+          sectionStates: builtStates,
+          pageNodeId,
+          sectionId,
+          sectionLocalHooks,
+          pageLocalHooks,
+          sectionHookRefs,
+          actionEvent: preResolvedEvent,
+          defaultTargetRef: act.eventHandlerConfig?.defaultTargetRef,
+        })
+      : Array.isArray(matchedPrevAction?.actionSteps)
+        ? (matchedPrevAction.actionSteps as FrontendActionStepLike[])
+        : [];
     const derivedStoreBindings = deriveStoreActionBindings(builtSteps, stateStores);
-    const scope: "section" | "item" = act.scope || "section";
+    const resolvedEvent = resolveWebPageActionTriggerEvent({
+      rawEvent: act.event,
+      prevEvent:
+        typeof matchedPrevAction?.event === "string" ? matchedPrevAction.event : undefined,
+      actionName: act.name,
+      componentTypes: boundComponentTypes,
+      actionSteps: builtSteps as ReadonlyArray<Record<string, unknown>>,
+    });
 
-    return {
+    const nextAction = {
       id,
       name: act.name,
-      event: act.event || "click",
-      scope,
+      event: resolvedEvent,
       ...(act.description ? { description: act.description } : {}),
       ...(act.navigationType ? { navigationType: act.navigationType } : {}),
+      ...(act.navigationCondition ? { navigationCondition: act.navigationCondition } : {}),
+      ...(act.conditionCode ? { conditionCode: act.conditionCode } : {}),
       ...(act.targetRoute ? { targetRoute: act.targetRoute } : {}),
       ...(act.targetPageId ? { targetPageId: act.targetPageId } : {}),
+      ...(act.mountConfig ? { mountConfig: act.mountConfig } : {}),
+      ...(act.effectConfig ? { effectConfig: act.effectConfig } : {}),
+      ...(act.intervalConfig ? { intervalConfig: act.intervalConfig } : {}),
+      ...(act.paramChangeConfig ? { paramChangeConfig: act.paramChangeConfig } : {}),
+      ...(act.unmountConfig ? { unmountConfig: act.unmountConfig } : {}),
+      ...(act.sseConfig ? { sseConfig: act.sseConfig } : {}),
+      ...(act.wsConfig ? { wsConfig: act.wsConfig } : {}),
+      ...(act.webRtcConfig ? { webRtcConfig: act.webRtcConfig } : {}),
+      ...(act.pollingConfig ? { pollingConfig: act.pollingConfig } : {}),
+      ...(act.eventHandlerConfig ? { eventHandlerConfig: act.eventHandlerConfig } : {}),
+      ...(act.timingConfig ? { timingConfig: act.timingConfig } : {}),
       ...(derivedStoreBindings.length > 0
         ? {
             storeActionBinding: derivedStoreBindings[0],
@@ -718,24 +783,106 @@ function buildSectionActions(params: {
         : {}),
       actionSteps: builtSteps,
     };
+    return matchedPrevAction ? deepMergePlainObjects(matchedPrevAction, nextAction) : nextAction;
   });
 }
 
-function buildSectionComponents(
+export function buildSectionComponents(
   inputComponents: UpsertWebPageSectionInput["componentBindings"],
   builtStates: ReturnType<typeof buildSectionStates>,
   builtActions: ReturnType<typeof buildSectionActions>,
+  localHooks: readonly HookItem[] = [],
+  sectionContext?: {
+    sectionId?: string;
+    sectionName?: string;
+    pageId?: string;
+    pageLabel?: string;
+    sectionLocalHookIds?: ReadonlySet<string>;
+    prevComponents?: ReturnType<typeof readPlainObjectArray>;
+  },
 ) {
+  const prevComponents = sectionContext?.prevComponents ?? [];
   return (inputComponents || []).map((comp) => {
+    const matchedPrevComp = prevComponents.find(
+      (pc) =>
+        (comp.id && pc.id === comp.id) ||
+        (comp.name &&
+          typeof pc.name === "string" &&
+          pc.name.trim().toLowerCase() === comp.name.trim().toLowerCase()),
+    );
     const isButton = comp.component === "button";
-    const matchedState =
-      !isButton && comp.stateName
-        ? builtStates.find((s) => s.name === comp.stateName)
+    const pmRaw = isPlainObject(comp.propMappings) ? comp.propMappings : undefined;
+    const rawValueBinding =
+      pmRaw && typeof pmRaw.valueBinding === "string" && pmRaw.valueBinding.trim()
+        ? pmRaw.valueBinding.trim()
+        : undefined;
+    const rawLookupRef =
+      !isButton ? (comp.stateName?.trim() || rawValueBinding) : undefined;
+    const rawLookupLower = rawLookupRef?.toLowerCase();
+
+    const matchedState = rawLookupRef
+      ? builtStates.find(
+          (s) =>
+            s.id === rawLookupRef ||
+            s.name.trim().toLowerCase() === rawLookupLower,
+        )
+      : undefined;
+    const matchedLocalHook =
+      !matchedState && rawLookupRef
+        ? localHooks.find(
+            (h) =>
+              h.id === rawLookupRef ||
+              h.name.trim().toLowerCase() === rawLookupLower,
+          )
         : undefined;
     const matchedAction = comp.actionName
-      ? builtActions.find((a) => a.name === comp.actionName)
+      ? builtActions.find(
+          (a) => a.name.trim().toLowerCase() === comp.actionName!.trim().toLowerCase(),
+        )
       : undefined;
-    const pm = isPlainObject(comp.propMappings) ? comp.propMappings : undefined;
+    const isMatchedHookFromSection = Boolean(
+      matchedLocalHook &&
+        sectionContext?.sectionId &&
+        (!sectionContext.sectionLocalHookIds ||
+          sectionContext.sectionLocalHookIds.has(matchedLocalHook.id)),
+    );
+    const localHookSourceId = isMatchedHookFromSection
+      ? `local:section:${sectionContext!.sectionId}`
+      : matchedLocalHook && sectionContext?.pageId
+        ? `local:page:${sectionContext.pageId}`
+        : undefined;
+    const localHookSourceName = isMatchedHookFromSection
+      ? `${sectionContext?.sectionName || "Section"} Hooks`
+      : matchedLocalHook && sectionContext?.pageId
+        ? `${sectionContext?.pageLabel || "Page"} Hooks`
+        : undefined;
+    const pm = (() => {
+      if (!pmRaw && !matchedLocalHook && !matchedState) return undefined;
+      const nextPm: Record<string, unknown> = pmRaw ? { ...pmRaw } : {};
+      if (matchedLocalHook) {
+        // Always bind the hook variable NAME (never a raw hook-<uuid> ID)
+        // so StateStoreVariablePicker matches hookSources instead of falling back to "Expression".
+        nextPm.valueBinding = matchedLocalHook.name;
+        if (localHookSourceId && !nextPm.valueStoreId) {
+          nextPm.valueStoreId = localHookSourceId;
+        }
+        if (localHookSourceName && !nextPm.valueStoreName) {
+          nextPm.valueStoreName = localHookSourceName;
+        }
+      } else if (matchedState) {
+        if (
+          typeof nextPm.valueBinding === "string" &&
+          (nextPm.valueBinding.trim() === matchedState.id ||
+            /^st-[a-f0-9-]{8,}$/i.test(nextPm.valueBinding.trim()))
+        ) {
+          nextPm.valueBinding = matchedState.name;
+        }
+        if (matchedState.storeName && !nextPm.valueStoreName) {
+          nextPm.valueStoreName = matchedState.storeName;
+        }
+      }
+      return Object.keys(nextPm).length > 0 ? nextPm : undefined;
+    })();
     const extraProps = pm && isPlainObject(pm.extraProps) ? pm.extraProps : undefined;
     const extraDisabled = extraProps && isPlainObject(extraProps.disabled) ? extraProps.disabled : undefined;
     const extraLoading = extraProps && isPlainObject(extraProps.loading) ? extraProps.loading : undefined;
@@ -747,31 +894,67 @@ function buildSectionComponents(
         ? extraDisabled.value
         : undefined);
     const disabledStoreName =
-      extraDisabled?.mode === "store_var" && typeof extraDisabled.storeName === "string"
+      comp.disabledStoreName ||
+      (extraDisabled?.mode === "store_var" && typeof extraDisabled.storeName === "string"
         ? extraDisabled.storeName
-        : undefined;
+        : undefined);
     const loadingStateName =
       comp.loadingStateName ||
       (extraLoading?.mode === "store_var" && typeof extraLoading.value === "string"
         ? extraLoading.value
         : undefined);
     const loadingStoreName =
-      extraLoading?.mode === "store_var" && typeof extraLoading.storeName === "string"
+      comp.loadingStoreName ||
+      (extraLoading?.mode === "store_var" && typeof extraLoading.storeName === "string"
         ? extraLoading.storeName
-        : undefined;
+        : undefined);
     const resolvedVariant =
       comp.variant ||
       (extraVariant?.mode === "inline" && typeof extraVariant.value === "string"
         ? extraVariant.value
         : undefined);
+    const resolvedValueStoreName =
+      comp.valueStoreName ||
+      matchedState?.storeName ||
+      localHookSourceName ||
+      (pm && typeof pm.valueStoreName === "string" ? pm.valueStoreName : undefined);
+    const resolvedValueSourceType: "store" | "local" | undefined =
+      matchedLocalHook
+        ? "local"
+        : comp.valueSourceType ||
+          (resolvedValueStoreName
+            ? "store"
+            : matchedState
+              ? "local"
+              : undefined);
+    const isInputControl =
+      /^(?:input|textarea|select|checkbox|switch|radio|slider)$/i.test(comp.component);
+    const resolvedTriggerEvent =
+      isInputControl &&
+      matchedAction?.event === "change" &&
+      (!comp.triggerEvent || comp.triggerEvent === "click")
+        ? matchedAction.event
+        : comp.triggerEvent || matchedAction?.event;
 
-    return {
-      id: comp.id || generateCanvasId("comp"),
-      name: comp.name || comp.component,
-      label: comp.label || comp.name || comp.component,
+    const nextComp = {
+      id: comp.id || (typeof matchedPrevComp?.id === "string" ? matchedPrevComp.id : undefined) || generateCanvasId("comp"),
+      name: comp.name || (typeof matchedPrevComp?.name === "string" ? matchedPrevComp.name : undefined) || comp.component,
+      label:
+        comp.label ||
+        (typeof matchedPrevComp?.label === "string" ? matchedPrevComp.label : undefined) ||
+        comp.name ||
+        comp.component,
       componentType: comp.component,
       ...(resolvedVariant ? { variant: resolvedVariant } : {}),
-      ...(matchedState ? { valueStateId: matchedState.id, valueStateName: matchedState.name } : {}),
+      ...(matchedState
+        ? { valueStateId: matchedState.id, valueStateName: matchedState.name }
+        : matchedLocalHook
+          ? { valueStateId: matchedLocalHook.id, valueStateName: matchedLocalHook.name }
+          : comp.stateName && !isButton
+            ? { valueStateName: comp.stateName }
+            : {}),
+      ...(resolvedValueSourceType ? { valueSourceType: resolvedValueSourceType } : {}),
+      ...(resolvedValueStoreName ? { valueStoreName: resolvedValueStoreName } : {}),
       ...(disabledStateName ? { disabledStateName } : {}),
       ...(disabledStoreName ? { disabledStoreName } : {}),
       ...(loadingStateName ? { loadingStateName } : {}),
@@ -780,16 +963,26 @@ function buildSectionComponents(
         ? {
             actionId: matchedAction.id,
             actionName: matchedAction.name,
-            triggerEvent: matchedAction.event,
+            triggerEvent: resolvedTriggerEvent,
           }
-        : {}),
+        : comp.actionName
+          ? {
+              actionName: comp.actionName,
+              ...(resolvedTriggerEvent ? { triggerEvent: resolvedTriggerEvent } : {}),
+            }
+          : resolvedTriggerEvent
+            ? { triggerEvent: resolvedTriggerEvent }
+            : {}),
       ...(comp.description ? { description: comp.description } : {}),
+      ...(comp.visibilityRule ? { visibilityRule: comp.visibilityRule } : {}),
+      ...(comp.elements && comp.elements.length > 0 ? { elements: comp.elements } : {}),
       ...(pm ? { propMappings: pm } : {}),
     };
+    return matchedPrevComp ? deepMergePlainObjects(matchedPrevComp, nextComp) : nextComp;
   });
 }
 
-async function wireSectionEdges(params: {
+export async function wireSectionEdges(params: {
   convex: Parameters<typeof applyConnectionWithEffects>[0]["convex"];
   projectId: string;
   pageId: string;
@@ -1217,7 +1410,7 @@ export const upsertWebPageSectionTool = tool(
       nodes,
       stateStores,
     });
-    const builtStates = buildSectionStates(promotedInputStates, nodes, stateStores);
+    const builtStates = buildSectionStates(promotedInputStates, nodes, stateStores, prevStates);
     const builtActions = buildSectionActions({
       inputActions: input.actions,
       prevActions,
@@ -1231,11 +1424,24 @@ export const upsertWebPageSectionTool = tool(
       sectionLocalHooks: workingLocalHooks,
       pageLocalHooks,
       sectionHookRefs: mergedHookRefs,
+      componentBindings: [
+        ...prevComponents,
+        ...((input.componentBindings ?? []) as Array<Record<string, unknown>>),
+      ],
     });
     const builtComponents = buildSectionComponents(
       input.componentBindings,
       builtStates,
       builtActions,
+      [...workingLocalHooks, ...pageLocalHooks],
+      {
+        sectionId,
+        sectionName: input.name,
+        pageId: page.id,
+        pageLabel: String(page.data?.route || page.data?.label || page.id),
+        sectionLocalHookIds: new Set(workingLocalHooks.map((h) => h.id)),
+        prevComponents,
+      },
     );
 
     const replacedActionIds = new Set(builtActions.map((a) => a.id));
@@ -1296,13 +1502,51 @@ export const upsertWebPageSectionTool = tool(
       prevLocalHooks.length > 0;
 
     const effectiveRenderMode = input.renderMode || prevRenderMode || "client";
+    const prevUiPrompt =
+      typeof prevSection?.uiPrompt === "string" ? prevSection.uiPrompt : undefined;
+    const prevDescription =
+      typeof prevSection?.description === "string" ? prevSection.description : undefined;
+    const prevLibraries = Array.isArray(prevSection?.libraries)
+      ? (prevSection.libraries as string[])
+      : undefined;
+    const prevImages = Array.isArray(prevSection?.images)
+      ? (prevSection.images as string[])
+      : undefined;
+    const prevPrimaryImageUrl =
+      typeof prevSection?.primaryImageUrl === "string"
+        ? prevSection.primaryImageUrl
+        : undefined;
+    const effectiveUiPrompt = input.uiPrompt ?? prevUiPrompt;
+    const effectiveDescription = input.description ?? prevDescription;
+    const effectiveLibraries = input.libraries ?? prevLibraries;
+    const effectiveImages = input.images ?? prevImages;
+    const effectivePrimaryImageUrl =
+      input.primaryImageUrl ?? prevPrimaryImageUrl ?? effectiveImages?.[0];
+    const COMPONENT_LIKE_SECTION_NAME_RE =
+      /^[A-Z][a-zA-Z0-9]*(?:Input|Button|Form|Field|Select|Switch|Checkbox|Textarea|Badge|Alert)$/;
+    const prevSectionName =
+      typeof prevSection?.name === "string" && prevSection.name.trim()
+        ? prevSection.name.trim()
+        : undefined;
+    const effectiveSectionName =
+      existingIdx >= 0 &&
+      prevSectionName &&
+      !COMPONENT_LIKE_SECTION_NAME_RE.test(prevSectionName) &&
+      COMPONENT_LIKE_SECTION_NAME_RE.test(input.name.trim())
+        ? prevSectionName
+        : input.name;
     const newSection = {
       id: sectionId,
-      name: input.name,
+      name: effectiveSectionName,
       renderMode: effectiveRenderMode,
       loadStrategy: input.loadStrategy || prevLoadStrategy || "eager",
-      ...(input.description ? { description: input.description } : {}),
-      ...(input.uiPrompt ? { uiPrompt: input.uiPrompt } : {}),
+      ...(effectiveDescription !== undefined ? { description: effectiveDescription } : {}),
+      ...(effectiveUiPrompt !== undefined ? { uiPrompt: effectiveUiPrompt } : {}),
+      ...(effectiveLibraries !== undefined ? { libraries: effectiveLibraries } : {}),
+      ...(effectiveImages !== undefined ? { images: effectiveImages } : {}),
+      ...(effectivePrimaryImageUrl !== undefined
+        ? { primaryImageUrl: effectivePrimaryImageUrl }
+        : {}),
       actions: existingIdx >= 0 ? mergedActions : builtActions,
       stateObjects: existingIdx >= 0 ? mergedStates : builtStates,
       componentBindings: existingIdx >= 0 ? mergedComponents : builtComponents,
@@ -1451,7 +1695,7 @@ export const upsertWebPageSectionTool = tool(
       ...(provisionedStores.length > 0 ? { provisionedStores } : {}),
       ...(unmatchedApiCalls.length > 0 ? { unmatchedApiCalls } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
-      message: `Updated section "${input.name}" on WebPage "${pageLabel}" (${page.id}): ${builtActions.length} action(s), ${builtStates.length} state(s)${removedStateCount > 0 ? `, ${removedStateCount} removed state(s)` : ""}, ${mergedHookRefs.length} hookRef(s), ${workingLocalHooks.length} localHook(s), ${builtComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,
+      message: `Updated section "${effectiveSectionName}" on WebPage "${pageLabel}" (${page.id}): ${mergedActions.length} action(s), ${mergedStates.length} state(s)${removedStateCount > 0 ? `, ${removedStateCount} removed state(s)` : ""}, ${mergedHookRefs.length} hookRef(s), ${workingLocalHooks.length} localHook(s), ${mergedComponents.length} component(s), ${wiredEndpoints.length} wired endpoint(s).${warnings.length > 0 ? ` Warnings: ${warnings.join(" ")}` : ""}`,
     });
   },
   {

@@ -136,7 +136,10 @@ function SubagentTraceRow({
           <Trace className="gap-1">
             {tools.map((tool, tIdx) => {
               const toolStatus: AgentTraceStatus =
-                !isStreaming && tool.status === "running" ? "done" : tool.status;
+                (!isStreaming || effectiveStatus !== "running") &&
+                tool.status === "running"
+                  ? "done"
+                  : tool.status;
               return (
                 <div key={tool.id || `${tool.name}-${tIdx}`} className="space-y-0.5">
                   <TraceLine status={toolStatus} className="text-[11px]">

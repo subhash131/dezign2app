@@ -12,7 +12,7 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import type { BackendNode, Endpoint, UIEventItem } from "@workspace/canvas";
-import type { AvailablePath, FrontendActionStepDraft, FrontendFieldSource } from "./types";
+import type { AvailablePath, EventTargetRef, FrontendActionStepDraft, FrontendFieldSource } from "./types";
 import { ActionFlowCombobox, type ComboboxOption } from "./ActionFlowCombobox";
 import { FrontendFieldSourceInput } from "./FrontendFieldSourceInput";
 import { TypeCombobox } from "../../TypeCombobox";
@@ -27,10 +27,8 @@ export interface VariableStepProps {
   actionId?: string;
   actionItem?: UIEventItem;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -43,10 +41,8 @@ export const VariableStep: React.FC<VariableStepProps> = ({
   webPageNodeId,
   actionId,
   incomingPaths = [],
-  isItemScoped = false,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions = [],
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const variableOperation = draft.variableOperation || "declare";
@@ -101,8 +97,9 @@ export const VariableStep: React.FC<VariableStepProps> = ({
     if (currentSource.kind === "user_input") {
       return currentSource.fieldName || "input";
     }
-    if (currentSource.kind === "item_prop") {
-      return `item.${currentSource.propPath || currentSource.fieldPath || "id"}`;
+    if (currentSource.kind === "event_target") {
+      const ref = currentSource.targetRef || "currentTarget";
+      return ref === "event" ? `e.${currentSource.propPath || "type"}` : `e.${ref}.${currentSource.propPath || "value"}`;
     }
     if (currentSource.kind === "route_param") {
       return `params.${currentSource.paramName || "id"}`;
@@ -317,10 +314,8 @@ export const VariableStep: React.FC<VariableStepProps> = ({
           webPageNodeId={webPageNodeId}
           actionId={actionId}
           incomingPaths={incomingPaths}
-          isItemScoped={isItemScoped}
-          itemKeyField={itemKeyField}
-          itemSourceStateName={itemSourceStateName}
-          itemPropSuggestions={itemPropSuggestions}
+          eventType={eventType}
+          defaultTargetRef={defaultTargetRef}
         />
       </div>
 

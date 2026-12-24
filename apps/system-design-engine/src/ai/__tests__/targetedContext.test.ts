@@ -231,6 +231,28 @@ describe("Targeted context references in system-design-engine", () => {
       undefined,
     );
     expect(unrelatedTurnRefs).toEqual([]);
+
+    const erroredContinuationRefs = resolveReferencedEntitiesForTurn(
+      [
+        {
+          role: "user",
+          content: "fix @demo-page submit action",
+          references: [pageRef],
+        },
+        {
+          role: "assistant",
+          content:
+            "Sorry, I encountered an error while designing the architecture: network error",
+        },
+        {
+          role: "user",
+          content: "Continue",
+          references: [],
+        },
+      ],
+      undefined,
+    );
+    expect(erroredContinuationRefs.map((r) => r.id)).toEqual(["page_demo"]);
   });
 
   it("includes full compiled TypeScript preview alongside raw JSON for transformer nodes in formatCanvasState", () => {

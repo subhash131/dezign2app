@@ -22,7 +22,7 @@ import { toVarName } from "@/lib/compiler/utils";
 import { toast } from "sonner";
 import type { BackendNode, Endpoint, UIEventItem } from "@workspace/canvas";
 import type {
-  FrontendActionStepDraft,
+  EventTargetRef, FrontendActionStepDraft,
   FrontendFieldSource,
   FrontendTransformBinding,
   AvailablePath,
@@ -53,10 +53,8 @@ export interface TransformerStepProps {
   actionId?: string;
   actionItem?: UIEventItem;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -69,10 +67,8 @@ export const TransformerStep: React.FC<TransformerStepProps> = ({
   webPageNodeId,
   actionId,
   incomingPaths = [],
-  isItemScoped = false,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions = [],
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const priorSteps = useMemo(() => allSteps.slice(0, stepIndex), [allSteps, stepIndex]);
@@ -384,7 +380,6 @@ export const TransformerStep: React.FC<TransformerStepProps> = ({
         source: autoMatchFieldSource(arg.name, mappingCtx, {
           priorSteps,
           incomingPaths,
-          itemPropSuggestions,
           fallbackKind: "literal",
         }),
       };
@@ -688,10 +683,8 @@ export const TransformerStep: React.FC<TransformerStepProps> = ({
                     webPageNodeId={webPageNodeId}
                     actionId={actionId}
                     incomingPaths={incomingPaths}
-                    isItemScoped={isItemScoped}
-                    itemKeyField={itemKeyField}
-                    itemSourceStateName={itemSourceStateName}
-                    itemPropSuggestions={itemPropSuggestions}
+                    eventType={eventType}
+                    defaultTargetRef={defaultTargetRef}
                     defaultFieldName={binding.argName}
                     literalPlaceholder="literal value..."
                     userInputPlaceholder="form field name..."

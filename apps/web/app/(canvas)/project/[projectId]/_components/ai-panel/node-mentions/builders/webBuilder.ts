@@ -1,6 +1,6 @@
 import type { EndpointWithNode, EventWithNode } from "@/lib/stores/backendCanvasStore";
 import type { BackendEdge, BackendNode, SimulationTestCase } from "@/types/canvas";
-import type { GlobalStoreDefinition } from "@workspace/canvas/types";
+import type { GlobalStoreDefinition, HookItem } from "@workspace/canvas/types";
 import type { MentionPartItem } from "../types";
 import {
   buildEnvVarsPart,
@@ -12,6 +12,69 @@ import {
   makePart,
 } from "../helpers";
 import { derivePageRealtimeConnections } from "../../../config-sidebar/web-page-realtime-config/useAllPageRealtimeConnections";
+
+function buildHookItemPart(
+  prefixId: string,
+  hook: HookItem,
+  extraMeta?: Record<string, string>,
+  detailSuffix?: string,
+): MentionPartItem {
+  const children: MentionPartItem[] = [];
+  if (hook.inputParams?.length) {
+    children.push(
+      makePart(`${prefixId}-in`, "Input Params", "section", {
+        detail: `${hook.inputParams.length}`,
+        children: buildSchemaFieldParts(`${prefixId}-hin`, hook.inputParams),
+      }),
+    );
+  }
+  if (hook.returnSchema?.length) {
+    children.push(
+      makePart(`${prefixId}-out`, "Return Schema", "section", {
+        detail: `${hook.returnSchema.length}`,
+        children: buildSchemaFieldParts(`${prefixId}-hout`, hook.returnSchema),
+      }),
+    );
+  }
+  if (hook.actions?.length) {
+    children.push(
+      makePart(`${prefixId}-actions`, "Reducer Actions", "section", {
+        detail: formatCount(hook.actions.length, "action"),
+        children: hook.actions.map((a, idx) =>
+          makePart(a.id || `${prefixId}-act-${idx}`, a.name, "action", {
+            detail: a.payloadType,
+          }),
+        ),
+      }),
+    );
+  }
+  if (hook.actionSteps?.length) {
+    children.push(
+      makePart(`${prefixId}-steps`, "Action Steps", "section", {
+        detail: formatCount(hook.actionSteps.length, "step"),
+        children: buildNumberedStepParts(`${prefixId}-st`, hook.actionSteps),
+      }),
+    );
+  }
+  if (hook.hasCleanup && hook.cleanupSteps?.length) {
+    children.push(
+      makePart(`${prefixId}-cleanup`, "Cleanup Steps", "section", {
+        detail: formatCount(hook.cleanupSteps.length, "step"),
+        children: buildNumberedStepParts(`${prefixId}-cl`, hook.cleanupSteps),
+      }),
+    );
+  }
+
+  const detail = [hook.hookType, detailSuffix].filter(Boolean).join(" · ");
+  return makePart(prefixId, hook.name || hook.hookType, "hook", {
+    detail: detail || undefined,
+    meta: {
+      hookId: hook.id,
+      ...(extraMeta ?? {}),
+    },
+    ...(children.length > 0 ? { children } : {}),
+  });
+}
 
 function buildStoreChildrenParts(
   storeId: string,
@@ -89,6 +152,10 @@ export function buildWebPageChildren(
     const states = sec.stateObjects ?? [];
     const actions = sec.actions ?? [];
     const components = sec.componentBindings ?? [];
+    const secLocalHooks: HookItem[] = Array.isArray(sec.localHooks)
+      ? sec.localHooks
+      : [];
+    const secHookRefs = Array.isArray(sec.hookRefs) ? sec.hookRefs : [];
 
     secChildren.push(
       makePart(`${sec.id}-state`, "State", "section", {
@@ -168,6 +235,68 @@ export function buildWebPageChildren(
       }),
     );
 
+    const secHookParts: MentionPartItem[] = [
+      ...secLocalHooks.map((lh, hIdx) =>
+        buildHookItemPart(
+          lh.id || `${sec.id}-lh-${hIdx}`,
+          lh,
+          {
+            sectionId: sec.id,
+            hookNodeId: `local:section:${sec.id}`,
+          },
+          "local",
+        ),
+      ),
+      ...secHookRefs.map((ref, rIdx) => {
+        const refHookNode = allNodes.find(
+          (n) => n.id === ref.hookNodeId && n.type === "hook",
+        );
+        const refHookItems: HookItem[] = Array.isArray(
+          refHookNode?.data?.reactHooks,
+        )
+          ? refHookNode.data.reactHooks
+          : [];
+        const matchedHook = refHookItems.find((h) => h.id === ref.hookId);
+        const scopeLabel = ref.hookScope || refHookNode?.data?.scope || "shared";
+        const refPrefix = `${sec.id}-href-${ref.hookId || rIdx}`;
+        if (matchedHook) {
+          return buildHookItemPart(
+            refPrefix,
+            matchedHook,
+            {
+              sectionId: sec.id,
+              hookNodeId: ref.hookNodeId,
+            },
+            scopeLabel,
+          );
+        }
+        return makePart(
+          refPrefix,
+          ref.hookName || ref.hookId || `hook_${rIdx + 1}`,
+          "hook",
+          {
+            detail: [ref.hookType, scopeLabel].filter(Boolean).join(" · "),
+            meta: {
+              sectionId: sec.id,
+              hookNodeId: ref.hookNodeId,
+              hookId: ref.hookId,
+            },
+          },
+        );
+      }),
+    ];
+
+    secChildren.push(
+      makePart(`${sec.id}-hooks`, "Hooks", "section", {
+        detail:
+          secHookParts.length > 0
+            ? formatCount(secHookParts.length, "hook")
+            : "empty",
+        meta: { sectionId: sec.id },
+        children: secHookParts,
+      }),
+    );
+
     if (components.length > 0) {
       secChildren.push(
         makePart(`${sec.id}-components`, "Components", "section", {
@@ -215,6 +344,9 @@ export function buildWebPageChildren(
   });
 
   const pageEvents = data.events ?? [];
+  const pageLocalHooks: HookItem[] = Array.isArray(data.localHooks)
+    ? data.localHooks
+    : [];
   const wsListeners = data.websocketListeners ?? [];
   const storedRtcConnections = data.realtimeConnections ?? [];
   const derivedRtcConnections = derivePageRealtimeConnections({
@@ -272,6 +404,20 @@ export function buildWebPageChildren(
           },
         );
       }),
+    }),
+    makePart(`${node.id}-hooks`, "Hooks", "section", {
+      detail:
+        pageLocalHooks.length > 0
+          ? formatCount(pageLocalHooks.length, "hook")
+          : "empty",
+      children: pageLocalHooks.map((h, hIdx) =>
+        buildHookItemPart(
+          h.id || `${node.id}-lh-${hIdx}`,
+          h,
+          { hookNodeId: `local:page:${node.id}` },
+          "local",
+        ),
+      ),
     }),
     makePart(`${node.id}-websockets`, "WebSockets", "section", {
       detail:
@@ -608,17 +754,41 @@ export function buildTransformerChildren(node: BackendNode): MentionPartItem[] {
   ];
 }
 
-export function buildHookChildren(node: BackendNode): MentionPartItem[] {
+export function buildHookChildren(
+  node: BackendNode,
+  allNodes: BackendNode[] = [],
+): MentionPartItem[] {
   const data = node.data;
-  const hooks = Array.isArray(data.reactHooks) ? data.reactHooks : [];
+  const scope = data.scope === "app" ? "app" : "zone";
+  const resolvedZoneName =
+    scope === "zone"
+      ? allNodes
+          .find((n) => n.id === data.targetWebAppId && n.type === "webApp")
+          ?.data?.zones?.find((z) => z.id === data.zoneId)?.name ?? data.zoneId
+      : undefined;
+  const hooks: HookItem[] = Array.isArray(data.reactHooks)
+    ? data.reactHooks
+    : [];
   return [
-    makePart(`${node.id}-scope`, "Scope", "config", {
-      detail: data.scope === "app" ? "app" : `zone${data.zoneId ? ` (${data.zoneId})` : ""}`,
+    makePart(`${node.id}-hooks`, "Hooks", "section", {
+      detail:
+        hooks.length > 0 ? formatCount(hooks.length, "hook") : "empty",
+      children: hooks.map((h, idx) =>
+        buildHookItemPart(
+          h.id || `${node.id}-hook-${idx}`,
+          h,
+          { hookNodeId: node.id },
+          h.shareMode,
+        ),
+      ),
     }),
-    ...hooks.map((h) =>
-      makePart(`${node.id}-hook-${h.id}`, h.name, "config", {
-        detail: h.hookType,
-      }),
-    ),
+    makePart(`${node.id}-scope`, "Scope", "config", {
+      detail:
+        scope === "app"
+          ? "app"
+          : resolvedZoneName
+            ? `zone (${resolvedZoneName})`
+            : "zone",
+    }),
   ];
 }

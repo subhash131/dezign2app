@@ -8,13 +8,13 @@ import {
   AccordionTrigger,
 } from "@workspace/ui/components/accordion";
 import { BackendNode, UIEventItem, PageSection } from "@/types/canvas";
-import type { MountConfig } from "@workspace/canvas/types";
+import type { MountConfig, EventTimingConfig, EventHandlerConfig } from "@workspace/canvas/types";
 import {
   Endpoint,
   WEB_PAGE_EVENTS,
-  PAGE_LIFECYCLE_EVENTS,
   PAGE_EFFECT_EVENTS,
   UI_INTERACTION_EVENTS,
+  type WebPageEventType,
 } from "@workspace/canvas";
 import {
   EventNavigationSection,
@@ -22,16 +22,12 @@ import {
   ActionSimulator,
   EffectVariableMappingSection,
   MountExecutionStrategySection,
+  EventHandlerOptionsSection,
 } from "./web-page-event-config";
 import {
   getClientOnlySsrBlockers,
   formatSsrDisabledReason,
 } from "./web-page-event-config/ssrCompatibility";
-import {
-  ActionFlowCombobox,
-  resolveItemPropsFromState,
-  extractBaseTypeName,
-} from "./web-page-event-config/action-flow";
 import { useWebPageConnectedContext } from "./web-page-config/hooks/useWebPageConnectedContext";
 import { ActionStepItem } from "./web-page-event-config/TargetEndpointSection";
 import { isStorageRefNode } from "@/lib/stores/backendCanvas/edge/utils";
@@ -49,10 +45,6 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import {
-  Radio,
-  Wifi,
-  Video,
-  RefreshCw,
   Layers,
   Zap,
   Play,
@@ -62,6 +54,7 @@ import {
   LogOut,
   Server,
   Info,
+  SlidersHorizontal,
 } from "lucide-react";
 
 const EVENT_OPTIONS = [...WEB_PAGE_EVENTS];
@@ -71,19 +64,11 @@ interface EventTriggerExplanation {
   description: string;
 }
 
-const EVENT_TRIGGER_DESCRIPTIONS: Record<string, EventTriggerExplanation> = {
+const EVENT_TRIGGER_DESCRIPTIONS: Record<WebPageEventType, EventTriggerExplanation> = {
   // Page Lifecycle
   onMount: {
     title: "On Component Mount",
     description: "Triggers once when the page loads in the browser (or pre-renders on the server if SSR is enabled).",
-  },
-  mount: {
-    title: "On Component Mount",
-    description: "Triggers once when the page loads in the browser (or pre-renders on the server if SSR is enabled).",
-  },
-  pageLoad: {
-    title: "On Page Load",
-    description: "Triggers on initial page load to fetch initial data and populate stores.",
   },
   unmount: {
     title: "On Unmount",
@@ -117,7 +102,7 @@ const EVENT_TRIGGER_DESCRIPTIONS: Record<string, EventTriggerExplanation> = {
     title: "On Element Click",
     description: "Triggers when the user clicks or taps on this element or button.",
   },
-  doubleClick: {
+  dblclick: {
     title: "On Double Click",
     description: "Triggers when the user quickly double-clicks on this element.",
   },
@@ -129,10 +114,6 @@ const EVENT_TRIGGER_DESCRIPTIONS: Record<string, EventTriggerExplanation> = {
     title: "On Value Change",
     description: "Triggers when the input, select, or checkbox value changes.",
   },
-  input: {
-    title: "On Value Input",
-    description: "Triggers synchronously on every keystroke or character input.",
-  },
   focus: {
     title: "On Element Focus",
     description: "Triggers when the user focuses or clicks into this field.",
@@ -141,25 +122,29 @@ const EVENT_TRIGGER_DESCRIPTIONS: Record<string, EventTriggerExplanation> = {
     title: "On Element Blur",
     description: "Triggers when this field loses focus as the user moves away.",
   },
-  mouseEnter: {
+  hover: {
+    title: "On Hover",
+    description: "Triggers when the pointer hovers over this element.",
+  },
+  drag: {
+    title: "On Drag",
+    description: "Triggers while the user drags this element.",
+  },
+  mouseenter: {
     title: "On Mouse Enter (Hover)",
     description: "Triggers when the mouse pointer moves over this element.",
   },
-  mouseLeave: {
+  mouseleave: {
     title: "On Mouse Leave",
     description: "Triggers when the mouse pointer moves out of this element.",
   },
-  keyDown: {
+  keydown: {
     title: "On Key Down",
     description: "Triggers when the user presses a physical key on the keyboard.",
   },
-  keyUp: {
+  keyup: {
     title: "On Key Up",
     description: "Triggers when the user releases a key on the keyboard.",
-  },
-  scroll: {
-    title: "On Container Scroll",
-    description: "Triggers as the user scrolls within this element or container.",
   },
   navigateToPage: {
     title: "On Page Navigation",
@@ -309,10 +294,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   >(item?.navigationCondition || "direct");
   const [condCode, setCondCode] = useState(item?.conditionCode || "");
 
-  const [sseConfig, setSseConfig] = useState(item?.sseConfig || {});
-  const [wsConfig, setWsConfig] = useState(item?.wsConfig || {});
-  const [webRtcConfig, setWebRtcConfig] = useState(item?.webRtcConfig || {});
-  const [pollingConfig, setPollingConfig] = useState(item?.pollingConfig || {});
   const [intervalConfig, setIntervalConfig] = useState(
     item?.intervalConfig || { intervalMs: 5000, runImmediately: true },
   );
@@ -322,6 +303,12 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   const [effectConfig, setEffectConfig] = useState(
     item?.effectConfig || { dependencies: [], debounceMs: 0 },
   );
+  const [timingConfig, setTimingConfig] = useState<EventTimingConfig>(
+    item?.timingConfig || { mode: "none", delayMs: 300 },
+  );
+  const [eventHandlerConfig, setEventHandlerConfig] = useState<EventHandlerConfig>(
+    item?.eventHandlerConfig || {},
+  );
   const [mountConfig, setMountConfig] = useState<MountConfig>(
     item?.mountConfig || { strategy: "client", cacheMode: "no-store" },
   );
@@ -330,13 +317,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   >(
     item?.unmountConfig || { scope: "page", keepalive: true, resetStoreNodeIds: [] },
   );
-  const [itemKeyField, setItemKeyField] = useState(
-    item?.itemContextFields?.[0] || "id",
-  );
-  const [selectedStateId, setSelectedStateId] = useState<string>(
-    item?.itemSourceStateId || "",
-  );
-  const [customStateName, setCustomStateName] = useState<string>("");
   const actionKey = `${nodeId}:${id}`;
   const [wasAutoSwitchedToClient, setWasAutoSwitchedToClient] = useState<boolean>(
     () => autoSwitchedSsrActionKeys.has(actionKey),
@@ -349,23 +329,27 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   useEffect(() => {
     if (item) {
       setEventName(item.name || "");
-      const evt = item.event || "click";
+      const rawEvt = item.event || "click";
+      const evt =
+        rawEvt === "mount" || rawEvt === "pageLoad" ? "onMount" : rawEvt;
       const isStd = EVENT_OPTIONS.some((opt) => opt === evt);
       setEventType(isStd ? evt : "click");
       setNavType(item.navigationType || "link");
       setNavCond(item.navigationCondition || "direct");
       setCondCode(item.conditionCode || "");
-      setSseConfig(item.sseConfig || {});
-      setWsConfig(item.wsConfig || {});
-      setWebRtcConfig(item.webRtcConfig || {});
-      setPollingConfig(item.pollingConfig || {});
       setIntervalConfig(item.intervalConfig || { intervalMs: 5000, runImmediately: true });
       setParamChangeConfig(item.paramChangeConfig || { watchPathParams: [], watchQueryParams: [] });
       setEffectConfig(item.effectConfig || { dependencies: [], debounceMs: 0 });
+      setTimingConfig((prev) =>
+        item.timingConfig
+          ? item.timingConfig
+          : prev.mode !== "none" && prev.delayMs === 0
+            ? prev
+            : { mode: "none", delayMs: 300 },
+      );
       setMountConfig(item.mountConfig || { strategy: "client", cacheMode: "no-store" });
       setUnmountConfig(item.unmountConfig || { scope: "page", keepalive: true, resetStoreNodeIds: [] });
-      setItemKeyField(item.itemContextFields?.[0] || "id");
-      setSelectedStateId(item.itemSourceStateId || "");
+      setEventHandlerConfig(item.eventHandlerConfig || {});
     }
   }, [item]);
 
@@ -389,14 +373,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
     extraChanges?: Partial<UIEventItem>,
   ) => {
     if (!parentNode) return;
-
-    const isTargetLifecycle =
-      finalEvent === "onMount" ||
-      finalEvent === "mount" ||
-      finalEvent === "pageLoad" ||
-      finalEvent === "unmount" ||
-      PAGE_EFFECT_EVENTS.some((e) => e === finalEvent) ||
-      finalEvent === "polling";
 
     const isTargetMount =
       finalEvent === "onMount" ||
@@ -426,7 +402,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
           : extraChanges?.navigationType ?? navType,
       navigationCondition: extraChanges?.navigationCondition ?? navCond,
       conditionCode: extraChanges?.conditionCode ?? condCode,
-      ...(isTargetLifecycle ? { scope: "section" } : {}),
       ...extraChanges,
       ...(forcedMountConfig ? { mountConfig: forcedMountConfig } : {}),
     });
@@ -594,26 +569,29 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
   };
 
   const isNavigateToPage = eventType === "navigateToPage";
-  const isSse = eventType === "sse";
-  const isWebsocket = eventType === "websocket";
-  const isWebrtc = eventType === "webrtc";
-  const isPolling = eventType === "polling";
-  const isMount = eventType === "mount" || eventType === "pageLoad" || eventType === "onMount";
+  const isMount = eventType === "onMount";
   const isUnmount = eventType === "unmount";
   const isInterval = eventType === "interval";
   const isParamChange = eventType === "paramChange";
   const isEffect = eventType === "effect";
-  const isVisibilityChange = eventType === "visibilityChange";
   const isBeforeUnload = eventType === "beforeUnload";
-  const isLifecycleOrEffect =
-    isMount ||
-    isUnmount ||
-    isInterval ||
-    isParamChange ||
-    isEffect ||
-    isVisibilityChange ||
-    isBeforeUnload ||
-    isPolling;
+  const supportsTimingConfig =
+    !isMount &&
+    !isUnmount &&
+    !isInterval &&
+    !isEffect &&
+    !isBeforeUnload &&
+    !isNavigateToPage;
+  const recommendedTimingMode: "debounce" | "throttle" =
+    eventType === "drag" ||
+    eventType === "hover" ||
+    eventType === "mouseenter" ||
+    eventType === "mouseleave" ||
+    eventType === "click" ||
+    eventType === "dblclick" ||
+    eventType === "submit"
+      ? "throttle"
+      : "debounce";
 
   const ssrBlockers = React.useMemo(
     () => getClientOnlySsrBlockers(item?.actionSteps, steps),
@@ -658,32 +636,9 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
       updateActionInParent({ mountConfig: nextMountConfig });
     }
   }, [isMount, item?.mountConfig, ssrBlockers.length, wasAutoSwitchedToClient, actionKey]);
-  const canBeItemScoped = !isLifecycleOrEffect;
   const currentTriggerExplanation =
-    EVENT_TRIGGER_DESCRIPTIONS[eventType] ||
-    (isMount ? EVENT_TRIGGER_DESCRIPTIONS["onMount"] : undefined);
-  const sourceState = item?.itemSourceStateId
-    ? parentSection?.stateObjects?.find(
-        (st) => st.id === item.itemSourceStateId || st.name === item.itemSourceStateId,
-      )
-    : undefined;
-
-  const isItemScoped = item?.scope === "item";
+    EVENT_TRIGGER_DESCRIPTIONS[eventType as WebPageEventType];
   const sectionStateObjects = parentSection?.stateObjects || [];
-  const arrayStateObjects = sectionStateObjects.filter(
-    (st) => st.type === "array" || st.type?.endsWith("[]") || st.type?.includes("[]"),
-  );
-  const eligibleStates = arrayStateObjects.length > 0 ? arrayStateObjects : sectionStateObjects;
-
-  const activeTargetState = React.useMemo(() => {
-    const targetId = selectedStateId || item?.itemSourceStateId;
-    if (!targetId) return eligibleStates[0] || undefined;
-    return (
-      eligibleStates.find((st) => st.id === targetId || st.name === targetId) ||
-      sectionStateObjects.find((st) => st.id === targetId || st.name === targetId) ||
-      eligibleStates[0]
-    );
-  }, [selectedStateId, item?.itemSourceStateId, eligibleStates, sectionStateObjects]);
 
   const stateStores = React.useMemo(() => {
     return nodes
@@ -699,56 +654,22 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
       }));
   }, [nodes]);
 
-  const itemPropSuggestions = React.useMemo(() => {
-    return resolveItemPropsFromState(activeTargetState, nodes, itemKeyField);
-  }, [activeTargetState, nodes, itemKeyField]);
-
-  const targetStateTypeName = activeTargetState?.type
-    ? extractBaseTypeName(activeTargetState.type)
-    : "";
-
-  const handleToggleItemScoped = (checked: boolean) => {
-    if (checked) {
-      const defaultState = eligibleStates.find((st) => st.id === selectedStateId) || eligibleStates[0];
-      const defaultStateId = defaultState?.id || selectedStateId || "";
-      setSelectedStateId(defaultStateId);
-      const props = resolveItemPropsFromState(defaultState, nodes);
-      let nextKey = itemKeyField || "id";
-      if (props.length > 0 && (!itemKeyField || !props.some((p) => p.value === itemKeyField))) {
-        const idField = props.find((p) => p.value === "id" || p.value === "_id");
-        const firstProp = props[0];
-        nextKey = idField ? idField.value : firstProp ? firstProp.value : "id";
-        setItemKeyField(nextKey);
-      }
-      updateActionInParent({
-        scope: "item",
-        itemSourceStateId: defaultStateId,
-        itemContextFields: [nextKey],
-      });
-    } else {
-      updateActionInParent({
-        scope: "section",
-        itemSourceStateId: undefined,
-      });
+  const activeHandlerBadges = React.useMemo(() => {
+    const badges: string[] = [];
+    if (eventHandlerConfig.preventDefault ?? eventType === "submit") {
+      badges.push("preventDefault");
     }
-  };
-
-  const handleSelectTargetState = (stateId: string) => {
-    setSelectedStateId(stateId);
-    const newTarget = eligibleStates.find((st) => st.id === stateId || st.name === stateId);
-    const newProps = resolveItemPropsFromState(newTarget, nodes);
-    let nextKey = itemKeyField;
-    if (newProps.length > 0 && !newProps.some((p) => p.value === itemKeyField)) {
-      const idMatch = newProps.find((p) => p.value === "id" || p.value === "_id");
-      const firstNewProp = newProps[0];
-      nextKey = idMatch ? idMatch.value : firstNewProp ? firstNewProp.value : itemKeyField || "id";
-      setItemKeyField(nextKey);
+    if (eventHandlerConfig.stopPropagation) badges.push("stopProp");
+    if (eventHandlerConfig.capture) badges.push("capture");
+    if (eventHandlerConfig.passive) badges.push("passive");
+    if (eventHandlerConfig.once) badges.push("once");
+    if (eventHandlerConfig.onlySelf) badges.push("self");
+    if (eventHandlerConfig.ignoreWhilePending) badges.push("no-reentry");
+    if (eventHandlerConfig.keyFilter?.length) {
+      badges.push(eventHandlerConfig.keyFilter.slice(0, 2).join("/"));
     }
-    updateActionInParent({
-      itemSourceStateId: stateId,
-      itemContextFields: [nextKey || "id"],
-    });
-  };
+    return badges;
+  }, [eventHandlerConfig, eventType]);
 
   if (!item) {
     return <div className="p-4 text-xs text-muted-foreground">Action not found.</div>;
@@ -768,11 +689,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
               <Badge variant="outline" className="text-[10px] font-mono px-1.5 py-0 uppercase">
                 {isMount ? "onMount" : eventType}
               </Badge>
-              {isItemScoped && (
-                <Badge variant="secondary" className="text-[10px] font-mono px-1.5 py-0 bg-sky-500/15 text-sky-400 border border-sky-500/30">
-                  Item Scoped
-                </Badge>
-              )}
             </div>
           </div>
           {parentSection?.name ? (
@@ -805,16 +721,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                   <SelectItem value="onMount" className="text-xs font-mono">
                     onMount
                   </SelectItem>
-                  {eventType === "mount" && (
-                    <SelectItem value="mount" className="text-xs font-mono">
-                      onMount (mount)
-                    </SelectItem>
-                  )}
-                  {eventType === "pageLoad" && (
-                    <SelectItem value="pageLoad" className="text-xs font-mono">
-                      onMount (pageLoad)
-                    </SelectItem>
-                  )}
                   <SelectItem value="unmount" className="text-xs font-mono">
                     unmount
                   </SelectItem>
@@ -875,122 +781,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
             </div>
           </div>
         )}
-
-        {/* Checkbox for Array Item Action (Only applicable for user interaction events) */}
-        {canBeItemScoped && (
-          <div className="pt-2.5 border-t border-border/40 flex flex-col gap-2.5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="is-item-scoped"
-                  checked={isItemScoped}
-                  onCheckedChange={(checked) => {
-                    handleToggleItemScoped(Boolean(checked));
-                  }}
-                />
-                <label
-                  htmlFor="is-item-scoped"
-                  className="text-xs font-medium cursor-pointer select-none text-foreground flex items-center gap-1.5"
-                >
-                  <span>Trigger per Array Item</span>
-                  <span className="text-[10px] text-muted-foreground font-normal">
-                    (attach action to individual array items)
-                  </span>
-                </label>
-              </div>
-              {isItemScoped && (
-                <Badge variant="outline" className="text-[9px] font-mono border-sky-500/40 text-sky-300">
-                  {sourceState?.name ? `${sourceState.name}[]` : "array item"}
-                </Badge>
-              )}
-            </div>
-
-            {isItemScoped && (
-              <div className="p-3 rounded-lg border border-sky-500/30 bg-sky-500/[0.04] flex flex-col gap-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="flex flex-col gap-1">
-                    <Label className="text-[10px] font-medium text-muted-foreground">
-                      Target Array State
-                    </Label>
-                    {eligibleStates.length > 0 ? (
-                      <Select
-                        value={selectedStateId || eligibleStates[0]?.id || ""}
-                        onValueChange={(val) => handleSelectTargetState(val)}
-                      >
-                        <SelectTrigger className="h-7 text-xs font-mono bg-background">
-                          <SelectValue placeholder="Select target state" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {eligibleStates.map((st) => (
-                            <SelectItem key={st.id} value={st.id} className="text-xs font-mono">
-                              {st.name} ({st.type})
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    ) : (
-                      <Input
-                        className="h-7 text-xs font-mono bg-background"
-                        placeholder="e.g. messages, items"
-                        value={customStateName}
-                        onChange={(e) => setCustomStateName(e.target.value)}
-                        onBlur={() => {
-                          const cleaned = customStateName.trim();
-                          if (cleaned) {
-                            updateActionInParent({ itemSourceStateId: cleaned });
-                          }
-                        }}
-                      />
-                    )}
-                  </div>
-
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-[10px] font-medium text-muted-foreground">
-                        Item Context Identifier Key
-                      </Label>
-                      {targetStateTypeName && (
-                        <span className="text-[9px] font-mono text-sky-400 font-normal">
-                          Type: {targetStateTypeName}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <ActionFlowCombobox
-                        value={itemKeyField}
-                        onChange={(val) => {
-                          const cleaned = val.trim() || "id";
-                          setItemKeyField(cleaned);
-                          updateActionInParent({ itemContextFields: [cleaned] });
-                        }}
-                        placeholder="e.g. id, uuid, slug"
-                        headerLabel={
-                          targetStateTypeName
-                            ? `Props of ${targetStateTypeName}`
-                            : "Item Properties"
-                        }
-                        options={itemPropSuggestions}
-                        className="h-7 text-xs font-mono bg-background"
-                      />
-                      <span className="text-[10px] text-muted-foreground whitespace-nowrap font-mono shrink-0">
-                        item.{itemKeyField || "id"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-[10px] text-muted-foreground leading-relaxed">
-                  Clicking an item in{" "}
-                  <span className="font-semibold text-foreground font-mono">
-                    {activeTargetState?.name || sourceState?.name || "the array"}
-                  </span>{" "}
-                  triggers this action and passes{" "}
-                  <code className="text-sky-400 font-mono">&#123; {itemKeyField || "id"}: item.{itemKeyField || "id"} &#125;</code> into the request.
-                </div>
-              </div>
-            )}
-          </div>
-        )}
       </div>
 
       <Accordion
@@ -1001,13 +791,11 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
             : [
                 "connection",
                 "simulator",
-                "sse_config",
-                "ws_config",
-                "webrtc_config",
-                "polling_config",
                 "mount_config",
                 "interval_config",
                 "param_change_config",
+                "timing_config",
+                "handler_options",
                 "effect_config",
                 "unmount_config",
               ]
@@ -1044,10 +832,8 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                   webPageNodeId={nodeId}
                   actionId={id}
                   isProtected={isProtected}
-                  isItemScoped={isItemScoped}
-                  itemKeyField={itemKeyField}
-                  itemSourceStateName={activeTargetState?.name || sourceState?.name}
-                  itemPropSuggestions={itemPropSuggestions}
+                  eventType={eventType}
+                  defaultTargetRef={eventHandlerConfig.defaultTargetRef || "currentTarget"}
                   onSave={(drafts) => {
                     const nextBlockers = getClientOnlySsrBlockers(drafts, steps);
                     if (isMount && mountConfig.strategy === "ssr" && nextBlockers.length > 0) {
@@ -1123,56 +909,6 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
               </AccordionContent>
             </AccordionItem>
           </>
-        )}
-
-        {isSse && (
-          <AccordionItem value="sse_config" className="border border-amber-500/30 rounded-lg bg-amber-500/5 overflow-hidden">
-            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-amber-600 dark:text-amber-400">
-              <span className="flex items-center gap-2"><Radio size={14} /> SSE Setup</span>
-            </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
-              <div className="space-y-1">
-                <Label className="text-xs">Reconnect Strategy</Label>
-                <Select value={sseConfig.reconnectStrategy || "exponential"} onValueChange={(val: "exponential" | "linear" | "none") => { const next = { ...sseConfig, reconnectStrategy: val }; setSseConfig(next); updateEventFields({ sseConfig: next }); }}>
-                  <SelectTrigger className="h-8 text-xs bg-background"><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="exponential">Exponential</SelectItem><SelectItem value="linear">Linear</SelectItem><SelectItem value="none">None</SelectItem></SelectContent>
-                </Select>
-              </div>
-            </AccordionContent>
-          </AccordionItem>
-        )}
-
-        {isWebsocket && (
-          <AccordionItem value="ws_config" className="border border-cyan-500/30 rounded-lg bg-cyan-500/5 overflow-hidden">
-            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-cyan-600 dark:text-cyan-400">
-              <span className="flex items-center gap-2"><Wifi size={14} /> WebSocket Setup</span>
-            </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
-              <div className="space-y-1"><Label className="text-xs">Heartbeat Interval (ms)</Label><Input type="number" value={wsConfig.heartbeatInterval ?? 30000} onChange={(e) => { const next = { ...wsConfig, heartbeatInterval: parseInt(e.target.value, 10) }; setWsConfig(next); updateEventFields({ wsConfig: next }); }} className="h-8 text-xs bg-background" /></div>
-            </AccordionContent>
-          </AccordionItem>
-        )}
-
-        {isWebrtc && (
-          <AccordionItem value="webrtc_config" className="border border-cyan-500/30 rounded-lg bg-cyan-500/5 overflow-hidden">
-            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-cyan-600 dark:text-cyan-400">
-              <span className="flex items-center gap-2"><Video size={14} /> WebRTC Setup</span>
-            </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
-              <div className="space-y-1"><Label className="text-xs">Signaling Server URL</Label><Input value={webRtcConfig.signalingServer || ""} onChange={(e) => { const next = { ...webRtcConfig, signalingServer: e.target.value }; setWebRtcConfig(next); updateEventFields({ webRtcConfig: next }); }} className="h-8 text-xs bg-background" /></div>
-            </AccordionContent>
-          </AccordionItem>
-        )}
-
-        {isPolling && (
-          <AccordionItem value="polling_config" className="border border-blue-500/30 rounded-lg bg-blue-500/5 overflow-hidden">
-            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-blue-600 dark:text-blue-400">
-              <span className="flex items-center gap-2"><RefreshCw size={14} /> Polling Setup</span>
-            </AccordionTrigger>
-            <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
-              <div className="space-y-1"><Label className="text-xs">Interval (ms)</Label><Input type="number" value={pollingConfig.intervalMs ?? 5000} onChange={(e) => { const next = { ...pollingConfig, intervalMs: parseInt(e.target.value, 10) }; setPollingConfig(next); updateEventFields({ pollingConfig: next }); }} className="h-8 text-xs bg-background" /></div>
-            </AccordionContent>
-          </AccordionItem>
         )}
 
         {isMount && (
@@ -1410,6 +1146,182 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                   </div>
                 )}
               </div>
+            </AccordionContent>
+          </AccordionItem>
+        )}
+
+        {supportsTimingConfig && (
+          <AccordionItem
+            value="handler_options"
+            className="border border-violet-500/30 rounded-xl bg-violet-500/5 overflow-hidden"
+          >
+            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-violet-600 dark:text-violet-400">
+              <span className="flex items-center gap-2">
+                <SlidersHorizontal size={14} /> Event Handler Options
+              </span>
+              <span className="flex items-center gap-1 ml-auto mr-2 flex-wrap justify-end">
+                {activeHandlerBadges.length > 0 ? (
+                  activeHandlerBadges.slice(0, 3).map((b) => (
+                    <Badge
+                      key={b}
+                      variant="outline"
+                      className="text-[9.5px] font-mono border-violet-500/30 text-violet-600 dark:text-violet-400 px-1.5 py-0"
+                    >
+                      {b}
+                    </Badge>
+                  ))
+                ) : (
+                  <Badge
+                    variant="outline"
+                    className="text-[9.5px] font-mono border-violet-500/25 text-muted-foreground px-1.5 py-0"
+                  >
+                    {eventHandlerConfig.defaultTargetRef || "currentTarget"}
+                  </Badge>
+                )}
+              </span>
+            </AccordionTrigger>
+            <AccordionContent className="px-4 pb-4 pt-1">
+              <EventHandlerOptionsSection
+                eventType={eventType}
+                config={eventHandlerConfig}
+                onChange={(next) => {
+                  setEventHandlerConfig(next);
+                  updateEventFields({ eventHandlerConfig: next });
+                }}
+              />
+            </AccordionContent>
+          </AccordionItem>
+        )}
+
+        {supportsTimingConfig && (
+          <AccordionItem
+            value="timing_config"
+            className="border border-sky-500/30 rounded-xl bg-sky-500/5 overflow-hidden"
+          >
+            <AccordionTrigger className="px-4 py-3 text-xs font-semibold hover:no-underline flex items-center justify-between text-sky-600 dark:text-sky-400">
+              <span className="flex items-center gap-2">
+                <Timer size={14} /> Execution Timing (Debounce / Throttle)
+              </span>
+              <Badge
+                variant="outline"
+                className={cn(
+                  "text-[10px] font-mono ml-auto mr-2",
+                  timingConfig.mode === "throttle" && timingConfig.delayMs > 0
+                    ? "border-amber-500/40 text-amber-600 dark:text-amber-400"
+                    : "border-sky-500/30 text-sky-600 dark:text-sky-400",
+                )}
+              >
+                {timingConfig.mode !== "none" && timingConfig.delayMs > 0
+                  ? `${timingConfig.mode} ${timingConfig.delayMs}ms`
+                  : "Instant"}
+              </Badge>
+            </AccordionTrigger>
+            <AccordionContent className="px-4 pb-4 pt-1 space-y-3">
+              <div className="space-y-1.5">
+                <Label className="text-[11px] font-medium text-foreground">
+                  Mode
+                </Label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(["none", "debounce", "throttle"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => {
+                        const next: EventTimingConfig = {
+                          mode,
+                          delayMs:
+                            timingConfig.delayMs > 0
+                              ? timingConfig.delayMs
+                              : recommendedTimingMode === "throttle"
+                                ? 200
+                                : 300,
+                        };
+                        setTimingConfig(next);
+                        updateEventFields({
+                          timingConfig: mode === "none" ? undefined : next,
+                        });
+                      }}
+                      className={cn(
+                        "px-2.5 py-1.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer capitalize",
+                        timingConfig.mode === mode
+                          ? mode === "throttle"
+                            ? "bg-amber-500 text-amber-950 border-amber-500 font-semibold"
+                            : "bg-sky-500 text-white border-sky-500 font-semibold"
+                          : "bg-background hover:bg-secondary border-border text-muted-foreground",
+                      )}
+                    >
+                      {mode === "none" ? "Instant" : mode}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  {timingConfig.mode === "debounce"
+                    ? "Waits until events stop firing for the delay window before running once. Best for search/filter change, keydown/keyup, and paramChange."
+                    : timingConfig.mode === "throttle"
+                      ? "Runs immediately on the first trigger, then ignores subsequent triggers until the delay window passes. Best for drag, hover, click, and submit."
+                      : `Recommended for "${eventType}": ${recommendedTimingMode === "throttle" ? "Throttle" : "Debounce"}.`}
+                </p>
+              </div>
+
+              {timingConfig.mode !== "none" && (
+                <div className="space-y-2 pt-2 border-t border-sky-500/20">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs">Delay (ms)</Label>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      {timingConfig.delayMs >= 1000
+                        ? `${timingConfig.delayMs / 1000}s`
+                        : `${timingConfig.delayMs}ms`}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[100, 150, 200, 300, 500, 1000].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          const next: EventTimingConfig = {
+                            ...timingConfig,
+                            delayMs: preset,
+                          };
+                          setTimingConfig(next);
+                          updateEventFields({ timingConfig: next });
+                        }}
+                        className={cn(
+                          "px-2 py-0.5 rounded text-[10px] font-mono border transition-all cursor-pointer",
+                          timingConfig.delayMs === preset
+                            ? timingConfig.mode === "throttle"
+                              ? "bg-amber-500 text-amber-950 border-amber-500 font-bold"
+                              : "bg-sky-500 text-white border-sky-500 font-bold"
+                            : "bg-background border-border text-muted-foreground hover:bg-muted",
+                        )}
+                      >
+                        {preset}ms
+                      </button>
+                    ))}
+                  </div>
+
+                  <Input
+                    type="number"
+                    min={0}
+                    step={50}
+                    value={timingConfig.delayMs}
+                    onChange={(e) => {
+                      const ms = Math.max(0, parseInt(e.target.value, 10) || 0);
+                      const next: EventTimingConfig = {
+                        ...timingConfig,
+                        delayMs: ms,
+                      };
+                      setTimingConfig(next);
+                      updateEventFields({
+                        timingConfig: ms === 0 ? undefined : next,
+                      });
+                    }}
+                    className="h-8 text-xs bg-background font-mono"
+                    placeholder="e.g. 300"
+                  />
+                </div>
+              )}
             </AccordionContent>
           </AccordionItem>
         )}

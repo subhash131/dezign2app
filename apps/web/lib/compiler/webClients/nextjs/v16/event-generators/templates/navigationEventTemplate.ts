@@ -123,11 +123,13 @@ export default ${componentName};
       } else {
         paramExpressions.set(param, `\${props?.${param} ?? ""}`);
       }
-    } else if (src.kind === "item_prop") {
-      const propField = src.propPath || src.fieldPath || param;
+    } else if (src.kind === "event_target") {
+      const ref = src.targetRef || "currentTarget";
+      const prop = (src.propPath || param).trim();
+      const key = `${ref}.${prop}`;
       paramExpressions.set(
         param,
-        `\${props?.item?.${propField} ?? props?.${param} ?? ""}`,
+        `\${eventTarget?.["${key}"] ?? props?.${param} ?? ""}`,
       );
     } else if (src.kind === "prev_response") {
       const field = src.fieldPath || param;

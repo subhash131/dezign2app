@@ -150,7 +150,7 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
       localStorage: Record<string, string>;
       cookies: Record<string, string>;
       incomingPayload: Record<string, JSONValue>;
-      itemContext: Record<string, JSONValue>;
+      eventTarget: Record<string, JSONValue>;
     } = {
       stores: {},
       localState: {},
@@ -161,7 +161,7 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
       localStorage: {},
       cookies: {},
       incomingPayload: {},
-      itemContext: {},
+      eventTarget: {},
     };
 
     // Initialize stores with their actual node field default values
@@ -251,10 +251,16 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
         if (!ctx.localStorage["auth_token"]) {
           ctx.localStorage["auth_token"] = "Bearer simulated-session-token";
         }
-      } else if (src.kind === "item_prop") {
-        const prop = src.propPath || src.fieldPath || item?.itemContextFields?.[0] || "id";
-        if (!(prop in ctx.itemContext)) {
-          ctx.itemContext[prop] = prop === "id" ? "item_101" : `sample_${prop}`;
+      } else if (src.kind === "event_target") {
+        const ref = src.targetRef || "currentTarget";
+        const key = `${ref}.${src.propPath || "value"}`;
+        if (!(key in ctx.eventTarget)) {
+          ctx.eventTarget[key] =
+            src.propPath === "checked"
+              ? true
+              : src.propPath === "clientX" || src.propPath === "clientY"
+                ? 120
+                : `sample_${src.propPath || "value"}`;
         }
       } else if (src.kind === "realtime_payload") {
         if (!ctx.incomingPayload || Object.keys(ctx.incomingPayload).length === 0) {
@@ -319,7 +325,7 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
       localStorage: Record<string, string>;
       cookies: Record<string, string>;
       incomingPayload: Record<string, JSONValue>;
-      itemContext: Record<string, JSONValue>;
+      eventTarget: Record<string, JSONValue>;
     } = JSON.parse(JSON.stringify(testContext));
     const stepResponses: Record<string, JSONValue> = {};
 
@@ -334,9 +340,10 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
         }
         return runtimeState.localState[source.stateKey];
       }
-      if (source.kind === "item_prop") {
-        const prop = source.propPath || source.fieldPath || item?.itemContextFields?.[0] || "id";
-        return runtimeState.itemContext?.[prop] ?? runtimeState.itemContext?.["id"] ?? `sim_${prop}`;
+      if (source.kind === "event_target") {
+        const ref = source.targetRef || "currentTarget";
+        const key = `${ref}.${source.propPath || "value"}`;
+        return runtimeState.eventTarget?.[key] ?? `sim_${source.propPath || "value"}`;
       }
       if (source.kind === "user_input") {
         return runtimeState.inputs[source.fieldName];
@@ -440,8 +447,8 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
                 resolvedVal !== undefined && resolvedVal !== "" && resolvedVal !== "Bearer <token>"
                   ? resolvedVal
                   : isProtected
-                  ? activeToken
-                  : resolvedVal ?? ""
+                    ? activeToken
+                    : resolvedVal ?? ""
               );
             } else if (resolvedVal !== undefined) {
               simHeaders[b.targetField] = String(resolvedVal);
@@ -809,7 +816,13 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
               },
             },
           });
-        } else if (op === "signInEmail" || op === "signUpEmail" || op === "signInSocial") {
+        } else if (
+          op === "signInWithEmail" ||
+          op === "signUpWithEmail" ||
+          op === "signInEmail" ||
+          op === "signUpEmail" ||
+          op === "signInSocial"
+        ) {
           const resolvedEmail = step.authEmailSource
             ? resolveSourceValue(step.authEmailSource)
             : undefined;
@@ -1007,13 +1020,13 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
         </div>
 
         {boundStoreKeys.length === 0 &&
-        boundLocalStateKeys.length === 0 &&
-        !isRealtime &&
-        Object.keys(testContext.inputs).length === 0 &&
-        Object.keys(testContext.sessionStorage || {}).length === 0 &&
-        Object.keys(testContext.localStorage || {}).length === 0 &&
-        Object.keys(testContext.cookies || {}).length === 0 &&
-        Object.keys(testContext.itemContext || {}).length === 0 ? (
+          boundLocalStateKeys.length === 0 &&
+          !isRealtime &&
+          Object.keys(testContext.inputs).length === 0 &&
+          Object.keys(testContext.sessionStorage || {}).length === 0 &&
+          Object.keys(testContext.localStorage || {}).length === 0 &&
+          Object.keys(testContext.cookies || {}).length === 0 &&
+          Object.keys(testContext.eventTarget || {}).length === 0 ? (
           <div className="text-[11px] text-muted-foreground/80 py-1 italic">
             No dynamic store bindings or inputs detected. Configure an API request with store variables or browser storage to test bindings.
           </div>
@@ -1055,29 +1068,31 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
               </div>
             )}
 
-            {/* Item Context (Current Element Properties) */}
-            {Object.keys(testContext.itemContext || {}).length > 0 && (
+            {/* Event Target (Current Element Properties) */}
+            {Object.keys(testContext.eventTarget || {}).length > 0 && (
               <div className="p-2 rounded bg-violet-950/20 border border-violet-500/30 space-y-1.5 font-mono text-[11px]">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-violet-400 font-semibold">
                     <Box size={12} className="text-violet-400" />
-                    <span>item.* (Simulated Element Context)</span>
+                    <span>e.* (Simulated Current Element)</span>
                   </div>
                   <Badge variant="outline" className="text-[9px] px-1 py-0 h-3.5 text-violet-400 border-violet-400/30 bg-violet-400/10 font-mono">
-                    Item Scoped
+                    Event Target
                   </Badge>
                 </div>
-                {Object.entries(testContext.itemContext).map(([propKey, propVal]) => (
+                {Object.entries(testContext.eventTarget).map(([propKey, propVal]) => (
                   <div key={propKey} className="grid grid-cols-2 items-center gap-2">
-                    <span className="text-muted-foreground truncate">item.{propKey}</span>
+                    <span className="text-muted-foreground truncate">
+                      {propKey.startsWith("event.") ? `e.${propKey.slice("event.".length)}` : `e.${propKey}`}
+                    </span>
                     <Input
                       value={String(propVal ?? "")}
                       onChange={(e) => {
                         const nextVal = e.target.value;
                         setTestContext((prev) => ({
                           ...prev,
-                          itemContext: {
-                            ...prev.itemContext,
+                          eventTarget: {
+                            ...prev.eventTarget,
                             [propKey]: nextVal,
                           },
                         }));
@@ -1418,10 +1433,10 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
                             {log.details.navigation.method === "history_push"
                               ? "History pushState: "
                               : log.details.navigation.method === "history_replace"
-                              ? "History replaceState: "
-                              : log.details.navigation.method === "router_replace"
-                              ? "Router replace: "
-                              : "Navigated to: "}
+                                ? "History replaceState: "
+                                : log.details.navigation.method === "router_replace"
+                                  ? "Router replace: "
+                                  : "Navigated to: "}
                             {log.details.navigation.resolvedRoute ||
                               log.details.navigation.targetRoute}
                           </span>

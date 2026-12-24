@@ -20,6 +20,7 @@ import {
   publishedEventSchema,
   publishedEventInputSchema,
 } from "../events";
+import { frontendActionStepSchema } from "../frontendSteps";
 import {
   baseNodeDataSchema,
   resourceItemSchema,
@@ -252,6 +253,35 @@ export const effectConfigSchema = z.object({
   debounceMs: z.number().optional(),
 });
 
+export const eventTimingConfigSchema = z.object({
+  mode: z.enum(["none", "debounce", "throttle"]),
+  delayMs: z.number(),
+});
+
+export const eventHandlerConfigSchema = z.object({
+  preventDefault: z.boolean().optional(),
+  stopPropagation: z.boolean().optional(),
+  stopImmediatePropagation: z.boolean().optional(),
+  capture: z.boolean().optional(),
+  passive: z.boolean().optional(),
+  once: z.boolean().optional(),
+  onlySelf: z.boolean().optional(),
+  primaryButtonOnly: z.boolean().optional(),
+  ignoreWhilePending: z.boolean().optional(),
+  ignoreComposing: z.boolean().optional(),
+  keyFilter: z.array(z.string()).optional(),
+  modifiers: z
+    .object({
+      ctrl: z.boolean().optional(),
+      meta: z.boolean().optional(),
+      shift: z.boolean().optional(),
+      alt: z.boolean().optional(),
+      exact: z.boolean().optional(),
+    })
+    .optional(),
+  defaultTargetRef: z.enum(["currentTarget", "target", "event"]).optional(),
+});
+
 export const clientEventInputSchema = z.object({
   id: z.string().optional().describe("Unique identifier for this event"),
   name: z
@@ -307,7 +337,7 @@ export const clientEventInputSchema = z.object({
   uploadMaxFileSizeMb: z.number().optional(),
   uploadAcceptedMimeTypes: z.union([z.string(), z.array(z.string())]).optional(),
   eventType: z.string().optional(),
-  actionSteps: z.array(z.any()).optional(),
+  actionSteps: z.array(frontendActionStepSchema).optional(),
   pathParamBindings: z.any().optional(),
   queryParamBindings: z.any().optional(),
   url: z.string().optional(),
@@ -328,9 +358,7 @@ export const clientEventInputSchema = z.object({
   order: z.number().optional(),
   payloadExpr: z.string().optional(),
   testCases: z.array(z.any()).optional(),
-  scope: z.enum(["section", "item"]).optional(),
-  itemSourceStateId: z.string().optional(),
-  itemContextFields: z.array(z.string()).optional(),
+  eventHandlerConfig: eventHandlerConfigSchema.optional(),
   intervalConfig: z
     .object({
       intervalMs: z.number(),
@@ -344,6 +372,7 @@ export const clientEventInputSchema = z.object({
     })
     .optional(),
   effectConfig: effectConfigSchema.optional(),
+  timingConfig: eventTimingConfigSchema.optional(),
   unmountConfig: z
     .object({
       scope: z.enum(["page", "section"]).optional(),
@@ -565,7 +594,7 @@ export const realtimeConnectionSchema = z.object({
   subscriptionBindings: z.array(z.any()).optional().describe("Parameter and auth mappings to establish subscription"),
   pathParamBindings: z.record(z.string(), z.string()).optional().describe("URL path parameter bindings"),
   queryParamBindings: z.record(z.string(), z.string()).optional().describe("URL query parameter bindings"),
-  actionSteps: z.array(z.any()).optional().describe("Sequential action steps to execute on realtime message"),
+  actionSteps: z.array(frontendActionStepSchema).optional().describe("Sequential action steps to execute on realtime message"),
   isLangGraph: z.boolean().optional().describe("Whether this connection is pushed by a LangGraph agent"),
   langGraphStreamModes: z.array(z.string()).optional().describe("Active stream modes configured in LangGraph invoke step"),
   langGraphStreamingFields: z.array(z.string()).optional().describe("Streamed state channels"),
@@ -591,7 +620,7 @@ export const pageUnmountCleanupSchema = z.object({
       }),
     )
     .optional(),
-  actionSteps: z.array(z.any()).optional(),
+  actionSteps: z.array(frontendActionStepSchema).optional(),
   keepalive: z.boolean().optional(),
 });
 

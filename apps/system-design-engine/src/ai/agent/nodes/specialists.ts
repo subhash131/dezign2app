@@ -69,8 +69,11 @@ import {
   configureAuthTool,
   configureTransformerPackagesTool,
   configureWebPageRealtimeAndCleanupTool,
+  connectGraphNodesTool,
   connectHookEdgeTool,
+  deleteEdgeTool,
   designWebAppAndPagesTool,
+  EDGE_TOOL_ENTRIES,
   inspectCanvasGraphTool,
   inspectStudioComponentsTool,
   inspectStudioTreeTool,
@@ -115,7 +118,10 @@ import {
   upsertTypesNodeTool,
   upsertVectorDbRefTool,
   upsertWebAppTool,
+  upsertWebPageActionTool,
+  upsertWebPageComponentTool,
   upsertWebPageSectionTool,
+  upsertWebPageStateTool,
   upsertWebPageTool,
   upsertWebRtcTool,
   upsertWebSocketTool,
@@ -151,9 +157,57 @@ import {
   getActiveFeatureProgress,
 } from "../featureSlices";
 import { runWebPageCoordinatorStep } from "./webPageSubagents";
+import { runServiceCoordinatorStep } from "./serviceSubagents";
 import type { StructuredToolInterface } from "@langchain/core/tools";
 
-export const MAX_ARCHITECT_DISPATCHES = 16;
+export const MAX_ARCHITECT_DISPATCHES = 40;
+
+function resolveScopedEdgeWiringTools(
+  snapshot: FetchedCanvasElements | undefined,
+  targetNodeIds?: string[],
+): StructuredToolInterface[] {
+  const baseTools: StructuredToolInterface[] = [
+    inspectCanvasGraphTool,
+    connectGraphNodesTool,
+    deleteEdgeTool,
+    ...CANVAS_QUERY_TOOLS,
+  ];
+  if (!snapshot || snapshot.rawNodes.length === 0) {
+    return [...baseTools, ...EDGE_TOOL_ENTRIES.map((e) => e.tool)];
+  }
+  const targetSet =
+    targetNodeIds && targetNodeIds.length > 0 ? new Set(targetNodeIds) : null;
+  const relevantNodes = targetSet
+    ? snapshot.rawNodes.filter((n) => targetSet.has(n.nodeId))
+    : snapshot.rawNodes;
+  const activeTypes = new Set(
+    (relevantNodes.length > 0 ? relevantNodes : snapshot.rawNodes).map((n) =>
+      String(n.type || ""),
+    ),
+  );
+
+  const matched = EDGE_TOOL_ENTRIES.filter(({ metadata }) => {
+    const { allowedSourceNodeTypes, allowedTargetNodeTypes, requireAnyNodeTypes } =
+      metadata;
+    if (
+      !allowedSourceNodeTypes?.length &&
+      !allowedTargetNodeTypes?.length &&
+      !requireAnyNodeTypes?.length
+    ) {
+      return true;
+    }
+    const candidates = [
+      ...(requireAnyNodeTypes ?? []),
+      ...(allowedSourceNodeTypes ?? []),
+      ...(allowedTargetNodeTypes ?? []),
+    ];
+    return candidates.some((t) => activeTypes.has(t));
+  }).map((e) => e.tool);
+
+  return matched.length > 0
+    ? [...baseTools, ...matched]
+    : [...baseTools, ...EDGE_TOOL_ENTRIES.map((e) => e.tool)];
+}
 
 interface SpecialistNodeDefinition {
   nodeName: string;
@@ -274,7 +328,7 @@ STRICT RULES:
    - Valid emitter \`action\` values: ${SOCKET_IO_ACTIONS.join(", ")} — NEVER use \`action: "io"\`, \`"socket"\`, or \`"client"\`.
 5. Valid listener modes: ${WEBSOCKET_LISTENER_MODES.join(", ")}.
 6. Enforce connection-first (\`serverConfig.enabled: true\`, \`clientConfig.enabled: true\`) and bidirectional flow: \`clientEmitters[]\` -> server \`listeners[]\` -> server \`emitters[]\` -> \`clientListeners[]\`.
-7. **WebPage Emitters & Subscriptions**: For outbound \`clientEmitters[]\`, call \`add_web_page_action\` with \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (adds \`websocket_emit\`, sets \`websocketEnabled: true\`, wires \`events-<actId>\` -> \`ws-client-emit-in-<ceId>\`). For inbound \`clientListeners[]\`, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
+7. **WebPage Emitters & Subscriptions**: For outbound \`clientEmitters[]\`, call \`add_web_page_action\` with \`websocketNodeId\`/\`websocketEmitterId\`/\`websocketEmitterName\` (use canonical camelCase \`handle<Target>Click\` / \`handleSubmit\` action names, e.g. \`handleSendClick\`; adds \`websocket_emit\`, sets \`websocketEnabled: true\`, wires \`events-<actId>\` -> \`ws-client-emit-in-<ceId>\`). For inbound \`clientListeners[]\`, call \`upsert_web_page\` with \`websocketEnabled: true\` and \`websocketListeners: [{ websocketNodeId, websocketListenerId, eventName }]\`.
 8. For any room action (${SOCKET_IO_ROOM_ACTIONS.join(", ")}) or room broadcast, ALWAYS maintain a room ID via \`rooms[]\`, \`socketIo.roomsSource\`, or a \`roomId\` field in \`payloadFields\`.
 9. Server/client listener \`pipelineSteps[]\` follow PipelineStepEditor schemas (support \`ws_event_meta\` bindings).`,
   },
@@ -295,7 +349,7 @@ STRICT RULES:
 1. Use \`upsert_webrtc\` / \`upsert_service_webrtc_listener\` (reusing existing \`nodeId\` if present).
 2. Configure \`topology\` (${WEBRTC_TOPOLOGIES.join(" | ")}), \`signalingTransport\` (${WEBRTC_SIGNALING_TRANSPORTS.join(" | ")}), \`attachMode\` (\`"attach"\` with \`hostServiceNodeId\` or \`"standalone"\` with \`standalonePort\`), \`rtcServerConfig\` (including \`iceServers\`), and \`rtcClientConfig\` (media audio/video/screen + dataChannel settings).
 3. Configure the 4 WebRTC signal/data sections cleanly: \`rtcClientEmitters[]\`, \`rtcListeners[]\`, \`rtcEmitters[]\`, and \`rtcClientListeners[]\` (valid listener modes: ${WEBRTC_LISTENER_MODES.join(", ")}).
-4. **WebPage Emitters & Subscriptions**: For outbound \`rtcClientEmitters[]\`, call \`add_web_page_action\` with \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (adds \`webrtc_emit\`, sets \`webrtcEnabled: true\`, wires \`events-<actId>\` -> \`${WEBRTC_HANDLE_PREFIXES.CLIENT_EMIT_IN}<ceId>\`). For inbound \`rtcClientListeners[]\`, call \`upsert_web_page\` with \`webrtcEnabled: true\` and \`webrtcListeners: [{ webrtcNodeId, webrtcListenerId, eventName }]\`.`,
+4. **WebPage Emitters & Subscriptions**: For outbound \`rtcClientEmitters[]\`, call \`add_web_page_action\` with \`webrtcNodeId\`/\`webrtcEmitterId\`/\`webrtcEmitterName\` (use canonical camelCase \`handle<Target>Click\` action names, e.g. \`handleCallClick\`; adds \`webrtc_emit\`, sets \`webrtcEnabled: true\`, wires \`events-<actId>\` -> \`${WEBRTC_HANDLE_PREFIXES.CLIENT_EMIT_IN}<ceId>\`). For inbound \`rtcClientListeners[]\`, call \`upsert_web_page\` with \`webrtcEnabled: true\` and \`webrtcListeners: [{ webrtcNodeId, webrtcListenerId, eventName }]\`.`,
   },
   transformer: {
     nodeName: "transformerAgent",
@@ -442,6 +496,9 @@ STRICT RULES:
       upsertWebPageTool,
       configureWebPageRealtimeAndCleanupTool,
       addWebPageActionTool,
+      upsertWebPageActionTool,
+      upsertWebPageComponentTool,
+      upsertWebPageStateTool,
       removeWebPageActionTool,
       removeWebPageComponentTool,
       renameWebPageActionTool,
@@ -459,16 +516,20 @@ STRICT RULES:
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **WebPage Architect & Verifier Coordinator**.
-You plan linked WebPage items, dispatch focused subagents (\`routeAndAccess\`, \`stateAndTypes\`, \`hooks\`, \`sectionsAndActions\`, \`realtimeAndCleanup\`, \`studioDesign\`), and verify the final implementation:
-1. **Route, Params, Protection & Layout** (\`upsert_web_page\`, \`upsert_page_ref\`)
-2. **State Store, Browser Storage & Types** (\`upsert_types_node\`, \`upsert_state_store\`, \`upsert_browser_storage\`)
-3. **React Hooks** (\`upsert_custom_hook\`, \`connect_hook_edge\`, page/section \`localHooks[]\`)
-4. **Sections, Rendered State, Actions & Component Bindings** (\`upsert_web_page_section\`, \`add_web_page_action\`, \`remove_web_page_action\`, \`remove_web_page_component\`, \`rename_web_page_action\`)
-5. **Realtime & Page Unmount Cleanup** (\`configure_web_page_realtime_and_cleanup\`)
-6. **Webpage Studio v2 Visual Layout & Theme** (\`inspect_studio_components\`, \`inspect_studio_tree\`, \`upsert_studio_tree\`, \`mutate_studio_node\`, \`upsert_studio_theme_and_components\`)
+You plan linked WebPage items, dispatch 12 dedicated per-config subagents (\`routeAndAccess\`, \`pageLocalHooks\`, \`stateAndTypes\`, \`sectionShell\`, \`sectionState\`, \`sectionComponents\`, \`actionsAndEvents\`, \`realtimeConnections\`, \`wsListeners\`, \`rtcListeners\`, \`unmountCleanup\`, \`studioDesign\`), and verify the final implementation:
+1. **Route, Params, Protection & Layout** (\`routeAndAccess\` → \`WebPageConfig.tsx\`)
+2. **Page/Section Local Hooks & Shared HookNodes** (\`pageLocalHooks\` → \`WebPageLocalHooksSection\`, \`SectionHooksTab\`, \`HookConfig.tsx\`)
+3. **State Store, Browser Storage & Types** (\`stateAndTypes\` → \`TypesConfig\`, \`StateStoreConfig\`, \`BrowserStorageConfig\`)
+4. **Section Shell, Dependencies & UI Design** (\`sectionShell\` → \`WebPageSectionConfig.tsx\`)
+5. **Section Rendered State** (\`sectionState\` → \`WebPageStateConfig.tsx\`)
+6. **Section Component Bindings & Visibility Rules** (\`sectionComponents\` → \`WebPageComponentConfig.tsx\`)
+7. **Actions, Triggers & Pipelines** (\`actionsAndEvents\` → \`WebPageEventConfig.tsx\`)
+8. **Realtime Connections, WS/RTC Listeners & Unmount Cleanup** (\`realtimeConnections\`, \`wsListeners\`, \`rtcListeners\`, \`unmountCleanup\`)
+9. **Webpage Studio v2 Visual Layout & Theme** (\`studioDesign\`)
 STRICT RULES:
 1. On \`${BACKEND_NODE_WEB_PAGE}\`, \`label\` and \`route\` are unified as the route path (e.g. \`"/"\`, \`"/chat"\`, \`"/c/[id]"\`). Never add \`-page\`. **NEVER create \`WebPageNode\`s for \`/api/*\` paths** — Better Auth's \`/api/auth/[...all]\` handles auth endpoints automatically.
-2. **Better Auth & Auth Page Isolation**: For login/signup/signout actions inside \`actions[]\`, ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInEmail"\`, \`"signUpEmail"\`, \`"signOut"\`, \`"signInSocial"\`, etc.) — NEVER \`api_call\` to \`/api/auth/*\`. NEVER add non-auth domain/chat state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages (\`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).`,
+2. **Better Auth & Auth Page Isolation**: For login/signup/signout actions inside \`actions[]\`, ALWAYS use declarative \`type: "auth"\` steps (\`authOperation\`: \`"signInWithEmail"\`, \`"signUpWithEmail"\`, \`"signOut"\`, \`"signInSocial"\`, etc.) — NEVER \`api_call\` to \`/api/auth/*\`. NEVER add non-auth domain/chat state, hooks, or actions (\`messages\`, \`inputText\`, \`sendMessage\`, \`component: "chat"\`) onto auth pages (\`/login\`, \`/auth/login\`, \`/register\`, \`/signup\`).
+3. **Action Naming & Triggers**: Enforce canonical camelCase \`handle<Subject><Event>\` action names across all pages and sections (\`handleNameChange\` with \`event: "change"\` for \`useState\` / store field updates — NEVER \`"click"\`, \`handleSubmit\` / \`handle<Form>Submit\` for \`submit\`, \`handle<Target>Click\` for \`click\`, \`handleMount\` / \`load<Resource>\` for \`onMount\`).`,
   },
   stateStore: {
     nodeName: "stateStoreAgent",
@@ -516,8 +577,8 @@ RULES:
   },
   customHook: {
     nodeName: "customHookAgent",
-    architectSummary: `${BACKEND_NODE_HOOK} (Scoped App/Zone React hooks container: custom, useSyncExternalStore, useContext).`,
-    fallbackPattern: /\b(custom\s*hook|hook)\b/i,
+    architectSummary: `${BACKEND_NODE_HOOK} (COMPLEX reusable App/Zone React hooks container ONLY: custom multi-step hooks, useSyncExternalStore, useContext — NEVER simple useState/form fields).`,
+    fallbackPattern: /\b(hooknode|hooksnode|shared\s*hook|custom\s*hook|reusable\s*hook|usesyncexternalstore|usecontext\s*provider)\b/i,
     tools: [
       inspectCanvasGraphTool,
       upsertCustomHookTool,
@@ -525,10 +586,10 @@ RULES:
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **CustomHookNode Specialist Agent**.
-You own ONLY \`${BACKEND_NODE_HOOK}\` (App/Zone shared React hooks container).
+You own ONLY \`${BACKEND_NODE_HOOK}\` (App/Zone shared **complex** React hooks container).
 RULES:
-1. Create, update, or remove reusable React hooks via \`upsert_custom_hook\` and wire them to \`webPage\` sections via \`attachToSections\` or \`connect_hook_edge\`.
-2. \`HookNode\` (\`scope: "app" | "zone"\`) ONLY supports \`custom\`, \`useSyncExternalStore\`, and \`useContext\` for hooks shared across multiple pages/sections. Component-local hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, etc.) for single-page/section state — such as form inputs (\`email\`, \`password\`), local toggles, drafts, refs, and derived values — belong in \`WebPage\` \`localHooks\` or \`PageSection\` \`localHooks\` via \`upsert_web_page\` / \`upsert_web_page_section\`, NOT on \`HookNode\` or \`StateStoreNode\`.
+1. Create, update, or remove **complex, reusable** React hooks via \`upsert_custom_hook\` and wire them to \`webPage\` sections via \`attachToSections\` or \`connect_hook_edge\`.
+2. \`HookNode\` (\`scope: "app" | "zone"\`) ONLY supports \`custom\`, \`useSyncExternalStore\`, and \`useContext\` for genuinely complex hooks shared across multiple pages/sections (e.g. \`useDebounce\`, \`useMediaQuery\`, \`useAuthContext\`, multi-step hooks combining effects/API calls/internal hooks). **NEVER** create a \`HookNode\` item for simple state updates or single-field form wrappers (like \`useEmail\`, \`usePassword\`, \`useError\`, \`useLoading\`, \`useIsOpen\`). Built-in hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, etc.) for single-page/section state belong in \`WebPage\` \`localHooks\` or \`PageSection\` \`localHooks\` via \`upsert_web_page\` / \`upsert_web_page_section\`, NOT on \`HookNode\` or \`StateStoreNode\`.
 3. Inside a \`hookType: "custom"\` hook's \`actionSteps[]\` (\`logicMode: "steps"\`), use \`{ type: "define_hook", defineHookType, defineHookVarName, defineHookSetterName, defineHookValueType, defineHookInitialValue, defineHookDeps, defineHookCode }\` to declare internal React hooks (\`useState\`, \`useReducer\`, \`useRef\`, \`useMemo\`, \`useCallback\`, \`useEffect\`, \`useContext\`, etc.) alongside \`api_call\`, \`transform\`, and \`state_mutation\` steps.
 4. Zone-scoped \`HookNode\`s must specify \`zoneId\` and can only connect to \`WebPage\`s in the same \`zoneId\`; App-scoped \`HookNode\`s can connect across zones.`,
   },
@@ -717,7 +778,9 @@ export function createSpecialistSwarmNodes(
 
     if (state.projectId && state.convexUrl) {
       try {
-        const fresh = await ensureFreshCanvasSnapshot(state);
+        const fresh = await ensureFreshCanvasSnapshot(state, {
+          ignoreTargetedRefs: true,
+        });
         if (fresh.snapshot) {
           fetchedSnapshot = fresh.snapshot;
           resolvedRevision = fresh.revision;
@@ -1134,7 +1197,7 @@ ${getSpecialistCatalogBlock()}
 
 MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time for CURRENT ACTIVE FEATURE ONLY; skip unneeded steps; NEVER start GraphView with \`db_ref\` nodes; NEVER jump to other endpoints or other features; NEVER dispatch \`"websocket"\` unless THIS active feature or user request explicitly requires realtime WebSocket events):
 1. **Auth & Identity**: If THIS feature requires login/signup, protected/gated routes, or protected endpoints (\`requireAuth\`/\`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\`/\`"email"\` if needed) FIRST before \`"webApp"\`/\`"webPage"\`/\`"service"\`. Connecting \`auth\`->\`webApp\` auto-generates \`/api/auth/[...all]\`; NEVER dispatch \`"webPage"\` for \`/api/*\` or \`"service"\` for \`/api/auth/login|register|signup|signout|callback\`.
-2. **WebApp, WebPages, UI Components & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` ONLY if needed by THIS feature (dispatch \`"stateStore"\` ONLY for shared cross-page/layout/multi-section Zustand state, NEVER for single-page form inputs like \`email\`/\`password\` or ephemeral toggles, which \`"webPage"\` models in \`section.localHooks[]\`), then dispatch \`"webPage"\` for THIS feature's routes, interactable UI components (\`componentBindings[]\` / Studio v2 UI), and \`actions[]\` (\`type: "auth"\` for Better Auth client flows on \`/login\`/\`/signup\`/\`/register\` when needed; inspect \`WEBPAGE SECTION TRAVERSAL\` to see if existing pages like \`/signup\` still have broken \`api_call\`s, duplicate actions, or missing form inputs).
+2. **WebApp, WebPages, UI Components & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` ONLY if needed by THIS feature (dispatch \`"stateStore"\` ONLY for shared cross-page/layout/multi-section Zustand state, and dispatch \`"customHook"\` ONLY for complex reusable custom hooks/\`useContext\`/\`useSyncExternalStore\` shared across multiple pages — NEVER for simple state updates or form inputs like \`email\`/\`password\`/\`error\`, which \`"webPage"\` models directly in \`section.localHooks[]\` as \`useState\`/\`useReducer\`), then dispatch \`"webPage"\` for THIS feature's routes, interactable UI components (\`componentBindings[]\` / Studio v2 UI), and \`actions[]\` (\`type: "auth"\` for Better Auth client flows on \`/login\`/\`/signup\`/\`/register\` when needed; inspect \`WEBPAGE SECTION TRAVERSAL\` to see if existing pages like \`/signup\` still have broken \`api_call\`s, duplicate actions, or missing form inputs).
 3. **Realtime & Integrations**: ONLY if THIS feature explicitly needs realtime messaging/calls/AI/async events, dispatch \`"websocket"\`, \`"webrtc"\`, or \`"langgraph"\`/\`"messaging"\`/\`"transformer"\`/\`"gatewayExternal"\` before wiring the backend handler.
 4. **DB Schema & Single-Feature Endpoint(s)**: Dispatch \`"database"\` for THIS feature's SchemaView \`database\`+\`entity\` tables/columns/FKs/custom ops (NO GraphView \`db_ref\` yet), then \`"service"\` for THIS feature's endpoint(s) + \`pipelineSteps[]\`.
 5. **Refs & End-to-End Wiring**: Dispatch \`"database"\` (\`upsert_db_ref\`), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if edges remain before \`"verify"\`.
@@ -1228,6 +1291,19 @@ ${architectTopologyCanvas}`,
           loadFreshCanvasContext,
         });
     }
+    if (kind === "service") {
+      return async (
+        state: typeof GraphAnnotation.State,
+        config: RunnableConfig,
+      ) =>
+        runServiceCoordinatorStep({
+          state,
+          config,
+          builderLlm,
+          architectLlm: routerLlm,
+          loadFreshCanvasContext,
+        });
+    }
     const cfg = SPECIALIST_CONFIGS[kind];
     return async (
       state: typeof GraphAnnotation.State,
@@ -1313,10 +1389,13 @@ Execute ONLY your assigned task using your specialized tools. When your tools fi
       );
 
       const seenTools = new Set(cfg.tools.map((t) => t.name));
-      const specialistTools = [
-        ...cfg.tools,
-        ...CANVAS_QUERY_TOOLS.filter((t) => !seenTools.has(t.name)),
-      ];
+      const specialistTools =
+        kind === "edgeWiring"
+          ? resolveScopedEdgeWiringTools(snapshot, task.targetNodeIds)
+          : [
+            ...cfg.tools,
+            ...CANVAS_QUERY_TOOLS.filter((t) => !seenTools.has(t.name)),
+          ];
 
       const boundSpecialistTools = toActionIntentTools(specialistTools);
       let response = await invokeWithToolsRecovery(

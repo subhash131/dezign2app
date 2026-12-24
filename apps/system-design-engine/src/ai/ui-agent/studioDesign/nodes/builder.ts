@@ -21,11 +21,92 @@ import {
 } from "../helpers";
 import type { StudioPipelineRuntime } from "../runtime";
 import {
+  addWebPageActionTool,
+  inspectStudioTreeTool,
+  mutateStudioNodeTool,
+  upsertStateStoreTool,
+  upsertStudioThemeAndComponentsTool,
+  upsertStudioTreeTool,
+  upsertWebPageSectionTool,
+} from "../../../tools";
+import type { StructuredToolInterface } from "@langchain/core/tools";
+import {
   MAX_BUILDER_TOOL_ROUNDS,
   READ_ONLY_STUDIO_TOOLS,
   STUDIO_DESIGN_TOOLS,
   type StudioAgentState,
 } from "../types";
+
+export function resolveStudioSubagentScope(taskText: string): {
+  subagentName: string;
+  tools: StructuredToolInterface[];
+  includeTree: boolean;
+  includeTheme: boolean;
+  includeSections: boolean;
+  omitCatalog: boolean;
+} {
+  const needsTheme =
+    /\b(theme|palette|color|primary|secondary|radius|font|typography|dark\s*mode|light\s*mode)\b/i.test(
+      taskText,
+    );
+  const needsBindings =
+    /\b(action|event|api_call|state\s*store|state_mutation|bind|binding|section|click|submit|onmount)\b/i.test(
+      taskText,
+    );
+  const needsLayout =
+    /\b(frame|layout|stack|grid|padding|gap|reorder|move|wrap|delete|button|card|input|form|text|heading|sidebar|topbar|responsive|mobile|tablet|page|ui)\b/i.test(
+      taskText,
+    );
+
+  if (needsTheme && !needsLayout && !needsBindings) {
+    return {
+      subagentName: "studioThemeAgent",
+      tools: [upsertStudioThemeAndComponentsTool],
+      includeTree: false,
+      includeTheme: true,
+      includeSections: false,
+      omitCatalog: true,
+    };
+  }
+  if (needsBindings && !needsLayout && !needsTheme) {
+    return {
+      subagentName: "studioBindingsAgent",
+      tools: [
+        inspectStudioTreeTool,
+        upsertWebPageSectionTool,
+        addWebPageActionTool,
+        upsertStateStoreTool,
+      ],
+      includeTree: true,
+      includeTheme: false,
+      includeSections: true,
+      omitCatalog: true,
+    };
+  }
+  if (needsLayout && !needsTheme && !needsBindings) {
+    return {
+      subagentName: "studioLayoutAgent",
+      tools: [
+        inspectStudioTreeTool,
+        upsertStudioTreeTool,
+        mutateStudioNodeTool,
+      ],
+      includeTree: true,
+      includeTheme: false,
+      includeSections: false,
+      omitCatalog: false,
+    };
+  }
+
+  return {
+    subagentName: "studioBuilderAgent",
+    tools: STUDIO_DESIGN_TOOLS,
+    includeTree: true,
+    includeTheme: needsTheme || !needsBindings,
+    includeSections: needsBindings || !needsTheme,
+    omitCatalog: false,
+  };
+}
 
 export function createStudioBuilderAgentNode(rt: StudioPipelineRuntime) {
   const { prompt, signal, onStatus, onPlanSteps, onToolCall, onToolResult } =
@@ -52,10 +133,14 @@ export function createStudioBuilderAgentNode(rt: StudioPipelineRuntime) {
       "studioBuilderAgent",
       async (stepId) => {
         const freshCtx = await rt.fetchLiveStudioContext();
+        const scope = resolveStudioSubagentScope(
+          `${taskLabel}\n${state.builderFeedback ?? ""}`,
+        );
         const builderSystemPrompt = rt.makeSystemPrompt(
-          freshCtx.studioSummaryJson,
-          freshCtx.themeJson,
-          freshCtx.sectionsSummaryJson,
+          scope.includeTree ? freshCtx.studioSummaryJson : "(omitted for theme-only scope)",
+          scope.includeTheme ? freshCtx.themeJson : "(omitted — not needed for this task)",
+          scope.includeSections ? freshCtx.sectionsSummaryJson : "(omitted — not needed for this task)",
+          { omitCatalog: scope.omitCatalog },
         );
 
         let steps = [...state.directEditPlan];
@@ -108,7 +193,7 @@ export function createStudioBuilderAgentNode(rt: StudioPipelineRuntime) {
 
           const aiResponse = await invokeWithToolsRecovery(
             rt.models.builder,
-            STUDIO_DESIGN_TOOLS,
+            scope.tools,
             messages,
             rt.toolConfig,
           );

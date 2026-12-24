@@ -1211,5 +1211,137 @@ describe("compileNextjsV16WebClient - Page Lifecycle and Reactive Effects", () =
     );
     expect(browserStorageHelper).toBeDefined();
   });
+
+  it("compiles timingConfig debounce and throttle on paramChange and section interaction events", () => {
+    const webAppNode: BackendNode = {
+      id: "node-webapp-timing",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "TimingApp",
+        appSlug: "timing-app",
+      },
+    };
+
+    const webPageNode: BackendNode = {
+      id: "node-page-timing",
+      type: "webPage",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "/search",
+        queryParams: [{ id: "q1", name: "q", type: "string", required: false }],
+        sections: [
+          {
+            id: "sec-search",
+            name: "Search Section",
+            renderMode: "client",
+            stateObjects: [
+              {
+                id: "st-query",
+                name: "query",
+                type: "string",
+                defaultValue: "",
+                renderConfig: {
+                  enabled: true,
+                  component: "input",
+                  propMappings: {
+                    onChangeMode: "action",
+                    onChangeActionId: "act-search-change",
+                  },
+                },
+              },
+            ],
+            actions: [
+              {
+                id: "act-param-debounce",
+                name: "onQueryParamDebounce",
+                event: "paramChange",
+                paramChangeConfig: { watchQueryParams: ["q"] },
+                timingConfig: { mode: "debounce", delayMs: 250 },
+              },
+              {
+                id: "act-param-throttle",
+                name: "onQueryParamThrottle",
+                event: "paramChange",
+                paramChangeConfig: { watchQueryParams: ["q"] },
+                timingConfig: { mode: "throttle", delayMs: 400 },
+              },
+              {
+                id: "act-search-change",
+                name: "searchChange",
+                event: "change",
+                url: "/api/search",
+                method: "GET",
+                timingConfig: { mode: "debounce", delayMs: 300 },
+              },
+              {
+                id: "act-submit-throttle",
+                name: "submitSearch",
+                event: "click",
+                url: "/api/search",
+                method: "POST",
+                timingConfig: { mode: "throttle", delayMs: 500 },
+              },
+            ],
+            componentBindings: [
+              {
+                id: "cb-submit",
+                name: "SubmitButton",
+                label: "Search",
+                componentType: "button",
+                actionId: "act-submit-throttle",
+                actionName: "submitSearch",
+                triggerEvent: "click",
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileNextjsV16WebClient(
+      [webPageNode],
+      [],
+      [],
+      [webAppNode, webPageNode],
+      [
+        {
+          id: "edge-webapp-timing",
+          source: "node-webapp-timing",
+          target: "node-page-timing",
+          sourceHandle: "public-in",
+          targetHandle: "page-in",
+          type: "connection",
+          fractionalIndex: "a0",
+        },
+      ],
+      "TimingApp",
+      undefined,
+      "timing-app",
+      webAppNode,
+    );
+
+    const pageFile = result.files.find((f) => f.filename === "app/(public)/search/page.tsx");
+    expect(pageFile).toBeDefined();
+    expect(pageFile!.content).toContain("useRef");
+    expect(pageFile!.content).toContain("Route parameter change watcher with 250ms debounce");
+    expect(pageFile!.content).toContain("}, 250);");
+    expect(pageFile!.content).toContain("Route parameter change watcher with 400ms throttle");
+    expect(pageFile!.content).toContain("_throttleLast_act_param_throttle");
+    expect(pageFile!.content).toContain(">= 400");
+
+    const sectionFile = result.files.find((f) => f.filename.includes("SearchSection.tsx"));
+    expect(sectionFile).toBeDefined();
+    expect(sectionFile!.content).toContain("useRef");
+    expect(sectionFile!.content).toContain("useEffect");
+    expect(sectionFile!.content).toContain("const _val = e.target.value;");
+    expect(sectionFile!.content).toContain("_debounceTimer_act_search_change");
+    expect(sectionFile!.content).toContain("clearTimeout(_debounceTimer_act_search_change.current)");
+    expect(sectionFile!.content).toContain("300);");
+    expect(sectionFile!.content).toContain("_throttleLast_act_submit_throttle");
+    expect(sectionFile!.content).toContain(">= 500");
+  });
 });
 

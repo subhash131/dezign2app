@@ -54,10 +54,8 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
   sourceStepType,
   sourceStepIndex,
   incomingPaths,
-  isItemScoped,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions,
+  eventType,
+  defaultTargetRef = "currentTarget",
   isLangGraph,
   langGraphStreamModes,
   payloadTypeName,
@@ -65,8 +63,9 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
   onSave,
   onDeleteStep,
 }) => {
-    const effectiveIsItemScoped = isItemScoped ?? Boolean(item?.scope === "item" || item?.itemSourceStateId);
-  const effectiveItemKey = itemKeyField || item?.itemContextFields?.[0] || "id";
+  const effectiveEventType = eventType || item?.event || "click";
+  const effectiveDefaultTargetRef =
+    defaultTargetRef || item?.eventHandlerConfig?.defaultTargetRef || "currentTarget";
 
   const [drafts, setDrafts] = useState<FrontendActionStepDraft[]>(() => {
     if (item?.actionSteps && item.actionSteps.length > 0) {
@@ -81,7 +80,7 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
           const ep = endpoints.find((e) => e.id === s.endpointId);
           const bindings = s.requestBindings && s.requestBindings.length > 0
             ? autoMapAuthBindings(s.requestBindings, ep, isProtected)
-            : buildInitialBindingsFromEndpoint(ep, isProtected, effectiveIsItemScoped, effectiveItemKey);
+            : buildInitialBindingsFromEndpoint(ep, isProtected);
           return {
             ...s,
             requestBindings: bindings,
@@ -112,7 +111,7 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
             const ep = endpoints.find((e) => e.id === s.endpointId);
             const bindings = s.requestBindings && s.requestBindings.length > 0
               ? autoMapAuthBindings(s.requestBindings, ep, isProtected)
-              : buildInitialBindingsFromEndpoint(ep, isProtected, effectiveIsItemScoped, effectiveItemKey);
+              : buildInitialBindingsFromEndpoint(ep, isProtected);
             return {
               ...s,
               requestBindings: bindings,
@@ -154,7 +153,7 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
           serviceNodeId: firstService.id,
           endpointId: firstEndpoint.id,
           edgeId,
-          requestBindings: buildInitialBindingsFromEndpoint(firstEndpoint, isProtected, effectiveIsItemScoped, effectiveItemKey),
+          requestBindings: buildInitialBindingsFromEndpoint(firstEndpoint, isProtected),
         };
       }
     }
@@ -532,10 +531,8 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
                       actionItem={item}
                       isProtected={isProtected}
                       incomingPaths={incomingPaths}
-                      isItemScoped={effectiveIsItemScoped}
-                      itemKeyField={effectiveItemKey}
-                      itemSourceStateName={itemSourceStateName}
-                      itemPropSuggestions={itemPropSuggestions}
+                      eventType={effectiveEventType}
+                      defaultTargetRef={effectiveDefaultTargetRef}
                       onChange={handleStepChange}
                       onDelete={() => handleDeleteStep(step.id)}
                     />

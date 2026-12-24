@@ -10,6 +10,12 @@ import type {
 } from "@workspace/types";
 import type { FetchedCanvasElements } from "./utils";
 
+export type VerifyBatchState = VerificationResultSummary & {
+  lastDoneStepCount?: number;
+  lastMissingCount?: number;
+  stalledVerifyCount?: number;
+};
+
 export const GraphAnnotation = Annotation.Root({
   ...MessagesAnnotation.spec,
   projectId: Annotation<string>(),
@@ -121,7 +127,7 @@ export const GraphAnnotation = Annotation.Root({
     reducer: (_, y) => y,
     default: () => 0,
   }),
-  verificationResult: Annotation<VerificationResultSummary>({
+  verificationResult: Annotation<VerifyBatchState>({
     reducer: (_, y) => y,
     default: () => ({
       passed: false,

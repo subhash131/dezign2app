@@ -123,4 +123,106 @@ describe("hook_call pipeline compilation", () => {
     expect(code).toContain('ctx.hooks?.setState2?.("ready");');
     expect(code).toContain("{ onTrigger, hooks }");
   });
+
+  it("captures event_target snapshots for hook_call steps in both simple button and form templates", () => {
+    const eventTargetStep: FrontendActionStepDraft = {
+      id: "step-hook-evt",
+      order: 1,
+      type: "hook_call",
+      hookNodeId: "local:section:sec-1",
+      hookId: "h-email",
+      hookName: "email",
+      hookType: "useState",
+      hookCallMode: "setter",
+      hookSetterName: "setEmail",
+      hookValueSource: {
+        kind: "event_target",
+        targetRef: "currentTarget",
+        propPath: "value",
+      },
+    };
+
+    const nestedAndHyphenStep: FrontendActionStepDraft = {
+      id: "step-hook-call",
+      order: 2,
+      type: "hook_call",
+      hookNodeId: "hook-1",
+      hookId: "h-fn",
+      hookName: "recordMeta",
+      hookCallMode: "call",
+      hookBindings: [
+        {
+          argName: "fileName",
+          source: { kind: "event_target", targetRef: "target", propPath: "files[0].name" },
+        },
+        {
+          argName: "aria",
+          source: { kind: "event_target", targetRef: "currentTarget", propPath: "aria-label" },
+        },
+      ],
+    };
+
+    const buttonCode = generateSimpleButtonEventTemplate({
+      componentName: "PickItemButton",
+      eventName: "Pick",
+      eventType: "click",
+      url: "#",
+      upperMethod: "POST",
+      typeDefs: [
+        "export interface PickItemButtonProps { onTrigger?: (...args: unknown[]) => unknown; }",
+      ],
+      actionSteps: [eventTargetStep, nestedAndHyphenStep],
+    });
+
+    expect(buttonCode).toContain("eventTarget?: Record<string, unknown>;");
+    expect(buttonCode).toContain(
+      '"currentTarget.value": (e.currentTarget as unknown as Record<string, unknown>)?.value,',
+    );
+    expect(buttonCode).toContain(
+      '"target.files[0].name": (e.target as unknown as Record<string, unknown>)?.files?.[0]?.name,',
+    );
+    expect(buttonCode).toContain(
+      '"currentTarget.aria-label": (e.currentTarget as unknown as Record<string, unknown>)?.["aria-label"],',
+    );
+    expect(buttonCode).toContain('ctx.hooks?.setEmail?.(eventTarget?.["currentTarget.value"]);');
+
+    const formCode = generateInteractiveFormEventTemplate({
+      componentName: "EmailForm",
+      eventName: "Save Email",
+      eventType: "submit",
+      url: "#",
+      upperMethod: "POST",
+      typeDefs: [
+        "export interface EmailFormProps { onTrigger?: (...args: unknown[]) => unknown; }",
+      ],
+      params: {
+        methodBadgeClass: "",
+        mergedPathParams: [],
+        mergedQueryParams: [],
+        mergedHeaders: [],
+        bodyFields: [],
+        rawJsonTemplate: "",
+        inferredJsonFields: [],
+        isBodyAllowedMethod: true,
+        hasPathParams: false,
+        hasQueryParams: false,
+        hasHeaders: false,
+        hasBodyFields: false,
+        hasRawJson: false,
+        hasFields: false,
+        upperMethod: "POST",
+        pathParamsDefault: "{}",
+        queryParamsDefault: "{}",
+        headersDefault: "{}",
+        bodyFieldsDefault: "{}",
+        defaultRawJsonString: '""',
+      },
+      actionSteps: [eventTargetStep],
+    });
+
+    expect(formCode).toContain(
+      '"currentTarget.value": (e.currentTarget as unknown as Record<string, unknown>)?.value,',
+    );
+    expect(formCode).toContain('ctx.hooks?.setEmail?.(eventTarget?.["currentTarget.value"]);');
+  });
 });

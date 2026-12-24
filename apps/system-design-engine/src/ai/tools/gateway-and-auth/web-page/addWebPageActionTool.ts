@@ -1,6 +1,7 @@
 import { tool } from "@langchain/core/tools";
 import { logger } from "@workspace/logger";
 import {
+  WEB_PAGE_EVENTS,
   generateCanvasId,
   getWebPageActionInHandle,
   getWebPageActionOutHandle,
@@ -8,7 +9,7 @@ import {
   type HookItem,
   type SectionHookRef,
 } from "@workspace/canvas";
-import type { FrontendActionStepLike } from "@workspace/types";
+import type { FrontendActionStepLike, FrontendFieldSource } from "@workspace/types";
 import { z } from "zod";
 import { fetchCanvasElements } from "../../../utils";
 import { enrichActionSteps } from "../../frontendStepConfig";
@@ -18,7 +19,7 @@ import {
   sanitizeServiceEndpointRoute,
 } from "../../routeNaming";
 import { isPlainObject, readPlainObjectArray } from "../helpers";
-import { detectAuthPageDomainPollution } from "./authPageGuard";
+import { detectAuthPageDomainPollution, isPlaceholderApiCallRoute } from "./authPageGuard";
 import {
   buildWiredEdgeKeySet,
   resolveTargetWebPage,
@@ -32,6 +33,10 @@ import {
   pickNonEmptyString,
   stripNullishFields,
 } from "./sectionInputNormalization";
+import {
+  normalizeWebPageActionTriggerEvent,
+  resolveWebPageActionTriggerEvent,
+} from "./webPageActionConvention";
 
 function normalizeAddWebPageActionInput(raw: unknown): unknown {
   if (!isPlainObject(raw)) return raw;
@@ -51,8 +56,10 @@ function normalizeAddWebPageActionInput(raw: unknown): unknown {
   const actionName = pickNonEmptyString(next.actionName, next.name, next.title);
   if (actionName) next.actionName = actionName;
 
-  const triggerEvent = pickNonEmptyString(next.event, next.trigger);
-  if (triggerEvent) next.event = triggerEvent;
+  const triggerEvent = pickNonEmptyString(next.event, next.trigger, next.eventName, next.on);
+  if (triggerEvent) {
+    next.event = normalizeWebPageActionTriggerEvent(triggerEvent) ?? triggerEvent;
+  }
 
   const buttonLabel = pickNonEmptyString(next.buttonLabel, next.label);
   if (buttonLabel) next.buttonLabel = buttonLabel;
@@ -62,6 +69,13 @@ function normalizeAddWebPageActionInput(raw: unknown): unknown {
     const lower = rawComp.toLowerCase();
     next.componentType = COMPONENT_TYPE_ALIASES[lower] ?? lower;
   }
+
+  const authEmail = pickNonEmptyString(next.authEmailSource, next.email);
+  if (authEmail) next.authEmailSource = authEmail;
+  const authPassword = pickNonEmptyString(next.authPasswordSource, next.password);
+  if (authPassword) next.authPasswordSource = authPassword;
+  const authName = pickNonEmptyString(next.authNameSource, next.name);
+  if (authName && next.authOperation) next.authNameSource = authName;
 
   return next;
 }
@@ -80,11 +94,15 @@ const addWebPageActionSchema = z.object({
     .describe("Section title when creating a new section (defaults to 'Main Content')"),
   actionName: z
     .string()
-    .describe("Action name inside the section (e.g. 'checkHealth', 'loadOrders')"),
+    .describe(
+      "Canonical camelCase action name (`handle<Subject><Event>`), e.g. 'handleNameChange', 'handleSubmit', 'handleDeleteClick', 'handleMount'",
+    ),
   event: z
-    .string()
-    .default("click")
-    .describe("Trigger event: 'click', 'submit', 'onMount', 'change'"),
+    .enum(WEB_PAGE_EVENTS)
+    .optional()
+    .describe(
+      "Trigger event: 'click', 'submit', 'change', 'onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'focus', 'blur', 'hover', 'drag', 'dblclick', 'keydown', 'keyup', 'mouseenter', 'mouseleave', 'navigateToPage'",
+    ),
   buttonLabel: z
     .string()
     .optional()
@@ -93,6 +111,100 @@ const addWebPageActionSchema = z.object({
     .string()
     .optional()
     .describe("UI component type when buttonLabel is set (defaults to 'button')"),
+  stateTargetKind: z
+    .enum(["local", "store"])
+    .optional()
+    .describe("For state_mutation step: 'store' (shared StateStoreNode) or 'local'"),
+  stateStoreNodeId: z
+    .string()
+    .optional()
+    .describe("Target Zustand StateStoreNode ID or name for state_mutation"),
+  stateKey: z
+    .string()
+    .optional()
+    .describe("Target state field/variable name for state_mutation (e.g. 'email', 'isLoading')"),
+  stateUpdateType: z
+    .string()
+    .optional()
+    .describe("State mutation type: 'set', 'append', 'prepend', 'remove', 'toggle', 'increment', 'decrement', 'reset'"),
+  stateValueSource: z
+    .object({
+      kind: z.enum([
+        "auth_token",
+        "cookie",
+        "event_target",
+        "literal",
+        "local_storage",
+        "prev_response",
+        "query_param",
+        "realtime_payload",
+        "route_param",
+        "session_storage",
+        "state_var",
+        "user_input",
+      ]),
+    })
+    .passthrough()
+    .optional()
+    .describe(
+      "Value source for state_mutation (e.g. { kind: 'event_target', targetRef: 'currentTarget', propPath: 'value' } or { kind: 'literal', value: '' })",
+    ),
+  hookNodeId: z
+    .string()
+    .optional()
+    .describe("For hook_call step: 'local:section:<sectionId>', 'local:page:<pageId>', or shared HookNode ID"),
+  hookId: z.string().optional().describe("Target hook item ID for hook_call"),
+  hookName: z
+    .string()
+    .optional()
+    .describe("Target hook variable name for hook_call (e.g. 'email', 'password')"),
+  hookCallMode: z
+    .enum(["setter", "dispatch", "call"])
+    .optional()
+    .describe("Hook call mode: 'setter' (useState), 'dispatch' (useReducer), or 'call'"),
+  hookSetterName: z
+    .string()
+    .optional()
+    .describe("Setter name for useState hook_call (e.g. 'setEmail')"),
+  hookActionName: z
+    .string()
+    .optional()
+    .describe("Action name for useReducer dispatch hook_call"),
+  hookValueSource: z
+    .object({
+      kind: z.enum([
+        "auth_token",
+        "cookie",
+        "event_target",
+        "literal",
+        "local_storage",
+        "prev_response",
+        "query_param",
+        "realtime_payload",
+        "route_param",
+        "session_storage",
+        "state_var",
+        "user_input",
+      ]),
+    })
+    .passthrough()
+    .optional()
+    .describe(
+      "Value source for hook_call (e.g. { kind: 'event_target', targetRef: 'currentTarget', propPath: 'value' } or { kind: 'literal', value: '' })",
+    ),
+  hookBindings: z
+    .array(
+      z.object({
+        argName: z.string(),
+        source: z.object({ kind: z.string() }).passthrough(),
+      }),
+    )
+    .optional()
+    .describe("Arguments for custom hook_call (hookCallMode: 'call')"),
+  outputVariable: z
+    .string()
+    .optional()
+    .describe("Optional output variable name for custom hook_call"),
   serviceNodeId: z.string().optional().describe("Target Service node ID for api_call"),
   endpointId: z.string().optional().describe("Target Service endpoint ID for api_call"),
   method: z.string().optional().describe("HTTP method e.g. 'GET', 'POST'"),
@@ -106,17 +218,37 @@ const addWebPageActionSchema = z.object({
   authOperation: z
     .enum([
       "signOut",
-      "signInEmail",
-      "signUpEmail",
+      "signInWithEmail",
+      "signUpWithEmail",
       "signInSocial",
       "setActiveOrg",
       "leaveOrg",
       "getSession",
     ])
     .optional()
-    .describe("Better Auth client operation (`authClient.*`) for auth UI buttons (e.g. 'signOut', 'signInEmail', 'signUpEmail', 'signInSocial')"),
+    .describe("Better Auth client operation (`authClient.*`) for auth UI buttons (e.g. 'signOut', 'signInWithEmail', 'signUpWithEmail', 'signInSocial')"),
   authProvider: z.string().optional().describe("OAuth provider when authOperation='signInSocial' (e.g. 'google', 'github')"),
   authCallbackUrl: z.string().optional().describe("Optional callback/redirect URL for Better Auth client call"),
+  authEmailSource: z
+    .union([z.string(), z.object({ kind: z.string() }).passthrough()])
+    .optional()
+    .describe("Email field variable name or source object for signInWithEmail/signUpWithEmail (e.g. 'email'; raw hook UUIDs are auto-resolved)"),
+  authPasswordSource: z
+    .union([z.string(), z.object({ kind: z.string() }).passthrough()])
+    .optional()
+    .describe("Password field variable name or source object for signInWithEmail/signUpWithEmail (e.g. 'password'; raw hook UUIDs are auto-resolved)"),
+  authNameSource: z
+    .union([z.string(), z.object({ kind: z.string() }).passthrough()])
+    .optional()
+    .describe("Name field variable name or source object for signUpWithEmail (e.g. 'name')"),
+  onSuccess: z
+    .string()
+    .optional()
+    .describe("Optional post-auth success route or redirect (e.g. '/chat' or 'redirect:/chat')"),
+  onError: z
+    .string()
+    .optional()
+    .describe("Optional error hook variable/ID or error toast message on auth failure (e.g. 'error' or 'Invalid credentials')"),
   websocketNodeId: z.string().optional().describe("Target WebSocketNode ID for websocket_emit"),
   websocketEmitterId: z
     .string()
@@ -135,6 +267,39 @@ const addWebPageActionSchema = z.object({
     .string()
     .optional()
     .describe("Client emitter signal/channel name (e.g. 'offer', 'chat.data')"),
+  eventHandlerConfig: z
+    .object({
+      preventDefault: z.boolean().optional(),
+      stopPropagation: z.boolean().optional(),
+      stopImmediatePropagation: z.boolean().optional(),
+      capture: z.boolean().optional(),
+      passive: z.boolean().optional(),
+      once: z.boolean().optional(),
+      onlySelf: z.boolean().optional(),
+      primaryButtonOnly: z.boolean().optional(),
+      ignoreWhilePending: z.boolean().optional(),
+      ignoreComposing: z.boolean().optional(),
+      keyFilter: z.array(z.string()).optional(),
+      modifiers: z
+        .object({
+          ctrl: z.boolean().optional(),
+          meta: z.boolean().optional(),
+          shift: z.boolean().optional(),
+          alt: z.boolean().optional(),
+          exact: z.boolean().optional(),
+        })
+        .optional(),
+      defaultTargetRef: z.enum(["currentTarget", "target", "event"]).optional(),
+    })
+    .optional()
+    .describe("Event handler options (preventDefault, stopPropagation, ignoreWhilePending, keyFilter, modifiers, defaultTargetRef)"),
+  timingConfig: z
+    .object({
+      mode: z.enum(["none", "debounce", "throttle"]),
+      delayMs: z.number(),
+    })
+    .optional()
+    .describe("Execution timing config (debounce or throttle with delayMs)"),
 });
 
 /**
@@ -186,10 +351,10 @@ export const addWebPageActionTool = tool(
       (input.sectionId ? prevSections.find((s) => s.id === input.sectionId) : undefined) ??
       (input.sectionName
         ? prevSections.find(
-            (s) =>
-              typeof s.name === "string" &&
-              s.name.trim().toLowerCase() === input.sectionName!.trim().toLowerCase(),
-          )
+          (s) =>
+            typeof s.name === "string" &&
+            s.name.trim().toLowerCase() === input.sectionName!.trim().toLowerCase(),
+        )
         : undefined) ??
       prevSections[0];
 
@@ -225,13 +390,144 @@ export const addWebPageActionTool = tool(
     const sanitizedInputRoute = input.route
       ? sanitizeServiceEndpointRoute(input.route, userText)
       : undefined;
+    if (sanitizedInputRoute && isPlaceholderApiCallRoute(sanitizedInputRoute)) {
+      return JSON.stringify({
+        ok: false,
+        error: "invalid_api_call_route",
+        message: `Blocked placeholder or built-in Better Auth api_call route "${sanitizedInputRoute}". Use \`authOperation\` for Better Auth flows, \`hookCallMode\`/\`hookName\` for local hook updates (\`onChange\`), \`stateKey\`/\`stateStoreNodeId\` for Zustand store updates, or a real domain Service endpoint route.`,
+      });
+    }
+    const parsedSectionHooks = z
+      .array(hookItemSchema)
+      .safeParse(existingIdx >= 0 ? prevSections[existingIdx]?.localHooks : undefined);
+    const sectionLocalHooks: HookItem[] = parsedSectionHooks.success
+      ? parsedSectionHooks.data
+      : [];
+    const parsedPageHooks = z.array(hookItemSchema).safeParse(page.data?.localHooks);
+    const pageLocalHooks: HookItem[] = parsedPageHooks.success ? parsedPageHooks.data : [];
+    const sectionHookRefs: SectionHookRef[] =
+      existingIdx >= 0 && Array.isArray(prevSections[existingIdx]?.hookRefs)
+        ? (prevSections[existingIdx]!.hookRefs as SectionHookRef[])
+        : [];
+    const allLocalHooks = [...sectionLocalHooks, ...pageLocalHooks];
+    const resolveHookOrVarSource = (raw: unknown): FrontendFieldSource | undefined => {
+      if (raw === undefined || raw === null) return undefined;
+      if (typeof raw === "object" && !Array.isArray(raw)) {
+        return raw as FrontendFieldSource;
+      }
+      if (typeof raw !== "string" || !raw.trim()) return undefined;
+      const trimmed = raw.trim();
+      const matchedHook = allLocalHooks.find(
+        (h) => h.id === trimmed || h.name.trim().toLowerCase() === trimmed.toLowerCase(),
+      );
+      if (matchedHook) {
+        return { kind: "state_var", stateKey: matchedHook.name } as FrontendFieldSource;
+      }
+      return { kind: "state_var", stateKey: trimmed } as FrontendFieldSource;
+    };
+
     const rawSteps: FrontendActionStepLike[] = [];
     if (input.authOperation) {
+      const emailSource = resolveHookOrVarSource(input.authEmailSource);
+      const passwordSource = resolveHookOrVarSource(input.authPasswordSource);
+      const nameSource = resolveHookOrVarSource(input.authNameSource);
+      const onSuccessRoute = input.onSuccess
+        ? input.onSuccess.trim().replace(/^redirect:\s*/i, "")
+        : undefined;
+      const onSuccessSteps: FrontendActionStepLike[] =
+        onSuccessRoute && onSuccessRoute.startsWith("/")
+          ? [{ type: "navigation", targetRoute: onSuccessRoute }]
+          : [];
+      const onErrorRaw = input.onError?.trim();
+      const matchedErrorHook = onErrorRaw
+        ? allLocalHooks.find(
+          (h) => h.id === onErrorRaw || h.name.trim().toLowerCase() === onErrorRaw.toLowerCase(),
+        )
+        : undefined;
+      const onErrorSteps: FrontendActionStepLike[] = matchedErrorHook
+        ? [
+          {
+            type: "hook_call",
+            hookNodeId: sectionLocalHooks.some((h) => h.id === matchedErrorHook.id)
+              ? `local:section:${sectionId}`
+              : `local:page:${page.id}`,
+            hookId: matchedErrorHook.id,
+            hookName: matchedErrorHook.name,
+            hookCallMode: "setter",
+            hookValueSource: {
+              kind: "prev_response",
+              stepId: input.authOperation,
+              fieldPath: "error.message",
+            },
+          },
+        ]
+        : onErrorRaw
+          ? [
+            {
+              type: "notification",
+              notifyType: "toast",
+              notifyLevel: "error",
+              notifyMessage: onErrorRaw,
+            },
+          ]
+          : [];
       rawSteps.push({
         type: "auth",
         authOperation: input.authOperation,
         ...(input.authProvider ? { authProvider: input.authProvider } : {}),
         ...(input.authCallbackUrl ? { authCallbackUrl: input.authCallbackUrl } : {}),
+        ...(emailSource ? { authEmailSource: emailSource } : {}),
+        ...(passwordSource ? { authPasswordSource: passwordSource } : {}),
+        ...(nameSource ? { authNameSource: nameSource } : {}),
+        ...(onSuccessSteps.length > 0 ? { enableOnSuccess: true, onSuccessSteps } : {}),
+        ...(onErrorSteps.length > 0 ? { enableOnError: true, onErrorSteps } : {}),
+      });
+    }
+    if (
+      input.hookName ||
+      input.hookId ||
+      input.hookSetterName ||
+      input.hookCallMode
+    ) {
+      const defaultTargetRef = input.eventHandlerConfig?.defaultTargetRef ?? "currentTarget";
+      rawSteps.push({
+        type: "hook_call",
+        hookNodeId: input.hookNodeId || `local:section:${sectionId}`,
+        ...(input.hookId ? { hookId: input.hookId } : {}),
+        ...(input.hookName ? { hookName: input.hookName } : {}),
+        hookCallMode: input.hookCallMode || "setter",
+        ...(input.hookSetterName ? { hookSetterName: input.hookSetterName } : {}),
+        ...(input.hookActionName ? { hookActionName: input.hookActionName } : {}),
+        ...(input.outputVariable ? { outputVariable: input.outputVariable } : {}),
+        ...(input.hookBindings
+          ? { hookBindings: input.hookBindings as FrontendActionStepLike["hookBindings"] }
+          : {}),
+        ...(input.hookValueSource
+          ? { hookValueSource: input.hookValueSource as FrontendFieldSource }
+          : input.hookCallMode !== "call"
+            ? {
+              hookValueSource: {
+                kind: "event_target",
+                targetRef: defaultTargetRef,
+                propPath: "value",
+              } as FrontendFieldSource,
+            }
+            : {}),
+      });
+    }
+    if (input.stateKey || input.stateStoreNodeId) {
+      const defaultTargetRef = input.eventHandlerConfig?.defaultTargetRef ?? "currentTarget";
+      rawSteps.push({
+        type: "state_mutation",
+        stateTargetKind: input.stateTargetKind || (input.stateStoreNodeId ? "store" : "local"),
+        ...(input.stateStoreNodeId ? { stateStoreNodeId: input.stateStoreNodeId } : {}),
+        ...(input.stateKey ? { stateKey: input.stateKey } : {}),
+        stateUpdateType: input.stateUpdateType || "set",
+        stateValueSource: (input.stateValueSource ?? {
+          kind: "event_target",
+          targetRef: defaultTargetRef,
+          propPath: "value",
+        }) as FrontendFieldSource,
       });
     }
     if (input.endpointId || sanitizedInputRoute || input.method || input.serviceNodeId) {
@@ -268,18 +564,16 @@ export const addWebPageActionTool = tool(
       });
     }
 
-    const parsedSectionHooks = z
-      .array(hookItemSchema)
-      .safeParse(existingIdx >= 0 ? prevSections[existingIdx]?.localHooks : undefined);
-    const sectionLocalHooks: HookItem[] = parsedSectionHooks.success
-      ? parsedSectionHooks.data
-      : [];
-    const parsedPageHooks = z.array(hookItemSchema).safeParse(page.data?.localHooks);
-    const pageLocalHooks: HookItem[] = parsedPageHooks.success ? parsedPageHooks.data : [];
-    const sectionHookRefs: SectionHookRef[] =
-      existingIdx >= 0 && Array.isArray(prevSections[existingIdx]?.hookRefs)
-        ? (prevSections[existingIdx]!.hookRefs as SectionHookRef[])
-        : [];
+    const resolvedEvent = resolveWebPageActionTriggerEvent({
+      rawEvent: input.event,
+      actionName: input.actionName,
+      componentTypes: input.componentType ? [input.componentType] : [],
+      actionSteps: rawSteps as ReadonlyArray<Record<string, unknown>>,
+      hasHookOrStateIntent: Boolean(
+        input.hookCallMode || input.hookName || input.hookSetterName || input.stateKey || input.stateStoreNodeId,
+      ),
+      authOperation: input.authOperation,
+    });
 
     const builtSteps = enrichActionSteps(rawSteps, {
       nodes,
@@ -293,14 +587,16 @@ export const addWebPageActionTool = tool(
       sectionLocalHooks,
       pageLocalHooks,
       sectionHookRefs,
+      actionEvent: resolvedEvent,
+      defaultTargetRef: input.eventHandlerConfig?.defaultTargetRef,
     });
 
-    const actionScope: "section" | "item" = "section";
     const builtAction = {
       id: actionId,
       name: input.actionName,
-      event: input.event || "click",
-      scope: actionScope,
+      event: resolvedEvent,
+      ...(input.eventHandlerConfig ? { eventHandlerConfig: input.eventHandlerConfig } : {}),
+      ...(input.timingConfig ? { timingConfig: input.timingConfig } : {}),
       actionSteps: builtSteps,
     };
 
@@ -314,30 +610,30 @@ export const addWebPageActionTool = tool(
     const compLabel = input.buttonLabel || input.actionName;
     const matchedPrevComp = shouldAddComponent
       ? prevComponents.find(
-          (pc) =>
-            (pc.actionId === actionId ||
-              (typeof pc.actionName === "string" &&
-                pc.actionName.trim().toLowerCase() === input.actionName.trim().toLowerCase()) ||
-              (typeof pc.label === "string" &&
-                pc.label.trim().toLowerCase() === compLabel.trim().toLowerCase())) &&
-            typeof pc.id === "string",
-        )
+        (pc) =>
+          (pc.actionId === actionId ||
+            (typeof pc.actionName === "string" &&
+              pc.actionName.trim().toLowerCase() === input.actionName.trim().toLowerCase()) ||
+            (typeof pc.label === "string" &&
+              pc.label.trim().toLowerCase() === compLabel.trim().toLowerCase())) &&
+          typeof pc.id === "string",
+      )
       : undefined;
     const builtComponent = shouldAddComponent
       ? {
-          ...(matchedPrevComp || {}),
-          id:
-            (typeof matchedPrevComp?.id === "string" ? matchedPrevComp.id : undefined) ||
-            generateCanvasId("comp"),
-          name: compLabel,
-          label: compLabel,
-          componentType: compType,
-          variant:
-            typeof matchedPrevComp?.variant === "string" ? matchedPrevComp.variant : "default",
-          actionId,
-          actionName: input.actionName,
-          triggerEvent: builtAction.event,
-        }
+        ...(matchedPrevComp || {}),
+        id:
+          (typeof matchedPrevComp?.id === "string" ? matchedPrevComp.id : undefined) ||
+          generateCanvasId("comp"),
+        name: compLabel,
+        label: compLabel,
+        componentType: compType,
+        variant:
+          typeof matchedPrevComp?.variant === "string" ? matchedPrevComp.variant : "default",
+        actionId,
+        actionName: input.actionName,
+        triggerEvent: builtAction.event,
+      }
       : undefined;
     if (builtComponent && compType === "button" && "valueStateName" in builtComponent) {
       delete (builtComponent as Record<string, unknown>).valueStateName;
@@ -466,7 +762,7 @@ export const addWebPageActionTool = tool(
   {
     name: "add_web_page_action",
     description:
-      "Lightweight tool to add or update a UI action (click/submit/onMount) and optional UI button/component inside an existing WebPage component section, and auto-wire it to a Service endpoint. Prefer this flat tool over `upsert_web_page_section` when adding a button or action to an existing page. Do NOT use this to rename an existing action (use `rename_web_page_action` instead so actionSteps and edges are preserved).",
+      "Lightweight tool to add or update a UI action (click/submit/change/input/onMount/effect/etc.) with auth, api_call, hook_call (local useState/useReducer updates), state_mutation (Zustand store updates), websocket_emit, webrtc_emit, or notification steps and an optional bound component inside an existing WebPage section. Do NOT invent /api/auth/* api_call routes — use authOperation for Better Auth or hook_call/state_mutation for onChange state updates. For full WebPageEventConfig objects (mountConfig, effectConfig, intervalConfig, paramChangeConfig, unmountConfig, complex control-flow actionSteps), use `upsert_web_page_action`. Do NOT use this to rename an existing action (use `rename_web_page_action`).",
     verboseParsingErrors: true,
     schema: z.preprocess(normalizeAddWebPageActionInput, addWebPageActionSchema),
   },

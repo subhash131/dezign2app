@@ -188,6 +188,22 @@ describe("HookCallStep", () => {
         [],
       ),
     ).toBe('const feedData = refreshFeed("10")');
+
+    expect(
+      formatStepCodePreview(
+        {
+          id: "s4",
+          order: 4,
+          type: "hook_call",
+          hookName: "email",
+          hookCallMode: "setter",
+          hookSetterName: "setEmail",
+          hookValueSource: { kind: "user_input", fieldName: undefined as unknown as string },
+        },
+        nodes,
+        [],
+      ),
+    ).toBe("setEmail(state)");
   });
 
   it("includes section-local and page-local hooks and selects local useState in setter mode", () => {

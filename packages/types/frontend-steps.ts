@@ -31,33 +31,35 @@ export type QueryParamUpdateItem = {
 
 export type BindingSlot = "header" | "path_param" | "query_param" | "body";
 
+export type EventTargetRef = "currentTarget" | "target" | "event";
+
 export type FrontendFieldSource =
   | { kind: "literal"; value: string }
   | {
-      kind: "state_var";
-      stateKey: string;
-      sourceType?: "store" | "local";
-      storeNodeId?: string;
-      storeName?: string;
-      fieldPath?: string;
-    }
+    kind: "state_var";
+    stateKey: string;
+    sourceType?: "store" | "local";
+    storeNodeId?: string;
+    storeName?: string;
+    fieldPath?: string;
+  }
   | { kind: "prev_response"; stepId: string; fieldPath: string }
   /** @deprecated Kept for backwards compatibility with older saved flows; prefer `state_var` with `sourceType: "local"`. */
   | { kind: "user_input"; fieldName: string }
   | { kind: "route_param"; paramName: string }
   | { kind: "query_param"; paramName: string }
   | { kind: "session_storage"; key: string }
-  | { kind: "item_prop"; propPath?: string; fieldPath?: string }
+  | { kind: "event_target"; targetRef?: EventTargetRef; propPath: string }
   | { kind: "local_storage"; key: string }
   | { kind: "cookie"; cookieName: string }
   | {
-      kind: "auth_token";
-      tokenType?: "session" | "cookie" | "local_storage";
-    }
+    kind: "auth_token";
+    tokenType?: "session" | "cookie" | "local_storage";
+  }
   | {
-      kind: "realtime_payload";
-      fieldPath?: string;
-    };
+    kind: "realtime_payload";
+    fieldPath?: string;
+  };
 
 export type FrontendRequestFieldBinding = {
   id: string;
@@ -196,13 +198,15 @@ export type FrontendActionStepDraft = {
 
   // --- For type === "auth" ---
   authOperation?:
-    | "signOut"
-    | "signInEmail"
-    | "signUpEmail"
-    | "signInSocial"
-    | "setActiveOrg"
-    | "leaveOrg"
-    | "getSession";
+  | "signOut"
+  | "signInWithEmail"
+  | "signUpWithEmail"
+  | "signInEmail"
+  | "signUpEmail"
+  | "signInSocial"
+  | "setActiveOrg"
+  | "leaveOrg"
+  | "getSession";
   authProvider?: string;
   authEmailSource?: FrontendFieldSource;
   authPasswordSource?: FrontendFieldSource;
@@ -301,10 +305,10 @@ export type FrontendActionStepLike = Omit<
     id?: string;
     slot: string;
     targetField: string;
-    source: { kind: string; [k: string]: unknown };
+    source: { kind: string;[k: string]: unknown };
   }>;
-  stateValueSource?: { kind: string; [k: string]: unknown };
-  functionRef?: { name?: string; importPath?: string; [k: string]: unknown };
+  stateValueSource?: { kind: string;[k: string]: unknown };
+  functionRef?: { name?: string; importPath?: string;[k: string]: unknown };
   thenSteps?: FrontendActionStepLike[];
   elseSteps?: FrontendActionStepLike[];
   onSuccessSteps?: FrontendActionStepLike[];

@@ -109,7 +109,9 @@ export async function expandToolCallsWithActionGenerators(opts: {
   let snapshot = createEmptySnapshot();
   if (state.projectId && state.convexUrl) {
     try {
-      const fresh = await ensureFreshCanvasSnapshot(state);
+      const fresh = await ensureFreshCanvasSnapshot(state, {
+        ignoreTargetedRefs: true,
+      });
       if (fresh.snapshot) {
         snapshot = fresh.snapshot;
       }

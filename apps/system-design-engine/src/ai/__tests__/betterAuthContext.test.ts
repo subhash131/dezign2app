@@ -11,7 +11,7 @@ const mockStore = {
 
 vi.mock("convex/browser", () => {
   class MockConvexHttpClient {
-    setAuth(_token: string) {}
+    setAuth(_token: string) { }
     async query(ref: unknown) {
       const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
       if (name === "canvas:getBackendElements") {
@@ -271,7 +271,7 @@ describe("Next.js + Better Auth context and guardrails", () => {
           actionSteps: [
             {
               type: "better_auth",
-              authOperation: "signInEmail",
+              authOperation: "signInWithEmail",
               authEmailSource: "email",
               authPasswordSource: { kind: "state_var", stateKey: "password" },
               onSuccessSteps: [{ type: "navigation", targetRoute: "/dashboard" }],
@@ -292,7 +292,7 @@ describe("Next.js + Better Auth context and guardrails", () => {
     const actions = (sections[0]?.actions as Array<Record<string, unknown>>) ?? [];
     const step = ((actions[0]?.actionSteps as Array<Record<string, unknown>>) ?? [])[0]!;
     expect(step.type).toBe("auth");
-    expect(step.authOperation).toBe("signInEmail");
+    expect(step.authOperation).toBe("signInWithEmail");
     expect(step.enableOnSuccess).toBe(true);
     expect(step.enableOnError).toBe(true);
     expect((step.onSuccessSteps as Array<Record<string, unknown>>)[0]?.targetPageId).toBe(

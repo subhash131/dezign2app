@@ -236,7 +236,11 @@ export const SectionActionCard: React.FC<SectionActionCardProps> = ({
                 Trigger Event Type
               </Label>
               <Select
-                value={action.event || "click"}
+                value={
+                  action.event === "mount" || action.event === "pageLoad"
+                    ? "onMount"
+                    : action.event || "click"
+                }
                 onValueChange={(val) => onUpdateAction({ event: val })}
               >
                 <SelectTrigger className="h-7 text-xs bg-background/50 border-border/50">

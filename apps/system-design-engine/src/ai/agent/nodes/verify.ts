@@ -18,10 +18,10 @@ import {
   formatToolErrorSummary,
   getConvexClient,
   fetchTransformerTestCases,
-  syncTransformerTestCases,
 } from "../../utils";
 import { executeTransformerTests } from "../../tools/transformerRunner";
-import { getMessageToolCalls, invokeStructuredOutputLLM } from "../utils";
+import { getMessageToolCalls, invokeStructuredOutputLLM, sanitizeMessages } from "../utils";
+import { summarizeAgentEditsInTurn } from "./reflect";
 import {
   auditCanvasInvariants,
   filterAuditWarningsForDirectEdit,
@@ -38,9 +38,13 @@ import {
 } from "../featureSlices";
 import { getReferenceParentNodeId } from "../../tools/nodes";
 import { snapshotToCanvasRecords } from "../../tools";
+import { hydrateSnapshotWebPagesById } from "../../tools/gateway-and-auth/web-page/webPageReadHelpers";
 import { fetchStudioSummaryBlock } from "../../tools/gateway-and-auth/web-page/studioHelpers";
+import { formatWebPageSectionTraversal } from "../../tools/canvasQuery";
+import { runVerificationSubagents } from "./verifySubagents";
 
 export const MAX_VERIFY_RETRIES = 2;
+export const MAX_VERIFY_BATCHES = 12;
 
 export interface VerifyNodeResult {
   messages: BaseMessage[];
@@ -59,6 +63,11 @@ const READ_ONLY_TOOL_NAMES = new Set([
   "query_canvas_nodes",
   "get_node_details",
   "traverse_canvas_graph",
+  "get_webpage_sections",
+  "get_webpage_hooks",
+  "get_webpage_actions",
+  "get_webpage_components",
+  "get_webpage_realtime",
   "search_npm_packages",
   "run_transformer_tests",
 ]);
@@ -278,10 +287,34 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const plan = state.implementationPlan ?? DEFAULT_PLAN;
     const req = state.requirements ?? DEFAULT_REQUIREMENTS;
     const rawEffectiveRequest = getEffectiveUserRequestText(state.messages);
+    const taskInstruction = state.activeSpecialistTask?.instruction?.trim();
     const latestUserMessage =
-      state.directCanvasEdit && state.activeSpecialistTask?.instruction?.trim()
-        ? state.activeSpecialistTask.instruction.trim()
+      state.directCanvasEdit && taskInstruction
+        ? rawEffectiveRequest && rawEffectiveRequest !== taskInstruction
+          ? `${rawEffectiveRequest}\n[Task]: ${taskInstruction}`
+          : taskInstruction
         : rawEffectiveRequest;
+    const chatHistory = sanitizeMessages(state.messages)
+      .slice(-10)
+      .map((m) => {
+        const role = m.type === "human" ? "User" : "Assistant";
+        const text = getMessageText(m).trim();
+        const clipped = text.length > 500 ? `${text.slice(0, 500)}... [truncated]` : text;
+        return `${role}: ${clipped}`;
+      })
+      .filter((line) => !line.endsWith(": "))
+      .join("\n");
+    const turnEdits = summarizeAgentEditsInTurn(state.messages);
+    const reflectReviewMsg = [...state.messages]
+      .reverse()
+      .find((m) => m.type === "ai" && (m as { name?: string }).name === "reflectAgent");
+    const reflectReviewText = reflectReviewMsg ? getMessageText(reflectReviewMsg).trim() : "";
+    const agentChangesSummary = [
+      turnEdits ? `Edits executed:\n${turnEdits}` : "",
+      reflectReviewText ? `Review against user request:\n${reflectReviewText}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
     const recentToolMsgs = state.messages
       .slice(-12)
@@ -312,6 +345,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
       .join("\n");
 
     let currentCanvasState = state.canvasStateContext ?? "";
+    let subagentExtractedContext = "";
     let auditWarnings: string[] = [];
     const missingParentErrors: string[] = [];
     let parentMissingFromLiveCanvas = false;
@@ -319,23 +353,63 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const explicitNodeRefIds = new Set(
       refs.filter((r) => r.kind === "node").map((r) => r.id),
     );
+    const directEditPlanDirective =
+      state.directEditPlan && state.directEditPlan.length > 0
+        ? formatDirectEditPlanDirective(state.directEditPlan)
+        : "";
     const hasConvex = Boolean(state.projectId && state.convexUrl);
     const convex = hasConvex ? getConvexClient(state) : null;
 
     if (convex && state.projectId) {
-      const fresh = await ensureFreshCanvasSnapshot(state);
-      const snapshot = fresh.snapshot!;
+      const fresh = await ensureFreshCanvasSnapshot(state, {
+        ignoreTargetedRefs: true,
+      });
+      let snapshot = fresh.snapshot!;
+      const touchedWebPageIds = new Set<string>(
+        state.activeSpecialistTask?.targetNodeIds ?? [],
+      );
+      for (const ref of refs) {
+        if ("nodeType" in ref && ref.nodeType === "webPage" && ref.id) {
+          touchedWebPageIds.add(ref.id);
+        } else if (
+          "parentNodeType" in ref &&
+          ref.parentNodeType === "webPage" &&
+          ref.parentNodeId
+        ) {
+          touchedWebPageIds.add(ref.parentNodeId);
+        }
+      }
+      for (const tm of turnToolMsgs) {
+        const txt = typeof tm.content === "string" ? tm.content : "";
+        for (const m of txt.matchAll(/(?:page=|"nodeId"\s*:\s*"|"webPageNodeId"\s*:\s*")([a-zA-Z0-9_-]+)/g)) {
+          if (m[1]) touchedWebPageIds.add(m[1]);
+        }
+      }
+      if (touchedWebPageIds.size > 0) {
+        snapshot = await hydrateSnapshotWebPagesById({
+          convex,
+          projectId: state.projectId,
+          snapshot,
+          targetNodeIds: touchedWebPageIds,
+          force: true,
+        });
+      }
       currentCanvasState = formatSnapshotCanvasState(snapshot, {
         includeToon: false,
       });
+      const snapshotRecords = snapshotToCanvasRecords(snapshot);
+      const sectionTraversal = formatWebPageSectionTraversal(
+        snapshotRecords.nodes,
+        snapshotRecords.edges,
+      );
       const studioSummary = await fetchStudioSummaryBlock({
         convex,
         projectId: state.projectId,
-        nodes: snapshotToCanvasRecords(snapshot).nodes,
+        nodes: snapshotRecords.nodes,
       });
-      if (studioSummary) {
-        currentCanvasState = `${currentCanvasState}${studioSummary}`;
-      }
+      currentCanvasState = [currentCanvasState, sectionTraversal, studioSummary]
+        .filter(Boolean)
+        .join("\n\n");
       const liveNodeIds = new Set(snapshot.rawNodes.map((n) => n.nodeId));
       for (const ref of refs) {
         const parentId = getReferenceParentNodeId(ref);
@@ -366,6 +440,23 @@ export function createVerifyNode(llm: SupportedChatModel) {
       auditWarnings = state.directCanvasEdit
         ? filterAuditWarningsForDirectEdit(rawWarnings, { isWebPageOrAuthEdit })
         : rawWarnings;
+
+      const subagentResult = await runVerificationSubagents({
+        llm,
+        config,
+        snapshot,
+        studioSummary,
+        recentToolNames,
+        recentToolOutput,
+        referencedEntities: state.referencedEntities,
+        isDirectCanvasEdit: state.directCanvasEdit,
+        latestUserMessage,
+        chatHistory,
+        agentChangesSummary,
+        approvedPlanContent: plan.content,
+        directEditPlanDirective,
+      });
+      subagentExtractedContext = subagentResult.extractedContextBlock;
 
       const touchedTransformerTool = recentToolNames.some(
         (n) =>
@@ -426,12 +517,6 @@ export function createVerifyNode(llm: SupportedChatModel) {
             testCases: dbTestCases.length > 0 ? dbTestCases : undefined,
           });
           if (!testResult.skipped && !testResult.skippedExecution) {
-            await syncTransformerTestCases(
-              convex,
-              state.projectId,
-              trNode.nodeId,
-              testResult.updatedTestCases,
-            );
             for (const r of testResult.results) {
               transformerRunSummaries.push(
                 `- Transformer \`${testResult.functionName}\` (${trNode.nodeId}) test "${r.label}" inputs=${JSON.stringify(r.inputs)} -> ${r.passed ? `PASSED output=${JSON.stringify(r.output)}` : `FAILED error=${r.error}`}`,
@@ -513,10 +598,6 @@ export function createVerifyNode(llm: SupportedChatModel) {
       }
     }
 
-    const directEditPlanDirective =
-      state.directEditPlan && state.directEditPlan.length > 0
-        ? formatDirectEditPlanDirective(state.directEditPlan)
-        : "";
     const featureProgress =
       !state.directCanvasEdit && plan.status === "approved"
         ? getActiveFeatureProgress(plan.content, latestUserMessage)
@@ -526,6 +607,8 @@ export function createVerifyNode(llm: SupportedChatModel) {
     const verificationPrompt = new SystemMessage(
       buildVerificationPrompt({
         latestUserMessage,
+        chatHistory,
+        agentChangesSummary,
         functionalRequirements: req.functional,
         nonFunctionalRequirements: req.nonFunctional,
         assumptions: req.assumptions,
@@ -534,6 +617,7 @@ export function createVerifyNode(llm: SupportedChatModel) {
         currentCanvasState,
         recentToolOutput,
         auditWarnings: [...auditWarnings, ...missingParentErrors],
+        subagentExtractedContext,
         isDirectCanvasEdit: state.directCanvasEdit,
         referencedEntities: state.referencedEntities,
         directEditPlanDirective,
@@ -643,10 +727,31 @@ export function createVerifyNode(llm: SupportedChatModel) {
         (lastMsg?.type === "ai" && getMessageToolCalls(lastMsg).length > 0);
       const gaveUpWithoutTools =
         (state.verifyRetries ?? 0) > 0 && !repairAttemptedTools;
+      const prevVerify = state.verificationResult;
+      const doneStepCount = (state.directEditPlan ?? []).filter(
+        (s) => s.status === "done" || s.status === "skipped",
+      ).length;
+      const madePlanProgress =
+        doneStepCount > (prevVerify?.lastDoneStepCount ?? 0);
+      const madeGapProgress =
+        prevVerify?.lastMissingCount !== undefined &&
+        missingItems.length < prevVerify.lastMissingCount;
+      const madeProgress =
+        mutatingSuccessCount > 0 && (madePlanProgress || madeGapProgress);
+      const nextStalledCount = madeProgress
+        ? 0
+        : (prevVerify?.stalledVerifyCount ?? 0) + 1;
+      const totalVerifyRounds = state.verifyRetries ?? 0;
+      const hasMoreBatches =
+        madeProgress &&
+        totalVerifyRounds < MAX_VERIFY_BATCHES;
+      const hasRetryBudget =
+        totalVerifyRounds < MAX_VERIFY_RETRIES ||
+        (hasMoreBatches && nextStalledCount < MAX_VERIFY_RETRIES);
       const canRetry =
         !parentMissingFromLiveCanvas &&
         !gaveUpWithoutTools &&
-        (state.verifyRetries ?? 0) < MAX_VERIFY_RETRIES;
+        hasRetryBudget;
       if (canRetry) {
         return {
           messages: [],
@@ -666,6 +771,9 @@ export function createVerifyNode(llm: SupportedChatModel) {
             missingItems,
             auditWarnings,
             summary,
+            lastDoneStepCount: doneStepCount,
+            lastMissingCount: missingItems.length,
+            stalledVerifyCount: nextStalledCount,
           },
         };
       }
@@ -695,6 +803,9 @@ export function createVerifyNode(llm: SupportedChatModel) {
           missingItems,
           auditWarnings,
           summary,
+          lastDoneStepCount: doneStepCount,
+          lastMissingCount: missingItems.length,
+          stalledVerifyCount: nextStalledCount,
         },
       };
     }

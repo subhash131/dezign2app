@@ -7,6 +7,17 @@ import {
   envVarConvexValidator,
   nodeDependencyItemConvexValidator,
 } from "./shared";
+import { frontendActionStepConvexValidator } from "./frontendSteps";
+
+const baseHookItemConvexValidator = zodToConvex(
+  hookItemSchema.omit({ actionSteps: true, cleanupSteps: true }),
+);
+
+export const hookItemConvexValidator = v.object({
+  ...baseHookItemConvexValidator.fields,
+  actionSteps: v.optional(v.array(frontendActionStepConvexValidator)),
+  cleanupSteps: v.optional(v.array(frontendActionStepConvexValidator)),
+});
 
 // Simulation Case Validator
 export const webPageSimulationCaseValidator = v.object({
@@ -150,6 +161,39 @@ export const effectConfigConvexValidator = v.object({
   debounceMs: v.optional(v.number()),
 });
 
+// Event Timing Config Validator (debounce / throttle)
+export const eventTimingConfigConvexValidator = v.object({
+  mode: v.union(v.literal("none"), v.literal("debounce"), v.literal("throttle")),
+  delayMs: v.number(),
+});
+
+// Event Handler Config Validator (real-world DOM / React event options)
+export const eventHandlerConfigConvexValidator = v.object({
+  preventDefault: v.optional(v.boolean()),
+  stopPropagation: v.optional(v.boolean()),
+  stopImmediatePropagation: v.optional(v.boolean()),
+  capture: v.optional(v.boolean()),
+  passive: v.optional(v.boolean()),
+  once: v.optional(v.boolean()),
+  onlySelf: v.optional(v.boolean()),
+  primaryButtonOnly: v.optional(v.boolean()),
+  ignoreWhilePending: v.optional(v.boolean()),
+  ignoreComposing: v.optional(v.boolean()),
+  keyFilter: v.optional(v.array(v.string())),
+  modifiers: v.optional(
+    v.object({
+      ctrl: v.optional(v.boolean()),
+      meta: v.optional(v.boolean()),
+      shift: v.optional(v.boolean()),
+      alt: v.optional(v.boolean()),
+      exact: v.optional(v.boolean()),
+    }),
+  ),
+  defaultTargetRef: v.optional(
+    v.union(v.literal("currentTarget"), v.literal("target"), v.literal("event")),
+  ),
+});
+
 // UI Event Item Validator
 export const webPageEventConvexValidator = v.object({
   id: v.optional(v.string()),
@@ -212,12 +256,10 @@ export const webPageEventConvexValidator = v.object({
   uploadMaxFileSizeMb: v.optional(v.number()),
   uploadAcceptedMimeTypes: v.optional(v.union(v.string(), v.array(v.string()))),
   eventType: v.optional(v.string()),
-  actionSteps: v.optional(v.array(v.any())),
+  actionSteps: v.optional(v.array(frontendActionStepConvexValidator)),
   pathParamBindings: v.optional(v.any()),
   queryParamBindings: v.optional(v.any()),
-  scope: v.optional(v.union(v.literal("section"), v.literal("item"))),
-  itemSourceStateId: v.optional(v.string()),
-  itemContextFields: v.optional(v.array(v.string())),
+  eventHandlerConfig: v.optional(eventHandlerConfigConvexValidator),
   intervalConfig: v.optional(
     v.object({
       intervalMs: v.number(),
@@ -231,6 +273,7 @@ export const webPageEventConvexValidator = v.object({
     }),
   ),
   effectConfig: v.optional(effectConfigConvexValidator),
+  timingConfig: v.optional(eventTimingConfigConvexValidator),
   unmountConfig: v.optional(
     v.object({
       scope: v.optional(v.union(v.literal("page"), v.literal("section"))),
@@ -408,7 +451,7 @@ export const pageSectionConvexValidator = v.object({
       }),
     ),
   ),
-  localHooks: v.optional(v.array(zodToConvex(hookItemSchema))),
+  localHooks: v.optional(v.array(hookItemConvexValidator)),
   componentBindings: v.optional(
     v.array(sectionComponentBindingConvexValidator),
   ),
@@ -506,7 +549,7 @@ export const realtimeConnectionConvexValidator = v.object({
   subscriptionBindings: v.optional(v.array(v.any())),
   pathParamBindings: v.optional(v.record(v.string(), v.string())),
   queryParamBindings: v.optional(v.record(v.string(), v.string())),
-  actionSteps: v.optional(v.array(v.any())),
+  actionSteps: v.optional(v.array(frontendActionStepConvexValidator)),
   isLangGraph: v.optional(v.boolean()),
   langGraphStreamModes: v.optional(v.array(v.string())),
   langGraphStreamingFields: v.optional(v.array(v.string())),
@@ -599,7 +642,7 @@ export const webPageConvexDataValidator = v.object({
   events: v.optional(v.array(webPageEventConvexValidator)),
   sections: v.optional(v.array(pageSectionConvexValidator)),
   stateObjects: v.optional(v.array(pageStateObjectConvexValidator)),
-  localHooks: v.optional(v.array(zodToConvex(hookItemSchema))),
+  localHooks: v.optional(v.array(hookItemConvexValidator)),
   pageStores: v.optional(v.array(v.any())),
   realtimeConnections: v.optional(v.array(realtimeConnectionConvexValidator)),
   websocketEnabled: v.optional(v.boolean()),
@@ -658,7 +701,7 @@ export const webPageConvexDataValidator = v.object({
           }),
         ),
       ),
-      actionSteps: v.optional(v.array(v.any())),
+      actionSteps: v.optional(v.array(frontendActionStepConvexValidator)),
       keepalive: v.optional(v.boolean()),
     }),
   ),

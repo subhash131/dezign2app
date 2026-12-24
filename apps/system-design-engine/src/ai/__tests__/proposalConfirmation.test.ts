@@ -96,11 +96,11 @@ function extractMessagesArray(input: unknown): BaseMessage[] {
 
 describe("assistant proposal confirmation via LLM intent matching", () => {
   const loginProposalText = [
-    "Current state of `/login`: wired to public zone, but missing sign-in form and `signInEmail` action.",
+    "Current state of `/login`: wired to public zone, but missing sign-in form and `signInWithEmail` action.",
     "",
     "### Proposed Design & Flow",
     "- Add `email` and `password` inputs plus `isSubmitting` / `error` state on `/login`.",
-    "- Add a Sign In button calling Better Auth `signInEmail` (`type: \"auth\"`) and redirect to `/chat`.",
+    "- Add a Sign In button calling Better Auth `signInWithEmail` (`type: \"auth\"`) and redirect to `/chat`.",
     "",
     "Would you like me to proceed with adding the sign-in form and Better-Auth action to the /login page? (yes / no)",
   ].join("\n");
@@ -122,16 +122,16 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
     expect(ctx).not.toBeNull();
     expect(ctx?.latestUserText).toBe("yes please");
     expect(ctx?.initiatingUserText).toBe("is login good?");
-    expect(ctx?.assistantMessageText).toContain("signInEmail");
+    expect(ctx?.assistantMessageText).toContain("signInWithEmail");
     expect(ctx?.assistantMessageText).not.toContain("AGENT_TRACE");
 
     const built = buildConfirmedProposalInstruction({
       ctx,
-      resolvedInstruction: "Add email/password form and signInEmail action on /login",
+      resolvedInstruction: "Add email/password form and signInWithEmail action on /login",
     });
     expect(built).toContain("yes please");
     expect(built).toContain("is login good?");
-    expect(built).toContain("Add email/password form and signInEmail action on /login");
+    expect(built).toContain("Add email/password form and signInWithEmail action on /login");
     expect(built).toContain("Confirmed Assistant Proposal:");
 
     expect(
@@ -154,7 +154,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
           route: "CONFIRM_ASSISTANT_PROPOSAL",
           targetDomains: ["webPage", "auth", "stateStore"],
           resolvedInstruction:
-            "Update /login with email/password inputs, Sign In button bound to Better Auth signInEmail, and post-login redirect to /chat.",
+            "Update /login with email/password inputs, Sign In button bound to Better Auth signInWithEmail, and post-login redirect to /chat.",
         }),
       });
     });
@@ -170,7 +170,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
           isValid: true,
           steps: [
             {
-              title: "Update /login section with email/password form and signInEmail",
+              title: "Update /login section with email/password form and signInWithEmail",
               operation: "update" as const,
               target: "/login",
             },
@@ -207,7 +207,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
         content: JSON.stringify({
           passed: true,
           missingItems: [],
-          summary: "Updated /login with email/password inputs and signInEmail action.",
+          summary: "Updated /login with email/password inputs and signInWithEmail action.",
         }),
       });
     });
@@ -237,13 +237,13 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
     expect(capturedIntentPrompt).toContain("CONFIRM_ASSISTANT_PROPOSAL");
     expect(intentRes.directCanvasEdit).toBe(true);
     expect(intentRes.intent).toBe("EDIT_SYSTEM");
-    expect(intentRes.activeSpecialistTask?.instruction).toContain("signInEmail");
+    expect(intentRes.activeSpecialistTask?.instruction).toContain("signInWithEmail");
     expect(routeAfterIntent({ ...state, ...intentRes })).toBe("canvasAgent");
 
     const canvasRes = await nodes.canvasAgent({ ...state, ...intentRes }, {});
     expect(plannerUserPrompt).toContain("Confirmed Assistant Proposal:");
     expect(plannerUserPrompt).toContain("Recent Conversation History:");
-    expect(plannerUserPrompt).toContain("signInEmail");
+    expect(plannerUserPrompt).toContain("signInWithEmail");
     expect(builderInvokedWithTools).toBe(true);
     expect((canvasRes.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe(
       "upsert_web_page_section",
@@ -251,7 +251,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
 
     await nodes.verifyAgent({ ...state, ...intentRes }, {});
     expect(capturedVerifyPrompt).toContain("Confirmed Assistant Proposal:");
-    expect(capturedVerifyPrompt).toContain("signInEmail");
+    expect(capturedVerifyPrompt).toContain("signInWithEmail");
 
     expect(
       shouldContinue(
@@ -305,7 +305,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
 
   it("resumes interrupted proposal or direct-edit verification failures on 'continue' instead of jumping to an old approved roadmap", async () => {
     const signupProposal = [
-      "Current state of `/signup`: `signUpSubmit` has a stray `post(\"/api\")` step, duplicate `signUpEmail` action, and generic `card` bindings.",
+      "Current state of `/signup`: `signUpSubmit` has a stray `post(\"/api\")` step, duplicate `signUpWithEmail` action, and generic `card` bindings.",
       "",
       "Would you like me to proceed this way?",
     ].join("\n");
@@ -376,5 +376,424 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
     expect(intentAfterVerifyFail.directCanvasEdit).toBe(true);
     expect(intentAfterVerifyFail.activeSpecialistTask?.instruction).toContain("fix /signup");
     expect(intentAfterVerifyFail.activeSpecialistTask?.instruction).toContain("Missing email input binding");
+  });
+
+  it("pauses ambiguous direct edits in canvasAgent with a proposed plan and executes when user replies 'proceed'", async () => {
+    const signupCanvas =
+      "### EXISTING CANVAS NODES (1)\n- **/signup** [id: `page_signup`, type: `webPage`] route=/signup";
+    const proposedClarification = [
+      "`/signup` currently has no state-update handlers configured.",
+      "",
+      "### Proposed Plan",
+      "1. Bind `email` and `password` local state hooks to input `onChange` `hook_call` actions.",
+      "2. Add a `clearForm` reset action on `/signup`.",
+      "",
+      "Would you like me to proceed this way?",
+    ].join("\n");
+
+    const routerModel = createStubChatModel();
+    vi.spyOn(routerModel, "invoke")
+      // Turn 1: ambiguous request -> DIRECT_CANVAS_EDIT with resolvedInstruction
+      .mockResolvedValueOnce(
+        new AIMessageChunk({
+          content: JSON.stringify({
+            route: "DIRECT_CANVAS_EDIT",
+            targetDomains: ["webPage", "stateStore"],
+            resolvedInstruction:
+              "On the /signup page, add actions (handlers/buttons) to handle state variable updates.",
+          }),
+        }),
+      )
+      // Turn 2: user says "proceed" -> even if classifier leans MINI_DESIGN because of old approved plan, rescued to CONFIRM_ASSISTANT_PROPOSAL
+      .mockResolvedValueOnce(
+        new AIMessageChunk({
+          content: JSON.stringify({
+            route: "MINI_DESIGN",
+            targetDomains: [],
+          }),
+        }),
+      );
+
+    const builderModel = createStubChatModel();
+    let allowClarificationPlannerCalls = 0;
+    let builderToolsCalled = false;
+    vi.spyOn(builderModel, "withStructuredOutput").mockImplementation(() => ({
+      invoke: async (input: unknown) => {
+        allowClarificationPlannerCalls += 1;
+        const msgs = extractMessagesArray(input);
+        const sys = String(msgs[0]?.content ?? "");
+        const parsed = sys.includes("AMBIGUITY & PLAN PROPOSAL")
+          ? {
+            isValid: true,
+            needsClarification: true,
+            clarificationMessage: proposedClarification,
+            steps: [],
+          }
+          : {
+            isValid: true,
+            needsClarification: false,
+            steps: [
+              {
+                title: "Add email/password hook_call actions and clearForm on /signup",
+                operation: "update" as const,
+                target: "/signup",
+              },
+            ],
+          };
+        return {
+          raw: new AIMessage(JSON.stringify(parsed)),
+          parsed,
+        };
+      },
+    }) as unknown as ReturnType<ChatOpenAICompletions["withStructuredOutput"]>);
+
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
+    vi.spyOn(builderModel, "invoke").mockImplementation(async () => {
+      builderToolsCalled = true;
+      return new AIMessageChunk({
+        content: "",
+        tool_calls: [
+          {
+            id: "tc_signup_1",
+            name: "upsert_web_page_section",
+            args: { webPageNodeId: "page_signup", name: "Main Content" },
+          },
+        ],
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+
+    // Turn 1: Ambiguous request should NOT run WebPage Architect / tools — it should propose the plan and stop
+    const turn1State = makeTestState({
+      messages: [
+        new HumanMessage("in @/signup\n add actions to handle the state variable updates"),
+      ],
+      canvasStateContext: signupCanvas,
+      implementationPlan: { content: "Old approved roadmap", status: "approved" },
+    });
+    const turn1Intent = await nodes.intentIdentifier(turn1State, {});
+    expect(routeAfterIntent({ ...turn1State, ...turn1Intent })).toBe("canvasAgent");
+
+    const turn1Canvas = await nodes.canvasAgent({ ...turn1State, ...turn1Intent }, {});
+    expect(allowClarificationPlannerCalls).toBe(1);
+    expect(builderToolsCalled).toBe(false);
+    expect(String(turn1Canvas.messages[0]?.content)).toContain(
+      "Would you like me to proceed this way?",
+    );
+    expect(
+      shouldContinue({
+        ...turn1State,
+        ...turn1Intent,
+        ...turn1Canvas,
+      }),
+    ).toBe("__end__");
+
+    // Turn 2: User replies "proceed" -> executes the confirmed plan via CONFIRM_ASSISTANT_PROPOSAL
+    const turn2State = makeTestState({
+      messages: [
+        ...turn1State.messages,
+        ...turn1Canvas.messages,
+        new HumanMessage("proceed"),
+      ],
+      canvasStateContext: signupCanvas,
+      implementationPlan: { content: "Old approved roadmap", status: "approved" },
+      activeBuilder: turn1Canvas.activeBuilder ?? "",
+    });
+    const turn2Intent = await nodes.intentIdentifier(turn2State, {});
+    expect(turn2Intent.directCanvasEdit).toBe(true);
+    expect(turn2Intent.activeBuilder).toBe("");
+    expect(turn2Intent.activeSpecialistTask?.instruction).toContain(
+      "Confirmed Assistant Proposal:",
+    );
+    expect(turn2Intent.activeSpecialistTask?.instruction).toContain("clearForm");
+    expect(routeAfterIntent({ ...turn2State, ...turn2Intent })).toBe("canvasAgent");
+
+    const turn2Canvas = await nodes.canvasAgent({ ...turn2State, ...turn2Intent }, {});
+    expect(allowClarificationPlannerCalls).toBe(2);
+    expect(builderToolsCalled).toBe(true);
+    expect((turn2Canvas.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe(
+      "upsert_web_page_section",
+    );
+  });
+
+  it("resumes an errored CHAT question on 'Continue' without executing an earlier unconfirmed proposal", async () => {
+    const signupProposal = [
+      "What currently exists: `/signup` page exists in the Public zone.",
+      "",
+      "### Proposed Plan",
+      "1. Create form section and bind `submitSignup` to Better Auth `signUpWithEmail`.",
+      "",
+      "Would you like me to proceed this way?",
+    ].join("\n");
+    const networkErrorMsg =
+      "<!-- AGENT_TRACE:{\"steps\":[{\"id\":\"s1\",\"agent\":\"chatAgent\",\"label\":\"Architecture Assistant\",\"status\":\"error\"}]} -->\n\nSorry, I encountered an error while designing the architecture: network error";
+
+    const erroredQuestionMsgs = [
+      new HumanMessage("the @/signup is missing the submit action"),
+      new AIMessage(signupProposal),
+      new HumanMessage("what fields are expected from the db?"),
+      new AIMessage(networkErrorMsg),
+      new HumanMessage("Continue"),
+    ];
+
+    // Error message must never be treated as a preceding assistant proposal
+    expect(extractPrecedingAssistantContext(erroredQuestionMsgs)).toBeNull();
+
+    // Error turn detector recovers the interrupted user question (even across multiple Continue retries)
+    const errCtx = extractInterruptedEditContext(erroredQuestionMsgs);
+    expect(errCtx?.kind).toBe("error_turn");
+    expect(errCtx?.unresolvedUserText).toBe("what fields are expected from the db?");
+    expect(errCtx?.unresolvedHumanIndex).toBe(2);
+
+    const chainedErrCtx = extractInterruptedEditContext([
+      ...erroredQuestionMsgs,
+      new AIMessage(networkErrorMsg),
+      new HumanMessage("Continue"),
+    ]);
+    expect(chainedErrCtx?.kind).toBe("error_turn");
+    expect(chainedErrCtx?.unresolvedUserText).toBe(
+      "what fields are expected from the db?",
+    );
+    expect(chainedErrCtx?.unresolvedHumanIndex).toBe(2);
+
+    // 1. intentIdentifier evaluates the interrupted question directly (without "Continue") -> CHAT
+    const routerModel = createStubChatModel();
+    let capturedClassifierPrompt = "";
+    vi.spyOn(routerModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      capturedClassifierPrompt = String(msgs[0]?.content ?? "");
+      return new AIMessageChunk({
+        content: JSON.stringify({ route: "CHAT", targetDomains: [] }),
+      });
+    });
+
+    const chatModel = createStubChatModel();
+    let boundToolNames: string[] = [];
+    let capturedChatMsgs: BaseMessage[] = [];
+    vi.spyOn(chatModel, "bindTools").mockImplementation((tools) => {
+      boundToolNames = (tools as Array<{ name?: string }>)
+        .map((t) => String(t.name ?? ""))
+        .filter(Boolean);
+      return chatModel;
+    });
+    vi.spyOn(chatModel, "invoke").mockImplementation(async (input) => {
+      capturedChatMsgs = extractMessagesArray(input);
+      return new AIMessageChunk({
+        content: "The `user` table expects `name`, `email`, and `password`.",
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: chatModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: routerModel,
+    });
+
+    const state = makeTestState({
+      messages: erroredQuestionMsgs,
+      implementationPlan: { content: "Old approved roadmap", status: "approved" },
+    });
+
+    const intentRes = await nodes.intentIdentifier(state, {});
+    expect(capturedClassifierPrompt).toContain(
+      "HUMAN: what fields are expected from the db?",
+    );
+    expect(capturedClassifierPrompt).not.toContain("HUMAN: Continue");
+    expect(intentRes.intent).toBe("CHAT");
+    expect(intentRes.directCanvasEdit).toBe(false);
+    expect(routeAfterIntent({ ...state, ...intentRes })).toBe("chatAgent");
+
+    // Even if classifier falls back to MINI_DESIGN on approved roadmap, pure question still rescues to CHAT
+    vi.spyOn(routerModel, "invoke").mockResolvedValueOnce(
+      new AIMessageChunk({
+        content: JSON.stringify({ route: "MINI_DESIGN", targetDomains: [] }),
+      }),
+    );
+    const rescuedIntent = await nodes.intentIdentifier(state, {});
+    expect(rescuedIntent.intent).toBe("CHAT");
+    expect(rescuedIntent.directCanvasEdit).toBe(false);
+
+    // 2. chatAgent suppresses delegate_to_canvas_subagents and answers only the DB fields question
+    const chatRes = await nodes.chatAgent({ ...state, ...intentRes }, {});
+    expect(boundToolNames).not.toContain("delegate_to_canvas_subagents");
+    expect(boundToolNames).toContain("query_canvas_nodes");
+    expect(String(capturedChatMsgs[0]?.content ?? "")).toContain(
+      "RESUMED QUESTION SCOPE",
+    );
+    const lastChatHuman = [...capturedChatMsgs]
+      .reverse()
+      .find((m) => m.type === "human");
+    expect(String(lastChatHuman?.content ?? "")).toBe(
+      "what fields are expected from the db?",
+    );
+    expect(String(chatRes.messages[0]?.content ?? "")).toContain(
+      "The `user` table expects",
+    );
+  });
+
+  it("resumes an errored proposal confirmation on 'Continue' via CONFIRM_ASSISTANT_PROPOSAL", async () => {
+    const signupProposal = [
+      "Current state of `/signup`: missing `signUpWithEmail` action.",
+      "",
+      "Would you like me to proceed this way?",
+    ].join("\n");
+    const erroredConfirmationMsgs = [
+      new HumanMessage("the @/signup is missing the submit action"),
+      new AIMessage(signupProposal),
+      new HumanMessage("yes proceed"),
+      new AIMessage(
+        "Sorry, I encountered an error while designing the architecture: network error",
+      ),
+      new HumanMessage("Continue"),
+    ];
+
+    const routerModel = createStubChatModel();
+    vi.spyOn(routerModel, "invoke").mockResolvedValueOnce(
+      new AIMessageChunk({
+        content: JSON.stringify({ route: "MINI_DESIGN", targetDomains: [] }),
+      }),
+    );
+
+    const nodes = createAgentNodes(routerModel);
+    const state = makeTestState({
+      messages: erroredConfirmationMsgs,
+      implementationPlan: { content: "Old approved roadmap", status: "approved" },
+    });
+
+    const intentRes = await nodes.intentIdentifier(state, {});
+    expect(intentRes.directCanvasEdit).toBe(true);
+    expect(intentRes.activeSpecialistTask?.instruction).toContain(
+      "Confirmed Assistant Proposal:",
+    );
+    expect(routeAfterIntent({ ...state, ...intentRes })).toBe("canvasAgent");
+  });
+
+  it("passes hydrated WebPage traversal and audit findings into planDirectCanvasEdit for targeted 'fix @/login actions' requests", async () => {
+    const loginCanvas = [
+      "### EXISTING CANVAS NODES (2)",
+      "- **My Web App** [id: `webapp-1`, type: `webApp`] port=3000",
+      "- **/login** [id: `page-login`, type: `webPage`] route=/login, zoneId=public, access=public, connectedWebAppId=webapp-1",
+      "### EXISTING CONNECTIONS (1)",
+      "- [edge-1] `webapp-1` (public-in) --> `page-login` (page-in)",
+    ].join("\n");
+
+    const loginSnapshot = {
+      rawNodes: [
+        {
+          id: "webapp-1",
+          nodeId: "webapp-1",
+          type: "webApp",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "My Web App",
+            zones: [{ id: "public", name: "Public", handleId: "public-in", accessType: "public" }],
+          },
+        },
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 300, y: 0 },
+          data: {
+            label: "/login",
+            route: "/login",
+            zoneId: "public",
+            accessType: "public",
+            sections: [
+              {
+                id: "sec-main",
+                name: "Main Content",
+                actions: [
+                  {
+                    id: "act-submit",
+                    name: "submitLogin",
+                    event: "submit",
+                    actionSteps: [{ id: "s1", order: 1, type: "auth", authOperation: "signInWithEmail" }],
+                  },
+                ],
+                componentBindings: [],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [
+        {
+          edgeId: "edge-1",
+          source: "webapp-1",
+          target: "page-login",
+          type: "connection",
+          sourceHandle: "public-in",
+          targetHandle: "page-in",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const routerModel = createStubChatModel();
+    vi.spyOn(routerModel, "invoke").mockResolvedValueOnce(
+      new AIMessageChunk({
+        content: JSON.stringify({
+          route: "DIRECT_CANVAS_EDIT",
+          targetDomains: ["webPage"],
+          resolvedInstruction: "Fix the /login actions.",
+        }),
+      }),
+    );
+
+    const builderModel = createStubChatModel();
+    let capturedPlannerUserPrompt = "";
+    vi.spyOn(builderModel, "withStructuredOutput").mockImplementation(() => ({
+      invoke: async (input: unknown) => {
+        const msgs = extractMessagesArray(input);
+        capturedPlannerUserPrompt = String(msgs[1]?.content ?? "");
+        const parsed = {
+          isValid: true,
+          needsClarification: true,
+          clarificationMessage:
+            "`/login` is connected to `My Web App` (`public` zone), and `submitLogin` is missing `email`/`password` bindings and `onError` handling.\n\n### Proposed Plan\n1. Bind `email` and `password` localHooks to `submitLogin` and add `onSuccess`/`onError` steps.\n\nWould you like me to proceed this way?",
+          steps: [],
+        };
+        return { raw: new AIMessage(JSON.stringify(parsed)), parsed };
+      },
+    }) as unknown as ReturnType<ChatOpenAICompletions["withStructuredOutput"]>);
+    vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: routerModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: builderModel,
+    });
+
+    const state = makeTestState({
+      projectId: "",
+      convexUrl: "",
+      messages: [new HumanMessage("fix the @/login actions")],
+      referencedEntities: [{ kind: "node", id: "page-login", name: "/login", nodeType: "webPage" }],
+      canvasStateContext: loginCanvas,
+      canvasSnapshot: loginSnapshot as unknown as typeof GraphAnnotation.State["canvasSnapshot"],
+    });
+
+    const intentRes = await nodes.intentIdentifier(state, {});
+    const canvasRes = await nodes.canvasAgent({ ...state, ...intentRes }, {});
+    expect(capturedPlannerUserPrompt).toContain("Target WebPage Inspection & Audit");
+    expect(capturedPlannerUserPrompt).toContain("submitLogin");
+    expect(capturedPlannerUserPrompt).toContain("TARGETED AUDIT FINDINGS");
+    expect(String(canvasRes.messages[0]?.content)).toContain("### Proposed Plan");
+    expect(String(canvasRes.messages[0]?.content)).toContain("Would you like me to proceed this way?");
   });
 });

@@ -3,6 +3,7 @@ import {
   FrontendActionStepDraft,
   NavigationPathParamBinding,
   NavigationQueryParamBinding,
+  EventHandlerConfig,
 } from "@workspace/canvas/types";
 import { ResolvedEventParameters } from "../types";
 import {
@@ -17,6 +18,8 @@ import {
   renderTransformerInvocationList,
   renderActionStepNavigation,
   resolveApiRequestBindings,
+  collectEventTargetRefs,
+  buildEventTargetSnapshotCode,
 } from "../transformerStepResolver";
 import {
   partitionWebSocketEmitSteps,
@@ -61,6 +64,66 @@ function escapeJsxAttr(val: string | number | boolean | null | undefined): strin
   return String(val).replace(/"/g, "&quot;");
 }
 
+function buildEventHandlerControlLines(
+  cfg?: EventHandlerConfig,
+  eventType?: string,
+): { guardLines: string[]; usesOnceRef: boolean; usesPendingRef: boolean } {
+  const lower = (eventType || "").toLowerCase();
+  const isSubmit = lower === "submit";
+  const lines: string[] = [];
+  let usesOnceRef = false;
+  let usesPendingRef = false;
+
+  const preventDefault = cfg?.passive ? false : cfg?.preventDefault ?? isSubmit;
+  if (preventDefault) {
+    lines.push("    e.preventDefault();");
+  }
+  if (cfg?.stopPropagation) {
+    lines.push("    e.stopPropagation();");
+  }
+  if (cfg?.stopImmediatePropagation) {
+    lines.push("    e.nativeEvent?.stopImmediatePropagation?.();");
+  }
+  if (cfg?.onlySelf) {
+    lines.push("    if (e.target !== e.currentTarget) return;");
+  }
+  if (cfg?.primaryButtonOnly) {
+    lines.push('    if ("button" in e && e.button !== 0) return;');
+  }
+  if (cfg?.ignoreComposing) {
+    lines.push('    if ("nativeEvent" in e && (e.nativeEvent as { isComposing?: boolean })?.isComposing) return;');
+  }
+  if (cfg?.keyFilter && cfg.keyFilter.length > 0) {
+    const keysJson = JSON.stringify(cfg.keyFilter);
+    lines.push(`    if ("key" in e && !${keysJson}.includes(String(e.key))) return;`);
+  }
+  if (cfg?.modifiers) {
+    const m = cfg.modifiers;
+    const checks: string[] = [];
+    if (m.ctrl) checks.push('!("ctrlKey" in e && e.ctrlKey)');
+    else if (m.exact) checks.push('("ctrlKey" in e && e.ctrlKey)');
+    if (m.meta) checks.push('!("metaKey" in e && e.metaKey)');
+    else if (m.exact) checks.push('("metaKey" in e && e.metaKey)');
+    if (m.shift) checks.push('!("shiftKey" in e && e.shiftKey)');
+    else if (m.exact) checks.push('("shiftKey" in e && e.shiftKey)');
+    if (m.alt) checks.push('!("altKey" in e && e.altKey)');
+    else if (m.exact) checks.push('("altKey" in e && e.altKey)');
+    if (checks.length > 0) {
+      lines.push(`    if (${checks.join(" || ")}) return;`);
+    }
+  }
+  if (cfg?.once) {
+    usesOnceRef = true;
+    lines.push("    if (hasFiredOnceRef.current) return;");
+    lines.push("    hasFiredOnceRef.current = true;");
+  }
+  if (cfg?.ignoreWhilePending) {
+    usesPendingRef = true;
+    lines.push("    if (pendingRef.current) return;");
+  }
+  return { guardLines: lines, usesOnceRef, usesPendingRef };
+}
+
 export function generateInteractiveFormEventTemplate({
   componentName,
   eventName,
@@ -79,6 +142,7 @@ export function generateInteractiveFormEventTemplate({
   pathParamBindings,
   queryParamBindings,
   hasEndpointLink = false,
+  eventHandlerConfig,
 }: {
   componentName: string;
   eventName: string;
@@ -97,6 +161,7 @@ export function generateInteractiveFormEventTemplate({
   pathParamBindings?: NavigationPathParamBinding[];
   queryParamBindings?: NavigationQueryParamBinding[];
   hasEndpointLink?: boolean;
+  eventHandlerConfig?: EventHandlerConfig;
 }): string {
   const {
     mergedPathParams,
@@ -300,9 +365,13 @@ export function generateInteractiveFormEventTemplate({
       ? `${[...transImports.importStatements, ...wsEmitImports.importStatements, ...rtcEmitImports.importStatements].join("\n")}\n`
       : "";
 
+  const eventTargetRefs = collectEventTargetRefs(actionSteps);
+  const eventTargetSnapshotCode = buildEventTargetSnapshotCode(eventTargetRefs);
+  const handlerControls = buildEventHandlerControlLines(eventHandlerConfig, eventType);
+
   return `"use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect${handlerControls.usesOnceRef || handlerControls.usesPendingRef ? ", useRef" : ""} } from "react";
 ${navImportLines}${storeImports}${transformerImportLines}${authImports.importStatement}${hasApiUrl ? `import { executeApiAction } from "@/lib/api-client";\n` : ""}import { Button } from "@workspace/ui/components/button";
 import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@workspace/ui/components/card";
 import { Input } from "@workspace/ui/components/input";
@@ -320,10 +389,12 @@ ${fallbackResponseTypeDecl}export interface ${componentName}ActionContext {
   headers?: Record<string, string>;
   bodyFields?: Record<string, string | number | boolean | null | undefined>;
   rawJsonBody?: string;
+  eventTarget?: Record<string, unknown>;
 ${hooksContextField}}
 
 export async function handle${componentName}(ctx: ${componentName}ActionContext = {}) {
   const onTrigger = ctx.onTrigger;
+${eventTargetRefs.length > 0 ? `  const eventTarget = ctx.eventTarget || {};\n` : ""}
 ${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const routerContext = ctx.router;\n  const router = { push: (url: string) => { if (routerContext) { routerContext.push(url); } else if (typeof window !== "undefined") { window.location.href = url; } }, replace: (url: string) => { if (routerContext?.replace) { routerContext.replace(url); } else if (typeof window !== "undefined") { window.location.replace(url); } } };\n` : ""}${hasPathParams || transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams || hookReqs.needsUseParams ? `  const routeParams = ctx.routeParams;\n` : ""}${hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || hookReqs.needsUseSearchParams ? `  const routeSearchParams = ctx.routeSearchParams;\n` : ""}  const pathParams: Record<string, string> = { ...(${pathParamsDefault}), ...(ctx.pathParams || {}) };
   const queryParams: Record<string, string> = { ...(${queryParamsDefault}), ...(ctx.queryParams || {}) };
   const customHeaders: Record<string, string> = { ...(${headersDefault}), ...(ctx.headers || {}) };
@@ -368,6 +439,7 @@ ${postAuthCode}${postStepsCode}${postWsEmitCode}${postRtcEmitCode}${storeSnippet
 
 export function ${componentName}({ onTrigger${hookCallbacks.length > 0 ? ", hooks" : ""} }: ${componentName}Props${hookCallbacks.length > 0 ? ` & { hooks?: ${hooksPropType} }` : ""}) {
   const [isSubmitting, setIsSubmitting] = useState(false);
+${handlerControls.usesOnceRef ? `  const hasFiredOnceRef = useRef(false);\n` : ""}${handlerControls.usesPendingRef ? `  const pendingRef = useRef(false);\n` : ""}
 ${navResult.needsUseRouter || authReqs.needsUseRouter ? `  const router = useRouter();\n` : ""}${hasPathParams || transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams || wsEmitImports.needsUseParams || hookReqs.needsUseParams ? `  const routeParams = useParams();\n` : ""}${hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || wsEmitImports.needsUseSearchParams || hookReqs.needsUseSearchParams ? `  const routeSearchParams = useSearchParams();\n` : ""}${hasPathParams ? `  const [pathParams, setPathParams] = useState<Record<string, string>>(${pathParamsDefault});\n` : ""}${hasQueryParams ? `  const [queryParams, setQueryParams] = useState<Record<string, string>>(${queryParamsDefault});\n` : ""}${hasHeaders ? `  const [customHeaders, setCustomHeaders] = useState<Record<string, string>>(${headersDefault});\n` : ""}${hasBodyFields ? `  const [bodyFields, setBodyFields] = useState<Record<string, string | number | boolean | null | undefined>>(${bodyFieldsDefault});\n` : ""}${hasRawJson ? `  const [rawJsonBody, setRawJsonBody] = useState<string>(${defaultRawJsonString});\n  const [jsonError, setJsonError] = useState<string | null>(null);\n` : ""}
 ${hasPathParams ? `  useEffect(() => {
     if (routeParams) {
@@ -391,8 +463,7 @@ ${hasPathParams ? `  useEffect(() => {
     }
   }, [routeSearchParams]);\n` : ""}
   const handleFormSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-${hasRawJson ? `    if (rawJsonBody && rawJsonBody.trim()) {
+${handlerControls.guardLines.join("\n")}${handlerControls.guardLines.length > 0 ? "\n" : ""}${eventTargetSnapshotCode}${hasRawJson ? `    if (rawJsonBody && rawJsonBody.trim()) {
       try {
         JSON.parse(rawJsonBody);
         setJsonError(null);
@@ -401,13 +472,13 @@ ${hasRawJson ? `    if (rawJsonBody && rawJsonBody.trim()) {
         setJsonError("Invalid JSON: " + message);
         return;
       }
-    }\n` : ""}    setIsSubmitting(true);
+    }\n` : ""}${handlerControls.usesPendingRef ? `    pendingRef.current = true;\n` : ""}    setIsSubmitting(true);
     try {
       await handle${componentName}({
         onTrigger,
-${hookCallbacks.length > 0 ? `        hooks,\n` : ""}${navResult.needsUseRouter || authReqs.needsUseRouter ? `        router,\n` : ""}${hasPathParams || transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams || hookReqs.needsUseParams ? `        routeParams: routeParams ? Object.fromEntries(Object.entries(routeParams).map(([k, v]) => [k, Array.isArray(v) ? v.join("/") : String(v)])) : undefined,\n` : ""}${hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || hookReqs.needsUseSearchParams ? `        routeSearchParams,\n` : ""}${hasPathParams ? `        pathParams,\n` : ""}${hasQueryParams ? `        queryParams,\n` : ""}${hasHeaders ? `        headers: customHeaders,\n` : ""}${hasBodyFields ? `        bodyFields,\n` : ""}${hasRawJson ? `        rawJsonBody,\n` : ""}      });
+${eventTargetRefs.length > 0 ? `        eventTarget,\n` : ""}${hookCallbacks.length > 0 ? `        hooks,\n` : ""}${navResult.needsUseRouter || authReqs.needsUseRouter ? `        router,\n` : ""}${hasPathParams || transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBindings.needsUseParams || hookReqs.needsUseParams ? `        routeParams: routeParams ? Object.fromEntries(Object.entries(routeParams).map(([k, v]) => [k, Array.isArray(v) ? v.join("/") : String(v)])) : undefined,\n` : ""}${hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || hookReqs.needsUseSearchParams ? `        routeSearchParams,\n` : ""}${hasPathParams ? `        pathParams,\n` : ""}${hasQueryParams ? `        queryParams,\n` : ""}${hasHeaders ? `        headers: customHeaders,\n` : ""}${hasBodyFields ? `        bodyFields,\n` : ""}${hasRawJson ? `        rawJsonBody,\n` : ""}      });
     } finally {
-      setIsSubmitting(false);
+${handlerControls.usesPendingRef ? `      pendingRef.current = false;\n` : ""}      setIsSubmitting(false);
     }
   };
 

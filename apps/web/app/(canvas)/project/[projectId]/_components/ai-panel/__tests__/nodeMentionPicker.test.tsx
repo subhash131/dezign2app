@@ -929,4 +929,174 @@ describe("AiPanelChatView @ mention picker", () => {
     expect(screen.getByText("Admin Portal")).toBeInTheDocument();
     expect(screen.queryByText("Public Section")).not.toBeInTheDocument();
   });
+
+  it("includes React hooks for HookNode, WebPage localHooks, and section localHooks/hookRefs", () => {
+    const webAppNode: BackendNode = {
+      id: "webapp-main",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Main App",
+        zones: [
+          { id: "zone-admin", handleId: "admin-in", name: "Admin Portal", accessType: "protected" },
+        ],
+      },
+    };
+
+    const sharedHookNode: BackendNode = {
+      id: "hook-admin",
+      type: "hook",
+      position: { x: 100, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Admin Hooks",
+        scope: "zone",
+        targetWebAppId: "webapp-main",
+        zoneId: "zone-admin",
+        reactHooks: [
+          {
+            id: "hk-shared-filter",
+            name: "useAdminFilter",
+            hookType: "custom",
+            shareMode: "custom-hook",
+            inputParams: [{ id: "ip-1", name: "initialQuery", type: "string", required: false }],
+            returnSchema: [{ id: "rs-1", name: "query", type: "string", required: true }],
+            actionSteps: [{ id: "as-1", type: "define_hook", label: "Define query state" } as never],
+            hasCleanup: true,
+            cleanupSteps: [{ id: "cs-1", type: "custom_code", label: "Cancel timer" } as never],
+          },
+        ],
+      },
+    };
+
+    const pageNode: BackendNode = {
+      id: "webpage-admin",
+      type: "webPage",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: "Admin Dashboard",
+        route: "/admin",
+        localHooks: [
+          {
+            id: "hk-page-state",
+            name: "sidebarOpen",
+            hookType: "useState",
+          },
+        ],
+        sections: [
+          {
+            id: "sec-users",
+            name: "Users Panel",
+            actions: [],
+            localHooks: [
+              {
+                id: "hk-sec-memo",
+                name: "filteredUsers",
+                hookType: "useMemo",
+              },
+              {
+                id: "hk-sec-reducer",
+                name: "tableState",
+                hookType: "useReducer",
+                actions: [{ id: "ra-reset", name: "RESET", payloadType: "void" }],
+              },
+            ],
+            hookRefs: [
+              {
+                hookNodeId: "hook-admin",
+                hookId: "hk-shared-filter",
+                hookName: "useAdminFilter",
+                hookType: "custom",
+                hookScope: "zone",
+              },
+              {
+                hookNodeId: "hook-missing",
+                hookId: "hk-orphan",
+                hookName: "useOrphanHook",
+                hookType: "useContext",
+                hookScope: "app",
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const tree = buildMentionNodeTree(
+      [webAppNode, sharedHookNode, pageNode],
+      [],
+      [],
+      [],
+      [],
+    );
+
+    // 1. HookNode summary detail, Hooks section, sub-parts, and resolved Scope
+    const hookNodeItem = tree.find((n) => n.nodeId === "hook-admin");
+    expect(hookNodeItem?.detail).toBe("zone (Admin Portal) · 1 hook");
+    const hookNodeHooks = hookNodeItem?.children.find((c) => c.label === "Hooks");
+    expect(hookNodeHooks?.detail).toBe("1 hook");
+    const sharedFilterPart = hookNodeHooks?.children?.find((c) => c.label === "useAdminFilter");
+    expect(sharedFilterPart?.kind).toBe("hook");
+    expect(sharedFilterPart?.detail).toBe("custom · custom-hook");
+    expect(sharedFilterPart?.children?.map((c) => c.label)).toEqual([
+      "Input Params",
+      "Return Schema",
+      "Action Steps",
+      "Cleanup Steps",
+    ]);
+    expect(hookNodeItem?.children.find((c) => c.label === "Scope")?.detail).toBe(
+      "zone (Admin Portal)",
+    );
+
+    // 2. WebPage page-level localHooks
+    const pageItem = tree.find((n) => n.nodeId === "webpage-admin");
+    const pageHooks = pageItem?.children.find((c) => c.label === "Hooks");
+    expect(pageHooks?.detail).toBe("1 hook");
+    expect(pageHooks?.children?.[0]?.label).toBe("sidebarOpen");
+    expect(pageHooks?.children?.[0]?.detail).toBe("useState · local");
+    expect(pageHooks?.children?.[0]?.meta).toEqual({
+      hookId: "hk-page-state",
+      hookNodeId: "local:page:webpage-admin",
+    });
+
+    // 3. Section localHooks + hookRefs (both live and fallback)
+    const secItem = pageItem?.children
+      .find((c) => c.label === "Sections")
+      ?.children?.find((c) => c.label === "Users Panel");
+    const secHooks = secItem?.children?.find((c) => c.label === "Hooks");
+    expect(secHooks?.detail).toBe("4 hooks");
+    expect(secHooks?.children?.map((c) => c.label)).toEqual([
+      "filteredUsers",
+      "tableState",
+      "useAdminFilter",
+      "useOrphanHook",
+    ]);
+    expect(
+      secHooks?.children?.find((c) => c.label === "tableState")?.children?.[0]?.label,
+    ).toBe("Reducer Actions");
+    expect(
+      secHooks?.children?.find((c) => c.label === "useAdminFilter")?.meta,
+    ).toEqual({
+      hookId: "hk-shared-filter",
+      sectionId: "sec-users",
+      hookNodeId: "hook-admin",
+    });
+    expect(
+      secHooks?.children?.find((c) => c.label === "useOrphanHook")?.detail,
+    ).toBe("useContext · app");
+
+    // 4. AI context formatting preserves exact IDs
+    const ctx = formatMentionContextForAI(
+      "@Admin-Hooks:Hooks:useAdminFilter @Admin-Dashboard:Hooks:sidebarOpen @Admin-Dashboard:Sections:Users-Panel:Hooks:filteredUsers",
+      tree,
+    );
+    expect(ctx).toContain('hookId="hk-shared-filter"');
+    expect(ctx).toContain('hookNodeId="hook-admin"');
+    expect(ctx).toContain('hookId="hk-page-state"');
+    expect(ctx).toContain('hookNodeId="local:page:webpage-admin"');
+    expect(ctx).toContain('hookId="hk-sec-memo"');
+    expect(ctx).toContain('hookNodeId="local:section:sec-users"');
+  });
 });

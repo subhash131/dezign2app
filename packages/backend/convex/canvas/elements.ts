@@ -73,14 +73,114 @@ export const getBackendElements = query({
       .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
       .collect();
 
+    const [
+      wpSections,
+      wpActions,
+      wpBindings,
+      wpHooks,
+      wpRealtimeConnections,
+    ] = await Promise.all([
+      ctx.db
+        .query("canvas_webpage_sections")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_webpage_actions")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_webpage_component_bindings")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_webpage_hooks")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_webpage_realtime_connections")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+    ]);
+
+    const hydratedNodes = nodes.map((node) => {
+      if (node.type !== "webPage" || !node.data) return node;
+      const nodeSections = wpSections.filter((s) => s.nodeId === node.nodeId);
+      const nodeActions = wpActions.filter((a) => a.nodeId === node.nodeId);
+      const nodeBindings = wpBindings.filter((b) => b.nodeId === node.nodeId);
+      const nodeHooks = wpHooks.filter((h) => h.nodeId === node.nodeId);
+      const nodeRealtime = wpRealtimeConnections.filter(
+        (r) => r.nodeId === node.nodeId,
+      );
+
+      if (
+        nodeSections.length === 0 &&
+        nodeActions.length === 0 &&
+        nodeBindings.length === 0 &&
+        nodeHooks.length === 0 &&
+        nodeRealtime.length === 0
+      ) {
+        return node;
+      }
+
+      const sections = nodeSections
+        .slice()
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+        .map((sec) => ({
+          id: sec.sectionId,
+          name: sec.name,
+          order: sec.order,
+          renderMode: sec.renderMode,
+          loadStrategy: sec.loadStrategy,
+          description: sec.description,
+          uiPrompt: sec.uiPrompt,
+          title: sec.title,
+          libraries: sec.libraries,
+          stateObjects: sec.stateObjects,
+          hookRefs: sec.hookRefs,
+          separateUiAndCode: sec.separateUiAndCode,
+          actions: nodeActions
+            .filter((a) => a.sectionId === sec.sectionId)
+            .map((a) => ({ ...a.data, id: a.actionId })),
+          componentBindings: nodeBindings
+            .filter((b) => b.sectionId === sec.sectionId)
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+            .map((b) => ({ ...b.data, id: b.bindingId })),
+          localHooks: nodeHooks
+            .filter((h) => h.scope === "section" && h.sectionId === sec.sectionId)
+            .map((h) => ({ ...h.data, id: h.hookId })),
+        }));
+
+      const pageEvents = nodeActions
+        .filter((a) => !a.sectionId)
+        .map((a) => ({ ...a.data, id: a.actionId }));
+      const pageHooks = nodeHooks
+        .filter((h) => h.scope === "page")
+        .map((h) => ({ ...h.data, id: h.hookId }));
+      const realtimeConnections = nodeRealtime.map((r) => ({
+        ...r.data,
+        id: r.connectionId,
+      }));
+
+      return {
+        ...node,
+        data: {
+          ...node.data,
+          ...(sections.length > 0 ? { sections } : {}),
+          ...(pageEvents.length > 0 ? { events: pageEvents } : {}),
+          ...(pageHooks.length > 0 ? { localHooks: pageHooks } : {}),
+          ...(realtimeConnections.length > 0 ? { realtimeConnections } : {}),
+        },
+      };
+    });
+
     // Sort by fractionalIndex for correct ordering
-    nodes.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
+    hydratedNodes.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
     edges.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
 
-    log(`[getBackendElements] Returning: ${nodes.length} nodes, ${edges.length} edges, ${endpoints.length} endpoints, ${events.length} events, ${identityProviders.length} idps, ${testCases.length} testCases for project: ${args.projectId}`);
+    log(`[getBackendElements] Returning: ${hydratedNodes.length} nodes, ${edges.length} edges, ${endpoints.length} endpoints, ${events.length} events, ${identityProviders.length} idps, ${testCases.length} testCases for project: ${args.projectId}`);
 
     return {
-      nodes,
+      nodes: hydratedNodes,
       edges,
       endpoints: endpoints.map((e) => ({
         ...e.data,
@@ -304,6 +404,80 @@ export const getTargetedBackendElements = query({
         );
         for (const doc of neighborDocs) {
           if (doc) nodeMap.set(doc.nodeId, doc);
+        }
+
+        // For any 1-hop parent WebApp neighbor (e.g. when the user @-references a WebPage),
+        // also include its auth/payments/email integration edges and nodes so callers never
+        // conclude that AuthNode is disconnected from the WebApp.
+        const neighborWebApps = neighborDocs.filter(
+          (doc): doc is Doc<"canvas_backend_nodes"> =>
+            doc !== null && doc.type === "webApp",
+        );
+        if (neighborWebApps.length > 0) {
+          const [webAppOutLists, webAppInLists] = await Promise.all([
+            Promise.all(
+              neighborWebApps.map((app) =>
+                ctx.db
+                  .query("canvas_backend_edges")
+                  .withIndex("by_project_source", (q) =>
+                    q.eq("projectId", args.projectId).eq("source", app.nodeId),
+                  )
+                  .collect(),
+              ),
+            ),
+            Promise.all(
+              neighborWebApps.map((app) =>
+                ctx.db
+                  .query("canvas_backend_edges")
+                  .withIndex("by_project_target", (q) =>
+                    q.eq("projectId", args.projectId).eq("target", app.nodeId),
+                  )
+                  .collect(),
+              ),
+            ),
+          ]);
+          const webAppNodeIds = new Set(neighborWebApps.map((w) => w.nodeId));
+          const candidateEdges = [...webAppOutLists.flat(), ...webAppInLists.flat()];
+          const secondHopNodeIds = new Set<string>();
+          for (const edge of candidateEdges) {
+            const otherId = webAppNodeIds.has(edge.source) ? edge.target : edge.source;
+            if (!nodeMap.has(otherId)) secondHopNodeIds.add(otherId);
+          }
+          const integrationTypes = new Set([
+            "auth",
+            "payments",
+            "email",
+            "identity_provider",
+          ]);
+          const includedSecondHopIds = new Set<string>();
+          if (secondHopNodeIds.size > 0) {
+            const secondHopDocs = await Promise.all(
+              Array.from(secondHopNodeIds).map((nodeId) =>
+                ctx.db
+                  .query("canvas_backend_nodes")
+                  .withIndex("by_project_node", (q) =>
+                    q.eq("projectId", args.projectId).eq("nodeId", nodeId),
+                  )
+                  .unique(),
+              ),
+            );
+            for (const doc of secondHopDocs) {
+              if (doc && integrationTypes.has(String(doc.type || ""))) {
+                nodeMap.set(doc.nodeId, doc);
+                includedSecondHopIds.add(doc.nodeId);
+              }
+            }
+          }
+          for (const edge of candidateEdges) {
+            const otherId = webAppNodeIds.has(edge.source) ? edge.target : edge.source;
+            const existingOther = nodeMap.get(otherId);
+            if (
+              includedSecondHopIds.has(otherId) ||
+              (existingOther && integrationTypes.has(String(existingOther.type || "")))
+            ) {
+              edgeMap.set(edge.edgeId, edge);
+            }
+          }
         }
       }
     }

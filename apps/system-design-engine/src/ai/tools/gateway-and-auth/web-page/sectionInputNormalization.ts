@@ -3,7 +3,9 @@ import {
   reactHookTypeSchema,
 } from "@workspace/canvas";
 import { z } from "zod";
+import { WEB_PAGE_EVENTS } from "@workspace/canvas";
 import { isPlainObject, pickNonEmptyString, stripNullishFields } from "../helpers";
+import { normalizeWebPageActionTriggerEvent } from "./webPageActionConvention";
 
 export { pickNonEmptyString, stripNullishFields };
 
@@ -16,7 +18,7 @@ function normalizeStepKey(raw: string): string {
     .replace(/_+/g, "_");
 }
 
-function parseJsonIfString(val: unknown): unknown {
+export function parseJsonIfString(val: unknown): unknown {
   if (typeof val !== "string") return val;
   const trimmed = val.trim();
   if (
@@ -190,19 +192,40 @@ function normalizeActionStepType(rawStep: Record<string, unknown>): string | und
   return undefined;
 }
 
-function normalizeFieldSource(raw: unknown): { kind: string; [k: string]: unknown } | undefined {
+const EVENT_TARGET_KIND_ALIASES = new Set([
+  "event_target",
+  "eventtarget",
+  "this",
+  "this_element",
+  "thiselement",
+  "event",
+  "e",
+  "element",
+]);
+
+function normalizeFieldSource(raw: unknown): { kind: string;[k: string]: unknown } | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
-    return { kind: "inline", value: raw };
+    return { kind: "literal", value: String(raw) };
   }
   if (isPlainObject(raw)) {
     const cleaned = stripNullishFields(raw);
-    if (typeof cleaned.kind === "string" && cleaned.kind.trim()) {
-      return { ...cleaned, kind: cleaned.kind };
+    const rawKind =
+      typeof cleaned.kind === "string" && cleaned.kind.trim()
+        ? cleaned.kind.trim()
+        : pickNonEmptyString(cleaned.type, cleaned.sourceType, cleaned.source) || "literal";
+    const lowerKind = normalizeStepKey(rawKind);
+    if (EVENT_TARGET_KIND_ALIASES.has(lowerKind)) {
+      const targetRef = pickNonEmptyString(cleaned.targetRef, cleaned.ref, cleaned.target);
+      const propPath = pickNonEmptyString(cleaned.propPath, cleaned.prop, cleaned.path);
+      return {
+        ...cleaned,
+        kind: "event_target",
+        ...(targetRef ? { targetRef } : {}),
+        ...(propPath !== undefined ? { propPath } : {}),
+      };
     }
-    const inferredKind =
-      pickNonEmptyString(cleaned.type, cleaned.sourceType, cleaned.source) || "inline";
-    return { ...cleaned, kind: inferredKind };
+    return { ...cleaned, kind: rawKind };
   }
   return undefined;
 }
@@ -259,7 +282,7 @@ function normalizeRequestBinding(raw: unknown): unknown {
   return nb;
 }
 
-function normalizeActionStepItem(raw: unknown): unknown {
+export function normalizeActionStepItem(raw: unknown): unknown {
   if (!isPlainObject(raw)) return raw;
   const next = stripNullishFields(raw);
   const resolvedType = normalizeActionStepType(next);
@@ -285,16 +308,18 @@ function normalizeActionStepItem(raw: unknown): unknown {
     else delete next.hookValueSource;
   }
 
-  for (const authSrcKey of [
+  for (const fieldSrcKey of [
     "authEmailSource",
     "authPasswordSource",
     "authNameSource",
     "authOrgIdSource",
+    "storageValueSource",
+    "returnValueSource",
   ] as const) {
-    if (next[authSrcKey] !== undefined) {
-      const normalized = normalizeFieldSource(next[authSrcKey]);
-      if (normalized) next[authSrcKey] = normalized;
-      else delete next[authSrcKey];
+    if (next[fieldSrcKey] !== undefined) {
+      const normalized = normalizeFieldSource(next[fieldSrcKey]);
+      if (normalized) next[fieldSrcKey] = normalized;
+      else delete next[fieldSrcKey];
     }
   }
 
@@ -453,8 +478,13 @@ export function normalizeUpsertWebPageSectionInput(raw: unknown): unknown {
 
       if (typeof na.event !== "string" || !na.event.trim()) {
         const triggerAlias = pickNonEmptyString(na.trigger, na.eventName, na.on);
-        if (triggerAlias) na.event = triggerAlias;
-        else delete na.event;
+        if (triggerAlias) {
+          na.event = normalizeWebPageActionTriggerEvent(triggerAlias) ?? triggerAlias;
+        } else {
+          delete na.event;
+        }
+      } else {
+        na.event = normalizeWebPageActionTriggerEvent(na.event) ?? na.event;
       }
 
       if (typeof na.scope === "string") {
@@ -527,6 +557,19 @@ export function normalizeUpsertWebPageSectionInput(raw: unknown): unknown {
         }
         nc.propMappings = parsedProps;
       }
+      const parsedElements = parseJsonIfString(nc.elements);
+      if (Array.isArray(parsedElements)) {
+        nc.elements = parsedElements.map((el) => {
+          if (!isPlainObject(el)) return el;
+          const nel = stripNullishFields(el);
+          const rawElType = pickNonEmptyString(nel.elementType, nel.componentType, nel.component, nel.type);
+          if (rawElType) {
+            const lower = rawElType.toLowerCase();
+            nel.elementType = COMPONENT_TYPE_ALIASES[lower] ?? lower;
+          }
+          return nel;
+        });
+      }
       return nc;
     });
   }
@@ -578,6 +621,378 @@ export function normalizeUpsertWebPageSectionInput(raw: unknown): unknown {
   return next;
 }
 
+export const webPageActionStepInputSchema = z
+  .object({
+    id: z.string().optional(),
+    order: z.number().optional(),
+    type: z
+      .enum([
+        "api_call",
+        "auth",
+        "state_mutation",
+        "hook_call",
+        "navigation",
+        "notification",
+        "reset_form",
+        "update_query_params",
+        "transform",
+        "browser_storage",
+        "storage_put",
+        "websocket_emit",
+        "webrtc_emit",
+        "condition",
+        "loop",
+        "parallel",
+        "try_catch",
+        "variable",
+        "early_return",
+      ])
+      .describe("Declarative WebPageNode action step type (no custom_code)"),
+    name: z.string().optional(),
+    description: z.string().optional(),
+    serviceNodeId: z.string().optional(),
+    endpointId: z.string().optional(),
+    method: z.string().optional(),
+    route: z.string().optional(),
+    requestBindings: z
+      .array(
+        z.object({
+          id: z.string().optional(),
+          slot: z.enum(["header", "path_param", "query_param", "body"]),
+          targetField: z.string(),
+          source: z.object({ kind: z.string() }).passthrough(),
+        }),
+      )
+      .optional(),
+    stateTargetKind: z.enum(["local", "store"]).optional(),
+    stateStoreNodeId: z.string().optional(),
+    stateKey: z.string().optional(),
+    stateUpdateType: z.string().optional(),
+    stateValueSource: z
+      .object({ kind: z.string() })
+      .passthrough()
+      .optional()
+      .describe(
+        "Value source for state_mutation (e.g. { kind: 'event_target', targetRef: 'currentTarget', propPath: 'value' } or { kind: 'literal', value: '' })",
+      ),
+    hookNodeId: z
+      .string()
+      .optional()
+      .describe("Prefer 'local:section:<sectionId>' (or 'local:page:<pageId>') for WebPage localHooks; use a shared HookNode ID ONLY for complex reusable custom hooks on a HookNode"),
+    hookId: z.string().optional(),
+    hookName: z.string().optional(),
+    hookScope: z.enum(["app", "zone"]).optional(),
+    hookType: z.string().optional(),
+    hookCallMode: z.enum(["setter", "dispatch", "call"]).optional(),
+    hookSetterName: z.string().optional(),
+    hookActionName: z.string().optional(),
+    hookValueSource: z
+      .object({ kind: z.string() })
+      .passthrough()
+      .optional()
+      .describe(
+        "Value source for hook_call setter/dispatch (e.g. { kind: 'event_target', targetRef: 'currentTarget', propPath: 'value' } or { kind: 'literal', value: '' })",
+      ),
+    hookBindings: z
+      .array(
+        z.object({
+          argName: z.string(),
+          source: z.object({ kind: z.string() }).passthrough(),
+        }),
+      )
+      .optional(),
+    outputVariable: z.string().optional(),
+    navType: z.enum(["route", "page"]).optional(),
+    targetRoute: z.string().optional(),
+    targetPageId: z.string().optional(),
+    navCondition: z.enum(["direct", "on_success", "on_error"]).optional(),
+    notifyType: z.enum(["toast", "alert"]).optional(),
+    notifyMessage: z.string().optional(),
+    notifyLevel: z.enum(["success", "error", "info", "warning"]).optional(),
+    authOperation: z
+      .enum([
+        "signOut",
+        "signInWithEmail",
+        "signUpWithEmail",
+        "signInSocial",
+        "setActiveOrg",
+        "leaveOrg",
+        "getSession",
+      ])
+      .optional(),
+    authProvider: z.string().optional(),
+    authEmailSource: z.object({ kind: z.string() }).passthrough().optional(),
+    authPasswordSource: z.object({ kind: z.string() }).passthrough().optional(),
+    authNameSource: z.object({ kind: z.string() }).passthrough().optional(),
+    authOrgIdSource: z.object({ kind: z.string() }).passthrough().optional(),
+    authCallbackUrl: z.string().optional(),
+    authOutputVariable: z.string().optional(),
+    enableOnSuccess: z.boolean().optional(),
+    onSuccessSteps: z.array(z.any()).optional(),
+    enableOnError: z.boolean().optional(),
+    onErrorSteps: z.array(z.any()).optional(),
+    storageEngine: z.enum(["localStorage", "sessionStorage"]).optional(),
+    storageOperation: z.enum(["set", "remove", "clear", "toggle", "append"]).optional(),
+    storageKey: z.string().optional(),
+    websocketNodeId: z.string().optional(),
+    websocketEmitterId: z.string().optional(),
+    websocketEmitterName: z.string().optional(),
+    websocketBindings: z
+      .array(
+        z.object({
+          id: z.string().optional(),
+          argName: z.string(),
+          targetField: z.string().optional(),
+          source: z.object({ kind: z.string() }).passthrough(),
+        }),
+      )
+      .optional(),
+    webrtcNodeId: z.string().optional(),
+    webrtcEmitterId: z.string().optional(),
+    webrtcEmitterName: z.string().optional(),
+    webrtcBindings: z
+      .array(
+        z.object({
+          id: z.string().optional(),
+          argName: z.string(),
+          targetField: z.string().optional(),
+          source: z.object({ kind: z.string() }).passthrough(),
+        }),
+      )
+      .optional(),
+    conditionExpr: z.string().optional(),
+    thenSteps: z.array(z.any()).optional(),
+    elseSteps: z.array(z.any()).optional(),
+    trySteps: z.array(z.any()).optional(),
+    catchSteps: z.array(z.any()).optional(),
+    loopBody: z.array(z.any()).optional(),
+    parallelBranches: z.array(z.any()).optional(),
+  })
+  .passthrough();
+
+export const webPageStateObjectInputSchema = z.object({
+  id: z.string().optional(),
+  name: z.string(),
+  type: z.string().default("string"),
+  isArray: z.boolean().optional(),
+  defaultValue: z
+    .union([
+      z.string(),
+      z.number(),
+      z.boolean(),
+      z.null(),
+      z.array(z.unknown()),
+      z.record(z.string(), z.unknown()),
+    ])
+    .optional(),
+  description: z.string().optional(),
+  storeId: z.string().optional().describe("Existing Zustand StateStoreNode ID"),
+  storeNodeId: z.string().optional(),
+  storeName: z.string().optional(),
+  fieldId: z.string().optional().describe("Existing field ID inside the StateStoreNode"),
+  storeFieldId: z.string().optional(),
+  customTypeId: z.string().optional().describe("TypesNode item ID or type-entity-<entityId>"),
+  renderConfig: z
+    .object({
+      enabled: z.boolean().optional(),
+      component: z.string().optional(),
+      variant: z.string().optional(),
+      label: z.string().optional(),
+      prefix: z.string().optional(),
+      suffix: z.string().optional(),
+      fallbackText: z.string().optional(),
+      formatter: z.string().optional(),
+    })
+    .passthrough()
+    .optional(),
+});
+
+export const visibilityRuleInputSchema = z.object({
+  mode: z.enum(["always", "state_truthy", "state_falsy", "equals", "not_equals", "expression"]),
+  stateName: z.string().optional(),
+  storeName: z.string().optional(),
+  compareValue: z.string().optional(),
+  expression: z.string().optional(),
+  studioHidden: z.boolean().optional(),
+});
+
+export const componentElementBindingInputSchema = z
+  .object({
+    id: z.string().optional(),
+    name: z.string().optional(),
+    elementType: z.string().optional(),
+    label: z.string().optional(),
+    placeholder: z.string().optional(),
+    variant: z.string().optional(),
+    valueStateName: z.string().optional(),
+    valueStateId: z.string().optional(),
+    valueStoreName: z.string().optional(),
+    valueSourceType: z.enum(["store", "local"]).optional(),
+    actionId: z.string().optional(),
+    actionName: z.string().optional(),
+    triggerEvent: z.string().optional(),
+    disabledStateName: z.string().optional(),
+    disabledStoreName: z.string().optional(),
+    loadingStateName: z.string().optional(),
+    loadingStoreName: z.string().optional(),
+    propMappings: z.record(z.string(), z.unknown()).optional(),
+  })
+  .passthrough();
+
+export const webPageActionInputSchema = z.object({
+  id: z.string().optional(),
+  name: z
+    .string()
+    .describe(
+      "Canonical camelCase action name (`handle<Subject><Event>`), e.g. 'handleNameChange', 'handleSubmit', 'handleLoginSubmit', 'handleDeleteClick', 'handleMount'",
+    ),
+  event: z
+    .enum(WEB_PAGE_EVENTS)
+    .optional()
+    .describe(
+      "Trigger event: 'click', 'submit', 'change', 'onMount', 'unmount', 'effect', 'interval', 'paramChange', 'visibilityChange', 'beforeUnload', 'focus', 'blur', 'hover', 'drag', 'dblclick', 'keydown', 'keyup', 'mouseenter', 'mouseleave', 'navigateToPage'",
+    ),
+  description: z.string().optional(),
+  navigationType: z.enum(["link", "router"]).optional(),
+  navigationCondition: z.enum(["direct", "on_success", "on_condition", "on_error"]).optional(),
+  conditionCode: z.string().optional(),
+  targetRoute: z.string().optional(),
+  targetPageId: z.string().optional(),
+  mountConfig: z
+    .object({
+      strategy: z.enum(["client", "ssr"]).optional(),
+      cacheMode: z.enum(["no-store", "force-cache", "revalidate"]).optional(),
+      revalidateSeconds: z.number().optional(),
+    })
+    .optional(),
+  effectConfig: z
+    .object({
+      dependencies: z.array(z.string()).optional(),
+      variableMappings: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            source: z.enum(["section_state", "store", "param", "custom"]),
+            variableName: z.string(),
+            displayName: z.string().optional(),
+            varType: z.string().optional(),
+            sectionId: z.string().optional(),
+            sectionName: z.string().optional(),
+            storeId: z.string().optional(),
+            storeName: z.string().optional(),
+            paramKey: z.string().optional(),
+          }),
+        )
+        .optional(),
+      debounceMs: z.number().optional(),
+    })
+    .optional(),
+  intervalConfig: z
+    .object({
+      intervalMs: z.number(),
+      runImmediately: z.boolean().optional(),
+    })
+    .optional(),
+  paramChangeConfig: z
+    .object({
+      watchPathParams: z.array(z.string()).optional(),
+      watchQueryParams: z.array(z.string()).optional(),
+    })
+    .optional(),
+  unmountConfig: z
+    .object({
+      scope: z.enum(["page", "section"]).optional(),
+      keepalive: z.boolean().optional(),
+      resetStoreNodeIds: z.array(z.string()).optional(),
+    })
+    .optional(),
+  sseConfig: z
+    .object({
+      reconnectStrategy: z.enum(["exponential", "linear", "none"]).optional(),
+    })
+    .passthrough()
+    .optional(),
+  wsConfig: z
+    .object({
+      heartbeatInterval: z.number().optional(),
+    })
+    .passthrough()
+    .optional(),
+  webRtcConfig: z
+    .object({
+      signalingServer: z.string().optional(),
+    })
+    .passthrough()
+    .optional(),
+  pollingConfig: z
+    .object({
+      intervalMs: z.number().optional(),
+    })
+    .passthrough()
+    .optional(),
+  eventHandlerConfig: z
+    .object({
+      preventDefault: z.boolean().optional(),
+      stopPropagation: z.boolean().optional(),
+      stopImmediatePropagation: z.boolean().optional(),
+      capture: z.boolean().optional(),
+      passive: z.boolean().optional(),
+      once: z.boolean().optional(),
+      onlySelf: z.boolean().optional(),
+      primaryButtonOnly: z.boolean().optional(),
+      ignoreWhilePending: z.boolean().optional(),
+      ignoreComposing: z.boolean().optional(),
+      keyFilter: z.array(z.string()).optional(),
+      modifiers: z
+        .object({
+          ctrl: z.boolean().optional(),
+          meta: z.boolean().optional(),
+          shift: z.boolean().optional(),
+          alt: z.boolean().optional(),
+          exact: z.boolean().optional(),
+        })
+        .optional(),
+      defaultTargetRef: z.enum(["currentTarget", "target", "event"]).optional(),
+    })
+    .optional(),
+  timingConfig: z
+    .object({
+      mode: z.enum(["none", "debounce", "throttle"]),
+      delayMs: z.number(),
+    })
+    .optional(),
+  actionSteps: z.array(webPageActionStepInputSchema).optional(),
+});
+
+export const webPageComponentBindingInputSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().optional(),
+  label: z.string().optional(),
+  component: z
+    .string()
+    .default("card")
+    .describe(
+      "Shadcn component type: 'badge', 'card', 'button', 'switch', 'checkbox', 'progress', 'input', 'alert', 'avatar', 'skeleton', 'table', 'code', 'text', 'sidebar', 'topbar', 'chat', 'spinner', 'textarea', 'select', 'tabs', 'label'",
+    ),
+  variant: z.string().optional(),
+  stateName: z.string().optional().describe("Matches stateObjects[].name OR localHooks[].name (not for buttons)"),
+  valueSourceType: z.enum(["store", "local"]).optional(),
+  valueStoreName: z.string().optional(),
+  disabledStateName: z.string().optional().describe("Boolean state for disabled prop"),
+  disabledStoreName: z.string().optional(),
+  loadingStateName: z.string().optional().describe("Boolean state for loading spinner"),
+  loadingStoreName: z.string().optional(),
+  actionName: z.string().optional().describe("Matches actions[].name in this section"),
+  triggerEvent: z.string().optional(),
+  description: z.string().optional(),
+  visibilityRule: visibilityRuleInputSchema.optional(),
+  elements: z.array(componentElementBindingInputSchema).optional(),
+  propMappings: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe("Props: labelBinding, valueBinding, onChangeActionId, buttonSize, extraProps ({ variant, className, disabled, loading, 'data-*', 'aria-*' }), sidebarTitle/sidebarGroups, topbarTitle, chat*"),
+});
+
 export const upsertWebPageSectionBaseSchema = z.object({
   webPageNodeId: z
     .string()
@@ -586,6 +1001,9 @@ export const upsertWebPageSectionBaseSchema = z.object({
   name: z.string().describe("Section title, e.g. 'Hero', 'Login Form', 'Orders Table', 'App Sidebar'"),
   description: z.string().optional(),
   uiPrompt: z.string().optional(),
+  images: z.array(z.string()).optional().describe("Reference mockup image URLs or data URLs"),
+  primaryImageUrl: z.string().optional().describe("Primary reference mockup image URL"),
+  libraries: z.array(z.string()).optional().describe("npm package names attached to this section"),
   renderMode: z.enum(["server", "client"]).optional(),
   loadStrategy: z.enum(["eager", "dynamic", "dynamic-no-ssr"]).optional(),
   removeStateNames: z
@@ -662,12 +1080,12 @@ export const upsertWebPageSectionBaseSchema = z.object({
         logicMode: z.enum(["natural_language", "code", "steps"]).optional(),
         prompt: z.string().optional(),
         code: z.string().optional(),
-        actionSteps: z.array(z.any()).optional(),
+        actionSteps: z.array(webPageActionStepInputSchema).optional(),
         hasCleanup: z.boolean().optional(),
         cleanupMode: z.enum(["natural_language", "code", "steps"]).optional(),
         cleanupPrompt: z.string().optional(),
         cleanupCode: z.string().optional(),
-        cleanupSteps: z.array(z.any()).optional(),
+        cleanupSteps: z.array(webPageActionStepInputSchema).optional(),
       }),
     )
     .optional()
@@ -681,217 +1099,11 @@ export const upsertWebPageSectionBaseSchema = z.object({
     .optional()
     .describe("Set true to remove all existing localHooks from this section"),
   stateObjects: z
-    .array(
-      z.object({
-        id: z.string().optional(),
-        name: z.string(),
-        type: z.string().default("string"),
-        isArray: z.boolean().optional(),
-        defaultValue: z
-          .union([
-            z.string(),
-            z.number(),
-            z.boolean(),
-            z.null(),
-            z.array(z.unknown()),
-            z.record(z.string(), z.unknown()),
-          ])
-          .optional(),
-        description: z.string().optional(),
-        storeId: z.string().optional().describe("Existing Zustand StateStoreNode ID"),
-        storeNodeId: z.string().optional(),
-        storeName: z.string().optional(),
-        fieldId: z.string().optional().describe("Existing field ID inside the StateStoreNode"),
-        storeFieldId: z.string().optional(),
-        customTypeId: z.string().optional().describe("TypesNode item ID or type-entity-<entityId>"),
-        renderConfig: z
-          .object({
-            enabled: z.boolean().optional(),
-            component: z.string().optional(),
-            variant: z.string().optional(),
-            label: z.string().optional(),
-            prefix: z.string().optional(),
-            suffix: z.string().optional(),
-            fallbackText: z.string().optional(),
-            formatter: z.string().optional(),
-          })
-          .passthrough()
-          .optional(),
-      }),
-    )
+    .array(webPageStateObjectInputSchema)
     .optional()
     .describe("UI-rendered slices of a shared cross-page/layout/multi-section Zustand StateStoreNode (do NOT use for single-page form inputs or ephemeral UI toggles)"),
-  actions: z
-    .array(
-      z.object({
-        id: z.string().optional(),
-        name: z.string().describe("Action name, e.g. 'handleLogin', 'loadOrders', 'sendChatMessage'"),
-        event: z
-          .string()
-          .default("click")
-          .describe("Trigger: 'click', 'submit', 'change', 'onMount', 'unmount', 'interval', 'effect', 'sse', 'websocket', 'webrtc'"),
-        scope: z.enum(["section", "item"]).optional(),
-        description: z.string().optional(),
-        navigationType: z.enum(["link", "router"]).optional(),
-        targetRoute: z.string().optional(),
-        targetPageId: z.string().optional(),
-        actionSteps: z
-          .array(
-            z
-              .object({
-                id: z.string().optional(),
-                order: z.number().optional(),
-                type: z
-                  .enum([
-                    "api_call",
-                    "auth",
-                    "state_mutation",
-                    "hook_call",
-                    "navigation",
-                    "notification",
-                    "reset_form",
-                    "update_query_params",
-                    "transform",
-                    "browser_storage",
-                    "storage_put",
-                    "websocket_emit",
-                    "webrtc_emit",
-                    "condition",
-                  ])
-                  .describe("Declarative WebPageNode action step type (no custom_code)"),
-                name: z.string().optional(),
-                description: z.string().optional(),
-                serviceNodeId: z.string().optional(),
-                endpointId: z.string().optional(),
-                method: z.string().optional(),
-                route: z.string().optional(),
-                requestBindings: z
-                  .array(
-                    z.object({
-                      id: z.string().optional(),
-                      slot: z.enum(["header", "path_param", "query_param", "body"]),
-                      targetField: z.string(),
-                      source: z.object({ kind: z.string() }).passthrough(),
-                    }),
-                  )
-                  .optional(),
-                stateTargetKind: z.enum(["local", "store"]).optional(),
-                stateStoreNodeId: z.string().optional(),
-                stateKey: z.string().optional(),
-                stateUpdateType: z.string().optional(),
-                stateValueSource: z.object({ kind: z.string() }).passthrough().optional(),
-                hookNodeId: z
-                  .string()
-                  .optional()
-                  .describe("Source HookNode ID, 'local:section:<sectionId>', or 'local:page:<pageId>'"),
-                hookId: z.string().optional(),
-                hookName: z.string().optional(),
-                hookScope: z.enum(["app", "zone"]).optional(),
-                hookType: z.string().optional(),
-                hookCallMode: z.enum(["setter", "dispatch", "call"]).optional(),
-                hookSetterName: z.string().optional(),
-                hookActionName: z.string().optional(),
-                hookValueSource: z.object({ kind: z.string() }).passthrough().optional(),
-                hookBindings: z
-                  .array(
-                    z.object({
-                      argName: z.string(),
-                      source: z.object({ kind: z.string() }).passthrough(),
-                    }),
-                  )
-                  .optional(),
-                outputVariable: z.string().optional(),
-                navType: z.enum(["route", "page"]).optional(),
-                targetRoute: z.string().optional(),
-                targetPageId: z.string().optional(),
-                navCondition: z.enum(["direct", "on_success", "on_error"]).optional(),
-                notifyType: z.enum(["toast", "alert"]).optional(),
-                notifyMessage: z.string().optional(),
-                notifyLevel: z.enum(["success", "error", "info", "warning"]).optional(),
-                authOperation: z
-                  .enum([
-                    "signOut",
-                    "signInEmail",
-                    "signUpEmail",
-                    "signInSocial",
-                    "setActiveOrg",
-                    "leaveOrg",
-                    "getSession",
-                  ])
-                  .optional(),
-                authProvider: z.string().optional(),
-                authEmailSource: z.object({ kind: z.string() }).passthrough().optional(),
-                authPasswordSource: z.object({ kind: z.string() }).passthrough().optional(),
-                authNameSource: z.object({ kind: z.string() }).passthrough().optional(),
-                authOrgIdSource: z.object({ kind: z.string() }).passthrough().optional(),
-                authCallbackUrl: z.string().optional(),
-                authOutputVariable: z.string().optional(),
-                enableOnSuccess: z.boolean().optional(),
-                onSuccessSteps: z.array(z.any()).optional(),
-                enableOnError: z.boolean().optional(),
-                onErrorSteps: z.array(z.any()).optional(),
-                storageEngine: z.enum(["localStorage", "sessionStorage"]).optional(),
-                storageOperation: z.enum(["set", "remove", "clear", "toggle", "append"]).optional(),
-                storageKey: z.string().optional(),
-                websocketNodeId: z.string().optional(),
-                websocketEmitterId: z.string().optional(),
-                websocketEmitterName: z.string().optional(),
-                websocketBindings: z
-                  .array(
-                    z.object({
-                      id: z.string().optional(),
-                      argName: z.string(),
-                      targetField: z.string().optional(),
-                      source: z.object({ kind: z.string() }).passthrough(),
-                    }),
-                  )
-                  .optional(),
-                webrtcNodeId: z.string().optional(),
-                webrtcEmitterId: z.string().optional(),
-                webrtcEmitterName: z.string().optional(),
-                webrtcBindings: z
-                  .array(
-                    z.object({
-                      id: z.string().optional(),
-                      argName: z.string(),
-                      targetField: z.string().optional(),
-                      source: z.object({ kind: z.string() }).passthrough(),
-                    }),
-                  )
-                  .optional(),
-                conditionExpr: z.string().optional(),
-              })
-              .passthrough(),
-          )
-          .optional(),
-      }),
-    )
-    .optional(),
-  componentBindings: z
-    .array(
-      z.object({
-        id: z.string().optional(),
-        name: z.string().optional(),
-        label: z.string().optional(),
-        component: z
-          .string()
-          .default("card")
-          .describe(
-            "Shadcn component type: 'badge', 'card', 'button', 'switch', 'checkbox', 'progress', 'input', 'alert', 'avatar', 'skeleton', 'table', 'code', 'text', 'sidebar', 'topbar', 'chat', 'spinner', 'textarea', 'select', 'tabs', 'label'",
-          ),
-        variant: z.string().optional(),
-        stateName: z.string().optional().describe("Matches stateObjects[].name (not for buttons)"),
-        disabledStateName: z.string().optional().describe("Boolean state for disabled prop"),
-        loadingStateName: z.string().optional().describe("Boolean state for loading spinner"),
-        actionName: z.string().optional().describe("Matches actions[].name in this section"),
-        description: z.string().optional(),
-        propMappings: z
-          .record(z.string(), z.unknown())
-          .optional()
-          .describe("Props: labelBinding, buttonSize, extraProps ({ variant, className, disabled, loading, 'data-*', 'aria-*' }), sidebarTitle/sidebarGroups, topbarTitle"),
-      }),
-    )
-    .optional(),
+  actions: z.array(webPageActionInputSchema).optional(),
+  componentBindings: z.array(webPageComponentBindingInputSchema).optional(),
 });
 
 export type UpsertWebPageSectionInput = z.infer<typeof upsertWebPageSectionBaseSchema>;

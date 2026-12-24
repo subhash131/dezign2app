@@ -318,6 +318,14 @@ export interface SpecialistTaskSpec {
   webPageDispatchCount?: number;
   webPageVerifyRetries?: number;
   webPageVerificationFeedback?: string[];
+  activeServiceSubagent?: string;
+  serviceSubagentQueue?: string[];
+  serviceSubagentSummaries?: string[];
+  serviceSubagentInstruction?: string;
+  serviceArchitectPlan?: string;
+  serviceDispatchCount?: number;
+  serviceVerifyRetries?: number;
+  serviceVerificationFeedback?: string[];
 }
 
 export interface ArchitectDispatchStepRecord {

@@ -99,7 +99,7 @@ export function formatStepCodePreview(
           hookItem?.setterName?.trim() ||
           step.hookSetterName ||
           `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`;
-        return `${setter}(${formatFieldSourceSummary(step.hookValueSource)})`;
+        return `${setter}(${formatFieldSourceSummary(step.hookValueSource, "value", summaryCtx)})`;
       }
       if (mode === "dispatch") {
         const actionType = step.hookActionName || "ACTION";
@@ -107,7 +107,7 @@ export function formatStepCodePreview(
       }
       const out = step.outputVariable?.trim();
       const args = (step.hookBindings || [])
-        .map((b) => formatFieldSourceSummary(b.source))
+        .map((b) => formatFieldSourceSummary(b.source, "value", summaryCtx))
         .join(", ");
       return out ? `const ${out} = ${hookName}(${args})` : `${hookName}(${args})`;
     }
@@ -156,9 +156,10 @@ export function formatStepCodePreview(
             } else if (src.kind === "query_param") {
               hasDynamicExpr = true;
               placeholder = `query.${src.paramName}`;
-            } else if (src.kind === "item_prop") {
+            } else if (src.kind === "event_target") {
               hasDynamicExpr = true;
-              placeholder = `item.${src.propPath || src.fieldPath || "id"}`;
+              const ref = src.targetRef || "currentTarget";
+              placeholder = ref === "event" ? `e.${src.propPath || "type"}` : `e.${ref}.${src.propPath || "value"}`;
             }
           }
           if (hasDynamicExpr) {
@@ -262,7 +263,7 @@ export function formatStepCodePreview(
       const op = step.authOperation || "signOut";
       if (op === "signOut") return "await authClient.signOut()";
       if (op === "signInSocial") return `await authClient.signIn.social({ provider: "${step.authProvider || "google"}" })`;
-      if (op === "signInEmail") {
+      if (op === "signInWithEmail" || op === "signInEmail") {
         if (!step.authEmailSource && !step.authPasswordSource) {
           return "await authClient.signIn.email({ email, password })";
         }
@@ -270,7 +271,7 @@ export function formatStepCodePreview(
         const p = step.authPasswordSource ? `password: ${formatFieldSourceSummary(step.authPasswordSource, "value", summaryCtx)}` : "password";
         return `await authClient.signIn.email({ ${e}, ${p} })`;
       }
-      if (op === "signUpEmail") {
+      if (op === "signUpWithEmail" || op === "signUpEmail") {
         if (!step.authEmailSource && !step.authPasswordSource && !step.authNameSource) {
           return "await authClient.signUp.email({ email, password, name })";
         }
@@ -369,11 +370,10 @@ export const FrontendStepRowHeader: React.FC<FrontendStepRowHeaderProps> = ({
 
   return (
     <div
-      className={`flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer select-none transition-colors ${
-        hasErrors
-          ? "bg-destructive/10 hover:bg-destructive/15"
-          : "bg-muted/20 hover:bg-muted/40"
-      }`}
+      className={`flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer select-none transition-colors ${hasErrors
+        ? "bg-destructive/10 hover:bg-destructive/15"
+        : "bg-muted/20 hover:bg-muted/40"
+        }`}
       onClick={onToggleExpand}
     >
       {/* Drag Grip */}

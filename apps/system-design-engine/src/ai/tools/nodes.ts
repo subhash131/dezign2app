@@ -21,7 +21,7 @@ import {
   formatCanvasState,
   formatToolErrorSummary,
 } from "../utils";
-import { applyConnectionWithEffects, resolveToolContext } from "./shared";
+import { applyConnectionWithEffects, deepMergePlainObjects, resolveToolContext } from "./shared";
 import {
   getAllowedNodePatchKeys,
   validateNodePatchAgainstSchema,
@@ -64,7 +64,12 @@ export const inspectCanvasGraphTool = tool(
         identityProviders: snapshot.identityProviders,
         testCases: snapshot.testCases,
       },
-      { includeToon: false },
+      {
+        includeToon: false,
+        ...(hasFilters && input.includeConnectedEdges === false
+          ? { omitDisconnectedDiagnostics: true }
+          : {}),
+      },
     );
   },
   {
@@ -182,6 +187,47 @@ export const patchNodeDataTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const targetNode = snapshot.rawNodes.find((n) => n.nodeId === input.nodeId);
     if (!targetNode) {
+      const owningSectionPage = input.nodeId
+        ? snapshot.rawNodes.find(
+            (n) =>
+              n.type === "webPage" &&
+              Array.isArray(n.data?.sections) &&
+              n.data.sections.some(
+                (sec: unknown) =>
+                  sec &&
+                  typeof sec === "object" &&
+                  (sec as { id?: unknown }).id === input.nodeId,
+              ),
+          )
+        : undefined;
+      if (owningSectionPage) {
+        return JSON.stringify({
+          ok: false,
+          error: "section_id_not_node_id",
+          message: `"${input.nodeId}" is a WebPage section ID inside WebPage "${owningSectionPage.nodeId}" (${String(owningSectionPage.data?.route || owningSectionPage.data?.label || owningSectionPage.nodeId)}), NOT a canvas node ID. Do NOT call \`patch_node_data\` with a section ID — call \`upsert_web_page_action\`, \`add_web_page_action\`, \`upsert_web_page_state\`, \`upsert_web_page_component\`, or \`upsert_web_page_section\` with \`webPageNodeId: "${owningSectionPage.nodeId}"\` and \`sectionId: "${input.nodeId}"\`.`,
+        });
+      }
+      if (input.nodeId) {
+        for (const pageNode of snapshot.rawNodes) {
+          if (pageNode.type !== "webPage" || !Array.isArray(pageNode.data?.sections)) continue;
+          for (const sec of pageNode.data.sections) {
+            if (!sec || typeof sec !== "object") continue;
+            const secRec = sec as { id?: unknown; actions?: unknown };
+            if (!Array.isArray(secRec.actions)) continue;
+            const matchedAction = secRec.actions.find(
+              (a: unknown) =>
+                a && typeof a === "object" && (a as { id?: unknown }).id === input.nodeId,
+            ) as { id?: string; name?: string } | undefined;
+            if (matchedAction) {
+              return JSON.stringify({
+                ok: false,
+                error: "action_id_not_node_id",
+                message: `"${input.nodeId}" is a WebPage action ID ("${matchedAction.name || input.nodeId}") inside section "${String(secRec.id || "")}" of WebPage "${pageNode.nodeId}" (${String(pageNode.data?.route || pageNode.data?.label || pageNode.nodeId)}), NOT a canvas node ID. Do NOT call \`patch_node_data\` with an action ID — call \`upsert_web_page_action\` with \`webPageNodeId: "${pageNode.nodeId}"\`, \`sectionId: "${String(secRec.id || "")}"\`, and \`id: "${input.nodeId}"\`.`,
+              });
+            }
+          }
+        }
+      }
       return JSON.stringify({
         ok: false,
         error: "node_not_found",
@@ -305,6 +351,14 @@ export const patchNodeDataTool = tool(
     }
 
     if (targetNode.type === "webPage") {
+      if ("sections" in effectivePatch) {
+        return JSON.stringify({
+          ok: false,
+          error: "use_upsert_web_page_section",
+          message:
+            "Do NOT use `patch_node_data` to modify `sections` on a `webPage` node (raw partial/summarized sections fail Convex schema validation). Use `upsert_web_page_section`, `upsert_web_page_action`, `add_web_page_action`, `upsert_web_page_component`, or `upsert_web_page_state` instead.",
+        });
+      }
       const normalized = normalizeWebPagePatch(
         (targetNode.data || {}) as Record<string, unknown>,
         effectivePatch,
@@ -318,10 +372,10 @@ export const patchNodeDataTool = tool(
       }
       effectivePatch = normalized.patch;
     } else {
-      const mergedPreview = {
-        ...((targetNode.data || {}) as Record<string, unknown>),
-        ...effectivePatch,
-      };
+      const mergedPreview = deepMergePlainObjects(
+        (targetNode.data || {}) as Record<string, unknown>,
+        effectivePatch,
+      );
       const patchCheck = validateNodePatchAgainstSchema(
         targetNode.type,
         mergedPreview,

@@ -8,6 +8,7 @@ import {
 import { EventComponentMeta } from "../eventGenerators";
 import { collectHookCallCallbacks } from "../event-generators/hookCallStepResolver";
 import { SectionUnmountOptions } from "../sectionGenerators";
+import { createEventTimingEmitter, resolveEventTiming } from "../eventTiming";
 import {
   buildVisibilityExpr,
   findMatchingEventComponent,
@@ -289,6 +290,7 @@ export function generateStudioController(
 
   const actionEntries: string[] = [];
   const emittedActionKeys = new Set<string>();
+  const timingEmitter = createEventTimingEmitter();
   let needsActionRouter = false;
 
   const pushRawActionEntry = (handlerKey: string, body: string) => {
@@ -313,6 +315,7 @@ export function generateStudioController(
     const actUrl = act?.url || "";
     const actMethod = act?.method || "POST";
     const matchedAct = findMatchingEventComponent(eventComponents, actionId, actionName);
+    const timing = resolveEventTiming(act);
 
     const payloadExpr =
       declaredPrimitiveLocalVars.size > 0
@@ -323,13 +326,29 @@ export function generateStudioController(
       usedActionHandlers.add(matchedAct.componentName);
       const hookKeys = collectHookCallCallbacks(matchedAct.eventItem?.actionSteps).map((c) => c.key);
       const hookArg = hookKeys.length > 0 ? `, hooks: { ${hookKeys.join(", ")} }` : "";
-      actionEntries.push(
-        `      ${handlerKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await handle${matchedAct.componentName}({ onTrigger, payload: ${payloadExpr}${hookArg} });\n      },`,
-      );
+      const rawCall = `handle${matchedAct.componentName}({ onTrigger, payload: ${payloadExpr}${hookArg} })`;
+      if (timing) {
+        const wrapped = timingEmitter.wrapCall(act?.id || handlerKey, act, rawCall);
+        actionEntries.push(
+          `      ${handlerKey}: (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        ${wrapped}\n      },`,
+        );
+      } else {
+        actionEntries.push(
+          `      ${handlerKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await ${rawCall};\n      },`,
+        );
+      }
     } else {
-      actionEntries.push(
-        `      ${handlerKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await onTrigger?.(${JSON.stringify(actName)}, ${JSON.stringify(actEvent)}, ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, ${JSON.stringify(actMethod)}, false, undefined, undefined, extraPayload);\n      },`,
-      );
+      const rawCall = `onTrigger?.(${JSON.stringify(actName)}, ${JSON.stringify(actEvent)}, ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, ${JSON.stringify(actMethod)}, false, undefined, undefined, extraPayload)`;
+      if (timing) {
+        const wrapped = timingEmitter.wrapCall(act?.id || handlerKey, act, rawCall);
+        actionEntries.push(
+          `      ${handlerKey}: (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        ${wrapped}\n      },`,
+        );
+      } else {
+        actionEntries.push(
+          `      ${handlerKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await ${rawCall};\n      },`,
+        );
+      }
     }
   };
 
@@ -429,10 +448,14 @@ export function generateStudioController(
     return { file: null, needsController: false, controllerHookName };
   }
 
+  const needsTimingUseRef = timingEmitter.needsUseRef();
+  const needsTimingCleanup = timingEmitter.needsUseEffect();
+  const effectiveNeedsUseEffect = needsUseEffect || needsTimingCleanup;
   const controllerReactHooks = Array.from(
     new Set([
       ...(needsUseState ? ["useState"] : []),
-      ...(needsUseEffect ? ["useEffect"] : []),
+      ...(needsTimingUseRef ? ["useRef"] : []),
+      ...(effectiveNeedsUseEffect ? ["useEffect"] : []),
       ...(hookInjection?.reactImports || []),
     ]),
   );
@@ -488,6 +511,12 @@ export function generateStudioController(
       ? `import { ${controllerReactDomHooks.join(", ")} } from "react-dom";\n`
       : "";
 
+  const controllerTimingRefLines = timingEmitter.getRefDeclarations("  ");
+  const controllerTimingCleanupLines = timingEmitter.getCleanupLines("      ");
+  const controllerCleanupBody = [
+    ...(needsUseEffect ? unmountBodyLines : []),
+    ...controllerTimingCleanupLines,
+  ];
   const controllerCode = `"use client";
 
 ${controllerReactHooks.length > 0 ? `import { ${controllerReactHooks.join(", ")} } from "react";\n` : ""}${controllerDomImportLine}${controllerNavImports.length > 0 ? `import { ${controllerNavImports.join(", ")} } from "next/navigation";\n` : ""}${controllerStoreImports ? `${controllerStoreImports}\n` : ""}${controllerHookImportsBlock}${controllerActionImports ? `${controllerActionImports}\n` : ""}${controllerUnmountImports ? `${controllerUnmountImports}\n` : ""}
@@ -505,8 +534,8 @@ ${controllerHookHelpersBlock}export interface ${compName}TriggerFn {
 }
 
 export function ${controllerHookName}({ onTrigger }: { onTrigger?: ${compName}TriggerFn }) {
-${controllerHookDeclBlock}${stateLines.join("\n")}${needsUnmountRouter ? "\n  const router = useRouter();" : ""}${needsUnmountParams ? "\n  const routeParams = useParams();" : ""}${needsUnmountSearchParams ? "\n  const routeSearchParams = useSearchParams();" : ""}
-${needsUseEffect ? `\n  useEffect(() => {\n    return () => {\n${unmountBodyLines.join("\n")}\n    };\n  }, []);\n` : ""}
+${controllerHookDeclBlock}${stateLines.join("\n")}${controllerTimingRefLines.length > 0 ? `\n${controllerTimingRefLines.join("\n")}` : ""}${needsUnmountRouter ? "\n  const router = useRouter();" : ""}${needsUnmountParams ? "\n  const routeParams = useParams();" : ""}${needsUnmountSearchParams ? "\n  const routeSearchParams = useSearchParams();" : ""}
+${effectiveNeedsUseEffect ? `\n  useEffect(() => {\n    return () => {\n${controllerCleanupBody.join("\n")}\n    };\n  }, []);\n` : ""}
   return {
     values: {
 ${valuesEntries.join("\n")}

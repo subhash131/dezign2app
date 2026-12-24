@@ -26,7 +26,7 @@ import { parseSchemaJson } from "@/lib/compiler/utils";
 import { toast } from "sonner";
 import type {
   AvailablePath,
-  FrontendActionStepDraft,
+  EventTargetRef, FrontendActionStepDraft,
   FrontendFieldSource,
   FrontendTransformBinding,
 } from "./types";
@@ -90,10 +90,8 @@ export interface WebRtcEmitStepProps {
   actionId?: string;
   actionItem?: UIEventItem;
   incomingPaths?: AvailablePath[];
-  isItemScoped?: boolean;
-  itemKeyField?: string;
-  itemSourceStateName?: string;
-  itemPropSuggestions?: ComboboxOption[];
+  eventType?: string;
+  defaultTargetRef?: EventTargetRef;
   onChange: (updated: FrontendActionStepDraft) => void;
 }
 
@@ -105,10 +103,8 @@ export const WebRtcEmitStep: React.FC<WebRtcEmitStepProps> = ({
   webPageNodeId,
   actionId,
   incomingPaths = [],
-  isItemScoped = false,
-  itemKeyField,
-  itemSourceStateName,
-  itemPropSuggestions = [],
+  eventType,
+  defaultTargetRef,
   onChange,
 }) => {
   const setActiveConfigItem = useBackendCanvasStore(
@@ -196,7 +192,6 @@ export const WebRtcEmitStep: React.FC<WebRtcEmitStepProps> = ({
         source: autoMatchFieldSource(f.name, mappingCtx, {
           priorSteps,
           incomingPaths,
-          itemPropSuggestions,
           fallbackKind: "literal",
         }),
       };
@@ -322,7 +317,6 @@ export const WebRtcEmitStep: React.FC<WebRtcEmitStepProps> = ({
         source: autoMatchFieldSource(arg.name, mappingCtx, {
           priorSteps,
           incomingPaths,
-          itemPropSuggestions,
           fallbackKind: "literal",
         }),
       };
@@ -482,10 +476,8 @@ export const WebRtcEmitStep: React.FC<WebRtcEmitStepProps> = ({
                     webPageNodeId={webPageNodeId}
                     actionId={actionId}
                     incomingPaths={incomingPaths}
-                    isItemScoped={isItemScoped}
-                    itemKeyField={itemKeyField}
-                    itemSourceStateName={itemSourceStateName}
-                    itemPropSuggestions={itemPropSuggestions}
+                    eventType={eventType}
+                    defaultTargetRef={defaultTargetRef}
                   />
                 </div>
               );

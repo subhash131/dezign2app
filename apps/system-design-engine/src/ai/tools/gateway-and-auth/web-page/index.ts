@@ -8,7 +8,10 @@ export { removeWebPageActionTool } from "./removeWebPageActionTool";
 export { removeWebPageComponentTool } from "./removeWebPageComponentTool";
 export { renameWebPageActionTool } from "./renameWebPageActionTool";
 export { upsertWebPageTool } from "./upsertWebPageTool";
+export { upsertWebPageActionTool, upsertWebPageActionBaseSchema } from "./upsertWebPageActionTool";
+export { upsertWebPageComponentTool, upsertWebPageComponentBaseSchema } from "./upsertWebPageComponentTool";
 export { upsertWebPageSectionTool } from "./upsertWebPageSectionTool";
+export { upsertWebPageStateTool, upsertWebPageStateBaseSchema } from "./upsertWebPageStateTool";
 export { upsertPageRefTool } from "./upsertPageRefTool";
 export {
   inspectStudioComponentsTool,

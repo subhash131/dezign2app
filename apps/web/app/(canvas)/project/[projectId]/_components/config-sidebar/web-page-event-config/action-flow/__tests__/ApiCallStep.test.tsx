@@ -236,14 +236,13 @@ describe("buildInitialBindingsFromEndpoint", () => {
   });
 
 
-  it("should map path parameters to item_prop when isItemScoped is true", () => {
-    const bindings = buildInitialBindingsFromEndpoint(sampleEndpoint, true, true, "userId");
+  it("should map path parameters to route_param by default", () => {
+    const bindings = buildInitialBindingsFromEndpoint(sampleEndpoint, true);
     const pathBinding = bindings.find((b) => b.slot === "path_param");
     expect(pathBinding).toBeDefined();
     expect(pathBinding?.source).toEqual({
-      kind: "item_prop",
-      propPath: "userId",
-      fieldPath: "userId",
+      kind: "route_param",
+      paramName: "userId",
     });
   });
 });
@@ -363,7 +362,7 @@ describe("ApiCallStep UI component", () => {
   });
 
 
-  it("should allow changing source kind to item_prop for array element mapping", () => {
+  it("should allow changing source kind to event_target for current element mapping", () => {
     const handleChange = vi.fn<(step: FrontendActionStepDraft) => void>();
     render(
       <ApiCallStep
@@ -375,24 +374,24 @@ describe("ApiCallStep UI component", () => {
         allNodes={[serviceNode]}
         endpoints={[endpoint]}
         isProtected={true}
-        isItemScoped={true}
-        itemKeyField="id"
+        eventType="click"
+        defaultTargetRef="currentTarget"
         onChange={handleChange}
       />,
     );
 
 
-    const itemPropOptions = screen.getAllByTestId("mock-select-item-item_prop");
-    expect(itemPropOptions.length).toBeGreaterThan(0);
-    fireEvent.click(itemPropOptions[0]!);
+    const eventTargetOptions = screen.getAllByTestId("mock-select-item-event_target");
+    expect(eventTargetOptions.length).toBeGreaterThan(0);
+    fireEvent.click(eventTargetOptions[0]!);
 
 
     expect(handleChange).toHaveBeenCalled();
     const firstCall = handleChange.mock.calls[0];
     expect(firstCall).toBeDefined();
     const updatedDraft = firstCall?.[0];
-    const itemPropBinding = updatedDraft?.requestBindings?.find((b) => b.source.kind === "item_prop");
-    expect(itemPropBinding).toBeDefined();
+    const eventTargetBinding = updatedDraft?.requestBindings?.find((b) => b.source.kind === "event_target");
+    expect(eventTargetBinding).toBeDefined();
   });
 
 

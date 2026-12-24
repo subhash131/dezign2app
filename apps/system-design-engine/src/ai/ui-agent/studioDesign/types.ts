@@ -145,13 +145,16 @@ export const AGENT_NODE_META: Record<
   string,
   { label: string; isSubagent: boolean }
 > = {
-  intentIdentifier: { label: "Understanding request", isSubagent: false },
+  intentIdentifier: { label: "Analysing request", isSubagent: false },
   chatAgent: { label: "Studio Design Assistant", isSubagent: false },
   clarifyAgent: { label: "Requirements Clarifier", isSubagent: false },
   designPlannerAgent: { label: "Studio Design Planner", isSubagent: false },
   editPlannerAgent: { label: "Edit Planner", isSubagent: false },
   approvePlanAgent: { label: "Locking approved roadmap", isSubagent: false },
   studioBuilderAgent: { label: "Studio UI Builder", isSubagent: true },
+  studioLayoutAgent: { label: "Studio Layout Subagent", isSubagent: true },
+  studioThemeAgent: { label: "Studio Theme Subagent", isSubagent: true },
+  studioBindingsAgent: { label: "Studio Bindings Subagent", isSubagent: true },
   verifyAgent: { label: "Studio Verifier", isSubagent: false },
   summarizeAgent: { label: "Summary", isSubagent: false },
 };
