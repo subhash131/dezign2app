@@ -522,4 +522,158 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
       "upsert_web_page_section",
     );
   });
+
+  it("resumes an errored CHAT question on 'Continue' without executing an earlier unconfirmed proposal", async () => {
+    const signupProposal = [
+      "What currently exists: `/signup` page exists in the Public zone.",
+      "",
+      "### Proposed Plan",
+      "1. Create form section and bind `submitSignup` to Better Auth `signUpEmail`.",
+      "",
+      "Would you like me to proceed this way?",
+    ].join("\n");
+    const networkErrorMsg =
+      "<!-- AGENT_TRACE:{\"steps\":[{\"id\":\"s1\",\"agent\":\"chatAgent\",\"label\":\"Architecture Assistant\",\"status\":\"error\"}]} -->\n\nSorry, I encountered an error while designing the architecture: network error";
+
+    const erroredQuestionMsgs = [
+      new HumanMessage("the @/signup is missing the submit action"),
+      new AIMessage(signupProposal),
+      new HumanMessage("what fields are expected from the db?"),
+      new AIMessage(networkErrorMsg),
+      new HumanMessage("Continue"),
+    ];
+
+    // Error message must never be treated as a preceding assistant proposal
+    expect(extractPrecedingAssistantContext(erroredQuestionMsgs)).toBeNull();
+
+    // Error turn detector recovers the interrupted user question (even across multiple Continue retries)
+    const errCtx = extractInterruptedEditContext(erroredQuestionMsgs);
+    expect(errCtx?.kind).toBe("error_turn");
+    expect(errCtx?.unresolvedUserText).toBe("what fields are expected from the db?");
+    expect(errCtx?.unresolvedHumanIndex).toBe(2);
+
+    const chainedErrCtx = extractInterruptedEditContext([
+      ...erroredQuestionMsgs,
+      new AIMessage(networkErrorMsg),
+      new HumanMessage("Continue"),
+    ]);
+    expect(chainedErrCtx?.kind).toBe("error_turn");
+    expect(chainedErrCtx?.unresolvedUserText).toBe(
+      "what fields are expected from the db?",
+    );
+    expect(chainedErrCtx?.unresolvedHumanIndex).toBe(2);
+
+    // 1. intentIdentifier evaluates the interrupted question directly (without "Continue") -> CHAT
+    const routerModel = createStubChatModel();
+    let capturedClassifierPrompt = "";
+    vi.spyOn(routerModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      capturedClassifierPrompt = String(msgs[0]?.content ?? "");
+      return new AIMessageChunk({
+        content: JSON.stringify({ route: "CHAT", targetDomains: [] }),
+      });
+    });
+
+    const chatModel = createStubChatModel();
+    let boundToolNames: string[] = [];
+    let capturedChatMsgs: BaseMessage[] = [];
+    vi.spyOn(chatModel, "bindTools").mockImplementation((tools) => {
+      boundToolNames = (tools as Array<{ name?: string }>)
+        .map((t) => String(t.name ?? ""))
+        .filter(Boolean);
+      return chatModel;
+    });
+    vi.spyOn(chatModel, "invoke").mockImplementation(async (input) => {
+      capturedChatMsgs = extractMessagesArray(input);
+      return new AIMessageChunk({
+        content: "The `user` table expects `name`, `email`, and `password`.",
+      });
+    });
+
+    const nodes = createAgentNodes({
+      router: routerModel,
+      chat: chatModel,
+      verifier: routerModel,
+      planner: routerModel,
+      builder: routerModel,
+    });
+
+    const state = makeTestState({
+      messages: erroredQuestionMsgs,
+      implementationPlan: { content: "Old approved roadmap", status: "approved" },
+    });
+
+    const intentRes = await nodes.intentIdentifier(state, {});
+    expect(capturedClassifierPrompt).toContain(
+      "HUMAN: what fields are expected from the db?",
+    );
+    expect(capturedClassifierPrompt).not.toContain("HUMAN: Continue");
+    expect(intentRes.intent).toBe("CHAT");
+    expect(intentRes.directCanvasEdit).toBe(false);
+    expect(routeAfterIntent({ ...state, ...intentRes })).toBe("chatAgent");
+
+    // Even if classifier falls back to MINI_DESIGN on approved roadmap, pure question still rescues to CHAT
+    vi.spyOn(routerModel, "invoke").mockResolvedValueOnce(
+      new AIMessageChunk({
+        content: JSON.stringify({ route: "MINI_DESIGN", targetDomains: [] }),
+      }),
+    );
+    const rescuedIntent = await nodes.intentIdentifier(state, {});
+    expect(rescuedIntent.intent).toBe("CHAT");
+    expect(rescuedIntent.directCanvasEdit).toBe(false);
+
+    // 2. chatAgent suppresses delegate_to_canvas_subagents and answers only the DB fields question
+    const chatRes = await nodes.chatAgent({ ...state, ...intentRes }, {});
+    expect(boundToolNames).not.toContain("delegate_to_canvas_subagents");
+    expect(boundToolNames).toContain("query_canvas_nodes");
+    expect(String(capturedChatMsgs[0]?.content ?? "")).toContain(
+      "RESUMED QUESTION SCOPE",
+    );
+    const lastChatHuman = [...capturedChatMsgs]
+      .reverse()
+      .find((m) => m.type === "human");
+    expect(String(lastChatHuman?.content ?? "")).toBe(
+      "what fields are expected from the db?",
+    );
+    expect(String(chatRes.messages[0]?.content ?? "")).toContain(
+      "The `user` table expects",
+    );
+  });
+
+  it("resumes an errored proposal confirmation on 'Continue' via CONFIRM_ASSISTANT_PROPOSAL", async () => {
+    const signupProposal = [
+      "Current state of `/signup`: missing `signUpEmail` action.",
+      "",
+      "Would you like me to proceed this way?",
+    ].join("\n");
+    const erroredConfirmationMsgs = [
+      new HumanMessage("the @/signup is missing the submit action"),
+      new AIMessage(signupProposal),
+      new HumanMessage("yes proceed"),
+      new AIMessage(
+        "Sorry, I encountered an error while designing the architecture: network error",
+      ),
+      new HumanMessage("Continue"),
+    ];
+
+    const routerModel = createStubChatModel();
+    vi.spyOn(routerModel, "invoke").mockResolvedValueOnce(
+      new AIMessageChunk({
+        content: JSON.stringify({ route: "MINI_DESIGN", targetDomains: [] }),
+      }),
+    );
+
+    const nodes = createAgentNodes(routerModel);
+    const state = makeTestState({
+      messages: erroredConfirmationMsgs,
+      implementationPlan: { content: "Old approved roadmap", status: "approved" },
+    });
+
+    const intentRes = await nodes.intentIdentifier(state, {});
+    expect(intentRes.directCanvasEdit).toBe(true);
+    expect(intentRes.activeSpecialistTask?.instruction).toContain(
+      "Confirmed Assistant Proposal:",
+    );
+    expect(routeAfterIntent({ ...state, ...intentRes })).toBe("canvasAgent");
+  });
 });

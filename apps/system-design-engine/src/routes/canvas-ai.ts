@@ -23,6 +23,7 @@ import {
   extractErrorMessage,
   isTransientModelOrNetworkError,
 } from "../ai/agent/utils";
+import { isGenericContinuationText } from "../ai/agent/proposalConfirmation";
 import {
   createChatModel,
   parseLlmRequestConfig,
@@ -539,6 +540,11 @@ export function resolveReferencedEntitiesForTurn(
 
   const collected: CanvasContextReference[] = [...bodyRefs];
 
+  const latestUserMsg = [...messages].reverse().find((m) => m?.role === "user");
+  const isLatestUserContinuation =
+    typeof latestUserMsg?.content === "string" &&
+    isGenericContinuationText(latestUserMsg.content);
+
   let seenLatestUser = false;
   let expectingPriorExchangeRefs = bodyRefs.length === 0;
   let userTurnsChecked = 0;
@@ -550,7 +556,13 @@ export function resolveReferencedEntitiesForTurn(
     if (m.role === "assistant") {
       if (!seenLatestUser) continue;
       const aiText = typeof m.content === "string" ? m.content.trim() : "";
-      const askedFollowUp = aiText.includes("?");
+      const isErrorOrVerifyFailure =
+        /Sorry,\s*I\s+encountered\s+an\s+error\s+while\s+designing\s+the\s+architecture:/i.test(
+          aiText,
+        ) || /^Verification found unresolved gaps:/im.test(aiText);
+      const askedFollowUp =
+        aiText.includes("?") ||
+        (isLatestUserContinuation && isErrorOrVerifyFailure);
       if (!askedFollowUp) {
         break;
       }
