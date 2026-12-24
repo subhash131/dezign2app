@@ -59,7 +59,7 @@ import {
 } from "@workspace/canvas/schemas";
 import { z } from "zod";
 import { convexPatchNodeData, fetchCanvasElements } from "../../../utils";
-import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
+import { deepMergePlainObjects, resolveToolContext, snapshotToCanvasRecords } from "../../shared";
 import { isPlainObject, readOptionalString, readPlainObjectArray } from "../helpers";
 import { resolveTargetWebPage } from "./sectionHelpers";
 import {
@@ -1085,30 +1085,39 @@ export const mutateStudioNodeTool = tool(
             ...(patch.linkTo !== undefined ? { linkTo: patch.linkTo } : {}),
             ...(patch.repeat !== undefined ? { repeat: patch.repeat } : {}),
             ...(patch.layout !== undefined
-              ? { layout: { ...cur.layout, ...patch.layout } }
+              ? {
+                  layout: deepMergePlainObjects(
+                    cur.layout as unknown as Record<string, unknown>,
+                    patch.layout as Record<string, unknown>,
+                  ) as unknown as StudioBoxLayout,
+                }
               : {}),
             ...(patch.responsive !== undefined
               ? {
-                  responsive: {
-                    tablet: {
-                      ...(cur.responsive?.tablet || {}),
-                      ...(patch.responsive.tablet || {}),
-                    },
-                    mobile: {
-                      ...(cur.responsive?.mobile || {}),
-                      ...(patch.responsive.mobile || {}),
-                    },
-                  },
+                  responsive: deepMergePlainObjects(
+                    (cur.responsive || {}) as Record<string, unknown>,
+                    patch.responsive as Record<string, unknown>,
+                  ) as StudioResponsiveOverrides,
                 }
               : {}),
             ...(patch.style !== undefined
-              ? { style: { ...(cur.style || {}), ...patch.style } }
+              ? {
+                  style: deepMergePlainObjects(
+                    (cur.style || {}) as Record<string, unknown>,
+                    patch.style as Record<string, unknown>,
+                  ) as DesignStyleConfig,
+                }
               : {}),
             ...(patch.motionPreset !== undefined
               ? { motionPreset: patch.motionPreset }
               : {}),
             ...(patch.visibilityRule !== undefined
-              ? { visibilityRule: patch.visibilityRule }
+              ? {
+                  visibilityRule: deepMergePlainObjects(
+                    (cur.visibilityRule || {}) as Record<string, unknown>,
+                    patch.visibilityRule as Record<string, unknown>,
+                  ) as unknown as VisibilityRule,
+                }
               : {}),
           };
 
@@ -1117,10 +1126,10 @@ export const mutateStudioNodeTool = tool(
               ...updatedBase,
               ...(patch.frameLayout !== undefined
                 ? {
-                    frameLayout: {
-                      ...updatedBase.frameLayout,
-                      ...patch.frameLayout,
-                    },
+                    frameLayout: deepMergePlainObjects(
+                      updatedBase.frameLayout as unknown as Record<string, unknown>,
+                      patch.frameLayout as Record<string, unknown>,
+                    ) as unknown as StudioFrameLayout,
                   }
                 : {}),
               ...(patch.renderMode !== undefined
@@ -1184,30 +1193,35 @@ export const mutateStudioNodeTool = tool(
             ...(resolvedAction.actionName ? { actionName: resolvedAction.actionName } : {}),
             ...(patch.propMappings !== undefined
               ? {
-                  propMappings: {
-                    ...(updatedBase.propMappings || {}),
-                    ...patch.propMappings,
-                  } as StudioComponentNode["propMappings"],
+                  propMappings: deepMergePlainObjects(
+                    (updatedBase.propMappings || {}) as Record<string, unknown>,
+                    patch.propMappings as Record<string, unknown>,
+                  ) as StudioComponentNode["propMappings"],
                 }
               : {}),
             ...(patch.bindings !== undefined
               ? {
-                  bindings: {
-                    ...(updatedBase.bindings || {}),
-                    ...patch.bindings,
-                  },
+                  bindings: deepMergePlainObjects(
+                    (updatedBase.bindings || {}) as Record<string, unknown>,
+                    patch.bindings as Record<string, unknown>,
+                  ) as StudioComponentNode["bindings"],
                 }
               : {}),
             ...(patch.collectionConfig !== undefined
-              ? { collectionConfig: patch.collectionConfig }
+              ? {
+                  collectionConfig: deepMergePlainObjects(
+                    (updatedBase.collectionConfig || {}) as Record<string, unknown>,
+                    patch.collectionConfig as Record<string, unknown>,
+                  ) as StudioCollectionConfig,
+                }
               : {}),
             ...(nextEventBindings !== undefined ? { eventBindings: nextEventBindings } : {}),
             ...(patch.overlayConfig !== undefined
               ? {
-                  overlayConfig: {
-                    ...(updatedBase.overlayConfig || {}),
-                    ...patch.overlayConfig,
-                  },
+                  overlayConfig: deepMergePlainObjects(
+                    (updatedBase.overlayConfig || {}) as Record<string, unknown>,
+                    patch.overlayConfig as Record<string, unknown>,
+                  ) as OverlayComponentConfig,
                 }
               : {}),
           };

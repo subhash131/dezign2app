@@ -33,6 +33,7 @@ import {
 } from "../../utils";
 import {
   applyConnectionWithEffects,
+  deepMergePlainObjects,
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "../shared";
@@ -730,16 +731,33 @@ export const upsertPaymentsNodeTool = tool(
       : undefined;
     const nodeId = existing?.id || generateCanvasId("payments");
 
+    const existingData = existing?.data as Record<string, unknown> | undefined;
     const built = buildPaymentsData({
-      label: input.label,
-      description: input.description,
-      integrationMode: input.integrationMode,
-      successUrl: input.successUrl,
-      gracePeriodDays: input.gracePeriodDays,
-      capabilities: input.capabilities,
-      creditsConfig: input.creditsConfig,
-      meters: input.meters,
-      plans: input.plans,
+      label: input.label ?? (typeof existingData?.label === "string" ? existingData.label : undefined),
+      description:
+        input.description ??
+        (typeof existingData?.description === "string" ? existingData.description : undefined),
+      integrationMode:
+        input.integrationMode ??
+        (typeof existingData?.integrationMode === "string"
+          ? (existingData.integrationMode as NonNullable<typeof input.integrationMode>)
+          : undefined),
+      successUrl:
+        input.successUrl ??
+        (typeof existingData?.successUrl === "string" ? existingData.successUrl : undefined),
+      gracePeriodDays:
+        input.gracePeriodDays ??
+        (typeof existingData?.gracePeriodDays === "number" ? existingData.gracePeriodDays : undefined),
+      capabilities: deepMergePlainObjects(
+        isPlainObject(existingData?.capabilities) ? existingData.capabilities : undefined,
+        input.capabilities as Record<string, unknown> | undefined,
+      ) as typeof input.capabilities,
+      creditsConfig: deepMergePlainObjects(
+        isPlainObject(existingData?.creditsConfig) ? existingData.creditsConfig : undefined,
+        input.creditsConfig as Record<string, unknown> | undefined,
+      ) as typeof input.creditsConfig,
+      meters: input.meters ?? (existingData?.meters as typeof input.meters),
+      plans: input.plans ?? (existingData?.plans as typeof input.plans),
     });
     const position =
       existing?.position ||
@@ -748,10 +766,16 @@ export const upsertPaymentsNodeTool = tool(
         offsetX: -320,
       });
 
-    await convexUpsertNode(convex, projectId, nodeId, "payments", position, {
-      ...(existing?.data || {}),
-      ...built,
-    });
+    await convexUpsertNode(
+      convex,
+      projectId,
+      nodeId,
+      "payments",
+      position,
+      existing
+        ? deepMergePlainObjects(existingData, built as unknown as Record<string, unknown>)
+        : built,
+    );
 
     let wireNote = "";
     if (input.authNodeId) {
@@ -848,15 +872,31 @@ export const upsertEmailNodeTool = tool(
       : nodes.find((n) => n.type === "email");
     const nodeId = existing?.id || generateCanvasId("email");
 
+    const existingData = existing?.data as Record<string, unknown> | undefined;
     const built = buildEmailData({
-      label: input.label,
-      description: input.description,
-      defaultFromEmail: input.defaultFromEmail,
-      replyTo: input.replyTo,
-      receivingDomain: input.receivingDomain,
-      addresses: input.addresses,
-      capabilities: input.capabilities,
-      templates: input.templates,
+      label: input.label ?? (typeof existingData?.label === "string" ? existingData.label : undefined),
+      description:
+        input.description ??
+        (typeof existingData?.description === "string" ? existingData.description : undefined),
+      defaultFromEmail:
+        input.defaultFromEmail ??
+        (typeof existingData?.defaultFromEmail === "string"
+          ? existingData.defaultFromEmail
+          : undefined),
+      replyTo:
+        input.replyTo ??
+        (typeof existingData?.replyTo === "string" ? existingData.replyTo : undefined),
+      receivingDomain:
+        input.receivingDomain ??
+        (typeof existingData?.receivingDomain === "string"
+          ? existingData.receivingDomain
+          : undefined),
+      addresses: input.addresses ?? (existingData?.addresses as typeof input.addresses),
+      capabilities: deepMergePlainObjects(
+        isPlainObject(existingData?.capabilities) ? existingData.capabilities : undefined,
+        input.capabilities as Record<string, unknown> | undefined,
+      ) as typeof input.capabilities,
+      templates: input.templates ?? (existingData?.templates as typeof input.templates),
     });
     const position =
       existing?.position ||
@@ -865,10 +905,16 @@ export const upsertEmailNodeTool = tool(
         offsetX: -320,
       });
 
-    await convexUpsertNode(convex, projectId, nodeId, "email", position, {
-      ...(existing?.data || {}),
-      ...built,
-    });
+    await convexUpsertNode(
+      convex,
+      projectId,
+      nodeId,
+      "email",
+      position,
+      existing
+        ? deepMergePlainObjects(existingData, built as unknown as Record<string, unknown>)
+        : built,
+    );
 
     let wireNote = "";
     const targetAuthNode = input.authNodeId

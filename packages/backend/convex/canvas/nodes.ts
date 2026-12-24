@@ -182,10 +182,36 @@ export const removeBackendNode = mutation({
   },
 });
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function deepMergePlainObjects(
+  base: Record<string, unknown> | undefined,
+  patch: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = base ? { ...base } : {};
+  if (!patch) return result;
+  for (const [key, patchVal] of Object.entries(patch)) {
+    if (patchVal === undefined) continue;
+    const baseVal = result[key];
+    if (isPlainObject(baseVal) && isPlainObject(patchVal)) {
+      result[key] = deepMergePlainObjects(baseVal, patchVal);
+    } else {
+      result[key] = patchVal;
+    }
+  }
+  return result;
+}
+
 /**
  * Lightweight mutation used by the system-design-engine page editor to
  * patch specific fields on a node's `data` object without requiring the
- * full node payload. Merges the provided fields into the existing data.
+ * full node payload. Deep-merges plain objects into the existing data.
  */
 export const patchNodeData = mutation({
   args: {
@@ -210,7 +236,10 @@ export const patchNodeData = mutation({
       );
     }
 
-    const mergedData = { ...existing.data, ...args.patch };
+    const mergedData = deepMergePlainObjects(
+      isPlainObject(existing.data) ? existing.data : {},
+      isPlainObject(args.patch) ? args.patch : {},
+    );
     await ctx.db.patch(existing._id, { data: mergedData });
     await bumpCanvasRevision(ctx, args.projectId);
   },

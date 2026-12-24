@@ -784,6 +784,40 @@ export function resolveCustomTypeRef(
   return {};
 }
 
+export function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Recursively merges `patch` into `base` for plain objects, preserving
+ * unmentioned keys at every nesting level. Arrays and primitives in `patch`
+ * replace `base`; `undefined` values in `patch` are ignored.
+ */
+export function deepMergePlainObjects<
+  TBase extends Record<string, unknown>,
+  TPatch extends Record<string, unknown> = Record<string, unknown>,
+>(
+  base: TBase | undefined,
+  patch: TPatch | undefined,
+): TPatch & TBase {
+  const result: Record<string, unknown> = base ? { ...base } : {};
+  if (!patch) return result as TPatch & TBase;
+  for (const [key, patchVal] of Object.entries(patch)) {
+    if (patchVal === undefined) continue;
+    const baseVal = result[key];
+    if (isPlainObjectRecord(baseVal) && isPlainObjectRecord(patchVal)) {
+      result[key] = deepMergePlainObjects(baseVal, patchVal);
+    } else {
+      result[key] = patchVal;
+    }
+  }
+  return result as TPatch & TBase;
+}
+
 /**
  * Merges incoming named items into existing ones by `id` or normalized `name`,
  * preserving existing IDs (so canvas edges stay wired) and keeping unmentioned items intact.
@@ -809,10 +843,12 @@ export function mergeNamedItemsByIdOrName<T extends { id?: string; name: string 
       usedExistingIndices.add(matchIdx);
       const prev = existingItems[matchIdx]!;
       merged.push({
-        ...prev,
-        ...item,
+        ...deepMergePlainObjects(
+          prev as Record<string, unknown>,
+          item as Record<string, unknown>,
+        ),
         id: item.id || prev.id,
-      });
+      } as T);
     } else {
       merged.push(item);
     }

@@ -36,6 +36,7 @@ import {
 } from "./pipeline-steps/inputNormalization";
 import {
   applyConnectionWithEffects,
+  deepMergePlainObjects,
   mergeNamedItemsByIdOrName,
   resolveToolContext,
   snapshotToCanvasRecords,
@@ -776,9 +777,11 @@ export const upsertWebSocketTool = tool(
     const existingClientCfg = (existing?.data?.clientConfig || {}) as Record<string, unknown>;
 
     const rawServerCfg = {
-      ...existingServerCfg,
-      ...(input.serverConfig || {}),
-      enabled: input.serverConfig?.enabled ?? true,
+      ...deepMergePlainObjects(
+        existingServerCfg,
+        input.serverConfig as Record<string, unknown> | undefined,
+      ),
+      enabled: input.serverConfig?.enabled ?? existingServerCfg.enabled ?? true,
       path:
         input.serverConfig?.path ||
         input.path ||
@@ -802,9 +805,11 @@ export const upsertWebSocketTool = tool(
     const serverConfig = parsedServerCfg.success ? parsedServerCfg.data : { enabled: true };
 
     const rawClientCfg = {
-      ...existingClientCfg,
-      ...(input.clientConfig || {}),
-      enabled: input.clientConfig?.enabled ?? true,
+      ...deepMergePlainObjects(
+        existingClientCfg,
+        input.clientConfig as Record<string, unknown> | undefined,
+      ),
+      enabled: input.clientConfig?.enabled ?? existingClientCfg.enabled ?? true,
       autoConnect: input.clientConfig?.autoConnect ?? existingClientCfg.autoConnect ?? true,
     };
     const parsedClientCfg = webSocketClientConfigSchema.strip().safeParse(rawClientCfg);

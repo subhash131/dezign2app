@@ -21,7 +21,7 @@ import {
   formatCanvasState,
   formatToolErrorSummary,
 } from "../utils";
-import { applyConnectionWithEffects, resolveToolContext } from "./shared";
+import { applyConnectionWithEffects, deepMergePlainObjects, resolveToolContext } from "./shared";
 import {
   getAllowedNodePatchKeys,
   validateNodePatchAgainstSchema,
@@ -367,10 +367,10 @@ export const patchNodeDataTool = tool(
       }
       effectivePatch = normalized.patch;
     } else {
-      const mergedPreview = {
-        ...((targetNode.data || {}) as Record<string, unknown>),
-        ...effectivePatch,
-      };
+      const mergedPreview = deepMergePlainObjects(
+        (targetNode.data || {}) as Record<string, unknown>,
+        effectivePatch,
+      );
       const patchCheck = validateNodePatchAgainstSchema(
         targetNode.type,
         mergedPreview,

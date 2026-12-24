@@ -39,6 +39,7 @@ import { normalizeAndEnrichListenerSteps, wireListenerPipelineStepEdges } from "
 import { normalizePipelineStepItem, pipelineStepToolSchema } from "./pipeline-steps/inputNormalization";
 import {
   applyConnectionWithEffects,
+  deepMergePlainObjects,
   mergeNamedItemsByIdOrName,
   resolveToolContext,
   snapshotToCanvasRecords,
@@ -516,9 +517,11 @@ export const upsertWebRtcTool = tool(
     const existingClientCfg = existingData?.rtcClientConfig || {};
 
     const rawServerCfg = {
-      ...existingServerCfg,
-      ...(input.rtcServerConfig || {}),
-      enabled: input.rtcServerConfig?.enabled ?? true,
+      ...deepMergePlainObjects(
+        existingServerCfg as Record<string, unknown>,
+        input.rtcServerConfig as Record<string, unknown> | undefined,
+      ),
+      enabled: input.rtcServerConfig?.enabled ?? existingServerCfg.enabled ?? true,
       attachMode: input.rtcServerConfig?.attachMode || attachMode,
       signalingTransport,
       path:
@@ -543,9 +546,11 @@ export const upsertWebRtcTool = tool(
       : { enabled: true, attachMode, signalingTransport };
 
     const rawClientCfg = {
-      ...existingClientCfg,
-      ...(input.rtcClientConfig || {}),
-      enabled: input.rtcClientConfig?.enabled ?? true,
+      ...deepMergePlainObjects(
+        existingClientCfg as Record<string, unknown>,
+        input.rtcClientConfig as Record<string, unknown> | undefined,
+      ),
+      enabled: input.rtcClientConfig?.enabled ?? existingClientCfg.enabled ?? true,
       autoConnect:
         input.rtcClientConfig?.autoConnect ?? existingClientCfg.autoConnect ?? true,
     };

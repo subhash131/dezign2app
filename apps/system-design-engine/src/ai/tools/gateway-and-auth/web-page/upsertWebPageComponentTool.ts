@@ -157,6 +157,7 @@ export const upsertWebPageComponentTool = tool(
         pageId: page.id,
         pageLabel: String(page.data?.route || page.data?.label || page.id),
         sectionLocalHookIds: new Set(sectionLocalHooks.map((h) => h.id)),
+        prevComponents,
       },
     );
     const builtComponent = builtComponents[0]!;

@@ -37,6 +37,7 @@ import {
 } from "../../hookHelpers";
 import {
   applyConnectionWithEffects,
+  deepMergePlainObjects,
   ensureCustomTypesOnGlobalNode,
   findMatchingServiceEndpointForApiCall,
   mergeNamedItemsByIdOrName,
@@ -447,11 +448,17 @@ export function buildSectionStates(
   inputStates: UpsertWebPageSectionInput["stateObjects"],
   nodes: readonly NodeLike[],
   stateStores: readonly NodeLike[],
+  prevStates: ReturnType<typeof readPlainObjectArray> = [],
 ) {
   return (inputStates || []).map((st) => {
     const requestedStoreId = st.storeId || st.storeNodeId;
     const requestedStoreNameKey = st.storeName?.trim().toLowerCase();
     const stateNameKey = st.name.trim().toLowerCase();
+    const matchedPrevState = prevStates.find(
+      (ps) =>
+        (st.id && ps.id === st.id) ||
+        (typeof ps.name === "string" && ps.name.trim().toLowerCase() === stateNameKey),
+    );
     const matchedStore = requestedStoreId
       ? stateStores.find((s) => s.id === requestedStoreId)
       : requestedStoreNameKey
@@ -482,7 +489,13 @@ export function buildSectionStates(
           ? matchedStore.data.label
           : undefined) || st.storeName;
     const resolvedFieldId = matchedStoreField?.id || requestedFieldId;
-    const resolvedType = st.type || matchedStoreField?.type || "string";
+    const resolvedType =
+      st.type ||
+      matchedStoreField?.type ||
+      (typeof matchedPrevState?.type === "string" && matchedPrevState.type
+        ? matchedPrevState.type
+        : undefined) ||
+      "string";
     const customType = resolveCustomTypeRef(
       resolvedType,
       nodes,
@@ -490,11 +503,15 @@ export function buildSectionStates(
       matchedStoreField?.customTypeGroupId,
     );
 
-    return {
-      id: st.id || generateCanvasId("st"),
+    const nextState = {
+      id: st.id || (typeof matchedPrevState?.id === "string" ? matchedPrevState.id : undefined) || generateCanvasId("st"),
       name: st.name,
       type: resolvedType,
-      isArray: st.isArray ?? matchedStoreField?.isArray ?? resolvedType.endsWith("[]"),
+      isArray:
+        st.isArray ??
+        matchedStoreField?.isArray ??
+        (typeof matchedPrevState?.isArray === "boolean" ? matchedPrevState.isArray : undefined) ??
+        resolvedType.endsWith("[]"),
       ...(st.defaultValue !== undefined ? { defaultValue: st.defaultValue } : {}),
       ...(st.description ? { description: st.description } : {}),
       ...(st.renderConfig ? { renderConfig: st.renderConfig } : {}),
@@ -506,6 +523,7 @@ export function buildSectionStates(
         ? { customTypeGroupId: customType.customTypeGroupId }
         : {}),
     };
+    return matchedPrevState ? deepMergePlainObjects(matchedPrevState, nextState) : nextState;
   });
 }
 
@@ -669,46 +687,54 @@ export function buildSectionActions(params: {
     sectionHookRefs,
   } = params;
   return (inputActions || []).map((act) => {
-    const matchedPrevAction =
-      !act.id && act.name
-        ? prevActions.find(
-            (pa) =>
-              typeof pa.name === "string" &&
-              pa.name.trim().toLowerCase() === act.name.trim().toLowerCase() &&
-              typeof pa.id === "string",
-          )
-        : undefined;
+    const matchedPrevAction = prevActions.find(
+      (pa) =>
+        (act.id && pa.id === act.id) ||
+        (act.name &&
+          typeof pa.name === "string" &&
+          pa.name.trim().toLowerCase() === act.name.trim().toLowerCase()),
+    );
     const id =
       act.id ||
       (typeof matchedPrevAction?.id === "string" ? matchedPrevAction.id : undefined) ||
       generateCanvasId("act");
-    const sanitizedInputSteps = sanitizeActionStepRoutes(
-      act.actionSteps || [],
-      nodes,
-      endpoints,
-      userText,
-    );
-    const builtSteps = enrichActionSteps((sanitizedInputSteps || []) as FrontendActionStepLike[], {
-      nodes,
-      endpoints,
-      sectionStates: builtStates,
-      pageNodeId,
-      sectionId,
-      sectionLocalHooks,
-      pageLocalHooks,
-      sectionHookRefs,
-      actionEvent: act.event,
-      defaultTargetRef: act.eventHandlerConfig?.defaultTargetRef,
-    });
+    const hasExplicitSteps = act.actionSteps !== undefined;
+    const sanitizedInputSteps = hasExplicitSteps
+      ? sanitizeActionStepRoutes(
+          act.actionSteps || [],
+          nodes,
+          endpoints,
+          userText,
+        )
+      : [];
+    const builtSteps = hasExplicitSteps
+      ? enrichActionSteps((sanitizedInputSteps || []) as FrontendActionStepLike[], {
+          nodes,
+          endpoints,
+          sectionStates: builtStates,
+          pageNodeId,
+          sectionId,
+          sectionLocalHooks,
+          pageLocalHooks,
+          sectionHookRefs,
+          actionEvent: act.event,
+          defaultTargetRef: act.eventHandlerConfig?.defaultTargetRef,
+        })
+      : Array.isArray(matchedPrevAction?.actionSteps)
+        ? (matchedPrevAction.actionSteps as FrontendActionStepLike[])
+        : [];
     const derivedStoreBindings = deriveStoreActionBindings(builtSteps, stateStores);
     const resolvedEvent =
       act.event ||
+      (typeof matchedPrevAction?.event === "string" && matchedPrevAction.event
+        ? matchedPrevAction.event
+        : undefined) ||
       ((builtSteps.some((s) => s.type === "hook_call" || s.type === "state_mutation") &&
         /^(?:on?change|handle.*change|update|set)/i.test(act.name.trim()))
         ? "change"
         : "click");
 
-    return {
+    const nextAction = {
       id,
       name: act.name,
       event: resolvedEvent,
@@ -737,6 +763,7 @@ export function buildSectionActions(params: {
         : {}),
       actionSteps: builtSteps,
     };
+    return matchedPrevAction ? deepMergePlainObjects(matchedPrevAction, nextAction) : nextAction;
   });
 }
 
@@ -751,9 +778,18 @@ export function buildSectionComponents(
     pageId?: string;
     pageLabel?: string;
     sectionLocalHookIds?: ReadonlySet<string>;
+    prevComponents?: ReturnType<typeof readPlainObjectArray>;
   },
 ) {
+  const prevComponents = sectionContext?.prevComponents ?? [];
   return (inputComponents || []).map((comp) => {
+    const matchedPrevComp = prevComponents.find(
+      (pc) =>
+        (comp.id && pc.id === comp.id) ||
+        (comp.name &&
+          typeof pc.name === "string" &&
+          pc.name.trim().toLowerCase() === comp.name.trim().toLowerCase()),
+    );
     const isButton = comp.component === "button";
     const pmRaw = isPlainObject(comp.propMappings) ? comp.propMappings : undefined;
     const rawValueBinding =
@@ -873,10 +909,14 @@ export function buildSectionComponents(
               : undefined);
     const resolvedTriggerEvent = comp.triggerEvent || matchedAction?.event;
 
-    return {
-      id: comp.id || generateCanvasId("comp"),
-      name: comp.name || comp.component,
-      label: comp.label || comp.name || comp.component,
+    const nextComp = {
+      id: comp.id || (typeof matchedPrevComp?.id === "string" ? matchedPrevComp.id : undefined) || generateCanvasId("comp"),
+      name: comp.name || (typeof matchedPrevComp?.name === "string" ? matchedPrevComp.name : undefined) || comp.component,
+      label:
+        comp.label ||
+        (typeof matchedPrevComp?.label === "string" ? matchedPrevComp.label : undefined) ||
+        comp.name ||
+        comp.component,
       componentType: comp.component,
       ...(resolvedVariant ? { variant: resolvedVariant } : {}),
       ...(matchedState
@@ -911,6 +951,7 @@ export function buildSectionComponents(
       ...(comp.elements && comp.elements.length > 0 ? { elements: comp.elements } : {}),
       ...(pm ? { propMappings: pm } : {}),
     };
+    return matchedPrevComp ? deepMergePlainObjects(matchedPrevComp, nextComp) : nextComp;
   });
 }
 
@@ -1342,7 +1383,7 @@ export const upsertWebPageSectionTool = tool(
       nodes,
       stateStores,
     });
-    const builtStates = buildSectionStates(promotedInputStates, nodes, stateStores);
+    const builtStates = buildSectionStates(promotedInputStates, nodes, stateStores, prevStates);
     const builtActions = buildSectionActions({
       inputActions: input.actions,
       prevActions,
@@ -1368,6 +1409,7 @@ export const upsertWebPageSectionTool = tool(
         pageId: page.id,
         pageLabel: String(page.data?.route || page.data?.label || page.id),
         sectionLocalHookIds: new Set(workingLocalHooks.map((h) => h.id)),
+        prevComponents,
       },
     );
 
