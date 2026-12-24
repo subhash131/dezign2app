@@ -190,19 +190,40 @@ function normalizeActionStepType(rawStep: Record<string, unknown>): string | und
   return undefined;
 }
 
+const EVENT_TARGET_KIND_ALIASES = new Set([
+  "event_target",
+  "eventtarget",
+  "this",
+  "this_element",
+  "thiselement",
+  "event",
+  "e",
+  "element",
+]);
+
 function normalizeFieldSource(raw: unknown): { kind: string; [k: string]: unknown } | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
-    return { kind: "inline", value: raw };
+    return { kind: "literal", value: String(raw) };
   }
   if (isPlainObject(raw)) {
     const cleaned = stripNullishFields(raw);
-    if (typeof cleaned.kind === "string" && cleaned.kind.trim()) {
-      return { ...cleaned, kind: cleaned.kind };
+    const rawKind =
+      typeof cleaned.kind === "string" && cleaned.kind.trim()
+        ? cleaned.kind.trim()
+        : pickNonEmptyString(cleaned.type, cleaned.sourceType, cleaned.source) || "literal";
+    const lowerKind = normalizeStepKey(rawKind);
+    if (EVENT_TARGET_KIND_ALIASES.has(lowerKind)) {
+      const targetRef = pickNonEmptyString(cleaned.targetRef, cleaned.ref, cleaned.target);
+      const propPath = pickNonEmptyString(cleaned.propPath, cleaned.prop, cleaned.path);
+      return {
+        ...cleaned,
+        kind: "event_target",
+        ...(targetRef ? { targetRef } : {}),
+        ...(propPath !== undefined ? { propPath } : {}),
+      };
     }
-    const inferredKind =
-      pickNonEmptyString(cleaned.type, cleaned.sourceType, cleaned.source) || "inline";
-    return { ...cleaned, kind: inferredKind };
+    return { ...cleaned, kind: rawKind };
   }
   return undefined;
 }
@@ -285,16 +306,18 @@ export function normalizeActionStepItem(raw: unknown): unknown {
     else delete next.hookValueSource;
   }
 
-  for (const authSrcKey of [
+  for (const fieldSrcKey of [
     "authEmailSource",
     "authPasswordSource",
     "authNameSource",
     "authOrgIdSource",
+    "storageValueSource",
+    "returnValueSource",
   ] as const) {
-    if (next[authSrcKey] !== undefined) {
-      const normalized = normalizeFieldSource(next[authSrcKey]);
-      if (normalized) next[authSrcKey] = normalized;
-      else delete next[authSrcKey];
+    if (next[fieldSrcKey] !== undefined) {
+      const normalized = normalizeFieldSource(next[fieldSrcKey]);
+      if (normalized) next[fieldSrcKey] = normalized;
+      else delete next[fieldSrcKey];
     }
   }
 
@@ -638,7 +661,13 @@ export const webPageActionStepInputSchema = z
     stateStoreNodeId: z.string().optional(),
     stateKey: z.string().optional(),
     stateUpdateType: z.string().optional(),
-    stateValueSource: z.object({ kind: z.string() }).passthrough().optional(),
+    stateValueSource: z
+      .object({ kind: z.string() })
+      .passthrough()
+      .optional()
+      .describe(
+        "Value source for state_mutation (e.g. { kind: 'event_target', targetRef: 'currentTarget', propPath: 'value' } or { kind: 'literal', value: '' })",
+      ),
     hookNodeId: z
       .string()
       .optional()
@@ -650,7 +679,13 @@ export const webPageActionStepInputSchema = z
     hookCallMode: z.enum(["setter", "dispatch", "call"]).optional(),
     hookSetterName: z.string().optional(),
     hookActionName: z.string().optional(),
-    hookValueSource: z.object({ kind: z.string() }).passthrough().optional(),
+    hookValueSource: z
+      .object({ kind: z.string() })
+      .passthrough()
+      .optional()
+      .describe(
+        "Value source for hook_call setter/dispatch (e.g. { kind: 'event_target', targetRef: 'currentTarget', propPath: 'value' } or { kind: 'literal', value: '' })",
+      ),
     hookBindings: z
       .array(
         z.object({
@@ -883,6 +918,37 @@ export const webPageActionInputSchema = z.object({
       intervalMs: z.number().optional(),
     })
     .passthrough()
+    .optional(),
+  eventHandlerConfig: z
+    .object({
+      preventDefault: z.boolean().optional(),
+      stopPropagation: z.boolean().optional(),
+      stopImmediatePropagation: z.boolean().optional(),
+      capture: z.boolean().optional(),
+      passive: z.boolean().optional(),
+      once: z.boolean().optional(),
+      onlySelf: z.boolean().optional(),
+      primaryButtonOnly: z.boolean().optional(),
+      ignoreWhilePending: z.boolean().optional(),
+      ignoreComposing: z.boolean().optional(),
+      keyFilter: z.array(z.string()).optional(),
+      modifiers: z
+        .object({
+          ctrl: z.boolean().optional(),
+          meta: z.boolean().optional(),
+          shift: z.boolean().optional(),
+          alt: z.boolean().optional(),
+          exact: z.boolean().optional(),
+        })
+        .optional(),
+      defaultTargetRef: z.enum(["currentTarget", "target", "event"]).optional(),
+    })
+    .optional(),
+  timingConfig: z
+    .object({
+      mode: z.enum(["none", "debounce", "throttle"]),
+      delayMs: z.number(),
+    })
     .optional(),
   actionSteps: z.array(webPageActionStepInputSchema).optional(),
 });

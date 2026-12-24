@@ -137,7 +137,9 @@ const addWebPageActionSchema = z.object({
     })
     .passthrough()
     .optional()
-    .describe("Value source for state_mutation (e.g. { kind: 'user_input' } or { kind: 'literal', value: '' })"),
+    .describe(
+      "Value source for state_mutation (e.g. { kind: 'event_target', targetRef: 'currentTarget', propPath: 'value' } or { kind: 'literal', value: '' })",
+    ),
   hookNodeId: z
     .string()
     .optional()
@@ -178,7 +180,22 @@ const addWebPageActionSchema = z.object({
     })
     .passthrough()
     .optional()
-    .describe("Value source for hook_call (e.g. { kind: 'user_input' } or { kind: 'literal', value: '' })"),
+    .describe(
+      "Value source for hook_call (e.g. { kind: 'event_target', targetRef: 'currentTarget', propPath: 'value' } or { kind: 'literal', value: '' })",
+    ),
+  hookBindings: z
+    .array(
+      z.object({
+        argName: z.string(),
+        source: z.object({ kind: z.string() }).passthrough(),
+      }),
+    )
+    .optional()
+    .describe("Arguments for custom hook_call (hookCallMode: 'call')"),
+  outputVariable: z
+    .string()
+    .optional()
+    .describe("Optional output variable name for custom hook_call"),
   serviceNodeId: z.string().optional().describe("Target Service node ID for api_call"),
   endpointId: z.string().optional().describe("Target Service endpoint ID for api_call"),
   method: z.string().optional().describe("HTTP method e.g. 'GET', 'POST'"),
@@ -241,6 +258,39 @@ const addWebPageActionSchema = z.object({
     .string()
     .optional()
     .describe("Client emitter signal/channel name (e.g. 'offer', 'chat.data')"),
+  eventHandlerConfig: z
+    .object({
+      preventDefault: z.boolean().optional(),
+      stopPropagation: z.boolean().optional(),
+      stopImmediatePropagation: z.boolean().optional(),
+      capture: z.boolean().optional(),
+      passive: z.boolean().optional(),
+      once: z.boolean().optional(),
+      onlySelf: z.boolean().optional(),
+      primaryButtonOnly: z.boolean().optional(),
+      ignoreWhilePending: z.boolean().optional(),
+      ignoreComposing: z.boolean().optional(),
+      keyFilter: z.array(z.string()).optional(),
+      modifiers: z
+        .object({
+          ctrl: z.boolean().optional(),
+          meta: z.boolean().optional(),
+          shift: z.boolean().optional(),
+          alt: z.boolean().optional(),
+          exact: z.boolean().optional(),
+        })
+        .optional(),
+      defaultTargetRef: z.enum(["currentTarget", "target", "event"]).optional(),
+    })
+    .optional()
+    .describe("Event handler options (preventDefault, stopPropagation, ignoreWhilePending, keyFilter, modifiers, defaultTargetRef)"),
+  timingConfig: z
+    .object({
+      mode: z.enum(["none", "debounce", "throttle"]),
+      delayMs: z.number(),
+    })
+    .optional()
+    .describe("Execution timing config (debounce or throttle with delayMs)"),
 });
 
 /**
@@ -430,6 +480,7 @@ export const addWebPageActionTool = tool(
       input.hookSetterName ||
       input.hookCallMode
     ) {
+      const defaultTargetRef = input.eventHandlerConfig?.defaultTargetRef ?? "currentTarget";
       rawSteps.push({
         type: "hook_call",
         hookNodeId: input.hookNodeId || `local:section:${sectionId}`,
@@ -438,13 +489,25 @@ export const addWebPageActionTool = tool(
         hookCallMode: input.hookCallMode || "setter",
         ...(input.hookSetterName ? { hookSetterName: input.hookSetterName } : {}),
         ...(input.hookActionName ? { hookActionName: input.hookActionName } : {}),
-        hookValueSource: (input.hookValueSource ?? {
-          kind: "user_input",
-          fieldName: input.hookName || input.actionName,
-        }) as FrontendFieldSource,
+        ...(input.outputVariable ? { outputVariable: input.outputVariable } : {}),
+        ...(input.hookBindings
+          ? { hookBindings: input.hookBindings as FrontendActionStepLike["hookBindings"] }
+          : {}),
+        ...(input.hookValueSource
+          ? { hookValueSource: input.hookValueSource as FrontendFieldSource }
+          : input.hookCallMode !== "call"
+            ? {
+                hookValueSource: {
+                  kind: "event_target",
+                  targetRef: defaultTargetRef,
+                  propPath: "value",
+                } as FrontendFieldSource,
+              }
+            : {}),
       });
     }
     if (input.stateKey || input.stateStoreNodeId) {
+      const defaultTargetRef = input.eventHandlerConfig?.defaultTargetRef ?? "currentTarget";
       rawSteps.push({
         type: "state_mutation",
         stateTargetKind: input.stateTargetKind || (input.stateStoreNodeId ? "store" : "local"),
@@ -452,8 +515,9 @@ export const addWebPageActionTool = tool(
         ...(input.stateKey ? { stateKey: input.stateKey } : {}),
         stateUpdateType: input.stateUpdateType || "set",
         stateValueSource: (input.stateValueSource ?? {
-          kind: "user_input",
-          fieldName: input.stateKey || input.actionName,
+          kind: "event_target",
+          targetRef: defaultTargetRef,
+          propPath: "value",
         }) as FrontendFieldSource,
       });
     }
@@ -490,20 +554,6 @@ export const addWebPageActionTool = tool(
         notifyMessage: input.notifyMessage,
       });
     }
-
-    const builtSteps = enrichActionSteps(rawSteps, {
-      nodes,
-      endpoints,
-      sectionStates: prevStates.map((st) => ({
-        id: typeof st.id === "string" ? st.id : undefined,
-        name: typeof st.name === "string" ? st.name : undefined,
-      })),
-      pageNodeId: page.id,
-      sectionId,
-      sectionLocalHooks,
-      pageLocalHooks,
-      sectionHookRefs,
-    });
 
     const VALID_TRIGGER_EVENTS = new Set([
       "click",
@@ -556,10 +606,29 @@ export const addWebPageActionTool = tool(
             /^(?:on?change|handle.*change|update|set)/i.test(input.actionName.trim())
           ? "change"
           : "click");
+
+    const builtSteps = enrichActionSteps(rawSteps, {
+      nodes,
+      endpoints,
+      sectionStates: prevStates.map((st) => ({
+        id: typeof st.id === "string" ? st.id : undefined,
+        name: typeof st.name === "string" ? st.name : undefined,
+      })),
+      pageNodeId: page.id,
+      sectionId,
+      sectionLocalHooks,
+      pageLocalHooks,
+      sectionHookRefs,
+      actionEvent: resolvedEvent,
+      defaultTargetRef: input.eventHandlerConfig?.defaultTargetRef,
+    });
+
     const builtAction = {
       id: actionId,
       name: input.actionName,
       event: resolvedEvent,
+      ...(input.eventHandlerConfig ? { eventHandlerConfig: input.eventHandlerConfig } : {}),
+      ...(input.timingConfig ? { timingConfig: input.timingConfig } : {}),
       actionSteps: builtSteps,
     };
 

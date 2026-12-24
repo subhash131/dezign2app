@@ -697,6 +697,8 @@ export function buildSectionActions(params: {
       sectionLocalHooks,
       pageLocalHooks,
       sectionHookRefs,
+      actionEvent: act.event,
+      defaultTargetRef: act.eventHandlerConfig?.defaultTargetRef,
     });
     const derivedStoreBindings = deriveStoreActionBindings(builtSteps, stateStores);
     const resolvedEvent =
@@ -725,6 +727,8 @@ export function buildSectionActions(params: {
       ...(act.wsConfig ? { wsConfig: act.wsConfig } : {}),
       ...(act.webRtcConfig ? { webRtcConfig: act.webRtcConfig } : {}),
       ...(act.pollingConfig ? { pollingConfig: act.pollingConfig } : {}),
+      ...(act.eventHandlerConfig ? { eventHandlerConfig: act.eventHandlerConfig } : {}),
+      ...(act.timingConfig ? { timingConfig: act.timingConfig } : {}),
       ...(derivedStoreBindings.length > 0
         ? {
             storeActionBinding: derivedStoreBindings[0],

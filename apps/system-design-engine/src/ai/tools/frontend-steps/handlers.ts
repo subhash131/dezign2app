@@ -9,7 +9,9 @@ import {
 import { normalizeIdentifier } from "../dbOperationBindings";
 import { findMatchingServiceEndpointForApiCall } from "../shared";
 import type {
+  EventTargetRef,
   FrontendActionStepLike,
+  FrontendFieldSource,
   FrontendStepContext,
 } from "@workspace/types";
 
@@ -19,11 +21,106 @@ export interface EnrichFrontendStepContext extends FrontendStepContext {
   sectionLocalHooks?: ReadonlyArray<HookItem>;
   pageLocalHooks?: ReadonlyArray<HookItem>;
   sectionHookRefs?: ReadonlyArray<SectionHookRef>;
+  actionEvent?: string;
+  defaultTargetRef?: EventTargetRef;
+}
+
+const INTERACTION_EVENT_RE = /^(?:change|input|keydown|keyup|submit)$/i;
+
+function isInteractionTriggerEvent(event?: string): boolean {
+  return Boolean(event && INTERACTION_EVENT_RE.test(event.trim()));
+}
+
+function resolveDefaultTargetRef(
+  actionEvent?: string,
+  explicitDefault?: EventTargetRef,
+): EventTargetRef {
+  if (explicitDefault) return explicitDefault;
+  const lower = (actionEvent || "").trim().toLowerCase();
+  if (lower === "keydown" || lower === "keyup") return "event";
+  return "currentTarget";
+}
+
+function resolveDefaultEventTargetProp(
+  actionEvent?: string,
+  targetRef: EventTargetRef = "currentTarget",
+): string {
+  const lower = (actionEvent || "").trim().toLowerCase();
+  if (targetRef === "event") {
+    if (lower === "keydown" || lower === "keyup") return "key";
+    if (lower === "click" || lower === "dblclick" || lower === "doubleclick") {
+      return "clientX";
+    }
+    return "type";
+  }
+  if (lower === "change" || lower === "input" || lower === "submit") return "value";
+  if (lower === "scroll") return "scrollTop";
+  return "dataset.id";
+}
+
+type FieldSourceLike = FrontendFieldSource | { kind: string; [k: string]: unknown };
+
+function normalizeFrontendFieldSource(
+  source: FieldSourceLike | undefined,
+  ctx: EnrichFrontendStepContext,
+  preferEventTarget = false,
+): FrontendFieldSource | undefined {
+  if (!source || typeof source !== "object") return source as FrontendFieldSource | undefined;
+  if (source.kind === "event_target") {
+    const rawRef = source.targetRef;
+    const targetRef: EventTargetRef =
+      rawRef === "currentTarget" || rawRef === "target" || rawRef === "event"
+        ? rawRef
+        : resolveDefaultTargetRef(ctx.actionEvent, ctx.defaultTargetRef);
+    const propPath =
+      typeof source.propPath === "string" && source.propPath.trim()
+        ? source.propPath.trim()
+        : resolveDefaultEventTargetProp(ctx.actionEvent, targetRef);
+    return {
+      kind: "event_target",
+      targetRef,
+      propPath,
+    };
+  }
+  if (source.kind === "user_input") {
+    if (preferEventTarget && isInteractionTriggerEvent(ctx.actionEvent)) {
+      const targetRef = resolveDefaultTargetRef(ctx.actionEvent, ctx.defaultTargetRef);
+      return {
+        kind: "event_target",
+        targetRef,
+        propPath: resolveDefaultEventTargetProp(ctx.actionEvent, targetRef),
+      };
+    }
+    return {
+      kind: "state_var",
+      sourceType: "local",
+      stateKey: typeof source.fieldName === "string" ? source.fieldName : "",
+    };
+  }
+  if (source.kind === "literal") {
+    const rawVal =
+      source.value === undefined || source.value === null
+        ? ""
+        : String(source.value).trim();
+    if (
+      preferEventTarget &&
+      !rawVal &&
+      /^(?:change|input)$/i.test((ctx.actionEvent || "").trim())
+    ) {
+      const targetRef = resolveDefaultTargetRef(ctx.actionEvent, ctx.defaultTargetRef);
+      return {
+        kind: "event_target",
+        targetRef,
+        propPath: resolveDefaultEventTargetProp(ctx.actionEvent, targetRef),
+      };
+    }
+  }
+  return source as FrontendFieldSource;
 }
 
 export function configureApiCallStep(
   step: FrontendActionStepLike,
-  ctx: FrontendStepContext,
+  ctx: EnrichFrontendStepContext,
 ): FrontendActionStepLike {
   const matchedEp = findMatchingServiceEndpointForApiCall(
     step as Record<string, unknown>,
@@ -35,6 +132,8 @@ export function configureApiCallStep(
     ? step.requestBindings.map((b) => ({
         ...b,
         id: b.id || generateCanvasId("bind"),
+        source:
+          normalizeFrontendFieldSource(b.source, ctx) || b.source,
       }))
     : [];
 
@@ -54,7 +153,7 @@ export function configureApiCallStep(
 
 export function configureAuthActionStep(
   step: FrontendActionStepLike,
-  ctx: FrontendStepContext,
+  ctx: EnrichFrontendStepContext,
 ): FrontendActionStepLike {
   const authNodes = ctx.nodes.filter((n) => n.type === "auth");
   const matchedAuth =
@@ -64,11 +163,19 @@ export function configureAuthActionStep(
 
   const hasSuccessSteps = Array.isArray(step.onSuccessSteps) && step.onSuccessSteps.length > 0;
   const hasErrorSteps = Array.isArray(step.onErrorSteps) && step.onErrorSteps.length > 0;
+  const authEmailSource = normalizeFrontendFieldSource(step.authEmailSource, ctx);
+  const authPasswordSource = normalizeFrontendFieldSource(step.authPasswordSource, ctx);
+  const authNameSource = normalizeFrontendFieldSource(step.authNameSource, ctx);
+  const authOrgIdSource = normalizeFrontendFieldSource(step.authOrgIdSource, ctx);
 
   return {
     ...step,
     ...(matchedAuth ? { authNodeId: matchedAuth.id } : {}),
     authOperation: step.authOperation || "getSession",
+    ...(authEmailSource ? { authEmailSource } : {}),
+    ...(authPasswordSource ? { authPasswordSource } : {}),
+    ...(authNameSource ? { authNameSource } : {}),
+    ...(authOrgIdSource ? { authOrgIdSource } : {}),
     ...(hasSuccessSteps && step.enableOnSuccess === undefined
       ? { enableOnSuccess: true }
       : {}),
@@ -105,7 +212,7 @@ export function configureStoragePutStep(
 
 export function configureStateMutationStep(
   step: FrontendActionStepLike,
-  ctx: FrontendStepContext,
+  ctx: EnrichFrontendStepContext,
 ): FrontendActionStepLike {
   const stores = ctx.nodes.filter((n) => n.type === "state_store");
   const targetKind =
@@ -125,23 +232,35 @@ export function configureStateMutationStep(
     stateKey = ctx.sectionStates[0]?.name;
   }
 
+  const normalizedValueSource = normalizeFrontendFieldSource(
+    step.stateValueSource,
+    ctx,
+    true,
+  );
+
   return {
     ...step,
     stateTargetKind: targetKind,
     ...(matchedStore ? { stateStoreNodeId: matchedStore.id } : {}),
     ...(stateKey ? { stateKey } : {}),
     stateUpdateType: step.stateUpdateType || "set",
+    ...(normalizedValueSource ? { stateValueSource: normalizedValueSource } : {}),
   };
 }
 
 export function configureBrowserStorageStep(
   step: FrontendActionStepLike,
+  ctx?: EnrichFrontendStepContext,
 ): FrontendActionStepLike {
+  const storageValueSource = ctx
+    ? normalizeFrontendFieldSource(step.storageValueSource, ctx)
+    : step.storageValueSource;
   return {
     ...step,
     storageEngine:
       step.storageEngine === "sessionStorage" ? "sessionStorage" : "localStorage",
     storageOperation: step.storageOperation || "set",
+    ...(storageValueSource ? { storageValueSource } : {}),
   };
 }
 
@@ -449,21 +568,65 @@ export function configureHookCallStep(
 
   const effectiveHookName = resolvedHook?.name || (typeof step.hookName === "string" ? step.hookName : undefined);
   const effectiveHookType = resolvedHook?.hookType || (typeof step.hookType === "string" ? step.hookType : undefined);
-  const callMode =
-    step.hookCallMode === "setter" ||
-    step.hookCallMode === "dispatch" ||
-    step.hookCallMode === "call"
-      ? step.hookCallMode
-      : defaultCallModeForHookType(effectiveHookType);
+  const callMode: "setter" | "dispatch" | "call" =
+    effectiveHookType === "useState"
+      ? "setter"
+      : effectiveHookType === "useReducer"
+        ? "dispatch"
+        : step.hookCallMode === "setter" ||
+            step.hookCallMode === "dispatch" ||
+            step.hookCallMode === "call"
+          ? step.hookCallMode
+          : defaultCallModeForHookType(effectiveHookType);
 
   const setterName =
     callMode === "setter" && effectiveHookName
       ? (typeof step.hookSetterName === "string" && step.hookSetterName.trim()
           ? step.hookSetterName.trim()
           : defaultSetterNameForHook(effectiveHookName, resolvedHook?.setterName))
-      : step.hookSetterName;
+      : undefined;
 
-  return {
+  const actionName =
+    callMode === "dispatch"
+      ? (typeof step.hookActionName === "string" && step.hookActionName.trim()
+          ? step.hookActionName.trim()
+          : resolvedHook?.actions?.[0]?.name)
+      : undefined;
+
+  const normalizedValueSource =
+    callMode === "setter" || callMode === "dispatch"
+      ? normalizeFrontendFieldSource(step.hookValueSource, ctx, true) ??
+        (resolvedHook && isInteractionTriggerEvent(ctx.actionEvent)
+          ? (() => {
+              const targetRef = resolveDefaultTargetRef(ctx.actionEvent, ctx.defaultTargetRef);
+              return {
+                kind: "event_target" as const,
+                targetRef,
+                propPath: resolveDefaultEventTargetProp(ctx.actionEvent, targetRef),
+              };
+            })()
+          : resolvedHook
+            ? { kind: "literal" as const, value: "" }
+            : undefined)
+      : undefined;
+
+  const rawBindings = Array.isArray(step.hookBindings) ? step.hookBindings : undefined;
+  const hookBindings =
+    callMode === "call"
+      ? rawBindings && rawBindings.length > 0
+        ? rawBindings.map((b) => ({
+            ...b,
+            source: normalizeFrontendFieldSource(b.source, ctx) || b.source,
+          }))
+        : Array.isArray(resolvedHook?.inputParams) && resolvedHook.inputParams.length > 0
+          ? resolvedHook.inputParams.map((p) => ({
+              argName: p.name,
+              source: { kind: "literal" as const, value: p.defaultValue ?? "" },
+            }))
+          : rawBindings
+      : undefined;
+
+  const nextStep: FrontendActionStepLike = {
     ...step,
     ...(resolvedHookNodeId ? { hookNodeId: resolvedHookNodeId } : {}),
     ...(resolvedHook?.id ? { hookId: resolvedHook.id } : {}),
@@ -471,8 +634,21 @@ export function configureHookCallStep(
     ...(effectiveHookType ? { hookType: effectiveHookType } : {}),
     ...(resolvedScope ? { hookScope: resolvedScope } : {}),
     hookCallMode: callMode,
-    ...(setterName ? { hookSetterName: setterName } : {}),
   };
+
+  if (setterName) nextStep.hookSetterName = setterName;
+  else delete nextStep.hookSetterName;
+
+  if (actionName) nextStep.hookActionName = actionName;
+  else delete nextStep.hookActionName;
+
+  if (normalizedValueSource) nextStep.hookValueSource = normalizedValueSource;
+  else delete nextStep.hookValueSource;
+
+  if (hookBindings) nextStep.hookBindings = hookBindings;
+  else delete nextStep.hookBindings;
+
+  return nextStep;
 }
 
 export function configureDefineHookStep(

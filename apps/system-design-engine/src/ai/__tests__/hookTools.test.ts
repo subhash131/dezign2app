@@ -627,6 +627,14 @@ describe("HookNode and WebPageNode hooks section support", () => {
             {
               name: "setPassword",
               event: "change",
+              eventHandlerConfig: {
+                defaultTargetRef: "currentTarget",
+                ignoreComposing: true,
+              },
+              timingConfig: {
+                mode: "debounce",
+                delayMs: 300,
+              },
               actionSteps: [
                 {
                   type: "hook_call",
@@ -645,17 +653,33 @@ describe("HookNode and WebPageNode hooks section support", () => {
     const pubData = mockStore.nodes.get("page-pub")?.data as {
       sections: Array<{
         actions: Array<{
+          eventHandlerConfig?: Record<string, unknown>;
+          timingConfig?: Record<string, unknown>;
           actionSteps: Array<Record<string, unknown>>;
         }>;
       }>;
     };
-    const step = pubData.sections[0]!.actions[0]!.actionSteps[0]!;
+    const action = pubData.sections[0]!.actions[0]!;
+    expect(action.eventHandlerConfig).toEqual({
+      defaultTargetRef: "currentTarget",
+      ignoreComposing: true,
+    });
+    expect(action.timingConfig).toEqual({
+      mode: "debounce",
+      delayMs: 300,
+    });
+    const step = action.actionSteps[0]!;
     expect(step).toMatchObject({
       type: "hook_call",
       hookNodeId: "local:section:sec-main",
       hookName: "password",
       hookCallMode: "setter",
       hookSetterName: "setPassword",
+      hookValueSource: {
+        kind: "event_target",
+        targetRef: "currentTarget",
+        propPath: "value",
+      },
     });
     expect(step.hookScope).toBeUndefined();
   });

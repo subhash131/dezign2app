@@ -706,6 +706,26 @@ export function auditCanvasInvariants(
                   );
                 }
               }
+              if (step.hookCallMode === "setter" && !step.hookSetterName) {
+                warnings.push(
+                  `WebPage "${n.id}" action "${act.name || "action"}" \`hook_call\` (setter mode) is missing \`hookSetterName\`.`,
+                );
+              }
+              if (step.hookCallMode === "dispatch" && !step.hookActionName) {
+                warnings.push(
+                  `WebPage "${n.id}" action "${act.name || "action"}" \`hook_call\` (dispatch mode) is missing \`hookActionName\`.`,
+                );
+              }
+              if (
+                step.hookValueSource &&
+                typeof step.hookValueSource === "object" &&
+                (step.hookValueSource as Record<string, unknown>).kind === "event_target" &&
+                !String((step.hookValueSource as Record<string, unknown>).propPath || "").trim()
+              ) {
+                warnings.push(
+                  `WebPage "${n.id}" action "${act.name || "action"}" \`hook_call\` has an \`event_target\` source missing \`propPath\`.`,
+                );
+              }
               continue;
             }
             if (step.type !== "state_mutation") continue;
