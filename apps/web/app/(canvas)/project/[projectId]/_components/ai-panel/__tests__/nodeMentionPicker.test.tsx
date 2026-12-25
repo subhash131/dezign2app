@@ -548,6 +548,22 @@ describe("AiPanelChatView @ mention picker", () => {
     expect(queryInput.endpointRefs).toEqual([
       { nodeId: "service-orders", endpointId: "ep-get-orders" },
     ]);
+
+    // WebPage Action-Steps drilldown produces subKind: "actionStep" and clean ancestorIds (no container IDs)
+    const actionStepMentions = findMentionsInText(
+      "Update @Dashboard:Sections:Orders-Table:Actions:refreshOrders:Action-Steps:1-Call-GET-/orders",
+      tree,
+    );
+    const actionStepRefs = matchedMentionsToContextReferences(actionStepMentions);
+    expect(actionStepRefs).toEqual([
+      expect.objectContaining({
+        kind: "subItem",
+        subKind: "actionStep",
+        id: "step-api",
+        parentNodeId: "webpage-dashboard",
+        ancestorIds: ["sec-hero", "act-refresh"],
+      }),
+    ]);
   });
 
   it("drills into WebSocketNode client/server emitters and consumers and resolves CanvasContextReference", () => {

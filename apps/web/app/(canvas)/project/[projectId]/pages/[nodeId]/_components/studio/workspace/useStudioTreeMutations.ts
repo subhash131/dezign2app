@@ -10,6 +10,7 @@ import {
   StudioFrameNode,
   StudioNode,
   buildDefaultStudioNode,
+  containsSectionContainerFrame,
   countChildrenSlots,
   deleteStudioNode,
   duplicateStudioNode,
@@ -17,6 +18,7 @@ import {
   findStudioNodeById,
   groupStudioNodesInFrame,
   insertStudioNode,
+  isSectionContainerFrame,
   isSidebarStudioNode,
   moveStudioNode,
   resolveNodeEffectiveLayout,
@@ -207,6 +209,10 @@ export function useStudioTreeMutations({
         toast.info("Component is locked. Unlock it to delete.");
         return;
       }
+      if (containsSectionContainerFrame(target)) {
+        toast.info("WebPageNode section containers cannot be deleted in Studio.");
+        return;
+      }
       if (isLayoutTarget) {
         const totalSlots = countChildrenSlots(studioRoot);
         const targetSlots = countChildrenSlots(target);
@@ -298,6 +304,10 @@ export function useStudioTreeMutations({
         toast.info("Container slots cannot be deleted.");
         return;
       }
+      if (targets.some((n) => containsSectionContainerFrame(n))) {
+        toast.info("WebPageNode section containers cannot be deleted in Studio.");
+        return;
+      }
 
       let next = studioRoot;
       for (const t of targets) {
@@ -323,6 +333,11 @@ export function useStudioTreeMutations({
 
   const handleUnwrapFrame = useCallback(
     (frameId: string) => {
+      const target = findStudioNodeById(studioRoot, frameId);
+      if (isSectionContainerFrame(target)) {
+        toast.info("WebPageNode section containers cannot be ungrouped.");
+        return;
+      }
       const next = unwrapStudioFrame(studioRoot, frameId);
       if (next !== studioRoot) {
         persistStudioRoot(next);

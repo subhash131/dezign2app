@@ -17,6 +17,7 @@ import {
 } from "@workspace/types";
 import {
   Message,
+  QueuedAiMessage,
   SerializedEndpoint,
   SerializedEvent,
   SerializedNodeData,
@@ -125,25 +126,42 @@ export function useCanvasAiAssistant({
     Record<string, ChatSessionStreamState>
   >({});
   const sessionsRef = useRef<Record<string, ChatSessionStreamState>>({});
+  const [queuedMessagesBySession, setQueuedMessagesBySession] = useState<
+    Record<string, QueuedAiMessage[]>
+  >({});
+  const queuedMessagesBySessionRef = useRef<Record<string, QueuedAiMessage[]>>(
+    {},
+  );
+  const queuedIdCounterRef = useRef(0);
+  const runningLoopSessionsRef = useRef<Set<string>>(new Set());
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const activeSessionKeyRef = useRef<string>(currentSessionKey);
   activeSessionKeyRef.current = currentSessionKey;
+  const activeChatIdRef = useRef<Id<"project_chats"> | null>(activeChatId);
+  activeChatIdRef.current = activeChatId;
+  const convexMessagesRef = useRef<
+    Doc<"project_chat_messages">[] | undefined
+  >(convexMessages);
+  convexMessagesRef.current = convexMessages;
+  const isUnmountedRef = useRef(false);
 
   const router = useRouter();
   const pathname = usePathname();
-  const backendNodes = useBackendCanvasStore((state) => state.nodes);
-  const backendEdges = useBackendCanvasStore((state) => state.edges);
-  const backendEndpoints = useBackendCanvasStore((state) => state.endpoints);
-  const backendEvents = useBackendCanvasStore((state) => state.events);
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
   const reactFlow = useReactFlow();
 
   useEffect(() => {
+    isUnmountedRef.current = false;
     const controllers = abortControllersRef.current;
+    const runningLoops = runningLoopSessionsRef.current;
     return () => {
+      isUnmountedRef.current = true;
       for (const controller of controllers.values()) {
         controller.abort();
       }
       controllers.clear();
+      runningLoops.clear();
     };
   }, []);
 
@@ -214,12 +232,78 @@ export function useCanvasAiAssistant({
     [],
   );
 
+  const setQueueForSession = useCallback(
+    (
+      key: string,
+      updater: (prev: QueuedAiMessage[]) => QueuedAiMessage[],
+    ) => {
+      const currentMap = queuedMessagesBySessionRef.current;
+      const prevList = currentMap[key] ?? [];
+      const nextList = updater(prevList);
+      const nextMap = { ...currentMap };
+      if (nextList.length > 0) {
+        nextMap[key] = nextList;
+      } else {
+        delete nextMap[key];
+      }
+      queuedMessagesBySessionRef.current = nextMap;
+      setQueuedMessagesBySession(nextMap);
+    },
+    [],
+  );
+
+  const enqueueMessageForSession = useCallback(
+    (
+      key: string,
+      params: {
+        content: string;
+        references?: CanvasContextReference[];
+      },
+    ): QueuedAiMessage => {
+      queuedIdCounterRef.current += 1;
+      const item: QueuedAiMessage = {
+        id: `queued_${Date.now()}_${queuedIdCounterRef.current}`,
+        content: params.content,
+        ...(params.references && params.references.length > 0
+          ? { references: params.references }
+          : {}),
+        queuedAt: new Date(),
+      };
+      setQueueForSession(key, (prev) => [...prev, item]);
+      return item;
+    },
+    [setQueueForSession],
+  );
+
+  const shiftQueuedMessageForSession = useCallback(
+    (key: string): QueuedAiMessage | undefined => {
+      const currentList = queuedMessagesBySessionRef.current[key];
+      if (!currentList || currentList.length === 0) return undefined;
+      const [head, ...rest] = currentList;
+      const nextMap = { ...queuedMessagesBySessionRef.current };
+      if (rest.length > 0) {
+        nextMap[key] = rest;
+      } else {
+        delete nextMap[key];
+      }
+      queuedMessagesBySessionRef.current = nextMap;
+      setQueuedMessagesBySession(nextMap);
+      return head;
+    },
+    [],
+  );
+
   const migrateSessionKey = useCallback((fromKey: string, toKey: string) => {
     if (fromKey === toKey) return;
     const controller = abortControllersRef.current.get(fromKey);
     if (controller) {
       abortControllersRef.current.delete(fromKey);
       abortControllersRef.current.set(toKey, controller);
+    }
+
+    if (runningLoopSessionsRef.current.has(fromKey)) {
+      runningLoopSessionsRef.current.delete(fromKey);
+      runningLoopSessionsRef.current.add(toKey);
     }
 
     const currentMap = sessionsRef.current;
@@ -231,6 +315,40 @@ export function useCanvasAiAssistant({
       sessionsRef.current = nextMap;
       setSessionsByKey(nextMap);
     }
+
+    const existingQueue = queuedMessagesBySessionRef.current[fromKey];
+    if (existingQueue && existingQueue.length > 0) {
+      const nextQueueMap = { ...queuedMessagesBySessionRef.current };
+      delete nextQueueMap[fromKey];
+      nextQueueMap[toKey] = [
+        ...existingQueue,
+        ...(nextQueueMap[toKey] ?? []),
+      ];
+      queuedMessagesBySessionRef.current = nextQueueMap;
+      setQueuedMessagesBySession(nextQueueMap);
+    }
+
+    const existingInput = inputBySessionRef.current[fromKey];
+    if (existingInput) {
+      const nextInputMap = { ...inputBySessionRef.current };
+      delete nextInputMap[fromKey];
+      if (!nextInputMap[toKey]) {
+        nextInputMap[toKey] = existingInput;
+      }
+      inputBySessionRef.current = nextInputMap;
+      setInputBySession(nextInputMap);
+    }
+
+    const existingRefs = referencesBySessionRef.current[fromKey];
+    if (existingRefs && existingRefs.length > 0) {
+      const nextRefsMap = { ...referencesBySessionRef.current };
+      delete nextRefsMap[fromKey];
+      if (!nextRefsMap[toKey]) {
+        nextRefsMap[toKey] = existingRefs;
+      }
+      referencesBySessionRef.current = nextRefsMap;
+      setReferencesBySession(nextRefsMap);
+    }
   }, []);
 
   const abortSession = useCallback(
@@ -240,13 +358,15 @@ export function useCanvasAiAssistant({
         abortControllersRef.current.delete(targetSessionKey);
         controller.abort();
       }
+      runningLoopSessionsRef.current.delete(targetSessionKey);
       if (sessionsRef.current[targetSessionKey]) {
         updateSession(targetSessionKey, () => null);
       }
+      setQueueForSession(targetSessionKey, () => []);
       setInputForSession(targetSessionKey, "");
       setReferencesForSession(targetSessionKey, []);
     },
-    [updateSession, setInputForSession, setReferencesForSession],
+    [updateSession, setQueueForSession, setInputForSession, setReferencesForSession],
   );
 
   const handleStop = useCallback(() => {
@@ -260,43 +380,21 @@ export function useCanvasAiAssistant({
     toast.info("AI generation stopped");
   }, [updateSession]);
 
-  const handleSubmit = useCallback(
+  const executeSingleTurn = useCallback(
     async (
-      e?: React.FormEvent | React.KeyboardEvent,
-      promptOverride?: string,
-      submitOptions?: {
-        references?: CanvasContextReference[];
+      initialSessionKey: string,
+      turn: {
+        userMessage: string;
+        references: CanvasContextReference[];
+        baselineConvexCount: number | null;
       },
-    ) => {
-      if (e) e.preventDefault();
-      const initialSessionKey = activeSessionKeyRef.current;
-      const currentInput = inputBySessionRef.current[initialSessionKey] ?? "";
-      const userMessage = (promptOverride || currentInput).trim();
-      if (!userMessage || sessionsRef.current[initialSessionKey]?.isLoading) {
-        return;
-      }
-
-      const mentionTree = buildMentionNodeTree(
-        backendNodes,
-        backendEndpoints,
-        backendEvents,
-        useSimulationStore.getState().testCases,
-      );
-      const textMentionRefs = matchedMentionsToContextReferences(
-        findMentionsInText(userMessage, mentionTree),
-      );
-      const submittedReferences = deduplicateCanvasContextReferences([
-        ...(submitOptions?.references ??
-          (promptOverride
-            ? []
-            : (referencesBySessionRef.current[initialSessionKey] ?? []))),
-        ...textMentionRefs,
-      ]);
-
-      setInputForSession(initialSessionKey, "");
-      if (!promptOverride) {
-        setReferencesForSession(initialSessionKey, []);
-      }
+    ): Promise<{
+      sessionKey: string;
+      shouldContinueQueue: boolean;
+      nextBaselineConvexCount: number | null;
+    }> => {
+      const { userMessage, references: submittedReferences, baselineConvexCount } =
+        turn;
 
       let sessionKey = initialSessionKey;
       let targetChatId: Id<"project_chats"> | null = initialSessionKey.startsWith(
@@ -304,13 +402,6 @@ export function useCanvasAiAssistant({
       )
         ? null
         : (initialSessionKey as Id<"project_chats">);
-
-      const baselineConvexCount =
-        targetChatId === null
-          ? 0
-          : activeChatId === targetChatId && convexMessages
-            ? convexMessages.length
-            : null;
 
       const abortController = new AbortController();
       abortControllersRef.current.set(sessionKey, abortController);
@@ -338,7 +429,11 @@ export function useCanvasAiAssistant({
               (userMessage.length > 40 ? "..." : ""),
           });
           if (!isActiveRequest()) {
-            return;
+            return {
+              sessionKey,
+              shouldContinueQueue: false,
+              nextBaselineConvexCount: baselineConvexCount,
+            };
           }
           targetChatId = newChatId;
           migrateSessionKey(sessionKey, newChatId);
@@ -347,9 +442,16 @@ export function useCanvasAiAssistant({
             setActiveChatId(newChatId);
           }
         } catch (err) {
-          if (!isActiveRequest()) return;
+          if (!isActiveRequest()) {
+            return {
+              sessionKey,
+              shouldContinueQueue: false,
+              nextBaselineConvexCount: baselineConvexCount,
+            };
+          }
           console.error("[useCanvasAiAssistant] Failed to create chat:", err);
-          const errMsg = err instanceof Error ? err.message : "Failed to create conversation";
+          const errMsg =
+            err instanceof Error ? err.message : "Failed to create conversation";
           toast.error("Failed to create conversation");
           abortControllersRef.current.delete(sessionKey);
           updateSession(sessionKey, (prev) =>
@@ -358,11 +460,16 @@ export function useCanvasAiAssistant({
               `${AI_ERROR_MESSAGE_PREFIX} Failed to create conversation: ${errMsg}`,
             ),
           );
-          return;
+          return {
+            sessionKey,
+            shouldContinueQueue: false,
+            nextBaselineConvexCount: baselineConvexCount,
+          };
         }
       } else if (
         targetChatId &&
-        (!convexMessages || convexMessages.length === 0)
+        (!convexMessagesRef.current || convexMessagesRef.current.length === 0) &&
+        (baselineConvexCount === null || baselineConvexCount === 0)
       ) {
         updateChatTitleMutation({
           chatId: targetChatId,
@@ -377,9 +484,14 @@ export function useCanvasAiAssistant({
           abortControllersRef.current.delete(sessionKey);
           updateSession(sessionKey, () => null);
         }
-        return;
+        return {
+          sessionKey,
+          shouldContinueQueue: false,
+          nextBaselineConvexCount: baselineConvexCount,
+        };
       }
 
+      let didPersistUser = false;
       await addMessage({
         chatId: targetChatId,
         role: "user",
@@ -389,6 +501,7 @@ export function useCanvasAiAssistant({
           : {}),
       })
         .then(() => {
+          didPersistUser = true;
           updateSession(sessionKey, (prev) => ({
             ...prev,
             optimisticUserMessage: null,
@@ -396,7 +509,13 @@ export function useCanvasAiAssistant({
         })
         .catch(console.error);
 
-      if (!isActiveRequest()) return;
+      if (!isActiveRequest()) {
+        return {
+          sessionKey,
+          shouldContinueQueue: false,
+          nextBaselineConvexCount: baselineConvexCount,
+        };
+      }
 
       let assistantContent = "";
       let assistantReasoning = "";
@@ -431,10 +550,15 @@ export function useCanvasAiAssistant({
             await discardAiCheckpoint({ checkpointId }).catch(() => {});
             checkpointId = null;
           }
-          return;
+          return {
+            sessionKey,
+            shouldContinueQueue: false,
+            nextBaselineConvexCount: baselineConvexCount,
+          };
         }
 
-        const currentStoreNodes = useBackendCanvasStore.getState().nodes;
+        const liveStoreState = useBackendCanvasStore.getState();
+        const currentStoreNodes = liveStoreState.nodes;
         const knownNodeIds = currentStoreNodes.map((n) => n.id);
         const beforeNodeIds = new Set(knownNodeIds);
 
@@ -442,15 +566,15 @@ export function useCanvasAiAssistant({
           submittedReferences.length > 0
             ? undefined
             : serializeBackendCanvasForAI(
-                backendNodes as Array<{
+                liveStoreState.nodes as Array<{
                   id: string;
                   type: string;
                   data?: SerializedNodeData;
                 }>,
-                backendEdges,
+                liveStoreState.edges,
                 {
-                  endpoints: backendEndpoints as SerializedEndpoint[],
-                  events: backendEvents as SerializedEvent[],
+                  endpoints: liveStoreState.endpoints as SerializedEndpoint[],
+                  events: liveStoreState.events as SerializedEvent[],
                 },
               );
 
@@ -469,7 +593,13 @@ export function useCanvasAiAssistant({
           // Server route will attempt cookie-based fallback if available
         }
 
-        if (!isActiveRequest()) return;
+        if (!isActiveRequest()) {
+          return {
+            sessionKey,
+            shouldContinueQueue: false,
+            nextBaselineConvexCount: baselineConvexCount,
+          };
+        }
 
         const modelState = useAiModelStore.getState();
         const llmConfig = modelState.getActiveLlmConfig();
@@ -487,7 +617,13 @@ export function useCanvasAiAssistant({
             convexUrl,
           });
 
-        if (!isActiveRequest()) return;
+        if (!isActiveRequest()) {
+          return {
+            sessionKey,
+            shouldContinueQueue: false,
+            nextBaselineConvexCount: baselineConvexCount,
+          };
+        }
 
         const requestPayload: CanvasAiRequestPayload = {
           projectId,
@@ -1080,7 +1216,7 @@ export function useCanvasAiAssistant({
 
         if (langGraphStudioNodeIdToOpen && isActiveRequest()) {
           const targetPath = `/project/${projectId}/langgraph/${langGraphStudioNodeIdToOpen}`;
-          if (pathname !== targetPath) {
+          if (pathnameRef.current !== targetPath) {
             router.push(targetPath);
           }
         }
@@ -1128,7 +1264,11 @@ export function useCanvasAiAssistant({
             await discardAiCheckpoint({ checkpointId }).catch(() => {});
           }
           checkpointId = null;
-          return;
+          return {
+            sessionKey,
+            shouldContinueQueue: false,
+            nextBaselineConvexCount: baselineConvexCount,
+          };
         }
         console.error("[useCanvasAiAssistant] Submission error:", error);
         const errorMessage =
@@ -1188,12 +1328,18 @@ export function useCanvasAiAssistant({
             checkpointId = null;
           }
         }
-        return;
+        return {
+          sessionKey,
+          shouldContinueQueue: false,
+          nextBaselineConvexCount: baselineConvexCount,
+        };
       } finally {
         if (checkpointId && discardAiCheckpoint) {
           await discardAiCheckpoint({ checkpointId }).catch(() => {});
         }
-        if (abortControllersRef.current.get(sessionKey) === abortController) {
+        const wasCurrentController =
+          abortControllersRef.current.get(sessionKey) === abortController;
+        if (wasCurrentController) {
           abortControllersRef.current.delete(sessionKey);
           if (!didFail && !abortController.signal.aborted) {
             if (assistantContent && !didPersistAssistant) {
@@ -1211,10 +1357,26 @@ export function useCanvasAiAssistant({
           }
         }
       }
+
+      const shouldContinueQueue =
+        !didFail && !abortController.signal.aborted;
+      const persistedDelta =
+        (didPersistUser ? 1 : 0) + (didPersistAssistant ? 1 : 0);
+      const nextBaselineConvexCount =
+        targetChatId === null
+          ? null
+          : Math.max(
+              convexMessagesRef.current?.length ?? 0,
+              (baselineConvexCount ?? 0) + persistedDelta,
+            );
+
+      return {
+        sessionKey,
+        shouldContinueQueue,
+        nextBaselineConvexCount,
+      };
     },
     [
-      activeChatId,
-      convexMessages,
       createChat,
       projectId,
       activePhase,
@@ -1224,20 +1386,204 @@ export function useCanvasAiAssistant({
       captureAiCheckpoint,
       finalizeAiCheckpoint,
       discardAiCheckpoint,
-      backendNodes,
-      backendEdges,
-      backendEndpoints,
-      backendEvents,
       reactFlow,
       setView,
       router,
-      pathname,
-      setInputForSession,
-      setReferencesForSession,
       updateSession,
       migrateSessionKey,
     ],
   );
+
+  const runSessionTurnLoop = useCallback(
+    async (
+      initialKey: string,
+      firstTurn: {
+        userMessage: string;
+        references: CanvasContextReference[];
+        baselineConvexCount: number | null;
+      },
+    ) => {
+      let loopSessionKey = initialKey;
+      runningLoopSessionsRef.current.add(loopSessionKey);
+      try {
+        let currentTurn: {
+          userMessage: string;
+          references: CanvasContextReference[];
+          baselineConvexCount: number | null;
+        } | null = firstTurn;
+
+        while (currentTurn && !isUnmountedRef.current) {
+          const turnResult = await executeSingleTurn(loopSessionKey, currentTurn);
+          if (turnResult.sessionKey !== loopSessionKey) {
+            runningLoopSessionsRef.current.delete(loopSessionKey);
+            loopSessionKey = turnResult.sessionKey;
+            runningLoopSessionsRef.current.add(loopSessionKey);
+          }
+
+          if (!turnResult.shouldContinueQueue || isUnmountedRef.current) {
+            break;
+          }
+
+          const nextQueued = shiftQueuedMessageForSession(loopSessionKey);
+          if (!nextQueued) {
+            break;
+          }
+
+          currentTurn = {
+            userMessage: nextQueued.content,
+            references: nextQueued.references ?? [],
+            baselineConvexCount: turnResult.nextBaselineConvexCount,
+          };
+        }
+      } finally {
+        runningLoopSessionsRef.current.delete(loopSessionKey);
+      }
+    },
+    [executeSingleTurn, shiftQueuedMessageForSession],
+  );
+
+  const handleSubmit = useCallback(
+    async (
+      e?: React.FormEvent | React.KeyboardEvent,
+      promptOverride?: string,
+      submitOptions?: {
+        references?: CanvasContextReference[];
+      },
+    ) => {
+      if (e) e.preventDefault();
+      const initialSessionKey = activeSessionKeyRef.current;
+      const currentInput = inputBySessionRef.current[initialSessionKey] ?? "";
+      const userMessage = (promptOverride || currentInput).trim();
+      if (!userMessage) {
+        return;
+      }
+
+      const liveStoreState = useBackendCanvasStore.getState();
+      const mentionTree = buildMentionNodeTree(
+        liveStoreState.nodes,
+        liveStoreState.endpoints,
+        liveStoreState.events,
+        useSimulationStore.getState().testCases,
+      );
+      const textMentionRefs = matchedMentionsToContextReferences(
+        findMentionsInText(userMessage, mentionTree),
+      );
+      const submittedReferences = deduplicateCanvasContextReferences([
+        ...(submitOptions?.references ??
+          (promptOverride
+            ? []
+            : (referencesBySessionRef.current[initialSessionKey] ?? []))),
+        ...textMentionRefs,
+      ]);
+
+      setInputForSession(initialSessionKey, "");
+      if (!promptOverride) {
+        setReferencesForSession(initialSessionKey, []);
+      }
+
+      const isSessionBusy =
+        Boolean(sessionsRef.current[initialSessionKey]?.isLoading) ||
+        runningLoopSessionsRef.current.has(initialSessionKey);
+
+      if (isSessionBusy) {
+        enqueueMessageForSession(initialSessionKey, {
+          content: userMessage,
+          ...(submittedReferences.length > 0
+            ? { references: submittedReferences }
+            : {}),
+        });
+        return;
+      }
+
+      const targetChatId: Id<"project_chats"> | null =
+        initialSessionKey.startsWith("draft:")
+          ? null
+          : (initialSessionKey as Id<"project_chats">);
+
+      const baselineConvexCount =
+        targetChatId === null
+          ? 0
+          : activeChatIdRef.current === targetChatId &&
+              convexMessagesRef.current
+            ? convexMessagesRef.current.length
+            : null;
+
+      const existingQueue =
+        queuedMessagesBySessionRef.current[initialSessionKey];
+      if (existingQueue && existingQueue.length > 0) {
+        enqueueMessageForSession(initialSessionKey, {
+          content: userMessage,
+          ...(submittedReferences.length > 0
+            ? { references: submittedReferences }
+            : {}),
+        });
+        const head = shiftQueuedMessageForSession(initialSessionKey);
+        if (!head) return;
+        await runSessionTurnLoop(initialSessionKey, {
+          userMessage: head.content,
+          references: head.references ?? [],
+          baselineConvexCount,
+        });
+        return;
+      }
+
+      await runSessionTurnLoop(initialSessionKey, {
+        userMessage,
+        references: submittedReferences,
+        baselineConvexCount,
+      });
+    },
+    [
+      enqueueMessageForSession,
+      shiftQueuedMessageForSession,
+      runSessionTurnLoop,
+      setInputForSession,
+      setReferencesForSession,
+    ],
+  );
+
+  const removeQueuedMessage = useCallback(
+    (queuedId: string) => {
+      setQueueForSession(activeSessionKeyRef.current, (prev) =>
+        prev.filter((item) => item.id !== queuedId),
+      );
+    },
+    [setQueueForSession],
+  );
+
+  const clearQueuedMessages = useCallback(() => {
+    setQueueForSession(activeSessionKeyRef.current, () => []);
+  }, [setQueueForSession]);
+
+  const runQueuedMessages = useCallback(() => {
+    const sessionKey = activeSessionKeyRef.current;
+    if (
+      sessionsRef.current[sessionKey]?.isLoading ||
+      runningLoopSessionsRef.current.has(sessionKey)
+    ) {
+      return;
+    }
+    const head = shiftQueuedMessageForSession(sessionKey);
+    if (!head) return;
+
+    const targetChatId: Id<"project_chats"> | null = sessionKey.startsWith(
+      "draft:",
+    )
+      ? null
+      : (sessionKey as Id<"project_chats">);
+    const baselineConvexCount =
+      targetChatId === null
+        ? 0
+        : activeChatIdRef.current === targetChatId && convexMessagesRef.current
+          ? convexMessagesRef.current.length
+          : null;
+
+    void runSessionTurnLoop(sessionKey, {
+      userMessage: head.content,
+      references: head.references ?? [],
+      baselineConvexCount,
+    });
+  }, [shiftQueuedMessageForSession, runSessionTurnLoop]);
 
   const handleContinue = useCallback(() => {
     void handleSubmit(undefined, "Continue");
@@ -1245,6 +1591,7 @@ export function useCanvasAiAssistant({
 
   const input = inputBySession[currentSessionKey] ?? "";
   const selectedReferences = referencesBySession[currentSessionKey] ?? [];
+  const queuedMessages = queuedMessagesBySession[currentSessionKey] ?? [];
   const activeSession = sessionsByKey[currentSessionKey];
   const isLoading = activeSession?.isLoading ?? false;
   const streamingStatus = activeSession?.streamingStatus ?? "";
@@ -1269,6 +1616,10 @@ export function useCanvasAiAssistant({
     setInput,
     selectedReferences,
     setSelectedReferences,
+    queuedMessages,
+    removeQueuedMessage,
+    clearQueuedMessages,
+    runQueuedMessages,
     isLoading,
     streamingStatus,
     streamingChatIds,

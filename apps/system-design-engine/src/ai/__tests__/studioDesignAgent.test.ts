@@ -6,6 +6,7 @@ import {
   formatStudioToolSummary,
   inferStudioPlanFromHistory,
 } from "../ui-agent/studioDesignAgent";
+import { buildClarifyPrompt } from "../ui-agent/studioDesign/prompts";
 
 function makeRoot(children: StudioFrameNode["children"] = []): StudioFrameNode {
   return {
@@ -199,5 +200,14 @@ describe("studioDesignAgent helpers", () => {
       },
     ]);
     expect(findDefaultPlaceholderNodes(root)).toEqual([]);
+  });
+
+  it("instructs Studio clarify prompt to infer sensible defaults and draft a plan immediately", () => {
+    const clarifyPrompt = buildClarifyPrompt({
+      studioSummaryJson: "{}",
+      historyText: "",
+    });
+    expect(clarifyPrompt).toContain('"needsClarification": false');
+    expect(clarifyPrompt).toContain("NEVER pause to ask the user for detailed requirements");
   });
 });

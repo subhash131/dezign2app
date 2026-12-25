@@ -220,6 +220,27 @@ export function auditAuthWebPageStructure(
                 `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" action "${actName}" (${op}) is incomplete — missing: ${missingStepParts.join(", ")}.`,
               );
             }
+
+            const authSourceChecks: Array<{ key: string; defaultVar: string; val: unknown }> = [
+              { key: "authEmailSource", defaultVar: "email", val: st.authEmailSource },
+              { key: "authPasswordSource", defaultVar: "password", val: st.authPasswordSource },
+              ...(op === "signUpWithEmail"
+                ? [{ key: "authNameSource", defaultVar: "name", val: st.authNameSource }]
+                : []),
+            ];
+            for (const chk of authSourceChecks) {
+              if (!chk.val || typeof chk.val !== "object" || Array.isArray(chk.val)) continue;
+              const src = chk.val as Record<string, unknown>;
+              if (src.kind === "event_target") {
+                const prop = String(src.propPath || "").trim();
+                if (!prop.startsWith("formData.")) {
+                  const ref = String(src.targetRef || "currentTarget");
+                  warnings.push(
+                    `Auth WebPage "${pageLabel}" (${page.id}) section "${secName}" action "${actName}" (${op}) maps \`${chk.key}\` to \`event_target\` (\`e.${ref}.${prop || "value"}\`); bind it to form state/hook via \`{ kind: "state_var", stateKey: "${chk.defaultVar}", sourceType: "local" }\` (or store state).`,
+                  );
+                }
+              }
+            }
           }
         }
       }

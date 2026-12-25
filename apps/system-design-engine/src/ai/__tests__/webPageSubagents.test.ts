@@ -111,9 +111,13 @@ import {
   addWebPageActionTool,
   configureWebPageRealtimeAndCleanupTool,
   getActionBodyGenerator,
+  getWebPageActionsTool,
+  getWebPageHooksTool,
   patchNodeDataTool,
+  removeWebPageHookTool,
   upsertWebPageActionTool,
   upsertWebPageComponentTool,
+  upsertWebPageHookTool,
   upsertWebPageSectionTool,
   upsertWebPageStateTool,
 } from "../tools";
@@ -153,6 +157,7 @@ function makeBaseState(
     canvasStateContext: "",
     canvasSnapshot: null,
     canvasRevision: undefined,
+    webPageSliceCache: {},
     referencedEntities: [],
     phase: 1,
     priorPhasesContext: "",
@@ -1308,6 +1313,61 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(warnings.some((w) => w.includes('invalid triggerEvent "add SignInForm"'))).toBe(true);
   });
 
+  it("flags signInWithEmail auth steps that map authEmailSource/authPasswordSource to e.currentTarget.email/password", async () => {
+    const { auditAuthWebPageStructure } = await import(
+      "../tools/gateway-and-auth/web-page/authPageGuard"
+    );
+    const warnings = auditAuthWebPageStructure({
+      id: "page-login",
+      type: "webPage",
+      data: {
+        label: "/login",
+        route: "/login",
+        accessType: "public",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Content",
+            localHooks: [
+              { id: "h-1", name: "email", hookType: "useState" },
+              { id: "h-2", name: "password", hookType: "useState" },
+            ],
+            actions: [
+              {
+                id: "act-1",
+                name: "handleLoginSubmit",
+                event: "submit",
+                actionSteps: [
+                  {
+                    id: "astep-1",
+                    order: 1,
+                    type: "auth",
+                    authOperation: "signInWithEmail",
+                    authEmailSource: {
+                      kind: "event_target",
+                      targetRef: "currentTarget",
+                      propPath: "email",
+                    },
+                    authPasswordSource: {
+                      kind: "event_target",
+                      targetRef: "currentTarget",
+                      propPath: "password",
+                    },
+                    onSuccessSteps: [{ id: "nav-1", order: 1, type: "navigation", targetRoute: "/chat" }],
+                    onErrorSteps: [{ id: "not-1", order: 1, type: "notification", notifyMessage: "Failed" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(warnings.some((w) => w.includes("authEmailSource") && w.includes("e.currentTarget.email"))).toBe(true);
+    expect(warnings.some((w) => w.includes("authPasswordSource") && w.includes("e.currentTarget.password"))).toBe(true);
+  });
+
   it("resolves raw hook UUIDs in buildSectionComponents into local hook variable names and hook source IDs", async () => {
     const { buildSectionComponents } = await import(
       "../tools/gateway-and-auth/web-page/upsertWebPageSectionTool"
@@ -2057,5 +2117,539 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(
       invariantWarnings.some((w) => w.includes('action "handleNameChange"') && w.includes('event="change"')),
     ).toBe(true);
+  });
+
+  it("separates upsert_web_page_hook/remove_web_page_hook from upsert_web_page_section, reads filtered slices from state.webPageSliceCache, and fast-paths single-slice direct edits", async () => {
+    // 1. Subagent tool separation: only sectionShell owns upsert_web_page_section
+    expect(WEBPAGE_SUBAGENT_CONFIGS.pageLocalHooks.tools.map((t) => t.name)).toContain(
+      "upsert_web_page_hook",
+    );
+    expect(WEBPAGE_SUBAGENT_CONFIGS.pageLocalHooks.tools.map((t) => t.name)).toContain(
+      "remove_web_page_hook",
+    );
+    expect(WEBPAGE_SUBAGENT_CONFIGS.pageLocalHooks.tools.map((t) => t.name)).not.toContain(
+      "upsert_web_page_section",
+    );
+    expect(WEBPAGE_SUBAGENT_CONFIGS.actionsAndEvents.tools.map((t) => t.name)).not.toContain(
+      "upsert_web_page_section",
+    );
+    expect(WEBPAGE_SUBAGENT_CONFIGS.sectionState.tools.map((t) => t.name)).not.toContain(
+      "upsert_web_page_section",
+    );
+    expect(WEBPAGE_SUBAGENT_CONFIGS.sectionShell.tools.map((t) => t.name)).toContain(
+      "upsert_web_page_section",
+    );
+
+    // 2. Shell-only upsert_web_page_section skips action-body generator LLM call
+    const sectionGen = getActionBodyGenerator("upsert_web_page_section")!;
+    expect(
+      sectionGen.hasRequiredStructure({
+        webPageNodeId: "page-login",
+        name: "Login Form",
+        renderMode: "client",
+      }),
+    ).toBe(true);
+
+    // 3. Dedicated upsert_web_page_hook and remove_web_page_hook preserve sibling actions/components
+    mockStore.nodes.set("page-login-hooks", {
+      nodeId: "page-login-hooks",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "/login",
+        route: "/login",
+        accessType: "public",
+        sections: [
+          {
+            id: "sec-login",
+            name: "Login Form",
+            renderMode: "client",
+            localHooks: [],
+            actions: [
+              {
+                id: "act-existing",
+                name: "handleEmailChange",
+                event: "change",
+                actionSteps: [],
+              },
+            ],
+            stateObjects: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    });
+
+    const addHookRes = JSON.parse(
+      String(
+        await upsertWebPageHookTool.invoke(
+          {
+            webPageNodeId: "page-login-hooks",
+            sectionId: "sec-login",
+            name: "isSubmitting",
+            hookType: "useState",
+            valueType: "boolean",
+            setterName: "setIsSubmitting",
+            initialValue: "false",
+          },
+          toolCfg,
+        ),
+      ),
+    );
+    expect(addHookRes.ok).toBe(true);
+    expect(addHookRes.hook.name).toBe("isSubmitting");
+    const updatedNodeAfterHook = mockStore.nodes.get("page-login-hooks")?.data as {
+      sections: Array<{ actions: unknown[]; localHooks: Array<{ name: string }> }>;
+    };
+    expect(updatedNodeAfterHook.sections[0]?.actions).toHaveLength(1);
+    expect(updatedNodeAfterHook.sections[0]?.localHooks.map((h) => h.name)).toEqual([
+      "isSubmitting",
+    ]);
+
+    const removeHookRes = JSON.parse(
+      String(
+        await removeWebPageHookTool.invoke(
+          {
+            webPageNodeId: "page-login-hooks",
+            sectionId: "sec-login",
+            hookName: "isSubmitting",
+          },
+          toolCfg,
+        ),
+      ),
+    );
+    expect(removeHookRes.ok).toBe(true);
+    const updatedNodeAfterRemove = mockStore.nodes.get("page-login-hooks")?.data as {
+      sections: Array<{ actions: unknown[]; localHooks: unknown[] }>;
+    };
+    expect(updatedNodeAfterRemove.sections[0]?.actions).toHaveLength(1);
+    expect(updatedNodeAfterRemove.sections[0]?.localHooks).toHaveLength(0);
+
+    // 4. planWebPageSubagents does NOT trigger routeAndAccess for adding a submit action on an existing /login page
+    expect(
+      planWebPageSubagents({
+        instruction: "shall we add a new action to submit the login form?",
+        liveCanvas: "### EXISTING CANVAS NODES (1)\n- **/login** [id: `page-login`, type: `webPage`]",
+      }),
+    ).toEqual(["actionsAndEvents"]);
+
+    // 5. State-backed webPageSliceCache serves filtered get_webpage_hooks & get_webpage_actions without touching Convex
+    const cachedSnapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "/login",
+            route: "/login",
+            accessType: "public",
+            zoneId: "public",
+            renderMode: "client",
+          },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+    const cacheCfg = {
+      configurable: {
+        state: makeBaseState({
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: cachedSnapshot,
+          canvasRevision: 7,
+          webPageSliceCache: {
+            "page-login": {
+              revision: 7,
+              slices: ["sections", "hooks", "actions", "componentBindings", "realtimeConnections"],
+              data: {
+                sections: [
+                  {
+                    id: "sec-login",
+                    name: "Login Form",
+                    renderMode: "client",
+                    localHooks: [
+                      { id: "hk-1", name: "email", hookType: "useState", setterName: "setEmail", valueType: "string" },
+                      { id: "hk-2", name: "password", hookType: "useState", setterName: "setPassword", valueType: "string" },
+                    ],
+                    actions: [
+                      { id: "act-1", name: "handleEmailChange", event: "change", actionSteps: [] },
+                    ],
+                    componentBindings: [],
+                    stateObjects: [],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      },
+    };
+    const cachedHookOut = await getWebPageHooksTool.invoke(
+      { webPageNodeId: "/login", names: ["email"] },
+      cacheCfg,
+    );
+    expect(cachedHookOut).toContain("Showing 1 of 2 hooks");
+    expect(cachedHookOut).toContain("email:useState");
+    expect(cachedHookOut).not.toContain("password:useState");
+
+    const cachedActionOut = await getWebPageActionsTool.invoke(
+      { webPageNodeId: "/login" },
+      cacheCfg,
+    );
+    expect(cachedActionOut).toContain("handleEmailChange");
+
+    // 6. Single-slice direct edit fast path skips planDirectCanvasEdit, WebPage Architect, and WebPage Verifier
+    let semanticCalls = 0;
+    const semanticLlm = {
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          semanticCalls += 1;
+          return { raw: new AIMessage("{}"), parsed: {} };
+        },
+      }),
+    } as unknown as SupportedChatModel;
+
+    let builderCalls = 0;
+    let capturedSystemPrompt = "";
+    const builderLlm = {
+      bindTools: () => ({
+        invoke: async (msgs: Array<{ content?: unknown }>) => {
+          builderCalls += 1;
+          capturedSystemPrompt = String(msgs[0]?.content ?? "");
+          if (builderCalls === 1) {
+            return new AIMessage({
+              content: "",
+              tool_calls: [
+                {
+                  id: "tc_submit_1",
+                  name: "upsert_web_page_action",
+                  args: {
+                    webPageNodeId: "page-login",
+                    sectionId: "sec-login",
+                    name: "handleSubmit",
+                    event: "submit",
+                    actionSteps: [{ type: "auth", authOperation: "signInWithEmail" }],
+                  },
+                },
+              ],
+            });
+          }
+          return new AIMessage("Added handleSubmit auth action to Login Form on /login.");
+        },
+      }),
+    } as unknown as SupportedChatModel;
+
+    const hydratedLoginSnapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          id: "auth-1",
+          nodeId: "auth-1",
+          type: "auth",
+          position: { x: 0, y: 0 },
+          data: { label: "BetterAuth" },
+        },
+        {
+          id: "webapp-1",
+          nodeId: "webapp-1",
+          type: "webApp",
+          position: { x: 200, y: 0 },
+          data: { label: "WebApp", authNodeId: "auth-1" },
+        },
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 400, y: 0 },
+          data: {
+            label: "/login",
+            route: "/login",
+            accessType: "public",
+            zoneId: "public",
+            renderMode: "client",
+            sections: [
+              {
+                id: "sec-login",
+                name: "Login Form",
+                renderMode: "client",
+                localHooks: [
+                  { id: "hk-1", name: "email", hookType: "useState", setterName: "setEmail", valueType: "string" },
+                ],
+                actions: [],
+                stateObjects: [],
+                componentBindings: [],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [
+        {
+          id: "e-auth",
+          edgeId: "e-auth",
+          source: "auth-1",
+          target: "webapp-1",
+          type: "connection",
+          sourceHandle: "auth-out",
+          targetHandle: "auth-in",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const { canvasAgent } = createCanvasBuilderNodes(builderLlm, semanticLlm);
+    const fastState = makeBaseState({
+      projectId: "",
+      convexUrl: "",
+      directCanvasEdit: true,
+      directEditDomains: ["webPage", "auth"],
+      canvasSnapshot: hydratedLoginSnapshot,
+      canvasRevision: 7,
+      canvasStateContext: formatCanvasState({
+        nodes: hydratedLoginSnapshot.rawNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: hydratedLoginSnapshot.rawEdges.map((e) => ({
+          id: e.edgeId,
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        })),
+        endpoints: [],
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      }),
+      referencedEntities: [
+        {
+          kind: "node",
+          id: "page-login",
+          nodeType: "webPage",
+          name: "/login",
+        },
+      ],
+      messages: [new HumanMessage("shall we add a new action to submit the login form?")],
+    });
+
+    const pass1 = await canvasAgent(fastState, {});
+    // Zero Architect / Planner LLM calls; compact index injected without dumping full hook definitions
+    expect(semanticCalls).toBe(0);
+    expect(builderCalls).toBe(1);
+    expect(capturedSystemPrompt).toContain("WebPage Actions & Events Subagent");
+    expect(capturedSystemPrompt).toContain('CACHED WEBPAGE SECTION INDEX');
+    expect(capturedSystemPrompt).toContain('id=sec-login');
+    const pass1Task =
+      "activeSpecialistTask" in pass1 ? pass1.activeSpecialistTask : undefined;
+    expect(pass1Task?.activeWebPageSubagent).toBe("actionsAndEvents");
+    expect(pass1Task?.webPageSubagentQueue).toEqual([]);
+
+    const pass2State = makeBaseState({
+      ...fastState,
+      ...pass1,
+      messages: [
+        ...fastState.messages,
+        ...(pass1.messages ?? []),
+        new ToolMessage({
+          tool_call_id: "tc_submit_1",
+          name: "upsert_web_page_action",
+          content: JSON.stringify({ ok: true, action: { id: "act-submit", name: "handleSubmit" } }),
+        }),
+      ],
+    });
+    const pass2 = await canvasAgent(pass2State, {});
+    expect(semanticCalls).toBe(0);
+    expect(builderCalls).toBe(2);
+    const pass2Task =
+      "activeSpecialistTask" in pass2 ? pass2.activeSpecialistTask : undefined;
+    expect(pass2Task).toBeNull();
+    expect(
+      shouldContinue(
+        makeBaseState({
+          ...pass2State,
+          ...pass2,
+          messages: [...pass2State.messages, ...(pass2.messages ?? [])],
+        }),
+      ),
+    ).toBe("__end__");
+  });
+
+  it("passes referenced actionStep/action IDs and pre-extracted target action details directly to actionsAndEvents without dumping sibling actions", async () => {
+    let capturedPrompt = "";
+    const builderLlm = {
+      bindTools: () => ({
+        invoke: async (msgs: Array<{ content?: unknown }>) => {
+          capturedPrompt = String(msgs[0]?.content ?? "");
+          return new AIMessage({
+            content: "",
+            tool_calls: [
+              {
+                id: "tc_step_edit",
+                name: "upsert_web_page_action",
+                args: {
+                  webPageNodeId: "page-login",
+                  sectionId: "sec-login",
+                  id: "act-submit",
+                  name: "handleSubmit",
+                  event: "submit",
+                  actionSteps: [{ type: "auth", authOperation: "signInWithEmail" }],
+                },
+              },
+            ],
+          });
+        },
+      }),
+    } as unknown as SupportedChatModel;
+
+    const semanticLlm = {
+      withStructuredOutput: () => ({
+        invoke: async () => ({ raw: new AIMessage("{}"), parsed: {} }),
+      }),
+    } as unknown as SupportedChatModel;
+
+    const snapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          id: "auth-1",
+          nodeId: "auth-1",
+          type: "auth",
+          position: { x: 0, y: 0 },
+          data: { label: "BetterAuth" },
+        },
+        {
+          id: "webapp-1",
+          nodeId: "webapp-1",
+          type: "webApp",
+          position: { x: 200, y: 0 },
+          data: { label: "WebApp", authNodeId: "auth-1" },
+        },
+        {
+          id: "page-login",
+          nodeId: "page-login",
+          type: "webPage",
+          position: { x: 400, y: 0 },
+          data: {
+            label: "/login",
+            route: "/login",
+            accessType: "public",
+            zoneId: "public",
+            renderMode: "client",
+            sections: [
+              {
+                id: "sec-login",
+                name: "Login Form",
+                renderMode: "client",
+                actions: [
+                  {
+                    id: "act-other",
+                    name: "handleEmailChange",
+                    event: "change",
+                    actionSteps: [{ id: "st-other", type: "hook_call", hookName: "email", order: 2 }],
+                  },
+                  {
+                    id: "act-submit",
+                    name: "handleSubmit",
+                    event: "submit",
+                    actionSteps: [{ id: "st-hook-1", type: "hook_call", hookName: "isSubmitting", order: 4 }],
+                  },
+                ],
+                stateObjects: [],
+                componentBindings: [],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [
+        {
+          id: "e-auth",
+          edgeId: "e-auth",
+          source: "auth-1",
+          target: "webapp-1",
+          type: "connection",
+          sourceHandle: "auth-out",
+          targetHandle: "auth-in",
+        },
+      ],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const { canvasAgent } = createCanvasBuilderNodes(builderLlm, semanticLlm);
+    await canvasAgent(
+      makeBaseState({
+        projectId: "",
+        convexUrl: "",
+        directCanvasEdit: true,
+        directEditDomains: ["webPage"],
+        canvasSnapshot: snapshot,
+        canvasRevision: 1,
+        canvasStateContext: formatCanvasState({
+          nodes: snapshot.rawNodes.map((n) => ({
+            id: n.nodeId,
+            nodeId: n.nodeId,
+            type: n.type,
+            data: n.data,
+            position: n.position,
+          })),
+          edges: snapshot.rawEdges.map((e) => ({
+            id: e.edgeId,
+            edgeId: e.edgeId,
+            source: e.source,
+            target: e.target,
+            type: e.type,
+            sourceHandle: e.sourceHandle,
+            targetHandle: e.targetHandle,
+          })),
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        }),
+        referencedEntities: [
+          {
+            kind: "subItem",
+            subKind: "actionStep",
+            id: "st-hook-1",
+            name: "1. hook_call",
+            path: "/login > Sections > Login Form > Actions > handleSubmit > Action Steps > 1. hook_call",
+            parentNodeId: "page-login",
+            parentNodeName: "/login",
+            parentNodeType: "webPage",
+            ancestorIds: ["sec-login", "act-submit"],
+          },
+        ],
+        messages: [
+          new HumanMessage(
+            "@/login:Sections:Login-Form:Actions:handleSubmit:Action-Steps:1-hook_call replace this step with auth signInWithEmail",
+          ),
+        ],
+      }),
+      {},
+    );
+
+    expect(capturedPrompt).toContain("USER-REFERENCED TARGET ENTITIES");
+    expect(capturedPrompt).toContain('id="st-hook-1"');
+    expect(capturedPrompt).toContain("REFERENCED WEBPAGE TARGET DETAILS");
+    expect(capturedPrompt).toContain('actionId="act-submit"');
+    expect(capturedPrompt).toContain("isSubmitting");
+    expect(capturedPrompt).not.toContain("st-other");
+    expect(capturedPrompt).not.toContain("act-other");
   });
 });

@@ -119,4 +119,147 @@ describe("frontendActionStepSchema", () => {
     });
     expect(valid.success).toBe(true);
   });
+
+  it("validates outputVariable, functionRef, and authNodeId fields emitted by WebPageEventConfig", () => {
+    const steps = [
+      {
+        id: "s-hook",
+        order: 1,
+        type: "hook_call",
+        hookNodeId: "hook-1",
+        hookCallMode: "call",
+        outputVariable: "hookResult",
+      },
+      {
+        id: "s-var",
+        order: 2,
+        type: "variable",
+        variableOperation: "declare",
+        declarationKind: "const",
+        outputVariable: "myVar",
+        variableSource: { kind: "literal", value: "hello" },
+      },
+      {
+        id: "s-ws",
+        order: 3,
+        type: "websocket_emit",
+        websocketNodeId: "ws-1",
+        websocketEmitterId: "em-1",
+        websocketEmitterName: "chat.send",
+        outputVariable: "wsEmitResult",
+        functionRef: {
+          name: "emitChatSend",
+          importPath: "@/lib/ws-emitters",
+          isGlobal: false,
+          inputSchema: [{ name: "text", type: "string", required: true }],
+        },
+        websocketBindings: [{ argName: "text", source: { kind: "literal", value: "hi" } }],
+      },
+      {
+        id: "s-rtc",
+        order: 4,
+        type: "webrtc_emit",
+        webrtcNodeId: "rtc-1",
+        webrtcEmitterId: "em-2",
+        webrtcEmitterName: "signal.offer",
+        outputVariable: "rtcEmitResult",
+        functionRef: {
+          name: "emitSignalOffer",
+          importPath: "@/lib/rtc-emitters",
+          isGlobal: false,
+        },
+      },
+      {
+        id: "s-auth",
+        order: 5,
+        type: "auth",
+        authNodeId: "auth-1",
+        authOperation: "signOut",
+        enableOnExecuting: true,
+        onExecutingSteps: [
+          {
+            id: "s-exec-1",
+            order: 1,
+            type: "hook_call",
+            hookNodeId: "local:section:sec-1",
+            hookName: "isLoading",
+            hookCallMode: "setter",
+            hookSetterName: "setIsLoading",
+            hookValueSource: { kind: "literal", value: "true" },
+          },
+        ],
+      },
+      {
+        id: "s-api",
+        order: 6,
+        type: "api_call",
+        serviceNodeId: "svc-1",
+        endpointId: "ep-1",
+        enableOnExecuting: true,
+        onExecutingSteps: [
+          {
+            id: "s-api-exec",
+            order: 1,
+            type: "hook_call",
+            hookNodeId: "local:section:sec-1",
+            hookName: "isLoading",
+            hookCallMode: "setter",
+            hookSetterName: "setIsLoading",
+            hookValueSource: { kind: "literal", value: "true" },
+          },
+        ],
+        enableOnSuccess: true,
+        onSuccessSteps: [
+          {
+            id: "s-api-ok",
+            order: 1,
+            type: "notification",
+            notifyType: "toast",
+            notifyLevel: "success",
+            notifyMessage: "Saved!",
+          },
+        ],
+        enableOnError: true,
+        onErrorSteps: [
+          {
+            id: "s-api-err",
+            order: 1,
+            type: "notification",
+            notifyType: "toast",
+            notifyLevel: "error",
+            notifyMessage: "Failed!",
+          },
+        ],
+      },
+      {
+        id: "s-try-api",
+        order: 7,
+        type: "try_catch",
+        trySteps: [
+          {
+            id: "s-try-1",
+            order: 1,
+            type: "api_call",
+            serviceNodeId: "svc-1",
+            endpointId: "ep-1",
+          },
+        ],
+        catchSteps: [
+          {
+            id: "s-catch-1",
+            order: 1,
+            type: "notification",
+            notifyType: "toast",
+            notifyLevel: "error",
+            notifyMessage: "Request failed",
+          },
+        ],
+      },
+    ];
+
+    for (const step of steps) {
+      const parsed = frontendActionStepSchema.safeParse(step);
+      expect(parsed.success).toBe(true);
+    }
+  });
 });

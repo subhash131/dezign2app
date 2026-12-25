@@ -2,6 +2,8 @@ import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import type { NodeLike, PageSection } from "@workspace/canvas";
+import type { CanvasContextReference } from "@workspace/types";
+import type { CachedWebPageSlices } from "../../../state";
 import type { FetchedCanvasElements, FetchedCanvasNode } from "../../../utils";
 
 export type WebPageSliceKind =
@@ -63,6 +65,7 @@ const COMPACT_SLICE_ITEM_LIMIT = 6;
 function buildHydratedDataFromDetails(
   existingData: Record<string, unknown>,
   details: RawWebPageDetailsResult,
+  include?: readonly WebPageSliceKind[],
 ): Record<string, unknown> {
   const rawSections = details.sections ?? [];
   const rawActions = details.actions ?? [];
@@ -80,51 +83,88 @@ function buildHydratedDataFromDetails(
     return existingData;
   }
 
+  const includeSet = include && include.length > 0 ? new Set(include) : null;
+  const hasActions = !includeSet || includeSet.has("actions");
+  const hasBindings = !includeSet || includeSet.has("componentBindings");
+  const hasHooks = !includeSet || includeSet.has("hooks");
+  const hasRealtime = !includeSet || includeSet.has("realtimeConnections");
+  const prevSections = Array.isArray(existingData.sections)
+    ? (existingData.sections as Array<Record<string, unknown>>)
+    : [];
+  const prevSecById = new Map(
+    prevSections
+      .filter((s) => typeof s.id === "string")
+      .map((s) => [String(s.id), s]),
+  );
+
   const sections = rawSections
     .slice()
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-    .map((sec) => ({
-      id: sec.sectionId,
-      name: sec.name,
-      order: sec.order,
-      renderMode: sec.renderMode,
-      loadStrategy: sec.loadStrategy,
-      description: sec.description,
-      uiPrompt: sec.uiPrompt,
-      title: sec.title,
-      libraries: sec.libraries,
-      stateObjects: sec.stateObjects,
-      hookRefs: sec.hookRefs,
-      separateUiAndCode: sec.separateUiAndCode,
-      actions: rawActions
-        .filter((a) => a.sectionId === sec.sectionId)
-        .map((a) => ({ ...a.data, id: a.actionId })),
-      componentBindings: rawBindings
-        .filter((b) => b.sectionId === sec.sectionId)
-        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-        .map((b) => ({ ...b.data, id: b.bindingId })),
-      localHooks: rawHooks
-        .filter((h) => h.scope === "section" && h.sectionId === sec.sectionId)
-        .map((h) => ({ ...h.data, id: h.hookId })),
-    }));
+    .map((sec) => {
+      const prevSec = prevSecById.get(sec.sectionId);
+      return {
+        id: sec.sectionId,
+        name: sec.name,
+        order: sec.order,
+        renderMode: sec.renderMode,
+        loadStrategy: sec.loadStrategy,
+        description: sec.description,
+        uiPrompt: sec.uiPrompt,
+        title: sec.title,
+        libraries: sec.libraries,
+        stateObjects: sec.stateObjects,
+        hookRefs: sec.hookRefs,
+        separateUiAndCode: sec.separateUiAndCode,
+        actions: hasActions
+          ? rawActions
+              .filter((a) => a.sectionId === sec.sectionId)
+              .map((a) => ({ ...a.data, id: a.actionId }))
+          : Array.isArray(prevSec?.actions)
+            ? prevSec.actions
+            : [],
+        componentBindings: hasBindings
+          ? rawBindings
+              .filter((b) => b.sectionId === sec.sectionId)
+              .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+              .map((b) => ({ ...b.data, id: b.bindingId }))
+          : Array.isArray(prevSec?.componentBindings)
+            ? prevSec.componentBindings
+            : [],
+        localHooks: hasHooks
+          ? rawHooks
+              .filter((h) => h.scope === "section" && h.sectionId === sec.sectionId)
+              .map((h) => ({ ...h.data, id: h.hookId }))
+          : Array.isArray(prevSec?.localHooks)
+            ? prevSec.localHooks
+            : [],
+      };
+    });
 
-  const pageEvents = rawActions
-    .filter((a) => !a.sectionId)
-    .map((a) => ({ ...a.data, id: a.actionId }));
-  const pageHooks = rawHooks
-    .filter((h) => h.scope === "page")
-    .map((h) => ({ ...h.data, id: h.hookId }));
-  const realtimeConnections = rawRealtime.map((r) => ({
-    ...r.data,
-    id: r.connectionId,
-  }));
+  const pageEvents = hasActions
+    ? rawActions
+        .filter((a) => !a.sectionId)
+        .map((a) => ({ ...a.data, id: a.actionId }))
+    : undefined;
+  const pageHooks = hasHooks
+    ? rawHooks
+        .filter((h) => h.scope === "page")
+        .map((h) => ({ ...h.data, id: h.hookId }))
+    : undefined;
+  const realtimeConnections = hasRealtime
+    ? rawRealtime.map((r) => ({
+        ...r.data,
+        id: r.connectionId,
+      }))
+    : undefined;
 
   return {
     ...existingData,
     ...(sections.length > 0 ? { sections } : {}),
-    ...(pageEvents.length > 0 ? { events: pageEvents } : {}),
-    ...(pageHooks.length > 0 ? { localHooks: pageHooks } : {}),
-    ...(realtimeConnections.length > 0 ? { realtimeConnections } : {}),
+    ...(pageEvents && pageEvents.length > 0 ? { events: pageEvents } : {}),
+    ...(pageHooks && pageHooks.length > 0 ? { localHooks: pageHooks } : {}),
+    ...(realtimeConnections && realtimeConnections.length > 0
+      ? { realtimeConnections }
+      : {}),
   };
 }
 
@@ -160,7 +200,7 @@ export async function loadHydratedWebPageData(params: {
     )) as RawWebPageDetailsResult | null;
 
     if (!details) return existingData;
-    return buildHydratedDataFromDetails(existingData, details);
+    return buildHydratedDataFromDetails(existingData, details, params.include);
   } catch {
     return existingData;
   }
@@ -426,9 +466,205 @@ export type WebPageToolSliceType =
   | "componentBindings"
   | "realtime";
 
+export const ALL_WEBPAGE_SLICE_KINDS: readonly WebPageSliceKind[] = [
+  "sections",
+  "actions",
+  "componentBindings",
+  "hooks",
+  "realtimeConnections",
+];
+
+/**
+ * Overlays valid cached WebPage slices onto an unhydrated snapshot in memory
+ * when `canvasRevision` matches, avoiding redundant Convex queries.
+ */
+export function applyWebPageSliceCacheToSnapshot(
+  snapshot: FetchedCanvasElements,
+  cache: Record<string, CachedWebPageSlices> | undefined,
+  currentRevision?: number,
+): FetchedCanvasElements {
+  if (!cache || Object.keys(cache).length === 0) return snapshot;
+  let changed = false;
+  const nextNodes = snapshot.rawNodes.map((n) => {
+    if (n.type !== "webPage") return n;
+    const entry = cache[n.nodeId];
+    if (!entry) return n;
+    if (
+      currentRevision !== undefined &&
+      entry.revision !== undefined &&
+      entry.revision !== currentRevision
+    ) {
+      return n;
+    }
+    changed = true;
+    return {
+      ...n,
+      data: {
+        ...(n.data ?? {}),
+        ...entry.data,
+      } as FetchedCanvasNode["data"],
+    };
+  });
+  return changed ? { ...snapshot, rawNodes: nextNodes } : snapshot;
+}
+
+/**
+ * Produces a minimal 1-line-per-page index of already-cached sections & item counts
+ * so orchestrators know exact `sectionId`s without dumping full slices into prompts.
+ */
+export function formatCompactWebPageCacheIndex(
+  snapshot: FetchedCanvasElements | undefined,
+  targetPageIds?: ReadonlySet<string>,
+): string {
+  if (!snapshot) return "";
+  const pages = snapshot.rawNodes.filter(
+    (n) =>
+      n.type === "webPage" &&
+      (!targetPageIds?.size || targetPageIds.has(n.nodeId)) &&
+      Array.isArray(n.data?.sections) &&
+      (n.data.sections as unknown[]).length > 0,
+  );
+  if (pages.length === 0) return "";
+  const lines = pages.map((p) => {
+    const label = String(p.data?.route || p.data?.label || p.nodeId);
+    const secs = (p.data?.sections as PageSection[]).map((s) => {
+      const h = (s.localHooks?.length ?? 0) + (s.hookRefs?.length ?? 0);
+      const a = s.actions?.length ?? 0;
+      const c = s.componentBindings?.length ?? 0;
+      const st = s.stateObjects?.length ?? 0;
+      return `"${s.name}"(id=${s.id}, hooks=${h}, actions=${a}, components=${c}, states=${st})`;
+    });
+    return `- ${label} (${p.nodeId}): sections=[${secs.join(", ")}]`;
+  });
+  return `\n\nCACHED WEBPAGE SECTION INDEX (fetch filtered items with \`get_webpage_*\` tools if needed):\n${lines.join("\n")}`;
+}
+
+/**
+ * Resolves ONLY the exact `@`-mentioned WebPage sub-items (section, action, actionStep,
+ * component, or state/hook) from the cached/hydrated snapshot so subagents receive exact IDs
+ * and current item config directly without calling `get_webpage_*` to search the whole page.
+ */
+export function formatReferencedWebPageSubItemDetails(
+  snapshot: FetchedCanvasElements | undefined,
+  referencedEntities: readonly CanvasContextReference[] | undefined,
+): string {
+  if (!snapshot || !referencedEntities || referencedEntities.length === 0) {
+    return "";
+  }
+  const webPagesById = new Map(
+    snapshot.rawNodes
+      .filter((n) => n.type === "webPage")
+      .map((n) => [n.nodeId, n]),
+  );
+  const blocks: string[] = [];
+
+  for (const ref of referencedEntities) {
+    if (ref.kind !== "subItem") continue;
+    const page = webPagesById.get(ref.parentNodeId);
+    if (!page) continue;
+    const sections = Array.isArray(page.data?.sections)
+      ? (page.data.sections as PageSection[])
+      : [];
+    if (sections.length === 0) continue;
+
+    const ancestorSet = new Set(ref.ancestorIds ?? []);
+    const candidateSections =
+      ref.subKind === "section"
+        ? sections.filter((s) => s.id === ref.id || s.name === ref.name)
+        : sections.some((s) => ancestorSet.has(s.id))
+          ? sections.filter((s) => ancestorSet.has(s.id))
+          : sections;
+
+    if (ref.subKind === "sectionAction" || ref.subKind === "actionStep") {
+      for (const sec of candidateSections) {
+        const actions = Array.isArray(sec.actions) ? sec.actions : [];
+        const matchedAction =
+          ref.subKind === "sectionAction"
+            ? actions.find((a) => a.id === ref.id || a.name === ref.name)
+            : actions.find(
+                (a) =>
+                  ancestorSet.has(a.id) ||
+                  (Array.isArray(a.actionSteps) &&
+                    a.actionSteps.some(
+                      (st) => (st as { id?: string }).id === ref.id,
+                    )),
+              );
+        if (!matchedAction) continue;
+        blocks.push(
+          `- Referenced Action on "${ref.parentNodeName}" (webPageNodeId="${ref.parentNodeId}", sectionId="${sec.id}", sectionName="${sec.name}", actionId="${matchedAction.id}", name="${matchedAction.name}", event="${matchedAction.event || "click"}"):\n  actionSteps=${JSON.stringify(matchedAction.actionSteps ?? [])}`,
+        );
+        break;
+      }
+      continue;
+    }
+
+    if (ref.subKind === "sectionComponent") {
+      for (const sec of candidateSections) {
+        const comps = Array.isArray(sec.componentBindings)
+          ? sec.componentBindings
+          : [];
+        const matchedComp = comps.find(
+          (c) => c.id === ref.id || c.name === ref.name,
+        );
+        if (!matchedComp) continue;
+        blocks.push(
+          `- Referenced Component on "${ref.parentNodeName}" (webPageNodeId="${ref.parentNodeId}", sectionId="${sec.id}", componentId="${matchedComp.id}"): ${JSON.stringify(matchedComp)}`,
+        );
+        break;
+      }
+      continue;
+    }
+
+    if (ref.subKind === "sectionState") {
+      for (const sec of candidateSections) {
+        const states = Array.isArray(sec.stateObjects) ? sec.stateObjects : [];
+        const matchedState = states.find(
+          (s) => s.id === ref.id || s.name === ref.name,
+        );
+        if (matchedState) {
+          blocks.push(
+            `- Referenced State on "${ref.parentNodeName}" (webPageNodeId="${ref.parentNodeId}", sectionId="${sec.id}", stateId="${matchedState.id}"): ${JSON.stringify(matchedState)}`,
+          );
+          break;
+        }
+        const hooks = Array.isArray(sec.localHooks) ? sec.localHooks : [];
+        const matchedHook = hooks.find(
+          (h) => h.id === ref.id || h.name === ref.name,
+        );
+        if (matchedHook) {
+          blocks.push(
+            `- Referenced Hook on "${ref.parentNodeName}" (webPageNodeId="${ref.parentNodeId}", sectionId="${sec.id}", hookId="${matchedHook.id}"): ${JSON.stringify(matchedHook)}`,
+          );
+          break;
+        }
+      }
+      continue;
+    }
+
+    if (ref.subKind === "section") {
+      const sec = candidateSections[0];
+      if (sec) {
+        const hookNames = (sec.localHooks ?? []).map((h) => `${h.name}(${h.id})`);
+        const actionNames = (sec.actions ?? []).map((a) => `${a.name}(${a.id})`);
+        const compNames = (sec.componentBindings ?? []).map(
+          (c) => `${c.name || c.componentType}(${c.id})`,
+        );
+        blocks.push(
+          `- Referenced Section "${sec.name}" (webPageNodeId="${ref.parentNodeId}", sectionId="${sec.id}"): hooks=[${hookNames.join(", ")}], actions=[${actionNames.join(", ")}], components=[${compNames.join(", ")}]`,
+        );
+      }
+    }
+  }
+
+  return blocks.length > 0
+    ? `\n\nREFERENCED WEBPAGE TARGET DETAILS (exact pre-resolved target IDs/config — edit directly without re-fetching all items):\n${blocks.join("\n")}`
+    : "";
+}
+
 /**
  * Fetches and formats ONLY the requested WebPage slice on demand with optional
- * item-level filtering and `includeAll` bypass.
+ * item-level filtering and `includeAll` bypass, reading from `state.webPageSliceCache`
+ * when `revision` matches and all needed slices are already cached.
  */
 export async function fetchAndFormatWebPageSlice(params: {
   convex: ConvexHttpClient | null;
@@ -436,6 +672,9 @@ export async function fetchAndFormatWebPageSlice(params: {
   node: FetchedCanvasNode | NodeLike;
   slice: WebPageToolSliceType;
   filter: WebPageSliceFilter;
+  cache?: Record<string, CachedWebPageSlices>;
+  revision?: number;
+  onHydrated?: (nodeId: string, entry: CachedWebPageSlices) => void;
 }): Promise<string> {
   const nid = "nodeId" in params.node ? params.node.nodeId : params.node.id;
   const rawData = (params.node.data ?? {}) as Record<string, unknown>;
@@ -451,14 +690,49 @@ export async function fetchAndFormatWebPageSlice(params: {
     componentBindings: ["sections", "componentBindings"],
     realtime: ["realtimeConnections"],
   };
+  const neededSlices = includeMap[params.slice];
+  const existingEntry = params.cache?.[nid];
+  const cacheRevisionMatches =
+    existingEntry !== undefined &&
+    (params.revision === undefined ||
+      existingEntry.revision === undefined ||
+      existingEntry.revision === params.revision);
+  const cacheHasAllSlices =
+    cacheRevisionMatches &&
+    neededSlices.every((s) => existingEntry.slices.includes(s));
 
-  const data = await loadHydratedWebPageData({
-    convex: params.convex,
-    projectId: params.projectId,
-    node: { nodeId: nid, type: params.node.type, data: rawData },
-    include: includeMap[params.slice],
-    sectionId: params.filter.includeAll ? undefined : params.filter.sectionId,
-  });
+  let data: Record<string, unknown>;
+  if (cacheHasAllSlices) {
+    data = { ...rawData, ...existingEntry.data };
+  } else {
+    const baseData = cacheRevisionMatches
+      ? { ...rawData, ...existingEntry.data }
+      : rawData;
+    data = await loadHydratedWebPageData({
+      convex: params.convex,
+      projectId: params.projectId,
+      node: { nodeId: nid, type: params.node.type, data: baseData },
+      include: neededSlices,
+      sectionId: params.filter.includeAll ? undefined : params.filter.sectionId,
+    });
+    if (
+      params.convex &&
+      params.projectId &&
+      (!params.filter.sectionId || params.filter.includeAll)
+    ) {
+      const mergedSlices = Array.from(
+        new Set([
+          ...(cacheRevisionMatches ? existingEntry.slices : []),
+          ...neededSlices,
+        ]),
+      );
+      params.onHydrated?.(nid, {
+        revision: params.revision,
+        slices: mergedSlices,
+        data,
+      });
+    }
+  }
 
   const sections = (Array.isArray(data.sections) ? data.sections : []) as PageSection[];
   const scopedSections = resolveFilteredSections(sections, params.filter);

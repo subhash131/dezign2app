@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { SupportedChatModel } from "../../llmFactory";
 import type { GraphAnnotation } from "../../state";
 import { ensureFreshCanvasSnapshot } from "../../canvasFreshness";
+import { applyWebPageSliceCacheToSnapshot } from "../gateway-and-auth/web-page/webPageReadHelpers";
 import { snapshotToCanvasRecords } from "../shared";
 import { BACKEND_LANGGRAPH_EDIT_GENERATORS } from "./backendLangGraphEditGenerators";
 import { EDGE_ACTION_BODY_GENERATORS } from "./edgeGenerators";
@@ -107,6 +108,7 @@ export async function expandToolCallsWithActionGenerators(opts: {
   }
 
   let snapshot = createEmptySnapshot();
+  let effectiveRevision = state.canvasRevision;
   if (state.projectId && state.convexUrl) {
     try {
       const fresh = await ensureFreshCanvasSnapshot(state, {
@@ -114,13 +116,21 @@ export async function expandToolCallsWithActionGenerators(opts: {
       });
       if (fresh.snapshot) {
         snapshot = fresh.snapshot;
+        effectiveRevision = fresh.revision ?? effectiveRevision;
       }
     } catch (err) {
       logger.warn(
         `[actionBodyGenerators] Failed to fetch canvas snapshot before generation: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+  } else if (state.canvasSnapshot) {
+    snapshot = state.canvasSnapshot;
   }
+  snapshot = applyWebPageSliceCacheToSnapshot(
+    snapshot,
+    state.webPageSliceCache,
+    effectiveRevision,
+  );
 
   const { nodes, edges } = snapshotToCanvasRecords(snapshot);
   const endpoints = snapshot.endpoints.map((ep) => ({

@@ -84,6 +84,7 @@ export function resolveWebSocketEmitImports(
       }
       if (s.thenSteps) collectFromSteps(s.thenSteps);
       if (s.elseSteps) collectFromSteps(s.elseSteps);
+      if (s.onExecutingSteps) collectFromSteps(s.onExecutingSteps);
       if (s.onSuccessSteps) collectFromSteps(s.onSuccessSteps);
       if (s.onErrorSteps) collectFromSteps(s.onErrorSteps);
     }

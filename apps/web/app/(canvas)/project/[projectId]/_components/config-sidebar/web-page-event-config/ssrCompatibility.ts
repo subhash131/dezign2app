@@ -180,6 +180,9 @@ function collectStepBlockers(
         }
       }
     }
+    if (Array.isArray(step.onExecutingSteps) && step.onExecutingSteps.length > 0) {
+      collectStepBlockers(step.onExecutingSteps, blockers, seenKeys);
+    }
     if (Array.isArray(step.onSuccessSteps) && step.onSuccessSteps.length > 0) {
       collectStepBlockers(step.onSuccessSteps, blockers, seenKeys);
     }

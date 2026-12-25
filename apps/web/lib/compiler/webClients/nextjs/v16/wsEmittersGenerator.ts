@@ -65,6 +65,7 @@ function collectWebPageWsEmitSteps(
     }
     if (s.thenSteps) collectWebPageWsEmitSteps(s.thenSteps, acc);
     if (s.elseSteps) collectWebPageWsEmitSteps(s.elseSteps, acc);
+    if (s.onExecutingSteps) collectWebPageWsEmitSteps(s.onExecutingSteps, acc);
     if (s.onSuccessSteps) collectWebPageWsEmitSteps(s.onSuccessSteps, acc);
     if (s.onErrorSteps) collectWebPageWsEmitSteps(s.onErrorSteps, acc);
   }

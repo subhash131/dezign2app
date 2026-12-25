@@ -440,12 +440,17 @@ export function matchedMentionsToContextReferences(
     const ancestorIdSet = new Set<string>();
     for (const p of m.resolvedParts.slice(0, -1)) {
       const candidate =
-        p.meta?.endpointId || p.meta?.eventId || p.meta?.sectionId || p.id;
+        p.meta?.actionId ||
+        p.meta?.endpointId ||
+        p.meta?.eventId ||
+        p.meta?.hookId ||
+        p.meta?.sectionId ||
+        (p.kind !== "section" ? p.id : undefined);
       if (candidate && candidate !== lastPart.id) {
         ancestorIdSet.add(candidate);
       }
     }
-    for (const metaKey of ["endpointId", "eventId", "sectionId", "actionId"] as const) {
+    for (const metaKey of ["sectionId", "actionId", "endpointId", "eventId", "hookId"] as const) {
       const val = mergedMeta[metaKey];
       if (val && val !== lastPart.id) {
         ancestorIdSet.add(val);
@@ -456,7 +461,7 @@ export function matchedMentionsToContextReferences(
     refs.push({
       kind: "subItem",
       subKind: mapMentionPartKindToSubKind(lastPart.kind),
-      id: lastPart.id,
+      id: lastPart.meta?.stepId || lastPart.id,
       name: lastPart.label,
       path: [m.node.label, ...m.resolvedParts.map((p) => p.label)].join(" > "),
       parentNodeId: m.node.nodeId,

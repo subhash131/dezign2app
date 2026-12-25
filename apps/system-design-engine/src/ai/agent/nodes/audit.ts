@@ -1223,7 +1223,7 @@ export function auditCanvasInvariants(
 }
 
 const WEBPAGE_OR_AUTH_TOOL_RE =
-  /^(?:upsert_web_page|upsert_web_page_section|add_web_page_action|upsert_web_page_action|remove_web_page_action|rename_web_page_action|upsert_web_page_component|remove_web_page_component|upsert_web_page_state|upsert_custom_hook|connect_hook_edge|design_web_app_and_pages|upsert_web_app|manage_web_app_zone|connect_web_page_to_zone|configure_auth|upsert_auth_node|upsert_payments_node|upsert_email_node)$/;
+  /^(?:upsert_web_page|upsert_web_page_section|add_web_page_action|upsert_web_page_action|remove_web_page_action|rename_web_page_action|upsert_web_page_hook|remove_web_page_hook|upsert_web_page_component|remove_web_page_component|upsert_web_page_state|upsert_custom_hook|connect_hook_edge|design_web_app_and_pages|upsert_web_app|manage_web_app_zone|connect_web_page_to_zone|configure_auth|upsert_auth_node|upsert_payments_node|upsert_email_node)$/;
 
 export function filterAuditWarningsForDirectEdit(
   warnings: string[],

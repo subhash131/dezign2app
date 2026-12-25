@@ -677,4 +677,127 @@ describe("compileAuthActionStep - authStepResolver & event templates", () => {
     expect(code).toContain("const routeParams = useParams();");
     expect(code).toContain('await authClient.organization.setActive({ organizationId: String(routeParams?.["orgId"]) });');
   });
+
+  it("renders onExecutingSteps before authClient call and wires toast/hook dependencies", () => {
+    const code = generateSimpleButtonEventTemplate({
+      componentName: "SignInButton",
+      eventName: "SignIn",
+      eventType: "click",
+      url: "",
+      upperMethod: "POST",
+      typeDefs: ["export interface SignInButtonProps { onTrigger?: () => void; }"],
+      actionSteps: [
+        {
+          id: "step-auth",
+          order: 1,
+          type: "auth",
+          authOperation: "signOut",
+          enableOnExecuting: true,
+          onExecutingSteps: [
+            {
+              id: "exec-1",
+              order: 1,
+              type: "hook_call",
+              hookNodeId: "local:section:sec-1",
+              hookName: "isLoading",
+              hookCallMode: "setter",
+              hookSetterName: "setIsLoading",
+              hookValueSource: { kind: "literal", value: "true" },
+            },
+            {
+              id: "exec-2",
+              order: 2,
+              type: "notification",
+              notifyType: "toast",
+              notifyLevel: "info",
+              notifyMessage: "Signing out...",
+            },
+          ],
+          enableOnSuccess: true,
+          onSuccessSteps: [
+            {
+              id: "ok-1",
+              order: 1,
+              type: "navigation",
+              targetRoute: "/login",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(code).toContain('import { toast } from "sonner";');
+    const execIdx = code.indexOf("setIsLoading(");
+    const toastIdx = code.indexOf('toast.info("Signing out...");');
+    const callIdx = code.indexOf("await authClient.signOut();");
+    const navIdx = code.indexOf('router.push("/login");');
+    expect(execIdx).toBeGreaterThan(-1);
+    expect(toastIdx).toBeGreaterThan(execIdx);
+    expect(callIdx).toBeGreaterThan(toastIdx);
+    expect(navIdx).toBeGreaterThan(callIdx);
+  });
+
+  it("renders api_call onExecutingSteps, onSuccessSteps, and onErrorSteps around executeApiAction", () => {
+    const code = generateSimpleButtonEventTemplate({
+      componentName: "SaveOrderButton",
+      eventName: "SaveOrder",
+      eventType: "click",
+      url: "http://localhost:3001/orders",
+      upperMethod: "POST",
+      typeDefs: ["export interface SaveOrderButtonProps { onTrigger?: () => void; }"],
+      actionSteps: [
+        {
+          id: "step-api",
+          order: 1,
+          type: "api_call",
+          serviceNodeId: "svc-1",
+          endpointId: "ep-1",
+          enableOnExecuting: true,
+          onExecutingSteps: [
+            {
+              id: "api-exec-1",
+              order: 1,
+              type: "hook_call",
+              hookNodeId: "local:section:sec-1",
+              hookName: "isSaving",
+              hookCallMode: "setter",
+              hookSetterName: "setIsSaving",
+              hookValueSource: { kind: "literal", value: "true" },
+            },
+          ],
+          enableOnSuccess: true,
+          onSuccessSteps: [
+            {
+              id: "api-ok-1",
+              order: 1,
+              type: "notification",
+              notifyType: "toast",
+              notifyLevel: "success",
+              notifyMessage: "Order saved",
+            },
+          ],
+          enableOnError: true,
+          onErrorSteps: [
+            {
+              id: "api-err-1",
+              order: 1,
+              type: "notification",
+              notifyType: "toast",
+              notifyLevel: "error",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(code).toContain('import { toast } from "sonner";');
+    const execIdx = code.indexOf('setIsSaving("true");');
+    const callIdx = code.indexOf("const result = await executeApiAction");
+    const errIdx = code.indexOf("if (result?.error || (typeof result?.status === \"number\" && result.status >= 400))");
+    const okIdx = code.indexOf('toast.success("Order saved");');
+    expect(execIdx).toBeGreaterThan(-1);
+    expect(callIdx).toBeGreaterThan(execIdx);
+    expect(errIdx).toBeGreaterThan(callIdx);
+    expect(okIdx).toBeGreaterThan(errIdx);
+  });
 });

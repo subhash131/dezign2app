@@ -1712,14 +1712,15 @@ export function buildComponentConflictClarificationPrompt(
     const separateNote = analysis.existingLabel
       ? ` (separate from \`${analysis.existingLabel}\`)`
       : "";
-    return `You are a concise Dezign2App assistant helping add ONE new ${noun}${separateNote}.
+    return `You are a concise Dezign2App assistant proposing a plan to add ONE new ${noun}${separateNote}.
 User request so far: "${analysis.userHint}".
-Do NOT create the ${noun} yet and do NOT show a full-app discovery checklist.
-Ask clearly and concisely for:
-1. What **distinct name** this new ${noun} should have, and
-2. Any specific fields, columns, topics, buckets, or configuration it should include?
+Do NOT create the ${noun} yet, do NOT show a full-app discovery checklist, and NEVER ask open-ended requirement questions.
+Instead, draft a concrete **### Proposed Plan** proposing:
+- A clean **distinct name** for this new ${noun}
+- Sensible default fields, columns, topics, buckets, or configuration inferred from "${analysis.userHint}"
+Note briefly that they can adjust the name or fields, and end with: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must include \`distinct name\` and a \`?\`).`;
+Reply in plain markdown text only (must include \`distinct name\`, \`### Proposed Plan\`, and a \`?\`).`;
   }
 
   if (analysis.status === "existing_component_conflict") {
@@ -1730,18 +1731,16 @@ Reply in plain markdown text only (must include \`distinct name\` and a \`?\`).`
         : `a matching component **already exists** on the canvas: ${analysis.matchSummary}${reasonNote}`;
     const informLine =
       analysis.matchKind === "similar"
-        ? `1. That a similar component (${analysis.matchSummary}) is already on the canvas${reasonNote}.`
-        : `1. That ${analysis.matchSummary} already exists on the canvas${reasonNote}.`;
+        ? `1. Inform the user that a similar component (${analysis.matchSummary}) is already on the canvas${reasonNote}.`
+        : `1. Inform the user that ${analysis.matchSummary} already exists on the canvas${reasonNote}.`;
     return `You are a concise Dezign2App assistant.
 The user asked ("${analysis.userHint}"), and ${introPhrase}.
 Do NOT create a duplicate component or modify anything yet, and do NOT bring up unrelated full-system specs.
-Inform the user clearly:
 ${informLine}
-2. Ask for clarity on whether they would like to:
-   - **Edit/update the existing one** (\`${analysis.existingLabel}\`) — and what endpoints, actions, fields, or config to change/add, OR
-   - **Add a new separate one** — and what distinct name/route it should use.
+2. Propose a concrete **### Proposed Plan** recommending updating/extending the existing component (\`${analysis.existingLabel}\`) in place with the requested changes (while noting they can instead ask to create a separate component with a distinct name/route).
+3. End with: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must mention that a same/similar component already exists and include a \`?\`).`;
+Reply in plain markdown text only (must mention that a same/similar component already exists, include \`### Proposed Plan\`, and include a \`?\`).`;
   }
 
   if (analysis.status === "needs_transformer_details") {
@@ -1750,27 +1749,25 @@ Reply in plain markdown text only (must mention that a same/similar component al
     );
     const existingTransformerNote =
       existingTransformers.length > 0
-        ? `\nExisting transformers on the canvas you can reuse/import: ${existingTransformers
+        ? `\nExisting transformers on the canvas that could be reused/imported: ${existingTransformers
             .map((t) => `\`${t.functionName || t.label}\` (\`${t.id}\`)`)
             .join(", ")}.`
         : "\n(No other transformers currently exist on the canvas.)";
     const trTitle = analysis.targetLabel
       ? `transformer "${analysis.targetLabel}"`
       : "this new transformer";
-    const nameAsk = analysis.needsDistinctName
-      ? "1. **Transformer name**: What distinct `functionName` / label should this new transformer have?\n"
-      : "";
-    const offset = analysis.needsDistinctName ? 1 : 0;
-    return `You are a concise Dezign2App assistant helping configure ONE Transformer node (${trTitle}).
+    return `You are a concise Dezign2App assistant proposing a plan to configure ONE Transformer node (${trTitle}).
 User request so far: "${analysis.userHint}".
-Do NOT create the transformer node yet, do NOT install packages yet, and do NOT show a full-app discovery checklist.
-Before creating ${trTitle}, ask clearly and concisely for:
-${nameAsk}${1 + offset}. **External packages & imports OR reuse another transformer**: Should this transformer install any external npm package(s) and import a function/symbol from it (e.g. \`uuid\` -> \`v4\`, or \`nanoid\`), use built-in APIs with no external package (e.g. \`crypto.randomUUID()\`), OR reuse/import another transformer?${existingTransformerNote}
-${2 + offset}. **Input variables**: What input variables/parameters (name, type, required) should it accept (or none)?
-${3 + offset}. **Logic**: What transformation logic should it run (how should it compute the result)?
-${4 + offset}. **Output variables**: What output variable(s) (name, type) should it return?
+Do NOT create the transformer node yet, do NOT install packages yet, and NEVER ask the user to write detailed specs.
+Instead, draft a concrete **### Proposed Plan** using sensible defaults covering:
+- **Transformer name**: ${analysis.needsDistinctName ? "a clean distinct `functionName` / label" : `\`${analysis.targetLabel || "proposed name"}\``}
+- **External npm package / imports OR reuse/import another transformer**: recommend either built-in APIs (e.g. \`crypto.randomUUID()\`) or a standard npm package (e.g. \`uuid\` -> import a function like \`v4\`) or reusing an existing transformer${existingTransformerNote}
+- **Input variables**: recommended parameters (name, type) or none
+- **Logic**: concise transformation logic
+- **Output variables**: recommended return field(s) (name, type)
+Note briefly that they can ask to change the package, inputs, logic, or outputs, and end with: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must explicitly ask for external packages to install / function to import or reusing another transformer, input variables, logic, output variables, and include a \`?\`).`;
+Reply in plain markdown text only (must explicitly cover external npm package / import a function or reuse/import another transformer, input variables, logic, output variables, \`### Proposed Plan\`, and include a \`?\`).`;
   }
 
   const hasAuth = Boolean(canvasStateContext && /type:\s*`?auth`?/i.test(canvasStateContext));
@@ -1779,19 +1776,17 @@ Reply in plain markdown text only (must explicitly ask for external packages to 
     const svcTitle = analysis.targetLabel
       ? `service "${analysis.targetLabel}"`
       : "this new service node";
-    const nameAsk = analysis.needsDistinctName
-      ? "1. **Service name**: What distinct name should this new service have?\n"
-      : "";
-    const offset = analysis.needsDistinctName ? 1 : 0;
-    return `You are a concise Dezign2App assistant helping configure ONE Service node (${svcTitle}).
+    return `You are a concise Dezign2App assistant proposing a plan to configure ONE Service node (${svcTitle}).
 User request so far: "${analysis.userHint}".
-Do NOT create the service node or invent endpoints/config yet, and do NOT show a full-app discovery checklist.
-Before creating ${svcTitle}, ask clearly and concisely for:
-${nameAsk}${1 + offset}. **Endpoints & actions**: Which endpoints (\`METHOD /path\`, e.g. \`GET /items\`, \`POST /items\`) should this service expose, what **detailed action** each endpoint should perform (DB/cache/validation/external calls), and whether each route is **protected** or **public**?
-${2 + offset}. **Events & integrations**: Should it consume or publish background events (e.g. Kafka/webhooks), or enable **WebSocket / SSE**?
-${3 + offset}. **Server config**: Any preferred TypeScript runtime/framework (\`Express.js\` or \`Next.js API\`), HTTP **port** (e.g. \`3001\`), **CORS / allowed origins**, **rate limit**, **gRPC inter-service**, or \`.env\` variables (or confirm if defaults are fine)?
+Do NOT create the service node yet, do NOT show a full-app discovery checklist, and NEVER ask open-ended requirement questions.
+Instead, draft a concrete **### Proposed Plan** using sensible defaults covering:
+- **Service name**: ${analysis.needsDistinctName ? "a clean distinct service name" : `\`${analysis.targetLabel || "proposed service"}\``}
+- **Endpoints & actions**: concrete \`METHOD /path\` routes with **protected** vs **public** access and step-by-step **actions** (DB/cache/validation)
+- **Events & integrations**: whether Kafka/webhooks/WebSocket/SSE are included
+- **Server config**: \`Express.js\` TypeScript runtime, default HTTP port (e.g. \`3001\`), CORS, and rate-limit defaults
+Note briefly that they can modify any endpoint, access rule, or config, and end with: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must mention endpoints, actions, server config, and include a \`?\`).`;
+Reply in plain markdown text only (must mention endpoints, actions, server config, \`### Proposed Plan\`, and include a \`?\`).`;
   }
 
   const epLabel = [analysis.method, analysis.route].filter(Boolean).join(" ") || "this endpoint";
@@ -1800,17 +1795,18 @@ Reply in plain markdown text only (must mention endpoints, actions, server confi
     : "Note: No Auth node is on the canvas yet (choosing a protected route will ensure auth protection is wired).";
 
   const askVisibilityBlock = analysis.missingVisibility
-    ? `1. **Route access (protected vs public)**: Should \`${epLabel}\` be **public** (no authentication required) or **protected** (requires auth — e.g. any signed-in user, specific roles, org members, or paid plan)?\n`
+    ? `- **Route access (protected vs public)**: recommend **protected** (or **public** if clearly public like health/catalog) and explain why\n`
     : "";
   const askActionBlock = analysis.missingAction
-    ? `${analysis.missingVisibility ? "2" : "1"}. **Detailed action & logic**: What exact step-by-step action should \`${epLabel}\` perform (request params/body validation, DB reads/writes, Redis caching, background events, external API calls, and response payload)?${analysis.route ? "" : " (Also confirm the HTTP method & route path, e.g. `POST /...`, and target service if not yet clear.)"}\n`
+    ? `- **Detailed action & logic**: concrete step-by-step pipeline (validation, auth verification if protected, DB reads/writes, caching/events, response payload)${analysis.route ? "" : " (also propose the HTTP method & route path, e.g. `POST /...`, and target service)"}\n`
     : "";
 
-  return `You are a concise Dezign2App assistant helping configure ONE backend API endpoint (\`${epLabel}\`).
+  return `You are a concise Dezign2App assistant proposing a plan to configure ONE backend API endpoint (\`${epLabel}\`).
 User request so far: "${analysis.userHint}".
-Do NOT create the endpoint yet and do NOT show a full-app discovery checklist.
-Ask clearly and concisely ONLY about what is missing:
+Do NOT create the endpoint yet, do NOT show a full-app discovery checklist, and NEVER ask the user to supply detailed specs from scratch.
+Instead, draft a concrete **### Proposed Plan** using sensible defaults covering what is needed:
 ${askVisibilityBlock}${askActionBlock}${authNote}
+Note briefly that they can adjust the access level, route, or pipeline steps, and end with: **Would you like me to proceed this way?**
 
-Reply in plain markdown text only (must include a \`?\`).`;
+Reply in plain markdown text only (must include \`### Proposed Plan\` and a \`?\`).`;
 }
