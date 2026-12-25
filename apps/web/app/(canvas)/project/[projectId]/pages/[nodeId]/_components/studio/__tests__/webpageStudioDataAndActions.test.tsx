@@ -612,7 +612,9 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
     expect(screen.queryByTestId("overlay-hover-single-desktop-btn-a")).toBeNull();
 
     fireEvent.mouseEnter(heroOption);
-    expect(await screen.findByTestId("overlay-hover-single-desktop-btn-a")).toBeInTheDocument();
+    const hoverOverlay = await screen.findByTestId("overlay-hover-single-desktop-btn-a");
+    expect(hoverOverlay).toBeInTheDocument();
+    expect(hoverOverlay.className).toContain("border-emerald-500");
 
     fireEvent.mouseLeave(heroOption);
     expect(screen.queryByTestId("overlay-hover-single-desktop-btn-a")).toBeNull();

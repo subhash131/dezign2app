@@ -23,6 +23,7 @@ export interface StudioEditorOverlayProps {
   dropTarget?: StudioDropTarget | null;
   hoveredLabel?: string | null;
   hoverProminent?: boolean;
+  hoverTone?: "violet" | "emerald";
   visible?: boolean;
   onStartResize?: (
     e: React.MouseEvent,
@@ -128,6 +129,7 @@ export function StudioEditorOverlay({
   dropTarget = null,
   hoveredLabel,
   hoverProminent = false,
+  hoverTone = "violet",
   visible = true,
   onStartResize,
   onResetSizeAxis,
@@ -205,7 +207,9 @@ export function StudioEditorOverlay({
           }}
           className={
             hoverProminent
-              ? "absolute top-0 left-0 border-2 border-violet-500 bg-violet-500/10 shadow-[0_0_0_1px_rgba(139,92,246,0.35),0_0_14px_rgba(139,92,246,0.3)] transition-[transform,width,height] duration-75"
+              ? hoverTone === "emerald"
+                ? "absolute top-0 left-0 border-2 border-emerald-500 bg-emerald-500/15 shadow-[0_0_0_1px_rgba(16,185,129,0.45),0_0_16px_rgba(16,185,129,0.35)] transition-[transform,width,height] duration-75"
+                : "absolute top-0 left-0 border-2 border-violet-500 bg-violet-500/10 shadow-[0_0_0_1px_rgba(139,92,246,0.35),0_0_14px_rgba(139,92,246,0.3)] transition-[transform,width,height] duration-75"
               : "absolute top-0 left-0 border border-violet-400/80 bg-violet-500/5"
           }
         >
@@ -213,7 +217,9 @@ export function StudioEditorOverlay({
             <div
               className={
                 hoverProminent
-                  ? "absolute left-0 px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
+                  ? hoverTone === "emerald"
+                    ? "absolute left-0 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
+                    : "absolute left-0 px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
                   : "absolute left-0 px-1 py-0.5 rounded bg-violet-500/90 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
               }
               style={{

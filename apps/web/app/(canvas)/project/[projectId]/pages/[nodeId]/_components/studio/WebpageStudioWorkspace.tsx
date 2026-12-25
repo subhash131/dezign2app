@@ -475,6 +475,7 @@ export function WebpageStudioWorkspace({
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}
           externalHoveredNodeId={hoveredMappingNodeId ?? highlightedNodeId}
+          externalHoverTone={hoveredMappingNodeId ? "emerald" : "violet"}
           activeOverlayNodeId={activeOverlayNodeId}
           viewport={preview.viewport}
           darkPreview={preview.darkPreview}

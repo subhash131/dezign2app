@@ -88,6 +88,7 @@ export interface StudioDesignStageProps {
   selectedNodeId: string | null;
   selectedNodeIds?: string[];
   externalHoveredNodeId?: string | null;
+  externalHoverTone?: "violet" | "emerald";
   activeOverlayNodeId: string | null;
   viewport: StudioBreakpoint;
   darkPreview: boolean;
@@ -166,6 +167,7 @@ export function StudioDesignStage({
   selectedNodeId,
   selectedNodeIds,
   externalHoveredNodeId = null,
+  externalHoverTone = "violet",
   activeOverlayNodeId,
   viewport,
   darkPreview,
@@ -384,6 +386,7 @@ export function StudioDesignStage({
       selectedNodeId,
       selectedNodeIds: effectiveSelectedIds,
       hoveredTarget: effectiveHoveredTarget,
+      allowHoverOnSelected: Boolean(externalHoveredNodeId && externalHoverTone === "emerald"),
       enabled: !devicePreview,
       layoutDeps: [
         studioRoot,
@@ -1897,6 +1900,7 @@ export function StudioDesignStage({
               dropTarget={dropTarget}
               hoveredLabel={hoveredStudioNode ? hoveredStudioNode.label || hoveredStudioNode.name : null}
               hoverProminent={Boolean(externalHoveredNodeId)}
+              hoverTone={externalHoveredNodeId ? externalHoverTone : "violet"}
               visible={!overlayNode && !devicePreview}
               onStartResize={handleStartResize}
               onResetSizeAxis={handleResetSizeAxis}
