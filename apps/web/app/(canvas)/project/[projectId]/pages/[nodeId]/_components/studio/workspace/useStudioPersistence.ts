@@ -545,7 +545,7 @@ export function useStudioPersistence({
         ? storeNode!.data.sections
         : activeSections;
 
-      const targetSecId = resolveTargetSectionIdForSelection();
+      const targetSecId = opt.targetSectionId || resolveTargetSectionIdForSelection();
       const ensuredSections: PageSection[] =
         baseSections.length > 0
           ? baseSections

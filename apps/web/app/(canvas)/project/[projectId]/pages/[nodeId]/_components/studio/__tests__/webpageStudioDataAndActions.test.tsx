@@ -100,9 +100,13 @@ vi.mock("@workspace/ui/components/select", () => {
       const { value } = React.useContext(SelectCtx);
       return <span>{value || placeholder || ""}</span>;
     },
-    SelectContent: ({ children }: { children: React.ReactNode }) => (
-      <div>{children}</div>
-    ),
+    SelectContent: ({
+      children,
+      onMouseLeave,
+    }: {
+      children: React.ReactNode;
+      onMouseLeave?: React.MouseEventHandler<HTMLDivElement>;
+    }) => <div onMouseLeave={onMouseLeave}>{children}</div>,
     SelectGroup: ({ children }: { children: React.ReactNode }) => (
       <div>{children}</div>
     ),
@@ -112,9 +116,17 @@ vi.mock("@workspace/ui/components/select", () => {
     SelectItem: ({
       value,
       children,
+      onMouseEnter,
+      onMouseLeave,
+      onPointerEnter,
+      onFocus,
     }: {
       value: string;
       children: React.ReactNode;
+      onMouseEnter?: React.MouseEventHandler<HTMLButtonElement>;
+      onMouseLeave?: React.MouseEventHandler<HTMLButtonElement>;
+      onPointerEnter?: React.PointerEventHandler<HTMLButtonElement>;
+      onFocus?: React.FocusEventHandler<HTMLButtonElement>;
     }) => {
       const { onValueChange } = React.useContext(SelectCtx);
       return (
@@ -122,6 +134,10 @@ vi.mock("@workspace/ui/components/select", () => {
           type="button"
           role="option"
           onClick={() => onValueChange?.(value)}
+          onMouseEnter={onMouseEnter}
+          onMouseLeave={onMouseLeave}
+          onPointerEnter={onPointerEnter}
+          onFocus={onFocus}
         >
           {children}
         </button>
@@ -421,17 +437,112 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
     fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
     expect(within(rightSidebar).getByText("formInputVal")).toBeInTheDocument();
     expect(within(rightSidebar).queryByText("heroTitle")).toBeNull();
-    expect(within(rightSidebar).getByLabelText("Map email to prop")).not.toBeDisabled();
 
-    const heroBtn = container.querySelector('[data-brick-id="btn-a"]');
-    expect(heroBtn).not.toBeNull();
-    fireEvent.click(heroBtn!);
+    // `formInputVal` element dropdown is scoped to Form Section (includes EmailInput, excludes HeroBtn)
+    fireEvent.click(within(rightSidebar).getByLabelText("Add mapping for formInputVal"));
+    const formElPickerWrap = within(rightSidebar)
+      .getByLabelText("Select element for formInputVal")
+      .parentElement!;
+    expect(within(formElPickerWrap).getByRole("option", { name: /Email/i })).toBeInTheDocument();
+    expect(within(formElPickerWrap).queryByRole("option", { name: /HeroBtn/i })).toBeNull();
 
-    expect(within(rightSidebar).getByLabelText("Map formInputVal to prop")).toBeDisabled();
-    expect(within(rightSidebar).getByLabelText("Map email to prop")).not.toBeDisabled();
+    // Global Zustand `email` element dropdown includes elements from all sections
+    fireEvent.click(within(rightSidebar).getByLabelText("Add mapping for email"));
+    const storeElPickerWrap = within(rightSidebar)
+      .getByLabelText("Select element for email")
+      .parentElement!;
+    expect(within(storeElPickerWrap).getByRole("option", { name: /Email\s*<input>/i })).toBeInTheDocument();
+    expect(within(storeElPickerWrap).getByRole("option", { name: /Hero\s*<button>/i })).toBeInTheDocument();
   });
 
-  it("maps and unmaps state variables to specific props and binds/unbinds matching actions", () => {
+  it("maps and unmaps state variables and actions via the 3-step mapping flow (+ -> element -> prop)", () => {
+    const { pageNode, storeNode } = makeTwoSectionNodes();
+    useBackendCanvasStore.setState({
+      nodes: [pageNode, storeNode],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+
+    render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={pageNode}
+        webAppNode={null}
+        allNodes={[pageNode, storeNode]}
+        allEdges={[]}
+        outputDir=""
+      />,
+    );
+
+    const rightSidebar = screen.getByTestId("studio-right-sidebar");
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+
+    // Switch to Form Section so `formInputVal` and `onFormChange` are visible without clicking canvas
+    fireEvent.click(within(rightSidebar).getByRole("option", { name: "Form Section" }));
+
+    // 1. Click + in mapping section for `formInputVal`
+    fireEvent.click(within(rightSidebar).getByLabelText("Add mapping for formInputVal"));
+    // Prop dropdown is disabled until an element is selected
+    expect(within(rightSidebar).getByLabelText("Select prop for formInputVal")).toBeDisabled();
+
+    // 2. Select the element (`EmailInput`)
+    const elPickerWrap = within(rightSidebar)
+      .getByLabelText("Select element for formInputVal")
+      .parentElement!;
+    fireEvent.click(within(elPickerWrap).getByRole("option", { name: /Email/i }));
+
+    // 3. Select the prop (`Placeholder (placeholder)`) then remove it
+    const propPickerWrap = within(rightSidebar)
+      .getByLabelText("Select prop for formInputVal")
+      .parentElement!;
+    fireEvent.click(
+      within(propPickerWrap).getByRole("option", {
+        name: "Placeholder (placeholder)",
+      }),
+    );
+    expect(within(rightSidebar).getByText("→ placeholder")).toBeInTheDocument();
+    fireEvent.click(within(rightSidebar).getByLabelText("Remove placeholder mapping on Email"));
+    expect(within(rightSidebar).queryByText("→ placeholder")).toBeNull();
+
+    // Bind global Zustand `email` to `Email` -> `CSS Class (className)` then remove it
+    fireEvent.click(within(rightSidebar).getByLabelText("Add mapping for email"));
+    const storeElPickerWrap = within(rightSidebar)
+      .getByLabelText("Select element for email")
+      .parentElement!;
+    fireEvent.click(within(storeElPickerWrap).getByRole("option", { name: /Email/i }));
+    const storePropPickerWrap = within(rightSidebar)
+      .getByLabelText("Select prop for email")
+      .parentElement!;
+    fireEvent.click(
+      within(storePropPickerWrap).getByRole("option", {
+        name: "CSS Class (className)",
+      }),
+    );
+    expect(within(rightSidebar).getAllByText("→ className").length).toBeGreaterThan(0);
+    fireEvent.click(within(rightSidebar).getAllByLabelText("Remove className mapping on Email")[0]!);
+    expect(within(rightSidebar).queryByText("→ className")).toBeNull();
+
+    // Actions tab: + -> select element -> select event prop -> unbind
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Actions \(1\)/i }));
+    fireEvent.click(within(rightSidebar).getByLabelText("Add mapping for onFormChange"));
+    const actionElPickerWrap = within(rightSidebar)
+      .getByLabelText("Select element for onFormChange")
+      .parentElement!;
+    fireEvent.click(within(actionElPickerWrap).getByRole("option", { name: /Email/i }));
+    const actionPropPickerWrap = within(rightSidebar)
+      .getByLabelText("Select prop for onFormChange")
+      .parentElement!;
+    fireEvent.click(
+      within(actionPropPickerWrap).getByRole("option", { name: /On Change \(change\)/i }),
+    );
+    expect(within(rightSidebar).getByText("→ change")).toBeInTheDocument();
+    fireEvent.click(within(rightSidebar).getByLabelText("Remove change mapping on Email"));
+    expect(within(rightSidebar).queryByText("→ change")).toBeNull();
+  });
+
+  it("highlights the hovered component/tag on the canvas editor when hovering the element dropdown", async () => {
     const { pageNode, storeNode } = makeTwoSectionNodes();
     useBackendCanvasStore.setState({
       nodes: [pageNode, storeNode],
@@ -452,46 +563,59 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
       />,
     );
 
-    const inputBrick = container.querySelector('[data-brick-id="input-b"]');
-    expect(inputBrick).not.toBeNull();
-    fireEvent.click(inputBrick!);
+    const stageEl = screen.getByTestId("studio-stage-viewport");
+    Object.defineProperty(stageEl, "clientWidth", { configurable: true, value: 1000 });
+    Object.defineProperty(stageEl, "clientHeight", { configurable: true, value: 700 });
+    Object.defineProperty(stageEl, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom: 700,
+        width: 1000,
+        height: 700,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+    });
+
+    const heroBtnEl = container.querySelector(
+      '[data-artboard-id="single-desktop"][data-node-id="btn-a"]',
+    ) as HTMLElement | null;
+    expect(heroBtnEl).not.toBeNull();
+    Object.defineProperty(heroBtnEl!, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({
+        left: 80,
+        top: 120,
+        right: 220,
+        bottom: 160,
+        width: 140,
+        height: 40,
+        x: 80,
+        y: 120,
+        toJSON: () => ({}),
+      }),
+    });
 
     const rightSidebar = screen.getByTestId("studio-right-sidebar");
     fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+    fireEvent.click(within(rightSidebar).getByLabelText("Add mapping for heroTitle"));
 
-    // Bind `formInputVal` specifically to `placeholder` then remove it
-    const propPickerWrap = within(rightSidebar)
-      .getByLabelText("Map formInputVal to prop")
+    const elPickerWrap = within(rightSidebar)
+      .getByLabelText("Select element for heroTitle")
       .parentElement!;
-    fireEvent.click(
-      within(propPickerWrap).getByRole("option", {
-        name: "Placeholder (placeholder)",
-      }),
-    );
-    expect(within(rightSidebar).getByText("→ placeholder")).toBeInTheDocument();
-    fireEvent.click(within(rightSidebar).getByLabelText("Remove placeholder binding"));
-    expect(within(rightSidebar).queryByText("→ placeholder")).toBeNull();
+    const heroOption = within(elPickerWrap).getByRole("option", { name: /Hero\s*<button>/i });
 
-    // Bind global Zustand `email` to `className` then remove it
-    const storePropPickerWrap = within(rightSidebar)
-      .getByLabelText("Map email to prop")
-      .parentElement!;
-    fireEvent.click(
-      within(storePropPickerWrap).getByRole("option", {
-        name: "CSS Class (className)",
-      }),
-    );
-    expect(within(rightSidebar).getAllByText("→ className").length).toBeGreaterThan(0);
-    fireEvent.click(within(rightSidebar).getAllByLabelText("Remove className binding")[0]!);
-    expect(within(rightSidebar).queryByText("→ className")).toBeNull();
+    expect(screen.queryByTestId("overlay-hover-single-desktop-btn-a")).toBeNull();
 
-    // Bind matching `onFormChange` (change) action to EmailInput, then unbind it
-    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Actions \(1\)/i }));
-    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Bind \(change\)/i }));
-    const boundBtn = within(rightSidebar).getByRole("button", { name: /^Bound$/i });
-    expect(boundBtn).toBeInTheDocument();
-    fireEvent.click(boundBtn);
-    expect(within(rightSidebar).getByRole("button", { name: /Bind \(change\)/i })).toBeInTheDocument();
+    fireEvent.mouseEnter(heroOption);
+    expect(await screen.findByTestId("overlay-hover-single-desktop-btn-a")).toBeInTheDocument();
+
+    fireEvent.mouseLeave(heroOption);
+    expect(screen.queryByTestId("overlay-hover-single-desktop-btn-a")).toBeNull();
   });
 
   it("configures Frame Repeat (.map) inside Inspector Data tab", () => {

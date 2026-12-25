@@ -104,11 +104,18 @@ export function WebpageStudioWorkspace({
   selectedNodeIdsRef.current = selectedNodeIds;
   const [activeOverlayNodeId, setActiveOverlayNodeId] = useState<string | null>(null);
   const [activeDrag, setActiveDrag] = useState<ActiveStudioDrag | null>(null);
+  const [hoveredMappingNodeId, setHoveredMappingNodeId] = useState<string | null>(null);
 
   // Sidebar & dialog UI state
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
   const [rightSidebarMode, setRightSidebarMode] = useState<"inspector" | "logic" | "theme">("inspector");
+
+  useEffect(() => {
+    if (rightSidebarMode !== "logic" || rightSidebarCollapsed) {
+      setHoveredMappingNodeId(null);
+    }
+  }, [rightSidebarMode, rightSidebarCollapsed]);
   const [requestedInspectorTab, setRequestedInspectorTab] = useState<
     { tab: "style" | "data" | "motion"; version: number } | undefined
   >(undefined);
@@ -467,7 +474,7 @@ export function WebpageStudioWorkspace({
           childPagesForLayout={childPagesForLayout}
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}
-          externalHoveredNodeId={highlightedNodeId}
+          externalHoveredNodeId={hoveredMappingNodeId ?? highlightedNodeId}
           activeOverlayNodeId={activeOverlayNodeId}
           viewport={preview.viewport}
           darkPreview={preview.darkPreview}
@@ -586,6 +593,7 @@ export function WebpageStudioWorkspace({
                 isLayoutTarget={isLayoutTarget}
                 onEnsureStateSubscribed={handleEnsureStateSubscribed}
                 onUpdateNode={treeMutations.handleUpdateNode}
+                onHoverNode={setHoveredMappingNodeId}
                 onOpenComponentInspector={() => {
                   setRightSidebarMode("inspector");
                   setRequestedInspectorTab((prev) => ({

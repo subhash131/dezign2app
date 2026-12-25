@@ -1,25 +1,17 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import {
-  Anchor,
-  Database,
-  X,
-  Zap,
-} from "lucide-react";
+import { Anchor, Database, Zap } from "lucide-react";
 import {
   findEnclosingSectionId,
-  getPrimitiveBindingSchema,
   type GlobalStoreField,
   type PageSection,
-  type StudioComponentNode,
   type StudioFrameNode,
   type StudioNode,
   type UIEventItem,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useShallow } from "zustand/react/shallow";
-import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import {
@@ -32,6 +24,18 @@ import {
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "sonner";
 import type { StudioCatalogDataOption } from "./studioCatalog";
+import { ElementPropMappingSection } from "./ElementPropMappingSection";
+import {
+  buildBindActionToElementPatch,
+  buildBindStateToElementPatch,
+  buildUnbindActionFromElementPatch,
+  buildUnbindStateFromElementPatch,
+  collectStudioElementOptions,
+  findExistingActionMappings,
+  findExistingStateMappings,
+  getBindableEventOptionsForElement,
+  getBindablePropOptionsForElement,
+} from "./studioDataMappingUtils";
 
 export interface StudioDataAndActionsPanelProps {
   sections: PageSection[];
@@ -43,12 +47,8 @@ export interface StudioDataAndActionsPanelProps {
   onEnsureStateSubscribed?: (opt: StudioCatalogDataOption) => void;
   onUpdateNode?: (nodeId: string, patch: Partial<StudioNode>) => void;
   onOpenComponentInspector?: () => void;
+  onHoverNode?: (nodeId: string | null) => void;
   className?: string;
-}
-
-interface StateBindOption {
-  key: string;
-  label: string;
 }
 
 export function StudioDataAndActionsPanel({
@@ -61,13 +61,24 @@ export function StudioDataAndActionsPanel({
   onEnsureStateSubscribed,
   onUpdateNode,
   onOpenComponentInspector,
+  onHoverNode,
   className,
 }: StudioDataAndActionsPanelProps) {
   const [subTab, setSubTab] = useState<"data" | "actions">(initialSubTab);
+  const [draftMapping, setDraftMapping] = useState<{
+    key: string;
+    elementId: string;
+  } | null>(null);
 
   useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab]);
+
+  useEffect(() => {
+    return () => {
+      onHoverNode?.(null);
+    };
+  }, [onHoverNode]);
 
   const selectableSections = useMemo(
     () =>
@@ -109,17 +120,12 @@ export function StudioDataAndActionsPanel({
   const hookRefs = activeSection?.hookRefs || [];
   const actions = activeSection?.actions || [];
 
-  const targetComponent: StudioComponentNode | null =
-    selectedNode?.nodeType === "component" ? selectedNode : null;
   const targetBindableNode: StudioNode | null =
     selectedNode &&
     selectedNode.id !== studioRoot.id &&
     selectedNode.nodeType !== "children-slot"
       ? selectedNode
       : null;
-  const targetSchema = targetComponent
-    ? getPrimitiveBindingSchema(targetComponent.componentType)
-    : null;
 
   const hasAnySectionFrames = studioRoot.children.some(
     (c) => c.nodeType === "frame" && Boolean(c.sectionId),
@@ -145,86 +151,42 @@ export function StudioDataAndActionsPanel({
         selectedNodeSectionId === activeSection.id),
   );
 
-  const bindablePropOptions: StateBindOption[] = useMemo(() => {
-    if (!targetBindableNode) return [];
-    const opts: StateBindOption[] = [];
-    if (targetComponent && targetSchema) {
-      for (const prop of targetSchema.props) {
-        if (prop.kind === "enum") continue;
-        opts.push({
-          key: `prop:${prop.key}`,
-          label: `${prop.label} (${prop.key})`,
-        });
-      }
-      opts.push({ key: "extra:className", label: "CSS Class (className)" });
-    }
-    opts.push({ key: "special:visibility", label: "Conditional Visibility (if)" });
-    opts.push({ key: "special:repeat", label: "Repeat Loop (.map)" });
-    return opts;
-  }, [targetBindableNode, targetComponent, targetSchema]);
+  const allElements = useMemo(
+    () => collectStudioElementOptions(studioRoot, sections),
+    [studioRoot, sections],
+  );
 
-  const getBoundPropTargetsForVar = (
-    stateName: string,
-    storeName?: string,
-  ): StateBindOption[] => {
-    if (!targetBindableNode) return [];
-    const items: StateBindOption[] = [];
-    if (targetComponent && targetSchema) {
-      for (const prop of targetSchema.props) {
-        const b = targetComponent.bindings?.[prop.key];
-        const matchesBinding =
-          b?.kind === "state" &&
-          b.stateName === stateName &&
-          (!storeName || !b.storeName || b.storeName === storeName);
-        const matchesLegacyVal =
-          (prop.twoWay || prop.key === "rows" || prop.key === "messages") &&
-          targetComponent.valueStateName === stateName &&
-          (!storeName ||
-            !targetComponent.valueStoreName ||
-            targetComponent.valueStoreName === storeName);
-        if (matchesBinding || matchesLegacyVal) {
-          items.push({ key: `prop:${prop.key}`, label: prop.key });
-        }
-      }
-      const cls = targetComponent.propMappings?.extraProps?.className;
-      if (
-        cls?.mode === "store_var" &&
-        cls.value === stateName &&
-        (!storeName || !cls.storeName || cls.storeName === storeName)
-      ) {
-        items.push({ key: "extra:className", label: "className" });
-      }
+  const sectionElements = useMemo(() => {
+    if (isLayoutTarget || (!hasAnySectionFrames && sections.length <= 1)) {
+      return allElements;
     }
-    if (
-      targetBindableNode.visibilityRule &&
-      targetBindableNode.visibilityRule.mode !== "always" &&
-      targetBindableNode.visibilityRule.stateName === stateName
-    ) {
-      items.push({ key: "special:visibility", label: "if" });
-    }
-    if (
-      targetBindableNode.repeat?.enabled &&
-      targetBindableNode.repeat.arrayStateName === stateName
-    ) {
-      items.push({ key: "special:repeat", label: ".map" });
-    }
-    return items;
-  };
+    if (!activeSection) return [];
+    return allElements.filter((el) => el.sectionId === activeSection.id);
+  }, [allElements, activeSection, hasAnySectionFrames, isLayoutTarget, sections.length]);
 
-  const handleBindVarToTargetOption = (
-    optionKey: string,
-    stateName: string,
-    sourceType: "local" | "store",
-    storeId?: string,
-    storeName?: string,
-    storeField?: GlobalStoreField,
-  ) => {
-    if (!targetBindableNode || !onUpdateNode) return;
+  const sectionInteractiveElements = useMemo(
+    () => sectionElements.filter((el) => el.isInteractive),
+    [sectionElements],
+  );
+
+  const handleBindState = (params: {
+    targetNode: StudioNode;
+    optionKey: string;
+    stateName: string;
+    sourceType: "local" | "store";
+    storeId?: string;
+    storeName?: string;
+    storeField?: GlobalStoreField;
+  }) => {
+    if (!onUpdateNode) return;
+    const { targetNode, optionKey, stateName, sourceType, storeId, storeName, storeField } =
+      params;
 
     if (sourceType === "store" && storeId && storeName && storeField && onEnsureStateSubscribed) {
+      const targetSecId =
+        findEnclosingSectionId(studioRoot, targetNode.id) || activeSection?.id;
       const targetSecObjs =
-        sections.find((s) => s.id === (selectedNodeSectionId || activeSection?.id))
-          ?.stateObjects || [];
+        sections.find((s) => s.id === targetSecId)?.stateObjects || [];
       const alreadySubscribed = targetSecObjs.some(
         (s) =>
           s.fieldId === storeField.id ||
@@ -244,314 +206,124 @@ export function StudioDataAndActionsPanel({
           fieldType: storeField.type,
           defaultValue: storeField.defaultValue,
           alreadySubscribed: false,
+          targetSectionId: targetSecId || undefined,
         });
       }
     }
 
-    if (optionKey === "special:visibility") {
-      onUpdateNode(targetBindableNode.id, {
-        visibilityRule: {
-          mode: "state_truthy",
-          stateName,
-          ...(storeName ? { storeName } : {}),
-        },
-      });
-      toast.success(
-        `Bound visibility (if: ${stateName}) → ${targetBindableNode.label || targetBindableNode.name}`,
-      );
-      return;
-    }
+    const result = buildBindStateToElementPatch(targetNode, optionKey, {
+      stateName,
+      sourceType,
+      storeId,
+      storeName,
+    });
+    if (!result) return;
 
-    if (optionKey === "special:repeat") {
-      onUpdateNode(targetBindableNode.id, {
-        repeat: {
-          enabled: true,
-          arrayStateName: stateName,
-          itemAlias: targetBindableNode.repeat?.itemAlias || "item",
-        },
-      });
-      toast.success(
-        `Bound Repeat (.map ${stateName}) → ${targetBindableNode.label || targetBindableNode.name}`,
-      );
-      return;
-    }
+    onUpdateNode(targetNode.id, result.patch);
+    setDraftMapping(null);
+    onHoverNode?.(null);
 
-    if (!targetComponent) return;
-
-    if (optionKey === "extra:className") {
-      const curExtra = { ...(targetComponent.propMappings?.extraProps || {}) };
-      curExtra.className = {
-        mode: "store_var",
-        value: stateName,
-        ...(storeId ? { storeId } : {}),
-        ...(storeName ? { storeName } : {}),
-        valueType: "string",
-      };
-      onUpdateNode(targetComponent.id, {
-        propMappings: {
-          ...(targetComponent.propMappings || {}),
-          extraProps: curExtra,
-        },
-      });
-      toast.success(
-        `Bound ${storeName ? `${storeName}.${stateName}` : stateName} → ${targetComponent.label || targetComponent.name}.className`,
-      );
-      return;
-    }
-
-    if (optionKey.startsWith("prop:")) {
-      const propKey = optionKey.slice("prop:".length);
-      const desc = targetSchema?.props.find((p) => p.key === propKey);
-      const nextBindings = {
-        ...(targetComponent.bindings || {}),
-        [propKey]: {
-          kind: "state" as const,
-          stateName,
-          sourceType,
-          ...(storeName ? { storeName } : {}),
-        },
-      };
-      const patch: Partial<StudioComponentNode> = {
-        bindings: nextBindings,
-      };
-      if (desc?.twoWay || propKey === "rows" || propKey === "messages") {
-        patch.valueStateName = stateName;
-        patch.valueSourceType = sourceType;
-        patch.valueStoreName = storeName;
-      } else if (propKey === "disabled") {
-        patch.disabledStateName = stateName;
-        patch.disabledStoreName = storeName;
-      } else if (propKey === "loading") {
-        patch.loadingStateName = stateName;
-        patch.loadingStoreName = storeName;
-      } else if (propKey === "label") {
-        patch.propMappings = {
-          ...(targetComponent.propMappings || {}),
-          labelBinding: stateName,
-          labelMode: "store_var",
-          labelStoreName: storeName,
-        };
-      }
-      onUpdateNode(targetComponent.id, patch);
-      toast.success(
-        `Bound ${storeName ? `${storeName}.${stateName}` : stateName} → ${targetComponent.label || targetComponent.name}.${propKey}`,
-      );
-    }
+    const targetLabel =
+      targetNode.label ||
+      targetNode.name ||
+      (targetNode.nodeType === "component" ? targetNode.componentType : "Frame");
+    const displayVar = storeName ? `${storeName}.${stateName}` : stateName;
+    toast.success(`Bound ${displayVar} → ${targetLabel}.${result.boundPropLabel}`);
   };
 
-  const handleUnbindVarFromTargetOption = (optionKey: string) => {
-    if (!targetBindableNode || !onUpdateNode) return;
-
-    if (optionKey === "special:visibility") {
-      onUpdateNode(targetBindableNode.id, {
-        visibilityRule: { mode: "always" },
-      });
-      toast.success("Removed conditional visibility binding");
-      return;
-    }
-
-    if (optionKey === "special:repeat") {
-      onUpdateNode(targetBindableNode.id, {
-        repeat: undefined,
-      });
-      toast.success("Removed Repeat (.map) binding");
-      return;
-    }
-
-    if (!targetComponent) return;
-
-    if (optionKey === "extra:className") {
-      const curExtra = { ...(targetComponent.propMappings?.extraProps || {}) };
-      delete curExtra.className;
-      onUpdateNode(targetComponent.id, {
-        propMappings: {
-          ...(targetComponent.propMappings || {}),
-          extraProps: curExtra,
-        },
-      });
-      toast.success("Removed className binding");
-      return;
-    }
-
-    if (optionKey.startsWith("prop:")) {
-      const propKey = optionKey.slice("prop:".length);
-      const desc = targetSchema?.props.find((p) => p.key === propKey);
-      const nextBindings = { ...(targetComponent.bindings || {}) };
-      delete nextBindings[propKey];
-
-      const patch: Partial<StudioComponentNode> = {
-        bindings: nextBindings,
-      };
-      if (desc?.twoWay || propKey === "rows" || propKey === "messages") {
-        patch.valueStateName = undefined;
-        patch.valueSourceType = undefined;
-        patch.valueStoreName = undefined;
-      } else if (propKey === "disabled") {
-        patch.disabledStateName = undefined;
-        patch.disabledStoreName = undefined;
-      } else if (propKey === "loading") {
-        patch.loadingStateName = undefined;
-        patch.loadingStoreName = undefined;
-      } else if (
-        propKey === "label" &&
-        targetComponent.propMappings?.labelMode === "store_var"
-      ) {
-        patch.propMappings = {
-          ...(targetComponent.propMappings || {}),
-          labelBinding: undefined,
-          labelMode: undefined,
-          labelStoreId: undefined,
-          labelStoreName: undefined,
-        };
-      }
-      onUpdateNode(targetComponent.id, patch);
-      toast.success(`Removed ${propKey} binding`);
-    }
+  const handleUnbindState = (targetNode: StudioNode, optionKey: string) => {
+    if (!onUpdateNode) return;
+    const result = buildUnbindStateFromElementPatch(targetNode, optionKey);
+    if (!result) return;
+    onUpdateNode(targetNode.id, result.patch);
+    onHoverNode?.(null);
+    toast.success(`Removed ${result.propLabel} binding`);
   };
 
-  const renderBoundPropBadges = (boundProps: StateBindOption[]) => {
-    if (boundProps.length === 0) return null;
-    return (
-      <div className="flex flex-wrap gap-1">
-        {boundProps.map((p) => (
-          <Badge
-            key={p.key}
-            variant="outline"
-            className="text-[9px] font-mono pl-1.5 pr-0.5 py-0 border-violet-500/40 text-violet-600 dark:text-violet-300 bg-violet-500/10 inline-flex items-center gap-0.5"
-          >
-            <span>→ {p.label}</span>
-            <button
-              type="button"
-              onClick={() => handleUnbindVarFromTargetOption(p.key)}
-              aria-label={`Remove ${p.label} binding`}
-              title={`Remove ${p.label} binding`}
-              className="p-0.5 rounded-full hover:bg-destructive/20 hover:text-destructive cursor-pointer transition-colors"
-            >
-              <X className="w-2.5 h-2.5" />
-            </button>
-          </Badge>
-        ))}
-      </div>
+  const handleBindAction = (
+    targetNode: StudioNode,
+    optionKey: string,
+    act: UIEventItem,
+  ) => {
+    if (!onUpdateNode) return;
+    const result = buildBindActionToElementPatch(targetNode, optionKey, act);
+    if (!result) return;
+    onUpdateNode(targetNode.id, result.patch);
+    setDraftMapping(null);
+    onHoverNode?.(null);
+    const targetLabel =
+      targetNode.label ||
+      targetNode.name ||
+      (targetNode.nodeType === "component" ? targetNode.componentType : "Element");
+    toast.success(
+      `Bound ${act.name || act.event} → ${targetLabel} (${result.eventLabel})`,
     );
   };
 
-  const renderStatePropPicker = (params: {
+  const handleUnbindAction = (
+    targetNode: StudioNode,
+    optionKey: string,
+    act: UIEventItem,
+  ) => {
+    if (!onUpdateNode) return;
+    const result = buildUnbindActionFromElementPatch(targetNode, optionKey, act.id);
+    if (!result) return;
+    onUpdateNode(targetNode.id, result.patch);
+    onHoverNode?.(null);
+    toast.success(`Unbound ${act.name || act.event}`);
+  };
+
+  const renderStateMappingBlock = (params: {
+    mappingKey: string;
+    itemLabel: string;
     stateName: string;
     sourceType: "local" | "store";
     storeId?: string;
     storeName?: string;
     storeField?: GlobalStoreField;
-    disabled?: boolean;
-    disabledReason?: string;
+    isGlobal?: boolean;
   }) => {
-    if (!targetBindableNode || !onUpdateNode || bindablePropOptions.length === 0) {
-      return null;
-    }
+    if (!onUpdateNode) return null;
+    const elements = params.isGlobal ? allElements : sectionElements;
+    const existingMappings = findExistingStateMappings(
+      elements,
+      params.stateName,
+      params.storeName,
+    );
+    const isDraftOpen = draftMapping?.key === params.mappingKey;
+    const draftElementId = isDraftOpen ? draftMapping.elementId : "";
+
     return (
-      <Select
-        value=""
-        disabled={params.disabled}
-        onValueChange={(optKey) => {
-          if (!optKey) return;
-          handleBindVarToTargetOption(
-            optKey,
-            params.stateName,
-            params.sourceType,
-            params.storeId,
-            params.storeName,
-            params.storeField,
-          );
-        }}
-      >
-        <SelectTrigger
-          className="h-5 px-1.5 text-[10px] w-auto max-w-[108px] bg-background"
-          title={
-            params.disabled
-              ? params.disabledReason
-              : `Map ${params.stateName} to a prop on ${targetBindableNode.label || targetBindableNode.name}`
-          }
-          aria-label={`Map ${params.stateName} to prop`}
-        >
-          <SelectValue placeholder="Map prop..." />
-        </SelectTrigger>
-        <SelectContent>
-          {bindablePropOptions.map((opt) => (
-            <SelectItem key={opt.key} value={opt.key} className="text-xs">
-              {opt.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  };
-
-  const resolveEventForAction = (act: UIEventItem): string | null => {
-    if (!targetSchema || targetSchema.events.length === 0) return null;
-    const matched = targetSchema.events.find((e) => e.event === act.event);
-    return matched ? matched.event : null;
-  };
-
-  const isActionBoundToTarget = (act: UIEventItem): boolean => {
-    if (!targetComponent) return false;
-    const evName = resolveEventForAction(act);
-    if (!evName) return false;
-    const bound = targetComponent.eventBindings?.[evName];
-    if (bound?.targetKind === "action" && bound.actionId === act.id) return true;
-    return (
-      targetComponent.actionId === act.id &&
-      (targetComponent.triggerEvent || "click") === evName
-    );
-  };
-
-  const handleBindActionToTarget = (act: UIEventItem) => {
-    if (!targetComponent || !onUpdateNode || !isTargetInActiveSection) return;
-    const evName = resolveEventForAction(act);
-    if (!evName) return;
-    const nextEventBindings = {
-      ...(targetComponent.eventBindings || {}),
-      [evName]: {
-        event: evName,
-        targetKind: "action" as const,
-        actionId: act.id,
-        actionName: act.name,
-      },
-    };
-    const patch: Partial<StudioComponentNode> = {
-      eventBindings: nextEventBindings,
-    };
-    if (evName === "click" || evName === "submit" || evName === "change") {
-      patch.actionId = act.id;
-      patch.actionName = act.name;
-      patch.triggerEvent = evName;
-    }
-    onUpdateNode(targetComponent.id, patch);
-    toast.success(
-      `Bound ${act.name || act.event} → ${targetComponent.label || targetComponent.name} (${evName})`,
-    );
-  };
-
-  const handleUnbindActionFromTarget = (act: UIEventItem) => {
-    if (!targetComponent || !onUpdateNode) return;
-    const evName = resolveEventForAction(act);
-    const nextEventBindings = { ...(targetComponent.eventBindings || {}) };
-    if (evName && nextEventBindings[evName]?.actionId === act.id) {
-      delete nextEventBindings[evName];
-    } else {
-      for (const [k, eb] of Object.entries(nextEventBindings)) {
-        if (eb.targetKind === "action" && eb.actionId === act.id) {
-          delete nextEventBindings[k];
+      <ElementPropMappingSection
+        itemLabel={params.itemLabel}
+        elements={elements}
+        existingMappings={existingMappings}
+        isDraftOpen={isDraftOpen}
+        draftElementId={draftElementId}
+        showSectionNames={Boolean(params.isGlobal && sections.length > 1)}
+        emptyHint="No UI elements in this section"
+        propPlaceholder="Select prop..."
+        onOpenDraft={() => setDraftMapping({ key: params.mappingKey, elementId: "" })}
+        onCloseDraft={() => setDraftMapping(null)}
+        onSelectDraftElement={(nodeId) =>
+          setDraftMapping({ key: params.mappingKey, elementId: nodeId })
         }
-      }
-    }
-    const patch: Partial<StudioComponentNode> = {
-      eventBindings: nextEventBindings,
-    };
-    if (targetComponent.actionId === act.id) {
-      patch.actionId = undefined;
-      patch.actionName = undefined;
-    }
-    onUpdateNode(targetComponent.id, patch);
-    toast.success(`Unbound ${act.name || act.event}`);
+        getPropOptionsForElement={getBindablePropOptionsForElement}
+        onSelectProp={(targetNode, propKey) =>
+          handleBindState({
+            targetNode,
+            optionKey: propKey,
+            stateName: params.stateName,
+            sourceType: params.sourceType,
+            storeId: params.storeId,
+            storeName: params.storeName,
+            storeField: params.storeField,
+          })
+        }
+        onUnbind={(targetNode, propKey) => handleUnbindState(targetNode, propKey)}
+        onHoverNode={onHoverNode}
+      />
+    );
   };
 
   return (
@@ -564,7 +336,14 @@ export function StudioDataAndActionsPanel({
       {/* Section Browser Header (Read-only — sections are configured on WebPageNode) */}
       <div className="p-2.5 border-b border-sidebar-border space-y-2 shrink-0">
         {sections.length > 0 && activeSection ? (
-          <Select value={activeSection.id} onValueChange={setSelectedSectionId}>
+          <Select
+            value={activeSection.id}
+            onValueChange={(secId) => {
+              setSelectedSectionId(secId);
+              setDraftMapping(null);
+              onHoverNode?.(null);
+            }}
+          >
             <SelectTrigger className="h-7 text-xs bg-background w-full">
               <SelectValue placeholder="Select section" />
             </SelectTrigger>
@@ -614,7 +393,11 @@ export function StudioDataAndActionsPanel({
               {!isTargetInActiveSection && selectedNodeSectionId && (
                 <button
                   type="button"
-                  onClick={() => setSelectedSectionId(selectedNodeSectionId)}
+                  onClick={() => {
+                    setSelectedSectionId(selectedNodeSectionId);
+                    setDraftMapping(null);
+                    onHoverNode?.(null);
+                  }}
                   className="text-[10px] font-medium text-amber-600 dark:text-amber-300 hover:underline cursor-pointer"
                 >
                   Switch
@@ -637,7 +420,11 @@ export function StudioDataAndActionsPanel({
         <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-muted/50 border border-border/60">
           <button
             type="button"
-            onClick={() => setSubTab("data")}
+            onClick={() => {
+              setSubTab("data");
+              setDraftMapping(null);
+              onHoverNode?.(null);
+            }}
             className={cn(
               "py-1 rounded text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors",
               subTab === "data"
@@ -650,7 +437,11 @@ export function StudioDataAndActionsPanel({
           </button>
           <button
             type="button"
-            onClick={() => setSubTab("actions")}
+            onClick={() => {
+              setSubTab("actions");
+              setDraftMapping(null);
+              onHoverNode?.(null);
+            }}
             className={cn(
               "py-1 rounded text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors",
               subTab === "actions"
@@ -680,7 +471,7 @@ export function StudioDataAndActionsPanel({
                   No hooks defined in this section.
                 </div>
               ) : (
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   {localHooks.map((h) => (
                     <div
                       key={h.id}
@@ -693,15 +484,13 @@ export function StudioDataAndActionsPanel({
                             {h.hookType}
                           </Badge>
                         </div>
-                        {renderStatePropPicker({
-                          stateName: h.name,
-                          sourceType: "local",
-                          disabled: !isTargetInActiveSection,
-                          disabledReason:
-                            "Section hooks can only map to components inside this section",
-                        })}
                       </div>
-                      {renderBoundPropBadges(getBoundPropTargetsForVar(h.name))}
+                      {renderStateMappingBlock({
+                        mappingKey: `hook:${h.id}`,
+                        itemLabel: h.name,
+                        stateName: h.name,
+                        sourceType: "local",
+                      })}
                     </div>
                   ))}
                   {hookRefs.map((hr) => {
@@ -718,16 +507,14 @@ export function StudioDataAndActionsPanel({
                               {hr.hookScope || "zone"}
                             </Badge>
                           </div>
-                          {varName &&
-                            renderStatePropPicker({
-                              stateName: varName,
-                              sourceType: "local",
-                              disabled: !isTargetInActiveSection,
-                              disabledReason:
-                                "Section hook references can only map to components inside this section",
-                            })}
                         </div>
-                        {varName && renderBoundPropBadges(getBoundPropTargetsForVar(varName))}
+                        {varName &&
+                          renderStateMappingBlock({
+                            mappingKey: `hookref:${hr.hookNodeId}:${hr.hookId}`,
+                            itemLabel: varName,
+                            stateName: varName,
+                            sourceType: "local",
+                          })}
                       </div>
                     );
                   })}
@@ -735,7 +522,7 @@ export function StudioDataAndActionsPanel({
               )}
             </div>
 
-            {/* 3. Subscribed Section State Objects & Global Zustand Stores */}
+            {/* 2. Subscribed Section State Objects & Global Zustand Stores */}
             <div className="space-y-2 pt-2 border-t border-border/50">
               <div className="flex items-center justify-between gap-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
@@ -748,14 +535,12 @@ export function StudioDataAndActionsPanel({
               </div>
 
               {stateObjects.length > 0 && (
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   {stateObjects.map((obj) => {
                     const isHookObj = obj.sourceType === "hook" || Boolean(obj.hookId);
-                    const boundProps = getBoundPropTargetsForVar(
-                      obj.name,
-                      isHookObj ? undefined : obj.storeName,
-                    );
-                    const disallowCrossSection = isHookObj && !isTargetInActiveSection;
+                    const displayLabel = obj.storeName
+                      ? `${obj.storeName}.${obj.name}`
+                      : obj.name;
                     return (
                       <div
                         key={obj.id}
@@ -764,23 +549,22 @@ export function StudioDataAndActionsPanel({
                         <div className="flex items-center justify-between gap-1.5">
                           <div className="min-w-0 flex items-center gap-1.5">
                             <span className="font-mono font-medium truncate">
-                              {obj.storeName ? `${obj.storeName}.${obj.name}` : obj.name}
+                              {displayLabel}
                             </span>
                             <Badge variant="outline" className="text-[9px] font-mono px-1 py-0">
                               {obj.type}
                             </Badge>
                           </div>
-                          {renderStatePropPicker({
-                            stateName: obj.name,
-                            sourceType: isHookObj || !obj.storeName ? "local" : "store",
-                            storeId: obj.storeId || obj.storeNodeId,
-                            storeName: isHookObj ? undefined : obj.storeName,
-                            disabled: disallowCrossSection,
-                            disabledReason:
-                              "Section hook states can only map to components inside this section",
-                          })}
                         </div>
-                        {renderBoundPropBadges(boundProps)}
+                        {renderStateMappingBlock({
+                          mappingKey: `stateobj:${obj.id}`,
+                          itemLabel: displayLabel,
+                          stateName: obj.name,
+                          sourceType: isHookObj || !obj.storeName ? "local" : "store",
+                          storeId: obj.storeId || obj.storeNodeId,
+                          storeName: isHookObj ? undefined : obj.storeName,
+                          isGlobal: !isHookObj && Boolean(obj.storeName),
+                        })}
                       </div>
                     );
                   })}
@@ -812,36 +596,32 @@ export function StudioDataAndActionsPanel({
                             {fields.length} fields
                           </span>
                         </div>
-                        <div className="space-y-1">
-                          {fields.map((field) => {
-                            const boundProps = getBoundPropTargetsForVar(
-                              field.name,
-                              storeName,
-                            );
-                            return (
-                              <div
-                                key={field.id}
-                                className="flex flex-col gap-1 px-2 py-1 rounded text-[11px] border bg-background/60 border-border/50 text-foreground"
-                              >
-                                <div className="flex items-center justify-between gap-1.5">
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    <span className="font-mono truncate">{field.name}</span>
-                                    <span className="text-[9px] font-mono text-muted-foreground shrink-0">
-                                      {field.type}
-                                    </span>
-                                  </div>
-                                  {renderStatePropPicker({
-                                    stateName: field.name,
-                                    sourceType: "store",
-                                    storeId: store.id,
-                                    storeName,
-                                    storeField: field,
-                                  })}
+                        <div className="space-y-1.5">
+                          {fields.map((field) => (
+                            <div
+                              key={field.id}
+                              className="flex flex-col gap-1 px-2 py-1.5 rounded text-[11px] border bg-background/60 border-border/50 text-foreground"
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="font-mono truncate">{field.name}</span>
+                                  <span className="text-[9px] font-mono text-muted-foreground shrink-0">
+                                    {field.type}
+                                  </span>
                                 </div>
-                                {renderBoundPropBadges(boundProps)}
                               </div>
-                            );
-                          })}
+                              {renderStateMappingBlock({
+                                mappingKey: `store:${store.id}:${field.id}`,
+                                itemLabel: field.name,
+                                stateName: field.name,
+                                sourceType: "store",
+                                storeId: store.id,
+                                storeName,
+                                storeField: field,
+                                isGlobal: true,
+                              })}
+                            </div>
+                          ))}
                         </div>
                       </div>
                     );
@@ -866,8 +646,15 @@ export function StudioDataAndActionsPanel({
                   const linkedStoreCount =
                     (act.storeActionBindings?.length || 0) +
                     (act.storeActionBinding && !act.storeActionBindings?.length ? 1 : 0);
-                  const targetEv = resolveEventForAction(act);
-                  const bound = isActionBoundToTarget(act);
+                  const actionLabel = act.name || act.event || "action";
+                  const mappingKey = `action:${act.id}`;
+                  const existingMappings = findExistingActionMappings(
+                    sectionInteractiveElements,
+                    act,
+                  );
+                  const isDraftOpen = draftMapping?.key === mappingKey;
+                  const draftElementId = isDraftOpen ? draftMapping.elementId : "";
+
                   return (
                     <div
                       key={act.id}
@@ -877,7 +664,7 @@ export function StudioDataAndActionsPanel({
                         <div className="min-w-0 flex items-center gap-1.5">
                           <Zap className="w-3 h-3 text-amber-500 shrink-0" />
                           <span className="text-xs font-mono font-semibold truncate">
-                            {act.name || act.event || "action"}
+                            {actionLabel}
                           </span>
                         </div>
                         <Badge
@@ -888,51 +675,44 @@ export function StudioDataAndActionsPanel({
                         </Badge>
                       </div>
 
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-[10px] text-muted-foreground font-mono truncate">
-                          {stepCount > 0
-                            ? `${stepCount} ${stepCount === 1 ? "step" : "steps"}`
-                            : linkedStoreCount > 0
-                              ? `${linkedStoreCount} store update`
-                              : act.url
-                                ? act.url
-                                : "Configured on WebPageNode"}
-                        </span>
-                        {targetComponent && onUpdateNode && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={bound ? "default" : "secondary"}
-                            className="h-6 px-2 text-[10px] gap-1 shrink-0"
-                            disabled={!isTargetInActiveSection || !targetEv}
-                            onClick={() =>
-                              bound
-                                ? handleUnbindActionFromTarget(act)
-                                : handleBindActionToTarget(act)
-                            }
-                            title={
-                              !isTargetInActiveSection
-                                ? "Actions can only be bound to components inside the same section"
-                                : !targetEv
-                                  ? `<${targetComponent.componentType}> does not support '${act.event || "click"}' events`
-                                  : bound
-                                    ? `Click to unbind ${act.name || act.event} from ${targetComponent.label || targetComponent.name}`
-                                    : `Bind ${act.name || act.event} to ${targetComponent.label || targetComponent.name} (${targetEv})`
-                            }
-                          >
-                            {bound ? (
-                              <>
-                                <span>Bound</span>
-                                <X className="w-2.5 h-2.5" />
-                              </>
-                            ) : targetEv ? (
-                              `Bind (${targetEv})`
-                            ) : (
-                              "N/A"
-                            )}
-                          </Button>
-                        )}
+                      <div className="text-[10px] text-muted-foreground font-mono truncate">
+                        {stepCount > 0
+                          ? `${stepCount} ${stepCount === 1 ? "step" : "steps"}`
+                          : linkedStoreCount > 0
+                            ? `${linkedStoreCount} store update`
+                            : act.url
+                              ? act.url
+                              : "Configured on WebPageNode"}
                       </div>
+
+                      {onUpdateNode && (
+                        <ElementPropMappingSection
+                          itemLabel={actionLabel}
+                          elements={sectionInteractiveElements}
+                          existingMappings={existingMappings}
+                          isDraftOpen={isDraftOpen}
+                          draftElementId={draftElementId}
+                          emptyHint="No interactive components in this section"
+                          propPlaceholder="Select event prop..."
+                          onOpenDraft={() =>
+                            setDraftMapping({ key: mappingKey, elementId: "" })
+                          }
+                          onCloseDraft={() => setDraftMapping(null)}
+                          onSelectDraftElement={(nodeId) =>
+                            setDraftMapping({ key: mappingKey, elementId: nodeId })
+                          }
+                          getPropOptionsForElement={(node) =>
+                            getBindableEventOptionsForElement(node, act)
+                          }
+                          onSelectProp={(targetNode, propKey) =>
+                            handleBindAction(targetNode, propKey, act)
+                          }
+                          onUnbind={(targetNode, propKey) =>
+                            handleUnbindAction(targetNode, propKey, act)
+                          }
+                          onHoverNode={onHoverNode}
+                        />
+                      )}
                     </div>
                   );
                 })}
