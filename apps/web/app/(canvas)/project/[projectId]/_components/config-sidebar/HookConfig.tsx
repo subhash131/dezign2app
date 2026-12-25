@@ -1078,18 +1078,41 @@ export const HookConfig: React.FC<HookConfigProps> = ({ id, nodeId, selectedHook
     setScopeConflict(null);
   }, [targetId]);
 
+  const activeConfigItem = useBackendCanvasStore((s) => s.activeConfigItem);
   const hooks: HookItem[] = Array.isArray(node?.data?.reactHooks) ? node.data.reactHooks : [];
   const [activeHookId, setActiveHookId] = useState<string | null>(
-    selectedHookId || hooks[0]?.id || null,
+    (selectedHookId && hooks.some((h) => h.id === selectedHookId)
+      ? selectedHookId
+      : hooks[0]?.id) || null,
   );
 
+  const lastSelectionRef = React.useRef<{
+    selectedHookId?: string;
+    activeConfigItem: typeof activeConfigItem;
+    targetId: string;
+  }>({ selectedHookId, activeConfigItem, targetId });
+
   React.useEffect(() => {
-    if (selectedHookId && hooks.some((h) => h.id === selectedHookId)) {
+    const prev = lastSelectionRef.current;
+    const selectionChanged =
+      prev.selectedHookId !== selectedHookId ||
+      prev.activeConfigItem !== activeConfigItem ||
+      prev.targetId !== targetId;
+    lastSelectionRef.current = { selectedHookId, activeConfigItem, targetId };
+
+    if (selectionChanged && selectedHookId && hooks.some((h) => h.id === selectedHookId)) {
       setActiveHookId(selectedHookId);
-    } else if (!activeHookId || !hooks.some((h) => h.id === activeHookId)) {
-      setActiveHookId(hooks[0]?.id || null);
+      return;
     }
-  }, [selectedHookId, hooks, activeHookId]);
+
+    if (!activeHookId || !hooks.some((h) => h.id === activeHookId)) {
+      setActiveHookId(
+        (selectedHookId && hooks.some((h) => h.id === selectedHookId)
+          ? selectedHookId
+          : hooks[0]?.id) || null,
+      );
+    }
+  }, [selectedHookId, activeConfigItem, targetId, hooks, activeHookId]);
 
   if (!node) return null;
 

@@ -45,16 +45,35 @@ export const SectionLocalHooksSection: React.FC<SectionLocalHooksSectionProps> =
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
 
   const localHooks: HookItem[] = Array.isArray(section.localHooks) ? section.localHooks : [];
-  const selectedHookId = useBackendCanvasStore((s) => s.activeConfigItem?.selectedHookId);
-  const [expandedId, setExpandedId] = useState<string | null>(selectedHookId ?? null);
+  const activeConfigItem = useBackendCanvasStore((s) => s.activeConfigItem);
+  const selectedHookId = activeConfigItem?.selectedHookId;
+  const [expandedId, setExpandedId] = useState<string | null>(() =>
+    selectedHookId && localHooks.some((h) => h.id === selectedHookId)
+      ? selectedHookId
+      : null,
+  );
   const pageNode = allNodes.find((n) => n.id === nodeId);
   const customTypeMap = React.useMemo(() => buildCustomTypeMap(allNodes), [allNodes]);
 
+  const lastSelectionRef = React.useRef<{
+    activeConfigItem: typeof activeConfigItem;
+    sectionId: string;
+  }>({ activeConfigItem, sectionId: section.id });
+
   React.useEffect(() => {
+    const prev = lastSelectionRef.current;
+    const configChanged = prev.activeConfigItem !== activeConfigItem;
+    const sectionChanged = prev.sectionId !== section.id;
+    lastSelectionRef.current = { activeConfigItem, sectionId: section.id };
+
+    if (!configChanged && !sectionChanged) return;
+
     if (selectedHookId && localHooks.some((h) => h.id === selectedHookId)) {
       setExpandedId(selectedHookId);
+    } else if (sectionChanged) {
+      setExpandedId(null);
     }
-  }, [selectedHookId, localHooks]);
+  }, [activeConfigItem, selectedHookId, section.id, localHooks]);
 
   const hasClientHook = localHooks.some((h) => isClientOnlyHook(h.hookType));
   const needsClientWarning = (section.renderMode || "server") === "server" && hasClientHook;
