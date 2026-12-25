@@ -56,6 +56,7 @@ export const StudioPreviewThemeContext = React.createContext<{
 export interface StudioPreviewRuntimeContextValue {
   devicePreview: boolean;
   stateValues: Record<string, unknown>;
+  loopScope?: Record<string, { item: unknown; index: number }>;
   getStateValue: (stateName: string, storeName?: string) => unknown;
   setStateValue: (
     stateName: string,

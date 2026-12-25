@@ -54,6 +54,10 @@ import { Calendar as CalendarIcon, Check, ChevronDown, ChevronLeft, ChevronRight
 import { StudioLucideIcon } from "../studioIcons";
 import { cn } from "@workspace/ui/lib/utils";
 import {
+  readNestedFieldPath,
+  writeNestedFieldPath,
+} from "../workspace/studioPreviewExecutor";
+import {
   resolvePreviewBinding,
   resolvePreviewBool,
   resolvePreviewNum,
@@ -71,7 +75,7 @@ import {
 function resolveTwoWayStateTarget(
   source: StudioComponentNode | SectionComponentBinding,
   propKey: string,
-): { stateName: string; storeName?: string } | null {
+): { stateName: string; storeName?: string; fieldPath?: string } | null {
   const pseudoNode =
     "nodeType" in source
       ? source
@@ -82,7 +86,11 @@ function resolveTwoWayStateTarget(
         } as StudioComponentNode);
   const resolved = resolveNodeBinding(pseudoNode, propKey);
   if (resolved?.kind === "state" && resolved.stateName) {
-    return { stateName: resolved.stateName, storeName: resolved.storeName };
+    return {
+      stateName: resolved.stateName,
+      storeName: resolved.storeName,
+      fieldPath: resolved.fieldPath,
+    };
   }
   return null;
 }
@@ -96,17 +104,36 @@ function getTextControlRuntimeProps(params: {
   const { source, studioNode, devicePreview, runtime } = params;
   if (!devicePreview || !runtime) return {};
   const target = resolveTwoWayStateTarget(source, "value");
-  const liveVal = target
+  const baseVal = target
     ? runtime.getStateValue(target.stateName, target.storeName)
+    : undefined;
+  const liveVal = target
+    ? target.fieldPath
+      ? readNestedFieldPath(baseVal, target.fieldPath)
+      : baseVal
+    : undefined;
+  const boundPreview = !target
+    ? resolvePreviewBinding(source, "value", "", runtime)
     : undefined;
   return {
     ...(target
       ? { value: liveVal === undefined || liveVal === null ? "" : String(liveVal) }
-      : {}),
+      : boundPreview?.isBound && boundPreview.rawValue !== undefined
+        ? { defaultValue: boundPreview.text }
+        : {}),
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const nextVal = e.target.value;
       if (target) {
-        runtime.setStateValue(target.stateName, nextVal, target.storeName);
+        if (target.fieldPath) {
+          const fieldPath = target.fieldPath;
+          runtime.setStateValue(
+            target.stateName,
+            (cur: unknown) => writeNestedFieldPath(cur, fieldPath, nextVal),
+            target.storeName,
+          );
+        } else {
+          runtime.setStateValue(target.stateName, nextVal, target.storeName);
+        }
       }
       if (studioNode) {
         runtime.triggerNodeEvent(studioNode, "change", { value: nextVal });
@@ -114,10 +141,16 @@ function getTextControlRuntimeProps(params: {
     },
     onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       if (e.key === "Enter" && studioNode) {
+        const curBase = target
+          ? runtime.getStateValue(target.stateName, target.storeName)
+          : undefined;
+        const curVal = target
+          ? target.fieldPath
+            ? readNestedFieldPath(curBase, target.fieldPath)
+            : curBase
+          : e.currentTarget.value;
         runtime.triggerNodeEvent(studioNode, "submit", {
-          value: target
-            ? runtime.getStateValue(target.stateName, target.storeName)
-            : e.currentTarget.value,
+          value: curVal,
         });
       }
     },

@@ -130,7 +130,22 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
     if (node.repeat?.enabled && node.repeat.arrayStateName?.trim() && needsController) {
       const arrVar = `ctrl.values.${toCamelCase(node.repeat.arrayStateName)}`;
       const alias = toCamelCase(node.repeat.itemAlias || "item");
-      innerJsx = `{(Array.isArray(${arrVar}) ? ${arrVar} : []).map((${alias}: unknown, ${alias}Idx: number) => (\n${pad}  <React.Fragment key={${alias}Idx}>\n${pad}    ${innerJsx}\n${pad}  </React.Fragment>\n${pad}))}`;
+      const rawKey = (node.repeat.keyField || "").trim();
+      let keyExpr = `${alias}Idx`;
+      if (rawKey && rawKey !== "$index" && rawKey !== `${alias}Idx`) {
+        if (rawKey === "$item" || rawKey === alias) {
+          keyExpr = `String(${alias} ?? ${alias}Idx)`;
+        } else {
+          const normalizedField = rawKey.startsWith(`${alias}.`)
+            ? rawKey.slice(alias.length + 1)
+            : rawKey;
+          if (normalizedField) {
+            ctx.needsReadFieldHelper = true;
+            keyExpr = `String(readStudioField(${alias}, ${JSON.stringify(normalizedField)}) ?? ${alias}Idx)`;
+          }
+        }
+      }
+      innerJsx = `{(Array.isArray(${arrVar}) ? ${arrVar} : []).map((${alias}: unknown, ${alias}Idx: number) => (\n${pad}  <React.Fragment key={${keyExpr}}>\n${pad}    ${innerJsx}\n${pad}  </React.Fragment>\n${pad}))}`;
     }
 
     if (visExpr && needsController) {
@@ -168,7 +183,7 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
       : "";
 
   const readFieldHelperCode = ctx.needsReadFieldHelper
-    ? `\nfunction readStudioField(obj: unknown, path: string): unknown {\n  if (!path) return obj;\n  return path.split(".").reduce<unknown>((acc, key) => {\n    if (acc && typeof acc === "object" && key in (acc as Record<string, unknown>)) {\n      return (acc as Record<string, unknown>)[key];\n    }\n    return undefined;\n  }, obj);\n}\n`
+    ? `\nfunction readStudioField(obj: unknown, path: string): unknown {\n  if (!path) return obj;\n  return path.replace(/\\[(\\d+)\\]/g, ".$1").split(".").filter(Boolean).reduce<unknown>((acc, key) => {\n    if (Array.isArray(acc)) {\n      const idx = Number(key);\n      return Number.isInteger(idx) ? acc[idx] : undefined;\n    }\n    if (acc && typeof acc === "object" && key in (acc as Record<string, unknown>)) {\n      return (acc as Record<string, unknown>)[key];\n    }\n    return undefined;\n  }, obj);\n}\n`
     : "";
 
   const reactImportLine =

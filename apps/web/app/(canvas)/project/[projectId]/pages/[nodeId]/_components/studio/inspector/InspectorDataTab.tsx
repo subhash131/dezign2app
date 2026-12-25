@@ -3,6 +3,7 @@
 import React from "react";
 import {
   formatVisibilityRuleBadge,
+  isArrayLikeType,
   type PageSection,
   type RealtimeConnection,
   type SectionTypeMismatch,
@@ -129,44 +130,66 @@ export function InspectorDataTab({
       )}
 
       {/* Array Repeat (.map) for non-root containers & elements */}
-      {!isRootNode && selectedNode.nodeType !== "children-slot" && (
+      {!isRootNode && selectedNode.nodeType !== "children-slot" && (() => {
+        const arrayFirstOptions = [
+          ...dataOptions.filter((d) => isArrayLikeType(d.fieldType)),
+          ...dataOptions.filter((d) => !isArrayLikeType(d.fieldType)),
+        ];
+        const matchedRepeatOpt = selectedNode.repeat?.arrayStateName
+          ? dataOptions.find(
+              (d) =>
+                d.stateName === selectedNode.repeat?.arrayStateName &&
+                (!selectedNode.repeat?.storeName ||
+                  d.storeName === selectedNode.repeat?.storeName),
+            )
+          : undefined;
+        return (
         <div className="space-y-2 pt-2 border-t border-border/50">
           <div className="flex items-center justify-between gap-2">
             <Label className="text-[11px] font-semibold flex items-center gap-1.5">
               <Repeat className="w-3 h-3 text-emerald-500" />
               <span>Repeat (.map)</span>
+              {selectedNode.repeat?.enabled && matchedRepeatOpt?.fieldType && (
+                <Badge
+                  variant="outline"
+                  className="text-[9px] font-mono px-1 py-0 border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                >
+                  {matchedRepeatOpt.fieldType}
+                </Badge>
+              )}
             </Label>
             <Switch
               checked={Boolean(selectedNode.repeat?.enabled)}
-              onCheckedChange={(checked) =>
+              onCheckedChange={(checked) => {
+                const defaultOpt = arrayFirstOptions[0];
                 onUpdateNode(selectedNode.id, {
                   repeat: checked
                     ? {
                         enabled: true,
                         arrayStateName:
                           selectedNode.repeat?.arrayStateName ||
-                          dataOptions[0]?.stateName ||
+                          defaultOpt?.stateName ||
                           "items",
+                        storeName:
+                          selectedNode.repeat?.storeName ?? defaultOpt?.storeName,
                         itemAlias: selectedNode.repeat?.itemAlias || "item",
                       }
                     : undefined,
-                })
-              }
+                });
+              }}
             />
           </div>
 
           {selectedNode.repeat?.enabled && (
             <div className="space-y-1.5">
-              {dataOptions.length > 0 && (
+              {arrayFirstOptions.length > 0 && (
                 <Select
                   value={
-                    dataOptions.find(
-                      (d) => d.stateName === selectedNode.repeat?.arrayStateName,
-                    )?.id || CUSTOM_VAR_VALUE
+                    matchedRepeatOpt?.id || CUSTOM_VAR_VALUE
                   }
                   onValueChange={(key) => {
                     if (key === CUSTOM_VAR_VALUE) return;
-                    const opt = dataOptions.find((d) => d.id === key);
+                    const opt = arrayFirstOptions.find((d) => d.id === key);
                     if (!opt) return;
                     if (!opt.alreadySubscribed) {
                       onEnsureStateSubscribed?.(opt);
@@ -175,6 +198,7 @@ export function InspectorDataTab({
                       repeat: {
                         ...selectedNode.repeat!,
                         arrayStateName: opt.stateName,
+                        storeName: opt.storeName,
                       },
                     });
                   }}
@@ -187,8 +211,17 @@ export function InspectorDataTab({
                       Custom array variable...
                     </SelectItem>
                     {(() => {
+                      const arrayItems = arrayFirstOptions.filter((opt) =>
+                        isArrayLikeType(opt.fieldType),
+                      );
+                      const otherItems = arrayFirstOptions.filter(
+                        (opt) => !isArrayLikeType(opt.fieldType),
+                      );
                       const groups = new Map<string, StudioCatalogDataOption[]>();
-                      for (const opt of dataOptions) {
+                      if (arrayItems.length > 0) {
+                        groups.set("Array Variables", arrayItems);
+                      }
+                      for (const opt of otherItems) {
                         const arr = groups.get(opt.group) || [];
                         arr.push(opt);
                         groups.set(opt.group, arr);
@@ -210,7 +243,7 @@ export function InspectorDataTab({
                 </Select>
               )}
 
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
                 <Input
                   value={selectedNode.repeat.arrayStateName || ""}
                   onChange={(e) =>
@@ -239,11 +272,35 @@ export function InspectorDataTab({
                   aria-label="Repeat item alias"
                   className="h-7 text-xs font-mono"
                 />
+                <Input
+                  value={selectedNode.repeat.keyField || ""}
+                  onChange={(e) =>
+                    onUpdateNode(selectedNode.id, {
+                      repeat: {
+                        ...selectedNode.repeat!,
+                        keyField: e.target.value || undefined,
+                      },
+                    })
+                  }
+                  placeholder="key (id / $item)"
+                  aria-label="Repeat key field"
+                  className="h-7 text-xs font-mono"
+                />
               </div>
+              {selectedNode.nodeType === "component" && (
+                <p className="text-[10px] text-muted-foreground leading-snug">
+                  Set a prop above to <span className="font-mono text-foreground">Loop</span> to bind{" "}
+                  <span className="font-mono text-emerald-500">
+                    {selectedNode.repeat.itemAlias || "item"}
+                  </span>{" "}
+                  per iteration.
+                </p>
+              )}
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* Conditional Rendering */}
       <div className="space-y-2 pt-2 border-t border-border/50">

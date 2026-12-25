@@ -136,6 +136,7 @@ export const studioRepeatConfigValidator = v.object({
   arrayStateName: v.optional(v.string()),
   storeName: v.optional(v.string()),
   itemAlias: v.optional(v.string()),
+  keyField: v.optional(v.string()),
   emptyFallback: v.optional(v.string()),
 });
 

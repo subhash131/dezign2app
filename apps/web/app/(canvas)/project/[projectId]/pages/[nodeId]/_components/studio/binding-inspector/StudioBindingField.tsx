@@ -296,40 +296,65 @@ export function StudioBindingField({
                 fieldPath: e.target.value || undefined,
               })
             }
-            placeholder="Optional nested path (e.g. user.email)"
+            placeholder="Optional nested path / index (e.g. user.email, 0)"
             className="h-6 text-[10px] font-mono"
           />
         </div>
       )}
 
       {mode === "loopItem" && value?.kind === "loopItem" && (
-        <div className="grid grid-cols-2 gap-1.5">
-          <Select
-            value={value.itemAlias || enclosingRepeats[0]?.itemAlias || "item"}
-            onValueChange={(alias) => onChange({ ...value, itemAlias: alias })}
-          >
-            <SelectTrigger className="h-7 text-xs bg-background font-mono">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {enclosingRepeats.map((r, idx) => {
-                const alias = r.itemAlias || "item";
-                return (
-                  <SelectItem key={`${alias}-${idx}`} value={alias} className="text-xs font-mono">
-                    {alias} ({r.arrayStateName})
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
-          <Input
-            value={value.fieldPath || ""}
-            onChange={(e) =>
-              onChange({ ...value, fieldPath: e.target.value || undefined })
-            }
-            placeholder="field (e.g. title)"
-            className="h-7 text-xs font-mono"
-          />
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
+            <Select
+              value={value.itemAlias || enclosingRepeats[0]?.itemAlias || "item"}
+              onValueChange={(alias) => onChange({ ...value, itemAlias: alias })}
+            >
+              <SelectTrigger className="h-7 text-xs bg-background font-mono">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {enclosingRepeats.map((r, idx) => {
+                  const alias = r.itemAlias || "item";
+                  return (
+                    <SelectItem key={`${alias}-${idx}`} value={alias} className="text-xs font-mono">
+                      {alias} ({r.arrayStateName})
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+            {value.useIndex ? (
+              <div className="h-7 px-2 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 text-xs font-mono flex items-center justify-between">
+                <span>{value.itemAlias || "item"}Idx</span>
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...value, useIndex: false })}
+                  className="text-[10px] underline cursor-pointer"
+                >
+                  field
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1">
+                <Input
+                  value={value.fieldPath || ""}
+                  onChange={(e) =>
+                    onChange({ ...value, fieldPath: e.target.value || undefined })
+                  }
+                  placeholder="field (e.g. title)"
+                  className="h-7 text-xs font-mono flex-1 min-w-0"
+                />
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...value, fieldPath: undefined, useIndex: true })}
+                  title="Bind loop index (itemIdx)"
+                  className="h-7 px-1.5 rounded border border-border/70 bg-background text-[10px] font-mono text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
+                >
+                  Idx
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
