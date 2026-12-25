@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Anchor,
   Database,
-  Variable,
   X,
   Zap,
 } from "lucide-react";
@@ -105,7 +104,6 @@ export function StudioDataAndActionsPanel({
     useShallow((s) => s.nodes.filter((n) => n.type === "state_store")),
   );
 
-  const localStates = activeSection?.states || [];
   const stateObjects = activeSection?.stateObjects || [];
   const localHooks = activeSection?.localHooks || [];
   const hookRefs = activeSection?.hookRefs || [];
@@ -648,7 +646,7 @@ export function StudioDataAndActionsPanel({
             )}
           >
             <Database className="w-3 h-3 text-cyan-500" />
-            <span>Data ({localStates.length + stateObjects.length})</span>
+            <span>Data ({localHooks.length + hookRefs.length + stateObjects.length})</span>
           </button>
           <button
             type="button"
@@ -669,53 +667,8 @@ export function StudioDataAndActionsPanel({
       <ScrollArea className="flex-1 min-h-0">
         {subTab === "data" ? (
           <div className="p-3 pb-10 space-y-4">
-            {/* 1. Local Section State (`useState`) */}
+            {/* 1. Section Hooks & Hook Refs */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
-                  <Variable className="w-3 h-3 text-purple-500" />
-                  Local State (useState)
-                </span>
-                <Badge variant="outline" className="text-[9px] font-mono px-1 py-0">
-                  {localStates.length}
-                </Badge>
-              </div>
-
-              {localStates.length === 0 ? (
-                <div className="text-[11px] text-muted-foreground/80 px-2 py-2 rounded border border-dashed border-border/50 text-center">
-                  No local variables defined in this section.
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  {localStates.map((st) => (
-                    <div
-                      key={st.id}
-                      className="flex flex-col gap-1 px-2 py-1.5 rounded-md border border-border/60 bg-background/60 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div className="min-w-0 flex items-center gap-1.5">
-                          <span className="font-mono font-medium truncate">{st.name}</span>
-                          <Badge variant="secondary" className="text-[9px] font-mono px-1 py-0">
-                            {st.type}
-                          </Badge>
-                        </div>
-                        {renderStatePropPicker({
-                          stateName: st.name,
-                          sourceType: "local",
-                          disabled: !isTargetInActiveSection,
-                          disabledReason:
-                            "Section-local state can only map to components inside this section",
-                        })}
-                      </div>
-                      {renderBoundPropBadges(getBoundPropTargetsForVar(st.name))}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* 2. Section Hooks & Hook Refs */}
-            <div className="space-y-1.5 pt-2 border-t border-border/50">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
                   <Anchor className="w-3 h-3 text-violet-500" />

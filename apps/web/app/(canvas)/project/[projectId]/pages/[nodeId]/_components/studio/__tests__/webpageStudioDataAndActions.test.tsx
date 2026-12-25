@@ -160,7 +160,9 @@ function makeTestNodes() {
           name: "Main Section",
           renderMode: "client",
           loadStrategy: "eager",
-          states: [{ id: "st-1", name: "searchQuery", type: "string", defaultValue: "" }],
+          localHooks: [
+            { id: "st-1", name: "searchQuery", hookType: "useState", valueType: "string" },
+          ],
           stateObjects: [],
           actions: [
             {
@@ -219,8 +221,8 @@ function makeTwoSectionNodes() {
           name: "Hero Section",
           renderMode: "client",
           loadStrategy: "eager",
-          states: [{ id: "st-a", name: "heroTitle", type: "string", defaultValue: "Hi" }],
           localHooks: [
+            { id: "st-a", name: "heroTitle", hookType: "useState", valueType: "string" },
             { id: "hk-a", name: "heroMemo", hookType: "useMemo", valueType: "string" },
           ],
           stateObjects: [],
@@ -240,10 +242,9 @@ function makeTwoSectionNodes() {
           name: "Form Section",
           renderMode: "client",
           loadStrategy: "eager",
-          states: [
-            { id: "st-b", name: "formInputVal", type: "string", defaultValue: "" },
+          localHooks: [
+            { id: "st-b", name: "formInputVal", hookType: "useState", valueType: "string" },
           ],
-          localHooks: [],
           stateObjects: [],
           actions: [{ id: "act-b", name: "onFormChange", event: "change" }],
           componentBindings: [
@@ -519,5 +520,78 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
 
     expect(within(rightSidebar).getByLabelText("Repeat array state name")).toBeInTheDocument();
     expect(within(rightSidebar).getByLabelText("Repeat item alias")).toBeInTheDocument();
+  });
+
+  it("shows only section hooks (localHooks + hookRefs) and Zustand stores without Local State (useState)", () => {
+    const storeNode: BackendNode = {
+      id: "store-auth",
+      type: "state_store",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "AuthStore",
+        storeName: "AuthStore",
+        fields: [{ id: "f-token", name: "token", type: "string", defaultValue: "" }],
+        actions: [],
+      },
+    };
+    const pageNode: BackendNode = {
+      id: "page-hooks-only",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Sign In",
+        sections: [
+          {
+            id: "sec-auth",
+            name: "Sign In Form",
+            renderMode: "client",
+            loadStrategy: "eager",
+            localHooks: [
+              { id: "hk-1", name: "email", hookType: "useState" },
+              { id: "hk-2", name: "loading", hookType: "useState", valueType: "boolean" },
+              { id: "hk-3", name: "derivedValid", hookType: "useMemo", valueType: "boolean" },
+            ],
+            stateObjects: [],
+            actions: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [pageNode, storeNode],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+
+    render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={pageNode}
+        webAppNode={null}
+        allNodes={[pageNode, storeNode]}
+        allEdges={[]}
+        outputDir=""
+      />,
+    );
+
+    const rightSidebar = screen.getByTestId("studio-right-sidebar");
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+
+    expect(within(rightSidebar).queryByText("Local State (useState)")).toBeNull();
+    expect(within(rightSidebar).getByRole("button", { name: /Data \(3\)/i })).toBeInTheDocument();
+
+    const hooksHeading = within(rightSidebar).getByText("Hooks (3)");
+    const hooksBlock = hooksHeading.parentElement!.parentElement!;
+    expect(within(hooksBlock).getByText("email")).toBeInTheDocument();
+    expect(within(hooksBlock).getByText("loading")).toBeInTheDocument();
+    expect(within(hooksBlock).getByText("derivedValid")).toBeInTheDocument();
+
+    expect(within(rightSidebar).getByText("AuthStore")).toBeInTheDocument();
+    expect(within(rightSidebar).getByText("token")).toBeInTheDocument();
   });
 });
