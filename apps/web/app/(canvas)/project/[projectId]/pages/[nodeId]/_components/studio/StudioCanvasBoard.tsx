@@ -40,7 +40,7 @@ import {
 } from "./DevicePreviewFrame";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import {
   Select,
@@ -1091,7 +1091,7 @@ export function StudioCanvasBoard({
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
                     <Label className="text-[11px]">Trigger Button Text</Label>
-                    <Input
+                    <LocalInput
                       value={overlayBinding.overlayConfig?.triggerLabel || ""}
                       onChange={(e) =>
                         onUpdateBinding(overlaySection.id, overlayBinding.id, {
@@ -1106,7 +1106,7 @@ export function StudioCanvasBoard({
                   </div>
                   <div className="space-y-1">
                     <Label className="text-[11px]">Overlay Title</Label>
-                    <Input
+                    <LocalInput
                       value={overlayBinding.overlayConfig?.title || ""}
                       onChange={(e) =>
                         onUpdateBinding(overlaySection.id, overlayBinding.id, {
@@ -1182,7 +1182,7 @@ export function StudioCanvasBoard({
                             <SelectItem value="switch">Switch</SelectItem>
                           </SelectContent>
                         </Select>
-                        <Input
+                        <LocalInput
                           value={el.label || el.name}
                           onChange={(e) => {
                             const updated = (overlayBinding.elements || []).map((item) =>

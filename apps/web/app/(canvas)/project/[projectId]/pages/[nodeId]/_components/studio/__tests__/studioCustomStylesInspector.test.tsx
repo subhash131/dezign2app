@@ -164,9 +164,11 @@ describe("InspectorCustomStylesSection", () => {
     expect(screen.getByLabelText("Padding bottom")).toHaveValue(12);
     expect(screen.getByLabelText("Padding left")).toHaveValue(24);
 
-    fireEvent.change(screen.getByLabelText("Padding right"), {
+    const paddingRightInput = screen.getByLabelText("Padding right");
+    fireEvent.change(paddingRightInput, {
       target: { value: "32" },
     });
+    fireEvent.blur(paddingRightInput);
     expect(onUpdateNode).toHaveBeenCalledWith("btn-pad", {
       style: expect.objectContaining({ padding: "12px 32px 12px 24px" }),
     });
@@ -179,9 +181,11 @@ describe("InspectorCustomStylesSection", () => {
     expect(screen.getAllByText("Padding (T / R / B / L px)")).toHaveLength(1);
     expect(screen.queryByPlaceholderText("e.g. 12px 24px")).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Padding top"), {
+    const paddingTopInput = screen.getByLabelText("Padding top");
+    fireEvent.change(paddingTopInput, {
       target: { value: "20" },
     });
+    fireEvent.blur(paddingTopInput);
     expect(onUpdateNode).toHaveBeenCalledWith(
       frame.id,
       expect.objectContaining({

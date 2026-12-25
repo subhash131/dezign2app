@@ -1,7 +1,9 @@
 import type {
   BackendNode,
+  CustomTypeItem,
   Endpoint,
   GlobalStoreField,
+  HookItem,
   PageSection,
   PageStateObject,
   SectionComponentBinding,
@@ -11,7 +13,7 @@ import type {
 export interface SectionTypeMismatch {
   sectionId: string;
   sectionName: string;
-  kind: "state" | "component" | "action";
+  kind: "state" | "component" | "action" | "hook";
   itemId?: string;
   itemName?: string;
   stepId?: string;
@@ -795,14 +797,786 @@ export function getWebPageSectionTypeMismatches(
     }
   }
 
+  if (Array.isArray(section.localHooks) && section.localHooks.length > 0) {
+    mismatches.push(
+      ...collectHookInitialValueMismatches(section.localHooks, allNodes, {
+        sectionId: section.id,
+        sectionName,
+        scopeLabel: "Hook",
+      }),
+    );
+  }
+
+  return mismatches;
+}
+
+export function buildCustomTypeMap(
+  allNodes: readonly BackendNode[],
+): Map<string, CustomTypeItem> {
+  const map = new Map<string, CustomTypeItem>();
+  for (const n of allNodes) {
+    if (n.type === "types" && Array.isArray(n.data?.types)) {
+      for (const t of n.data.types as CustomTypeItem[]) {
+        const key = t?.name?.trim();
+        if (key && !map.has(key)) {
+          map.set(key, t);
+        }
+      }
+    }
+  }
+  return map;
+}
+
+export function splitTopLevelUnion(rawType: string): string[] {
+  const parts: string[] = [];
+  let depthAngle = 0;
+  let depthBrace = 0;
+  let depthParen = 0;
+  let depthBracket = 0;
+  let quote: string | null = null;
+  let current = "";
+  for (let i = 0; i < rawType.length; i += 1) {
+    const ch = rawType[i]!;
+    if (quote) {
+      current += ch;
+      if (ch === quote && rawType[i - 1] !== "\\") quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "<") depthAngle += 1;
+    else if (ch === ">") depthAngle = Math.max(0, depthAngle - 1);
+    else if (ch === "{") depthBrace += 1;
+    else if (ch === "}") depthBrace = Math.max(0, depthBrace - 1);
+    else if (ch === "(") depthParen += 1;
+    else if (ch === ")") depthParen = Math.max(0, depthParen - 1);
+    else if (ch === "[") depthBracket += 1;
+    else if (ch === "]") depthBracket = Math.max(0, depthBracket - 1);
+
+    if (
+      ch === "|" &&
+      depthAngle === 0 &&
+      depthBrace === 0 &&
+      depthParen === 0 &&
+      depthBracket === 0
+    ) {
+      if (current.trim()) parts.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
+interface ParsedObjectField {
+  name: string;
+  type: string;
+  required: boolean;
+  enumValues?: string[];
+}
+
+function parseRawInterfaceFields(rawCode: string): ParsedObjectField[] {
+  const braceStart = rawCode.indexOf("{");
+  const braceEnd = rawCode.lastIndexOf("}");
+  if (braceStart === -1 || braceEnd <= braceStart) return [];
+  const body = rawCode.slice(braceStart + 1, braceEnd);
+  const fields: ParsedObjectField[] = [];
+  body
+    .split(/[;\n]+/)
+    .map((line) => line.trim())
+    .forEach((line) => {
+      if (!line || line.startsWith("//") || line.startsWith("/*")) return;
+      const match = line.match(/^([a-zA-Z_$][a-zA-Z0-9_$]*)(\??)\s*:\s*(.+?)\s*,?$/);
+      if (match && match[1] && match[3]) {
+        fields.push({
+          name: match[1],
+          type: match[3].trim(),
+          required: match[2] !== "?",
+        });
+      }
+    });
+  return fields;
+}
+
+function extractArrayElementType(rawType: string): string | null {
+  const trimmed = rawType.trim();
+  if (trimmed.toLowerCase() === "array") return null;
+  if (trimmed.endsWith("[]")) {
+    let elem = trimmed.slice(0, -2).trim();
+    if (elem.startsWith("(") && elem.endsWith(")")) {
+      elem = elem.slice(1, -1).trim();
+    }
+    return elem || null;
+  }
+  const genericMatch = /^Array<(.+)>$/i.exec(trimmed);
+  if (genericMatch?.[1]) {
+    return genericMatch[1].trim();
+  }
+  return null;
+}
+
+function extractRecordValueType(rawType: string): string | null {
+  const trimmed = rawType.trim();
+  const match = /^Record<(.+)>$/i.exec(trimmed);
+  if (!match?.[1]) return null;
+  const inner = match[1];
+  let depthAngle = 0;
+  let depthBrace = 0;
+  let depthParen = 0;
+  let depthBracket = 0;
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]!;
+    if (ch === "<") depthAngle += 1;
+    else if (ch === ">") depthAngle = Math.max(0, depthAngle - 1);
+    else if (ch === "{") depthBrace += 1;
+    else if (ch === "}") depthBrace = Math.max(0, depthBrace - 1);
+    else if (ch === "(") depthParen += 1;
+    else if (ch === ")") depthParen = Math.max(0, depthParen - 1);
+    else if (ch === "[") depthBracket += 1;
+    else if (ch === "]") depthBracket = Math.max(0, depthBracket - 1);
+    else if (
+      ch === "," &&
+      depthAngle === 0 &&
+      depthBrace === 0 &&
+      depthParen === 0 &&
+      depthBracket === 0
+    ) {
+      return inner.slice(i + 1).trim() || null;
+    }
+  }
+  return null;
+}
+
+function extractStringLiteralType(rawType: string): string | null {
+  const trimmed = rawType.trim();
+  const dbl = /^"([^"]*)"$/.exec(trimmed);
+  if (dbl) return dbl[1]!;
+  const sgl = /^'([^']*)'$/.exec(trimmed);
+  if (sgl) return sgl[1]!;
+  return null;
+}
+
+function resolveTypeAliasTarget(
+  customType: CustomTypeItem,
+): string | null {
+  if (customType.kind !== "type") return null;
+  if (customType.typeAliasValue?.trim()) return customType.typeAliasValue.trim();
+  const allFields = customType.fields || [];
+  if (allFields.length > 0 && allFields.every((f) => !f.name?.trim())) {
+    return allFields
+      .map((f) => {
+        const isArr = Boolean(f.isArray || f.type?.endsWith("[]"));
+        const base = (f.type || "string").replace(/\[\]$/, "").trim();
+        return isArr ? `${base}[]` : base;
+      })
+      .join(" | ");
+  }
+  if ((!customType.fields || customType.fields.length === 0) && customType.rawCode) {
+    const aliasMatch = customType.rawCode.match(/=\s*([^;]+);?$/m);
+    if (aliasMatch?.[1] && !aliasMatch[1].trim().startsWith("{")) {
+      return aliasMatch[1].trim();
+    }
+  }
+  return null;
+}
+
+function typeAllowsUndefined(
+  rawType: string,
+  customTypeMap?: Map<string, CustomTypeItem>,
+  visited = new Set<string>(),
+): boolean {
+  const type = rawType.trim() || "string";
+  if (visited.has(type)) return false;
+  const nextVisited = new Set(visited);
+  nextVisited.add(type);
+
+  const unionParts = splitTopLevelUnion(type);
+  if (unionParts.length > 1) {
+    return unionParts.some((p) => typeAllowsUndefined(p, customTypeMap, nextVisited));
+  }
+  const lower = type.toLowerCase();
+  if (lower === "undefined" || lower === "any" || lower === "unknown") return true;
+
+  const customType = customTypeMap?.get(type);
+  if (customType) {
+    const alias = resolveTypeAliasTarget(customType);
+    if (alias) return typeAllowsUndefined(alias, customTypeMap, nextVisited);
+  }
+  return false;
+}
+
+function validateParsedJsonAgainstType(
+  val: unknown,
+  rawType: string,
+  customTypeMap?: Map<string, CustomTypeItem>,
+  depth = 0,
+  path = "value",
+  inlineEnumValues?: string[],
+): string | null {
+  if (depth > 8) return null;
+  const type = rawType.trim() || "any";
+  const lower = type.toLowerCase();
+
+  const unionParts = splitTopLevelUnion(type);
+  if (unionParts.length > 1) {
+    const matched = unionParts.some(
+      (part) =>
+        validateParsedJsonAgainstType(val, part, customTypeMap, depth + 1, path) === null,
+    );
+    return matched ? null : `${path} does not match union type ${type}.`;
+  }
+
+  if (lower === "any" || lower === "unknown") return null;
+  if (lower === "null") {
+    return val === null ? null : `${path} expected null.`;
+  }
+  if (lower === "undefined") {
+    return `${path} expected undefined (not representable in JSON).`;
+  }
+
+  const strLit = extractStringLiteralType(type);
+  if (strLit !== null) {
+    return val === strLit ? null : `${path} expected literal "${strLit}".`;
+  }
+  if (lower === "true" || lower === "false") {
+    const expectedBool = lower === "true";
+    return val === expectedBool ? null : `${path} expected ${lower}.`;
+  }
+  if (/^-?\d+(?:\.\d+)?$/.test(type)) {
+    return val === Number(type) ? null : `${path} expected ${type}.`;
+  }
+
+  if (lower === "enum") {
+    if (typeof val !== "string") {
+      return `${path} expected an enum string.`;
+    }
+    if (inlineEnumValues && inlineEnumValues.length > 0 && !inlineEnumValues.includes(val)) {
+      return `${path} expected one of: ${inlineEnumValues.map((v) => `"${v}"`).join(" | ")}.`;
+    }
+    return null;
+  }
+
+  if (lower === "string") {
+    return typeof val === "string" ? null : `${path} expected a string.`;
+  }
+  if (lower === "number" || lower === "bigint") {
+    return typeof val === "number" && Number.isFinite(val)
+      ? null
+      : `${path} expected a ${type}.`;
+  }
+  if (lower === "boolean") {
+    return typeof val === "boolean" ? null : `${path} expected a boolean.`;
+  }
+
+  const isArrayType =
+    lower === "array" || lower.endsWith("[]") || lower.startsWith("array<");
+  if (isArrayType) {
+    if (!Array.isArray(val)) {
+      return `${path} expected an array (${type}).`;
+    }
+    const elemType = extractArrayElementType(type);
+    if (elemType) {
+      for (let i = 0; i < val.length; i += 1) {
+        const err = validateParsedJsonAgainstType(
+          val[i],
+          elemType,
+          customTypeMap,
+          depth + 1,
+          `${path}[${i}]`,
+          inlineEnumValues,
+        );
+        if (err) return err;
+      }
+    }
+    return null;
+  }
+
+  const customType = customTypeMap?.get(type);
+  if (customType) {
+    if (customType.kind === "enum" && customType.enumValues?.length) {
+      return typeof val === "string" && customType.enumValues.includes(val)
+        ? null
+        : `${path} expected one of: ${customType.enumValues.map((v) => `"${v}"`).join(" | ")}.`;
+    }
+    const alias = resolveTypeAliasTarget(customType);
+    if (alias) {
+      return validateParsedJsonAgainstType(val, alias, customTypeMap, depth + 1, path);
+    }
+    if (!val || typeof val !== "object" || Array.isArray(val)) {
+      return `${path} expected an object (${type}).`;
+    }
+    const obj = val as Record<string, unknown>;
+    const structuredFields: ParsedObjectField[] = (customType.fields || [])
+      .filter((f) => !f.isOmitted && f.name)
+      .map((f) => ({
+        name: f.name,
+        type: f.isArray ? `${f.type}[]` : f.type,
+        required: f.required !== false,
+        enumValues: f.enumValues,
+      }));
+    const fields =
+      structuredFields.length > 0
+        ? structuredFields
+        : customType.rawCode
+          ? parseRawInterfaceFields(customType.rawCode)
+          : [];
+    if (fields.length > 0) {
+      for (const f of fields) {
+        if (f.required && !(f.name in obj)) {
+          return `${path} is missing required field "${f.name}" for type ${type}.`;
+        }
+      }
+      if (structuredFields.length > 0) {
+        const fieldMap = new Map(fields.map((f) => [f.name, f]));
+        for (const [k, v] of Object.entries(obj)) {
+          const def = fieldMap.get(k);
+          if (!def) {
+            return `${path} has unknown property "${k}" for type ${type}.`;
+          }
+          const err = validateParsedJsonAgainstType(
+            v,
+            def.type,
+            customTypeMap,
+            depth + 1,
+            `${path}.${k}`,
+            def.enumValues,
+          );
+          if (err) return err;
+        }
+      }
+    }
+    return null;
+  }
+
+  if (!val || typeof val !== "object" || Array.isArray(val)) {
+    return `${path} expected an object (${type}).`;
+  }
+
+  const recordValType = extractRecordValueType(type);
+  if (recordValType) {
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      const err = validateParsedJsonAgainstType(
+        v,
+        recordValType,
+        customTypeMap,
+        depth + 1,
+        `${path}.${k}`,
+      );
+      if (err) return err;
+    }
+  } else if (type.trim().startsWith("{") && type.trim().endsWith("}")) {
+    const inlineFields = parseRawInterfaceFields(type);
+    const obj = val as Record<string, unknown>;
+    for (const f of inlineFields) {
+      if (f.required && !(f.name in obj)) {
+        return `${path} is missing required field "${f.name}".`;
+      }
+    }
+    const fieldMap = new Map(inlineFields.map((f) => [f.name, f]));
+    for (const [k, v] of Object.entries(obj)) {
+      const def = fieldMap.get(k);
+      if (def) {
+        const err = validateParsedJsonAgainstType(
+          v,
+          def.type,
+          customTypeMap,
+          depth + 1,
+          `${path}.${k}`,
+        );
+        if (err) return err;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function getDefaultInitialValueForType(
+  rawType: string,
+  customTypeMap?: Map<string, CustomTypeItem>,
+  depth = 0,
+): string {
+  const type = rawType.trim() || "string";
+  const unionParts = splitTopLevelUnion(type);
+  if (unionParts.length > 1) {
+    if (unionParts.some((p) => p.toLowerCase() === "undefined")) return "undefined";
+    if (unionParts.some((p) => p.toLowerCase() === "null")) return "null";
+    return getDefaultInitialValueForType(unionParts[0] || "string", customTypeMap, depth + 1);
+  }
+
+  const lower = type.toLowerCase();
+  if (lower === "string") return '""';
+  if (lower === "number" || lower === "bigint") return "0";
+  if (lower === "boolean") return "false";
+  if (lower === "null") return "null";
+  if (lower === "undefined") return "undefined";
+  if (lower === "array" || lower.endsWith("[]") || lower.startsWith("array<")) {
+    return "[]";
+  }
+  if (lower === "object" || lower.startsWith("record<") || lower.startsWith("{")) {
+    return "{}";
+  }
+  if (lower === "any" || lower === "unknown") return "undefined";
+
+  const strLit = extractStringLiteralType(type);
+  if (strLit !== null) return JSON.stringify(strLit);
+  if (lower === "true" || lower === "false") return lower;
+  if (/^-?\d+(?:\.\d+)?$/.test(type)) return type;
+
+  const customType = customTypeMap?.get(type);
+  if (customType && depth < 3) {
+    if (customType.kind === "enum" && customType.enumValues && customType.enumValues.length > 0) {
+      return JSON.stringify(customType.enumValues[0]);
+    }
+    const alias = resolveTypeAliasTarget(customType);
+    if (alias) {
+      return getDefaultInitialValueForType(alias, customTypeMap, depth + 1);
+    }
+    const activeFields = (customType.fields || []).filter((f) => !f.isOmitted && f.name);
+    if (activeFields.length > 0) {
+      const entries = activeFields.map((field) => {
+        if (field.defaultValue !== undefined && field.defaultValue.trim() !== "") {
+          const defVal = field.defaultValue.trim();
+          const fieldType = field.isArray ? `${field.type}[]` : field.type;
+          const formatted = validateHookInitialValue(defVal, fieldType, customTypeMap).formatted;
+          return `${JSON.stringify(field.name)}: ${formatted}`;
+        }
+        const fieldType = field.isArray ? `${field.type}[]` : field.type;
+        const val = getDefaultInitialValueForType(fieldType, customTypeMap, depth + 1);
+        return `${JSON.stringify(field.name)}: ${val}`;
+      });
+      return `{ ${entries.join(", ")} }`;
+    }
+    if (customType.rawCode) {
+      const rawFields = parseRawInterfaceFields(customType.rawCode);
+      if (rawFields.length > 0) {
+        const entries = rawFields.map(
+          (f) =>
+            `${JSON.stringify(f.name)}: ${getDefaultInitialValueForType(f.type, customTypeMap, depth + 1)}`,
+        );
+        return `{ ${entries.join(", ")} }`;
+      }
+    }
+    return "{}";
+  }
+
+  return "{}";
+}
+
+function validateHookInitialValueInner(
+  rawValue: string,
+  rawType: string,
+  customTypeMap?: Map<string, CustomTypeItem>,
+  visited = new Set<string>(),
+): { formatted: string; error: string | null } {
+  const value = rawValue.trim();
+  const type = rawType.trim() || "string";
+  const lower = type.toLowerCase();
+
+  if (!value) {
+    if (typeAllowsUndefined(type, customTypeMap, visited)) {
+      return { formatted: "", error: null };
+    }
+    return {
+      formatted: "",
+      error: `Initial value is required for type ${type} (empty defaults to undefined).`,
+    };
+  }
+
+  if (visited.has(type)) {
+    return { formatted: value, error: null };
+  }
+  const nextVisited = new Set(visited);
+  nextVisited.add(type);
+
+  const unionParts = splitTopLevelUnion(type);
+  if (unionParts.length > 1) {
+    // Evaluate specific types before generic `string` / `any` / `unknown` so
+    // literals like `42` or `null` match `number`/`null` in `string | number | null`.
+    const ordered = [...unionParts].sort((a, b) => {
+      const rank = (t: string) => {
+        const tl = t.trim().toLowerCase();
+        if (tl === "any" || tl === "unknown") return 2;
+        if (tl === "string") return 1;
+        return 0;
+      };
+      return rank(a) - rank(b);
+    });
+    const memberResults = ordered.map((part) =>
+      validateHookInitialValueInner(value, part, customTypeMap, nextVisited),
+    );
+    const match = memberResults.find((r) => !r.error);
+    if (match) return match;
+    return {
+      formatted: value,
+      error: `Value does not match any member of union type ${type}.`,
+    };
+  }
+
+  if (lower === "any" || lower === "unknown") {
+    return { formatted: value, error: null };
+  }
+
+  if (lower === "null") {
+    return value === "null"
+      ? { formatted: "null", error: null }
+      : { formatted: value, error: `Expected "null" for type null.` };
+  }
+
+  if (lower === "undefined") {
+    return value === "undefined"
+      ? { formatted: "undefined", error: null }
+      : { formatted: value, error: `Expected "undefined" for type undefined.` };
+  }
+
+  const strLit = extractStringLiteralType(type);
+  if (strLit !== null) {
+    const isQuoted =
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2);
+    const unquoted = isQuoted ? value.slice(1, -1) : value;
+    if (unquoted === strLit) {
+      return { formatted: JSON.stringify(strLit), error: null };
+    }
+    return { formatted: value, error: `Expected literal ${type}.` };
+  }
+  if (lower === "true" || lower === "false") {
+    return value === lower
+      ? { formatted: lower, error: null }
+      : { formatted: value, error: `Expected "${lower}" for type ${type}.` };
+  }
+  if (/^-?\d+(?:\.\d+)?$/.test(type)) {
+    const num = Number(value);
+    return Number.isFinite(num) && num === Number(type)
+      ? { formatted: value, error: null }
+      : { formatted: value, error: `Expected ${type} for type ${type}.` };
+  }
+
+  if (lower === "string") {
+    if (value === "null" || value === "undefined") {
+      return {
+        formatted: value,
+        error: `Expected a string literal for type ${type}, got ${value}.`,
+      };
+    }
+    const startsWithQuote = value.startsWith('"') || value.startsWith("'") || value.startsWith("`");
+    const isQuoted =
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2) ||
+      (value.startsWith("`") && value.endsWith("`") && value.length >= 2);
+    if (startsWithQuote && !isQuoted) {
+      return {
+        formatted: value,
+        error: `Unterminated string literal for type ${type}.`,
+      };
+    }
+    return {
+      formatted: isQuoted ? value : JSON.stringify(value),
+      error: null,
+    };
+  }
+
+  if (lower === "number" || lower === "bigint") {
+    if (lower === "bigint" && /^-?\d+n$/.test(value)) {
+      return { formatted: value, error: null };
+    }
+    const num = Number(value);
+    if (!Number.isFinite(num)) {
+      return {
+        formatted: value,
+        error: `Expected a valid ${type} literal (e.g. 0, 42, 3.14).`,
+      };
+    }
+    return { formatted: value, error: null };
+  }
+
+  if (lower === "boolean") {
+    if (value === "true" || value === "false") {
+      return { formatted: value, error: null };
+    }
+    return {
+      formatted: value,
+      error: `Expected "true" or "false" for type ${type}.`,
+    };
+  }
+
+  const isArrayType =
+    lower === "array" || lower.endsWith("[]") || lower.startsWith("array<");
+  if (isArrayType) {
+    if (!value.startsWith("[")) {
+      return {
+        formatted: value,
+        error: `Expected an array literal (e.g. []) for type ${type}.`,
+      };
+    }
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (!Array.isArray(parsed)) {
+        return {
+          formatted: value,
+          error: `Expected an array literal (e.g. []) for type ${type}.`,
+        };
+      }
+      const elemType = extractArrayElementType(type);
+      if (elemType) {
+        for (let i = 0; i < parsed.length; i += 1) {
+          const elemErr = validateParsedJsonAgainstType(
+            parsed[i],
+            elemType,
+            customTypeMap,
+            0,
+            `Element at index ${i}`,
+          );
+          if (elemErr) {
+            return { formatted: value, error: elemErr };
+          }
+        }
+      }
+      return { formatted: JSON.stringify(parsed), error: null };
+    } catch {
+      return {
+        formatted: value,
+        error: `Invalid JSON array syntax for type ${type} (e.g. ["a", "b"]).`,
+      };
+    }
+  }
+
+  const customType = customTypeMap?.get(type);
+  if (customType) {
+    const alias = resolveTypeAliasTarget(customType);
+    if (alias) {
+      return validateHookInitialValueInner(value, alias, customTypeMap, nextVisited);
+    }
+    if (customType.kind === "enum" && customType.enumValues && customType.enumValues.length > 0) {
+      const stripped = value.replace(/^['"]|['"]$/g, "");
+      if (customType.enumValues.includes(stripped)) {
+        return { formatted: JSON.stringify(stripped), error: null };
+      }
+      return {
+        formatted: value,
+        error: `Expected one of: ${customType.enumValues.map((v) => `"${v}"`).join(" | ")}.`,
+      };
+    }
+  }
+
+  if (!value.startsWith("{")) {
+    return {
+      formatted: value,
+      error: `Expected an object literal (e.g. {}) for type ${type}.`,
+    };
+  }
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {
+        formatted: value,
+        error: `Expected an object literal (e.g. {}) for type ${type}.`,
+      };
+    }
+    const objErr = validateParsedJsonAgainstType(
+      parsed,
+      type,
+      customTypeMap,
+      0,
+      `Value`,
+    );
+    if (objErr) {
+      return { formatted: value, error: objErr };
+    }
+    return { formatted: JSON.stringify(parsed), error: null };
+  } catch {
+    return {
+      formatted: value,
+      error: `Invalid JSON object syntax for type ${type} (e.g. {"key": "value"}).`,
+    };
+  }
+}
+
+export function validateHookInitialValue(
+  rawValue: string,
+  rawType: string,
+  customTypeMap?: Map<string, CustomTypeItem>,
+): { formatted: string; error: string | null } {
+  return validateHookInitialValueInner(rawValue, rawType, customTypeMap);
+}
+
+export function getHookInitialValueError(
+  hook: Pick<HookItem, "hookType" | "valueType" | "initialValue">,
+  customTypeMap?: Map<string, CustomTypeItem>,
+): string | null {
+  if (hook.hookType === "useState") {
+    if (hook.initialValue === undefined) return null;
+    return validateHookInitialValue(
+      hook.initialValue,
+      hook.valueType || "string",
+      customTypeMap,
+    ).error;
+  }
+  if (
+    hook.hookType === "useReducer" ||
+    hook.hookType === "useActionState" ||
+    hook.hookType === "useOptimistic"
+  ) {
+    if (!hook.valueType?.trim() || hook.initialValue === undefined || hook.initialValue.trim() === "") {
+      return null;
+    }
+    return validateHookInitialValue(hook.initialValue, hook.valueType, customTypeMap).error;
+  }
+  if (hook.hookType === "useRef") {
+    const rawInit = hook.initialValue?.trim() ?? "";
+    if (!hook.valueType?.trim() || !rawInit || rawInit === "null" || rawInit === "undefined") {
+      return null;
+    }
+    return validateHookInitialValue(rawInit, hook.valueType, customTypeMap).error;
+  }
+  return null;
+}
+
+function collectHookInitialValueMismatches(
+  hooks: readonly HookItem[],
+  allNodes: readonly BackendNode[],
+  options: { sectionId: string; sectionName: string; scopeLabel: string },
+): SectionTypeMismatch[] {
+  const customTypeMap = buildCustomTypeMap(allNodes);
+  const mismatches: SectionTypeMismatch[] = [];
+  for (const hook of hooks) {
+    const err = getHookInitialValueError(hook, customTypeMap);
+    if (err) {
+      mismatches.push({
+        sectionId: options.sectionId,
+        sectionName: options.sectionName,
+        kind: "hook",
+        itemId: hook.id,
+        itemName: hook.name,
+        expected: hook.valueType || "string",
+        actual: hook.initialValue ?? "",
+        message: `${options.scopeLabel} "${hook.name}" initial value mismatch: ${err}`,
+      });
+    }
+  }
   return mismatches;
 }
 
 export function getWebPageTypeMismatches(
   sections: readonly PageSection[],
   allNodes: readonly BackendNode[],
+  pageLocalHooks?: readonly HookItem[],
 ): SectionTypeMismatch[] {
   const all: SectionTypeMismatch[] = [];
+  if (Array.isArray(pageLocalHooks) && pageLocalHooks.length > 0) {
+    all.push(
+      ...collectHookInitialValueMismatches(pageLocalHooks, allNodes, {
+        sectionId: "",
+        sectionName: "Page Hooks",
+        scopeLabel: "Page hook",
+      }),
+    );
+  }
   for (const sec of sections) {
     all.push(...getWebPageSectionTypeMismatches(sec, allNodes));
   }

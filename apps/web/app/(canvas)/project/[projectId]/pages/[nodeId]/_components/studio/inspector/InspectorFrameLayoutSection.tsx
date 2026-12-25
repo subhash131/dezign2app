@@ -11,7 +11,7 @@ import type {
 } from "@workspace/canvas";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
 import { ArrowLeftRight, ArrowUpDown } from "lucide-react";
@@ -122,7 +122,7 @@ export function InspectorFrameLayoutSection({
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
               <Label className="text-[10px] text-muted-foreground">Gap (px)</Label>
-              <Input
+              <LocalInput
                 type="number"
                 min={0}
                 max={120}
@@ -138,7 +138,7 @@ export function InspectorFrameLayoutSection({
                 <Label className="text-[10px] text-muted-foreground">
                   Columns
                 </Label>
-                <Input
+                <LocalInput
                   type="number"
                   min={1}
                   max={12}

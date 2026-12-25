@@ -238,10 +238,14 @@ export function ElementPropMappingSection({
                             });
                           }
                         }}
-                        aria-label={`Map loop item for ${m.elementLabel}`}
+                        aria-label={
+                          isLoopDraftOpen
+                            ? `Done mapping loop items for ${m.elementLabel}`
+                            : `Map loop item for ${m.elementLabel}`
+                        }
                         className="text-[9px] font-medium px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
                       >
-                        {isLoopDraftOpen ? "Cancel" : "+ Map item"}
+                        {isLoopDraftOpen ? "Done" : "+ Map item"}
                       </button>
                     </div>
 
@@ -307,11 +311,15 @@ export function ElementPropMappingSection({
                         {loopTargets.length > 1 && (
                           <Select
                             value={loopDraft.targetElementId}
-                            onValueChange={(val) =>
+                            onOpenChange={(open) => {
+                              if (!open) onHoverNode?.(null);
+                            }}
+                            onValueChange={(val) => {
+                              onHoverNode?.(null);
                               setLoopDraft((prev) =>
                                 prev ? { ...prev, targetElementId: val } : prev,
-                              )
-                            }
+                              );
+                            }}
                           >
                             <SelectTrigger
                               className="h-6 px-2 text-[10px] bg-background w-full"
@@ -319,9 +327,17 @@ export function ElementPropMappingSection({
                             >
                               <SelectValue placeholder="Select child element..." />
                             </SelectTrigger>
-                            <SelectContent>
+                            <SelectContent onMouseLeave={() => onHoverNode?.(null)}>
                               {loopTargets.map((t) => (
-                                <SelectItem key={t.id} value={t.id} className="text-xs">
+                                <SelectItem
+                                  key={t.id}
+                                  value={t.id}
+                                  className="text-xs"
+                                  onMouseEnter={() => onHoverNode?.(t.id)}
+                                  onMouseLeave={() => onHoverNode?.(null)}
+                                  onPointerEnter={() => onHoverNode?.(t.id)}
+                                  onFocus={() => onHoverNode?.(t.id)}
+                                >
                                   {t.label} &lt;{t.tag}&gt;
                                 </SelectItem>
                               ))}
@@ -387,6 +403,14 @@ export function ElementPropMappingSection({
                           disabled={!activeLoopTarget && !onUpdateRepeatKey}
                           onValueChange={(propKey) => {
                             if (!propKey) return;
+                            const resetRowForNext = () =>
+                              setLoopDraft({
+                                repeatNodeId: m.node.id,
+                                targetElementId:
+                                  loopTargets.length === 1 ? loopTargets[0]!.id : "",
+                                fieldPath: "",
+                                useIndex: false,
+                              });
                             if (propKey === "special:repeatKey" && onUpdateRepeatKey) {
                               const rawField = loopDraft.fieldPath.trim();
                               const normalizedField = rawField.startsWith(`${itemAlias}.`)
@@ -396,7 +420,7 @@ export function ElementPropMappingSection({
                                 ? undefined
                                 : normalizedField || "$item";
                               onUpdateRepeatKey(m.node, nextKey);
-                              setLoopDraft(null);
+                              resetRowForNext();
                               return;
                             }
                             if (!activeLoopTarget) return;
@@ -407,7 +431,7 @@ export function ElementPropMappingSection({
                               loopDraft.fieldPath,
                               loopDraft.useIndex,
                             );
-                            setLoopDraft(null);
+                            resetRowForNext();
                           }}
                         >
                           <SelectTrigger
@@ -419,7 +443,7 @@ export function ElementPropMappingSection({
                           <SelectContent>
                             {onUpdateRepeatKey && (
                               <SelectItem value="special:repeatKey" className="text-xs">
-                                React Key (key)
+                                React Key (loop key)
                               </SelectItem>
                             )}
                             {(activeLoopTarget?.props || []).map((opt) => (

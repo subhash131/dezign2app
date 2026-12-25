@@ -9,7 +9,7 @@ import {
   type StudioPositionMode,
   type StudioSizingMode,
 } from "@workspace/canvas";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { Lock } from "lucide-react";
 import { InspectorSelect, type InspectorSelectOption } from "./InspectorSelect";
@@ -50,7 +50,7 @@ const OVERFLOW_OPTIONS: readonly InspectorSelectOption[] = [
 ];
 
 interface CssLengthInputProps
-  extends Omit<React.ComponentProps<typeof Input>, "onChange" | "value"> {
+  extends Omit<React.ComponentProps<typeof LocalInput>, "onChange" | "value"> {
   value: string;
   defaultUnit?: string;
   onChangeRaw: (next: string) => void;
@@ -74,7 +74,7 @@ function CssLengthInput({
   };
 
   return (
-    <Input
+    <LocalInput
       {...props}
       value={value}
       onChange={(e) => onChangeRaw(e.target.value)}
@@ -199,7 +199,7 @@ export function InspectorPositionSizeSection({
             title={isSidebarNode ? "Sidebar position is frozen" : undefined}
             options={POSITION_OPTIONS}
           />
-          <Input
+          <LocalInput
             type="number"
             value={box.zIndex ?? 0}
             onChange={(e) =>

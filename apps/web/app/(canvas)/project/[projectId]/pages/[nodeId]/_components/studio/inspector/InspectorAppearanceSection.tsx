@@ -2,7 +2,7 @@
 
 import React from "react";
 import type { DesignStyleConfig, StudioNode } from "@workspace/canvas";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import {
   AlignCenter,
@@ -116,7 +116,7 @@ export function InspectorAppearanceSection({
       <div className={isSeparator ? "grid grid-cols-1 gap-2" : "grid grid-cols-2 gap-2"}>
         <div className="space-y-1">
           <Label className="text-[10px] text-muted-foreground">Background</Label>
-          <Input
+          <LocalInput
             value={style.background || ""}
             onChange={(e) => onPatchStyle({ background: e.target.value || undefined })}
             placeholder="e.g. #1e293b"
@@ -126,7 +126,7 @@ export function InspectorAppearanceSection({
         {!isSeparator && (
           <div className="space-y-1">
             <Label className="text-[10px] text-muted-foreground">Text Color</Label>
-            <Input
+            <LocalInput
               value={style.textColor || ""}
               onChange={(e) => onPatchStyle({ textColor: e.target.value || undefined })}
               placeholder="e.g. #f8fafc"
@@ -163,7 +163,7 @@ export function InspectorAppearanceSection({
             ]}
           />
           {isCustomRadius && (
-            <Input
+            <LocalInput
               value={rawRadius || ""}
               onChange={(e) =>
                 onPatchStyle({ borderRadius: e.target.value || undefined })
@@ -219,7 +219,7 @@ export function InspectorAppearanceSection({
         </div>
         <div className="space-y-1">
           <Label className="text-[10px] text-muted-foreground">Border Color</Label>
-          <Input
+          <LocalInput
             value={style.borderColor || ""}
             onChange={(e) => onPatchStyle({ borderColor: e.target.value || undefined })}
             placeholder="var(--border)"
@@ -299,7 +299,7 @@ export function InspectorAppearanceSection({
         )}
         <div className="space-y-1">
           <Label className="text-[10px] text-muted-foreground">Opacity</Label>
-          <Input
+          <LocalInput
             type="number"
             min={0}
             max={1}

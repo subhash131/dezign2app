@@ -1660,7 +1660,7 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
     fireEvent.mouseDown(loopPropTrigger);
     fireEvent.click(
       within(loopPropTrigger.parentElement!).getByRole("option", {
-        name: /React Key \(key\)/i,
+        name: /React Key \(loop key\)/i,
       }),
     );
 
@@ -1720,5 +1720,170 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
     });
     const tsxItem = compiledWithItem.find((f) => f.filename.endsWith("KeyPageView.tsx"))!.content;
     expect(tsxItem).toContain("key={String(user ?? userIdx)}");
+  });
+
+  it("allows mapping multiple child elements sequentially inside .map without closing the builder", () => {
+    const studioRoot: StudioFrameNode = {
+      id: "root",
+      nodeType: "frame",
+      name: "MultiMapPage",
+      label: "MultiMapPage",
+      layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+      frameLayout: {
+        display: "stack-v",
+        gap: 16,
+        wrap: false,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        alignItems: "stretch",
+        justifyContent: "start",
+      },
+      children: [
+        {
+          id: "sec-form",
+          nodeType: "frame",
+          name: "Login Form",
+          label: "Login Form",
+          sectionId: "sec-1",
+          repeat: {
+            enabled: true,
+            arrayStateName: "test",
+            itemAlias: "item",
+          },
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: {
+            display: "stack-v",
+            gap: 8,
+            wrap: false,
+            padding: { top: 8, right: 8, bottom: 8, left: 8 },
+            alignItems: "stretch",
+            justifyContent: "start",
+          },
+          children: [
+            {
+              id: "el-idx-text",
+              nodeType: "component",
+              componentType: "text",
+              name: "RowIndex",
+              label: "RowIndex",
+              layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            },
+            {
+              id: "el-val-input",
+              nodeType: "component",
+              componentType: "input",
+              name: "RowInput",
+              label: "RowInput",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            },
+          ],
+        },
+      ],
+    };
+
+    const pageNode: BackendNode = {
+      id: "page-multimap-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "MultiMapPage",
+        studioSchemaVersion: 2,
+        studioRoot,
+        sections: [
+          {
+            id: "sec-1",
+            name: "Login Form",
+            renderMode: "client",
+            loadStrategy: "eager",
+            localHooks: [
+              {
+                id: "hk-test",
+                name: "test",
+                hookType: "useState",
+                valueType: "string[]",
+                initialValue: '["abc","xyz","pqr"]',
+              },
+            ],
+            stateObjects: [],
+            actions: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [pageNode],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+
+    const { container } = render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={pageNode}
+        webAppNode={null}
+        allNodes={[pageNode]}
+        allEdges={[]}
+        outputDir=""
+      />,
+    );
+
+    const rightSidebar = screen.getByTestId("studio-right-sidebar");
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+
+    // Open "+ Map item" once and map TWO different elements in sequence
+    fireEvent.click(within(rightSidebar).getByLabelText("Map loop item for Login Form"));
+
+    // 1. RowIndex.text = itemIdx
+    const childTrigger1 = within(rightSidebar).getByLabelText(
+      "Select loop target element for Login Form",
+    );
+    fireEvent.mouseDown(childTrigger1);
+    fireEvent.click(
+      within(childTrigger1.parentElement!).getByRole("option", { name: /RowIndex/i }),
+    );
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /itemIdx \(index\)/i }));
+    const propTrigger1 = within(rightSidebar).getByLabelText(
+      "Select loop prop for Login Form",
+    );
+    fireEvent.mouseDown(propTrigger1);
+    fireEvent.click(
+      within(propTrigger1.parentElement!).getByRole("option", { name: /Text Content \(text\)/i }),
+    );
+
+    // Builder stays open ("Done") so we can immediately map RowInput.value = item
+    expect(within(rightSidebar).getByText(/itemIdx → RowIndex\.text/i)).toBeInTheDocument();
+    const childTrigger2 = within(rightSidebar).getByLabelText(
+      "Select loop target element for Login Form",
+    );
+    fireEvent.mouseDown(childTrigger2);
+    fireEvent.click(
+      within(childTrigger2.parentElement!).getByRole("option", { name: /RowInput/i }),
+    );
+    const propTrigger2 = within(rightSidebar).getByLabelText(
+      "Select loop prop for Login Form",
+    );
+    fireEvent.mouseDown(propTrigger2);
+    fireEvent.click(
+      within(propTrigger2.parentElement!).getByRole("option", { name: /Input Value \(value\)/i }),
+    );
+
+    expect(within(rightSidebar).getByText(/item → RowInput\.value/i)).toBeInTheDocument();
+
+    // Close builder with Done
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Done/i }));
+
+    // Verify Device Preview renders 3 indices and 3 inputs
+    fireEvent.click(screen.getByRole("button", { name: /Device Preview/i }));
+    const indices = Array.from(container.querySelectorAll('[data-node-id="el-idx-text"]')).map(
+      (el) => el.textContent?.trim(),
+    );
+    const values = Array.from(
+      container.querySelectorAll('[data-node-id="el-val-input"] input'),
+    ).map((el) => (el as HTMLInputElement).value);
+    expect(indices).toEqual(["0", "1", "2"]);
+    expect(values).toEqual(["abc", "xyz", "pqr"]);
   });
 });
