@@ -199,8 +199,10 @@ describe("SectionComponentBindingsList (read-only stacked view) & StudioComponen
     expect(screen.getByText("Studio Preview")).toBeTruthy();
     expect(screen.getByText("Elements")).toBeTruthy();
 
-    // initialElementId ("el-submit" / "Submit") is pre-selected in inspector
+    // initialElementId ("el-submit" / "Submit") is pre-selected in inspector AND highlighted in Studio Preview
     expect(screen.getByText("Populate Fake Data")).toBeTruthy();
+    const selectedPreviewNode = document.querySelector('[data-node-id="el-submit"]');
+    expect(selectedPreviewNode?.querySelector(".ring-violet-500")).toBeTruthy();
 
     // Clicking another element in the preview/tree selects it and allows inline rename
     const renameButtons = screen.getAllByTitle("Rename element");

@@ -330,13 +330,13 @@ export function StudioNodeRenderer({
   }
   const visibilityBadge = formatVisibilityRuleBadge(node.visibilityRule);
 
+  const canSelect = (!readOnly || selectionOnly) && !devicePreview;
+
   const isSelected =
-    !readOnly &&
-    !devicePreview &&
+    canSelect &&
     (selectedNodeIds ? selectedNodeIds.includes(node.id) : selectedNodeId === node.id);
   const containsSelectedDescendant =
-    !readOnly &&
-    !devicePreview &&
+    canSelect &&
     !isSelected &&
     Boolean(
       selectedNodeIds && selectedNodeIds.length > 0
@@ -355,11 +355,10 @@ export function StudioNodeRenderer({
       ? node.id
       : null);
   const isParentOfSelected =
-    !readOnly &&
-    !devicePreview &&
+    canSelect &&
     node.nodeType === "frame" &&
     Boolean(selectedNodeId && node.children.some((c) => c.id === selectedNodeId));
-  const isHovered = !readOnly && !devicePreview && hoveredNodeId === node.id && !isSelected;
+  const isHovered = canSelect && hoveredNodeId === node.id && !isSelected;
   const isDropHighlightFrame =
     !readOnly &&
     !devicePreview &&
@@ -993,7 +992,8 @@ export function StudioNodeRenderer({
       )}
 
       {/* Interaction Lightning Pill (legacy inline mode; overlay mode renders it on the selection box) */}
-      {showInlineSelection &&
+      {!readOnly &&
+        showInlineSelection &&
         isSelected &&
         !isRoot &&
         (node.nodeType === "component" || Boolean(node.linkTo)) && (
