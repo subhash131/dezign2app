@@ -99,6 +99,8 @@ export interface StudioRepeatConfig {
   arrayStateName?: string;
   storeName?: string;
   itemAlias?: string;
+  /** Key expression for React reconciliation: undefined/"$index" (index), "$item" (primitive item), or dot field path (e.g. "id") */
+  keyField?: string;
   emptyFallback?: string;
 }
 

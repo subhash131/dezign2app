@@ -186,7 +186,7 @@ export function resolveStudioDataAndFunctionCatalog(params: {
       pushDataOption({
         id: `secHook:${sec.id}:${lh.id}`,
         stateName: lh.name,
-        label: `${lh.name} (section hook · ${secName})`,
+        label: `${lh.name}${lh.valueType ? ` : ${lh.valueType}` : ""} (section hook · ${secName})`,
         group: "Section Hooks",
         sourceType: "local",
         hookId: lh.id,
@@ -227,7 +227,7 @@ export function resolveStudioDataAndFunctionCatalog(params: {
         pushDataOption({
           id: `subHook:${obj.id}`,
           stateName: obj.name,
-          label: `${obj.name} (${obj.hookScope || "hook"}${obj.hookName ? ` · ${obj.hookName}` : ""})`,
+          label: `${obj.name}${obj.type ? ` : ${obj.type}` : ""} (${obj.hookScope || "hook"}${obj.hookName ? ` · ${obj.hookName}` : ""})`,
           group: "App & Zone Hooks",
           sourceType: "local",
           hookNodeId: obj.hookNodeId,
@@ -250,7 +250,7 @@ export function resolveStudioDataAndFunctionCatalog(params: {
         pushDataOption({
           id: `subStore:${obj.storeName || storeId || "store"}:${obj.name}`,
           stateName: obj.name,
-          label: `${obj.name} (${obj.storeName || "Store"})`,
+          label: `${obj.name}${obj.type ? ` : ${obj.type}` : ""} (${obj.storeName || "Store"})`,
           group: "Subscribed State",
           sourceType: obj.storeName ? "store" : "local",
           storeId,
@@ -331,7 +331,7 @@ export function resolveStudioDataAndFunctionCatalog(params: {
       pushDataOption({
         id: `hook:${hn.id}:${item.id}`,
         stateName: item.name,
-        label: `${item.name} (${scope} hook · ${hookLabel})`,
+        label: `${item.name}${item.valueType ? ` : ${item.valueType}` : ""} (${scope} hook · ${hookLabel})`,
         group: "App & Zone Hooks",
         sourceType: "local",
         hookNodeId: hn.id,

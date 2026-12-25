@@ -25,7 +25,12 @@ import {
   resolveMotionAnimation,
   styleConfigToReactStyle,
 } from "./StudioBrickRenderer";
+import {
+  StudioPreviewRuntimeContext,
+  type StudioPreviewRuntimeContextValue,
+} from "./bricks/brickRendererTypes";
 import { resolvePreviewBinding } from "./studioBindingPreview";
+import { readNestedFieldPath } from "./workspace/studioPreviewExecutor";
 import {
   resolveStudioViewportCssLength,
   type ActiveLiveBoxOverride,
@@ -53,6 +58,7 @@ export interface StudioNodeRendererProps {
   activeLiveBox?: ActiveLiveBoxOverride | null;
   dropTarget?: StudioDropTarget | null;
   previewStateValues?: Record<string, unknown>;
+  skipRepeat?: boolean;
   renderChildrenSlot?: (slotNode: StudioNode) => React.ReactNode;
   onSelectNode: (nodeId: string, options?: { toggle?: boolean }) => void;
   onHoverNode: (nodeId: string | null, artboardId?: string) => void;
@@ -277,42 +283,45 @@ function containsChildrenSlot(n: StudioNode): boolean {
   return n.children.some(containsChildrenSlot);
 }
 
-export function StudioNodeRenderer({
-  node,
-  viewport,
-  virtualViewport,
-  artboardId = "default",
-  parentDisplay,
-  isRoot = false,
-  readOnly = false,
-  selectionOnly = false,
-  devicePreview = false,
-  showInlineSelection = true,
-  selectedNodeId,
-  selectedNodeIds,
-  hoveredNodeId,
-  insideUnselectedGroupId = null,
-  customComponents,
-  motionReplayKey,
-  activeLiveBox = null,
-  dropTarget = null,
-  previewStateValues,
-  renderChildrenSlot,
-  onSelectNode,
-  onHoverNode,
-  onDoubleClickReadOnlyNode,
-  onUpdateNode,
-  onOpenOverlay,
-  onDragStartNode,
-  onDragEndAny,
-  onDragOverNode,
-  onDropNode,
-  onStartFreeDrag,
-  onNavigateRoute,
-}: StudioNodeRendererProps) {
+export function StudioNodeRenderer(props: StudioNodeRendererProps) {
+  const {
+    node,
+    viewport,
+    virtualViewport,
+    artboardId = "default",
+    parentDisplay,
+    isRoot = false,
+    readOnly = false,
+    selectionOnly = false,
+    devicePreview = false,
+    showInlineSelection = true,
+    selectedNodeId,
+    selectedNodeIds,
+    hoveredNodeId,
+    insideUnselectedGroupId = null,
+    customComponents,
+    motionReplayKey,
+    activeLiveBox = null,
+    dropTarget = null,
+    previewStateValues,
+    skipRepeat = false,
+    renderChildrenSlot,
+    onSelectNode,
+    onHoverNode,
+    onDoubleClickReadOnlyNode,
+    onUpdateNode,
+    onOpenOverlay,
+    onDragStartNode,
+    onDragEndAny,
+    onDragOverNode,
+    onDropNode,
+    onStartFreeDrag,
+    onNavigateRoute,
+  } = props;
   const [editingText, setEditingText] = useState(false);
   const [draftText, setDraftText] = useState(node.label || node.name || "");
   const elRef = useRef<HTMLDivElement | null>(null);
+  const previewRuntime = React.useContext(StudioPreviewRuntimeContext);
 
   const effective = resolveNodeEffectiveLayout(node, viewport);
   if (effective.hidden || node.visibilityRule?.studioHidden) {
@@ -327,6 +336,64 @@ export function StudioNodeRenderer({
     })
   ) {
     return null;
+  }
+
+  if (
+    !skipRepeat &&
+    devicePreview &&
+    !isRoot &&
+    node.nodeType !== "children-slot" &&
+    node.repeat?.enabled &&
+    node.repeat.arrayStateName?.trim() &&
+    previewRuntime
+  ) {
+    const rawList = previewRuntime.getStateValue(
+      node.repeat.arrayStateName,
+      node.repeat.storeName,
+    );
+    const items = Array.isArray(rawList) ? rawList : [];
+    const itemAlias = node.repeat.itemAlias?.trim() || "item";
+    if (items.length === 0) {
+      return node.repeat.emptyFallback ? (
+        <div className="text-xs text-muted-foreground">{node.repeat.emptyFallback}</div>
+      ) : null;
+    }
+    return (
+      <>
+        {items.map((itemVal, idx) => {
+          const rawKey = (node.repeat?.keyField || "").trim();
+          let resolvedKey: string | number = idx;
+          if (rawKey && rawKey !== "$index" && rawKey !== `${itemAlias}Idx`) {
+            if (rawKey === "$item" || rawKey === itemAlias) {
+              resolvedKey =
+                itemVal !== null && itemVal !== undefined ? String(itemVal) : idx;
+            } else {
+              const fieldPath = rawKey.startsWith(`${itemAlias}.`)
+                ? rawKey.slice(itemAlias.length + 1)
+                : rawKey;
+              const fieldVal = readNestedFieldPath(itemVal, fieldPath);
+              resolvedKey =
+                fieldVal !== null && fieldVal !== undefined ? String(fieldVal) : idx;
+            }
+          }
+          const scopedRuntime: StudioPreviewRuntimeContextValue = {
+            ...previewRuntime,
+            loopScope: {
+              ...(previewRuntime.loopScope || {}),
+              [itemAlias]: { item: itemVal, index: idx },
+            },
+          };
+          return (
+            <StudioPreviewRuntimeContext.Provider
+              key={`${node.id}-repeat-${resolvedKey}-${idx}`}
+              value={scopedRuntime}
+            >
+              <StudioNodeRenderer {...props} skipRepeat />
+            </StudioPreviewRuntimeContext.Provider>
+          );
+        })}
+      </>
+    );
   }
   const visibilityBadge = formatVisibilityRuleBadge(node.visibilityRule);
 
@@ -723,6 +790,7 @@ export function StudioNodeRenderer({
           motionReplayKey={motionReplayKey}
           activeLiveBox={activeLiveBox}
           dropTarget={dropTarget}
+          previewStateValues={previewStateValues}
           renderChildrenSlot={renderChildrenSlot}
           onSelectNode={onSelectNode}
           onHoverNode={onHoverNode}
@@ -984,12 +1052,25 @@ export function StudioNodeRenderer({
         </div>
       )}
 
-      {/* Conditional Rendering Badge (visible on design stage when hovered/selected and not in device preview) */}
-      {!devicePreview && !readOnly && visibilityBadge && (isSelected || isHovered) && !showInlineSelection && (
-        <div className="absolute -top-4 left-1 z-[10000] px-1.5 py-0.2 rounded bg-sky-600/90 text-white text-[9px] font-mono shadow-xs pointer-events-none whitespace-nowrap">
-          {visibilityBadge}
-        </div>
-      )}
+      {/* Conditional Rendering & Repeat Badges (visible on design stage when hovered/selected and not in device preview) */}
+      {!devicePreview &&
+        !readOnly &&
+        (visibilityBadge || (node.repeat?.enabled && node.repeat.arrayStateName)) &&
+        (isSelected || isHovered) &&
+        !showInlineSelection && (
+          <div className="absolute -top-4 left-1 z-[10000] flex items-center gap-1 pointer-events-none whitespace-nowrap">
+            {visibilityBadge && (
+              <span className="px-1.5 py-0.2 rounded bg-sky-600/90 text-white text-[9px] font-mono shadow-xs">
+                {visibilityBadge}
+              </span>
+            )}
+            {node.repeat?.enabled && node.repeat.arrayStateName && (
+              <span className="px-1.5 py-0.2 rounded bg-emerald-600/90 text-white text-[9px] font-mono shadow-xs">
+                .map({node.repeat.arrayStateName})
+              </span>
+            )}
+          </div>
+        )}
 
       {/* Interaction Lightning Pill (legacy inline mode; overlay mode renders it on the selection box) */}
       {!readOnly &&

@@ -93,6 +93,31 @@ export function resolvePreviewBinding(
       }
       return { text: "", isBound: true, rawValue: undefined };
     }
+    if (resolved.kind === "loopItem") {
+      const alias = resolved.itemAlias || "item";
+      const loopEntry = runtime.loopScope?.[alias];
+      if (loopEntry) {
+        const val = resolved.useIndex
+          ? loopEntry.index
+          : resolved.fieldPath
+            ? readNestedFieldPath(loopEntry.item, resolved.fieldPath)
+            : loopEntry.item;
+        if (val !== undefined) {
+          const text =
+            val === null
+              ? ""
+              : typeof val === "object"
+                ? JSON.stringify(val)
+                : String(val);
+          return {
+            text,
+            isBound: true,
+            rawValue: val,
+          };
+        }
+        return { text: "", isBound: true, rawValue: undefined };
+      }
+    }
     if (resolved.kind === "expression" && resolved.expr) {
       const val = evaluatePreviewExpression(resolved.expr, runtime.stateValues);
       if (val !== undefined) {

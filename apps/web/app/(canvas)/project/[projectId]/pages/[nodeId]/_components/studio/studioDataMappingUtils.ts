@@ -29,6 +29,26 @@ export interface ExistingElementMapping {
   elementTag: string;
   propKey: string;
   propLabel: string;
+  fieldPath?: string;
+}
+
+export interface ExistingLoopItemMapping {
+  node: StudioComponentNode;
+  elementLabel: string;
+  elementTag: string;
+  propKey: string;
+  propLabel: string;
+  itemAlias: string;
+  fieldPath?: string;
+  useIndex?: boolean;
+}
+
+export interface LoopItemBindableElement {
+  node: StudioComponentNode;
+  id: string;
+  label: string;
+  tag: string;
+  props: MappingPropOption[];
 }
 
 export interface NodeHeaderMappingChip {
@@ -54,11 +74,19 @@ export function getNodeMappingChips(node: StudioNode): NodeHeaderMappingChip[] {
     if (node.bindings) {
       for (const [propKey, src] of Object.entries(node.bindings)) {
         if (!src || src.kind === "static") continue;
-        const target =
+        const baseStateTarget =
           src.kind === "state"
             ? src.storeName
               ? `${src.storeName}.${src.stateName}`
               : src.stateName
+            : undefined;
+        const target =
+          src.kind === "state"
+            ? src.fieldPath
+              ? /^\d+/.test(src.fieldPath)
+                ? `${baseStateTarget}[${src.fieldPath.replace(/^(\d+)/, "$1]")}`
+                : `${baseStateTarget}.${src.fieldPath}`
+              : baseStateTarget
             : src.kind === "loopItem"
               ? src.fieldPath
                 ? `${src.itemAlias}.${src.fieldPath}`
@@ -222,9 +250,13 @@ export function collectStudioElementOptions(
 
 export function getBindablePropOptionsForElement(
   node: StudioNode,
+  options?: { isArray?: boolean },
 ): MappingPropOption[] {
   if (node.nodeType === "children-slot") return [];
   const opts: MappingPropOption[] = [];
+  if (options?.isArray) {
+    opts.push({ key: "special:repeat", label: "Repeat Loop (.map) · iterate items" });
+  }
   if (node.nodeType === "component") {
     const schema = getPrimitiveBindingSchema(node.componentType);
     for (const prop of schema.props) {
@@ -237,8 +269,135 @@ export function getBindablePropOptionsForElement(
     opts.push({ key: "extra:className", label: "CSS Class (className)" });
   }
   opts.push({ key: "special:visibility", label: "Conditional Visibility (if)" });
-  opts.push({ key: "special:repeat", label: "Repeat Loop (.map)" });
+  if (!options?.isArray) {
+    opts.push({ key: "special:repeat", label: "Repeat Loop (.map)" });
+  }
   return opts;
+}
+
+export function collectLoopItemBindableElements(
+  repeatNode: StudioNode,
+): LoopItemBindableElement[] {
+  const results: LoopItemBindableElement[] = [];
+
+  const visit = (n: StudioNode) => {
+    if (n.nodeType === "component") {
+      const schema = getPrimitiveBindingSchema(n.componentType);
+      const props: MappingPropOption[] = schema.props
+        .filter((p) => p.kind !== "enum")
+        .map((p) => ({
+          key: p.key,
+          label: `${p.label} (${p.key})`,
+        }));
+      if (props.length > 0) {
+        results.push({
+          node: n,
+          id: n.id,
+          label: getNodeDisplayLabel(n),
+          tag: getNodeTagLabel(n),
+          props,
+        });
+      }
+      if (n.slots) {
+        for (const slotFrame of Object.values(n.slots)) {
+          for (const child of slotFrame.children) {
+            visit(child);
+          }
+        }
+      }
+    } else if (n.nodeType === "frame") {
+      for (const child of n.children) {
+        visit(child);
+      }
+    }
+  };
+
+  visit(repeatNode);
+  return results;
+}
+
+export function findExistingLoopItemMappings(
+  repeatNode: StudioNode,
+  itemAlias: string,
+): ExistingLoopItemMapping[] {
+  const mappings: ExistingLoopItemMapping[] = [];
+
+  const visit = (n: StudioNode) => {
+    if (n.nodeType === "component") {
+      if (n.bindings) {
+        for (const [propKey, src] of Object.entries(n.bindings)) {
+          if (src?.kind === "loopItem" && (src.itemAlias || "item") === itemAlias) {
+            mappings.push({
+              node: n,
+              elementLabel: getNodeDisplayLabel(n),
+              elementTag: getNodeTagLabel(n),
+              propKey,
+              propLabel: propKey,
+              itemAlias: src.itemAlias || itemAlias,
+              fieldPath: src.fieldPath,
+              useIndex: src.useIndex,
+            });
+          }
+        }
+      }
+      if (n.slots) {
+        for (const slotFrame of Object.values(n.slots)) {
+          for (const child of slotFrame.children) {
+            visit(child);
+          }
+        }
+      }
+    } else if (n.nodeType === "frame") {
+      for (const child of n.children) {
+        visit(child);
+      }
+    }
+  };
+
+  visit(repeatNode);
+  return mappings;
+}
+
+export function buildBindLoopItemToElementPatch(
+  node: StudioComponentNode,
+  propKey: string,
+  params: { itemAlias: string; fieldPath?: string; useIndex?: boolean },
+): { patch: Partial<StudioComponentNode>; propLabel: string } {
+  const trimmedField = params.fieldPath?.trim();
+  const nextBindings = {
+    ...(node.bindings || {}),
+    [propKey]: params.useIndex
+      ? {
+          kind: "loopItem" as const,
+          itemAlias: params.itemAlias || "item",
+          useIndex: true,
+        }
+      : {
+          kind: "loopItem" as const,
+          itemAlias: params.itemAlias || "item",
+          ...(trimmedField ? { fieldPath: trimmedField } : {}),
+        },
+  };
+  return {
+    propLabel: propKey,
+    patch: {
+      bindings: nextBindings,
+    },
+  };
+}
+
+export function buildUnbindLoopItemFromElementPatch(
+  node: StudioComponentNode,
+  propKey: string,
+): { patch: Partial<StudioComponentNode>; propLabel: string } {
+  const nextBindings = { ...(node.bindings || {}) };
+  delete nextBindings[propKey];
+  return {
+    propLabel: propKey,
+    patch: {
+      bindings: Object.keys(nextBindings).length > 0 ? nextBindings : undefined,
+    },
+  };
 }
 
 export function getBindableEventOptionsForElement(
@@ -282,7 +441,7 @@ export function findExistingStateMappings(
   for (const el of elements) {
     const node = el.node;
     const seenKeys = new Set<string>();
-    const addMapping = (propKey: string, propLabel: string) => {
+    const addMapping = (propKey: string, propLabel: string, fieldPath?: string) => {
       if (seenKeys.has(propKey)) return;
       seenKeys.add(propKey);
       mappings.push({
@@ -291,6 +450,7 @@ export function findExistingStateMappings(
         elementTag: el.tag,
         propKey,
         propLabel,
+        ...(fieldPath ? { fieldPath } : {}),
       });
     };
 
@@ -335,7 +495,8 @@ export function findExistingStateMappings(
           matchesLegacyLoading ||
           matchesLegacyLabel
         ) {
-          addMapping(`prop:${prop.key}`, prop.key);
+          const fp = b?.kind === "state" ? b.fieldPath : undefined;
+          addMapping(`prop:${prop.key}`, prop.key, fp);
         }
       }
 
@@ -360,7 +521,11 @@ export function findExistingStateMappings(
       addMapping("special:visibility", "if");
     }
 
-    if (node.repeat?.enabled && node.repeat.arrayStateName === stateName) {
+    if (
+      node.repeat?.enabled &&
+      node.repeat.arrayStateName === stateName &&
+      (!storeName || !node.repeat.storeName || node.repeat.storeName === storeName)
+    ) {
       addMapping("special:repeat", ".map");
     }
   }
@@ -424,9 +589,14 @@ export function buildBindStateToElementPatch(
     sourceType: "local" | "store";
     storeId?: string;
     storeName?: string;
+    fieldPath?: string;
   },
 ): { patch: Partial<StudioNode>; boundPropLabel: string } | null {
-  const { stateName, sourceType, storeId, storeName } = params;
+  const { stateName, sourceType, storeId, storeName, fieldPath } = params;
+  const trimmedFieldPath = fieldPath
+    ?.trim()
+    .replace(/^\[(\d+)\]/, "$1")
+    .replace(/\[(\d+)\]/g, ".$1") || undefined;
 
   if (optionKey === "special:visibility") {
     return {
@@ -442,15 +612,55 @@ export function buildBindStateToElementPatch(
   }
 
   if (optionKey === "special:repeat") {
+    const itemAlias = node.repeat?.itemAlias || "item";
+    const repeatConfig = {
+      enabled: true,
+      arrayStateName: stateName,
+      ...(storeName ? { storeName } : {}),
+      itemAlias,
+    };
+    if (node.nodeType === "component") {
+      const nextBindings = { ...(node.bindings || {}) };
+      let bindingsChanged = false;
+      const compPatch: Partial<StudioComponentNode> = { repeat: repeatConfig };
+      for (const [k, src] of Object.entries(nextBindings)) {
+        if (
+          src?.kind === "state" &&
+          src.stateName === stateName &&
+          (!storeName || !src.storeName || src.storeName === storeName) &&
+          k !== "rows" &&
+          k !== "messages" &&
+          k !== "options"
+        ) {
+          nextBindings[k] = { kind: "loopItem", itemAlias };
+          bindingsChanged = true;
+          if (k === "value") {
+            compPatch.valueStateName = undefined;
+            compPatch.valueStateId = undefined;
+            compPatch.valueSourceType = undefined;
+            compPatch.valueStoreName = undefined;
+          }
+        }
+      }
+      if (node.valueStateName === stateName && !nextBindings.value) {
+        nextBindings.value = { kind: "loopItem", itemAlias };
+        bindingsChanged = true;
+        compPatch.valueStateName = undefined;
+        compPatch.valueStateId = undefined;
+        compPatch.valueSourceType = undefined;
+        compPatch.valueStoreName = undefined;
+      }
+      if (bindingsChanged) {
+        compPatch.bindings = nextBindings;
+      }
+      return {
+        boundPropLabel: ".map",
+        patch: compPatch,
+      };
+    }
     return {
       boundPropLabel: ".map",
-      patch: {
-        repeat: {
-          enabled: true,
-          arrayStateName: stateName,
-          itemAlias: node.repeat?.itemAlias || "item",
-        },
-      },
+      patch: { repeat: repeatConfig },
     };
   }
 
@@ -487,30 +697,36 @@ export function buildBindStateToElementPatch(
         stateName,
         sourceType,
         ...(storeName ? { storeName } : {}),
+        ...(trimmedFieldPath ? { fieldPath: trimmedFieldPath } : {}),
       },
     };
     const patch: Partial<StudioComponentNode> = {
       bindings: nextBindings,
     };
-    if (desc?.twoWay || propKey === "rows" || propKey === "messages") {
-      patch.valueStateName = stateName;
-      patch.valueSourceType = sourceType;
-      patch.valueStoreName = storeName;
-    } else if (propKey === "disabled") {
-      patch.disabledStateName = stateName;
-      patch.disabledStoreName = storeName;
-    } else if (propKey === "loading") {
-      patch.loadingStateName = stateName;
-      patch.loadingStoreName = storeName;
-    } else if (propKey === "label") {
-      patch.propMappings = {
-        ...(node.propMappings || {}),
-        labelBinding: stateName,
-        labelMode: "store_var",
-        labelStoreName: storeName,
-      };
+    if (!trimmedFieldPath) {
+      if (desc?.twoWay || propKey === "rows" || propKey === "messages") {
+        patch.valueStateName = stateName;
+        patch.valueSourceType = sourceType;
+        patch.valueStoreName = storeName;
+      } else if (propKey === "disabled") {
+        patch.disabledStateName = stateName;
+        patch.disabledStoreName = storeName;
+      } else if (propKey === "loading") {
+        patch.loadingStateName = stateName;
+        patch.loadingStoreName = storeName;
+      } else if (propKey === "label") {
+        patch.propMappings = {
+          ...(node.propMappings || {}),
+          labelBinding: stateName,
+          labelMode: "store_var",
+          labelStoreName: storeName,
+        };
+      }
     }
-    return { patch, boundPropLabel: propKey };
+    return {
+      patch,
+      boundPropLabel: trimmedFieldPath ? `${propKey} (.${trimmedFieldPath})` : propKey,
+    };
   }
 
   return null;
