@@ -735,8 +735,6 @@ export const SectionBlock = ({
           <SectionComponentBindingsList
             nodeId={nodeId}
             section={section}
-            sections={sections}
-            updateSections={updateSections}
             typeMismatches={typeMismatches.filter((m) => m.kind === "component")}
             isLastSubsection={isLastSection}
           />

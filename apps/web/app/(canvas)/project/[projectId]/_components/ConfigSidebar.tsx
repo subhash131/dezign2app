@@ -313,6 +313,7 @@ export const ConfigSidebar = () => {
               id={id}
               nodeId={nodeId}
               sectionId={activeConfigItem.sectionId}
+              initialElementId={activeConfigItem.selectedElementId}
             />
           ) : type === "payments" ? (
             <PaymentsConfig id={id} nodeId={nodeId} />

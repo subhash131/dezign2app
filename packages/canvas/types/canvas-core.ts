@@ -223,6 +223,7 @@ export interface ActiveConfigItem {
   initialTab?: "trigger" | "test-cases" | "sse" | "ws" | "webrtc" | "polling" | "state" | (string & {});
   selectedStoreId?: string;
   selectedHookId?: string;
+  selectedElementId?: string;
 }
 
 export type EndpointWithNode = Endpoint & { nodeId: string };

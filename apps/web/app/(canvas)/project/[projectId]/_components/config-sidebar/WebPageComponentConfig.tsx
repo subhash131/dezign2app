@@ -1,6 +1,9 @@
 "use client";
 
-import React, { useMemo, useCallback, useState, useEffect } from "react";
+import React, { useMemo, useCallback, useState, useEffect, useRef } from "react";
+import { useMutation, useQuery } from "convex/react";
+import { api } from "@workspace/backend/_generated/api";
+import { Id } from "@workspace/backend/_generated/dataModel";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useShallow } from "zustand/react/shallow";
 import { Trash2, AlertCircle, Eye } from "lucide-react";
@@ -17,7 +20,17 @@ import {
   ComponentPropMappings,
   PageStateObject,
   VisibilityRule,
+  StudioFrameNode,
+  StudioNode,
+  areSectionsComponentBindingsEqual,
+  ensureLayoutHasChildrenSlot,
+  findStudioNodeById,
+  flattenStudioTreeToRecords,
   formatVisibilityRuleBadge,
+  isSidebarStudioNode,
+  projectStudioTreeToSectionBindings,
+  sanitizeSidebarStudioNode,
+  updateStudioNodeById,
 } from "@workspace/canvas";
 import {
   StateComponentPreview,
@@ -33,11 +46,20 @@ import {
   ComponentEventActionCard,
   GenerateFormFromEndpointDialog,
   ComponentResponseMappingCard,
+  StudioComponentInspectorSection,
   BUILTIN_AUTH_ACTIONS,
   BuiltinAuthActionKey,
   createBuiltinAuthAction,
 } from "./web-page-component-config";
 import type { BackendNode } from "@/types/canvas";
+import {
+  buildStudioDocsMap,
+  isLayoutPageNode,
+  mergeStudioDocumentsIntoNodes,
+  resolveNodeStudioRoot,
+  syncSidebarNodePositionForSide,
+} from "@/app/(canvas)/project/[projectId]/pages/[nodeId]/_components/studio/studioLayoutUtils";
+import type { StudioCatalogDataOption } from "@/app/(canvas)/project/[projectId]/pages/[nodeId]/_components/studio/studioCatalog";
 import { Button } from "@workspace/ui/components/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@workspace/ui/components/card";
 import { Input } from "@workspace/ui/components/input";
@@ -62,6 +84,7 @@ export interface WebPageComponentConfigProps {
   id: string; // Component binding ID
   nodeId: string; // WebPageNode ID
   sectionId?: string; // Section ID
+  initialElementId?: string; // Optional nested Studio element ID
 }
 
 const toStateRenderComponent = (val: string): StateRenderComponent => {
@@ -104,13 +127,304 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
   id,
   nodeId,
   sectionId,
+  initialElementId,
 }) => {
   const parentNode = useBackendCanvasStore(
     useCallback((s) => s.nodes.find((n) => n.id === nodeId), [nodeId]),
   );
+  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allEdges = useBackendCanvasStore((s) => s.edges);
+  const storeProjectId = useBackendCanvasStore((s) => s.projectId);
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const addNode = useBackendCanvasStore((s) => s.addNode);
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
+
+  const projectId =
+    storeProjectId ||
+    (typeof window !== "undefined"
+      ? window.location.pathname.split("/project/")[1]?.split("/")[0] ?? ""
+      : "");
+
+  const dbStudioDocs = useQuery(
+    api.canvas.getStudioDocumentsByProject,
+    projectId ? { projectId: projectId as Id<"projects"> } : "skip",
+  );
+  const dbStudioNodes = useQuery(
+    api.canvas.getStudioNodesByProject,
+    projectId ? { projectId: projectId as Id<"projects"> } : "skip",
+  );
+  const syncPageStudioNodes = useMutation(api.canvas.syncPageStudioNodes);
+  const patchNodeData = useMutation(api.canvas.patchNodeData);
+
+  const [localStudioDoc, setLocalStudioDoc] = useState<{
+    studioRoot: StudioFrameNode;
+    updatedAt: number;
+  } | null>(null);
+  const patchSectionsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setLocalStudioDoc(null);
+    return () => {
+      if (patchSectionsTimerRef.current) {
+        clearTimeout(patchSectionsTimerRef.current);
+        patchSectionsTimerRef.current = null;
+      }
+    };
+  }, [nodeId]);
+
+  const studioDocsMap = useMemo(() => {
+    const merged = buildStudioDocsMap(dbStudioDocs, dbStudioNodes);
+    if (localStudioDoc) {
+      const dbDoc = merged[nodeId];
+      if (!dbDoc || localStudioDoc.updatedAt >= (dbDoc.updatedAt ?? 0)) {
+        merged[nodeId] = {
+          ...(dbDoc || {}),
+          nodeId,
+          docType: "page",
+          studioSchemaVersion: 2,
+          studioRoot: localStudioDoc.studioRoot,
+          updatedAt: localStudioDoc.updatedAt,
+        };
+      }
+    }
+    return merged;
+  }, [dbStudioDocs, dbStudioNodes, localStudioDoc, nodeId]);
+
+  const effectiveAllNodes = useMemo(
+    () => mergeStudioDocumentsIntoNodes(allNodes, studioDocsMap),
+    [allNodes, studioDocsMap],
+  );
+
+  const effectivePageNode = useMemo(
+    () => effectiveAllNodes.find((n) => n.id === nodeId) || parentNode || null,
+    [effectiveAllNodes, nodeId, parentNode],
+  );
+
+  const effectiveWebAppNode = useMemo(() => {
+    const edgeToWebApp = allEdges.find((e) => {
+      const otherId = e.source === nodeId ? e.target : e.target === nodeId ? e.source : null;
+      if (!otherId) return false;
+      return effectiveAllNodes.some((n) => n.id === otherId && n.type === "webApp");
+    });
+    if (edgeToWebApp) {
+      const waId = edgeToWebApp.source === nodeId ? edgeToWebApp.target : edgeToWebApp.source;
+      return effectiveAllNodes.find((n) => n.id === waId) || null;
+    }
+    const webApps = effectiveAllNodes.filter((n) => n.type === "webApp");
+    return webApps.length === 1 ? webApps[0]! : null;
+  }, [allEdges, effectiveAllNodes, nodeId]);
+
+  const studioRoot = useMemo(
+    () => (effectivePageNode ? resolveNodeStudioRoot(effectivePageNode) : null),
+    [effectivePageNode],
+  );
+
+  const targetStudioNode = useMemo(
+    () => (studioRoot ? findStudioNodeById(studioRoot, id) : null),
+    [studioRoot, id],
+  );
+
+  const handleUpdateStudioNode = useCallback(
+    (targetNodeId: string, patch: Partial<StudioNode>) => {
+      if (!studioRoot || !effectivePageNode) return;
+      const isLayout = isLayoutPageNode(effectivePageNode);
+
+      let nextRoot = updateStudioNodeById(studioRoot, targetNodeId, (node) => {
+        const merged = {
+          ...node,
+          ...patch,
+        } as StudioNode;
+        return isSidebarStudioNode(merged) ? sanitizeSidebarStudioNode(merged) : merged;
+      });
+
+      const nextSidebarSide =
+        "propMappings" in patch &&
+        patch.propMappings &&
+        "sidebarSide" in patch.propMappings
+          ? patch.propMappings.sidebarSide
+          : undefined;
+      if (nextSidebarSide === "left" || nextSidebarSide === "right") {
+        nextRoot = syncSidebarNodePositionForSide(nextRoot, targetNodeId, nextSidebarSide);
+      }
+
+      const normalizedRoot = isLayout ? ensureLayoutHasChildrenSlot(nextRoot) : nextRoot;
+      const prevUpdatedAt = studioDocsMap[nodeId]?.updatedAt ?? 0;
+      const now = Math.max(Date.now(), prevUpdatedAt + 1);
+      const layoutScope = effectivePageNode.data?.layoutScope;
+
+      setLocalStudioDoc({
+        studioRoot: normalizedRoot,
+        updatedAt: now,
+      });
+
+      if (projectId) {
+        const flatRecords = flattenStudioTreeToRecords(nodeId, normalizedRoot);
+        void syncPageStudioNodes({
+          projectId: projectId as Id<"projects">,
+          pageNodeId: nodeId,
+          rootNodeId: normalizedRoot.id,
+          docType: "page",
+          studioSchemaVersion: 2,
+          ...(layoutScope ? { layoutScope } : {}),
+          nodes: flatRecords,
+        }).catch(() => {});
+      }
+
+      const storeState = useBackendCanvasStore.getState();
+      const freshNode = storeState.nodes.find((n) => n.id === nodeId);
+      const currentSections: PageSection[] = Array.isArray(freshNode?.data?.sections)
+        ? freshNode!.data.sections
+        : Array.isArray(effectivePageNode.data?.sections)
+          ? effectivePageNode.data.sections
+          : [];
+      const projectedSections = projectStudioTreeToSectionBindings(
+        normalizedRoot,
+        currentSections,
+        { isLayout },
+      );
+
+      if (!areSectionsComponentBindingsEqual(currentSections, projectedSections)) {
+        const ts = Date.now();
+        const nextMeta = {
+          ...(freshNode?.data?.metadata || effectivePageNode.data?.metadata || {}),
+          sectionsUpdatedAt: ts,
+          sectionsProjectedFromStudioAt: ts,
+        };
+        if (freshNode) {
+          storeState.updateNode(nodeId, {
+            data: {
+              ...freshNode.data,
+              sections: projectedSections,
+              metadata: nextMeta,
+            },
+          });
+        }
+        if (projectId) {
+          if (patchSectionsTimerRef.current) {
+            clearTimeout(patchSectionsTimerRef.current);
+          }
+          patchSectionsTimerRef.current = setTimeout(() => {
+            patchSectionsTimerRef.current = null;
+            void patchNodeData({
+              projectId: projectId as Id<"projects">,
+              nodeId,
+              patch: { sections: projectedSections, metadata: nextMeta },
+            }).catch(() => {});
+          }, 250);
+        }
+      }
+    },
+    [
+      studioRoot,
+      effectivePageNode,
+      studioDocsMap,
+      nodeId,
+      projectId,
+      syncPageStudioNodes,
+      patchNodeData,
+    ],
+  );
+
+  const handleEnsureStudioStateSubscribed = useCallback(
+    (opt: StudioCatalogDataOption) => {
+      if (opt.alreadySubscribed) return;
+      const storeState = useBackendCanvasStore.getState();
+      const storeNode = storeState.nodes.find((n) => n.id === nodeId);
+      const baseSections: PageSection[] = Array.isArray(storeNode?.data?.sections)
+        ? storeNode!.data.sections
+        : Array.isArray(effectivePageNode?.data?.sections)
+          ? effectivePageNode!.data.sections
+          : [];
+      const chosenSecId =
+        opt.targetSectionId ||
+        sectionId ||
+        baseSections.find((s) => (s.componentBindings || []).some((c) => c.id === id))?.id ||
+        baseSections[0]?.id;
+      if (!chosenSecId) return;
+
+      const isHook = Boolean(opt.hookNodeId && opt.hookId);
+      const newObj: PageStateObject = isHook
+        ? {
+            id: `state-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: opt.stateName,
+            type: opt.fieldType || "string",
+            defaultValue: opt.defaultValue as PageStateObject["defaultValue"],
+            sourceType: "hook",
+            hookNodeId: opt.hookNodeId,
+            hookId: opt.hookId,
+            hookName: opt.hookName,
+            hookScope: opt.hookScope,
+            hookType: opt.hookType,
+            renderConfig: { enabled: false, component: "badge" },
+          }
+        : {
+            id: `state-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: opt.stateName,
+            type: opt.fieldType || "string",
+            defaultValue: opt.defaultValue as PageStateObject["defaultValue"],
+            sourceType: "store",
+            storeId: opt.storeId,
+            storeName: opt.storeName,
+            fieldId: opt.fieldId,
+            renderConfig: { enabled: false, component: "badge" },
+          };
+
+      const nextSections = baseSections.map((sec) => {
+        if (sec.id !== chosenSecId) return sec;
+        const existingObjs = sec.stateObjects || [];
+        if (existingObjs.some((s) => s.name === opt.stateName && s.storeName === opt.storeName)) {
+          return sec;
+        }
+        const nextHookRefs =
+          isHook && opt.hookNodeId && opt.hookId
+            ? [
+                ...(sec.hookRefs || []),
+                ...((sec.hookRefs || []).some(
+                  (r) => r.hookNodeId === opt.hookNodeId && r.hookId === opt.hookId,
+                )
+                  ? []
+                  : [
+                      {
+                        hookNodeId: opt.hookNodeId,
+                        hookId: opt.hookId,
+                        hookName: opt.hookName,
+                        hookType: opt.hookType,
+                        hookScope: opt.hookScope,
+                      },
+                    ]),
+              ]
+            : sec.hookRefs;
+        return {
+          ...sec,
+          stateObjects: [...existingObjs, newObj],
+          ...(nextHookRefs ? { hookRefs: nextHookRefs } : {}),
+        };
+      });
+
+      const updatedAt = Date.now();
+      const nextMeta = {
+        ...(storeNode?.data?.metadata || effectivePageNode?.data?.metadata || {}),
+        sectionsUpdatedAt: updatedAt,
+      };
+      if (storeNode) {
+        storeState.updateNode(nodeId, {
+          data: {
+            ...storeNode.data,
+            sections: nextSections,
+            metadata: nextMeta,
+          },
+        });
+      }
+      if (projectId) {
+        void patchNodeData({
+          projectId: projectId as Id<"projects">,
+          nodeId,
+          patch: { sections: nextSections, metadata: nextMeta },
+        }).catch(() => {});
+      }
+    },
+    [nodeId, sectionId, id, effectivePageNode?.data?.sections, effectivePageNode?.data?.metadata, projectId, patchNodeData],
+  );
 
   // All state store nodes for state binding dropdowns
   const stateStores = useBackendCanvasStore(
@@ -271,9 +585,9 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
     [nodeId, id, sectionId, updateNode],
   );
 
-  // Auto-normalize component name and label to PascalCase
+  // Auto-normalize component name and label to PascalCase (legacy non-Studio mode only)
   useEffect(() => {
-    if (!componentBinding) return;
+    if (!componentBinding || targetStudioNode) return;
     const currentName = componentBinding.name || componentBinding.label;
     if (currentName) {
       const pascal = toPascalCase(currentName);
@@ -1975,6 +2289,46 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
     [parentNode, addNode, updateNode, handleUpdateActivePropMapping],
   );
 
+
+  if (effectivePageNode && studioRoot && targetStudioNode) {
+    const fallbackSecId =
+      sectionId ||
+      (effectivePageNode.data?.sections || []).find((s: PageSection) =>
+        (s.componentBindings || []).some((c) => c.id === id),
+      )?.id ||
+      effectivePageNode.data?.sections?.[0]?.id;
+
+    return (
+      <StudioComponentInspectorSection
+        projectId={projectId}
+        componentId={id}
+        nodeId={nodeId}
+        sectionId={fallbackSecId}
+        initialElementId={initialElementId}
+        studioRoot={studioRoot}
+        targetStudioNode={targetStudioNode}
+        effectivePageNode={effectivePageNode}
+        effectiveWebAppNode={effectiveWebAppNode}
+        effectiveAllNodes={effectiveAllNodes}
+        allEdges={allEdges}
+        onUpdateStudioNode={handleUpdateStudioNode}
+        onEnsureStateSubscribed={handleEnsureStudioStateSubscribed}
+        onNavigateBack={() =>
+          fallbackSecId
+            ? setActiveConfigItem({ type: "pageSection", id: fallbackSecId, nodeId })
+            : setActiveConfigItem({ type: "webPage", id: nodeId, nodeId })
+        }
+        onNavigateToPage={() =>
+          setActiveConfigItem({ type: "webPage", id: nodeId, nodeId })
+        }
+        onNavigateToSection={() =>
+          fallbackSecId
+            ? setActiveConfigItem({ type: "pageSection", id: fallbackSecId, nodeId })
+            : setActiveConfigItem({ type: "webPage", id: nodeId, nodeId })
+        }
+      />
+    );
+  }
 
   if (!parentNode || !targetSection || !componentBinding) {
     return (
