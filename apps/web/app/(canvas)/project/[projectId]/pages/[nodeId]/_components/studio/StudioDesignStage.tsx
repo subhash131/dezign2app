@@ -52,8 +52,13 @@ import {
 import { StudioNodeRenderer } from "./StudioNodeRenderer";
 import { StudioOverlaySubArtboard } from "./StudioOverlaySubArtboard";
 import { StudioPreviewThemeContext } from "./StudioBrickRenderer";
-import { StudioOverlayPortalContext } from "./bricks/brickRendererTypes";
+import {
+  StudioOverlayPortalContext,
+  StudioPreviewRuntimeContext,
+  type StudioPreviewRuntimeContextValue,
+} from "./bricks/brickRendererTypes";
 import { StudioEditorOverlay } from "./StudioEditorOverlay";
+import { getNodeMappingChips } from "./studioDataMappingUtils";
 import {
   HoveredOverlayTarget,
   MeasuredOverlayRect,
@@ -88,6 +93,7 @@ export interface StudioDesignStageProps {
   selectedNodeId: string | null;
   selectedNodeIds?: string[];
   externalHoveredNodeId?: string | null;
+  externalHoverTone?: "violet" | "emerald";
   activeOverlayNodeId: string | null;
   viewport: StudioBreakpoint;
   darkPreview: boolean;
@@ -106,6 +112,7 @@ export interface StudioDesignStageProps {
   pageUrl?: string;
   showInlineSelection?: boolean;
   previewStateValues?: Record<string, unknown>;
+  previewRuntime?: StudioPreviewRuntimeContextValue | null;
   activeDrag?: ActiveStudioDrag | null;
   onActiveDragChange?: (drag: ActiveStudioDrag | null) => void;
   onReplayMotion?: () => void;
@@ -166,6 +173,7 @@ export function StudioDesignStage({
   selectedNodeId,
   selectedNodeIds,
   externalHoveredNodeId = null,
+  externalHoverTone = "violet",
   activeOverlayNodeId,
   viewport,
   darkPreview,
@@ -184,6 +192,7 @@ export function StudioDesignStage({
   pageUrl = "http://localhost:3000/",
   showInlineSelection: showInlineSelectionProp,
   previewStateValues,
+  previewRuntime = null,
   activeDrag: activeDragProp,
   onActiveDragChange,
   onReplayMotion,
@@ -384,6 +393,7 @@ export function StudioDesignStage({
       selectedNodeId,
       selectedNodeIds: effectiveSelectedIds,
       hoveredTarget: effectiveHoveredTarget,
+      allowHoverOnSelected: Boolean(externalHoveredNodeId && externalHoverTone === "emerald"),
       enabled: !devicePreview,
       layoutDeps: [
         studioRoot,
@@ -430,6 +440,17 @@ export function StudioDesignStage({
   const hoveredStudioNode = useMemo(
     () => (hoveredNodeId ? findStudioNodeById(studioRoot, hoveredNodeId) : null),
     [studioRoot, hoveredNodeId],
+  );
+  const selectedMappingChips = useMemo(
+    () =>
+      !isMultiSelected && selectedStudioNode
+        ? getNodeMappingChips(selectedStudioNode)
+        : [],
+    [isMultiSelected, selectedStudioNode],
+  );
+  const hoveredMappingChips = useMemo(
+    () => (hoveredStudioNode ? getNodeMappingChips(hoveredStudioNode) : []),
+    [hoveredStudioNode],
   );
 
   const selectedOverlayInfo = useMemo(() => {
@@ -1551,6 +1572,7 @@ export function StudioDesignStage({
 
   return (
     <StudioPreviewThemeContext.Provider value={{ darkPreview, themeStyle }}>
+      <StudioPreviewRuntimeContext.Provider value={previewRuntime}>
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#111113]">
         {/* Next.js App Router Segment Breadcrumb + Stage Controls */}
         <div className="px-3 py-1.5 border-b border-white/10 bg-[#18181b] flex flex-wrap items-center justify-between gap-2 shrink-0 select-none">
@@ -1882,6 +1904,7 @@ export function StudioDesignStage({
               viewportBounds={viewportBounds}
               selectedLabel={selectedOverlayInfo?.label}
               selectedMeta={selectedOverlayInfo?.meta}
+              selectedMappings={selectedMappingChips}
               selectedLocked={selectedOverlayInfo?.locked}
               selectedShowInteraction={!showInlineSelection && Boolean(selectedOverlayInfo?.showInteraction)}
               onClickInteraction={(rect) => {
@@ -1892,11 +1915,14 @@ export function StudioDesignStage({
                   onInspectNodeData?.(target.id);
                 }
               }}
+              onOpenNodeMappings={(nId) => onInspectNodeData?.(nId)}
               canResize={canResizeSelected}
               activeLiveBox={activeLiveBox}
               dropTarget={dropTarget}
               hoveredLabel={hoveredStudioNode ? hoveredStudioNode.label || hoveredStudioNode.name : null}
+              hoveredMappings={hoveredMappingChips}
               hoverProminent={Boolean(externalHoveredNodeId)}
+              hoverTone={externalHoveredNodeId ? externalHoverTone : "violet"}
               visible={!overlayNode && !devicePreview}
               onStartResize={handleStartResize}
               onResetSizeAxis={handleResetSizeAxis}
@@ -1945,6 +1971,7 @@ export function StudioDesignStage({
           </div>
         </StudioOverlayPortalContext.Provider>
       </div>
+      </StudioPreviewRuntimeContext.Provider>
     </StudioPreviewThemeContext.Provider>
   );
 }

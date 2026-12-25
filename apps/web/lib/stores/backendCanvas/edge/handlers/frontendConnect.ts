@@ -14,7 +14,11 @@ import { generateKeyBetween } from "fractional-indexing";
 import { getLastIndex } from "../../utils";
 import { ConnectionContext } from "../types";
 import { isStorageRefNode } from "../utils";
-import { canUseHookInScope } from "@workspace/canvas";
+import {
+  buildStoreFieldComponentPatch,
+  canUseHookInScope,
+  parseSectionComponentInHandle,
+} from "@workspace/canvas";
 import { toast } from "sonner";
 import { getSupportedActionsForType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/nodes/frontend/StateStoreNode";
 import { getSuggestedReducerCodeForChannelType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
@@ -125,8 +129,128 @@ export function handleFrontendConnect({
       const field = storeFields.find((f: GlobalStoreField) => f.id === fieldId);
       if (field) {
         const sections: PageSection[] = targetNode.data?.sections || [];
+        const parsedCompTarget = parseSectionComponentInHandle(targetHandle);
 
-        // Scenario A: Target is a specific section-state-in handle
+        // Scenario 0: Target is a direct UI component / nested element handle (`component-in:<secId>:<compId>[:<elId>]`)
+        if (parsedCompTarget) {
+          let boundLabel = field.name;
+          let matchedAny = false;
+          const updatedSections: PageSection[] = sections.map((sec: PageSection): PageSection => {
+            if (sec.id !== parsedCompTarget.sectionId) return sec;
+            const existingStates = sec.stateObjects || [];
+            const existingBacking = existingStates.find(
+              (st) =>
+                st.fieldId === field.id ||
+                (st.storeId === sourceNode.id && st.name === field.name),
+            );
+            const backingStateId =
+              existingBacking?.id ||
+              `state-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            const nextStateObjects: PageStateObject[] = existingBacking
+              ? existingStates
+              : [
+                  ...existingStates,
+                  {
+                    id: backingStateId,
+                    name: field.name,
+                    type: field.type,
+                    defaultValue: field.defaultValue,
+                    sourceType: "store",
+                    storeId: sourceNode.id,
+                    storeName,
+                    fieldId: field.id,
+                    renderConfig: { enabled: false, component: "badge" },
+                  },
+                ];
+
+            const nextBindings = (sec.componentBindings || []).map((comp) => {
+              if (comp.id !== parsedCompTarget.componentId) return comp;
+              matchedAny = true;
+              if (parsedCompTarget.elementId) {
+                return {
+                  ...comp,
+                  elements: (comp.elements || []).map((el) => {
+                    if (el.id !== parsedCompTarget.elementId) return el;
+                    boundLabel = el.label || el.name || el.elementType;
+                    const patch = buildStoreFieldComponentPatch({
+                      existing: el,
+                      componentType: el.elementType,
+                      storeNodeId: sourceNode.id,
+                      storeName,
+                      field,
+                      valueStateId: backingStateId,
+                    });
+                    return { ...el, ...patch };
+                  }),
+                };
+              }
+              boundLabel = comp.label || comp.name || comp.componentType;
+              const patch = buildStoreFieldComponentPatch({
+                existing: comp,
+                componentType: comp.componentType,
+                storeNodeId: sourceNode.id,
+                storeName,
+                field,
+                valueStateId: backingStateId,
+              });
+              return { ...comp, ...patch };
+            });
+
+            return {
+              ...sec,
+              stateObjects: nextStateObjects,
+              componentBindings: nextBindings,
+            };
+          });
+
+          if (matchedAny) {
+            get().updateNode(targetNode.id, {
+              data: {
+                ...targetNode.data,
+                sections: updatedSections,
+                metadata: {
+                  ...(targetNode.data?.metadata || {}),
+                  sectionsUpdatedAt: Date.now(),
+                },
+              },
+            });
+
+            // Replace any prior store-field-out edge pointing to this exact component handle
+            const currentEdges = get().edges;
+            const updatedEdges = currentEdges
+              .filter(
+                (e) =>
+                  e.id === newEdge.id ||
+                  !(
+                    e.target === targetNode.id &&
+                    e.targetHandle === targetHandle &&
+                    e.sourceHandle?.startsWith("store-field-out-")
+                  ),
+              )
+              .map((e) =>
+                e.id === newEdge.id
+                  ? {
+                      ...e,
+                      data: {
+                        ...e.data,
+                        isStateSubscription: true,
+                        storeName,
+                        fieldName: field.name,
+                        componentId: parsedCompTarget.componentId,
+                        ...(parsedCompTarget.elementId
+                          ? { elementId: parsedCompTarget.elementId }
+                          : {}),
+                      },
+                    }
+                  : e,
+              );
+            set({ edges: updatedEdges });
+            toast.success(`Mapped ${storeName}.${field.name} to ${boundLabel}`);
+            return true;
+          }
+        }
+
+        // Scenario A: Target is a specific section-state-in handle (legacy compatibility)
         if (targetHandle.startsWith("section-state-in-")) {
           let matchedSec: PageSection | undefined = undefined;
           let matchedStateId: string | undefined = undefined;

@@ -252,4 +252,88 @@ describe("healOrphanedWebPageEdges", () => {
     expect(result.edges).toHaveLength(1);
     expect(result.pendingEdgeRemovals).toHaveLength(0);
   });
+
+  it("prunes orphaned component-in edges when the component or nested element was removed", () => {
+    const pageWithComps: BackendNode = {
+      id: "page-comp",
+      type: "webPage",
+      fractionalIndex: "a0",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "/form",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            actions: [],
+            componentBindings: [
+              {
+                id: "comp-valid",
+                name: "EmailInput",
+                componentType: "input",
+              },
+              {
+                id: "group-1",
+                name: "FormGroup",
+                componentType: "input",
+                elements: [
+                  { id: "el-valid", name: "Name", elementType: "input" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const validCompEdge: BackendEdge = {
+      id: "edge-comp-valid",
+      source: "store-1",
+      target: "page-comp",
+      sourceHandle: "store-field-out-f-valid",
+      targetHandle: "component-in:sec-main:comp-valid",
+      type: "connection",
+      fractionalIndex: "a0",
+    };
+
+    const validElEdge: BackendEdge = {
+      id: "edge-el-valid",
+      source: "store-1",
+      target: "page-comp",
+      sourceHandle: "store-field-out-f-valid",
+      targetHandle: "component-in:sec-main:group-1:el-valid",
+      type: "connection",
+      fractionalIndex: "a1",
+    };
+
+    const orphanedCompEdge: BackendEdge = {
+      id: "edge-comp-deleted",
+      source: "store-1",
+      target: "page-comp",
+      sourceHandle: "store-field-out-f-valid",
+      targetHandle: "component-in:sec-main:comp-deleted",
+      type: "connection",
+      fractionalIndex: "a2",
+    };
+
+    const orphanedElEdge: BackendEdge = {
+      id: "edge-el-deleted",
+      source: "store-1",
+      target: "page-comp",
+      sourceHandle: "store-field-out-f-valid",
+      targetHandle: "component-in:sec-main:group-1:el-deleted",
+      type: "connection",
+      fractionalIndex: "a3",
+    };
+
+    const result = healOrphanedWebPageEdges({
+      nodes: [pageWithComps, storeNode],
+      edges: [validCompEdge, validElEdge, orphanedCompEdge, orphanedElEdge],
+    });
+
+    expect(result.changed).toBe(true);
+    expect(result.edges.map((e) => e.id)).toEqual(["edge-comp-valid", "edge-el-valid"]);
+    expect(result.pendingEdgeRemovals).toContain("edge-comp-deleted");
+    expect(result.pendingEdgeRemovals).toContain("edge-el-deleted");
+  });
 });

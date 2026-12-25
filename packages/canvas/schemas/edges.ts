@@ -43,6 +43,8 @@ export const stateStoreEdgeDataSchema = z.object({
   fieldId: z.string().optional(),
   sectionId: z.string().optional(),
   stateObjectId: z.string().optional(),
+  componentId: z.string().optional(),
+  elementId: z.string().optional(),
   actionName: z.string().optional(),
   actionType: z.string().optional(),
   bindingId: z.string().optional(),

@@ -8,6 +8,7 @@ import type {
   StudioDropTarget,
   StudioResizeDirection,
 } from "./studioInteractions";
+import type { NodeHeaderMappingChip } from "./studioDataMappingUtils";
 
 export interface StudioEditorOverlayProps {
   selectedRects: MeasuredOverlayRect[];
@@ -15,14 +16,18 @@ export interface StudioEditorOverlayProps {
   viewportBounds: { width: number; height: number } | null;
   selectedLabel?: string | null;
   selectedMeta?: string | null;
+  selectedMappings?: NodeHeaderMappingChip[];
   selectedLocked?: boolean;
   selectedShowInteraction?: boolean;
   onClickInteraction?: (rect: MeasuredOverlayRect) => void;
+  onOpenNodeMappings?: (nodeId: string) => void;
   canResize?: boolean;
   activeLiveBox?: ActiveLiveBoxOverride | null;
   dropTarget?: StudioDropTarget | null;
   hoveredLabel?: string | null;
+  hoveredMappings?: NodeHeaderMappingChip[];
   hoverProminent?: boolean;
+  hoverTone?: "violet" | "emerald";
   visible?: boolean;
   onStartResize?: (
     e: React.MouseEvent,
@@ -120,19 +125,111 @@ export function StudioEditorOverlay({
   viewportBounds,
   selectedLabel,
   selectedMeta,
+  selectedMappings = [],
   selectedLocked = false,
   selectedShowInteraction = false,
   onClickInteraction,
+  onOpenNodeMappings,
   canResize = false,
   activeLiveBox = null,
   dropTarget = null,
   hoveredLabel,
+  hoveredMappings = [],
   hoverProminent = false,
+  hoverTone = "violet",
   visible = true,
   onStartResize,
   onResetSizeAxis,
 }: StudioEditorOverlayProps) {
+  const [expandedMappingsNodeId, setExpandedMappingsNodeId] = React.useState<string | null>(null);
+  const selectedKey = selectedRects[0]?.nodeId ?? null;
+  React.useEffect(() => {
+    setExpandedMappingsNodeId(null);
+  }, [selectedKey]);
+
   if (!visible) return null;
+
+  const renderMappingChips = (
+    chips: NodeHeaderMappingChip[],
+    options: { interactive: boolean; nodeId: string; tone?: "violet" | "emerald" },
+  ) => {
+    if (chips.length === 0) return null;
+    const visibleChips = chips.slice(0, 2);
+    const hiddenChips = chips.slice(2);
+    const isExpanded = options.interactive && expandedMappingsNodeId === options.nodeId;
+    const chipToneClass =
+      options.tone === "emerald"
+        ? "bg-emerald-950/50 border-emerald-300/40 text-emerald-50"
+        : "bg-black/25 border-white/25 text-white/95";
+
+    return (
+      <span className="inline-flex items-center gap-1 ml-0.5 relative">
+        {visibleChips.map((chip) => (
+          <span
+            key={chip.key}
+            className={`px-1 py-0 rounded border text-[8px] font-mono leading-tight ${chipToneClass}`}
+          >
+            {chip.propName}→{chip.targetName}
+          </span>
+        ))}
+        {hiddenChips.length > 0 && (
+          options.interactive ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setExpandedMappingsNodeId((prev) =>
+                  prev === options.nodeId ? null : options.nodeId,
+                );
+              }}
+              title={hiddenChips.map((c) => `${c.propName} → ${c.targetName}`).join("\n")}
+              className="pointer-events-auto px-1 py-0 rounded border border-white/35 bg-white/15 hover:bg-white/25 text-[8px] font-mono leading-tight cursor-pointer transition-colors"
+            >
+              +{hiddenChips.length} more
+            </button>
+          ) : (
+            <span
+              className={`px-1 py-0 rounded border text-[8px] font-mono leading-tight ${chipToneClass}`}
+            >
+              +{hiddenChips.length} more
+            </span>
+          )
+        )}
+        {isExpanded && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute top-full left-0 mt-1 z-[10040] min-w-[170px] rounded-md border border-border bg-popover text-popover-foreground p-1.5 shadow-lg space-y-1 text-[10px]"
+          >
+            <div className="text-[9px] font-semibold uppercase tracking-wider text-muted-foreground px-1">
+              Mappings ({chips.length})
+            </div>
+            {chips.map((c) => (
+              <div
+                key={c.key}
+                className="flex items-center justify-between gap-2 px-1 py-0.5 rounded bg-muted/50 font-mono"
+              >
+                <span className="text-muted-foreground">{c.propName}</span>
+                <span className="text-foreground truncate">→ {c.targetName}</span>
+              </div>
+            ))}
+            {onOpenNodeMappings && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExpandedMappingsNodeId(null);
+                  onOpenNodeMappings(options.nodeId);
+                }}
+                className="w-full text-left px-1 py-0.5 rounded text-[9px] font-sans font-medium text-violet-500 hover:bg-violet-500/10 cursor-pointer"
+              >
+                Open Inspector Data →
+              </button>
+            )}
+          </div>
+        )}
+      </span>
+    );
+  };
 
   const containerStyle: React.CSSProperties | undefined = viewportBounds
     ? {
@@ -205,7 +302,9 @@ export function StudioEditorOverlay({
           }}
           className={
             hoverProminent
-              ? "absolute top-0 left-0 border-2 border-violet-500 bg-violet-500/10 shadow-[0_0_0_1px_rgba(139,92,246,0.35),0_0_14px_rgba(139,92,246,0.3)] transition-[transform,width,height] duration-75"
+              ? hoverTone === "emerald"
+                ? "absolute top-0 left-0 border-2 border-emerald-500 bg-emerald-500/15 shadow-[0_0_0_1px_rgba(16,185,129,0.45),0_0_16px_rgba(16,185,129,0.35)] transition-[transform,width,height] duration-75"
+                : "absolute top-0 left-0 border-2 border-violet-500 bg-violet-500/10 shadow-[0_0_0_1px_rgba(139,92,246,0.35),0_0_14px_rgba(139,92,246,0.3)] transition-[transform,width,height] duration-75"
               : "absolute top-0 left-0 border border-violet-400/80 bg-violet-500/5"
           }
         >
@@ -213,14 +312,21 @@ export function StudioEditorOverlay({
             <div
               className={
                 hoverProminent
-                  ? "absolute left-0 px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
-                  : "absolute left-0 px-1 py-0.5 rounded bg-violet-500/90 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
+                  ? hoverTone === "emerald"
+                    ? "absolute left-0 flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
+                    : "absolute left-0 flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
+                  : "absolute left-0 flex items-center gap-1 px-1 py-0.5 rounded bg-violet-500/90 text-white text-[9px] font-mono whitespace-nowrap shadow-sm"
               }
               style={{
                 top: rect.y < 20 ? 2 : -18,
               }}
             >
-              {hoveredLabel}
+              <span>{hoveredLabel}</span>
+              {renderMappingChips(hoveredMappings, {
+                interactive: false,
+                nodeId: rect.nodeId,
+                tone: hoverProminent ? hoverTone : "violet",
+              })}
             </div>
           )}
         </div>
@@ -268,6 +374,11 @@ export function StudioEditorOverlay({
                   {selectedLabel}
                   {selectedMeta ? ` · ${selectedMeta}` : ""}
                 </span>
+                {renderMappingChips(selectedMappings, {
+                  interactive: true,
+                  nodeId: rect.nodeId,
+                  tone: "violet",
+                })}
                 {selectedLocked && <Lock className="w-2.5 h-2.5 shrink-0" />}
               </div>
             )}

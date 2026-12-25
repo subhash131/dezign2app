@@ -32,6 +32,7 @@ import { ResizableStudioSidebar } from "./workspace/ResizableStudioSidebar";
 import { StudioWorkspaceToolbar } from "./workspace/StudioWorkspaceToolbar";
 import { DevicePreviewToolbar } from "./workspace/DevicePreviewToolbar";
 import { useStudioPreviewState } from "./workspace/useStudioPreviewState";
+import { useStudioPreviewRuntime } from "./workspace/useStudioPreviewRuntime";
 import { useStudioPersistence } from "./workspace/useStudioPersistence";
 import { useStudioTreeMutations } from "./workspace/useStudioTreeMutations";
 import { useStudioCompilerSync } from "./workspace/useStudioCompilerSync";
@@ -104,11 +105,18 @@ export function WebpageStudioWorkspace({
   selectedNodeIdsRef.current = selectedNodeIds;
   const [activeOverlayNodeId, setActiveOverlayNodeId] = useState<string | null>(null);
   const [activeDrag, setActiveDrag] = useState<ActiveStudioDrag | null>(null);
+  const [hoveredMappingNodeId, setHoveredMappingNodeId] = useState<string | null>(null);
 
   // Sidebar & dialog UI state
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
   const [rightSidebarMode, setRightSidebarMode] = useState<"inspector" | "logic" | "theme">("inspector");
+
+  useEffect(() => {
+    if (rightSidebarMode !== "logic" || rightSidebarCollapsed) {
+      setHoveredMappingNodeId(null);
+    }
+  }, [rightSidebarMode, rightSidebarCollapsed]);
   const [requestedInspectorTab, setRequestedInspectorTab] = useState<
     { tab: "style" | "data" | "motion"; version: number } | undefined
   >(undefined);
@@ -322,6 +330,18 @@ export function WebpageStudioWorkspace({
     [appRouterEntries],
   );
 
+  const previewRuntime = useStudioPreviewRuntime({
+    activeTargetNode,
+    studioRoot,
+    sections: activeSections,
+    allNodes: effectiveAllNodes,
+    endpoints,
+    devicePreview: preview.devicePreview,
+    previewStateValues: preview.previewStateValues,
+    setPreviewStateValues: preview.setPreviewStateValues,
+    onNavigateRoute: handleNavigateRoute,
+  });
+
   useStudioKeyboardShortcuts({
     selectedNode,
     selectedNodeIds,
@@ -467,7 +487,8 @@ export function WebpageStudioWorkspace({
           childPagesForLayout={childPagesForLayout}
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}
-          externalHoveredNodeId={highlightedNodeId}
+          externalHoveredNodeId={hoveredMappingNodeId ?? highlightedNodeId}
+          externalHoverTone={hoveredMappingNodeId ? "emerald" : "violet"}
           activeOverlayNodeId={activeOverlayNodeId}
           viewport={preview.viewport}
           darkPreview={preview.darkPreview}
@@ -485,6 +506,7 @@ export function WebpageStudioWorkspace({
           pageTitle={pageTitle}
           pageUrl={pageUrl}
           previewStateValues={preview.previewStateValues}
+          previewRuntime={previewRuntime}
           activeDrag={activeDrag}
           onActiveDragChange={setActiveDrag}
           onReplayMotion={() => preview.setMotionReplayKey((k) => k + 1)}
@@ -586,6 +608,7 @@ export function WebpageStudioWorkspace({
                 isLayoutTarget={isLayoutTarget}
                 onEnsureStateSubscribed={handleEnsureStateSubscribed}
                 onUpdateNode={treeMutations.handleUpdateNode}
+                onHoverNode={setHoveredMappingNodeId}
                 onOpenComponentInspector={() => {
                   setRightSidebarMode("inspector");
                   setRequestedInspectorTab((prev) => ({

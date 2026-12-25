@@ -30,6 +30,7 @@ export interface StudioCatalogDataOption {
   hookScope?: "app" | "zone";
   hookType?: string;
   alreadySubscribed: boolean;
+  targetSectionId?: string;
 }
 
 export interface StudioCatalogRouteParam {

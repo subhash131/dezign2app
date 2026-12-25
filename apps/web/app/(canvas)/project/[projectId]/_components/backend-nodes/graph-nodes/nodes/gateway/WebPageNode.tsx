@@ -40,6 +40,8 @@ import {
   pageRouteToUrl,
   pageRouteToFolderPath,
   WebAppZone,
+  getSectionComponentInHandle,
+  resolveComponentValueStoreMapping,
 } from "@workspace/canvas";
 import { RealtimeConnection, ClientDeliveryProtocol, Endpoint, PageStateObject, PageSection, StoreActionBinding, SectionComponentBinding, FrontendActionStepDraft, UIEventItem } from "@workspace/canvas/types";
 import { SectionList, RealtimeConnectionList, WebSocketSection, WebRtcSection, useZoneHandLayout } from "./web-page";
@@ -54,6 +56,8 @@ export const WebPageNode = React.memo(({
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
   const addEdge = useBackendCanvasStore((s) => s.addEdge);
+  const updateEdge = useBackendCanvasStore((s) => s.updateEdge);
+  const deleteEdge = useBackendCanvasStore((s) => s.deleteEdge);
   const simulation = useSimulationNodeState(id);
   const borderClass = getSimulationNodeBorderClass(
     simulation,
@@ -452,6 +456,173 @@ export const WebPageNode = React.memo(({
     [data.sections, typeValidationNodes],
   );
   const hasTypeMismatch = typeMismatches.length > 0;
+
+  const stateStoreNodes = React.useMemo(
+    () => typeValidationNodes.filter((n) => n.type === "state_store"),
+    [typeValidationNodes],
+  );
+
+  // Auto-sync direct canvas edges from StateStoreNode fields to the UI components whose values map to them
+  React.useEffect(() => {
+    if (!data?.sections || data.sections.length === 0 || stateStoreNodes.length === 0) return;
+    const currentEdges = useBackendCanvasStore.getState().edges;
+
+    const desiredEdges: Array<{
+      storeNodeId: string;
+      storeName: string;
+      fieldId: string;
+      fieldName: string;
+      sourceHandle: string;
+      targetHandle: string;
+      componentId: string;
+      elementId?: string;
+    }> = [];
+
+    data.sections.forEach((sec) => {
+      (sec.componentBindings || []).forEach((comp) => {
+        const nestedElements =
+          comp.elements && comp.elements.length > 1 ? comp.elements : null;
+
+        if (nestedElements) {
+          const compResolved = resolveComponentValueStoreMapping({
+            item: comp,
+            componentType: comp.componentType,
+            section: sec,
+            storeNodes: stateStoreNodes,
+          });
+          if (compResolved) {
+            desiredEdges.push({
+              storeNodeId: compResolved.storeNodeId,
+              storeName: compResolved.storeName,
+              fieldId: compResolved.field.id,
+              fieldName: compResolved.field.name,
+              sourceHandle: `store-field-out-${compResolved.field.id}`,
+              targetHandle: getSectionComponentInHandle(sec.id, comp.id),
+              componentId: comp.id,
+            });
+          }
+
+          nestedElements.forEach((el) => {
+            const elResolved = resolveComponentValueStoreMapping({
+              item: el,
+              componentType: el.elementType,
+              section: sec,
+              storeNodes: stateStoreNodes,
+            });
+            if (elResolved) {
+              desiredEdges.push({
+                storeNodeId: elResolved.storeNodeId,
+                storeName: elResolved.storeName,
+                fieldId: elResolved.field.id,
+                fieldName: elResolved.field.name,
+                sourceHandle: `store-field-out-${elResolved.field.id}`,
+                targetHandle: getSectionComponentInHandle(sec.id, comp.id, el.id),
+                componentId: comp.id,
+                elementId: el.id,
+              });
+            }
+          });
+        } else {
+          const singleChildFallback =
+            comp.elements?.length === 1 ? comp.elements[0] : undefined;
+          const compResolved =
+            resolveComponentValueStoreMapping({
+              item: comp,
+              componentType: comp.componentType,
+              section: sec,
+              storeNodes: stateStoreNodes,
+            }) ||
+            (singleChildFallback
+              ? resolveComponentValueStoreMapping({
+                  item: singleChildFallback,
+                  componentType: singleChildFallback.elementType,
+                  section: sec,
+                  storeNodes: stateStoreNodes,
+                })
+              : null);
+          if (compResolved) {
+            desiredEdges.push({
+              storeNodeId: compResolved.storeNodeId,
+              storeName: compResolved.storeName,
+              fieldId: compResolved.field.id,
+              fieldName: compResolved.field.name,
+              sourceHandle: `store-field-out-${compResolved.field.id}`,
+              targetHandle: getSectionComponentInHandle(sec.id, comp.id),
+              componentId: comp.id,
+            });
+          }
+        }
+      });
+    });
+
+    if (desiredEdges.length === 0) return;
+
+    const mappedPairs = new Set<string>();
+    desiredEdges.forEach((spec) => {
+      mappedPairs.add(`${spec.storeNodeId}::${spec.sourceHandle}`);
+
+      const exactExists = currentEdges.some(
+        (e) =>
+          e.source === spec.storeNodeId &&
+          e.target === id &&
+          e.sourceHandle === spec.sourceHandle &&
+          e.targetHandle === spec.targetHandle,
+      );
+      if (exactExists) return;
+
+      const existingForTarget = currentEdges.find(
+        (e) =>
+          e.target === id &&
+          e.targetHandle === spec.targetHandle &&
+          e.sourceHandle?.startsWith("store-field-out-"),
+      );
+
+      if (existingForTarget) {
+        updateEdge(existingForTarget.id, {
+          source: spec.storeNodeId,
+          sourceHandle: spec.sourceHandle,
+          type: "connection",
+          data: {
+            ...existingForTarget.data,
+            isStateSubscription: true,
+            storeName: spec.storeName,
+            fieldName: spec.fieldName,
+            componentId: spec.componentId,
+            ...(spec.elementId ? { elementId: spec.elementId } : {}),
+          },
+        });
+        return;
+      }
+
+      addEdge({
+        id: `edge-comp-state-${spec.storeNodeId}-${spec.fieldId}-${id}-${spec.targetHandle}`,
+        source: spec.storeNodeId,
+        target: id,
+        sourceHandle: spec.sourceHandle,
+        targetHandle: spec.targetHandle,
+        type: "connection",
+        data: {
+          isStateSubscription: true,
+          storeName: spec.storeName,
+          fieldName: spec.fieldName,
+          componentId: spec.componentId,
+          ...(spec.elementId ? { elementId: spec.elementId } : {}),
+        },
+      });
+    });
+
+    // Clean up redundant legacy section-state-in-* edges for fields now directly mapped to UI components
+    currentEdges.forEach((e) => {
+      if (
+        e.target === id &&
+        e.targetHandle?.startsWith("section-state-in-") &&
+        e.sourceHandle &&
+        mappedPairs.has(`${e.source}::${e.sourceHandle}`)
+      ) {
+        deleteEdge(e.id);
+      }
+    });
+  }, [data?.sections, stateStoreNodes, id, addEdge, updateEdge, deleteEdge]);
 
   const {
     cardIndex,
@@ -1653,7 +1824,7 @@ export const WebPageNode = React.memo(({
           </div>
         )}
 
-      {/* Sections & Actions (Each section contains Rendered State & Actions) */}
+      {/* Sections, Actions & UI Components */}
       <SectionList
         nodeId={id}
         sections={data.sections}

@@ -1,6 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
+import {
+  resolveNodeBinding,
+  type SectionComponentBinding,
+  type StudioComponentNode,
+} from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
 import { ButtonGroup } from "@workspace/ui/components/button-group";
 import { Input } from "@workspace/ui/components/input";
@@ -60,7 +65,64 @@ import {
   StudioSelectContext,
   type BrickCollectionOption,
   type StudioBrickRenderContext,
+  type StudioPreviewRuntimeContextValue,
 } from "./brickRendererTypes";
+
+function resolveTwoWayStateTarget(
+  source: StudioComponentNode | SectionComponentBinding,
+  propKey: string,
+): { stateName: string; storeName?: string } | null {
+  const pseudoNode =
+    "nodeType" in source
+      ? source
+      : ({
+          ...source,
+          nodeType: "component",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+        } as StudioComponentNode);
+  const resolved = resolveNodeBinding(pseudoNode, propKey);
+  if (resolved?.kind === "state" && resolved.stateName) {
+    return { stateName: resolved.stateName, storeName: resolved.storeName };
+  }
+  return null;
+}
+
+function getTextControlRuntimeProps(params: {
+  source: StudioComponentNode | SectionComponentBinding;
+  studioNode?: StudioComponentNode;
+  devicePreview: boolean;
+  runtime: StudioPreviewRuntimeContextValue | null;
+}) {
+  const { source, studioNode, devicePreview, runtime } = params;
+  if (!devicePreview || !runtime) return {};
+  const target = resolveTwoWayStateTarget(source, "value");
+  const liveVal = target
+    ? runtime.getStateValue(target.stateName, target.storeName)
+    : undefined;
+  return {
+    ...(target
+      ? { value: liveVal === undefined || liveVal === null ? "" : String(liveVal) }
+      : {}),
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const nextVal = e.target.value;
+      if (target) {
+        runtime.setStateValue(target.stateName, nextVal, target.storeName);
+      }
+      if (studioNode) {
+        runtime.triggerNodeEvent(studioNode, "change", { value: nextVal });
+      }
+    },
+    onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (e.key === "Enter" && studioNode) {
+        runtime.triggerNodeEvent(studioNode, "submit", {
+          value: target
+            ? runtime.getStateValue(target.stateName, target.storeName)
+            : e.currentTarget.value,
+        });
+      }
+    },
+  };
+}
 import { InlineBrickText } from "./InlineBrickText";
 
 function InteractiveComposableOtp({
@@ -230,6 +292,8 @@ function InteractiveComposableRadioGroup({
 
 function PreviewSwitch({
   initialChecked,
+  controlledChecked,
+  onRuntimeChange,
   size,
   disabled,
   invalid,
@@ -237,6 +301,8 @@ function PreviewSwitch({
   badgeToken,
 }: {
   initialChecked: boolean;
+  controlledChecked?: boolean;
+  onRuntimeChange?: (next: boolean) => void;
   size: "sm" | "default";
   disabled: boolean;
   invalid: boolean;
@@ -249,10 +315,15 @@ function PreviewSwitch({
   }, [initialChecked]);
 
   if (devicePreview) {
+    const checkedProps =
+      controlledChecked !== undefined
+        ? { checked: controlledChecked }
+        : { defaultChecked: initialChecked };
     return (
       <Switch
         size={size}
-        defaultChecked={initialChecked}
+        {...checkedProps}
+        onCheckedChange={onRuntimeChange}
         disabled={disabled}
         aria-invalid={invalid || undefined}
       />
@@ -280,12 +351,16 @@ function PreviewSwitch({
 
 function PreviewCheckbox({
   initialChecked,
+  controlledChecked,
+  onRuntimeChange,
   disabled,
   invalid,
   devicePreview,
   badgeToken,
 }: {
   initialChecked: boolean;
+  controlledChecked?: boolean;
+  onRuntimeChange?: (next: boolean) => void;
   disabled: boolean;
   invalid: boolean;
   devicePreview: boolean;
@@ -297,9 +372,16 @@ function PreviewCheckbox({
   }, [initialChecked]);
 
   if (devicePreview) {
+    const checkedProps =
+      controlledChecked !== undefined
+        ? { checked: controlledChecked }
+        : { defaultChecked: initialChecked };
     return (
       <Checkbox
-        defaultChecked={initialChecked}
+        {...checkedProps}
+        onCheckedChange={
+          onRuntimeChange ? (v) => onRuntimeChange(Boolean(v)) : undefined
+        }
         disabled={disabled}
         aria-invalid={invalid || undefined}
       />
@@ -1015,6 +1097,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
     source,
     labelText,
     devicePreview,
+    previewRuntime,
     buttonJustifyClass,
     slots,
     defaultOptions,
@@ -1024,8 +1107,8 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
 
   switch (binding.componentType) {
     case "button": {
-      const iconName = resolvePreviewBinding(source, "icon", "").text.trim();
-      const iconPos = resolvePreviewBinding(source, "iconPosition", "left").text;
+      const iconName = resolvePreviewBinding(source, "icon", "", previewRuntime).text.trim();
+      const iconPos = resolvePreviewBinding(source, "iconPosition", "left", previewRuntime).text;
       if (ctx.overlayKind === "dropdown-menu") {
         const isDestructive = binding.variant === "destructive";
         const isDisabled = Boolean(binding.propMappings?.disabled);
@@ -1049,12 +1132,12 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           </div>
         );
       }
-      const sizeVal = resolvePreviewBinding(source, "buttonSize", binding.propMappings?.buttonSize || "default").text;
-      const isLoading = resolvePreviewBool(source, "loading", false);
-      const isDisabled = resolvePreviewBool(source, "disabled", Boolean(binding.propMappings?.disabled));
+      const sizeVal = resolvePreviewBinding(source, "buttonSize", binding.propMappings?.buttonSize || "default", previewRuntime).text;
+      const isLoading = resolvePreviewBool(source, "loading", false, previewRuntime);
+      const isDisabled = resolvePreviewBool(source, "disabled", Boolean(binding.propMappings?.disabled), previewRuntime);
       const isIconOnly = sizeVal === "icon" && Boolean(iconName);
       const linkTo = studioNode?.linkTo;
-      const variantPrev = resolvePreviewBinding(source, "variant", binding.variant || "default");
+      const variantPrev = resolvePreviewBinding(source, "variant", binding.variant || "default", previewRuntime);
       const btnVariant =
         (!variantPrev.isBound ? variantPrev.text : binding.variant) as
           | "default"
@@ -1101,18 +1184,31 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
         );
       }
 
+      const handlePreviewButtonClick = () => {
+        if (!devicePreview || isDisabled || isLoading) return;
+        const hasBoundClick = Boolean(
+          studioNode &&
+            (studioNode.eventBindings?.click ||
+              ((studioNode.actionId || studioNode.actionName) &&
+                (studioNode.triggerEvent || "click") === "click")),
+        );
+        if (previewRuntime && studioNode) {
+          previewRuntime.triggerNodeEvent(studioNode, "click");
+        }
+        if (linkTo && onNavigateRoute && !hasBoundClick) {
+          onNavigateRoute(linkTo);
+        }
+      };
+
       const buttonNode = (
         <Button
           type="button"
           variant={btnVariant}
           size={btnSize}
+          disabled={devicePreview ? isDisabled : undefined}
           style={ctx.buttonInlineStyle}
           aria-label={isIconOnly ? labelText : undefined}
-          onClick={
-            devicePreview && linkTo && onNavigateRoute
-              ? () => onNavigateRoute(linkTo)
-              : undefined
-          }
+          onClick={devicePreview ? handlePreviewButtonClick : undefined}
           className={btnClassName}
         >
           {btnContent}
@@ -1153,10 +1249,18 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       );
     }
     case "input": {
-      const hasLabel = resolvePreviewBool(source, "hasLabel", binding.propMappings?.hasLabel ?? false);
-      const placeholder = resolvePreviewBinding(source, "placeholder", `Enter ${labelText}...`).text;
-      const inputType = resolvePreviewBinding(source, "inputType", "text").text;
-      const valPrev = resolvePreviewBinding(source, "value", "");
+      const hasLabel = resolvePreviewBool(source, "hasLabel", binding.propMappings?.hasLabel ?? false, previewRuntime);
+      const placeholder = resolvePreviewBinding(source, "placeholder", `Enter ${labelText}...`, previewRuntime).text;
+      const inputType = resolvePreviewBinding(source, "inputType", "text", previewRuntime).text;
+      const isDisabled = resolvePreviewBool(source, "disabled", Boolean(binding.propMappings?.disabled), previewRuntime);
+      const isReadOnly = resolvePreviewBool(source, "readOnly", Boolean(binding.propMappings?.readOnly), previewRuntime);
+      const valPrev = resolvePreviewBinding(source, "value", "", previewRuntime);
+      const runtimeProps = getTextControlRuntimeProps({
+        source,
+        studioNode,
+        devicePreview,
+        runtime: previewRuntime,
+      });
       return (
         <div className="w-full h-full flex flex-col justify-center gap-1">
           {hasLabel && (
@@ -1174,11 +1278,11 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
             </div>
           )}
           <Input
-            readOnly={!devicePreview}
+            readOnly={!devicePreview || isReadOnly}
+            disabled={isDisabled}
             type={inputType}
-            placeholder={
-              !devicePreview && valPrev.isBound ? `${placeholder} (${valPrev.text})` : placeholder
-            }
+            placeholder={placeholder}
+            {...runtimeProps}
             className={cn("h-8 text-xs", !devicePreview && "pointer-events-none")}
           />
         </div>
@@ -1190,6 +1294,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           source,
           "disabled",
           Boolean(binding.propMappings?.disabled),
+          previewRuntime,
         );
         return (
           <InputGroup
@@ -1200,11 +1305,17 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           </InputGroup>
         );
       }
-      const prefix = resolvePreviewBinding(source, "prefixText", "https://").text;
-      const suffix = resolvePreviewBinding(source, "suffixText", "").text;
-      const placeholder = resolvePreviewBinding(source, "placeholder", "example.com").text;
-      const iconName = resolvePreviewBinding(source, "icon", "").text.trim();
-      const valPrev = resolvePreviewBinding(source, "value", "");
+      const prefix = resolvePreviewBinding(source, "prefixText", "https://", previewRuntime).text;
+      const suffix = resolvePreviewBinding(source, "suffixText", "", previewRuntime).text;
+      const placeholder = resolvePreviewBinding(source, "placeholder", "example.com", previewRuntime).text;
+      const iconName = resolvePreviewBinding(source, "icon", "", previewRuntime).text.trim();
+      const valPrev = resolvePreviewBinding(source, "value", "", previewRuntime);
+      const runtimeProps = getTextControlRuntimeProps({
+        source,
+        studioNode,
+        devicePreview,
+        runtime: previewRuntime,
+      });
       return (
         <div className="w-full h-full flex flex-col justify-center gap-1">
           <div className="flex items-center justify-between gap-1">
@@ -1228,7 +1339,12 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
                 </InputGroupText>
               </InputGroupAddon>
             )}
-            <InputGroupInput readOnly={!devicePreview} placeholder={placeholder} className="text-xs" />
+            <InputGroupInput
+              readOnly={!devicePreview}
+              placeholder={placeholder}
+              {...runtimeProps}
+              className="text-xs"
+            />
             {suffix && (
               <InputGroupAddon align="inline-end">
                 <InputGroupText>{suffix}</InputGroupText>
@@ -1243,28 +1359,40 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
         source,
         "placeholder",
         labelText || "Search...",
+        previewRuntime,
       ).text;
+      const valPrev = resolvePreviewBinding(source, "value", "", previewRuntime);
       const isDisabled = resolvePreviewBool(
         source,
         "disabled",
         Boolean(binding.propMappings?.disabled),
+        previewRuntime,
       );
       const isReadOnly = resolvePreviewBool(
         source,
         "readOnly",
         Boolean(binding.propMappings?.readOnly),
+        previewRuntime,
       );
       const isInvalid = resolvePreviewBool(
         source,
         "invalid",
         Boolean(binding.propMappings?.invalid),
+        previewRuntime,
       );
+      const runtimeProps = getTextControlRuntimeProps({
+        source,
+        studioNode,
+        devicePreview,
+        runtime: previewRuntime,
+      });
       return (
         <InputGroupInput
           placeholder={placeholder}
           disabled={isDisabled}
           readOnly={!devicePreview || isReadOnly}
           aria-invalid={isInvalid || undefined}
+          {...runtimeProps}
           className={cn("text-xs", !devicePreview && "pointer-events-none")}
         />
       );
@@ -1274,28 +1402,40 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
         source,
         "placeholder",
         labelText || "Enter message...",
+        previewRuntime,
       ).text;
+      const valPrev = resolvePreviewBinding(source, "value", "", previewRuntime);
       const isDisabled = resolvePreviewBool(
         source,
         "disabled",
         Boolean(binding.propMappings?.disabled),
+        previewRuntime,
       );
       const isReadOnly = resolvePreviewBool(
         source,
         "readOnly",
         Boolean(binding.propMappings?.readOnly),
+        previewRuntime,
       );
       const isInvalid = resolvePreviewBool(
         source,
         "invalid",
         Boolean(binding.propMappings?.invalid),
+        previewRuntime,
       );
+      const runtimeProps = getTextControlRuntimeProps({
+        source,
+        studioNode,
+        devicePreview,
+        runtime: previewRuntime,
+      });
       return (
         <InputGroupTextarea
           placeholder={placeholder}
           disabled={isDisabled}
           readOnly={!devicePreview || isReadOnly}
           aria-invalid={isInvalid || undefined}
+          {...runtimeProps}
           className={cn("text-xs", !devicePreview && "pointer-events-none")}
         />
       );
@@ -1478,8 +1618,14 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       );
     }
     case "textarea": {
-      const placeholder = resolvePreviewBinding(source, "placeholder", labelText).text;
-      const valPrev = resolvePreviewBinding(source, "value", "");
+      const placeholder = resolvePreviewBinding(source, "placeholder", labelText, previewRuntime).text;
+      const valPrev = resolvePreviewBinding(source, "value", "", previewRuntime);
+      const runtimeProps = getTextControlRuntimeProps({
+        source,
+        studioNode,
+        devicePreview,
+        runtime: previewRuntime,
+      });
       return (
         <div className="w-full h-full flex flex-col gap-1">
           {!devicePreview && valPrev.badgeToken && (
@@ -1488,6 +1634,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
           <Textarea
             readOnly={!devicePreview}
             placeholder={placeholder}
+            {...runtimeProps}
             className={cn(
               "w-full flex-1 min-h-[60px] text-xs resize-none",
               !devicePreview && "pointer-events-none",
@@ -2183,26 +2330,48 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       return <RadioGroup defaultValue={itemVal}>{itemEl}</RadioGroup>;
     }
     case "switch": {
-      const checkedPrev = resolvePreviewBinding(source, "checked", "");
+      const checkedPrev = resolvePreviewBinding(source, "checked", "", previewRuntime);
       const initialChecked = resolvePreviewBool(
         source,
         "checked",
         Boolean(binding.propMappings?.defaultChecked),
+        previewRuntime,
       );
       const size = binding.propMappings?.switchSize === "sm" ? "sm" : "default";
       const isDisabled = resolvePreviewBool(
         source,
         "disabled",
         Boolean(binding.propMappings?.disabled),
+        previewRuntime,
       );
       const isInvalid = resolvePreviewBool(
         source,
         "invalid",
         Boolean(binding.propMappings?.invalid),
+        previewRuntime,
       );
+      const target = resolveTwoWayStateTarget(source, "checked");
+      const controlledChecked =
+        devicePreview && previewRuntime && target
+          ? Boolean(previewRuntime.getStateValue(target.stateName, target.storeName))
+          : undefined;
       return (
         <PreviewSwitch
           initialChecked={initialChecked}
+          controlledChecked={controlledChecked}
+          onRuntimeChange={
+            devicePreview && previewRuntime
+              ? (next) => {
+                  if (target) previewRuntime.setStateValue(target.stateName, next, target.storeName);
+                  if (studioNode) {
+                    previewRuntime.triggerNodeEvent(studioNode, "change", {
+                      checked: next,
+                      value: next,
+                    });
+                  }
+                }
+              : undefined
+          }
           size={size}
           disabled={isDisabled}
           invalid={isInvalid}
@@ -2212,25 +2381,47 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       );
     }
     case "checkbox": {
-      const checkedPrev = resolvePreviewBinding(source, "checked", "");
+      const checkedPrev = resolvePreviewBinding(source, "checked", "", previewRuntime);
       const initialChecked = resolvePreviewBool(
         source,
         "checked",
         Boolean(binding.propMappings?.defaultChecked),
+        previewRuntime,
       );
       const isDisabled = resolvePreviewBool(
         source,
         "disabled",
         Boolean(binding.propMappings?.disabled),
+        previewRuntime,
       );
       const isInvalid = resolvePreviewBool(
         source,
         "invalid",
         Boolean(binding.propMappings?.invalid),
+        previewRuntime,
       );
+      const target = resolveTwoWayStateTarget(source, "checked");
+      const controlledChecked =
+        devicePreview && previewRuntime && target
+          ? Boolean(previewRuntime.getStateValue(target.stateName, target.storeName))
+          : undefined;
       return (
         <PreviewCheckbox
           initialChecked={initialChecked}
+          controlledChecked={controlledChecked}
+          onRuntimeChange={
+            devicePreview && previewRuntime
+              ? (next) => {
+                  if (target) previewRuntime.setStateValue(target.stateName, next, target.storeName);
+                  if (studioNode) {
+                    previewRuntime.triggerNodeEvent(studioNode, "change", {
+                      checked: next,
+                      value: next,
+                    });
+                  }
+                }
+              : undefined
+          }
           disabled={isDisabled}
           invalid={isInvalid}
           devicePreview={devicePreview}
@@ -2239,16 +2430,18 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       );
     }
     case "slider": {
-      const min = resolvePreviewNum(source, "min", 0);
-      const max = resolvePreviewNum(source, "max", 100);
-      const step = resolvePreviewNum(source, "step", 1);
-      const curVal = resolvePreviewNum(source, "value", 50);
+      const min = resolvePreviewNum(source, "min", 0, previewRuntime);
+      const max = resolvePreviewNum(source, "max", 100, previewRuntime);
+      const step = resolvePreviewNum(source, "step", 1, previewRuntime);
+      const curVal = resolvePreviewNum(source, "value", 50, previewRuntime);
+      const target = resolveTwoWayStateTarget(source, "value");
       const rawDefault = resolvePreviewBinding(
         source,
         "defaultValue",
         binding.propMappings?.defaultValue !== undefined
           ? String(binding.propMappings.defaultValue)
           : "",
+        previewRuntime,
       ).text.trim();
       const parsedDefaults = rawDefault
         ? rawDefault
@@ -2261,6 +2454,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
         source,
         "orientation",
         binding.propMappings?.orientation || "horizontal",
+        previewRuntime,
       ).text;
       const orientation: "horizontal" | "vertical" =
         orientationRaw === "vertical" ? "vertical" : "horizontal";
@@ -2268,11 +2462,33 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
         source,
         "disabled",
         Boolean(binding.propMappings?.disabled),
+        previewRuntime,
       );
+      const controlledSlider =
+        devicePreview && previewRuntime && target
+          ? [Number(previewRuntime.getStateValue(target.stateName, target.storeName)) || 0]
+          : undefined;
       return (
         <Slider
-          key={`${sliderValues.join(",")}-${min}-${max}-${step}-${orientation}`}
-          defaultValue={sliderValues}
+          key={
+            controlledSlider
+              ? `${min}-${max}-${step}-${orientation}`
+              : `${sliderValues.join(",")}-${min}-${max}-${step}-${orientation}`
+          }
+          {...(controlledSlider
+            ? { value: controlledSlider }
+            : { defaultValue: sliderValues })}
+          onValueChange={
+            devicePreview && previewRuntime
+              ? (vals) => {
+                  const next = vals[0] ?? 0;
+                  if (target) previewRuntime.setStateValue(target.stateName, next, target.storeName);
+                  if (studioNode) {
+                    previewRuntime.triggerNodeEvent(studioNode, "change", { value: next });
+                  }
+                }
+              : undefined
+          }
           min={min}
           max={max}
           step={step}
@@ -2283,11 +2499,33 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       );
     }
     case "toggle": {
-      const isPressed = resolvePreviewBool(source, "pressed", false);
+      const isPressed = resolvePreviewBool(source, "pressed", false, previewRuntime);
+      const target = resolveTwoWayStateTarget(source, "pressed");
+      const controlledPressed =
+        devicePreview && previewRuntime && target
+          ? Boolean(previewRuntime.getStateValue(target.stateName, target.storeName))
+          : undefined;
+      const togglePressedProps = devicePreview
+        ? controlledPressed !== undefined
+          ? { pressed: controlledPressed }
+          : { defaultPressed: isPressed }
+        : { pressed: isPressed };
       return (
         <Toggle
-          pressed={devicePreview ? undefined : isPressed}
-          defaultPressed={devicePreview ? isPressed : undefined}
+          {...togglePressedProps}
+          onPressedChange={
+            devicePreview && previewRuntime
+              ? (next) => {
+                  if (target) previewRuntime.setStateValue(target.stateName, next, target.storeName);
+                  if (studioNode) {
+                    previewRuntime.triggerNodeEvent(studioNode, "change", {
+                      checked: next,
+                      value: next,
+                    });
+                  }
+                }
+              : undefined
+          }
           variant={(binding.variant as "default" | "outline") || "outline"}
           className={cn(!devicePreview && "pointer-events-none")}
         >

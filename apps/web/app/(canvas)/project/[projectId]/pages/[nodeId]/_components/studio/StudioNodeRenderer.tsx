@@ -41,6 +41,7 @@ export interface StudioNodeRendererProps {
   parentDisplay?: StudioFrameDisplay;
   isRoot?: boolean;
   readOnly?: boolean;
+  selectionOnly?: boolean;
   devicePreview?: boolean;
   showInlineSelection?: boolean;
   selectedNodeId: string | null;
@@ -284,6 +285,7 @@ export function StudioNodeRenderer({
   parentDisplay,
   isRoot = false,
   readOnly = false,
+  selectionOnly = false,
   devicePreview = false,
   showInlineSelection = true,
   selectedNodeId,
@@ -321,20 +323,20 @@ export function StudioNodeRenderer({
   if (
     hasPreviewCondition &&
     !evaluateVisibilityRule(node.visibilityRule, previewStateValues, {
-      defaultWhenUnset: true,
+      defaultWhenUnset: !devicePreview,
     })
   ) {
     return null;
   }
   const visibilityBadge = formatVisibilityRuleBadge(node.visibilityRule);
 
+  const canSelect = (!readOnly || selectionOnly) && !devicePreview;
+
   const isSelected =
-    !readOnly &&
-    !devicePreview &&
+    canSelect &&
     (selectedNodeIds ? selectedNodeIds.includes(node.id) : selectedNodeId === node.id);
   const containsSelectedDescendant =
-    !readOnly &&
-    !devicePreview &&
+    canSelect &&
     !isSelected &&
     Boolean(
       selectedNodeIds && selectedNodeIds.length > 0
@@ -353,11 +355,10 @@ export function StudioNodeRenderer({
       ? node.id
       : null);
   const isParentOfSelected =
-    !readOnly &&
-    !devicePreview &&
+    canSelect &&
     node.nodeType === "frame" &&
     Boolean(selectedNodeId && node.children.some((c) => c.id === selectedNodeId));
-  const isHovered = !readOnly && !devicePreview && hoveredNodeId === node.id && !isSelected;
+  const isHovered = canSelect && hoveredNodeId === node.id && !isSelected;
   const isDropHighlightFrame =
     !readOnly &&
     !devicePreview &&
@@ -711,6 +712,7 @@ export function StudioNodeRenderer({
           artboardId={artboardId}
           parentDisplay={effective.frameLayout?.display}
           readOnly={readOnly}
+          selectionOnly={selectionOnly}
           devicePreview={devicePreview}
           showInlineSelection={showInlineSelection}
           selectedNodeId={selectedNodeId}
@@ -804,6 +806,7 @@ export function StudioNodeRenderer({
             artboardId={artboardId}
             parentDisplay={effective.box.position === "relative" ? "stack-v" : parentDisplay}
             readOnly={readOnly}
+            selectionOnly={selectionOnly}
             devicePreview={devicePreview}
             showInlineSelection={showInlineSelection}
             selectedNodeId={selectedNodeId}
@@ -876,12 +879,12 @@ export function StudioNodeRenderer({
         onStartFreeDrag?.(e, node, artboardId, elRef.current);
       }}
       onMouseOver={(e) => {
-        if (readOnly || devicePreview) return;
+        if ((readOnly && !selectionOnly) || devicePreview) return;
         e.stopPropagation();
         onHoverNode(insideUnselectedGroupId ?? node.id, artboardId);
       }}
       onMouseOut={(e) => {
-        if (readOnly || devicePreview) return;
+        if ((readOnly && !selectionOnly) || devicePreview) return;
         e.stopPropagation();
         const targetHoverId = insideUnselectedGroupId ?? node.id;
         if (hoveredNodeId === targetHoverId) onHoverNode(null, artboardId);
@@ -899,7 +902,7 @@ export function StudioNodeRenderer({
           }
           return;
         }
-        if (readOnly) {
+        if (readOnly && !selectionOnly) {
           return;
         }
         e.stopPropagation();
@@ -939,7 +942,8 @@ export function StudioNodeRenderer({
       style={combinedStyle}
       className={cn(
         "group relative transition-shadow",
-        !devicePreview && readOnly && node.nodeType === "component" && "opacity-90",
+        !devicePreview && readOnly && !selectionOnly && node.nodeType === "component" && "opacity-90",
+        selectionOnly && !devicePreview && "cursor-pointer",
         devicePreview &&
         node.linkTo &&
         !(node.nodeType === "component" && node.interactionKind === "overlay") &&
@@ -988,7 +992,8 @@ export function StudioNodeRenderer({
       )}
 
       {/* Interaction Lightning Pill (legacy inline mode; overlay mode renders it on the selection box) */}
-      {showInlineSelection &&
+      {!readOnly &&
+        showInlineSelection &&
         isSelected &&
         !isRoot &&
         (node.nodeType === "component" || Boolean(node.linkTo)) && (
