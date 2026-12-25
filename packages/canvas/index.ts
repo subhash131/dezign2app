@@ -8,6 +8,7 @@ export * from "./pipelineStepValidation";
 export * from "./schemas";
 export * from "./naming";
 export * from "./handles";
+export * from "./componentStateMapping";
 export * from "./builders";
 export * from "./effects";
 export * from "./pushToClientTargets";

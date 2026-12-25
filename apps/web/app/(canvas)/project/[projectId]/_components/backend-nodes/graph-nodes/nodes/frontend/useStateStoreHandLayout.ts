@@ -1,7 +1,11 @@
 import React, { useCallback, useMemo } from "react";
 import type { NodeChange } from "@xyflow/react";
 import { BackendNode, BackendEdge } from "@/types/canvas";
-import { WebAppZone } from "@workspace/canvas";
+import {
+  extractComponentValueStoreRef,
+  parseSectionComponentInHandle,
+  WebAppZone,
+} from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 
 export const STORE_CARD_HEADER_OFFSET_Y = 44;
@@ -331,6 +335,14 @@ export function findDominantStateStoreForPage<
       (sec?.stateObjects || []).forEach((st: any) => {
         addMeta(st?.storeId || st?.storeNodeId, st?.storeName);
       });
+      (sec?.componentBindings || []).forEach((comp: any) => {
+        const compRef = extractComponentValueStoreRef(comp, comp.componentType, sec);
+        if (compRef) addMeta(compRef.storeId, compRef.storeName);
+        (comp?.elements || []).forEach((el: any) => {
+          const elRef = extractComponentValueStoreRef(el, el.elementType, sec);
+          if (elRef) addMeta(elRef.storeId, elRef.storeName);
+        });
+      });
       (sec?.actions || []).forEach((act: any) => {
         const bindings = Array.isArray(act?.storeActionBindings) && act.storeActionBindings.length > 0
           ? act.storeActionBindings
@@ -493,6 +505,20 @@ export function findMajorWebPagesForStore<
         }
       });
 
+      const compBindings = Array.isArray(sec?.componentBindings) ? sec.componentBindings : [];
+      compBindings.forEach((comp: any) => {
+        const compRef = extractComponentValueStoreRef(comp, comp.componentType, sec as any);
+        if (compRef && matchesStore(compRef.storeId, compRef.storeName)) {
+          metaCount += 1;
+        }
+        (comp?.elements || []).forEach((el: any) => {
+          const elRef = extractComponentValueStoreRef(el, el.elementType, sec as any);
+          if (elRef && matchesStore(elRef.storeId, elRef.storeName)) {
+            metaCount += 1;
+          }
+        });
+      });
+
       const actions: SectionActionRef[] = Array.isArray(sec?.actions) ? sec.actions : [];
       actions.forEach((act: SectionActionRef) => {
         const bindings: StoreRefFields[] =
@@ -574,26 +600,24 @@ export function estimateStoreTargetHandleY<
 
     let cursorY = baseChrome;
     for (const sec of sections) {
-      const stateObjects = Array.isArray(sec.stateObjects) ? sec.stateObjects : [];
       const actions = Array.isArray(sec.actions) ? sec.actions : [];
       const comps = Array.isArray(sec.componentBindings) ? sec.componentBindings : [];
       const rts = Array.isArray(sec.realtimeConnections) ? sec.realtimeConnections : [];
 
-      if (sec.id && handleId.startsWith(`section-state-in-${sec.id}-`)) {
-        const stId = handleId.slice(`section-state-in-${sec.id}-`.length);
-        const stIdx = stateObjects.findIndex((st) => st.id === stId);
-        return cursorY + 36 + 26 + Math.max(0, stIdx) * 28;
-      }
-
-      const stateBlockH = stateObjects.length > 0 ? 26 + stateObjects.length * 28 : 58;
       if (handleId.includes("action")) {
-        return cursorY + 36 + stateBlockH + 26;
+        return cursorY + 36 + 26;
       }
 
       const actBlockH = 26 + 28 + actions.length * 34;
+      const parsedComp = parseSectionComponentInHandle(handleId);
+      if (parsedComp && sec.id === parsedComp.sectionId) {
+        const compIdx = comps.findIndex((c) => c.id === parsedComp.componentId);
+        return cursorY + 36 + actBlockH + 26 + Math.max(0, compIdx) * 28;
+      }
+
       const compBlockH = comps.length > 0 ? 26 + comps.length * 28 : 58;
       const rtBlockH = rts.length > 0 ? 26 + rts.length * 28 : 58;
-      cursorY += 36 + stateBlockH + actBlockH + compBlockH + rtBlockH;
+      cursorY += 36 + actBlockH + compBlockH + rtBlockH;
     }
 
     return baseChrome + 80;

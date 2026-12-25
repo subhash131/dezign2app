@@ -42,6 +42,7 @@ import {
   parsePaymentsDiscountOutHandle,
   parsePaymentsProductOutHandle,
   parsePaymentsWebhookOutHandle,
+  parseSectionComponentInHandle,
   PAYMENTS_PLUGIN_IN_HANDLE,
   PAYMENTS_PLUGIN_OUT_HANDLE,
   TRANSFORMER_IN_HANDLE,
@@ -49,6 +50,7 @@ import {
   WEB_APP_AUTH_IN_HANDLE,
   WEB_PAGE_IN_HANDLE,
 } from "../handles";
+import { buildStoreFieldComponentPatch } from "../componentStateMapping";
 import type {
   BackendNodeType,
   BaseNodeData,
@@ -707,6 +709,108 @@ export function resolveConnectionSideEffects({
           dataPatch: { sections: updatedSections },
         });
       }
+    }
+  }
+
+  // 4A. StateStore field -> WebPage UI component direct value binding (`store-field-out-*` -> `component-in:*`)
+  const parsedCompTarget = parseSectionComponentInHandle(effTargetHandle);
+  if (
+    sType === "state_store" &&
+    tType === "webPage" &&
+    effSourceHandle?.startsWith("store-field-out-") &&
+    parsedCompTarget
+  ) {
+    const fieldId = effSourceHandle.replace("store-field-out-", "");
+    const storeData = readNodeData<CanvasStateStoreNodeData>(sourceNode);
+    const storeFields = storeData.fields || [];
+    const matchedField = storeFields.find((f) => f.id === fieldId);
+    const sections = readNodeData<CanvasWebPageNodeData>(targetNode).sections || [];
+    const matchedSection = sections.find((s) => s.id === parsedCompTarget.sectionId);
+
+    if (matchedSection && matchedField) {
+      const storeName = storeData.storeName || storeData.label || "Store";
+      edgeData.isStateSubscription = true;
+      edgeData.storeName = storeName;
+      edgeData.fieldName = matchedField.name;
+      edgeData.componentId = parsedCompTarget.componentId;
+      if (parsedCompTarget.elementId) {
+        edgeData.elementId = parsedCompTarget.elementId;
+      }
+
+      const existingStates = matchedSection.stateObjects || [];
+      const existingBackingState = existingStates.find(
+        (st) =>
+          st.fieldId === matchedField.id ||
+          (st.storeId === sourceNode.id && st.name === matchedField.name),
+      );
+      const backingStateId = existingBackingState?.id || generateCanvasId("st");
+      const nextStateObjects = existingBackingState
+        ? existingStates
+        : [
+            ...existingStates,
+            {
+              id: backingStateId,
+              name: matchedField.name,
+              type: matchedField.type,
+              isArray: matchedField.isArray ?? matchedField.type.endsWith("[]"),
+              storeId: sourceNode.id,
+              storeNodeId: sourceNode.id,
+              storeName,
+              fieldId: matchedField.id,
+              storeFieldId: matchedField.id,
+              renderConfig: { enabled: false, component: "badge" },
+              ...(matchedField.customTypeId
+                ? { customTypeId: matchedField.customTypeId }
+                : {}),
+              ...(matchedField.customTypeGroupId
+                ? { customTypeGroupId: matchedField.customTypeGroupId }
+                : {}),
+            } satisfies PageStateObject,
+          ];
+
+      const updatedSections: PageSection[] = sections.map((sec) => {
+        if (sec.id !== matchedSection.id) return sec;
+        const nextBindings = (sec.componentBindings || []).map((comp) => {
+          if (comp.id !== parsedCompTarget.componentId) return comp;
+          if (parsedCompTarget.elementId) {
+            return {
+              ...comp,
+              elements: (comp.elements || []).map((el) => {
+                if (el.id !== parsedCompTarget.elementId) return el;
+                const patch = buildStoreFieldComponentPatch({
+                  existing: el,
+                  componentType: el.elementType,
+                  storeNodeId: sourceNode.id,
+                  storeName,
+                  field: matchedField,
+                  valueStateId: backingStateId,
+                });
+                return { ...el, ...patch };
+              }),
+            };
+          }
+          const patch = buildStoreFieldComponentPatch({
+            existing: comp,
+            componentType: comp.componentType,
+            storeNodeId: sourceNode.id,
+            storeName,
+            field: matchedField,
+            valueStateId: backingStateId,
+          });
+          return { ...comp, ...patch };
+        });
+
+        return {
+          ...sec,
+          stateObjects: nextStateObjects,
+          componentBindings: nextBindings,
+        };
+      });
+
+      nodePatches.push({
+        nodeId: targetNode.id,
+        dataPatch: { sections: updatedSections },
+      });
     }
   }
 

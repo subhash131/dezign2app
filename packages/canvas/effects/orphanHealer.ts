@@ -1,7 +1,13 @@
+import { parseSectionComponentInHandle } from "../handles";
+
 export interface OrphanHealSectionLike {
   id: string;
   stateObjects?: Array<{ id: string }>;
   actions?: Array<{ id: string }>;
+  componentBindings?: Array<{
+    id: string;
+    elements?: Array<{ id: string }>;
+  }>;
 }
 
 export interface OrphanHealNodeData {
@@ -81,6 +87,33 @@ export function findAndRemoveOrphanedGraphEdges<
         (sec.stateObjects || []).some(
           (st) => edge.targetHandle === `section-state-in-${sec.id}-${st.id}`,
         ),
+      );
+      if (!handleExists) {
+        orphanedSet.add(edge.id);
+        orphanedEdgeIds.push(edge.id);
+        continue;
+      }
+    }
+
+    // 1B. Target handle component-in:* (WebPage UI component value binding)
+    const parsedCompHandle = parseSectionComponentInHandle(edge.targetHandle);
+    if (parsedCompHandle) {
+      if (targetNode.type !== "webPage") {
+        orphanedSet.add(edge.id);
+        orphanedEdgeIds.push(edge.id);
+        continue;
+      }
+      const sections = targetNode.data?.sections || [];
+      const matchedSec = sections.find((sec) => sec.id === parsedCompHandle.sectionId);
+      const matchedComp = matchedSec?.componentBindings?.find(
+        (comp) => comp.id === parsedCompHandle.componentId,
+      );
+      const handleExists = Boolean(
+        matchedComp &&
+          (!parsedCompHandle.elementId ||
+            (matchedComp.elements || []).some(
+              (el) => el.id === parsedCompHandle.elementId,
+            )),
       );
       if (!handleExists) {
         orphanedSet.add(edge.id);

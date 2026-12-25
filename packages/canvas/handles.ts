@@ -24,6 +24,39 @@ export function getSectionStateInHandle(sectionId: string, stateId: string): str
   return `section-state-in-${sectionId}-${stateId}`;
 }
 
+export const SECTION_COMPONENT_IN_HANDLE_PREFIX = "component-in:" as const;
+
+export function getSectionComponentInHandle(
+  sectionId: string,
+  componentId: string,
+  elementId?: string,
+): string {
+  return elementId
+    ? `${SECTION_COMPONENT_IN_HANDLE_PREFIX}${sectionId}:${componentId}:${elementId}`
+    : `${SECTION_COMPONENT_IN_HANDLE_PREFIX}${sectionId}:${componentId}`;
+}
+
+export function parseSectionComponentInHandle(
+  handleId?: string | null,
+): { sectionId: string; componentId: string; elementId?: string } | null {
+  if (!handleId || !handleId.startsWith(SECTION_COMPONENT_IN_HANDLE_PREFIX)) {
+    return null;
+  }
+  const rest = handleId.slice(SECTION_COMPONENT_IN_HANDLE_PREFIX.length);
+  const parts = rest.split(":");
+  if (parts.length === 2) {
+    const [sectionId, componentId] = parts;
+    if (!sectionId || !componentId) return null;
+    return { sectionId, componentId };
+  }
+  if (parts.length === 3) {
+    const [sectionId, componentId, elementId] = parts;
+    if (!sectionId || !componentId || !elementId) return null;
+    return { sectionId, componentId, elementId };
+  }
+  return null;
+}
+
 export function getWebPageActionOutHandle(actionId: string): string {
   return `events-${actionId}`;
 }

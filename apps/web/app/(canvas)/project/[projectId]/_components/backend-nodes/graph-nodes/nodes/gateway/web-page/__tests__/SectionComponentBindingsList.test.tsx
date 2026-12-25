@@ -13,6 +13,20 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush }),
 }));
 
+vi.mock("@xyflow/react", () => ({
+  Handle: ({ id, className, style, title, type, position }: any) => (
+    <div
+      data-testid={`handle-${id}`}
+      data-handle-type={type}
+      data-handle-position={position}
+      className={className}
+      style={style}
+      title={title}
+    />
+  ),
+  Position: { Left: "left", Right: "right", Top: "top", Bottom: "bottom" },
+}));
+
 describe("SectionComponentBindingsList (read-only stacked view) & StudioComponentInspectorSection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -92,6 +106,14 @@ describe("SectionComponentBindingsList (read-only stacked view) & StudioComponen
     expect(screen.getByText("2 elements")).toBeTruthy();
     expect(screen.getByText("EmailField")).toBeTruthy();
     expect(screen.getByText("SubmitBtn")).toBeTruthy();
+
+    // Direct target handles are rendered flush on the node edge for standalone components and nested elements
+    const standaloneHandle = screen.getByTestId("handle-component-in:sec-1:comp-input");
+    expect(standaloneHandle.className).toContain("-left-[7px]");
+    const nestedEmailHandle = screen.getByTestId("handle-component-in:sec-1:group-1:el-email");
+    expect(nestedEmailHandle.className).toContain("-left-[7px]");
+    expect(nestedEmailHandle.parentElement?.className).toContain("relative");
+    expect(nestedEmailHandle.parentElement?.parentElement?.className).not.toContain("pl-4");
 
     // Clicking standalone component opens sectionComponent without selectedElementId
     fireEvent.click(screen.getByText("Input"));

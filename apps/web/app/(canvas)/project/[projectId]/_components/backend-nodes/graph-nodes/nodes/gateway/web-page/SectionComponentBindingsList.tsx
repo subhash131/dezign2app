@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import { Handle, Position } from "@xyflow/react";
 import {
   AlertCircle,
   Layers,
@@ -25,6 +26,11 @@ import {
   ComponentElementBinding,
   type SectionTypeMismatch,
   formatVisibilityRuleBadge,
+  extractComponentValueStoreRef,
+  getSectionComponentInHandle,
+  CANVAS_ROW_HANDLE_CLASS,
+  CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+  CANVAS_HANDLE_CONNECTED_CLASS,
 } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -57,6 +63,7 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
   isLastSubsection,
 }) => {
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
+  const edges = useBackendCanvasStore((s) => s.edges);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -107,6 +114,10 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
       | "actionName"
       | "triggerEvent"
       | "valueStateName"
+      | "valueStateId"
+      | "valueSourceType"
+      | "valueStoreName"
+      | "propMappings"
       | "disabledStateName"
       | "visibilityRule"
     >,
@@ -114,8 +125,11 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
   ) => {
     const boundAction = section.actions.find((a) => a.id === item.actionId);
     const visBadge = formatVisibilityRuleBadge(item.visibilityRule);
+    const storeRef = extractComponentValueStoreRef(item, componentType, section);
+    const displayValState = storeRef?.fieldName || item.valueStateName;
+    const displayValStore = storeRef?.storeName || item.valueStoreName;
     const hasValueState =
-      Boolean(item.valueStateName) &&
+      Boolean(displayValState) &&
       componentType !== "button" &&
       componentType !== "sidebar" &&
       componentType !== "topbar";
@@ -150,11 +164,13 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
         )}
         {hasValueState && (
           <span
-            title={`Bound to state: ${item.valueStateName}`}
-            className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 max-w-[130px] truncate"
+            title={`Bound to state: ${displayValStore ? `${displayValStore}.${displayValState}` : displayValState}`}
+            className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 max-w-[160px] truncate"
           >
             <span className="text-[7.5px] text-muted-foreground">val:</span>
-            <span className="font-semibold truncate">{item.valueStateName}</span>
+            <span className="font-semibold truncate">
+              {displayValStore ? `${displayValStore}.${displayValState}` : displayValState}
+            </span>
           </span>
         )}
         {item.disabledStateName && (
@@ -173,7 +189,7 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
   return (
     <div
       className={cn(
-        "flex flex-col border-t border-border/30 w-full overflow-hidden",
+        "flex flex-col border-t border-border/30 w-full",
         isLastSubsection && "rounded-b-[10px]",
       )}
     >
@@ -266,12 +282,29 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
             const hasCompError = compErrors.length > 0;
             const compErrorTooltip = compErrors.map((m) => m.message).join("\n");
             const nestedElements = comp.elements && comp.elements.length > 1 ? comp.elements : null;
+            const singleChildFallback =
+              !nestedElements && comp.elements?.length === 1 ? comp.elements[0] : undefined;
+            const compStoreRef =
+              extractComponentValueStoreRef(comp, comp.componentType, section) ||
+              (singleChildFallback
+                ? extractComponentValueStoreRef(
+                    singleChildFallback,
+                    singleChildFallback.elementType,
+                    section,
+                  )
+                : null);
+            const displayCompValState = compStoreRef?.fieldName || comp.valueStateName;
+            const displayCompValStore = compStoreRef?.storeName || comp.valueStoreName;
+            const compHandleId = getSectionComponentInHandle(section.id, comp.id);
+            const isCompConnected = edges.some(
+              (e) => e.target === nodeId && e.targetHandle === compHandleId,
+            );
 
             return (
               <div
                 key={comp.id}
                 className={cn(
-                  "flex flex-col w-full overflow-hidden",
+                  "flex flex-col w-full",
                   hasCompError && "bg-destructive/10 border-l-2 border-l-destructive",
                 )}
               >
@@ -280,12 +313,29 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                   onClick={(e) => handleOpenConfig(comp.id, e)}
                   title={hasCompError ? compErrorTooltip : "Click to inspect & edit prop mappings"}
                   className={cn(
-                    "group flex flex-col gap-1 px-2.5 py-1.5 hover:bg-muted/30 transition-colors cursor-pointer text-[10px] w-full overflow-hidden",
+                    "relative group flex flex-col gap-1 px-2.5 py-1.5 hover:bg-muted/30 transition-colors cursor-pointer text-[10px] w-full",
                     hasCompError && "hover:bg-destructive/15",
                   )}
                 >
+                  <Handle
+                    type="target"
+                    position={Position.Left}
+                    id={compHandleId}
+                    className={cn(
+                      CANVAS_ROW_HANDLE_CLASS,
+                      CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                      "!border-2 !border-background !bg-cyan-500 transition-all",
+                      isCompConnected && CANVAS_HANDLE_CONNECTED_CLASS,
+                    )}
+                    style={{ top: "50%" }}
+                    title={
+                      displayCompValState
+                        ? `Mapped state: ${displayCompValStore ? `${displayCompValStore}.${displayCompValState}` : displayCompValState}${isCompConnected ? " (connected)" : ""}`
+                        : `Drag from StateStore field to map value to ${comp.label || comp.name || comp.componentType}`
+                    }
+                  />
                   {/* Component Identity */}
-                  <div className="flex items-center gap-1.5 min-w-0 w-full overflow-hidden">
+                  <div className="flex items-center gap-1.5 min-w-0 w-full overflow-hidden pl-1">
                     <div className="p-1 rounded bg-purple-500/10 text-purple-500 shrink-0">
                       <Icon size={10} />
                     </div>
@@ -453,16 +503,20 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                                 </span>
                               );
                             })()}
-                          {comp.valueStateName &&
+                          {displayCompValState &&
                             comp.componentType !== "button" &&
                             comp.componentType !== "sidebar" &&
                             comp.componentType !== "topbar" && (
                               <span
-                                title={`Bound to state: ${comp.valueStateName}`}
-                                className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 max-w-[130px] truncate"
+                                title={`Bound to state: ${displayCompValStore ? `${displayCompValStore}.${displayCompValState}` : displayCompValState}`}
+                                className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 max-w-[160px] truncate"
                               >
                                 <span className="text-[7.5px] text-muted-foreground">val:</span>
-                                <span className="font-semibold truncate">{comp.valueStateName}</span>
+                                <span className="font-semibold truncate">
+                                  {displayCompValStore
+                                    ? `${displayCompValStore}.${displayCompValState}`
+                                    : displayCompValState}
+                                </span>
                               </span>
                             )}
                           {comp.disabledStateName && (
@@ -484,7 +538,7 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
 
                 {/* Nested Elements (stacked directly under the group row) */}
                 {nestedElements && (
-                  <div className="flex flex-col divide-y divide-border/15 pl-4 bg-muted/10 border-t border-border/20">
+                  <div className="flex flex-col divide-y divide-border/15 bg-muted/10 border-t border-border/20">
                     {nestedElements.map((el) => {
                       const ElIcon = COMPONENT_ICON_MAP[el.elementType] || Layout;
                       const elErrors = typeMismatches.filter(
@@ -494,6 +548,13 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                       );
                       const hasElError = elErrors.length > 0;
                       const elErrorTooltip = elErrors.map((m) => m.message).join("\n");
+                      const elStoreRef = extractComponentValueStoreRef(el, el.elementType, section);
+                      const displayElValState = elStoreRef?.fieldName || el.valueStateName;
+                      const displayElValStore = elStoreRef?.storeName || el.valueStoreName;
+                      const elHandleId = getSectionComponentInHandle(section.id, comp.id, el.id);
+                      const isElConnected = edges.some(
+                        (e) => e.target === nodeId && e.targetHandle === elHandleId,
+                      );
 
                       return (
                         <div
@@ -505,10 +566,27 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                               : "Click to inspect & edit element prop mappings"
                           }
                           className={cn(
-                            "group/el flex flex-col gap-1 px-2.5 py-1 hover:bg-muted/30 transition-colors cursor-pointer text-[9.5px] w-full overflow-hidden",
+                            "relative group/el flex flex-col gap-1 pl-6 pr-2.5 py-1 hover:bg-muted/30 transition-colors cursor-pointer text-[9.5px] w-full",
                             hasElError && "bg-destructive/10 hover:bg-destructive/15",
                           )}
                         >
+                          <Handle
+                            type="target"
+                            position={Position.Left}
+                            id={elHandleId}
+                            className={cn(
+                              CANVAS_ROW_HANDLE_CLASS,
+                              CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                              "!border-2 !border-background !bg-cyan-500 transition-all",
+                              isElConnected && CANVAS_HANDLE_CONNECTED_CLASS,
+                            )}
+                            style={{ top: "50%" }}
+                            title={
+                              displayElValState
+                                ? `Mapped state: ${displayElValStore ? `${displayElValStore}.${displayElValState}` : displayElValState}${isElConnected ? " (connected)" : ""}`
+                                : `Drag from StateStore field to map value to ${el.label || el.name || el.elementType}`
+                            }
+                          />
                           <div className="flex items-center gap-1.5 min-w-0 w-full overflow-hidden">
                             <div className="p-0.5 rounded bg-purple-500/10 text-purple-500 shrink-0">
                               <ElIcon size={9} />
