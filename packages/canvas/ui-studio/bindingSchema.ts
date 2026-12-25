@@ -1,3 +1,4 @@
+import type { CustomTypeItem } from "../types/custom-types";
 import type { ComponentBindingType } from "../types/simulation";
 import type {
   StudioBindingSource,
@@ -72,13 +73,6 @@ const INPUT_GUARD_PROPS: PrimitivePropDescriptor[] = [
     kind: "boolean",
     category: "guard",
     defaultValue: false,
-  },
-  {
-    key: "error",
-    label: "Error Message",
-    kind: "text",
-    category: "guard",
-    placeholder: "e.g. Invalid email",
   },
 ];
 
@@ -161,8 +155,6 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   input: {
     componentType: "input",
     props: [
-      { key: "label", label: "Field Label", kind: "text", category: "content", placeholder: "Email" },
-      { key: "hasLabel", label: "Show Label", kind: "boolean", category: "content", defaultValue: false },
       { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "you@example.com" },
       {
         key: "inputType",
@@ -329,7 +321,6 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
   textarea: {
     componentType: "textarea",
     props: [
-      { key: "label", label: "Field Label", kind: "text", category: "content", placeholder: "Notes" },
       { key: "placeholder", label: "Placeholder", kind: "text", category: "content", placeholder: "Write something..." },
       { key: "value", label: "Text Value", kind: "text", category: "input", twoWay: true, valueFormat: "string" },
       ...INPUT_GUARD_PROPS,
@@ -2347,8 +2338,169 @@ export function resolveNodeBinding(
 }
 
 /**
- * Finds all enclosing ancestor repeat configurations for a given nodeId
- * (including inside component slots) so child bindings can reference `itemAlias`.
+ * Returns true when a variable/field type annotation represents an array/list
+ * (e.g. "array", "string[]", "Array<User>", "list").
+ */
+export function isArrayLikeType(typeStr?: string): boolean {
+  if (!typeStr) return false;
+  const normalized = typeStr.trim().toLowerCase();
+  if (!normalized) return false;
+  return (
+    normalized === "array" ||
+    normalized === "list" ||
+    normalized.endsWith("[]") ||
+    normalized.startsWith("array<") ||
+    normalized.startsWith("readonlyarray<") ||
+    (normalized.startsWith("readonly ") && normalized.endsWith("[]"))
+  );
+}
+
+const PRIMITIVE_SCALAR_TYPES = new Set([
+  "string",
+  "number",
+  "int",
+  "integer",
+  "float",
+  "double",
+  "boolean",
+  "bool",
+  "date",
+  "any",
+  "unknown",
+  "void",
+  "null",
+  "undefined",
+  "never",
+]);
+
+/**
+ * Returns true when a variable/field type annotation represents an object/interface
+ * (e.g. "object", "record", "Record<string, any>", "{ name: string }", "User").
+ */
+export function isObjectLikeType(typeStr?: string): boolean {
+  if (!typeStr) return false;
+  const trimmed = typeStr.trim();
+  if (!trimmed || isArrayLikeType(trimmed)) return false;
+  const normalized = trimmed.toLowerCase();
+  if (PRIMITIVE_SCALAR_TYPES.has(normalized)) return false;
+  if (
+    normalized === "object" ||
+    normalized === "record" ||
+    normalized.startsWith("record<") ||
+    (trimmed.startsWith("{") && trimmed.endsWith("}"))
+  ) {
+    return true;
+  }
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(trimmed);
+}
+
+/**
+ * Extracts the element type name from an array type annotation (e.g. "User[]" -> "User",
+ * "Array<User>" -> "User").
+ */
+export function extractArrayElementType(typeStr?: string): string | undefined {
+  if (!typeStr) return undefined;
+  const trimmed = typeStr.trim();
+  if (trimmed.endsWith("[]")) {
+    return trimmed.slice(0, -2).trim() || undefined;
+  }
+  const arrayMatch = trimmed.match(/^(?:ReadonlyArray|Array)<(.+)>$/);
+  if (arrayMatch?.[1]) {
+    return arrayMatch[1].trim() || undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Infers candidate dot-separated field paths for an object variable or an array of objects,
+ * using itemSchema, matching CustomTypeItem definitions, or a JSON/object sample value.
+ */
+export function inferObjectFieldPaths(params: {
+  typeStr?: string;
+  sampleValue?: unknown;
+  customTypes?: CustomTypeItem[];
+  itemSchema?: Array<{ name: string; type: string }>;
+}): string[] {
+  const { typeStr, sampleValue, customTypes = [], itemSchema } = params;
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  const addPath = (p: string) => {
+    const clean = p.trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    paths.push(clean);
+  };
+
+  if (Array.isArray(itemSchema)) {
+    for (const f of itemSchema) {
+      if (f.name) addPath(f.name);
+    }
+  }
+
+  const targetTypeName = extractArrayElementType(typeStr) || typeStr?.trim();
+  const collectCustomTypeFields = (
+    typeName: string | undefined,
+    prefix: string,
+    depth: number,
+    visited: Set<string>,
+  ) => {
+    if (!typeName || depth > 2 || visited.has(typeName)) return;
+    const matched = customTypes.find(
+      (ct) => ct.name === typeName || ct.name.toLowerCase() === typeName.toLowerCase(),
+    );
+    if (!matched?.fields?.length) return;
+    visited.add(typeName);
+    for (const field of matched.fields) {
+      if (!field.name) continue;
+      const full = prefix ? `${prefix}.${field.name}` : field.name;
+      addPath(full);
+      if (field.type && isObjectLikeType(field.type) && !field.isArray) {
+        collectCustomTypeFields(field.type, full, depth + 1, visited);
+      }
+    }
+  };
+  collectCustomTypeFields(targetTypeName, "", 0, new Set());
+
+  let parsedSample = sampleValue;
+  if (typeof parsedSample === "string") {
+    const trimmed = parsedSample.trim();
+    if (
+      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
+    ) {
+      try {
+        parsedSample = JSON.parse(trimmed);
+      } catch {
+        parsedSample = undefined;
+      }
+    } else {
+      parsedSample = undefined;
+    }
+  }
+  if (Array.isArray(parsedSample)) {
+    parsedSample = parsedSample.find(
+      (item) => item !== null && typeof item === "object" && !Array.isArray(item),
+    );
+  }
+  const collectSampleFields = (obj: unknown, prefix: string, depth: number) => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj) || depth > 2) return;
+    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+      const full = prefix ? `${prefix}.${k}` : k;
+      addPath(full);
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        collectSampleFields(v, full, depth + 1);
+      }
+    }
+  };
+  collectSampleFields(parsedSample, "", 0);
+
+  return paths;
+}
+
+/**
+ * Finds all enclosing repeat configurations for a given nodeId
+ * (including inside component slots and the node itself when it repeats)
+ * so bindings can reference `itemAlias`.
  */
 export function findEnclosingRepeatConfigs(
   root: StudioNode,
@@ -2373,10 +2525,7 @@ export function findEnclosingRepeatConfigs(
   };
 
   if (!dfs(root)) return [];
-  // Exclude the node itself unless it's a repeating component referencing its own alias;
-  // usually child nodes inside a repeating frame inherit ancestors' repeat configs.
   return path
-    .slice(0, -1)
     .filter((n) => n.repeat?.enabled && n.repeat.arrayStateName)
     .map((n) => n.repeat as StudioRepeatConfig);
 }

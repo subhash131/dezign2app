@@ -183,9 +183,17 @@ export function applyPreviewStateUpdate(
   return next;
 }
 
+function splitNormalizedFieldPath(fieldPath?: string): string[] {
+  if (!fieldPath) return [];
+  return fieldPath
+    .replace(/\[(\d+)\]/g, ".$1")
+    .split(".")
+    .filter(Boolean);
+}
+
 export function readNestedFieldPath(obj: unknown, fieldPath?: string): unknown {
   if (!fieldPath) return obj;
-  const parts = fieldPath.split(".").filter(Boolean);
+  const parts = splitNormalizedFieldPath(fieldPath);
   let cur: unknown = obj;
   for (const part of parts) {
     if (cur === null || cur === undefined) return undefined;
@@ -199,6 +207,39 @@ export function readNestedFieldPath(obj: unknown, fieldPath?: string): unknown {
     }
   }
   return cur;
+}
+
+export function writeNestedFieldPath(
+  obj: unknown,
+  fieldPath: string,
+  nextValue: unknown,
+): unknown {
+  const parts = splitNormalizedFieldPath(fieldPath);
+  if (parts.length === 0) return obj;
+
+  const setAt = (cur: unknown, depth: number): unknown => {
+    const key = parts[depth]!;
+    const isLast = depth === parts.length - 1;
+    const numIdx = Number(key);
+    const isIndex = /^\d+$/.test(key) && Number.isInteger(numIdx) && numIdx >= 0;
+
+    if (Array.isArray(cur) || (cur === undefined && isIndex)) {
+      const nextArr = Array.isArray(cur) ? [...cur] : [];
+      if (isIndex) {
+        nextArr[numIdx] = isLast ? nextValue : setAt(nextArr[numIdx], depth + 1);
+      }
+      return nextArr;
+    }
+
+    const baseObj: Record<string, unknown> =
+      cur && typeof cur === "object" && !Array.isArray(cur)
+        ? { ...(cur as Record<string, unknown>) }
+        : {};
+    baseObj[key] = isLast ? nextValue : setAt(baseObj[key], depth + 1);
+    return baseObj;
+  };
+
+  return setAt(obj, 0);
 }
 
 function parseScalarLiteral(raw: string): unknown {
@@ -275,8 +316,9 @@ export function evaluatePreviewExpression(
     return scalar;
   }
 
-  if (/^[A-Za-z_$][A-Za-z0-9_$.]*$/.test(trimmed)) {
-    const [head, ...rest] = trimmed.split(".");
+  const normalizedPath = trimmed.replace(/\[(\d+)\]/g, ".$1");
+  if (/^[A-Za-z_$][A-Za-z0-9_$.]*$/.test(normalizedPath)) {
+    const [head, ...rest] = normalizedPath.split(".");
     if (head) {
       if (localVars && head in localVars) {
         return rest.length > 0

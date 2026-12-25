@@ -4,8 +4,14 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Anchor, Database, Zap } from "lucide-react";
 import {
   findEnclosingSectionId,
+  inferObjectFieldPaths,
+  isArrayLikeType,
+  isObjectLikeType,
+  type CustomTypeItem,
   type GlobalStoreField,
+  type HookItem,
   type PageSection,
+  type StudioComponentNode,
   type StudioFrameNode,
   type StudioNode,
   type UIEventItem,
@@ -27,8 +33,10 @@ import type { StudioCatalogDataOption } from "./studioCatalog";
 import { ElementPropMappingSection } from "./ElementPropMappingSection";
 import {
   buildBindActionToElementPatch,
+  buildBindLoopItemToElementPatch,
   buildBindStateToElementPatch,
   buildUnbindActionFromElementPatch,
+  buildUnbindLoopItemFromElementPatch,
   buildUnbindStateFromElementPatch,
   collectStudioElementOptions,
   findExistingActionMappings,
@@ -114,6 +122,21 @@ export function StudioDataAndActionsPanel({
   const storeNodes = useBackendCanvasStore(
     useShallow((s) => s.nodes.filter((n) => n.type === "state_store")),
   );
+  const hookNodes = useBackendCanvasStore(
+    useShallow((s) => s.nodes.filter((n) => n.type === "hook")),
+  );
+  const typeNodes = useBackendCanvasStore(
+    useShallow((s) => s.nodes.filter((n) => n.type === "types")),
+  );
+  const customTypes = useMemo<CustomTypeItem[]>(() => {
+    const collected: CustomTypeItem[] = [];
+    for (const tn of typeNodes) {
+      if (Array.isArray(tn.data?.types)) {
+        collected.push(...(tn.data.types as CustomTypeItem[]));
+      }
+    }
+    return collected;
+  }, [typeNodes]);
 
   const stateObjects = activeSection?.stateObjects || [];
   const localHooks = activeSection?.localHooks || [];
@@ -177,10 +200,19 @@ export function StudioDataAndActionsPanel({
     storeId?: string;
     storeName?: string;
     storeField?: GlobalStoreField;
+    fieldPath?: string;
   }) => {
     if (!onUpdateNode) return;
-    const { targetNode, optionKey, stateName, sourceType, storeId, storeName, storeField } =
-      params;
+    const {
+      targetNode,
+      optionKey,
+      stateName,
+      sourceType,
+      storeId,
+      storeName,
+      storeField,
+      fieldPath,
+    } = params;
 
     if (sourceType === "store" && storeId && storeName && storeField && onEnsureStateSubscribed) {
       const targetSecId =
@@ -216,6 +248,7 @@ export function StudioDataAndActionsPanel({
       sourceType,
       storeId,
       storeName,
+      fieldPath,
     });
     if (!result) return;
 
@@ -227,7 +260,8 @@ export function StudioDataAndActionsPanel({
       targetNode.label ||
       targetNode.name ||
       (targetNode.nodeType === "component" ? targetNode.componentType : "Frame");
-    const displayVar = storeName ? `${storeName}.${stateName}` : stateName;
+    const baseVar = storeName ? `${storeName}.${stateName}` : stateName;
+    const displayVar = fieldPath?.trim() ? `${baseVar}.${fieldPath.trim()}` : baseVar;
     toast.success(`Bound ${displayVar} → ${targetLabel}.${result.boundPropLabel}`);
   };
 
@@ -273,6 +307,63 @@ export function StudioDataAndActionsPanel({
     toast.success(`Unbound ${act.name || act.event}`);
   };
 
+  const handleBindLoopItemProp = (
+    targetNode: StudioComponentNode,
+    propKey: string,
+    itemAlias: string,
+    fieldPath?: string,
+    useIndex?: boolean,
+  ) => {
+    if (!onUpdateNode) return;
+    const result = buildBindLoopItemToElementPatch(targetNode, propKey, {
+      itemAlias,
+      fieldPath,
+      useIndex,
+    });
+    onUpdateNode(targetNode.id, result.patch);
+    onHoverNode?.(null);
+    const targetLabel =
+      targetNode.label || targetNode.name || targetNode.componentType;
+    const expr = useIndex
+      ? `${itemAlias}Idx`
+      : fieldPath?.trim()
+        ? `${itemAlias}.${fieldPath.trim()}`
+        : itemAlias;
+    toast.success(`Bound ${expr} → ${targetLabel}.${result.propLabel}`);
+  };
+
+  const handleUnbindLoopItemProp = (
+    targetNode: StudioComponentNode,
+    propKey: string,
+  ) => {
+    if (!onUpdateNode) return;
+    const result = buildUnbindLoopItemFromElementPatch(targetNode, propKey);
+    onUpdateNode(targetNode.id, result.patch);
+    onHoverNode?.(null);
+    toast.success(`Removed ${result.propLabel} loop item binding`);
+  };
+
+  const handleUpdateRepeatKey = (
+    repeatNode: StudioNode,
+    keyField: string | undefined,
+  ) => {
+    if (!onUpdateNode || !repeatNode.repeat) return;
+    onUpdateNode(repeatNode.id, {
+      repeat: {
+        ...repeatNode.repeat,
+        keyField,
+      },
+    });
+    const alias = repeatNode.repeat.itemAlias || "item";
+    const keyLabel =
+      keyField === "$item"
+        ? alias
+        : keyField
+          ? `${alias}.${keyField}`
+          : `${alias}Idx`;
+    toast.success(`Updated React key to {${keyLabel}}`);
+  };
+
   const renderStateMappingBlock = (params: {
     mappingKey: string;
     itemLabel: string;
@@ -282,6 +373,9 @@ export function StudioDataAndActionsPanel({
     storeName?: string;
     storeField?: GlobalStoreField;
     isGlobal?: boolean;
+    isArray?: boolean;
+    isObject?: boolean;
+    fieldSuggestions?: string[];
   }) => {
     if (!onUpdateNode) return null;
     const elements = params.isGlobal ? allElements : sectionElements;
@@ -300,6 +394,9 @@ export function StudioDataAndActionsPanel({
         existingMappings={existingMappings}
         isDraftOpen={isDraftOpen}
         draftElementId={draftElementId}
+        isArray={params.isArray}
+        isObject={params.isObject}
+        fieldSuggestions={params.fieldSuggestions}
         showSectionNames={Boolean(params.isGlobal && sections.length > 1)}
         emptyHint="No UI elements in this section"
         propPlaceholder="Select prop..."
@@ -308,8 +405,10 @@ export function StudioDataAndActionsPanel({
         onSelectDraftElement={(nodeId) =>
           setDraftMapping({ key: params.mappingKey, elementId: nodeId })
         }
-        getPropOptionsForElement={getBindablePropOptionsForElement}
-        onSelectProp={(targetNode, propKey) =>
+        getPropOptionsForElement={(node) =>
+          getBindablePropOptionsForElement(node, { isArray: params.isArray })
+        }
+        onSelectProp={(targetNode, propKey, fieldPath) =>
           handleBindState({
             targetNode,
             optionKey: propKey,
@@ -318,9 +417,13 @@ export function StudioDataAndActionsPanel({
             storeId: params.storeId,
             storeName: params.storeName,
             storeField: params.storeField,
+            fieldPath,
           })
         }
         onUnbind={(targetNode, propKey) => handleUnbindState(targetNode, propKey)}
+        onBindLoopItemProp={handleBindLoopItemProp}
+        onUnbindLoopItemProp={handleUnbindLoopItemProp}
+        onUpdateRepeatKey={handleUpdateRepeatKey}
         onHoverNode={onHoverNode}
       />
     );
@@ -472,7 +575,15 @@ export function StudioDataAndActionsPanel({
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  {localHooks.map((h) => (
+                  {localHooks.map((h) => {
+                    const isArr = isArrayLikeType(h.valueType);
+                    const isObj = isObjectLikeType(h.valueType);
+                    const fieldSuggestions = inferObjectFieldPaths({
+                      typeStr: h.valueType,
+                      sampleValue: h.initialValue,
+                      customTypes,
+                    });
+                    return (
                     <div
                       key={h.id}
                       className="flex flex-col gap-1 px-2 py-1.5 rounded border border-border/60 bg-background/60 text-[11px]"
@@ -483,6 +594,20 @@ export function StudioDataAndActionsPanel({
                           <Badge variant="outline" className="text-[9px] font-mono px-1 py-0">
                             {h.hookType}
                           </Badge>
+                          {h.valueType && (
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "text-[9px] font-mono px-1 py-0",
+                                isArr &&
+                                  "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300",
+                                isObj &&
+                                  "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300",
+                              )}
+                            >
+                              {h.valueType}
+                            </Badge>
+                          )}
                         </div>
                       </div>
                       {renderStateMappingBlock({
@@ -490,11 +615,30 @@ export function StudioDataAndActionsPanel({
                         itemLabel: h.name,
                         stateName: h.name,
                         sourceType: "local",
+                        isArray: isArr,
+                        isObject: isObj,
+                        fieldSuggestions,
                       })}
                     </div>
-                  ))}
+                    );
+                  })}
                   {hookRefs.map((hr) => {
                     const varName = hr.hookName || hr.hookId;
+                    const matchedHookNode = hookNodes.find((hn) => hn.id === hr.hookNodeId);
+                    const hookItems: HookItem[] = Array.isArray(matchedHookNode?.data?.reactHooks)
+                      ? (matchedHookNode.data.reactHooks as HookItem[])
+                      : [];
+                    const matchedHookItem = hookItems.find(
+                      (hi) => hi.id === hr.hookId || hi.name === hr.hookName,
+                    );
+                    const hookValType = matchedHookItem?.valueType;
+                    const isArr = isArrayLikeType(hookValType);
+                    const isObj = isObjectLikeType(hookValType);
+                    const fieldSuggestions = inferObjectFieldPaths({
+                      typeStr: hookValType,
+                      sampleValue: matchedHookItem?.initialValue,
+                      customTypes,
+                    });
                     return (
                       <div
                         key={`${hr.hookNodeId}:${hr.hookId}`}
@@ -506,6 +650,20 @@ export function StudioDataAndActionsPanel({
                             <Badge variant="outline" className="text-[9px] font-mono px-1 py-0">
                               {hr.hookScope || "zone"}
                             </Badge>
+                            {hookValType && (
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  "text-[9px] font-mono px-1 py-0",
+                                  isArr &&
+                                    "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300",
+                                  isObj &&
+                                    "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300",
+                                )}
+                              >
+                                {hookValType}
+                              </Badge>
+                            )}
                           </div>
                         </div>
                         {varName &&
@@ -514,6 +672,9 @@ export function StudioDataAndActionsPanel({
                             itemLabel: varName,
                             stateName: varName,
                             sourceType: "local",
+                            isArray: isArr,
+                            isObject: isObj,
+                            fieldSuggestions,
                           })}
                       </div>
                     );
@@ -538,6 +699,14 @@ export function StudioDataAndActionsPanel({
                 <div className="space-y-1.5">
                   {stateObjects.map((obj) => {
                     const isHookObj = obj.sourceType === "hook" || Boolean(obj.hookId);
+                    const isArr = isArrayLikeType(obj.type);
+                    const isObj = isObjectLikeType(obj.type);
+                    const fieldSuggestions = inferObjectFieldPaths({
+                      typeStr: obj.type,
+                      sampleValue: obj.defaultValue,
+                      customTypes,
+                      itemSchema: obj.itemSchema,
+                    });
                     const displayLabel = obj.storeName
                       ? `${obj.storeName}.${obj.name}`
                       : obj.name;
@@ -551,7 +720,16 @@ export function StudioDataAndActionsPanel({
                             <span className="font-mono font-medium truncate">
                               {displayLabel}
                             </span>
-                            <Badge variant="outline" className="text-[9px] font-mono px-1 py-0">
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "text-[9px] font-mono px-1 py-0",
+                                isArr &&
+                                  "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300",
+                                isObj &&
+                                  "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300",
+                              )}
+                            >
                               {obj.type}
                             </Badge>
                           </div>
@@ -564,6 +742,9 @@ export function StudioDataAndActionsPanel({
                           storeId: obj.storeId || obj.storeNodeId,
                           storeName: isHookObj ? undefined : obj.storeName,
                           isGlobal: !isHookObj && Boolean(obj.storeName),
+                          isArray: isArr,
+                          isObject: isObj,
+                          fieldSuggestions,
                         })}
                       </div>
                     );
@@ -597,7 +778,15 @@ export function StudioDataAndActionsPanel({
                           </span>
                         </div>
                         <div className="space-y-1.5">
-                          {fields.map((field) => (
+                          {fields.map((field) => {
+                            const isArr = isArrayLikeType(field.type);
+                            const isObj = isObjectLikeType(field.type);
+                            const fieldSuggestions = inferObjectFieldPaths({
+                              typeStr: field.type,
+                              sampleValue: field.defaultValue,
+                              customTypes,
+                            });
+                            return (
                             <div
                               key={field.id}
                               className="flex flex-col gap-1 px-2 py-1.5 rounded text-[11px] border bg-background/60 border-border/50 text-foreground"
@@ -605,9 +794,19 @@ export function StudioDataAndActionsPanel({
                               <div className="flex items-center justify-between gap-1.5">
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   <span className="font-mono truncate">{field.name}</span>
-                                  <span className="text-[9px] font-mono text-muted-foreground shrink-0">
+                                  <Badge
+                                    variant="outline"
+                                    className={cn(
+                                      "text-[9px] font-mono px-1 py-0 shrink-0",
+                                      isArr
+                                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                                        : isObj
+                                          ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300"
+                                          : "text-muted-foreground",
+                                    )}
+                                  >
                                     {field.type}
-                                  </span>
+                                  </Badge>
                                 </div>
                               </div>
                               {renderStateMappingBlock({
@@ -619,9 +818,13 @@ export function StudioDataAndActionsPanel({
                                 storeName,
                                 storeField: field,
                                 isGlobal: true,
+                                isArray: isArr,
+                                isObject: isObj,
+                                fieldSuggestions,
                               })}
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     );

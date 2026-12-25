@@ -10,6 +10,7 @@ import {
   type StudioFrameNode,
 } from "@workspace/canvas";
 import type { BackendNode } from "@/types/canvas";
+import { compileStudioTreeToFiles } from "@/lib/compiler/webClients/nextjs/v16/studioTreeCompiler";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { WebpageStudioWorkspace } from "../WebpageStudioWorkspace";
 
@@ -917,5 +918,807 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
     };
     expect(rehydratedInput.valueStateName).toBeUndefined();
     expect(rehydratedInput.bindings).toBeUndefined();
+  });
+
+  it("identifies string[] array hooks, maps Repeat (.map) + loopItem value onto Input, and renders iterated inputs in Device Preview", () => {
+    const studioRoot: StudioFrameNode = {
+      id: "root",
+      nodeType: "frame",
+      name: "Login",
+      label: "Login",
+      layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+      frameLayout: {
+        display: "stack-v",
+        gap: 16,
+        wrap: false,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        alignItems: "stretch",
+        justifyContent: "start",
+      },
+      children: [
+        {
+          id: "sec-login",
+          nodeType: "frame",
+          name: "Login Form",
+          label: "Login Form",
+          sectionId: "sec-auth",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: {
+            display: "stack-v",
+            gap: 12,
+            wrap: false,
+            padding: { top: 16, right: 16, bottom: 16, left: 16 },
+            alignItems: "stretch",
+            justifyContent: "start",
+          },
+          children: [
+            {
+              id: "input-test",
+              nodeType: "component",
+              componentType: "input",
+              name: "Input",
+              label: "Input",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            },
+          ],
+        },
+      ],
+    };
+
+    const pageNode: BackendNode = {
+      id: "page-array-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Login",
+        studioSchemaVersion: 2,
+        studioRoot,
+        sections: [
+          {
+            id: "sec-auth",
+            name: "Login Form",
+            renderMode: "client",
+            loadStrategy: "eager",
+            localHooks: [
+              {
+                id: "hk-test",
+                name: "test",
+                hookType: "useState",
+                valueType: "string[]",
+                initialValue: '["abc","xyz","pqr"]',
+              },
+            ],
+            stateObjects: [],
+            actions: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [pageNode],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+
+    const { container } = render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={pageNode}
+        webAppNode={null}
+        allNodes={[pageNode]}
+        allEdges={[]}
+        outputDir=""
+      />,
+    );
+
+    const rightSidebar = screen.getByTestId("studio-right-sidebar");
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+
+    // 1. Array type badge (string[]) is displayed on the hook card
+    expect(within(rightSidebar).getByText("string[]")).toBeInTheDocument();
+
+    // 2. Map `test` -> Input -> Repeat Loop (.map) · iterate items
+    fireEvent.click(within(rightSidebar).getByLabelText("Add mapping for test"));
+    const elTrigger = within(rightSidebar).getByLabelText("Select element for test");
+    fireEvent.mouseDown(elTrigger);
+    fireEvent.click(within(elTrigger.parentElement!).getByRole("option", { name: /Input\s*<input>/i }));
+
+    const propTrigger = within(rightSidebar).getByLabelText("Select prop for test");
+    fireEvent.mouseDown(propTrigger);
+    fireEvent.click(
+      within(propTrigger.parentElement!).getByRole("option", {
+        name: /Repeat Loop \(\.map\) · iterate items/i,
+      }),
+    );
+
+    // 3. Map loop item (item) -> Input.value
+    fireEvent.click(within(rightSidebar).getByLabelText("Map loop item for Input"));
+    const loopPropTrigger = within(rightSidebar).getByLabelText("Select loop prop for Input");
+    fireEvent.mouseDown(loopPropTrigger);
+    fireEvent.click(
+      within(loopPropTrigger.parentElement!).getByRole("option", {
+        name: /Input Value \(value\)/i,
+      }),
+    );
+
+    expect(within(rightSidebar).getByText(/item → Input\.value/i)).toBeInTheDocument();
+
+    // 4. Switch to Device Preview and confirm 3 iterated inputs render with "abc", "xyz", "pqr"
+    fireEvent.click(screen.getByRole("button", { name: /Device Preview/i }));
+    const renderedInputs = Array.from(
+      container.querySelectorAll('[data-node-id="input-test"] input'),
+    ) as HTMLInputElement[];
+    expect(renderedInputs).toHaveLength(3);
+    expect(renderedInputs.map((el) => el.value)).toEqual(["abc", "xyz", "pqr"]);
+  });
+
+  it("maps single object nested field paths and object-array item fields in Data & Actions and Device Preview", () => {
+    const studioRoot: StudioFrameNode = {
+      id: "root",
+      nodeType: "frame",
+      name: "Profile",
+      label: "Profile",
+      layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+      frameLayout: {
+        display: "stack-v",
+        gap: 16,
+        wrap: false,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        alignItems: "stretch",
+        justifyContent: "start",
+      },
+      children: [
+        {
+          id: "sec-profile",
+          nodeType: "frame",
+          name: "Profile Form",
+          label: "Profile Form",
+          sectionId: "sec-1",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: {
+            display: "stack-v",
+            gap: 12,
+            wrap: false,
+            padding: { top: 16, right: 16, bottom: 16, left: 16 },
+            alignItems: "stretch",
+            justifyContent: "start",
+          },
+          children: [
+            {
+              id: "input-user-email",
+              nodeType: "component",
+              componentType: "input",
+              name: "EmailInput",
+              label: "EmailInput",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            },
+            {
+              id: "row-users",
+              nodeType: "frame",
+              name: "UserRow",
+              label: "UserRow",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              frameLayout: {
+                display: "stack-h",
+                gap: 8,
+                wrap: false,
+                padding: { top: 4, right: 4, bottom: 4, left: 4 },
+                alignItems: "center",
+                justifyContent: "start",
+              },
+              children: [
+                {
+                  id: "txt-user-name",
+                  nodeType: "component",
+                  componentType: "text",
+                  name: "UserName",
+                  label: "UserName",
+                  layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const pageNode: BackendNode = {
+      id: "page-obj-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Profile",
+        studioSchemaVersion: 2,
+        studioRoot,
+        sections: [
+          {
+            id: "sec-1",
+            name: "Profile Form",
+            renderMode: "client",
+            loadStrategy: "eager",
+            localHooks: [
+              {
+                id: "hk-profile",
+                name: "profile",
+                hookType: "useState",
+                valueType: "object",
+                initialValue: '{"contact":{"email":"alice@example.com"}}',
+              },
+              {
+                id: "hk-users",
+                name: "users",
+                hookType: "useState",
+                valueType: "User[]",
+                initialValue: '[{"name":"Bob"},{"name":"Eve"}]',
+              },
+            ],
+            stateObjects: [],
+            actions: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [pageNode],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+
+    const { container } = render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={pageNode}
+        webAppNode={null}
+        allNodes={[pageNode]}
+        allEdges={[]}
+        outputDir=""
+      />,
+    );
+
+    const rightSidebar = screen.getByTestId("studio-right-sidebar");
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+
+    // 1. Type badges for object and User[] are visible
+    expect(within(rightSidebar).getByText("object")).toBeInTheDocument();
+    expect(within(rightSidebar).getByText("User[]")).toBeInTheDocument();
+
+    // 2. Map `profile.contact.email` -> EmailInput.value using the inferred field chip
+    fireEvent.click(within(rightSidebar).getByLabelText("Add mapping for profile"));
+    const elTriggerProfile = within(rightSidebar).getByLabelText("Select element for profile");
+    fireEvent.mouseDown(elTriggerProfile);
+    fireEvent.click(
+      within(elTriggerProfile.parentElement!).getByRole("option", {
+        name: /EmailInput\s*<input>/i,
+      }),
+    );
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: ".contact.email" }));
+    const propTriggerProfile = within(rightSidebar).getByLabelText("Select prop for profile");
+    fireEvent.mouseDown(propTriggerProfile);
+    fireEvent.click(
+      within(propTriggerProfile.parentElement!).getByRole("option", {
+        name: /Input Value \(value\)/i,
+      }),
+    );
+    expect(within(rightSidebar).getByText(/\.contact\.email → value/i)).toBeInTheDocument();
+
+    // 3. Map `users` -> UserRow (Repeat .map) and `item.name` -> UserName.text
+    fireEvent.click(within(rightSidebar).getByLabelText("Add mapping for users"));
+    const elTriggerUsers = within(rightSidebar).getByLabelText("Select element for users");
+    fireEvent.mouseDown(elTriggerUsers);
+    fireEvent.click(
+      within(elTriggerUsers.parentElement!).getByRole("option", {
+        name: /UserRow\s*<stack-h>/i,
+      }),
+    );
+    const propTriggerUsers = within(rightSidebar).getByLabelText("Select prop for users");
+    fireEvent.mouseDown(propTriggerUsers);
+    fireEvent.click(
+      within(propTriggerUsers.parentElement!).getByRole("option", {
+        name: /Repeat Loop \(\.map\) · iterate items/i,
+      }),
+    );
+
+    fireEvent.click(within(rightSidebar).getByLabelText("Map loop item for UserRow"));
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: ".name" }));
+    const loopPropTrigger = within(rightSidebar).getByLabelText("Select loop prop for UserRow");
+    fireEvent.mouseDown(loopPropTrigger);
+    fireEvent.click(
+      within(loopPropTrigger.parentElement!).getByRole("option", {
+        name: /Text Content \(text\)/i,
+      }),
+    );
+    expect(within(rightSidebar).getByText(/item\.name → UserName\.text/i)).toBeInTheDocument();
+
+    // 4. Switch to Device Preview: EmailInput shows nested email and UserRow repeats Bob & Eve
+    fireEvent.click(screen.getByRole("button", { name: /Device Preview/i }));
+    const emailInput = container.querySelector(
+      '[data-node-id="input-user-email"] input',
+    ) as HTMLInputElement | null;
+    expect(emailInput?.value).toBe("alice@example.com");
+
+    const repeatedNames = Array.from(
+      container.querySelectorAll('[data-node-id="txt-user-name"]'),
+    ).map((el) => el.textContent?.trim());
+    expect(repeatedNames).toEqual(["Bob", "Eve"]);
+  });
+
+  it("highlights array-to-scalar value mismatch and converts Input -> value to Repeat (.map) + item -> value in one click", () => {
+    const studioRoot: StudioFrameNode = {
+      id: "root",
+      nodeType: "frame",
+      name: "Login",
+      label: "Login",
+      layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+      frameLayout: {
+        display: "stack-v",
+        gap: 16,
+        wrap: false,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        alignItems: "stretch",
+        justifyContent: "start",
+      },
+      children: [
+        {
+          id: "sec-login",
+          nodeType: "frame",
+          name: "Login Form",
+          label: "Login Form",
+          sectionId: "sec-auth",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: {
+            display: "stack-v",
+            gap: 12,
+            wrap: false,
+            padding: { top: 16, right: 16, bottom: 16, left: 16 },
+            alignItems: "stretch",
+            justifyContent: "start",
+          },
+          children: [
+            {
+              id: "input-test",
+              nodeType: "component",
+              componentType: "input",
+              name: "Input",
+              label: "Input",
+              valueStateName: "test",
+              valueSourceType: "local",
+              bindings: {
+                value: { kind: "state", stateName: "test", sourceType: "local" },
+              },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            },
+          ],
+        },
+      ],
+    };
+
+    const pageNode: BackendNode = {
+      id: "page-convert-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Login",
+        studioSchemaVersion: 2,
+        studioRoot,
+        sections: [
+          {
+            id: "sec-auth",
+            name: "Login Form",
+            renderMode: "client",
+            loadStrategy: "eager",
+            localHooks: [
+              {
+                id: "hk-test",
+                name: "test",
+                hookType: "useState",
+                valueType: "string[]",
+                initialValue: '["abc","xyz","pqr"]',
+              },
+            ],
+            stateObjects: [],
+            actions: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [pageNode],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+
+    const { container } = render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={pageNode}
+        webAppNode={null}
+        allNodes={[pageNode]}
+        allEdges={[]}
+        outputDir=""
+      />,
+    );
+
+    const rightSidebar = screen.getByTestId("studio-right-sidebar");
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+
+    // One-click "Use .map" conversion button is shown on the mismatched scalar chip
+    const convertBtn = within(rightSidebar).getByLabelText(
+      "Convert Input value mapping to Repeat (.map)",
+    );
+    fireEvent.click(convertBtn);
+
+    expect(within(rightSidebar).getByText(/item → Input\.value/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Device Preview/i }));
+    const renderedInputs = Array.from(
+      container.querySelectorAll('[data-node-id="input-test"] input'),
+    ) as HTMLInputElement[];
+    expect(renderedInputs).toHaveLength(3);
+    expect(renderedInputs.map((el) => el.value)).toEqual(["abc", "xyz", "pqr"]);
+  });
+
+  it("supports mapping an indexed array element (test[1]) onto Input and loop index (itemIdx) inside .map()", () => {
+    const studioRoot: StudioFrameNode = {
+      id: "root",
+      nodeType: "frame",
+      name: "IndexPage",
+      label: "IndexPage",
+      layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+      frameLayout: {
+        display: "stack-v",
+        gap: 16,
+        wrap: false,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        alignItems: "stretch",
+        justifyContent: "start",
+      },
+      children: [
+        {
+          id: "sec-main",
+          nodeType: "frame",
+          name: "Main",
+          label: "Main",
+          sectionId: "sec-1",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: {
+            display: "stack-v",
+            gap: 12,
+            wrap: false,
+            padding: { top: 16, right: 16, bottom: 16, left: 16 },
+            alignItems: "stretch",
+            justifyContent: "start",
+          },
+          children: [
+            {
+              id: "input-indexed",
+              nodeType: "component",
+              componentType: "input",
+              name: "IndexedInput",
+              label: "IndexedInput",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            },
+            {
+              id: "txt-idx",
+              nodeType: "component",
+              componentType: "text",
+              name: "IndexLabel",
+              label: "IndexLabel",
+              layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+            },
+          ],
+        },
+      ],
+    };
+
+    const pageNode: BackendNode = {
+      id: "page-indexed-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "IndexPage",
+        studioSchemaVersion: 2,
+        studioRoot,
+        sections: [
+          {
+            id: "sec-1",
+            name: "Main",
+            renderMode: "client",
+            loadStrategy: "eager",
+            localHooks: [
+              {
+                id: "hk-test",
+                name: "test",
+                hookType: "useState",
+                valueType: "string[]",
+                initialValue: '["abc","xyz","pqr"]',
+              },
+            ],
+            stateObjects: [],
+            actions: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [pageNode],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+
+    const { container } = render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={pageNode}
+        webAppNode={null}
+        allNodes={[pageNode]}
+        allEdges={[]}
+        outputDir=""
+      />,
+    );
+
+    const rightSidebar = screen.getByTestId("studio-right-sidebar");
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+
+    // 1. Bind test[1] -> IndexedInput.value
+    fireEvent.click(within(rightSidebar).getByLabelText("Add mapping for test"));
+    const elTrigger1 = within(rightSidebar).getByLabelText("Select element for test");
+    fireEvent.mouseDown(elTrigger1);
+    fireEvent.click(
+      within(elTrigger1.parentElement!).getByRole("option", {
+        name: /IndexedInput\s*<input>/i,
+      }),
+    );
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: "[1]" }));
+    const propTrigger1 = within(rightSidebar).getByLabelText("Select prop for test");
+    fireEvent.mouseDown(propTrigger1);
+    fireEvent.click(
+      within(propTrigger1.parentElement!).getByRole("option", {
+        name: /Input Value \(value\)/i,
+      }),
+    );
+
+    expect(within(rightSidebar).getByText(/\[1\] → value/i)).toBeInTheDocument();
+    expect(
+      within(rightSidebar).queryByLabelText(
+        "Convert IndexedInput value mapping to Repeat (.map)",
+      ),
+    ).toBeNull();
+
+    // 2. Bind test -> IndexLabel (.map) and itemIdx -> IndexLabel.text
+    fireEvent.click(within(rightSidebar).getByLabelText("Add mapping for test"));
+    const elTrigger2 = within(rightSidebar).getByLabelText("Select element for test");
+    fireEvent.mouseDown(elTrigger2);
+    fireEvent.click(
+      within(elTrigger2.parentElement!).getByRole("option", {
+        name: /IndexLabel\s*<text>/i,
+      }),
+    );
+    const propTrigger2 = within(rightSidebar).getByLabelText("Select prop for test");
+    fireEvent.mouseDown(propTrigger2);
+    fireEvent.click(
+      within(propTrigger2.parentElement!).getByRole("option", {
+        name: /Repeat Loop \(\.map\) · iterate items/i,
+      }),
+    );
+    fireEvent.click(within(rightSidebar).getByLabelText("Map loop item for IndexLabel"));
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /itemIdx \(index\)/i }));
+    const loopPropTrigger = within(rightSidebar).getByLabelText(
+      "Select loop prop for IndexLabel",
+    );
+    fireEvent.mouseDown(loopPropTrigger);
+    fireEvent.click(
+      within(loopPropTrigger.parentElement!).getByRole("option", {
+        name: /Text Content \(text\)/i,
+      }),
+    );
+
+    expect(within(rightSidebar).getByText(/itemIdx → IndexLabel\.text/i)).toBeInTheDocument();
+
+    // 3. Verify Device Preview renders "xyz" in IndexedInput (and updates index 1 on change) + "0","1","2" in IndexLabel
+    fireEvent.click(screen.getByRole("button", { name: /Device Preview/i }));
+    const indexedInput = container.querySelector(
+      '[data-node-id="input-indexed"] input',
+    ) as HTMLInputElement | null;
+    expect(indexedInput?.value).toBe("xyz");
+    fireEvent.change(indexedInput!, { target: { value: "updated" } });
+    expect(indexedInput?.value).toBe("updated");
+
+    const renderedIndices = Array.from(
+      container.querySelectorAll('[data-node-id="txt-idx"]'),
+    ).map((el) => el.textContent?.trim());
+    expect(renderedIndices).toEqual(["0", "1", "2"]);
+  });
+
+  it("configures React key prop on Repeat (.map) via Data & Actions and compiles stable keys in TSX", () => {
+    const studioRoot: StudioFrameNode = {
+      id: "root",
+      nodeType: "frame",
+      name: "KeyPage",
+      label: "KeyPage",
+      layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+      frameLayout: {
+        display: "stack-v",
+        gap: 16,
+        wrap: false,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        alignItems: "stretch",
+        justifyContent: "start",
+      },
+      children: [
+        {
+          id: "sec-main",
+          nodeType: "frame",
+          name: "Main",
+          label: "Main",
+          sectionId: "sec-1",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: {
+            display: "stack-v",
+            gap: 12,
+            wrap: false,
+            padding: { top: 16, right: 16, bottom: 16, left: 16 },
+            alignItems: "stretch",
+            justifyContent: "start",
+          },
+          children: [
+            {
+              id: "input-user",
+              nodeType: "component",
+              componentType: "input",
+              name: "UserInput",
+              label: "UserInput",
+              repeat: {
+                enabled: true,
+                arrayStateName: "users",
+                itemAlias: "user",
+              },
+              bindings: {
+                value: { kind: "loopItem", itemAlias: "user", fieldPath: "name" },
+              },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            },
+          ],
+        },
+      ],
+    };
+
+    const pageNode: BackendNode = {
+      id: "page-key-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "KeyPage",
+        studioSchemaVersion: 2,
+        studioRoot,
+        sections: [
+          {
+            id: "sec-1",
+            name: "Main",
+            renderMode: "client",
+            loadStrategy: "eager",
+            localHooks: [
+              {
+                id: "hk-users",
+                name: "users",
+                hookType: "useState",
+                valueType: "User[]",
+                initialValue: '[{"id":"u1","name":"Bob"},{"id":"u2","name":"Eve"}]',
+              },
+            ],
+            stateObjects: [],
+            actions: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [pageNode],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+
+    render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={pageNode}
+        webAppNode={null}
+        allNodes={[pageNode]}
+        allEdges={[]}
+        outputDir=""
+      />,
+    );
+
+    const rightSidebar = screen.getByTestId("studio-right-sidebar");
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+
+    expect(within(rightSidebar).getByText(/userIdx/)).toBeInTheDocument();
+
+    // Map React Key (key) -> user.id
+    fireEvent.click(within(rightSidebar).getByLabelText("Map loop item for UserInput"));
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: ".id" }));
+    const loopPropTrigger = within(rightSidebar).getByLabelText("Select loop prop for UserInput");
+    fireEvent.mouseDown(loopPropTrigger);
+    fireEvent.click(
+      within(loopPropTrigger.parentElement!).getByRole("option", {
+        name: /React Key \(key\)/i,
+      }),
+    );
+
+    expect(within(rightSidebar).getByText(/user\.id/)).toBeInTheDocument();
+
+    // Verify compiler output uses readStudioField(user, "id") ?? userIdx and $item
+    const compiledWithField = compileStudioTreeToFiles({
+      rootFrame: {
+        ...studioRoot,
+        children: [
+          {
+            ...(studioRoot.children[0] as StudioFrameNode),
+            children: [
+              {
+                ...(studioRoot.children[0] as StudioFrameNode).children[0]!,
+                repeat: {
+                  enabled: true,
+                  arrayStateName: "users",
+                  itemAlias: "user",
+                  keyField: "id",
+                },
+              },
+            ],
+          },
+        ],
+      },
+      outputDir: "components/keypage",
+      compName: "KeyPageView",
+      sections: pageNode.data.sections,
+    });
+    const tsxField = compiledWithField.find((f) => f.filename.endsWith("KeyPageView.tsx"))!.content;
+    expect(tsxField).toContain('key={String(readStudioField(user, "id") ?? userIdx)}');
+
+    const compiledWithItem = compileStudioTreeToFiles({
+      rootFrame: {
+        ...studioRoot,
+        children: [
+          {
+            ...(studioRoot.children[0] as StudioFrameNode),
+            children: [
+              {
+                ...(studioRoot.children[0] as StudioFrameNode).children[0]!,
+                repeat: {
+                  enabled: true,
+                  arrayStateName: "users",
+                  itemAlias: "user",
+                  keyField: "$item",
+                },
+              },
+            ],
+          },
+        ],
+      },
+      outputDir: "components/keypage",
+      compName: "KeyPageView",
+      sections: pageNode.data.sections,
+    });
+    const tsxItem = compiledWithItem.find((f) => f.filename.endsWith("KeyPageView.tsx"))!.content;
+    expect(tsxItem).toContain("key={String(user ?? userIdx)}");
   });
 });
