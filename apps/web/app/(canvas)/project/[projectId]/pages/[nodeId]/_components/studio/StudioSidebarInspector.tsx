@@ -13,7 +13,7 @@ import {
   createDefaultSidebarSlots,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
 import { Badge } from "@workspace/ui/components/badge";
@@ -395,7 +395,7 @@ export function StudioSidebarInspector({
         <div className="grid grid-cols-2 gap-1.5">
           <div className="space-y-1">
             <Label className="text-[10px] text-muted-foreground">Brand Title</Label>
-            <Input
+            <LocalInput
               value={pm.sidebarTitle ?? selectedNode.label ?? ""}
               onChange={(e) =>
                 patchPm(
@@ -414,7 +414,7 @@ export function StudioSidebarInspector({
           </div>
           <div className="space-y-1">
             <Label className="text-[10px] text-muted-foreground">Subtitle</Label>
-            <Input
+            <LocalInput
               value={pm.sidebarSubtitle || ""}
               onChange={(e) =>
                 patchPm(
@@ -672,7 +672,7 @@ export function StudioSidebarInspector({
                 {isOpen && (
                   <div className="p-2 space-y-2">
                     <div className="grid grid-cols-[1fr_84px] gap-1.5">
-                      <Input
+                      <LocalInput
                         value={grp.label || ""}
                         onChange={(e) => updateGroup({ label: e.target.value })}
                         placeholder="Group label"
@@ -697,7 +697,7 @@ export function StudioSidebarInspector({
                     </div>
 
                     {grp.mode === "dynamic" ? (
-                      <Input
+                      <LocalInput
                         value={grp.navBinding || ""}
                         onChange={(e) => updateGroup({ navBinding: e.target.value })}
                         placeholder="State/store array name (e.g. navItems)"
@@ -719,13 +719,13 @@ export function StudioSidebarInspector({
                               className="rounded border border-border/50 bg-background/60 p-1.5 space-y-1.5"
                             >
                               <div className="grid grid-cols-[1fr_1fr_22px] gap-1 items-center">
-                                <Input
+                                <LocalInput
                                   value={item.name}
                                   onChange={(e) => updateItem({ name: e.target.value })}
                                   placeholder="Item name"
                                   className="h-6 text-[11px]"
                                 />
-                                <Input
+                                <LocalInput
                                   list={`sidebar-routes-${selectedNode.id}`}
                                   value={item.link || ""}
                                   onChange={(e) => updateItem({ link: e.target.value })}
@@ -762,7 +762,7 @@ export function StudioSidebarInspector({
                                     ))}
                                   </SelectContent>
                                 </Select>
-                                <Input
+                                <LocalInput
                                   value={item.badge || ""}
                                   onChange={(e) =>
                                     updateItem({ badge: e.target.value || undefined })
@@ -792,7 +792,7 @@ export function StudioSidebarInspector({
                                       key={sub.id || subIdx}
                                       className="grid grid-cols-[1fr_1fr_20px] gap-1 items-center"
                                     >
-                                      <Input
+                                      <LocalInput
                                         value={sub.name}
                                         onChange={(e) => {
                                           const nextSub = [...subItems];
@@ -802,7 +802,7 @@ export function StudioSidebarInspector({
                                         placeholder="Sub label"
                                         className="h-5 text-[10px]"
                                       />
-                                      <Input
+                                      <LocalInput
                                         value={sub.link || ""}
                                         onChange={(e) => {
                                           const nextSub = [...subItems];

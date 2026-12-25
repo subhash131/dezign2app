@@ -2,7 +2,7 @@
 
 import React from "react";
 import type { MotionPreset, StudioNode } from "@workspace/canvas";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
 import { InspectorSelect } from "./InspectorSelect";
@@ -54,7 +54,7 @@ export function InspectorMotionTab({
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
               <Label className="text-[10px] text-muted-foreground">Duration (ms)</Label>
-              <Input
+              <LocalInput
                 type="number"
                 min={50}
                 max={3000}
@@ -73,7 +73,7 @@ export function InspectorMotionTab({
             </div>
             <div className="space-y-1">
               <Label className="text-[10px] text-muted-foreground">Delay (ms)</Label>
-              <Input
+              <LocalInput
                 type="number"
                 min={0}
                 max={2000}

@@ -13,7 +13,7 @@ import {
   resolveThemeTokens,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import {
@@ -78,7 +78,7 @@ function ColorTokenField({ label, value, onChange }: ColorTokenFieldProps) {
             className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
           />
         </label>
-        <Input
+        <LocalInput
           value={value}
           onChange={(e) => onChange(e.target.value)}
           className="h-6 px-2 text-[10px] font-mono bg-background/60 min-w-0"
@@ -398,7 +398,7 @@ ${darkVars}
             }
             className="flex-1 accent-primary cursor-pointer"
           />
-          <Input
+          <LocalInput
             type="number"
             min={0}
             max={2}

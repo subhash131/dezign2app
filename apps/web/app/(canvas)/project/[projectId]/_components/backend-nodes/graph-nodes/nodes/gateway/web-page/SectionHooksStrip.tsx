@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Handle, Position } from "@xyflow/react";
-import { Anchor, Plus, X } from "lucide-react";
+import { AlertCircle, Anchor, Plus, X } from "lucide-react";
 import type {
   BackendNode,
   HookItem,
@@ -17,9 +17,11 @@ import {
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   REACT_HOOK_CATEGORY_LABELS,
   REACT_HOOK_CATEGORY_ORDER,
+  buildCustomTypeMap,
   generateCanvasId,
   getAllowedHookTypesForScope,
   getHookCatalogEntry,
+  getHookInitialValueError,
   getHookOutHandle,
   getRecommendedHookTypesForScope,
   getSectionHookInHandle,
@@ -182,6 +184,7 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
   const hookRefs: SectionHookRef[] = Array.isArray(section.hookRefs) ? section.hookRefs : [];
   const localHooks: HookItem[] = Array.isArray(section.localHooks) ? section.localHooks : [];
   const totalCount = hookRefs.length + localHooks.length;
+  const customTypeMap = useMemo(() => buildCustomTypeMap(nodes), [nodes]);
 
   const accessibleHookNodesWithItems = useMemo(
     () =>
@@ -645,6 +648,7 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
             const stepCount = Array.isArray(hook.actionSteps)
               ? hook.actionSteps.length
               : 0;
+            const hookError = getHookInitialValueError(hook, customTypeMap);
             return (
               <span
                 key={hook.id}
@@ -652,9 +656,19 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
                   e.stopPropagation();
                   handleOpenSectionHooksTab(hook.id);
                 }}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/25 font-mono text-[9px] cursor-pointer hover:bg-violet-500/20 transition-colors"
-                title={`Section-local ${typeLabel} hook (Click to edit)`}
+                className={cn(
+                  "inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-mono text-[9px] cursor-pointer transition-colors",
+                  hookError
+                    ? "bg-destructive/10 text-destructive border-destructive/40 hover:bg-destructive/20"
+                    : "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/25 hover:bg-violet-500/20",
+                )}
+                title={
+                  hookError
+                    ? `${hookError} (Click to fix)`
+                    : `Section-local ${typeLabel} hook (Click to edit)`
+                }
               >
+                {hookError && <AlertCircle size={9} className="shrink-0 text-destructive" />}
                 <span>{hook.name}</span>
                 <span className="text-[7.5px] opacity-70">{typeLabel}</span>
                 {triggerBadge && (

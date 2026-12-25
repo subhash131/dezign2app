@@ -9,7 +9,7 @@ import {
   type StudioTableColumnConfig,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import {
   Select,
   SelectContent,
@@ -79,7 +79,7 @@ export function CollectionAndSlotsSection({
               <div className="space-y-1.5">
                 {optionsList.map((opt, idx) => (
                   <div key={opt.id} className="grid grid-cols-[1fr_1fr_24px] gap-1 items-center">
-                    <Input
+                    <LocalInput
                       value={opt.label}
                       onChange={(e) => {
                         const next = [...optionsList];
@@ -89,7 +89,7 @@ export function CollectionAndSlotsSection({
                       placeholder="Label"
                       className="h-6 text-[11px]"
                     />
-                    <Input
+                    <LocalInput
                       value={opt.value}
                       onChange={(e) => {
                         const next = [...optionsList];
@@ -153,13 +153,13 @@ export function CollectionAndSlotsSection({
                   onChange={(next) => updateCollection({ itemsBinding: next })}
                 />
                 <div className="grid grid-cols-2 gap-1.5">
-                  <Input
+                  <LocalInput
                     value={collection.labelField || ""}
                     onChange={(e) => updateCollection({ labelField: e.target.value })}
                     placeholder="labelField (name)"
                     className="h-6 text-[10px] font-mono"
                   />
-                  <Input
+                  <LocalInput
                     value={collection.valueField || ""}
                     onChange={(e) => updateCollection({ valueField: e.target.value })}
                     placeholder="valueField (id)"
@@ -184,7 +184,7 @@ export function CollectionAndSlotsSection({
                 className="rounded border border-border/60 p-1.5 space-y-1 bg-background/40"
               >
                 <div className="grid grid-cols-[1fr_1fr_24px] gap-1 items-center">
-                  <Input
+                  <LocalInput
                     value={col.header}
                     onChange={(e) => {
                       const next = [...columnsList];
@@ -194,7 +194,7 @@ export function CollectionAndSlotsSection({
                     placeholder="Header"
                     className="h-6 text-[11px]"
                   />
-                  <Input
+                  <LocalInput
                     value={col.accessorPath}
                     onChange={(e) => {
                       const next = [...columnsList];
@@ -274,7 +274,7 @@ export function CollectionAndSlotsSection({
             <div className="space-y-1.5">
               {expandableItems.map((item, idx) => (
                 <div key={item.id} className="grid grid-cols-[1fr_24px] gap-1 items-center">
-                  <Input
+                  <LocalInput
                     value={item.label}
                     onChange={(e) => {
                       const nextItems = [...expandableItems];

@@ -8,7 +8,7 @@ import {
   type StudioBindingSource,
   type StudioRepeatConfig,
 } from "@workspace/canvas";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
 import {
@@ -168,7 +168,7 @@ export function StudioBindingField({
               />
             </div>
           ) : descriptor.kind === "number" ? (
-            <Input
+            <LocalInput
               type="number"
               value={
                 value?.kind === "static"
@@ -182,7 +182,7 @@ export function StudioBindingField({
             />
           ) : descriptor.kind === "route" ? (
             <>
-              <Input
+              <LocalInput
                 list={`binding-routes-${nodeId}-${descriptor.key}`}
                 value={value?.kind === "static" ? String(value.value ?? "") : ""}
                 onChange={(e) => onChange({ kind: "static", value: e.target.value })}
@@ -212,7 +212,7 @@ export function StudioBindingField({
               }
             />
           ) : (
-            <Input
+            <LocalInput
               value={value?.kind === "static" ? String(value.value ?? "") : ""}
               onChange={(e) => onChange({ kind: "static", value: e.target.value })}
               placeholder={descriptor.placeholder || `Enter ${descriptor.label.toLowerCase()}...`}
@@ -288,7 +288,7 @@ export function StudioBindingField({
               })()}
             </SelectContent>
           </Select>
-          <Input
+          <LocalInput
             value={value.fieldPath || ""}
             onChange={(e) =>
               onChange({
@@ -336,7 +336,7 @@ export function StudioBindingField({
               </div>
             ) : (
               <div className="flex items-center gap-1">
-                <Input
+                <LocalInput
                   value={value.fieldPath || ""}
                   onChange={(e) =>
                     onChange({ ...value, fieldPath: e.target.value || undefined })
@@ -375,7 +375,7 @@ export function StudioBindingField({
                 <SelectItem value="query" className="text-xs">Query</SelectItem>
               </SelectContent>
             </Select>
-            <Input
+            <LocalInput
               list={`route-keys-${nodeId}-${descriptor.key}`}
               value={value.key}
               onChange={(e) => onChange({ ...value, key: e.target.value })}
@@ -416,7 +416,7 @@ export function StudioBindingField({
       )}
 
       {mode === "expression" && value?.kind === "expression" && (
-        <Input
+        <LocalInput
           value={value.expr}
           onChange={(e) => onChange({ kind: "expression", expr: e.target.value })}
           placeholder="e.g. count > 0"

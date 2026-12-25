@@ -452,8 +452,8 @@ export const WebPageNode = React.memo(({
     ),
   );
   const typeMismatches = React.useMemo(
-    () => getWebPageTypeMismatches(data.sections || [], typeValidationNodes),
-    [data.sections, typeValidationNodes],
+    () => getWebPageTypeMismatches(data.sections || [], typeValidationNodes, data.localHooks),
+    [data.sections, typeValidationNodes, data.localHooks],
   );
   const hasTypeMismatch = typeMismatches.length > 0;
 

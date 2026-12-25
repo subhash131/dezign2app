@@ -527,6 +527,7 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
     expect(widthInput).not.toBeDisabled();
 
     fireEvent.change(widthInput, { target: { value: "340px" } });
+    fireEvent.blur(widthInput);
     expect(onUpdateNode).toHaveBeenCalledWith(
       "sb-inspector-frozen",
       expect.objectContaining({

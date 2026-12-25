@@ -15,7 +15,7 @@ import {
   isSectionContainerFrame,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
 import {
@@ -123,7 +123,7 @@ export function InspectorStyleTab({
 
       <div className="space-y-1">
         <Label className="text-[11px]">Name / Label</Label>
-        <Input
+        <LocalInput
           value={selectedNode.label || selectedNode.name}
           onChange={(e) =>
             onUpdateNode(selectedNode.id, {
@@ -146,7 +146,7 @@ export function InspectorStyleTab({
       {isOverlayComponent && (
         <div className="space-y-1">
           <Label className="text-[11px]">Trigger Label</Label>
-          <Input
+          <LocalInput
             value={selectedNode.overlayConfig?.triggerLabel ?? ""}
             placeholder={selectedNode.label || selectedNode.name}
             onChange={(e) =>
@@ -173,7 +173,7 @@ export function InspectorStyleTab({
           return (
             <div className="space-y-1">
               <Label className="text-[11px]">Placeholder</Label>
-              <Input
+              <LocalInput
                 value={currentPlaceholder}
                 placeholder={`Enter ${selectedNode.label || selectedNode.name}...`}
                 onChange={(e) => {
@@ -235,7 +235,7 @@ export function InspectorStyleTab({
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <Label className="text-[10px] text-muted-foreground">Size (px)</Label>
-                  <Input
+                  <LocalInput
                     type="number"
                     min={8}
                     max={128}
@@ -256,7 +256,7 @@ export function InspectorStyleTab({
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[10px] text-muted-foreground">Stroke</Label>
-                  <Input
+                  <LocalInput
                     type="number"
                     min={0.5}
                     max={4}
@@ -722,7 +722,7 @@ export function InspectorStyleTab({
               <div className="grid grid-cols-3 gap-1.5">
                 <div className="space-y-1">
                   <Label className="text-[10px] text-muted-foreground">Default %</Label>
-                  <Input
+                  <LocalInput
                     type="number"
                     min={1}
                     max={100}
@@ -734,7 +734,7 @@ export function InspectorStyleTab({
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[10px] text-muted-foreground">Min %</Label>
-                  <Input
+                  <LocalInput
                     type="number"
                     min={0}
                     max={100}
@@ -746,7 +746,7 @@ export function InspectorStyleTab({
                 </div>
                 <div className="space-y-1">
                   <Label className="text-[10px] text-muted-foreground">Max %</Label>
-                  <Input
+                  <LocalInput
                     type="number"
                     min={1}
                     max={100}
@@ -940,7 +940,7 @@ export function InspectorStyleTab({
                     >
                       <Minus className="w-3 h-3" />
                     </Button>
-                    <Input
+                    <LocalInput
                       type="number"
                       min={1}
                       max={12}
@@ -979,7 +979,7 @@ export function InspectorStyleTab({
                     >
                       <Minus className="w-3 h-3" />
                     </Button>
-                    <Input
+                    <LocalInput
                       type="number"
                       min={1}
                       max={20}
@@ -1030,7 +1030,7 @@ export function InspectorStyleTab({
               </button>
             )}
           </div>
-          <Input
+          <LocalInput
             list={`studio-routes-${selectedNode.id}`}
             value={selectedNode.linkTo || ""}
             onChange={(e) =>
@@ -1090,7 +1090,7 @@ export function InspectorStyleTab({
           </div>
           {selectedNode.repeat?.enabled && (
             <div className="grid grid-cols-2 gap-1.5">
-              <Input
+              <LocalInput
                 value={selectedNode.repeat.arrayStateName || ""}
                 onChange={(e) =>
                   onUpdateNode(selectedNode.id, {
@@ -1103,7 +1103,7 @@ export function InspectorStyleTab({
                 placeholder="items"
                 className="h-7 text-xs font-mono"
               />
-              <Input
+              <LocalInput
                 value={selectedNode.repeat.itemAlias || "item"}
                 onChange={(e) =>
                   onUpdateNode(selectedNode.id, {
