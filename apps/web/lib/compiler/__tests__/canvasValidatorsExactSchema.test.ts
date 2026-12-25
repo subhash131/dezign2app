@@ -687,11 +687,15 @@ describe("Convex canvasValidators exact schema", () => {
       fieldId: "f1",
       sectionId: "sec-1",
       stateObjectId: "st-1",
+      componentId: "comp-1",
+      elementId: "el-1",
     };
 
     const edgeParsed = edgeDataSchema.safeParse(edgeData);
     expect(edgeParsed.success).toBe(true);
     expect(backendEdgeDataValidator).toBeDefined();
+    expect(backendEdgeDataValidator.fields.componentId).toBeDefined();
+    expect(backendEdgeDataValidator.fields.elementId).toBeDefined();
 
     const storeData = {
       label: "conversations",
