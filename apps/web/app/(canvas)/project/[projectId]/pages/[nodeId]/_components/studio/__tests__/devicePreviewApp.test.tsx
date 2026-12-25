@@ -168,6 +168,7 @@ describe("Device Preview pure functional app mode", () => {
       componentType: "switch",
     }) as StudioComponentNode;
     switchNode.label = "Notifications";
+    switchNode.propMappings = { defaultChecked: true };
 
     const paginationNode = buildDefaultStudioNode({
       id: "pg-1",

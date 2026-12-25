@@ -315,11 +315,14 @@ function PreviewSwitch({
   }, [initialChecked]);
 
   if (devicePreview) {
+    const checkedProps =
+      controlledChecked !== undefined
+        ? { checked: controlledChecked }
+        : { defaultChecked: initialChecked };
     return (
       <Switch
         size={size}
-        checked={controlledChecked !== undefined ? controlledChecked : undefined}
-        defaultChecked={controlledChecked === undefined ? initialChecked : undefined}
+        {...checkedProps}
         onCheckedChange={onRuntimeChange}
         disabled={disabled}
         aria-invalid={invalid || undefined}
@@ -369,10 +372,13 @@ function PreviewCheckbox({
   }, [initialChecked]);
 
   if (devicePreview) {
+    const checkedProps =
+      controlledChecked !== undefined
+        ? { checked: controlledChecked }
+        : { defaultChecked: initialChecked };
     return (
       <Checkbox
-        checked={controlledChecked !== undefined ? controlledChecked : undefined}
-        defaultChecked={controlledChecked === undefined ? initialChecked : undefined}
+        {...checkedProps}
         onCheckedChange={
           onRuntimeChange ? (v) => onRuntimeChange(Boolean(v)) : undefined
         }
@@ -1275,9 +1281,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
             readOnly={!devicePreview || isReadOnly}
             disabled={isDisabled}
             type={inputType}
-            placeholder={
-              !devicePreview && valPrev.isBound ? `${placeholder} (${valPrev.text})` : placeholder
-            }
+            placeholder={placeholder}
             {...runtimeProps}
             className={cn("h-8 text-xs", !devicePreview && "pointer-events-none")}
           />
@@ -1384,9 +1388,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       });
       return (
         <InputGroupInput
-          placeholder={
-            !devicePreview && valPrev.isBound ? `${placeholder} (${valPrev.text})` : placeholder
-          }
+          placeholder={placeholder}
           disabled={isDisabled}
           readOnly={!devicePreview || isReadOnly}
           aria-invalid={isInvalid || undefined}
@@ -1429,9 +1431,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
       });
       return (
         <InputGroupTextarea
-          placeholder={
-            !devicePreview && valPrev.isBound ? `${placeholder} (${valPrev.text})` : placeholder
-          }
+          placeholder={placeholder}
           disabled={isDisabled}
           readOnly={!devicePreview || isReadOnly}
           aria-invalid={isInvalid || undefined}
@@ -2475,8 +2475,9 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
               ? `${min}-${max}-${step}-${orientation}`
               : `${sliderValues.join(",")}-${min}-${max}-${step}-${orientation}`
           }
-          value={controlledSlider}
-          defaultValue={controlledSlider ? undefined : sliderValues}
+          {...(controlledSlider
+            ? { value: controlledSlider }
+            : { defaultValue: sliderValues })}
           onValueChange={
             devicePreview && previewRuntime
               ? (vals) => {
@@ -2504,16 +2505,14 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
         devicePreview && previewRuntime && target
           ? Boolean(previewRuntime.getStateValue(target.stateName, target.storeName))
           : undefined;
+      const togglePressedProps = devicePreview
+        ? controlledPressed !== undefined
+          ? { pressed: controlledPressed }
+          : { defaultPressed: isPressed }
+        : { pressed: isPressed };
       return (
         <Toggle
-          pressed={
-            devicePreview
-              ? controlledPressed
-              : isPressed
-          }
-          defaultPressed={
-            devicePreview && controlledPressed === undefined ? isPressed : undefined
-          }
+          {...togglePressedProps}
           onPressedChange={
             devicePreview && previewRuntime
               ? (next) => {

@@ -31,6 +31,111 @@ export interface ExistingElementMapping {
   propLabel: string;
 }
 
+export interface NodeHeaderMappingChip {
+  key: string;
+  propName: string;
+  targetName: string;
+}
+
+/**
+ * Summarizes all state, prop, visibility, repeat, and event mappings configured
+ * on a StudioNode for compact display inside the canvas hover/selection header pill.
+ */
+export function getNodeMappingChips(node: StudioNode): NodeHeaderMappingChip[] {
+  const chips: NodeHeaderMappingChip[] = [];
+  const seen = new Set<string>();
+  const pushChip = (key: string, propName: string, targetName: string) => {
+    if (!propName || !targetName || seen.has(key)) return;
+    seen.add(key);
+    chips.push({ key, propName, targetName });
+  };
+
+  if (node.nodeType === "component") {
+    if (node.bindings) {
+      for (const [propKey, src] of Object.entries(node.bindings)) {
+        if (!src || src.kind === "static") continue;
+        const target =
+          src.kind === "state"
+            ? src.storeName
+              ? `${src.storeName}.${src.stateName}`
+              : src.stateName
+            : src.kind === "loopItem"
+              ? src.fieldPath
+                ? `${src.itemAlias}.${src.fieldPath}`
+                : src.itemAlias
+              : src.kind === "route"
+                ? `${src.source}.${src.key}`
+                : src.expr;
+        if (target) pushChip(`prop:${propKey}`, propKey, target);
+      }
+    }
+
+    if (node.valueStateName && !seen.has("prop:value")) {
+      const target = node.valueStoreName
+        ? `${node.valueStoreName}.${node.valueStateName}`
+        : node.valueStateName;
+      pushChip("prop:value", "value", target);
+    }
+    if (node.disabledStateName && !seen.has("prop:disabled")) {
+      pushChip("prop:disabled", "disabled", node.disabledStateName);
+    }
+    if (node.loadingStateName && !seen.has("prop:loading")) {
+      pushChip("prop:loading", "loading", node.loadingStateName);
+    }
+    if (
+      node.propMappings?.labelMode === "store_var" &&
+      node.propMappings.labelBinding &&
+      !seen.has("prop:label")
+    ) {
+      pushChip("prop:label", "label", node.propMappings.labelBinding);
+    }
+
+    if (node.propMappings?.extraProps) {
+      for (const [extraKey, ep] of Object.entries(node.propMappings.extraProps)) {
+        if ((ep.mode === "store_var" || ep.mode === "expression") && ep.value) {
+          pushChip(`extra:${extraKey}`, extraKey, ep.value);
+        }
+      }
+    }
+
+    if (node.eventBindings) {
+      for (const [evName, eb] of Object.entries(node.eventBindings)) {
+        const target =
+          eb.targetKind === "action"
+            ? eb.actionName || eb.actionId
+            : eb.targetKind === "setter"
+              ? eb.setterStateName
+              : eb.targetKind === "navigate"
+                ? eb.navigateTo
+                : eb.overlayNodeId;
+        if (target) pushChip(`event:${evName}`, `on:${evName}`, target);
+      }
+    } else if (node.actionId || node.actionName) {
+      const ev = node.triggerEvent || "click";
+      pushChip(`event:${ev}`, `on:${ev}`, node.actionName || node.actionId || "action");
+    }
+
+    if (node.componentType === "chat") {
+      if (node.propMappings?.chatOnFetchActionName) {
+        pushChip("chat:fetch", "onFetch", node.propMappings.chatOnFetchActionName);
+      }
+      if (node.propMappings?.chatOnSendActionName) {
+        pushChip("chat:send", "onSend", node.propMappings.chatOnSendActionName);
+      }
+    }
+  }
+
+  if (node.visibilityRule && node.visibilityRule.mode !== "always") {
+    const target = node.visibilityRule.stateName || node.visibilityRule.expression;
+    if (target) pushChip("special:if", "if", target);
+  }
+  if (node.repeat?.enabled && node.repeat.arrayStateName) {
+    pushChip("special:map", ".map", node.repeat.arrayStateName);
+  }
+
+  return chips;
+}
+
 function getNodeDisplayLabel(node: StudioNode): string {
   return (
     node.label ||

@@ -284,6 +284,15 @@ export function useStudioPreviewRuntime({
     ],
   );
 
+  const runActionItemRef = useRef(runActionItem);
+  runActionItemRef.current = runActionItem;
+
+  const sectionsRef = useRef(sections);
+  sectionsRef.current = sections;
+
+  const activeTargetNodeRef = useRef(activeTargetNode);
+  activeTargetNodeRef.current = activeTargetNode;
+
   // Run mount / pageLoad / useEffect / interval / unmount lifecycle effects in Device Preview
   const prevWatchedSnapshotRef = useRef<Record<string, unknown> | null>(null);
 
@@ -293,18 +302,20 @@ export function useStudioPreviewRuntime({
       return;
     }
 
-    const pageEvents: UIEventItem[] = Array.isArray(activeTargetNode.data?.events)
-      ? (activeTargetNode.data.events as UIEventItem[])
+    const curSections = sectionsRef.current;
+    const curTarget = activeTargetNodeRef.current;
+    const pageEvents: UIEventItem[] = Array.isArray(curTarget.data?.events)
+      ? (curTarget.data.events as UIEventItem[])
       : [];
 
     // 1. Mount & pageLoad actions
-    for (const sec of sections) {
+    for (const sec of curSections) {
       for (const act of sec.actions || []) {
         if (
           (act.event === "onMount" || act.event === "mount" || act.event === "pageLoad") &&
           act.mountConfig?.strategy !== "ssr"
         ) {
-          runActionItem(act, sec.id);
+          runActionItemRef.current(act, sec.id);
         }
       }
       for (const h of sec.localHooks || []) {
@@ -314,7 +325,7 @@ export function useStudioPreviewRuntime({
           Array.isArray(h.actionSteps) &&
           h.actionSteps.length > 0
         ) {
-          runActionItem(
+          runActionItemRef.current(
             { id: h.id, name: h.name, event: "mount", actionSteps: h.actionSteps },
             sec.id,
           );
@@ -327,12 +338,12 @@ export function useStudioPreviewRuntime({
         (act.event === "onMount" || act.event === "mount" || act.event === "pageLoad") &&
         act.mountConfig?.strategy !== "ssr"
       ) {
-        runActionItem(act);
+        runActionItemRef.current(act);
       }
     }
 
-    const pageLocalHooks: HookItem[] = Array.isArray(activeTargetNode.data?.localHooks)
-      ? (activeTargetNode.data.localHooks as HookItem[])
+    const pageLocalHooks: HookItem[] = Array.isArray(curTarget.data?.localHooks)
+      ? (curTarget.data.localHooks as HookItem[])
       : [];
     for (const h of pageLocalHooks) {
       if (
@@ -341,7 +352,7 @@ export function useStudioPreviewRuntime({
         Array.isArray(h.actionSteps) &&
         h.actionSteps.length > 0
       ) {
-        runActionItem({
+        runActionItemRef.current({
           id: h.id,
           name: h.name,
           event: "mount",
@@ -355,9 +366,9 @@ export function useStudioPreviewRuntime({
     const registerInterval = (act: UIEventItem, secId?: string) => {
       if (act.event !== "interval") return;
       const ms = Math.max(250, act.intervalConfig?.intervalMs ?? 5000);
-      intervalTimers.push(setInterval(() => runActionItem(act, secId), ms));
+      intervalTimers.push(setInterval(() => runActionItemRef.current(act, secId), ms));
     };
-    sections.forEach((sec) =>
+    curSections.forEach((sec) =>
       (sec.actions || []).forEach((act) => registerInterval(act, sec.id)),
     );
     pageEvents.forEach((act) => registerInterval(act));
@@ -365,16 +376,21 @@ export function useStudioPreviewRuntime({
     // 3. Unmount cleanup
     return () => {
       intervalTimers.forEach(clearInterval);
-      sections.forEach((sec) =>
+      sectionsRef.current.forEach((sec) =>
         (sec.actions || []).forEach((act) => {
-          if (act.event === "unmount") runActionItem(act, sec.id);
+          if (act.event === "unmount") runActionItemRef.current(act, sec.id);
         }),
       );
-      pageEvents.forEach((act) => {
-        if (act.event === "unmount") runActionItem(act);
+      const latestPageEvents: UIEventItem[] = Array.isArray(
+        activeTargetNodeRef.current.data?.events,
+      )
+        ? (activeTargetNodeRef.current.data.events as UIEventItem[])
+        : [];
+      latestPageEvents.forEach((act) => {
+        if (act.event === "unmount") runActionItemRef.current(act);
       });
     };
-  }, [devicePreview, activeTargetNode.id, activeTargetNode.data?.events, activeTargetNode.data?.localHooks, sections, runActionItem]);
+  }, [devicePreview, activeTargetNode.id]);
 
   // Dependency-triggered effect actions & useEffect hooks in Device Preview
   useEffect(() => {
@@ -389,10 +405,10 @@ export function useStudioPreviewRuntime({
           deps.some((d) => prevSnap[d] !== previewStateValues[d]),
       );
 
-    for (const sec of sections) {
+    for (const sec of sectionsRef.current) {
       for (const act of sec.actions || []) {
         if (act.event === "effect" && didAnyDepChange(act.effectConfig?.dependencies)) {
-          runActionItem(act, sec.id);
+          runActionItemRef.current(act, sec.id);
         }
       }
       for (const h of sec.localHooks || []) {
@@ -403,14 +419,14 @@ export function useStudioPreviewRuntime({
           Array.isArray(h.actionSteps) &&
           h.actionSteps.length > 0
         ) {
-          runActionItem(
+          runActionItemRef.current(
             { id: h.id, name: h.name, event: "effect", actionSteps: h.actionSteps },
             sec.id,
           );
         }
       }
     }
-  }, [devicePreview, previewStateValues, sections, runActionItem]);
+  }, [devicePreview, previewStateValues]);
 
   return useMemo<StudioPreviewRuntimeContextValue>(
     () => ({

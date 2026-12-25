@@ -58,6 +58,7 @@ import {
   type StudioPreviewRuntimeContextValue,
 } from "./bricks/brickRendererTypes";
 import { StudioEditorOverlay } from "./StudioEditorOverlay";
+import { getNodeMappingChips } from "./studioDataMappingUtils";
 import {
   HoveredOverlayTarget,
   MeasuredOverlayRect,
@@ -439,6 +440,17 @@ export function StudioDesignStage({
   const hoveredStudioNode = useMemo(
     () => (hoveredNodeId ? findStudioNodeById(studioRoot, hoveredNodeId) : null),
     [studioRoot, hoveredNodeId],
+  );
+  const selectedMappingChips = useMemo(
+    () =>
+      !isMultiSelected && selectedStudioNode
+        ? getNodeMappingChips(selectedStudioNode)
+        : [],
+    [isMultiSelected, selectedStudioNode],
+  );
+  const hoveredMappingChips = useMemo(
+    () => (hoveredStudioNode ? getNodeMappingChips(hoveredStudioNode) : []),
+    [hoveredStudioNode],
   );
 
   const selectedOverlayInfo = useMemo(() => {
@@ -1892,6 +1904,7 @@ export function StudioDesignStage({
               viewportBounds={viewportBounds}
               selectedLabel={selectedOverlayInfo?.label}
               selectedMeta={selectedOverlayInfo?.meta}
+              selectedMappings={selectedMappingChips}
               selectedLocked={selectedOverlayInfo?.locked}
               selectedShowInteraction={!showInlineSelection && Boolean(selectedOverlayInfo?.showInteraction)}
               onClickInteraction={(rect) => {
@@ -1902,10 +1915,12 @@ export function StudioDesignStage({
                   onInspectNodeData?.(target.id);
                 }
               }}
+              onOpenNodeMappings={(nId) => onInspectNodeData?.(nId)}
               canResize={canResizeSelected}
               activeLiveBox={activeLiveBox}
               dropTarget={dropTarget}
               hoveredLabel={hoveredStudioNode ? hoveredStudioNode.label || hoveredStudioNode.name : null}
+              hoveredMappings={hoveredMappingChips}
               hoverProminent={Boolean(externalHoveredNodeId)}
               hoverTone={externalHoveredNodeId ? externalHoverTone : "violet"}
               visible={!overlayNode && !devicePreview}
