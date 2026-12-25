@@ -32,8 +32,14 @@ import {
   LocalTextarea,
 } from "../../common";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@workspace/ui/components/popover";
+import {
   parseRouteWithQueryParams,
   getWebPageTypeMismatches,
+  type SectionTypeMismatch,
   parsePageRoute,
   normalizePageRoute,
   arePageRoutesEqual,
@@ -44,7 +50,7 @@ import {
   resolveComponentValueStoreMapping,
 } from "@workspace/canvas";
 import { RealtimeConnection, ClientDeliveryProtocol, Endpoint, PageStateObject, PageSection, StoreActionBinding, SectionComponentBinding, FrontendActionStepDraft, UIEventItem } from "@workspace/canvas/types";
-import { SectionList, RealtimeConnectionList, WebSocketSection, WebRtcSection, useZoneHandLayout } from "./web-page";
+import { SectionList, RealtimeConnectionList, WebSocketSection, WebRtcSection, useZoneHandLayout, resolveTypeMismatchConfigItem } from "./web-page";
 import { bringDominantStateStoreToFrontForPage } from "../frontend/useStateStoreHandLayout";
 import { NodeDeletionDialog } from "@/app/(canvas)/project/[projectId]/_components/NodeDeletionDialog";
 
@@ -456,6 +462,15 @@ export const WebPageNode = React.memo(({
     [data.sections, typeValidationNodes, data.localHooks],
   );
   const hasTypeMismatch = typeMismatches.length > 0;
+  const [mismatchMenuOpen, setMismatchMenuOpen] = React.useState(false);
+
+  const handleOpenTypeMismatch = React.useCallback(
+    (mismatch: SectionTypeMismatch) => {
+      setMismatchMenuOpen(false);
+      setActiveConfigItem(resolveTypeMismatchConfigItem(id, mismatch));
+    },
+    [id, setActiveConfigItem],
+  );
 
   const stateStoreNodes = React.useMemo(
     () => typeValidationNodes.filter((n) => n.type === "state_store"),
@@ -1680,15 +1695,71 @@ export const WebPageNode = React.memo(({
       )}
 
       {/* Type mismatch error banner */}
-      {hasTypeMismatch && (
-        <div
-          className="px-3 py-1.5 bg-destructive/10 border-b border-destructive/25 flex items-center gap-1.5 text-[10px] text-destructive font-medium leading-tight nodrag"
-          title={typeMismatches.map((m) => `[${m.sectionName}] ${m.message}`).join("\n")}
-        >
-          <AlertCircle size={12} className="shrink-0 text-destructive animate-pulse" />
-          <span className="truncate">
-            Type mismatch ({typeMismatches.length}): {typeMismatches[0]?.message}
-          </span>
+      {hasTypeMismatch && typeMismatches[0] && (
+        <div className="bg-destructive/10 border-b border-destructive/25 flex items-center text-[10px] text-destructive font-medium leading-tight nodrag">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleOpenTypeMismatch(typeMismatches[0]!);
+            }}
+            className="flex-1 min-w-0 px-3 py-1.5 flex items-center gap-1.5 text-left hover:bg-destructive/15 transition-colors cursor-pointer"
+            title={`${typeMismatches.map((m) => `[${m.sectionName}] ${m.message}`).join("\n")}\n\nClick to open configuration`}
+          >
+            <AlertCircle size={12} className="shrink-0 text-destructive animate-pulse" />
+            <span className="truncate">
+              Type mismatch ({typeMismatches.length}): {typeMismatches[0].message}
+            </span>
+          </button>
+          {typeMismatches.length > 1 && (
+            <Popover open={mismatchMenuOpen} onOpenChange={setMismatchMenuOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  onClick={(e) => e.stopPropagation()}
+                  className="px-2 py-1.5 border-l border-destructive/25 hover:bg-destructive/15 transition-colors cursor-pointer shrink-0 flex items-center gap-0.5"
+                  title="Show all type mismatches"
+                  aria-label="Show all type mismatches"
+                >
+                  <span>{typeMismatches.length}</span>
+                  <ChevronDown size={11} />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent
+                side="bottom"
+                align="end"
+                className="w-80 p-1.5 nodrag"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground border-b border-border/60 mb-1">
+                  Type Mismatches ({typeMismatches.length}) — click to configure
+                </div>
+                <div className="max-h-56 overflow-y-auto space-y-0.5">
+                  {typeMismatches.map((m, idx) => (
+                    <button
+                      key={`${m.sectionId}-${m.kind}-${m.itemId ?? idx}`}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleOpenTypeMismatch(m);
+                      }}
+                      className="w-full text-left px-2 py-1.5 rounded hover:bg-destructive/10 text-[11px] flex items-start gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <AlertCircle size={12} className="shrink-0 text-destructive mt-0.5" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[9px] font-mono uppercase text-muted-foreground">
+                          {m.sectionName || "Page"} · {m.kind}
+                        </span>
+                        <span className="block text-destructive leading-snug break-words">
+                          {m.message}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
         </div>
       )}
 

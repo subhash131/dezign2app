@@ -42,8 +42,41 @@ export const WebPageLocalHooksSection: React.FC<WebPageLocalHooksSectionProps> =
   const localHooks: HookItem[] = Array.isArray(pageNode.data?.localHooks)
     ? pageNode.data.localHooks
     : [];
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const activeConfigItem = useBackendCanvasStore((s) => s.activeConfigItem);
+  const selectedHookId = activeConfigItem?.selectedHookId;
+  const [expandedId, setExpandedId] = useState<string | null>(() =>
+    selectedHookId && localHooks.some((h) => h.id === selectedHookId)
+      ? selectedHookId
+      : null,
+  );
+  const sectionRef = React.useRef<HTMLDivElement>(null);
   const customTypeMap = React.useMemo(() => buildCustomTypeMap(allNodes), [allNodes]);
+
+  const lastSelectionRef = React.useRef<{
+    activeConfigItem: typeof activeConfigItem;
+    pageNodeId: string;
+  }>({ activeConfigItem, pageNodeId: pageNode.id });
+
+  React.useEffect(() => {
+    if (selectedHookId && localHooks.some((h) => h.id === selectedHookId)) {
+      sectionRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [activeConfigItem, selectedHookId]);
+
+  React.useEffect(() => {
+    const prev = lastSelectionRef.current;
+    const configChanged = prev.activeConfigItem !== activeConfigItem;
+    const pageChanged = prev.pageNodeId !== pageNode.id;
+    lastSelectionRef.current = { activeConfigItem, pageNodeId: pageNode.id };
+
+    if (!configChanged && !pageChanged) return;
+
+    if (selectedHookId && localHooks.some((h) => h.id === selectedHookId)) {
+      setExpandedId(selectedHookId);
+    } else if (pageChanged) {
+      setExpandedId(null);
+    }
+  }, [activeConfigItem, selectedHookId, pageNode.id, localHooks]);
 
   const suggestedDeps = React.useMemo(() => {
     const names = new Set<string>();
@@ -207,7 +240,7 @@ export const WebPageLocalHooksSection: React.FC<WebPageLocalHooksSectionProps> =
   };
 
   return (
-    <div className="space-y-3 rounded-lg border border-border/70 p-3">
+    <div ref={sectionRef} className="space-y-3 rounded-lg border border-border/70 p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Anchor size={14} className="text-cyan-500" />
