@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
-import { render, fireEvent } from "@testing-library/react";
-import { HookItemEditor } from "../HookConfig";
+import { render, fireEvent, act } from "@testing-library/react";
+import { HookConfig, HookItemEditor } from "../HookConfig";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import type { BackendNode, HookItem } from "@workspace/canvas/types";
 
@@ -137,5 +137,104 @@ describe("HookItemEditor initial-value type validation", () => {
         initialValue: '"hello"',
       }),
     );
+  });
+});
+
+describe("HookConfig active hook selection", () => {
+  beforeEach(() => {
+    useBackendCanvasStore.setState({
+      nodes: [
+        {
+          id: "app-1",
+          type: "webApp",
+          position: { x: 0, y: 0 },
+          fractionalIndex: "a0",
+          data: {
+            label: "Web App",
+            appName: "WebApp",
+            zones: [{ id: "z-1", name: "Main" }],
+          },
+        } as BackendNode,
+        {
+          id: "hook-node-1",
+          type: "hook",
+          position: { x: 0, y: 0 },
+          fractionalIndex: "a1",
+          data: {
+            label: "App Hooks",
+            scope: "app",
+            targetWebAppId: "app-1",
+            reactHooks: [
+              {
+                id: "h-1",
+                name: "firstState",
+                setterName: "setFirstState",
+                hookType: "useState",
+                valueType: "string",
+                initialValue: '""',
+              },
+              {
+                id: "h-2",
+                name: "secondState",
+                setterName: "setSecondState",
+                hookType: "useState",
+                valueType: "string",
+                initialValue: "",
+              },
+            ],
+          },
+        } as BackendNode,
+      ],
+      edges: [],
+      endpoints: [],
+      activeConfigItem: {
+        id: "hook-node-1",
+        nodeId: "hook-node-1",
+        type: "hook",
+        selectedHookId: "h-1",
+      },
+    });
+  });
+
+  it("keeps newly selected hook tab active when typing in its initial value field", () => {
+    const { getByRole, getByPlaceholderText, queryByDisplayValue } = render(
+      <HookConfig id="hook-node-1" nodeId="hook-node-1" selectedHookId="h-1" />,
+    );
+
+    expect(queryByDisplayValue("setFirstState")).toBeTruthy();
+
+    fireEvent.click(getByRole("button", { name: "secondState" }));
+    expect(queryByDisplayValue("setSecondState")).toBeTruthy();
+    expect(queryByDisplayValue("setFirstState")).toBeNull();
+
+    const initInput = getByPlaceholderText('""') as HTMLInputElement;
+    fireEvent.change(initInput, { target: { value: '"ok"' } });
+
+    expect(queryByDisplayValue("setSecondState")).toBeTruthy();
+    expect(queryByDisplayValue("setFirstState")).toBeNull();
+    expect((getByPlaceholderText('""') as HTMLInputElement).value).toBe('"ok"');
+  });
+
+  it("re-selects hook when activeConfigItem updates from canvas click", () => {
+    const { getByRole, queryByDisplayValue } = render(
+      <HookConfig id="hook-node-1" nodeId="hook-node-1" selectedHookId="h-1" />,
+    );
+
+    fireEvent.click(getByRole("button", { name: "secondState" }));
+    expect(queryByDisplayValue("setSecondState")).toBeTruthy();
+
+    act(() => {
+      useBackendCanvasStore.setState({
+        activeConfigItem: {
+          id: "hook-node-1",
+          nodeId: "hook-node-1",
+          type: "hook",
+          selectedHookId: "h-1",
+        },
+      });
+    });
+
+    expect(queryByDisplayValue("setFirstState")).toBeTruthy();
+    expect(queryByDisplayValue("setSecondState")).toBeNull();
   });
 });
