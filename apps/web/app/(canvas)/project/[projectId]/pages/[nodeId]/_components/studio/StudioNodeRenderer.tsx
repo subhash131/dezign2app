@@ -321,7 +321,7 @@ export function StudioNodeRenderer({
   if (
     hasPreviewCondition &&
     !evaluateVisibilityRule(node.visibilityRule, previewStateValues, {
-      defaultWhenUnset: true,
+      defaultWhenUnset: !devicePreview,
     })
   ) {
     return null;

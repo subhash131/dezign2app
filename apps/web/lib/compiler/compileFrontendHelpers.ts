@@ -214,8 +214,25 @@ function normalizeProviderSymbols(hook: HookItem): {
 }
 
 function defaultLiteralForType(type?: string, initialValue?: string): string {
-  if (initialValue !== undefined && initialValue.trim() !== "") return initialValue.trim();
   const lower = (type || "string").trim().toLowerCase();
+  if (initialValue !== undefined && initialValue.trim() !== "") {
+    const trimmed = initialValue.trim();
+    const isStringType = ["string", "text", "uuid", "date", "datetime"].includes(lower);
+    if (isStringType) {
+      const isQuoted =
+        (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+        (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+        (trimmed.startsWith("`") && trimmed.endsWith("`"));
+      const isSpecialOrCall =
+        trimmed === "null" ||
+        trimmed === "undefined" ||
+        /^[A-Za-z_$][A-Za-z0-9_$.]*\s*\(/.test(trimmed);
+      if (!isQuoted && !isSpecialOrCall) {
+        return JSON.stringify(trimmed);
+      }
+    }
+    return trimmed;
+  }
   if (["number", "int", "integer", "float", "double"].includes(lower)) return "0";
   if (["boolean", "bool"].includes(lower)) return "false";
   if (lower.endsWith("[]") || lower === "array") return "[]";

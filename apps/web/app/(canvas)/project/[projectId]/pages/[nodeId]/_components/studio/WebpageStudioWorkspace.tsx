@@ -32,6 +32,7 @@ import { ResizableStudioSidebar } from "./workspace/ResizableStudioSidebar";
 import { StudioWorkspaceToolbar } from "./workspace/StudioWorkspaceToolbar";
 import { DevicePreviewToolbar } from "./workspace/DevicePreviewToolbar";
 import { useStudioPreviewState } from "./workspace/useStudioPreviewState";
+import { useStudioPreviewRuntime } from "./workspace/useStudioPreviewRuntime";
 import { useStudioPersistence } from "./workspace/useStudioPersistence";
 import { useStudioTreeMutations } from "./workspace/useStudioTreeMutations";
 import { useStudioCompilerSync } from "./workspace/useStudioCompilerSync";
@@ -329,6 +330,18 @@ export function WebpageStudioWorkspace({
     [appRouterEntries],
   );
 
+  const previewRuntime = useStudioPreviewRuntime({
+    activeTargetNode,
+    studioRoot,
+    sections: activeSections,
+    allNodes: effectiveAllNodes,
+    endpoints,
+    devicePreview: preview.devicePreview,
+    previewStateValues: preview.previewStateValues,
+    setPreviewStateValues: preview.setPreviewStateValues,
+    onNavigateRoute: handleNavigateRoute,
+  });
+
   useStudioKeyboardShortcuts({
     selectedNode,
     selectedNodeIds,
@@ -493,6 +506,7 @@ export function WebpageStudioWorkspace({
           pageTitle={pageTitle}
           pageUrl={pageUrl}
           previewStateValues={preview.previewStateValues}
+          previewRuntime={previewRuntime}
           activeDrag={activeDrag}
           onActiveDragChange={setActiveDrag}
           onReplayMotion={() => preview.setMotionReplayKey((k) => k + 1)}

@@ -832,5 +832,14 @@ describe("Frontend Hooks Compilation", () => {
     });
     expect(decl.symbolName).toBe("email");
     expect(decl.lines.join("\n")).toContain('const [email, setEmail] = useState<string>("");');
+
+    const unquoted = generateHookDeclarationLines({
+      id: "hk-demo-mail",
+      name: "email",
+      hookType: "useState",
+      valueType: "string",
+      initialValue: "demo mail",
+    });
+    expect(unquoted.lines.join("\n")).toContain('const [email, setEmail] = useState<string>("demo mail");');
   });
 });

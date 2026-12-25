@@ -24,6 +24,7 @@ import {
   StudioOverlayKindContext,
   StudioOverlayPortalContext,
   StudioPopoverContext,
+  StudioPreviewRuntimeContext,
   StudioPreviewThemeContext,
   StudioAccordionContext,
   StudioCollapsibleContext,
@@ -100,12 +101,15 @@ export function StudioBrickRenderer({
   const overlayKind = overlayCtx?.kind;
   const overlayInPortal = overlayCtx?.inPortal;
   const previewTheme = React.useContext(StudioPreviewThemeContext);
+  const previewRuntime = React.useContext(StudioPreviewRuntimeContext);
+  const activeRuntime = devicePreview ? previewRuntime : null;
   const overlayPortalContainer = React.useContext(StudioOverlayPortalContext);
   const source: StudioComponentNode | SectionComponentBinding = studioNode ?? binding;
   const labelPrev = resolvePreviewBinding(
     source,
     "label",
     binding.label || binding.name || binding.componentType,
+    activeRuntime,
   );
   const labelText = labelPrev.text;
   const isButtonComponent = binding.componentType === "button";
@@ -217,6 +221,7 @@ export function StudioBrickRenderer({
     fillSidebarWidth,
     disableSidebarWidthTransition,
     previewTheme,
+    previewRuntime: activeRuntime,
     inPopoverContext,
     tabsContext,
     accordionContext,
@@ -243,9 +248,19 @@ export function StudioBrickRenderer({
     renderDisplayBrick(ctx);
 
   const extraProps = binding.propMappings?.extraProps || {};
+  const dynamicExtraClass =
+    activeRuntime && extraProps.className?.mode === "store_var" && extraProps.className.value
+      ? String(
+          activeRuntime.getStateValue(
+            extraProps.className.value,
+            extraProps.className.storeName,
+          ) ?? "",
+        )
+      : "";
   const extraClassName = [
     binding.style?.customClassName,
     extraProps.className?.mode === "inline" ? extraProps.className.value : "",
+    dynamicExtraClass,
   ]
     .map((s) => (s || "").trim())
     .filter(Boolean)

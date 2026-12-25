@@ -52,7 +52,11 @@ import {
 import { StudioNodeRenderer } from "./StudioNodeRenderer";
 import { StudioOverlaySubArtboard } from "./StudioOverlaySubArtboard";
 import { StudioPreviewThemeContext } from "./StudioBrickRenderer";
-import { StudioOverlayPortalContext } from "./bricks/brickRendererTypes";
+import {
+  StudioOverlayPortalContext,
+  StudioPreviewRuntimeContext,
+  type StudioPreviewRuntimeContextValue,
+} from "./bricks/brickRendererTypes";
 import { StudioEditorOverlay } from "./StudioEditorOverlay";
 import {
   HoveredOverlayTarget,
@@ -107,6 +111,7 @@ export interface StudioDesignStageProps {
   pageUrl?: string;
   showInlineSelection?: boolean;
   previewStateValues?: Record<string, unknown>;
+  previewRuntime?: StudioPreviewRuntimeContextValue | null;
   activeDrag?: ActiveStudioDrag | null;
   onActiveDragChange?: (drag: ActiveStudioDrag | null) => void;
   onReplayMotion?: () => void;
@@ -186,6 +191,7 @@ export function StudioDesignStage({
   pageUrl = "http://localhost:3000/",
   showInlineSelection: showInlineSelectionProp,
   previewStateValues,
+  previewRuntime = null,
   activeDrag: activeDragProp,
   onActiveDragChange,
   onReplayMotion,
@@ -1554,6 +1560,7 @@ export function StudioDesignStage({
 
   return (
     <StudioPreviewThemeContext.Provider value={{ darkPreview, themeStyle }}>
+      <StudioPreviewRuntimeContext.Provider value={previewRuntime}>
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#111113]">
         {/* Next.js App Router Segment Breadcrumb + Stage Controls */}
         <div className="px-3 py-1.5 border-b border-white/10 bg-[#18181b] flex flex-wrap items-center justify-between gap-2 shrink-0 select-none">
@@ -1949,6 +1956,7 @@ export function StudioDesignStage({
           </div>
         </StudioOverlayPortalContext.Provider>
       </div>
+      </StudioPreviewRuntimeContext.Provider>
     </StudioPreviewThemeContext.Provider>
   );
 }
