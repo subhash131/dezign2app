@@ -445,6 +445,11 @@ export function useStudioPersistence({
     const studioDoc = studioDocsMap[targetId];
     if (!studioDoc?.studioRoot) return;
 
+    // Wait for our pending Studio -> WebPageNode projection flush before reconciling external sections
+    if (patchSectionsTimerRef.current !== null) {
+      return;
+    }
+
     // Skip when the sections change was caused by our own Studio -> WebPageNode projection
     if (lastProjectedSignatureByTargetRef.current[targetId] === incomingSig) {
       return;

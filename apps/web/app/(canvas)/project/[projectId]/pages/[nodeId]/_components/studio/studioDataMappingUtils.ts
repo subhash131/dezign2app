@@ -544,7 +544,7 @@ export function buildUnbindStateFromElementPatch(
       patch: {
         propMappings: {
           ...(node.propMappings || {}),
-          extraProps: curExtra,
+          extraProps: Object.keys(curExtra).length > 0 ? curExtra : undefined,
         },
       },
     };
@@ -558,15 +558,39 @@ export function buildUnbindStateFromElementPatch(
     delete nextBindings[propKey];
 
     const patch: Partial<StudioComponentNode> = {
-      bindings: nextBindings,
+      bindings: Object.keys(nextBindings).length > 0 ? nextBindings : undefined,
     };
     if (desc?.twoWay || propKey === "rows" || propKey === "messages") {
       patch.valueStateName = undefined;
+      patch.valueStateId = undefined;
       patch.valueSourceType = undefined;
       patch.valueStoreName = undefined;
+      if (
+        node.propMappings &&
+        (node.propMappings.valueBinding !== undefined ||
+          node.propMappings.checkedBinding !== undefined ||
+          node.propMappings.progressValueBinding !== undefined)
+      ) {
+        patch.propMappings = {
+          ...node.propMappings,
+          valueBinding: undefined,
+          valueStoreName: undefined,
+          checkedBinding: undefined,
+          checkedStoreName: undefined,
+          progressValueBinding: undefined,
+          progressValueStoreName: undefined,
+        };
+      }
     } else if (propKey === "disabled") {
       patch.disabledStateName = undefined;
       patch.disabledStoreName = undefined;
+      if (node.propMappings?.disabledBinding !== undefined) {
+        patch.propMappings = {
+          ...node.propMappings,
+          disabledBinding: undefined,
+          disabledStoreName: undefined,
+        };
+      }
     } else if (propKey === "loading") {
       patch.loadingStateName = undefined;
       patch.loadingStoreName = undefined;
@@ -635,7 +659,10 @@ export function buildBindActionToElementPatch(
       },
     };
     const patch: Partial<StudioComponentNode> = {
-      eventBindings: nextEventBindings,
+      eventBindings:
+        Object.keys(nextEventBindings).length > 0
+          ? nextEventBindings
+          : undefined,
     };
     if (evName === "click" || evName === "submit" || evName === "change") {
       patch.actionId = act.id;
@@ -697,7 +724,10 @@ export function buildUnbindActionFromElementPatch(
       }
     }
     const patch: Partial<StudioComponentNode> = {
-      eventBindings: nextEventBindings,
+      eventBindings:
+        Object.keys(nextEventBindings).length > 0
+          ? nextEventBindings
+          : undefined,
     };
     if (
       node.actionId === actId &&

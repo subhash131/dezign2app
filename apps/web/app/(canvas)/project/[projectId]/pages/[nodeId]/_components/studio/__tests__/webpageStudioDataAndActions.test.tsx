@@ -2,7 +2,10 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import {
+  buildStudioDocsMap,
   deleteStudioNode,
+  flattenStudioTreeToRecords,
+  hydrateStudioTreeFromRecords,
   unwrapStudioFrame,
   type StudioFrameNode,
 } from "@workspace/canvas";
@@ -719,5 +722,200 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
 
     expect(within(rightSidebar).getByText("AuthStore")).toBeInTheDocument();
     expect(within(rightSidebar).getByText("token")).toBeInTheDocument();
+  });
+
+  it("permanently removes state mappings on top-level and slotted elements without resurrecting on DB round-trip", () => {
+    mockSyncPageStudioNodes.mockClear();
+
+    const studioRoot: StudioFrameNode = {
+      id: "root",
+      nodeType: "frame",
+      name: "Login",
+      label: "Login",
+      layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+      frameLayout: {
+        display: "stack-v",
+        gap: 16,
+        wrap: false,
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+        alignItems: "stretch",
+        justifyContent: "start",
+      },
+      children: [
+        {
+          id: "sec-login",
+          nodeType: "frame",
+          name: "Login Form",
+          label: "Login Form",
+          sectionId: "sec-auth",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: {
+            display: "stack-v",
+            gap: 12,
+            wrap: false,
+            padding: { top: 16, right: 16, bottom: 16, left: 16 },
+            alignItems: "stretch",
+            justifyContent: "start",
+          },
+          children: [
+            {
+              id: "input-email",
+              nodeType: "component",
+              componentType: "input",
+              name: "Input",
+              label: "Input",
+              valueStateName: "email",
+              valueSourceType: "local",
+              bindings: {
+                value: { kind: "state", stateName: "email", sourceType: "local" },
+              },
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            },
+            {
+              id: "ig-search",
+              nodeType: "component",
+              componentType: "input-group",
+              name: "Input-group",
+              label: "Input-group",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              slots: {
+                parts: {
+                  id: "ig-parts",
+                  nodeType: "frame",
+                  name: "Parts",
+                  layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                  frameLayout: {
+                    display: "stack-h",
+                    gap: 8,
+                    wrap: false,
+                    padding: { top: 0, right: 0, bottom: 0, left: 0 },
+                    alignItems: "center",
+                    justifyContent: "start",
+                  },
+                  children: [
+                    {
+                      id: "ig-input",
+                      nodeType: "component",
+                      componentType: "input-group-input",
+                      name: "Search...",
+                      label: "Search...",
+                      valueStateName: "email",
+                      valueSourceType: "local",
+                      bindings: {
+                        value: {
+                          kind: "state",
+                          stateName: "email",
+                          sourceType: "local",
+                        },
+                      },
+                      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const pageNode: BackendNode = {
+      id: "page-unbind-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Login",
+        studioSchemaVersion: 2,
+        studioRoot,
+        sections: [
+          {
+            id: "sec-auth",
+            name: "Login Form",
+            renderMode: "client",
+            loadStrategy: "eager",
+            localHooks: [{ id: "hk-1", name: "email", hookType: "useState" }],
+            stateObjects: [],
+            actions: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+    useBackendCanvasStore.setState({
+      nodes: [pageNode],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+
+    render(
+      <WebpageStudioWorkspace
+        projectId="proj-1"
+        projectName="Test"
+        pageNode={pageNode}
+        webAppNode={null}
+        allNodes={[pageNode]}
+        allEdges={[]}
+        outputDir=""
+      />,
+    );
+
+    const rightSidebar = screen.getByTestId("studio-right-sidebar");
+    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+
+    expect(within(rightSidebar).getByText("Mapping (2)")).toBeInTheDocument();
+
+    fireEvent.click(
+      within(rightSidebar).getByLabelText("Remove value mapping on Input"),
+    );
+    fireEvent.click(
+      within(rightSidebar).getByLabelText("Remove value mapping on Search..."),
+    );
+
+    expect(within(rightSidebar).queryByText("Mapping (2)")).toBeNull();
+    expect(within(rightSidebar).queryByText("Mapping (1)")).toBeNull();
+
+    const lastSyncArgs =
+      mockSyncPageStudioNodes.mock.calls[
+        mockSyncPageStudioNodes.mock.calls.length - 1
+      ]?.[0];
+    expect(lastSyncArgs).toBeDefined();
+
+    // Verify synced records omit cleared binding fields and rehydration preserves unbinding
+    const syncedInput = lastSyncArgs.nodes.find(
+      (n: { nodeId: string }) => n.nodeId === "input-email",
+    );
+    const syncedSlotInput = lastSyncArgs.nodes.find(
+      (n: { nodeId: string }) => n.nodeId === "ig-input",
+    );
+    expect(syncedInput?.valueStateName).toBeUndefined();
+    expect(syncedInput?.bindings).toBeUndefined();
+    expect(syncedSlotInput?.valueStateName).toBeUndefined();
+    expect(syncedSlotInput?.bindings).toBeUndefined();
+
+    const rehydratedDocs = buildStudioDocsMap(
+      [
+        {
+          nodeId: pageNode.id,
+          docType: "page",
+          studioSchemaVersion: 2,
+          updatedAt: Date.now() + 1000,
+        },
+      ],
+      flattenStudioTreeToRecords(
+        pageNode.id,
+        hydrateStudioTreeFromRecords(lastSyncArgs.nodes)!,
+      ),
+    );
+    const rehydratedTree = rehydratedDocs[pageNode.id]?.studioRoot;
+    expect(rehydratedTree).toBeDefined();
+    const rehydratedSec = rehydratedTree!.children[0] as StudioFrameNode;
+    const rehydratedInput = rehydratedSec.children[0] as {
+      valueStateName?: string;
+      bindings?: unknown;
+    };
+    expect(rehydratedInput.valueStateName).toBeUndefined();
+    expect(rehydratedInput.bindings).toBeUndefined();
   });
 });
