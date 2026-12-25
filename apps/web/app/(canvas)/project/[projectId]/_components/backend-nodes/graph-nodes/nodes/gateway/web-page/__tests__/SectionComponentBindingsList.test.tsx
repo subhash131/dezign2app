@@ -6,11 +6,17 @@ import type { BackendNode } from "@/types/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { SectionComponentBindingsList } from "../SectionComponentBindingsList";
 import { StudioComponentInspectorSection } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/web-page-component-config/StudioComponentInspectorSection";
+import { SectionComponentBindingsTab } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/web-page-section-config/SectionComponentBindingsTab";
 
 const mockPush = vi.fn();
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush }),
+}));
+
+vi.mock("convex/react", () => ({
+  useQuery: () => undefined,
+  useMutation: () => vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("@xyflow/react", () => ({
@@ -38,7 +44,7 @@ describe("SectionComponentBindingsList (read-only stacked view) & StudioComponen
     });
   });
 
-  it("renders read-only stacked components & nested elements without mutating buttons and opens sidebar with selectedElementId", () => {
+  it("renders stacked components & nested elements without mutating buttons and opens sidebar via row click or row/element gear buttons", () => {
     const section: PageSection = {
       id: "sec-1",
       name: "Main",
@@ -91,14 +97,22 @@ describe("SectionComponentBindingsList (read-only stacked view) & StudioComponen
 
     render(<SectionComponentBindingsList nodeId="page-1" section={section} />);
 
-    // Read-only: no add, generate, rename, play, gear, Studio, or delete buttons
+    // Read-only: no add, generate, rename, play, Studio, or delete buttons
     expect(screen.queryByTitle("Add a UI component")).toBeNull();
     expect(screen.queryByTitle(/Auto-generate form/i)).toBeNull();
     expect(screen.queryByTitle("Rename component")).toBeNull();
     expect(screen.queryByTitle("Simulate action flow")).toBeNull();
-    expect(screen.queryByTitle("Configure component properties")).toBeNull();
     expect(screen.queryByTitle("Delete component mapping")).toBeNull();
     expect(screen.queryByTitle("Edit in Webpage Studio")).toBeNull();
+
+    // Header gear opens section sidebar on UI Bind ("components") tab
+    fireEvent.click(screen.getByTitle("Configure UI components & bindings"));
+    expect(useBackendCanvasStore.getState().activeConfigItem).toEqual({
+      type: "pageSection",
+      id: "sec-1",
+      nodeId: "page-1",
+      initialTab: "components",
+    });
 
     // Standalone and nested elements are shown in stacked view
     expect(screen.getByText("Input")).toBeTruthy();
@@ -115,7 +129,26 @@ describe("SectionComponentBindingsList (read-only stacked view) & StudioComponen
     expect(nestedEmailHandle.parentElement?.className).toContain("relative");
     expect(nestedEmailHandle.parentElement?.parentElement?.className).not.toContain("pl-4");
 
-    // Clicking standalone component opens sectionComponent without selectedElementId
+    // Clicking standalone component gear opens sectionComponent without selectedElementId
+    fireEvent.click(screen.getByLabelText("Configure Input"));
+    expect(useBackendCanvasStore.getState().activeConfigItem).toEqual({
+      type: "sectionComponent",
+      id: "comp-input",
+      nodeId: "page-1",
+      sectionId: "sec-1",
+    });
+
+    // Clicking nested element gear opens sectionComponent with selectedElementId
+    fireEvent.click(screen.getByLabelText("Configure SubmitBtn"));
+    expect(useBackendCanvasStore.getState().activeConfigItem).toEqual({
+      type: "sectionComponent",
+      id: "group-1",
+      nodeId: "page-1",
+      sectionId: "sec-1",
+      selectedElementId: "el-submit",
+    });
+
+    // Clicking standalone component row still opens sectionComponent without selectedElementId
     fireEvent.click(screen.getByText("Input"));
     expect(useBackendCanvasStore.getState().activeConfigItem).toEqual({
       type: "sectionComponent",
@@ -124,14 +157,14 @@ describe("SectionComponentBindingsList (read-only stacked view) & StudioComponen
       sectionId: "sec-1",
     });
 
-    // Clicking nested element opens sectionComponent with selectedElementId
-    fireEvent.click(screen.getByText("SubmitBtn"));
+    // Clicking nested element row still opens sectionComponent with selectedElementId
+    fireEvent.click(screen.getByText("EmailField"));
     expect(useBackendCanvasStore.getState().activeConfigItem).toEqual({
       type: "sectionComponent",
       id: "group-1",
       nodeId: "page-1",
       sectionId: "sec-1",
-      selectedElementId: "el-submit",
+      selectedElementId: "el-email",
     });
   });
 
@@ -238,5 +271,73 @@ describe("SectionComponentBindingsList (read-only stacked view) & StudioComponen
       name: "EmailInput",
       label: "EmailInput",
     });
+  });
+
+  it("renders full section UI preview and prop mapping inside SectionComponentBindingsTab and inspects selected elements", () => {
+    const section: PageSection = {
+      id: "sec-1",
+      name: "Main",
+      renderMode: "client",
+      loadStrategy: "eager",
+      actions: [],
+      stateObjects: [],
+      componentBindings: [
+        {
+          id: "comp-input",
+          name: "EmailInput",
+          label: "EmailInput",
+          componentType: "input",
+          valueStateName: "email",
+        },
+        {
+          id: "comp-btn",
+          name: "SubmitButton",
+          label: "SubmitButton",
+          componentType: "button",
+        },
+      ],
+    };
+
+    const pageNode: BackendNode = {
+      id: "page-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "LoginPage",
+        sections: [section],
+      },
+    };
+
+    useBackendCanvasStore.setState({
+      projectId: "proj-1",
+      nodes: [pageNode],
+      edges: [],
+      activeConfigItem: { type: "pageSection", id: "sec-1", nodeId: "page-1", initialTab: "components" },
+    });
+
+    render(
+      <SectionComponentBindingsTab
+        nodeId="page-1"
+        section={section}
+        onUpdateSection={vi.fn()}
+      />,
+    );
+
+    // Full section UI preview & Elements tree are rendered inline without breadcrumbs
+    expect(screen.queryByText("Back to Section")).toBeNull();
+    expect(screen.getByText("Studio Preview")).toBeTruthy();
+    expect(screen.getByText("Elements")).toBeTruthy();
+
+    // Both components from the section appear in the full section preview/elements tree,
+    // and the first component's prop mappings are shown immediately
+    expect(document.querySelector('[data-node-id="comp-input"]')).toBeTruthy();
+    expect(document.querySelector('[data-node-id="comp-btn"]')).toBeTruthy();
+    expect(screen.getByText("Populate Fake Data")).toBeTruthy();
+
+    // Clicking SubmitButton in the full section preview selects it for prop mapping inspection
+    const submitPreviewEl = document.querySelector('[data-node-id="comp-btn"]') as HTMLElement;
+    fireEvent.click(submitPreviewEl);
+    expect(document.querySelector('[data-node-id="comp-btn"] .ring-violet-500')).toBeTruthy();
   });
 });

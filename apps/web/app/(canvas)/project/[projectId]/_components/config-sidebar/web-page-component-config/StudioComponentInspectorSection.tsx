@@ -63,6 +63,7 @@ export interface StudioComponentInspectorSectionProps {
   onNavigateBack: () => void;
   onNavigateToPage: () => void;
   onNavigateToSection: () => void;
+  embedded?: boolean;
 }
 
 function hasStudioNodeBindings(node: StudioNode): boolean {
@@ -92,6 +93,7 @@ export const StudioComponentInspectorSection: React.FC<StudioComponentInspectorS
   onNavigateBack,
   onNavigateToPage,
   onNavigateToSection,
+  embedded = false,
 }) => {
   const router = useRouter();
 
@@ -413,18 +415,20 @@ export const StudioComponentInspectorSection: React.FC<StudioComponentInspectorS
   const displayLabel = targetStudioNode.label || targetStudioNode.name || "Component";
 
   return (
-    <div className="flex flex-col gap-4 font-sans text-foreground pb-12">
+    <div className={cn("flex flex-col gap-4 font-sans text-foreground", !embedded && "pb-12")}>
       {/* 1. Breadcrumbs Header */}
-      <ComponentBreadcrumbsHeader
-        pageLabel={effectivePageNode.data?.label || "Page"}
-        sectionId={targetSection?.id}
-        sectionName={targetSection?.name}
-        displayLabel={displayLabel}
-        nodeId={nodeId}
-        onNavigateBack={onNavigateBack}
-        onNavigateToPage={onNavigateToPage}
-        onNavigateToSection={onNavigateToSection}
-      />
+      {!embedded && (
+        <ComponentBreadcrumbsHeader
+          pageLabel={effectivePageNode.data?.label || "Page"}
+          sectionId={targetSection?.id}
+          sectionName={targetSection?.name}
+          displayLabel={displayLabel}
+          nodeId={nodeId}
+          onNavigateBack={onNavigateBack}
+          onNavigateToPage={onNavigateToPage}
+          onNavigateToSection={onNavigateToSection}
+        />
+      )}
 
       {/* 2. Exact Live Studio Component Preview */}
       <div className="rounded-xl border border-border/70 bg-card overflow-hidden">
@@ -457,7 +461,10 @@ export const StudioComponentInspectorSection: React.FC<StudioComponentInspectorS
         <StudioPreviewThemeContext.Provider value={{ darkPreview: false, themeStyle }}>
           <div
             style={themeStyle}
-            className="p-4 pt-6 bg-background text-foreground overflow-auto max-h-[260px] flex items-start justify-start"
+            className={cn(
+              "p-4 pt-6 bg-background text-foreground overflow-auto flex items-start justify-start",
+              embedded ? "max-h-[340px]" : "max-h-[260px]",
+            )}
           >
             <div className="w-full min-w-0">
               <StudioNodeRenderer

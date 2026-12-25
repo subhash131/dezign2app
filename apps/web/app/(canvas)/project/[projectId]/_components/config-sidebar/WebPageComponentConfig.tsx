@@ -29,6 +29,7 @@ import {
   formatVisibilityRuleBadge,
   isSidebarStudioNode,
   projectStudioTreeToSectionBindings,
+  reconcileSectionsWithStudioTree,
   sanitizeSidebarStudioNode,
   updateStudioNodeById,
 } from "@workspace/canvas";
@@ -81,10 +82,61 @@ import { Sparkles } from "lucide-react";
 export { toPascalCase };
 
 export interface WebPageComponentConfigProps {
-  id: string; // Component binding ID
+  id: string; // Component binding ID (or section ID when sectionMode is true)
   nodeId: string; // WebPageNode ID
   sectionId?: string; // Section ID
   initialElementId?: string; // Optional nested Studio element ID
+  embedded?: boolean;
+  sectionMode?: boolean;
+}
+
+function findStudioSectionFrame(
+  root: StudioFrameNode,
+  targetSectionId: string,
+  sections: readonly PageSection[],
+): StudioFrameNode {
+  const findBySectionId = (frame: StudioFrameNode): StudioFrameNode | null => {
+    if (frame.sectionId === targetSectionId) return frame;
+    for (const child of frame.children) {
+      if (child.nodeType === "frame") {
+        const found = findBySectionId(child);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+
+  const explicit = findBySectionId(root);
+  if (explicit) return explicit;
+
+  const sec = sections.find((s) => s.id === targetSectionId);
+  const bindingIds = new Set((sec?.componentBindings || []).map((b) => b.id));
+  if (
+    (bindingIds.size > 0 && root.children.some((c) => bindingIds.has(c.id))) ||
+    sections[0]?.id === targetSectionId
+  ) {
+    return root;
+  }
+
+  return {
+    ...root,
+    id: `section-preview-${targetSectionId}`,
+    name: sec?.name || "Section",
+    label: sec?.name || "Section",
+    sectionId: targetSectionId,
+    children: root.children.filter((c) => bindingIds.has(c.id)),
+  };
+}
+
+function findFirstComponentNodeId(node: StudioNode): string | undefined {
+  if (node.nodeType === "component") return node.id;
+  if (node.nodeType === "frame") {
+    for (const child of node.children) {
+      const found = findFirstComponentNodeId(child);
+      if (found) return found;
+    }
+  }
+  return undefined;
 }
 
 const toStateRenderComponent = (val: string): StateRenderComponent => {
@@ -128,6 +180,8 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
   nodeId,
   sectionId,
   initialElementId,
+  embedded = false,
+  sectionMode = false,
 }) => {
   const parentNode = useBackendCanvasStore(
     useCallback((s) => s.nodes.find((n) => n.id === nodeId), [nodeId]),
@@ -214,15 +268,32 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
     return webApps.length === 1 ? webApps[0]! : null;
   }, [allEdges, effectiveAllNodes, nodeId]);
 
-  const studioRoot = useMemo(
+  const rawStudioRoot = useMemo(
     () => (effectivePageNode ? resolveNodeStudioRoot(effectivePageNode) : null),
     [effectivePageNode],
   );
 
-  const targetStudioNode = useMemo(
-    () => (studioRoot ? findStudioNodeById(studioRoot, id) : null),
-    [studioRoot, id],
-  );
+  const studioRoot = useMemo(() => {
+    if (!rawStudioRoot || !effectivePageNode) return rawStudioRoot;
+    if (!sectionMode) return rawStudioRoot;
+    const effectiveSecs: PageSection[] = Array.isArray(effectivePageNode.data?.sections)
+      ? effectivePageNode.data.sections
+      : [];
+    return reconcileSectionsWithStudioTree(rawStudioRoot, effectiveSecs, {
+      isLayout: isLayoutPageNode(effectivePageNode),
+    });
+  }, [rawStudioRoot, effectivePageNode, sectionMode]);
+
+  const targetStudioNode = useMemo(() => {
+    if (!studioRoot) return null;
+    if (sectionMode) {
+      const effectiveSecs: PageSection[] = Array.isArray(effectivePageNode?.data?.sections)
+        ? effectivePageNode!.data.sections
+        : [];
+      return findStudioSectionFrame(studioRoot, sectionId || id, effectiveSecs);
+    }
+    return findStudioNodeById(studioRoot, id);
+  }, [studioRoot, sectionMode, effectivePageNode, sectionId, id]);
 
   const handleUpdateStudioNode = useCallback(
     (targetNodeId: string, patch: Partial<StudioNode>) => {
@@ -1104,9 +1175,11 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         sections: updatedSections,
       },
     });
-    setActiveConfigItem(null);
+    if (!embedded) {
+      setActiveConfigItem(null);
+    }
     toast.success(`Removed <${displayLabel} /> component`);
-  }, [targetSection, id, sections, updateNode, nodeId, setActiveConfigItem, displayLabel]);
+  }, [targetSection, id, sections, updateNode, nodeId, setActiveConfigItem, displayLabel, embedded]);
 
   const handleDeleteElement = useCallback(
     (elId: string) => {
@@ -2298,13 +2371,16 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
       )?.id ||
       effectivePageNode.data?.sections?.[0]?.id;
 
+    const resolvedInitialElementId =
+      initialElementId || (sectionMode ? findFirstComponentNodeId(targetStudioNode) : undefined);
+
     return (
       <StudioComponentInspectorSection
         projectId={projectId}
-        componentId={id}
+        componentId={targetStudioNode.id}
         nodeId={nodeId}
         sectionId={fallbackSecId}
-        initialElementId={initialElementId}
+        initialElementId={resolvedInitialElementId}
         studioRoot={studioRoot}
         targetStudioNode={targetStudioNode}
         effectivePageNode={effectivePageNode}
@@ -2326,6 +2402,7 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
             ? setActiveConfigItem({ type: "pageSection", id: fallbackSecId, nodeId })
             : setActiveConfigItem({ type: "webPage", id: nodeId, nodeId })
         }
+        embedded={embedded}
       />
     );
   }
@@ -2375,37 +2452,39 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
   );
 
   return (
-    <div className="flex flex-col gap-5 font-sans text-foreground pb-12">
+    <div className={cn("flex flex-col gap-5 font-sans text-foreground", !embedded && "pb-12")}>
       {/* 1. Breadcrumbs & Header Banner */}
-      <ComponentBreadcrumbsHeader
-        pageLabel={parentNode.data?.label || "Page"}
-        sectionId={targetSection.id}
-        sectionName={targetSection.name}
-        displayLabel={displayLabel}
-        nodeId={nodeId}
-        onNavigateBack={() =>
-          setActiveConfigItem({
-            type: "pageSection",
-            id: targetSection.id,
-            nodeId,
-          })
-        }
-        onNavigateToPage={() =>
-          setActiveConfigItem({
-            type: "webPage",
-            id: nodeId,
-            nodeId,
-          })
-        }
-        onNavigateToSection={() =>
-          setActiveConfigItem({
-            type: "pageSection",
-            id: targetSection.id,
-            nodeId,
-          })
-        }
-        onDelete={handleDeleteEntireComponent}
-      />
+      {!embedded && (
+        <ComponentBreadcrumbsHeader
+          pageLabel={parentNode.data?.label || "Page"}
+          sectionId={targetSection.id}
+          sectionName={targetSection.name}
+          displayLabel={displayLabel}
+          nodeId={nodeId}
+          onNavigateBack={() =>
+            setActiveConfigItem({
+              type: "pageSection",
+              id: targetSection.id,
+              nodeId,
+            })
+          }
+          onNavigateToPage={() =>
+            setActiveConfigItem({
+              type: "webPage",
+              id: nodeId,
+              nodeId,
+            })
+          }
+          onNavigateToSection={() =>
+            setActiveConfigItem({
+              type: "pageSection",
+              id: targetSection.id,
+              nodeId,
+            })
+          }
+          onDelete={handleDeleteEntireComponent}
+        />
+      )}
 
       {/* 2. Component Identity & Naming */}
       <ComponentIdentityCard

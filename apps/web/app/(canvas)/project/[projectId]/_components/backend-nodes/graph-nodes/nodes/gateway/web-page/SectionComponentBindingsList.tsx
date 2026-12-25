@@ -19,6 +19,7 @@ import {
   PanelTop,
   MessageSquare,
   Radio,
+  Settings,
 } from "lucide-react";
 import {
   PageSection,
@@ -91,6 +92,16 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
       );
     });
   }, [componentBindings, searchQuery]);
+
+  const handleOpenSectionBindings = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setActiveConfigItem({
+      type: "pageSection",
+      id: section.id,
+      nodeId,
+      initialTab: "components",
+    });
+  };
 
   const handleOpenConfig = (
     compId: string,
@@ -211,22 +222,35 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
           )}
         </div>
 
-        {componentBindings.length > 2 && (
+        <div className="flex items-center gap-1 nodrag">
+          {componentBindings.length > 2 && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setSearchOpen(!searchOpen);
+              }}
+              className={cn(
+                "p-0.5 rounded text-muted-foreground hover:text-foreground transition-colors cursor-pointer",
+                searchOpen && "text-purple-600 dark:text-purple-400 bg-purple-500/10",
+              )}
+              title="Search components"
+            >
+              <Search size={10} />
+            </button>
+          )}
           <button
             type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setSearchOpen(!searchOpen);
-            }}
-            className={cn(
-              "p-0.5 rounded text-muted-foreground hover:text-foreground transition-colors cursor-pointer",
-              searchOpen && "text-purple-600 dark:text-purple-400 bg-purple-500/10",
-            )}
-            title="Search components"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={handleOpenSectionBindings}
+            className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors cursor-pointer"
+            title="Configure UI components & bindings"
+            aria-label="Configure UI components & bindings"
           >
-            <Search size={10} />
+            <Settings size={10} />
           </button>
-        )}
+        </div>
       </div>
 
       {/* Inline Search Bar on Canvas Node Card */}
@@ -335,38 +359,50 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                     }
                   />
                   {/* Component Identity */}
-                  <div className="flex items-center gap-1.5 min-w-0 w-full overflow-hidden pl-1">
-                    <div className="p-1 rounded bg-purple-500/10 text-purple-500 shrink-0">
-                      <Icon size={10} />
-                    </div>
-                    <span
-                      className={cn(
-                        "font-semibold truncate text-[10px] transition-colors",
-                        hasCompError
-                          ? "text-destructive"
-                          : "text-foreground group-hover:text-purple-600 dark:group-hover:text-purple-400",
+                  <div className="flex items-center justify-between gap-1.5 min-w-0 w-full pl-1">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+                      <div className="p-1 rounded bg-purple-500/10 text-purple-500 shrink-0">
+                        <Icon size={10} />
+                      </div>
+                      <span
+                        className={cn(
+                          "font-semibold truncate text-[10px] transition-colors",
+                          hasCompError
+                            ? "text-destructive"
+                            : "text-foreground group-hover:text-purple-600 dark:group-hover:text-purple-400",
+                        )}
+                      >
+                        {comp.label || comp.name || "Untitled"}
+                      </span>
+                      {hasCompError && (
+                        <AlertCircle size={10} className="text-destructive shrink-0" />
                       )}
+                      {nestedElements ? (
+                        <Badge
+                          variant="outline"
+                          className="text-[8px] px-1 py-0 h-3.5 font-mono text-purple-600 dark:text-purple-400 border-purple-500/30 shrink-0 font-semibold"
+                        >
+                          {nestedElements.length} elements
+                        </Badge>
+                      ) : (
+                        <Badge
+                          variant="secondary"
+                          className="text-[8px] px-1 py-0 h-3.5 uppercase font-mono font-normal text-muted-foreground shrink-0"
+                        >
+                          {comp.componentType}
+                        </Badge>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => handleOpenConfig(comp.id, e)}
+                      className="nodrag p-0.5 rounded text-muted-foreground/70 hover:text-foreground hover:bg-secondary opacity-70 group-hover:opacity-100 transition-all cursor-pointer shrink-0"
+                      title="Configure component properties"
+                      aria-label={`Configure ${comp.label || comp.name || "component"}`}
                     >
-                      {comp.label || comp.name || "Untitled"}
-                    </span>
-                    {hasCompError && (
-                      <AlertCircle size={10} className="text-destructive shrink-0" />
-                    )}
-                    {nestedElements ? (
-                      <Badge
-                        variant="outline"
-                        className="text-[8px] px-1 py-0 h-3.5 font-mono text-purple-600 dark:text-purple-400 border-purple-500/30 shrink-0 font-semibold"
-                      >
-                        {nestedElements.length} elements
-                      </Badge>
-                    ) : (
-                      <Badge
-                        variant="secondary"
-                        className="text-[8px] px-1 py-0 h-3.5 uppercase font-mono font-normal text-muted-foreground shrink-0"
-                      >
-                        {comp.componentType}
-                      </Badge>
-                    )}
+                      <Settings size={10} />
+                    </button>
                   </div>
 
                   {/* Single-component / top-level state & action summary */}
@@ -587,29 +623,41 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                                 : `Drag from StateStore field to map value to ${el.label || el.name || el.elementType}`
                             }
                           />
-                          <div className="flex items-center gap-1.5 min-w-0 w-full overflow-hidden">
-                            <div className="p-0.5 rounded bg-purple-500/10 text-purple-500 shrink-0">
-                              <ElIcon size={9} />
-                            </div>
-                            <span
-                              className={cn(
-                                "font-medium truncate text-[9.5px] transition-colors",
-                                hasElError
-                                  ? "text-destructive"
-                                  : "text-foreground/90 group-hover/el:text-purple-600 dark:group-hover/el:text-purple-400",
+                          <div className="flex items-center justify-between gap-1.5 min-w-0 w-full">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+                              <div className="p-0.5 rounded bg-purple-500/10 text-purple-500 shrink-0">
+                                <ElIcon size={9} />
+                              </div>
+                              <span
+                                className={cn(
+                                  "font-medium truncate text-[9.5px] transition-colors",
+                                  hasElError
+                                    ? "text-destructive"
+                                    : "text-foreground/90 group-hover/el:text-purple-600 dark:group-hover/el:text-purple-400",
+                                )}
+                              >
+                                {el.label || el.name || "Element"}
+                              </span>
+                              {hasElError && (
+                                <AlertCircle size={9} className="text-destructive shrink-0" />
                               )}
+                              <Badge
+                                variant="secondary"
+                                className="text-[7.5px] px-1 py-0 h-3.5 uppercase font-mono font-normal text-muted-foreground shrink-0"
+                              >
+                                {el.elementType}
+                              </Badge>
+                            </div>
+                            <button
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => handleOpenConfig(comp.id, e, el.id)}
+                              className="nodrag p-0.5 rounded text-muted-foreground/70 hover:text-foreground hover:bg-secondary opacity-70 group-hover/el:opacity-100 transition-all cursor-pointer shrink-0"
+                              title="Configure element properties"
+                              aria-label={`Configure ${el.label || el.name || "element"}`}
                             >
-                              {el.label || el.name || "Element"}
-                            </span>
-                            {hasElError && (
-                              <AlertCircle size={9} className="text-destructive shrink-0" />
-                            )}
-                            <Badge
-                              variant="secondary"
-                              className="text-[7.5px] px-1 py-0 h-3.5 uppercase font-mono font-normal text-muted-foreground shrink-0"
-                            >
-                              {el.elementType}
-                            </Badge>
+                              <Settings size={9} />
+                            </button>
                           </div>
                           {renderElementBindingPills(el, el.elementType)}
                         </div>
