@@ -128,6 +128,8 @@ export function resolveStudioDataAndFunctionCatalog(params: {
   sections: readonly PageSection[];
   studioRoot?: StudioFrameNode;
   appRouterEntries: AppRouterTreeEntry[];
+  /** Enclosing section ID of the currently selected Studio node (null = outside any section). */
+  targetSectionId?: string | null;
 }): StudioDataAndFunctionCatalog {
   const {
     pageNode,
@@ -137,7 +139,15 @@ export function resolveStudioDataAndFunctionCatalog(params: {
     sections,
     studioRoot,
     appRouterEntries,
+    targetSectionId,
   } = params;
+
+  const scopedSections =
+    targetSectionId === undefined
+      ? sections
+      : targetSectionId
+        ? sections.filter((s) => s.id === targetSectionId)
+        : [];
 
   const dataOptions: StudioCatalogDataOption[] = [];
   const seenDataIds = new Set<string>();
@@ -151,8 +161,8 @@ export function resolveStudioDataAndFunctionCatalog(params: {
     dataOptions.push(opt);
   };
 
-  // 1. Subscribed local states, section hooks, hookRefs, and stateObjects
-  for (const sec of sections) {
+  // 1. Section-scoped local states, section hooks, hookRefs, and subscribed stateObjects
+  for (const sec of scopedSections) {
     const secName = sec.name || "Section";
     for (const st of sec.states || []) {
       if (!st.name?.trim()) continue;
@@ -362,9 +372,9 @@ export function resolveStudioDataAndFunctionCatalog(params: {
     }
   }
 
-  // 5. Callable Actions across sections
+  // 5. Callable Actions scoped strictly to the enclosing section
   const actions: StudioCatalogActionItem[] = [];
-  for (const sec of sections) {
+  for (const sec of scopedSections) {
     const secName = sec.name || "Section";
     for (const act of sec.actions || []) {
       if (!act.id?.trim()) continue;

@@ -132,6 +132,7 @@ export function generatePageCode(
         type?: string;
         thenSteps?: unknown[];
         elseSteps?: unknown[];
+        onExecutingSteps?: unknown[];
         onSuccessSteps?: unknown[];
         onErrorSteps?: unknown[];
       };
@@ -139,6 +140,7 @@ export function generatePageCode(
         s.type === targetType ||
         hasActionStepType(s.thenSteps, targetType) ||
         hasActionStepType(s.elseSteps, targetType) ||
+        hasActionStepType(s.onExecutingSteps, targetType) ||
         hasActionStepType(s.onSuccessSteps, targetType) ||
         hasActionStepType(s.onErrorSteps, targetType)
       );

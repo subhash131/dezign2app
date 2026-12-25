@@ -67,6 +67,10 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
   const {
     input,
     setInput,
+    queuedMessages,
+    removeQueuedMessage,
+    clearQueuedMessages,
+    runQueuedMessages,
     isLoading,
     streamingStatus,
     streamingChatIds,
@@ -195,7 +199,12 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
           />
         ) : (
           <AiPanelChatView
+            sessionKey={activeSessionKey}
             messages={messages}
+            queuedMessages={queuedMessages}
+            onRemoveQueuedMessage={removeQueuedMessage}
+            onClearQueuedMessages={clearQueuedMessages}
+            onRunQueuedMessages={runQueuedMessages}
             input={input}
             setInput={setInput}
             isLoading={isLoading}

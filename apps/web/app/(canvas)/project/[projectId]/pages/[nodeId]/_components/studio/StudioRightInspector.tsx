@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import {
   DesignStyleConfig,
   PageSection,
+  RealtimeConnection,
   SectionComponentBinding,
   SectionTypeMismatch,
   StudioBreakpoint,
@@ -44,11 +45,11 @@ export interface StudioRightInspectorProps {
   sections: PageSection[];
   appRouterEntries?: AppRouterTreeEntry[];
   catalog?: StudioDataAndFunctionCatalog;
+  realtimeConnections?: RealtimeConnection[];
   typeMismatches?: SectionTypeMismatch[];
   previewStateValues?: Record<string, unknown>;
   onChangePreviewStateValue?: (stateName: string, value: unknown) => void;
   onEnsureStateSubscribed?: (opt: StudioCatalogDataOption) => void;
-  onCreateSectionAction?: (name: string, event: string) => UIEventItem | null;
   onSelectNode?: (nodeId: string, options?: { toggle?: boolean }) => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
   onDeleteNode: (nodeId: string) => void;
@@ -59,6 +60,7 @@ export interface StudioRightInspectorProps {
   onUnwrapFrame: (frameId: string) => void;
   onOpenOverlayArtboard: (nodeId: string) => void;
   onSaveAsCustomComponent: (binding: SectionComponentBinding) => void;
+  requestedTab?: { tab: InspectorTab; version: number };
   className?: string;
 }
 
@@ -71,11 +73,11 @@ export function StudioRightInspector({
   sections,
   appRouterEntries = [],
   catalog,
+  realtimeConnections = [],
   typeMismatches = [],
   previewStateValues,
   onChangePreviewStateValue,
   onEnsureStateSubscribed,
-  onCreateSectionAction,
   onSelectNode,
   onUpdateNode,
   onDeleteNode,
@@ -86,9 +88,19 @@ export function StudioRightInspector({
   onUnwrapFrame,
   onOpenOverlayArtboard,
   onSaveAsCustomComponent,
+  requestedTab,
   className,
 }: StudioRightInspectorProps) {
   const [tab, setTab] = useState<InspectorTab>("style");
+
+  const prevRequestedTabVersionRef = React.useRef(requestedTab?.version ?? 0);
+  React.useEffect(() => {
+    if (!requestedTab) return;
+    if (requestedTab.version !== prevRequestedTabVersionRef.current) {
+      prevRequestedTabVersionRef.current = requestedTab.version;
+      setTab(requestedTab.tab);
+    }
+  }, [requestedTab]);
 
   const parentOwner = React.useMemo(() => {
     if (!studioRoot || !selectedNode || selectedNode.id === studioRoot.id) return null;
@@ -234,14 +246,15 @@ export function StudioRightInspector({
             <InspectorDataTab
               selectedNode={selectedNode}
               studioRoot={studioRoot}
+              isRootNode={isRootNode}
               sections={sections}
               appRouterEntries={appRouterEntries}
               catalog={catalog}
+              realtimeConnections={realtimeConnections}
               typeMismatches={typeMismatches}
               previewStateValues={previewStateValues}
               onChangePreviewStateValue={onChangePreviewStateValue}
               onEnsureStateSubscribed={onEnsureStateSubscribed}
-              onCreateSectionAction={onCreateSectionAction}
               onUpdateNode={onUpdateNode}
               onSelectNode={onSelectNode}
             />

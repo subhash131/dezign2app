@@ -15,6 +15,7 @@ import {
   isAssistantProposalOrClarificationPrompt,
   isGenericContinuationText,
   isProposalConfirmationReply,
+  isProposedPlanRevisionReply,
 } from "../proposalConfirmation";
 
 const intentClassificationSchema = z.object({
@@ -205,9 +206,9 @@ Current State:
 - referencedEntities: ${refSummary}${interruptedNotice}
 
 Routes:
-- "CHAT": Pure greetings, thanks, questions, or explanations asking about canvas state/errors WITHOUT asking to modify, fix, add, implement, or build anything, AND without confirming an assistant proposal.
-- "CONFIRM_ASSISTANT_PROPOSAL": The user is confirming, accepting, or saying yes/proceed/please/go ahead to a concrete fix, design, or canvas edit proposed by the Architecture Assistant in the immediately preceding ASSISTANT message (not a Design Card with implementationPlan.status === "proposed").
-- "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, implement, complete, rename, delete, connect, wire, disconnect, or fix specific node(s), page UI/sections/components, sub-item(s), edge(s), or pipeline error(s) on the canvas right now (including follow-ups answering a clarification question about a specific node/page/endpoint/error, continuing an interrupted/failed targeted edit, and @-mentioned targeted edits).
+- "CHAT": Pure greetings, thanks, questions, or explanations asking about canvas state/errors WITHOUT asking to modify, fix, add, implement, or build anything, AND without confirming or revising an assistant proposal.
+- "CONFIRM_ASSISTANT_PROPOSAL": ONLY when the user is approving/accepting (e.g. "yes", "proceed", "approve", "ok", "looks good", "go ahead") a concrete fix, design, or proposed plan in the immediately preceding ASSISTANT message AS-IS (not a Design Card with implementationPlan.status === "proposed", and NOT when the user is requesting changes/revisions to the plan).
+- "DIRECT_CANVAS_EDIT": Asking to add, create, update, edit, implement, complete, rename, delete, connect, wire, disconnect, or fix specific node(s), page UI/sections/components, sub-item(s), edge(s), or pipeline error(s) on the canvas right now — INCLUDING when the user suggests changes/modifications/revisions to a Proposed Plan in the immediately preceding ASSISTANT message (so the planner can re-draft the updated plan and ask for confirmation again), continuing an interrupted/failed targeted edit, and @-mentioned targeted edits.
 - "MINI_DESIGN": Asking to design, architect, or plan an entire app/system or multi-component feature from scratch, answering requirements-discovery questions for a full design plan, or saying "Continue" / "next" / "proceed" / "resume" (or naming the next roadmap feature to build) when implementationPlan.status is "approved" AND the user is resuming an approved roadmap feature (NOT continuing an interrupted or failed targeted edit).
 - "APPROVE_PLAN": (Only when implementationPlan.status === "proposed") User approves/confirms/says to proceed with the proposed Design Card plan to start building — including with minor build-time instructions (e.g. "approve", "proceed", "go ahead", "looks good", "approved, but take care of X while building").
 - "REVISE_PLAN": (Only when implementationPlan.status === "proposed") User asks to modify or re-draft the proposed design plan for review before building.
@@ -287,6 +288,22 @@ ${conversationContext}`,
       (route === "MINI_DESIGN" || route === "DIRECT_CANVAS_EDIT")
     ) {
       route = "CONFIRM_ASSISTANT_PROPOSAL";
+    }
+
+    const isDirectPlanRevision =
+      plan.status !== "proposed" &&
+      Boolean(precedingContext) &&
+      isProposedPlanRevisionReply(
+        effectiveUserTextForMatch,
+        precedingContext!.assistantMessageText,
+      );
+
+    if (
+      isDirectPlanRevision &&
+      route === "CONFIRM_ASSISTANT_PROPOSAL" &&
+      !looksLikePureQuestion(effectiveUserTextForMatch)
+    ) {
+      route = "DIRECT_CANVAS_EDIT";
     }
 
     const inferFallbackDomainsFromText = (text: string): SpecialistAgentKind[] => {
@@ -406,7 +423,9 @@ ${conversationContext}`,
               resolvedInstruction: classified.resolvedInstruction,
               latestUserText,
             })
-          : classified.resolvedInstruction;
+          : isDirectPlanRevision
+            ? undefined
+            : classified.resolvedInstruction;
       return {
         ...rolledUpdate,
         intent: "EDIT_SYSTEM",

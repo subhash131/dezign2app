@@ -108,6 +108,7 @@ function makeTestState(
     canvasStateContext: "",
     canvasSnapshot: null,
     canvasRevision: undefined,
+    webPageSliceCache: {},
     referencedEntities: [],
     phase: 1,
     priorPhasesContext: "",
@@ -1124,15 +1125,15 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       const sys = String(msgs[0]?.content ?? "");
       capturedPrompts.push(sys);
 
-      if (sys.includes("NOT yet specified whether it should be **public** or **private**")) {
+      if (sys.includes("Recommended visibility (**public** or **private**")) {
         return new AIMessageChunk({
-          content: "Should the `/settings` webpage be **public** or **private**? What requirements and actions should it have?",
+          content: "### Proposed Plan\n1. Add `/settings` as a **public** or **private** webpage (recommending **private**).\n\nWould you like me to proceed this way?",
         });
       }
-      if (sys.includes("ask ONLY about this page's **access control**, **requirements**, and **actions**")) {
+      if (sys.toLowerCase().includes("**access control**") && sys.includes("proposing a plan to add ONE specific **private** webpage")) {
         return new AIMessageChunk({
           content:
-            "Since `/settings` will be private, what **access control** should apply, and what specific requirements and **actions** should this page support?",
+            "### Proposed Plan\n1. Make `/settings` private with **access control** for signed-in users and add standard settings **actions**.\n\nWould you like me to proceed this way?",
         });
       }
       return new AIMessageChunk({
@@ -1226,7 +1227,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     expect(String(turn2PrivateRes.messages[0]?.content).toLowerCase()).toContain("access control");
     const accessPrompt = capturedPrompts[capturedPrompts.length - 1] ?? "";
     expect(accessPrompt).toContain("No Auth node is on the canvas yet");
-    expect(accessPrompt).toContain("Page requirements & actions");
+    expect(accessPrompt).toContain("Route, UI & actions");
     expect(accessPrompt).not.toMatch(/betterauth[\s\S]*(role-gated|org-gated)/i);
     expect(
       shouldContinue({
@@ -1330,9 +1331,9 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
             "A **Settings** page (`/settings`, private) already exists on the canvas. Would you like to update the existing `/settings` page or create a new page with a different route (and should it be public or private)?",
         });
       }
-      if (sys.includes("NOT yet specified whether it should be **public** or **private**")) {
+      if (sys.includes("Recommended visibility (**public** or **private**")) {
         return new AIMessageChunk({
-          content: "Should `/account/settings` be a **public** or **private** webpage?",
+          content: "### Proposed Plan\n1. Add `/account/settings` as a **public** or **private** webpage.\n\nWould you like me to proceed this way?",
         });
       }
       return new AIMessageChunk({
@@ -1593,6 +1594,12 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
             "The endpoint `POST /conversations` (`ep_create_conv`) already exists on service `Conversations API` (`svc_conv`). Would you like to update the existing endpoint or create a separate one with a different route or method?",
         });
       }
+      if (sys.includes("Route access (protected vs public)") && sys.includes("Detailed action & logic")) {
+        return new AIMessageChunk({
+          content:
+            "### Proposed Plan\n1. Add `GET /conversations` as a **protected** endpoint that fetches paginated conversations.\n\nWould you like me to proceed this way?",
+        });
+      }
       return new AIMessageChunk({
         content: "",
         tool_calls: [
@@ -1763,16 +1770,16 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       const msgs = extractMessagesArray(input);
       const sys = String(msgs[0]?.content ?? "");
       capturedPrompts.push(sys);
-      if (sys.includes("ONLY about what is missing") && sys.includes("Route access")) {
+      if (sys.includes("proposing a plan to configure ONE backend API endpoint") && sys.includes("Route access")) {
         return new AIMessageChunk({
           content:
-            "Should `POST /webhooks/stripe` be **protected** or **public**, and what **detailed action** should it perform?",
+            "### Proposed Plan\n1. Configure `POST /webhooks/stripe` as **public** (signature-verified) and update subscription status.\n\nWould you like me to proceed this way?",
         });
       }
-      if (sys.includes("ONLY about what is missing") && sys.includes("Detailed action")) {
+      if (sys.includes("proposing a plan to configure ONE backend API endpoint") && sys.includes("Detailed action")) {
         return new AIMessageChunk({
           content:
-            "Got it — it's a public endpoint. What **detailed action** should `POST /webhooks/stripe` perform step-by-step?",
+            "### Proposed Plan\n1. Update `POST /webhooks/stripe` (public) to verify the Stripe signature, update PostgreSQL, and return 200.\n\nWould you like me to proceed this way?",
         });
       }
       return new AIMessageChunk({
@@ -1854,7 +1861,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       {},
     );
     expect(toolBindingCount).toBe(1);
-    expect(capturedPrompts[2]).toContain("requireAuth: false");
+    expect(capturedPrompts[capturedPrompts.length - 1]).toContain("requireAuth: false");
     expect((turn3Res.messages[0] as AIMessage).tool_calls?.[0]?.name).toBe(
       "upsert_service_endpoint",
     );

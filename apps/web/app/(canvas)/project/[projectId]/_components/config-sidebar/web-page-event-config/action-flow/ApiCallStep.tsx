@@ -15,11 +15,15 @@ import {
   RefreshCw,
   Key,
   Box,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Badge } from "@workspace/ui/components/badge";
+import { Switch } from "@workspace/ui/components/switch";
 import {
   Select,
   SelectContent,
@@ -42,6 +46,7 @@ import type { PageSection } from "@/types/canvas";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
 import { StepCombobox } from "../../pipeline-step-editor/StepCombobox";
 import { ActionFlowCombobox, ComboboxOption } from "./ActionFlowCombobox";
+import { SubActionStepList } from "./SubActionStepList";
 import { ensureActionServiceConnection, cleanupActionStepEdge } from "./actionStepCanvasSync";
 import { isAuthHeaderName, buildInitialBindingsFromEndpoint } from "./utils";
 import {
@@ -1631,6 +1636,192 @@ export const ApiCallStep: React.FC<ApiCallStepProps> = ({
           <p className="text-[10px]">Select a backend service and endpoint above to configure request slot bindings.</p>
         </div>
       )}
+
+      {/* Optional Branching Blocks */}
+      <div className="pt-2 border-t border-border/40 space-y-3">
+        {/* On Executing Block Toggle */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between p-2 rounded-lg bg-indigo-500/[0.04] border border-indigo-500/20">
+            <div className="flex items-center gap-2">
+              <div className="p-1 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
+                <Loader2 size={13} />
+              </div>
+              <div className="flex flex-col">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-foreground">
+                    On Executing Block
+                  </span>
+                  <Badge
+                    variant="outline"
+                    className="text-[9px] px-1 py-0 font-mono text-indigo-600 dark:text-indigo-400 border-indigo-500/30 bg-indigo-500/10"
+                  >
+                    pending
+                  </Badge>
+                </div>
+                <span className="text-[10px] text-muted-foreground">
+                  Execute child actions right when API request starts executing
+                </span>
+              </div>
+            </div>
+            <Switch
+              checked={Boolean(draft.enableOnExecuting)}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...draft,
+                  enableOnExecuting: checked,
+                  onExecutingSteps: checked ? draft.onExecutingSteps || [] : draft.onExecutingSteps,
+                })
+              }
+            />
+          </div>
+
+          {draft.enableOnExecuting && (
+            <div className="pl-2 border-l-2 border-indigo-500/40 ml-1">
+              <SubActionStepList
+                title="On Executing Pipeline"
+                variantColor="indigo"
+                badgeLabel="on_executing"
+                parentOutputVariable="result"
+                steps={draft.onExecutingSteps || []}
+                onChange={(steps) => onChange({ ...draft, onExecutingSteps: steps })}
+                emptyDescription="No steps configured yet. Use the toolbar below to define what happens when the API request starts executing (e.g. set loading state)."
+                allNodes={allNodes}
+                serviceNodes={serviceNodes}
+                endpoints={endpoints}
+                webPageNodeId={webPageNodeId}
+                actionId={actionId}
+                actionItem={actionItem}
+                isProtected={isProtected}
+                incomingPaths={incomingPaths}
+                eventType={eventType}
+                defaultTargetRef={defaultTargetRef}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* On Success Block Toggle */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between p-2 rounded-lg bg-emerald-500/[0.04] border border-emerald-500/20">
+            <div className="flex items-center gap-2">
+              <div className="p-1 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 size={13} />
+              </div>
+              <div className="flex flex-col">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-foreground">
+                    On Success Block
+                  </span>
+                  <Badge
+                    variant="outline"
+                    className="text-[9px] px-1 py-0 font-mono text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                  >
+                    !error
+                  </Badge>
+                </div>
+                <span className="text-[10px] text-muted-foreground">
+                  Execute child actions when API request succeeds
+                </span>
+              </div>
+            </div>
+            <Switch
+              checked={Boolean(draft.enableOnSuccess)}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...draft,
+                  enableOnSuccess: checked,
+                  onSuccessSteps: checked ? draft.onSuccessSteps || [] : draft.onSuccessSteps,
+                })
+              }
+            />
+          </div>
+
+          {draft.enableOnSuccess && (
+            <div className="pl-2 border-l-2 border-emerald-500/40 ml-1">
+              <SubActionStepList
+                title="On Success Pipeline"
+                variantColor="emerald"
+                badgeLabel="on_success"
+                parentOutputVariable="result"
+                steps={draft.onSuccessSteps || []}
+                onChange={(steps) => onChange({ ...draft, onSuccessSteps: steps })}
+                emptyDescription="No steps configured yet. Use the toolbar below to define what happens when the API request succeeds."
+                allNodes={allNodes}
+                serviceNodes={serviceNodes}
+                endpoints={endpoints}
+                webPageNodeId={webPageNodeId}
+                actionId={actionId}
+                actionItem={actionItem}
+                isProtected={isProtected}
+                incomingPaths={incomingPaths}
+                eventType={eventType}
+                defaultTargetRef={defaultTargetRef}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* On Error Block Toggle */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between p-2 rounded-lg bg-rose-500/[0.04] border border-rose-500/20">
+            <div className="flex items-center gap-2">
+              <div className="p-1 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400">
+                <AlertCircle size={13} />
+              </div>
+              <div className="flex flex-col">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-foreground">
+                    On Error Block
+                  </span>
+                  <Badge
+                    variant="outline"
+                    className="text-[9px] px-1 py-0 font-mono text-rose-600 dark:text-rose-400 border-rose-500/30 bg-rose-500/10"
+                  >
+                    error
+                  </Badge>
+                </div>
+                <span className="text-[10px] text-muted-foreground">
+                  Execute child actions when API request fails
+                </span>
+              </div>
+            </div>
+            <Switch
+              checked={Boolean(draft.enableOnError)}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...draft,
+                  enableOnError: checked,
+                  onErrorSteps: checked ? draft.onErrorSteps || [] : draft.onErrorSteps,
+                })
+              }
+            />
+          </div>
+
+          {draft.enableOnError && (
+            <div className="pl-2 border-l-2 border-rose-500/40 ml-1">
+              <SubActionStepList
+                title="On Error Pipeline"
+                variantColor="rose"
+                badgeLabel="on_error"
+                parentOutputVariable="result"
+                steps={draft.onErrorSteps || []}
+                onChange={(steps) => onChange({ ...draft, onErrorSteps: steps })}
+                emptyDescription="No steps configured yet. Use the toolbar below to define what happens when the API request fails."
+                allNodes={allNodes}
+                serviceNodes={serviceNodes}
+                endpoints={endpoints}
+                webPageNodeId={webPageNodeId}
+                actionId={actionId}
+                actionItem={actionItem}
+                isProtected={isProtected}
+                incomingPaths={incomingPaths}
+                eventType={eventType}
+                defaultTargetRef={defaultTargetRef}
+              />
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 };

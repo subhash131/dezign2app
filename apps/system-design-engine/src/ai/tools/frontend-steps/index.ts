@@ -59,11 +59,36 @@ export function enrichActionSteps(
     if (Array.isArray(step.elseSteps)) {
       step.elseSteps = enrichActionSteps(step.elseSteps, ctx);
     }
+    if (Array.isArray(step.onExecutingSteps)) {
+      step.onExecutingSteps = enrichActionSteps(step.onExecutingSteps, ctx);
+    }
     if (Array.isArray(step.onSuccessSteps)) {
       step.onSuccessSteps = enrichActionSteps(step.onSuccessSteps, ctx);
     }
     if (Array.isArray(step.onErrorSteps)) {
       step.onErrorSteps = enrichActionSteps(step.onErrorSteps, ctx);
+    }
+    if (Array.isArray(step.loopSteps)) {
+      step.loopSteps = enrichActionSteps(step.loopSteps, ctx);
+    }
+    if (Array.isArray(step.trySteps)) {
+      step.trySteps = enrichActionSteps(step.trySteps, ctx);
+    }
+    if (Array.isArray(step.catchSteps)) {
+      step.catchSteps = enrichActionSteps(step.catchSteps, ctx);
+    }
+    if (Array.isArray(step.parallelBranches)) {
+      step.parallelBranches = step.parallelBranches.map((branch) =>
+        branch && Array.isArray(branch.steps)
+          ? {
+              ...branch,
+              steps: enrichActionSteps(
+                branch.steps as unknown as FrontendActionStepLike[],
+                ctx,
+              ) as typeof branch.steps,
+            }
+          : branch,
+      );
     }
 
     const configurator = FRONTEND_STEP_CONFIGURATORS[step.type];

@@ -14,6 +14,12 @@ export function createDefaultFrontendStep(
         order,
         type: "api_call",
         requestBindings: [],
+        enableOnExecuting: false,
+        onExecutingSteps: [],
+        enableOnSuccess: false,
+        onSuccessSteps: [],
+        enableOnError: false,
+        onErrorSteps: [],
         ...defaults,
       };
 
@@ -25,6 +31,8 @@ export function createDefaultFrontendStep(
         name: "Auth Action",
         authOperation: "signOut",
         authOutputVariable: "authResult",
+        enableOnExecuting: false,
+        onExecutingSteps: [],
         enableOnSuccess: false,
         onSuccessSteps: [],
         enableOnError: false,

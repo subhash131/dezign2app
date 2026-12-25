@@ -12,6 +12,7 @@ import {
   findStudioNodeById,
   formatVisibilityRuleBadge,
   isDescendantOf,
+  isSectionContainerFrame,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
@@ -228,6 +229,7 @@ export function StudioLeftPanel({
     indexInParent?: number,
   ) => {
     const isFrame = node.nodeType === "frame";
+    const isSectionFrame = isSectionContainerFrame(node);
     const hasSlots =
       node.nodeType === "component" &&
       Boolean(node.slots && Object.keys(node.slots).length > 0);
@@ -429,6 +431,19 @@ export function StudioLeftPanel({
                   Primary
                 </span>
               )}
+              {isSectionFrame && (
+                <span
+                  className={cn(
+                    "text-[9px] font-mono px-1 rounded shrink-0",
+                    isSelected
+                      ? "bg-white/20 text-white"
+                      : "bg-indigo-500/15 text-indigo-400",
+                  )}
+                  title="Managed by WebPageNode section (editable, cannot be deleted)"
+                >
+                  Section
+                </span>
+              )}
               {!isRoot && node.repeat?.enabled && (
                 <span className="text-[9px] font-mono px-1 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
                   map
@@ -492,17 +507,19 @@ export function StudioLeftPanel({
                     <Unlock className="w-3 h-3 opacity-0 group-hover:opacity-100" />
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteNode(node.id);
-                  }}
-                  className="p-0.5 rounded hover:bg-destructive/15 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 cursor-pointer"
-                  title="Delete"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
+                {!isSectionFrame && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteNode(node.id);
+                    }}
+                    className="p-0.5 rounded hover:bg-destructive/15 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 cursor-pointer"
+                    title="Delete"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
               </>
             )}
           </div>

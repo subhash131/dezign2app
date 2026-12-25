@@ -14,6 +14,8 @@ import {
   ChevronRight,
   LocateFixed,
   Play,
+  Clock,
+  X,
 } from "lucide-react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
@@ -34,6 +36,7 @@ import type { CanvasContextReference } from "@workspace/types";
 import {
   AiChatCheckpoint,
   Message,
+  QueuedAiMessage,
 } from "./types";
 import {
   formatCanvasNodeMentions,
@@ -63,7 +66,12 @@ import {
 } from "./nodeMentionUtils";
 
 interface AiPanelChatViewProps {
+  sessionKey?: string;
   messages: Message[];
+  queuedMessages?: QueuedAiMessage[];
+  onRemoveQueuedMessage?: (id: string) => void;
+  onClearQueuedMessages?: () => void;
+  onRunQueuedMessages?: () => void;
   input: string;
   setInput: (value: string) => void;
   isLoading: boolean;
@@ -207,7 +215,12 @@ export function CopyMessageButton({ text }: { text: string }) {
 }
 
 export function AiPanelChatView({
+  sessionKey,
   messages,
+  queuedMessages = [],
+  onRemoveQueuedMessage,
+  onClearQueuedMessages,
+  onRunQueuedMessages,
   input,
   setInput,
   isLoading,
@@ -228,6 +241,11 @@ export function AiPanelChatView({
 }: AiPanelChatViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const shouldAutoScrollRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const prevMessagesLengthRef = useRef(messages.length);
+  const prevSessionKeyRef = useRef(sessionKey);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const canvasNodes = useBackendCanvasStore((s) => s.nodes);
   const canvasEdges = useBackendCanvasStore((s) => s.edges);
   const canvasEndpoints = useBackendCanvasStore((s) => s.endpoints);
@@ -252,9 +270,8 @@ export function AiPanelChatView({
   );
 
   const activeMentionQuery = useMemo(() => {
-    if (isLoading) return null;
     return parseActiveMentionQuery(input, cursorIndex);
-  }, [input, cursorIndex, isLoading]);
+  }, [input, cursorIndex]);
 
   const activeMentionKey = activeMentionQuery
     ? `${activeMentionQuery.startIndex}:${activeMentionQuery.rawToken}`
@@ -348,11 +365,67 @@ export function AiPanelChatView({
     applyMentionInputUpdate(nextText, nextCursor);
   }, [activeMentionQuery, input, applyMentionInputUpdate]);
 
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  const scrollToBottom = useCallback(() => {
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
     }
-  }, [messages, streamingStatus]);
+  }, []);
+
+  const handleMessagesScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (e.target !== e.currentTarget) return;
+      const el = scrollRef.current;
+      if (!el) return;
+      const distanceFromBottom =
+        el.scrollHeight - el.scrollTop - el.clientHeight;
+      const scrolledUp = el.scrollTop < lastScrollTopRef.current;
+      lastScrollTopRef.current = el.scrollTop;
+
+      if (scrolledUp && distanceFromBottom > 4) {
+        shouldAutoScrollRef.current = false;
+      } else {
+        shouldAutoScrollRef.current = distanceFromBottom <= 16;
+      }
+
+      const hasOverflow = el.scrollHeight - el.clientHeight > 16;
+      setShowScrollToBottom(!shouldAutoScrollRef.current && hasOverflow);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const sessionChanged = prevSessionKeyRef.current !== sessionKey;
+    prevSessionKeyRef.current = sessionKey;
+
+    const prevLength = prevMessagesLengthRef.current;
+    prevMessagesLengthRef.current = messages.length;
+    const lastMsg = messages[messages.length - 1];
+    const appendedUserMessage =
+      messages.length > prevLength && lastMsg?.role === "user";
+
+    if (sessionChanged || messages.length === 0 || appendedUserMessage) {
+      shouldAutoScrollRef.current = true;
+      setShowScrollToBottom(false);
+    }
+
+    const el = scrollRef.current;
+    if (!el) return;
+
+    if (shouldAutoScrollRef.current) {
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+      setShowScrollToBottom(false);
+    } else {
+      const hasOverflow = el.scrollHeight - el.clientHeight > 16;
+      const distanceFromBottom =
+        el.scrollHeight - el.scrollTop - el.clientHeight;
+      setShowScrollToBottom(hasOverflow && distanceFromBottom > 16);
+    }
+  }, [messages, streamingStatus, isLoading, sessionKey]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -367,16 +440,37 @@ export function AiPanelChatView({
   );
 
   const composerPlaceholder = isLoading
-    ? "AI Architect is working..."
+    ? "Type a follow-up message to queue while AI Architect works..."
     : "Ask a question, request a feature, or give a direct command (e.g., Add a Postgres table, /users API, or wire auth)...";
+
+  const handleComposerSubmit = useCallback(
+    (e?: React.FormEvent | React.KeyboardEvent) => {
+      if (input.trim() && !isLoading) {
+        shouldAutoScrollRef.current = true;
+        setShowScrollToBottom(false);
+      }
+      onSubmit(e);
+    },
+    [input, isLoading, onSubmit],
+  );
+
+  const handleContinueClick = useCallback(() => {
+    if (!onContinue) return;
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
+    onContinue();
+  }, [onContinue]);
 
   return (
     <>
       {/* Messages Scroll Area */}
-      <div
-        className="flex-1 overflow-y-auto px-3 py-3 space-y-4 text-xs bg-sidebar select-text"
-        ref={scrollRef}
-      >
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          className="flex-1 overflow-y-auto px-3 py-3 space-y-4 text-xs bg-sidebar select-text"
+          ref={scrollRef}
+          onScroll={handleMessagesScroll}
+          data-testid="ai-panel-messages-scroll"
+        >
         {messages.length === 0 && !isLoading && (
           <div className="flex flex-col gap-2.5 py-0.5">
             <Card
@@ -677,7 +771,7 @@ export function AiPanelChatView({
                         size="sm"
                         variant="outline"
                         className="h-6 text-[11px] px-2 border-destructive/40 bg-destructive/10 hover:bg-destructive/20 text-destructive gap-1 rounded-md"
-                        onClick={onContinue}
+                        onClick={handleContinueClick}
                       >
                         <Play className="w-3 h-3" />
                         Continue
@@ -746,11 +840,91 @@ export function AiPanelChatView({
             </div>
           </div>
         )}
+        </div>
+        {showScrollToBottom && (
+          <button
+            type="button"
+            onClick={scrollToBottom}
+            aria-label="Scroll to latest messages"
+            title="Scroll to latest messages"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-sidebar-border bg-sidebar/95 backdrop-blur-xs shadow-md text-[11px] font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors cursor-pointer"
+          >
+            <ChevronDown className="w-3 h-3" />
+            <span>{isLoading ? "Latest" : "Bottom"}</span>
+          </button>
+        )}
       </div>
+
+      {/* Waiting / Queued Messages Stack */}
+      {queuedMessages.length > 0 && (
+        <div
+          className="px-2.5 pt-2 pb-1.5 border-t border-sidebar-border/80 bg-sidebar-accent/25 shrink-0 space-y-1.5"
+          data-testid="ai-panel-queued-stack"
+        >
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <div className="flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground">
+              <Clock className="w-3 h-3 text-primary/80 shrink-0" />
+              <span>Waiting queue ({queuedMessages.length})</span>
+            </div>
+            <div className="flex items-center gap-1">
+              {!isLoading && onRunQueuedMessages && (
+                <button
+                  type="button"
+                  onClick={onRunQueuedMessages}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                  title="Send next queued message"
+                >
+                  <Play className="w-2.5 h-2.5" />
+                  <span>Send next</span>
+                </button>
+              )}
+              {onClearQueuedMessages && (
+                <button
+                  type="button"
+                  onClick={onClearQueuedMessages}
+                  className="px-1.5 py-0.5 rounded text-[10px] text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent transition-colors cursor-pointer"
+                  title="Clear waiting queue"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
+            {queuedMessages.map((qMsg, qIdx) => (
+              <div
+                key={qMsg.id}
+                className="flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-sidebar-border/80 bg-sidebar text-[11px] text-sidebar-foreground"
+              >
+                <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                  <span className="inline-flex items-center justify-center min-w-4 h-4 px-1 rounded bg-sidebar-accent text-[10px] font-medium text-muted-foreground tabular-nums shrink-0 mt-0.5">
+                    {qIdx + 1}
+                  </span>
+                  <span className="line-clamp-2 break-words leading-relaxed">
+                    {qMsg.content}
+                  </span>
+                </div>
+                {onRemoveQueuedMessage && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveQueuedMessage(qMsg.id)}
+                    aria-label={`Remove queued message ${qIdx + 1}`}
+                    title="Remove from queue"
+                    className="p-0.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Unified Input Composer */}
       <div className="p-2.5 border-t border-sidebar-border/80 bg-sidebar shrink-0">
-        <form className="relative" onSubmit={(e) => onSubmit(e)}>
+        <form className="relative" onSubmit={handleComposerSubmit}>
           {mentionMenuState && (
             <NodeMentionPopover
               menuState={mentionMenuState}
@@ -849,13 +1023,12 @@ export function AiPanelChatView({
 
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  onSubmit(e);
+                  handleComposerSubmit(e);
                 }
               }}
               placeholder={composerPlaceholder}
               className="w-full text-xs px-3 pt-2.5 pb-1.5 text-sidebar-foreground placeholder:text-muted-foreground/80 min-h-[52px] max-h-[160px]"
               rows={2}
-              disabled={isLoading}
             />
             <InputGroupAddon
               align="block-end"
@@ -867,17 +1040,29 @@ export function AiPanelChatView({
               </div>
 
               {isLoading ? (
-                <Button
-                  type="button"
-                  onClick={onStop}
-                  size="sm"
-                  variant="destructive"
-                  className="h-7 px-2.5 text-[11px] font-medium flex items-center gap-1.5 shadow-xs rounded-lg shrink-0"
-                  title="Stop generation"
-                >
-                  <Square className="w-2.5 h-2.5 fill-current" />
-                  Stop
-                </Button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    type="button"
+                    onClick={onStop}
+                    size="sm"
+                    variant="destructive"
+                    className="h-7 px-2.5 text-[11px] font-medium flex items-center gap-1.5 shadow-xs rounded-lg shrink-0"
+                    title="Stop generation"
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                    Stop
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={!input.trim()}
+                    size="sm"
+                    title="Queue message to send after current response (Enter to queue, Shift+Enter for newline)"
+                    className="h-7 px-2.5 text-[11px] font-medium flex items-center gap-1.5 shadow-xs rounded-lg shrink-0"
+                  >
+                    <Send className="w-3 h-3" />
+                    Queue
+                  </Button>
+                </div>
               ) : (
                 <Button
                   type="submit"

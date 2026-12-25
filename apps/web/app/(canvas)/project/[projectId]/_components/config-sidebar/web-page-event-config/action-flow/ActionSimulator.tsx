@@ -282,6 +282,7 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
       scanSource(s.authPasswordSource);
       scanSource(s.authNameSource);
       scanSource(s.authOrgIdSource);
+      (s.onExecutingSteps || []).forEach(scanStep);
       (s.onSuccessSteps || []).forEach(scanStep);
       (s.onErrorSteps || []).forEach(scanStep);
     };

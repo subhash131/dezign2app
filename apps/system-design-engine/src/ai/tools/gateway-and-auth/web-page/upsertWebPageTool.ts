@@ -46,6 +46,11 @@ import {
   readSectionSummaries,
   readStringArray,
 } from "../helpers";
+import {
+  sanitizeWebPageActionForConvex,
+  sanitizeWebPageHookForConvex,
+  sanitizeWebPageSectionForConvex,
+} from "./sectionInputNormalization";
 import { isAuthRoutePage } from "./authPageGuard";
 import { waitForInFlightAuth } from "../authAndPluginsTools";
 
@@ -574,9 +579,21 @@ export const upsertWebPageTool = tool(
 
     await convexUpsertNode(convex, projectId, nodeId, "webPage", position, mergedData);
 
-    const wpSections = (mergedData as Record<string, unknown>).sections;
-    const wpEvents = (mergedData as Record<string, unknown>).events;
-    const wpLocalHooks = (mergedData as Record<string, unknown>).localHooks;
+    const wpSections = Array.isArray((mergedData as Record<string, unknown>).sections)
+      ? ((mergedData as Record<string, unknown>).sections as unknown[]).map((sec) =>
+          isPlainObject(sec) ? sanitizeWebPageSectionForConvex(sec) : sec,
+        )
+      : undefined;
+    const wpEvents = Array.isArray((mergedData as Record<string, unknown>).events)
+      ? ((mergedData as Record<string, unknown>).events as unknown[]).map((evt) =>
+          isPlainObject(evt) ? sanitizeWebPageActionForConvex(evt) : evt,
+        )
+      : undefined;
+    const wpLocalHooks = Array.isArray((mergedData as Record<string, unknown>).localHooks)
+      ? ((mergedData as Record<string, unknown>).localHooks as unknown[]).map((hk) =>
+          isPlainObject(hk) ? sanitizeWebPageHookForConvex(hk) : hk,
+        )
+      : undefined;
     const wpRealtime = (mergedData as Record<string, unknown>).realtimeConnections;
     if (
       wpSections !== undefined ||

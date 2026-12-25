@@ -122,6 +122,7 @@ export interface StudioDesignStageProps {
   onMoveNode: (nodeId: string, targetFrameId: string, targetIndex?: number) => void;
   onOpenOverlay: (nodeId: string) => void;
   onCloseOverlay: () => void;
+  onInspectNodeData?: (nodeId: string) => void;
   onNavigateRoute?: (href: string) => void;
 }
 
@@ -193,6 +194,7 @@ export function StudioDesignStage({
   onMoveNode,
   onOpenOverlay,
   onCloseOverlay,
+  onInspectNodeData,
   onNavigateRoute,
 }: StudioDesignStageProps) {
   const [hoveredTarget, setHoveredTarget] = useState<HoveredOverlayTarget | null>(null);
@@ -1886,6 +1888,8 @@ export function StudioDesignStage({
                 const target = findStudioNodeById(studioRoot, rect.nodeId);
                 if (target?.nodeType === "component" && target.interactionKind === "overlay") {
                   onOpenOverlay(target.id);
+                } else if (target) {
+                  onInspectNodeData?.(target.id);
                 }
               }}
               canResize={canResizeSelected}

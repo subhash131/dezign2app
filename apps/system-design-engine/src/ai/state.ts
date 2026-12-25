@@ -16,6 +16,12 @@ export type VerifyBatchState = VerificationResultSummary & {
   stalledVerifyCount?: number;
 };
 
+export interface CachedWebPageSlices {
+  revision?: number;
+  slices: string[];
+  data: Record<string, unknown>;
+}
+
 export const GraphAnnotation = Annotation.Root({
   ...MessagesAnnotation.spec,
   projectId: Annotation<string>(),
@@ -31,6 +37,10 @@ export const GraphAnnotation = Annotation.Root({
   canvasRevision: Annotation<number | undefined>({
     reducer: (_, y) => y,
     default: () => undefined,
+  }),
+  webPageSliceCache: Annotation<Record<string, CachedWebPageSlices>>({
+    reducer: (_, y) => y,
+    default: () => ({}),
   }),
   referencedEntities: Annotation<CanvasContextReference[]>({
     reducer: (_, y) => y,

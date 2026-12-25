@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getFunctionName } from "convex/server";
 import type {
   NodeLike,
   ParamFieldLike,
@@ -6,11 +7,18 @@ import type {
 } from "@workspace/types";
 import { enrichEndpointPipelineSteps } from "../tools/pipelineStepConfig";
 import { enrichActionSteps } from "../tools/frontendStepConfig";
+import { webPageEventSchema } from "@workspace/canvas";
 import {
   normalizeUpsertEndpointPipelineStepsInput,
   normalizeUpsertServiceEndpointInput,
   sanitizeEndpointDataForConvex,
 } from "../tools/pipeline-steps/inputNormalization";
+import {
+  sanitizeWebPageActionForConvex,
+  stripLegacyUnsupportedWebPageActionFields,
+} from "../tools/gateway-and-auth/web-page/sectionInputNormalization";
+import { patchWebPageSectionsWithStudioSync } from "../tools/gateway-and-auth/web-page/studioHelpers";
+import { upsertWebPageActionTool } from "../tools/gateway-and-auth/web-page/upsertWebPageActionTool";
 import { convexUpsertEndpoint } from "../utils";
 
 const mockNodes: NodeLike[] = [
@@ -197,6 +205,7 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
         {
           type: "auth",
           authOperation: "signInWithEmail",
+          onExecutingSteps: [{ type: "notification", notifyMessage: "Signing in..." }],
           onSuccessSteps: [{ type: "navigation", targetRoute: "/dashboard" }],
           onErrorSteps: [{ type: "notification", notifyMessage: "Bad credentials" }],
         },
@@ -224,6 +233,8 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
     expect(steps[0]?.id).toMatch(/^astep-/);
     expect(steps[0]?.order).toBe(1);
     expect(steps[0]?.authNodeId).toBe("auth-1");
+    expect(steps[0]?.enableOnExecuting).toBe(true);
+    expect(steps[0]?.onExecutingSteps?.[0]?.notifyType).toBe("toast");
     expect(steps[0]?.enableOnSuccess).toBe(true);
     expect(steps[0]?.enableOnError).toBe(true);
     expect(steps[0]?.onSuccessSteps?.[0]?.targetPageId).toBe("page-dash");
@@ -674,6 +685,290 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
         targetRef: "currentTarget",
         propPath: "value",
       },
+    });
+  });
+
+  it("normalizes all WebPageEventConfig actionSteps, recurses into loop/try_catch/parallel, and sanitizes payloads for Convex", async () => {
+    const parsed = upsertWebPageActionTool.schema.safeParse({
+      webPageNodeId: "page-dash",
+      sectionId: "sec-main",
+      name: "handleComplexFlow",
+      event: "effect",
+      effectConfig: {
+        dependencies: ["query"],
+        variableMappings: [{ source: "section_state", variableName: "query" }],
+        debounceMs: 200,
+      },
+      wsConfig: { heartbeatInterval: 15000, autoReconnect: true },
+      webRtcConfig: { signalingServer: "wss://rtc.example.com", dataChannel: true },
+      actionSteps: [
+        {
+          type: "api_call",
+          method: "POST",
+          route: "/invoices",
+          strayStepKey: "drop-me",
+          onExecutingSteps: [{ type: "notification", notifyMessage: "Saving invoice..." }],
+          onSuccessSteps: [{ type: "notification", notifyLevel: "success", notifyMessage: "Saved!" }],
+          onErrorSteps: [{ type: "notification", notifyLevel: "error", notifyMessage: "Save failed" }],
+        },
+        {
+          type: "auth",
+          authOperation: "signInWithEmail",
+          enableOnExecuting: true,
+          onExecutingSteps: [{ type: "notification", notifyLevel: "info", notifyMessage: "Signing in..." }],
+        },
+        {
+          type: "variable",
+          variableOperation: "declare",
+          declarationKind: "const",
+          outputVariable: "items",
+          variableSource: { kind: "literal", value: 42 },
+        },
+        {
+          type: "update_query_params",
+          queryParamKey: "tab",
+          queryParamMode: "set",
+          queryParamValueSource: { kind: "literal", value: "all" },
+          queryParamsUpdates: [{ key: "tab", mode: "set", valueSource: { kind: "literal", value: "all" } }],
+        },
+        {
+          type: "websocket_emit",
+          websocketEmitterName: "chat.send",
+          outputVariable: "wsOut",
+          websocketBindings: [{ id: "drop-id", targetField: "drop-tf", argName: "text", source: { kind: "state_var", stateKey: "msg" } }],
+        },
+        {
+          type: "loop",
+          loopKind: "for_each",
+          iteratorVariable: "item",
+          loopBody: [{ type: "notification", notifyMessage: "Hi" }],
+        },
+        {
+          type: "try_catch",
+          catchErrorVariable: "err",
+          trySteps: [{ type: "api_call", method: "GET", route: "/items" }],
+          catchSteps: [{ type: "early_return", returnValueSource: { kind: "literal", value: false } }],
+        },
+        {
+          type: "parallel",
+          failureMode: "allSettled",
+          parallelBranches: [
+            { label: "First", steps: [{ type: "browser_storage", storageKey: "k", storageValueSource: { kind: "literal", value: "v" } }] },
+          ],
+        },
+      ],
+    });
+
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+
+    expect(parsed.data.effectConfig?.variableMappings?.[0]?.id).toMatch(/^evm-/);
+    expect(parsed.data.wsConfig).toEqual({ heartbeatIntervalMs: 15000, autoReconnect: true });
+    expect(parsed.data.webRtcConfig).toEqual({ signalingServerUrl: "wss://rtc.example.com", dataChannel: true });
+
+    const steps = parsed.data.actionSteps!;
+    expect(steps[0]).not.toHaveProperty("strayStepKey");
+    expect(steps[4]?.websocketBindings).toEqual([
+      { argName: "text", source: { kind: "state_var", stateKey: "msg" } },
+    ]);
+    expect(steps[5]?.loopSteps).toHaveLength(1);
+    expect(steps[5]).not.toHaveProperty("loopBody");
+
+    const enriched = enrichActionSteps(steps as never, {
+      nodes: mockNodes,
+      endpoints: [{ id: "ep-1", nodeId: "svc-billing", name: "/invoices", type: "POST" }],
+      sectionStates: [],
+      pageNodeId: "page-dash",
+      sectionId: "sec-main",
+    });
+
+    expect(enriched[5]?.loopSteps?.[0]?.id).toMatch(/^astep-/);
+    expect(enriched[6]?.trySteps?.[0]?.id).toMatch(/^astep-/);
+    expect(enriched[6]?.catchSteps?.[0]?.id).toMatch(/^astep-/);
+    expect(enriched[7]?.parallelBranches?.[0]?.steps?.[0]?.id).toMatch(/^astep-/);
+
+    const sanitizedAction = sanitizeWebPageActionForConvex({
+      id: "act-1",
+      name: parsed.data.name,
+      event: parsed.data.event,
+      effectConfig: parsed.data.effectConfig,
+      wsConfig: parsed.data.wsConfig,
+      webRtcConfig: parsed.data.webRtcConfig,
+      strayActionKey: "drop-me",
+      actionSteps: enriched,
+    });
+
+    expect(sanitizedAction).not.toHaveProperty("strayActionKey");
+    const sanitizedSteps = sanitizedAction.actionSteps as Array<Record<string, unknown>>;
+    expect(sanitizedSteps[0]).not.toHaveProperty("method");
+    expect(sanitizedSteps[0]).not.toHaveProperty("route");
+    expect(sanitizedSteps[0]).toMatchObject({
+      enableOnExecuting: true,
+      enableOnSuccess: true,
+      enableOnError: true,
+    });
+    expect(webPageEventSchema.safeParse(sanitizedAction).success).toBe(true);
+
+    // Verify legacy fallback strips newer optional step fields cleanly
+    const legacy = stripLegacyUnsupportedWebPageActionFields(sanitizedAction);
+    const legacySteps = legacy.actionSteps as Array<Record<string, unknown>>;
+    expect(legacySteps[0]).not.toHaveProperty("enableOnExecuting");
+    expect(legacySteps[0]).not.toHaveProperty("onExecutingSteps");
+    expect(legacySteps[0]).not.toHaveProperty("enableOnSuccess");
+    expect(legacySteps[0]).not.toHaveProperty("onSuccessSteps");
+    expect(legacySteps[0]).not.toHaveProperty("enableOnError");
+    expect(legacySteps[0]).not.toHaveProperty("onErrorSteps");
+    expect(legacySteps[1]).not.toHaveProperty("authNodeId");
+    expect(legacySteps[1]).not.toHaveProperty("enableOnExecuting");
+    expect(legacySteps[1]).not.toHaveProperty("onExecutingSteps");
+    expect(legacySteps[2]).not.toHaveProperty("outputVariable");
+    expect(legacySteps[4]).not.toHaveProperty("outputVariable");
+    expect(legacySteps[4]).not.toHaveProperty("functionRef");
+  });
+
+  it("retries upsertWebPageAction on opaque Convex Server Error and formats descriptive diagnostics on persistent failure", async () => {
+    const mutationCalls: Array<{ name: string; data?: Record<string, unknown> }> = [];
+    const buildConvex = (failAlways: boolean) =>
+      ({
+        query: async () => [],
+        mutation: async (fn: unknown, args: Record<string, unknown>) => {
+          const name = getFunctionName(fn as Parameters<typeof getFunctionName>[0]);
+          mutationCalls.push({ name, data: args.data as Record<string, unknown> | undefined });
+          if (name.includes("upsertWebPageAction")) {
+            const actionAttempt = mutationCalls.filter((c) =>
+              c.name.includes("upsertWebPageAction"),
+            ).length;
+            if (failAlways || actionAttempt === 1) {
+              throw new Error("[Request ID: 7bd5d61211133c63] Server Error");
+            }
+          }
+          return null;
+        },
+      }) as unknown as Parameters<typeof patchWebPageSectionsWithStudioSync>[0]["convex"];
+
+    const page: NodeLike = {
+      id: "page-login",
+      type: "webPage",
+      data: {
+        label: "/login",
+        route: "/login",
+        sections: [{ id: "sec-main", name: "Main Content", actions: [], stateObjects: [] }],
+      },
+    };
+    const nextSections = [
+      {
+        id: "sec-main",
+        name: "Main Content",
+        renderMode: "client",
+        loadStrategy: "eager",
+        actions: [
+          {
+            id: "act-login",
+            name: "handleLoginSubmit",
+            event: "submit",
+            actionSteps: [
+              {
+                id: "astep-1",
+                order: 1,
+                type: "auth",
+                authNodeId: "auth-1",
+                authOperation: "signInWithEmail",
+              },
+            ],
+          },
+        ],
+        stateObjects: [],
+        componentBindings: [],
+      },
+    ];
+
+    // 1. Retries once without legacy-unsupported step fields and succeeds
+    await patchWebPageSectionsWithStudioSync({
+      convex: buildConvex(false),
+      projectId: "proj-1",
+      page,
+      nextSections,
+    });
+    const actionMutCalls = mutationCalls.filter((c) => c.name.includes("upsertWebPageAction"));
+    expect(actionMutCalls).toHaveLength(2);
+    expect((actionMutCalls[0]?.data?.actionSteps as Array<Record<string, unknown>>)[0]).toHaveProperty("authNodeId", "auth-1");
+    expect((actionMutCalls[1]?.data?.actionSteps as Array<Record<string, unknown>>)[0]).not.toHaveProperty("authNodeId");
+
+    // 2. When Convex still fails, surfaces contextualized error instead of bare Server Error
+    await expect(
+      patchWebPageSectionsWithStudioSync({
+        convex: buildConvex(true),
+        projectId: "proj-1",
+        page,
+        nextSections,
+      }),
+    ).rejects.toThrow(/Convex upsertWebPageAction failed.*nodeId=page-login.*actionName=handleLoginSubmit/);
+  });
+
+  it("repairs invalid event_target (e.currentTarget.email / password) and identifier literal auth sources to state_var while preserving formData", () => {
+    const steps = enrichActionSteps(
+      [
+        {
+          type: "auth",
+          authOperation: "signInWithEmail",
+          authEmailSource: { kind: "event_target", targetRef: "currentTarget", propPath: "email" },
+          authPasswordSource: { kind: "event_target", targetRef: "currentTarget", propPath: "password" },
+        },
+        {
+          type: "auth",
+          authOperation: "signUpWithEmail",
+          authEmailSource: { kind: "literal", value: "email" },
+          authPasswordSource: { kind: "literal", value: "password" },
+          authNameSource: { kind: "event_target", targetRef: "currentTarget", propPath: "formData.name" },
+        },
+      ],
+      {
+        nodes: [
+          ...mockNodes,
+          {
+            id: "store-auth",
+            type: "state_store",
+            data: {
+              storeName: "useAuthFormStore",
+              fields: [{ id: "f-pass", name: "password", type: "string" }],
+            },
+          },
+        ],
+        endpoints: [],
+        sectionStates: [],
+        sectionLocalHooks: [{ id: "h-email", name: "email", hookType: "useState" }],
+      },
+    );
+
+    expect(steps[0]?.authEmailSource).toEqual({
+      kind: "state_var",
+      stateKey: "email",
+      sourceType: "local",
+    });
+    expect(steps[0]?.authPasswordSource).toEqual({
+      kind: "state_var",
+      stateKey: "password",
+      sourceType: "store",
+      storeNodeId: "store-auth",
+      storeName: "useAuthFormStore",
+    });
+
+    expect(steps[1]?.authEmailSource).toEqual({
+      kind: "state_var",
+      stateKey: "email",
+      sourceType: "local",
+    });
+    expect(steps[1]?.authPasswordSource).toEqual({
+      kind: "state_var",
+      stateKey: "password",
+      sourceType: "store",
+      storeNodeId: "store-auth",
+      storeName: "useAuthFormStore",
+    });
+    expect(steps[1]?.authNameSource).toEqual({
+      kind: "event_target",
+      targetRef: "currentTarget",
+      propPath: "formData.name",
     });
   });
 });

@@ -73,6 +73,11 @@ export function resolveAuthImports(actionSteps?: FrontendActionStepDraft[]): {
   }
 
   const hasToast = authSteps.some((step) => {
+    const executingToast =
+      step.enableOnExecuting &&
+      step.onExecutingSteps?.some(
+        (s) => s.type === "notification" && (!s.notifyType || s.notifyType === "toast"),
+      );
     const successToast =
       step.enableOnSuccess &&
       step.onSuccessSteps?.some(
@@ -83,7 +88,7 @@ export function resolveAuthImports(actionSteps?: FrontendActionStepDraft[]): {
       step.onErrorSteps?.some(
         (s) => s.type === "notification" && (!s.notifyType || s.notifyType === "toast"),
       );
-    return Boolean(successToast || errorToast);
+    return Boolean(executingToast || successToast || errorToast);
   });
 
   let importStatement = `import { authClient } from "@/lib/auth-client";\n`;
@@ -131,6 +136,7 @@ export function resolveAuthStepRequirements(steps: FrontendActionStepDraft[]): {
     ].forEach(collectSourceReqs);
 
     const childSteps = [
+      ...(step.enableOnExecuting ? step.onExecutingSteps || [] : []),
       ...(step.enableOnSuccess ? step.onSuccessSteps || [] : []),
       ...(step.enableOnError ? step.onErrorSteps || [] : []),
     ];
@@ -222,7 +228,7 @@ export function renderChildActionStep(
           expr = JSON.stringify(rawMsg);
         }
       } else if (isErrorBranch) {
-        expr = `String(${parentOutputVar}?.error?.message || "Operation failed")`;
+        expr = `String(${parentOutputVar}?.error?.message || ${parentOutputVar}?.error || "Operation failed")`;
       } else {
         expr = JSON.stringify("Operation completed successfully");
       }
@@ -432,6 +438,20 @@ export function renderAuthStep(
       }
   }
 
+  const hasExecutingBranch = Boolean(
+    step.enableOnExecuting && step.onExecutingSteps && step.onExecutingSteps.length > 0,
+  );
+  const executingCode = hasExecutingBranch
+    ? renderChildActionStepList(
+        step.onExecutingSteps || [],
+        stepOutputMap,
+        fullCtx,
+        indent,
+        outputVar,
+        false,
+      )
+    : "";
+
   let branchCode = "";
   const hasErrorBranch = Boolean(step.enableOnError && step.onErrorSteps && step.onErrorSteps.length > 0);
   const hasSuccessBranch = Boolean(step.enableOnSuccess && step.onSuccessSteps && step.onSuccessSteps.length > 0);
@@ -466,7 +486,86 @@ export function renderAuthStep(
     }
   }
 
-  return `${callStatement}${branchCode}`;
+  return `${executingCode}${callStatement}${branchCode}`;
+}
+
+export const resolveStepBranchRequirements = resolveAuthStepRequirements;
+
+export function renderApiCallExecutingSteps(
+  apiStep: FrontendActionStepDraft | undefined,
+  stepOutputMap: Map<string, string>,
+  ctx: AuthStepRenderContext,
+  indent: string = "  ",
+): string {
+  if (!apiStep?.enableOnExecuting || !apiStep.onExecutingSteps?.length) {
+    return "";
+  }
+  const fullCtx: SourceResolutionContext = {
+    stepOutputMap,
+    hasTriggerResult: ctx.hasTriggerResult,
+    payloadVar: ctx.payloadVar,
+    resDataVar: ctx.resDataVar,
+  };
+  return renderChildActionStepList(
+    apiStep.onExecutingSteps,
+    stepOutputMap,
+    fullCtx,
+    indent,
+    "result",
+    false,
+  );
+}
+
+export function renderApiCallOutcomeBranches(
+  apiStep: FrontendActionStepDraft | undefined,
+  stepOutputMap: Map<string, string>,
+  ctx: AuthStepRenderContext,
+  indent: string = "  ",
+): string {
+  if (!apiStep) return "";
+  const hasErrorBranch = Boolean(apiStep.enableOnError && apiStep.onErrorSteps?.length);
+  const hasSuccessBranch = Boolean(apiStep.enableOnSuccess && apiStep.onSuccessSteps?.length);
+  if (!hasErrorBranch && !hasSuccessBranch) return "";
+
+  const fullCtx: SourceResolutionContext = {
+    stepOutputMap,
+    hasTriggerResult: ctx.hasTriggerResult,
+    payloadVar: ctx.payloadVar,
+    resDataVar: ctx.resDataVar,
+  };
+
+  let branchCode = "";
+  const errorCond = `result?.error || (typeof result?.status === "number" && result.status >= 400)`;
+
+  if (hasErrorBranch) {
+    const errorChildCode = renderChildActionStepList(
+      apiStep.onErrorSteps || [],
+      stepOutputMap,
+      fullCtx,
+      `${indent}  `,
+      "result",
+      true,
+    );
+    branchCode += `${indent}if (${errorCond}) {\n${errorChildCode}${indent}  return resData;\n${indent}}\n`;
+  }
+
+  if (hasSuccessBranch) {
+    const successChildCode = renderChildActionStepList(
+      apiStep.onSuccessSteps || [],
+      stepOutputMap,
+      fullCtx,
+      `${indent}  `,
+      "result",
+      false,
+    );
+    if (hasErrorBranch) {
+      branchCode += `${indent}else {\n${successChildCode}${indent}}\n`;
+    } else {
+      branchCode += `${indent}if (!(${errorCond})) {\n${successChildCode}${indent}}\n`;
+    }
+  }
+
+  return branchCode;
 }
 
 export function renderAuthStepList(

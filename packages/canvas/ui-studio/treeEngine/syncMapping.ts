@@ -676,7 +676,9 @@ export function reconcileSectionsWithStudioTree(
       } else if (!activeSectionIds.has(secFrame.sectionId!)) {
         // Section was deleted on WebPageNode: rescue any children into root before removing frame
         const rescuedChildren = secFrame.children;
-        nextRoot = deleteStudioNode(nextRoot, secFrame.id);
+        nextRoot = deleteStudioNode(nextRoot, secFrame.id, {
+          allowDeleteSectionFrame: true,
+        });
         for (const rescued of rescuedChildren) {
           nextRoot = insertStudioNode(nextRoot, nextRoot.id, rescued);
         }

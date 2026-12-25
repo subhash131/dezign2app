@@ -20,6 +20,10 @@ import {
 } from "../../shared";
 import { isPlainObject, readOptionalString, readPlainObjectArray } from "../helpers";
 import { resolveTargetWebPage } from "./sectionHelpers";
+import {
+  normalizeActionStepItem,
+  sanitizeFrontendActionStepForConvex,
+} from "./sectionInputNormalization";
 
 const wsListenerInputSchema = z.object({
   id: z.string().optional(),
@@ -374,7 +378,14 @@ export const configureWebPageRealtimeAndCleanupTool = tool(
             : {}),
           ...(conn.langGraphTargetNodeId !== undefined ? { langGraphTargetNodeId: conn.langGraphTargetNodeId } : {}),
           ...(conn.subscriptionBindings !== undefined ? { subscriptionBindings: conn.subscriptionBindings } : {}),
-          ...(conn.actionSteps !== undefined ? { actionSteps: conn.actionSteps } : {}),
+          ...(conn.actionSteps !== undefined
+            ? {
+                actionSteps: (Array.isArray(conn.actionSteps) ? conn.actionSteps : []).map(
+                  (st, idx) =>
+                    sanitizeFrontendActionStepForConvex(normalizeActionStepItem(st), idx),
+                ),
+              }
+            : {}),
         };
         nextConns = existingMatch
           ? nextConns.map((p) => (p.id === existingMatch.id ? builtConn : p))
@@ -459,7 +470,14 @@ export const configureWebPageRealtimeAndCleanupTool = tool(
               ? prevCleanup.resetFields
               : [],
         ...(input.unmountCleanup.actionSteps !== undefined
-          ? { actionSteps: input.unmountCleanup.actionSteps }
+          ? {
+              actionSteps: (Array.isArray(input.unmountCleanup.actionSteps)
+                ? input.unmountCleanup.actionSteps
+                : []
+              ).map((st, idx) =>
+                sanitizeFrontendActionStepForConvex(normalizeActionStepItem(st), idx),
+              ),
+            }
           : Array.isArray(prevCleanup.actionSteps)
             ? { actionSteps: prevCleanup.actionSteps }
             : {}),

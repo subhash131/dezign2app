@@ -402,7 +402,7 @@ function logConvexMutationBody(op: string, body: Record<string, unknown>): void 
   }
 }
 
-function isOpaqueConvexServerError(err: unknown): boolean {
+export function isOpaqueConvexServerError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return /Server Error/i.test(msg);
 }
@@ -818,6 +818,7 @@ export interface ToolCallLogArgs {
   appName?: string;
   pages?: Array<{ route?: string; label?: string }>;
   zoneId?: string;
+  hookId?: string;
   hookName?: string;
   storageName?: string;
   storageEngine?: string;
@@ -1064,6 +1065,10 @@ export function formatToolCallLog(
       const to = safeArgs.newActionName || safeArgs.name || "";
       return to ? `Rename Page Action: ${from} → ${to}` : `Rename Page Action: ${from}`;
     }
+    case "upsert_web_page_hook":
+      return `Page Hook: ${safeArgs.name || safeArgs.hookName || "Hook"}`;
+    case "remove_web_page_hook":
+      return `Remove Page Hook: ${safeArgs.hookName || safeArgs.hookId || "Hook"}`;
     case "upsert_web_page_section":
       return `Page Section: ${safeArgs.name || safeArgs.label || "Section"}`;
     case "inspect_studio_tree":
@@ -1604,13 +1609,15 @@ export function formatCanvasState(
                       if (stType === "auth") {
                         const aStep = st as {
                           authOperation?: string;
+                          onExecutingSteps?: unknown[];
                           onSuccessSteps?: unknown[];
                           onErrorSteps?: unknown[];
                         };
                         const op = aStep.authOperation || "auth";
+                        const execCount = Array.isArray(aStep.onExecutingSteps) ? aStep.onExecutingSteps.length : 0;
                         const okCount = Array.isArray(aStep.onSuccessSteps) ? aStep.onSuccessSteps.length : 0;
                         const errCount = Array.isArray(aStep.onErrorSteps) ? aStep.onErrorSteps.length : 0;
-                        return `auth(${op}, onSuccess=${okCount}, onError=${errCount})`;
+                        return `auth(${op}${execCount > 0 ? `, onExecuting=${execCount}` : ""}, onSuccess=${okCount}, onError=${errCount})`;
                       }
                       if (stType === "hook_call") {
                         const hStep = st as {

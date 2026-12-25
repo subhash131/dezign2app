@@ -84,6 +84,13 @@ export interface Message {
   timestamp?: Date;
 }
 
+export interface QueuedAiMessage {
+  id: string;
+  content: string;
+  references?: CanvasContextReference[];
+  queuedAt: Date;
+}
+
 export interface SerializedEndpoint {
   id?: string;
   nodeId?: string;

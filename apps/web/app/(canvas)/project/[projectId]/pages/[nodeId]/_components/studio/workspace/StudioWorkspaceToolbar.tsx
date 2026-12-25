@@ -51,7 +51,7 @@ export interface StudioWorkspaceToolbarProps {
   onToggleLeftSidebar: () => void;
   rightSidebarCollapsed: boolean;
   onToggleRightSidebar: () => void;
-  rightSidebarMode: "inspector" | "theme";
+  rightSidebarMode: "inspector" | "logic" | "theme";
   onToggleThemeSidebar: () => void;
   hasWebAppNode: boolean;
   canUndo: boolean;

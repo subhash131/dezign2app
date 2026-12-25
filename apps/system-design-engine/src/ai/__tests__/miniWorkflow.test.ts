@@ -59,6 +59,7 @@ function makeBaseState(
     canvasStateContext: "",
     canvasSnapshot: null,
     canvasRevision: undefined,
+    webPageSliceCache: {},
     requirements: DEFAULT_REQUIREMENTS,
     implementationPlan: DEFAULT_PLAN,
     phase: 1,
@@ -104,12 +105,20 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
       invoke: async (msgs: Array<{ content?: unknown }>) => {
         const sys = String(msgs?.[0]?.content ?? "");
         if (sys.includes("Classify the user's latest message into one route")) {
-          const isApprove = sys.includes('implementationPlan.status: "proposed"') && /HUMAN:\s*approve/i.test(sys);
+          const isProposed = sys.includes('implementationPlan.status: "proposed"');
+          const isApprove = isProposed && /HUMAN:\s*approve/i.test(sys);
+          const isRevise = isProposed && !isApprove;
           return new AIMessage(
-            JSON.stringify({ route: isApprove ? "APPROVE_PLAN" : "MINI_DESIGN" }),
+            JSON.stringify({
+              route: isApprove
+                ? "APPROVE_PLAN"
+                : isRevise
+                  ? "REVISE_PLAN"
+                  : "MINI_DESIGN",
+            }),
           );
         }
-        if (sys.includes("Requirements Clarifier")) {
+        if (sys.includes("Requirements Analyzer")) {
           clarifyCalls += 1;
           if (clarifyCalls === 1) {
             return new AIMessage(
@@ -250,7 +259,7 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
     const { miniClarifyAgent, miniDesignAgent, approveMiniDesign } =
       createRequirementsAndPlanNodes(stubLlm);
 
-    // Turn 1: User request -> intentIdentifier -> miniClarifyAgent asks questions -> __end__
+    // Turn 1: User request -> intentIdentifier -> miniClarifyAgent infers defaults & confirms -> miniDesignAgent proposes plan -> __end__
     let state = makeBaseState({
       messages: [new HumanMessage("add an action on the web page to send message")],
     });
@@ -260,27 +269,28 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
 
     const clarifyRes1 = await miniClarifyAgent(state, {});
     state = { ...state, ...clarifyRes1 };
-    expect(state.requirements.status).toBe("pending");
-    expect(routeAfterMiniClarify(state)).toBe("__end__");
-
-    // Turn 2: User clarifies -> miniClarifyAgent confirms -> miniDesignAgent proposes plan -> __end__
-    state = {
-      ...state,
-      messages: [
-        ...state.messages,
-        new HumanMessage("Scope to roomId and require auth"),
-      ],
-    };
-    state = { ...state, ...(await intentIdentifier(state, {})) };
-    expect(routeAfterIntent(state)).toBe("miniClarifyAgent");
-
-    const clarifyRes2 = await miniClarifyAgent(state, {});
-    state = { ...state, ...clarifyRes2 };
     expect(state.requirements.status).toBe("confirmed");
     expect(routeAfterMiniClarify(state)).toBe("miniDesignAgent");
 
     const designRes = await miniDesignAgent(state, {});
     state = { ...state, ...designRes };
+    expect(state.implementationPlan.status).toBe("proposed");
+
+    // Turn 2: User suggests changes -> REVISE_PLAN -> miniDesignAgent re-drafts updated plan -> __end__
+    state = {
+      ...state,
+      messages: [
+        ...state.messages,
+        ...designRes.messages,
+        new HumanMessage("Scope to roomId and require auth"),
+      ],
+    };
+    state = { ...state, ...(await intentIdentifier(state, {})) };
+    expect(state.planDecision).toBe("revise");
+    expect(routeAfterIntent(state)).toBe("miniDesignAgent");
+
+    const revisedDesignRes = await miniDesignAgent(state, {});
+    state = { ...state, ...revisedDesignRes };
     expect(state.implementationPlan.status).toBe("proposed");
 
     // Turn 3: User approves -> approveMiniDesign -> closed-loop Architect <-> Specialists
@@ -681,7 +691,7 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
       invoke: async (msgs: Array<{ content?: unknown }>) => {
         const sys = String(msgs?.[0]?.content ?? "");
         capturedPrompts.push(sys);
-        if (sys.includes("Requirements Clarifier")) {
+        if (sys.includes("Requirements Analyzer")) {
           return new AIMessage(
             JSON.stringify({
               needsClarification: true,
@@ -712,19 +722,19 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
     expect(capturedPrompts[0]).toContain("TypeScript ONLY");
     expect(capturedPrompts[0]).toContain("Next.js ONLY");
     expect(capturedPrompts[0]).toContain("PostgreSQL ONLY");
-    expect(clarifyRes.requirements?.status).toBe("pending");
+    expect(clarifyRes.requirements?.status).toBe("confirmed");
 
-    const replyText = String(clarifyRes.messages?.[0]?.content ?? "");
-    expect(replyText).toContain("single-tenant");
-    expect(replyText).toContain("voice/video calls");
-    expect(replyText).not.toMatch(/mobile|iOS|Android|tech stack|React,|Python|Firebase/i);
+    const joinedAssumptions = (clarifyRes.requirements?.assumptions ?? []).join("\n");
+    expect(joinedAssumptions).toContain("single-tenant");
+    expect(joinedAssumptions).toContain("voice/video calls");
+    expect(joinedAssumptions).not.toMatch(/mobile|iOS|Android|tech stack|React,|Python|Firebase/i);
 
-    // When all generated questions are unsupported platform/stack questions, proceed directly to confirmed
+    // When all generated questions are unsupported platform/stack questions, proceed directly to confirmed without adding question assumptions
     const allUnsupportedLlm = z.custom<SupportedChatModel>().parse({
       invoke: async (msgs: Array<{ content?: unknown }>) => {
         const sys = String(msgs?.[0]?.content ?? "");
         capturedPrompts.push(sys);
-        if (sys.includes("Requirements Clarifier")) {
+        if (sys.includes("Requirements Analyzer")) {
           return new AIMessage(
             JSON.stringify({
               needsClarification: true,
@@ -748,7 +758,9 @@ describe("Closed-loop normal-mode workflow: Clarify -> Mini-Design -> Approve ->
       {},
     );
     expect(autoConfirmed.requirements?.status).toBe("confirmed");
-    expect(autoConfirmed.messages).toBeUndefined();
+    expect(autoConfirmed.requirements?.assumptions).toEqual([
+      "Next.js (TypeScript) web app with TypeScript backend and PostgreSQL",
+    ]);
 
     await miniDesignAgent(
       makeBaseState({

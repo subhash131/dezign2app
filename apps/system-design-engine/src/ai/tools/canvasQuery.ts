@@ -111,6 +111,7 @@ export function formatActionStepSummary(step: unknown, depth = 0): string {
 
   if (type === "auth") {
     const op = typeof st.authOperation === "string" ? st.authOperation : "auth";
+    const onExecutingPreview = formatNestedSteps(st.onExecutingSteps, depth);
     const onSuccessPreview = formatNestedSteps(st.onSuccessSteps, depth);
     const onErrorPreview = formatNestedSteps(st.onErrorSteps, depth);
     const detailParts = [`op=${op}`];
@@ -138,6 +139,9 @@ export function formatActionStepSummary(step: unknown, depth = 0): string {
     }
     if (typeof st.authOutputVariable === "string" && st.authOutputVariable) {
       detailParts.push(`out=${st.authOutputVariable}`);
+    }
+    if (onExecutingPreview) {
+      detailParts.push(`onExecuting=[${onExecutingPreview}]`);
     }
     detailParts.push(
       `onSuccess=${onSuccessPreview ? `[${onSuccessPreview}]` : st.authCallbackUrl ? "callbackUrl" : "MISSING"}`,
@@ -196,8 +200,10 @@ export function formatActionStepSummary(step: unknown, depth = 0): string {
     if (typeof st.outputVariable === "string" && st.outputVariable) {
       parts.push(`out=${st.outputVariable}`);
     }
+    const onExecutingPreview = formatNestedSteps(st.onExecutingSteps, depth);
     const onSuccessPreview = formatNestedSteps(st.onSuccessSteps, depth);
     const onErrorPreview = formatNestedSteps(st.onErrorSteps, depth);
+    if (onExecutingPreview) parts.push(`onExecuting=[${onExecutingPreview}]`);
     if (onSuccessPreview) parts.push(`onSuccess=[${onSuccessPreview}]`);
     if (onErrorPreview) parts.push(`onError=[${onErrorPreview}]`);
     return `api_call(${parts.join(", ")})`;
@@ -776,6 +782,7 @@ async function resolveFreshSnapshotWithState(config: {
 }): Promise<{
   state: typeof GraphAnnotation.State;
   snapshot: FetchedCanvasElements;
+  revision?: number;
 }> {
   const state = config.configurable?.state as
     | typeof GraphAnnotation.State
@@ -788,6 +795,7 @@ async function resolveFreshSnapshotWithState(config: {
   });
   return {
     state,
+    revision: fresh.revision ?? state.canvasRevision,
     snapshot: fresh.snapshot ?? {
       rawNodes: [],
       rawEdges: [],
@@ -1391,7 +1399,7 @@ function createWebPageSliceTool(params: {
 }) {
   return tool(
     async (input, config) => {
-      const { state, snapshot } = await resolveFreshSnapshotWithState(config);
+      const { state, snapshot, revision } = await resolveFreshSnapshotWithState(config);
       const rawRef = unwrapRawNodeId(input.webPageNodeId);
       const lowerRef = rawRef.toLowerCase();
       const targetNode = snapshot.rawNodes.find((n) => {
@@ -1406,11 +1414,18 @@ function createWebPageSliceTool(params: {
       if (!targetNode) {
         return `No WebPage node found matching "${rawRef}".`;
       }
+      const onHydrated = (config?.configurable as Record<string, unknown> | undefined)
+        ?.onWebPageSliceHydrated as
+        | ((nodeId: string, entry: import("../state").CachedWebPageSlices) => void)
+        | undefined;
       return fetchAndFormatWebPageSlice({
         convex: state.convexUrl ? getConvexClient(state) : null,
         projectId: state.projectId,
         node: targetNode,
         slice: params.slice,
+        cache: state.webPageSliceCache,
+        revision,
+        onHydrated,
         filter: {
           sectionId: input.sectionId,
           sectionNames: input.sectionNames,

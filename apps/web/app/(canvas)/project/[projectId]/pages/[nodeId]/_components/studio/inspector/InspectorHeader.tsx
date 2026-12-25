@@ -1,10 +1,11 @@
 "use client";
 
 import React from "react";
-import type {
-  StudioBreakpoint,
-  StudioFrameLayout,
-  StudioNode,
+import {
+  isSectionContainerFrame,
+  type StudioBreakpoint,
+  type StudioFrameLayout,
+  type StudioNode,
 } from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
 import {
@@ -58,6 +59,7 @@ export function InspectorHeader({
   onResetViewportOverrides,
 }: InspectorHeaderProps) {
   const isBreakpointOverride = viewport !== "desktop";
+  const isSectionFrame = isSectionContainerFrame(selectedNode);
 
   return (
     <>
@@ -93,7 +95,7 @@ export function InspectorHeader({
                 : selectedNode.componentType}
           </div>
         </div>
-        {!isRootNode && (
+        {!isRootNode && !isSectionFrame && (
           <div className="flex items-center gap-0.5 shrink-0">
             {selectedNode.nodeType !== "children-slot" &&
               !(selectedNode.nodeType === "frame" && Boolean(selectedNode.slotKey)) && (

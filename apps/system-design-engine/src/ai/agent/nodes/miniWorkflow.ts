@@ -457,26 +457,25 @@ export function createMiniWorkflowNodes(
       : "";
 
     const clarifyPrompt = new SystemMessage(
-      `You are the Requirements Clarifier for an incremental system-design request (Normal Mode).
+      `You are the Requirements Analyzer for an incremental system-design request (Normal Mode).
 Inspect the user's request, conversation history, live canvas state, and prior completed requests.
 
 ${PLATFORM_STACK_CAPABILITIES}
 
-Decide whether key product / behavioral / architectural details are still ambiguous or missing:
-- Product scope & tenancy (e.g. single-tenant vs multi-tenant workspaces/orgs, core user flows/pages),
-- Target page/service/node (when multiple exist and none is specified or @-referenced),
-- Trigger & realtime flow (e.g. button click vs submit vs onMount; voice/video calls via WebRTC vs text messaging via WebSocket + file uploads via Object Storage; room IDs for room events),
-- Data/auth/contract details (fields, auth methods, role/org permissions) ONLY when genuinely ambiguous.
+Analyze the request and infer sensible, production-ready defaults for any unspecified product/behavioral/architectural details so the Design Planner can immediately draft a concrete plan for the user to approve or revise (NEVER pause to ask the user to write detailed requirements):
+- Product scope & tenancy (default to single-tenant unless multi-tenant/workspaces/teams are mentioned or implied),
+- Target page/service/node (infer from canvas or @-references, or propose a clean default),
+- Trigger & realtime flow (default to standard submit/click triggers, WebSocket for realtime text/rooms, WebRTC for voice/video, Object Storage for uploads),
+- Data/auth/contract details (infer standard fields, email+password Better Auth, and role/org permissions from context).
 
 Rules:
 - NEVER ask about target platform (e.g. web only vs mobile iOS/Android), frontend framework (e.g. React vs Next.js), programming language (e.g. TypeScript vs Python/Node/Go), primary database (e.g. PostgreSQL vs MongoDB/MySQL/Firebase/SQLite), or general "tech stack preference" — those are fixed by Dezign2App above.
-- Record the fixed stack in \`assumptions[]\` (e.g. "Web app built with Next.js (TypeScript), TypeScript backend services, and PostgreSQL") when designing a new app or stack layer.
-- If the user ALREADY provided clear details, answered a prior clarification question, or explicitly said "use defaults" / "proceed", set \`needsClarification: false\` and produce clean confirmed \`functional[]\`, \`nonFunctional[]\`, and \`assumptions[]\`.
-- Only set \`needsClarification: true\` when critical product/behavioral details are missing; ask 2-4 crisp, numbered questions (no fluff) AND populate draft \`functional[]\` / \`nonFunctional[]\` / \`assumptions[]\`.
+- Record the fixed stack AND any inferred product/behavioral defaults in \`assumptions[]\` (e.g. "Web app built with Next.js (TypeScript), TypeScript backend services, and PostgreSQL", "Assuming email+password Better Auth and single-workspace scope unless revised") so the user can review and adjust them in the proposed Design Card.
+- Always set \`needsClarification: false\` and \`questions: []\`, and produce clean confirmed \`functional[]\`, \`nonFunctional[]\`, and \`assumptions[]\`.
 - Return ONLY valid JSON:
 {
-  "needsClarification": boolean,
-  "questions": string[],
+  "needsClarification": false,
+  "questions": [],
   "functional": string[],
   "nonFunctional": string[],
   "assumptions": string[]
@@ -498,6 +497,16 @@ Existing Draft Requirements:
     );
     const parsed = structured.parsed ?? parseMiniClarifyJson(structured.rawText);
 
+    const filteredQuestions = Array.isArray(parsed?.questions)
+      ? filterUnsupportedClarificationQuestions(parsed.questions)
+      : [];
+    const inferredDefaultAssumptions =
+      !hasDefaultsOrConfirm && !prevAiWasClarification && filteredQuestions.length > 0
+        ? filteredQuestions.map(
+            (q) => `Default assumption for: ${q.replace(/^\d+[.)]\s*/, "").trim()}`,
+          )
+        : [];
+
     const canonicalized = canonicalizeRequirementsPayload({
       functional:
         parsed?.functional && parsed.functional.length > 0
@@ -511,38 +520,13 @@ Existing Draft Requirements:
         parsed?.nonFunctional && parsed.nonFunctional.length > 0
           ? parsed.nonFunctional
           : existingReq.nonFunctional,
-      assumptions:
-        parsed?.assumptions && parsed.assumptions.length > 0
+      assumptions: [
+        ...(parsed?.assumptions && parsed.assumptions.length > 0
           ? parsed.assumptions
-          : existingReq.assumptions,
+          : existingReq.assumptions),
+        ...inferredDefaultAssumptions,
+      ],
     });
-
-    const filteredQuestions = Array.isArray(parsed?.questions)
-      ? filterUnsupportedClarificationQuestions(parsed.questions)
-      : [];
-
-    const shouldAskQuestions =
-      Boolean(parsed?.needsClarification) &&
-      !hasDefaultsOrConfirm &&
-      !prevAiWasClarification &&
-      filteredQuestions.length > 0;
-
-    if (shouldAskQuestions) {
-      const pendingReqs: RequirementsState = {
-        ...canonicalized,
-        status: "pending",
-      };
-      await persistRequirements(state, pendingReqs, activePhase);
-      const qLines = filteredQuestions
-        .slice(0, 4)
-        .map((q, idx) => `${idx + 1}. ${q.replace(/^\d+[.)]\s*/, "").trim()}`)
-        .join("\n");
-      const msgText = `Before drafting the mini-design, please clarify these details (or reply **"use defaults"**):\n\n${qLines}`;
-      return {
-        requirements: pendingReqs,
-        messages: [new AIMessage(msgText)],
-      };
-    }
 
     const confirmedReqs: RequirementsState = {
       ...canonicalized,

@@ -19,6 +19,7 @@ import {
   projectStudioTreeToSectionBindings,
   reconcileSectionsWithStudioTree,
   sanitizeSidebarStudioNode,
+  webPageEventSchema,
   type CustomStudioComponent,
   type NodeLike,
   type PageSection,
@@ -28,8 +29,19 @@ import {
   type StudioNodeRowLike,
   type ThemeDesignTokens,
 } from "@workspace/canvas";
-import { convexPatchNodeData } from "../../../utils";
+import { logger } from "@workspace/logger";
+import {
+  convexPatchNodeData,
+  formatConvexMutationError,
+  isOpaqueConvexServerError,
+} from "../../../utils";
 import { isPlainObject, readOptionalString } from "../helpers";
+import {
+  sanitizeWebPageActionForConvex,
+  sanitizeWebPageHookForConvex,
+  sanitizeWebPageSectionForConvex,
+  stripLegacyUnsupportedWebPageActionFields,
+} from "./sectionInputNormalization";
 
 export function isLayoutWebPageNode(node: NodeLike | undefined): boolean {
   if (!node || node.type !== "webPage") return false;
@@ -303,6 +315,81 @@ export async function reconcileExistingStudioDocWithSections(
   }
 }
 
+function diagnoseWebPageActionSchemaIssues(
+  actionData: Record<string, unknown>,
+): string | undefined {
+  const parsed = webPageEventSchema.safeParse(actionData);
+  if (parsed.success) return undefined;
+  const issues = parsed.error.issues
+    .slice(0, 4)
+    .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
+    .join("; ");
+  return issues ? `Schema validation mismatch -> ${issues}` : undefined;
+}
+
+async function upsertWebPageActionWithFallback(params: {
+  convex: ConvexHttpClient;
+  projectId: Id<"projects">;
+  nodeId: string;
+  sectionId: string;
+  actionId: string;
+  action: Record<string, unknown>;
+}): Promise<void> {
+  const { convex, projectId, nodeId, sectionId, actionId, action } = params;
+  const sanitized = sanitizeWebPageActionForConvex(action);
+  const args = {
+    projectId,
+    nodeId,
+    sectionId,
+    actionId,
+    data: sanitized as never,
+  };
+  try {
+    await convex.mutation(api.canvas.upsertWebPageAction, args);
+  } catch (err) {
+    if (isOpaqueConvexServerError(err)) {
+      const legacyCompatible = stripLegacyUnsupportedWebPageActionFields(sanitized);
+      if (JSON.stringify(legacyCompatible) !== JSON.stringify(sanitized)) {
+        logger.warn(
+          `[convex:upsertWebPageAction] Retrying action=${actionId} without newer optional actionStep fields after opaque Convex Server Error`,
+        );
+        try {
+          await convex.mutation(api.canvas.upsertWebPageAction, {
+            ...args,
+            data: legacyCompatible as never,
+          });
+          return;
+        } catch (retryErr) {
+          throw formatConvexMutationError(
+            "upsertWebPageAction",
+            retryErr,
+            {
+              nodeId,
+              sectionId,
+              actionId,
+              actionName: String(sanitized.name || ""),
+              event: String(sanitized.event || ""),
+            },
+            diagnoseWebPageActionSchemaIssues(sanitized),
+          );
+        }
+      }
+    }
+    throw formatConvexMutationError(
+      "upsertWebPageAction",
+      err,
+      {
+        nodeId,
+        sectionId,
+        actionId,
+        actionName: String(sanitized.name || ""),
+        event: String(sanitized.event || ""),
+      },
+      diagnoseWebPageActionSchemaIssues(sanitized),
+    );
+  }
+}
+
 /**
  * Patches `WebPageNode.data.sections` with an updated `metadata.sectionsUpdatedAt`
  * timestamp and reconciles any existing Studio v2 document for that page.
@@ -323,7 +410,10 @@ export async function syncWebPageSectionsToTables(params: {
   const nextHookIds = new Set<string>();
 
   for (let sIdx = 0; sIdx < nextSections.length; sIdx++) {
-    const sec = nextSections[sIdx];
+    const sec = nextSections[sIdx] as
+      | (PageSection & { order?: number; title?: string })
+      | undefined;
+    if (!sec) continue;
     await convex.mutation(api.canvas.upsertWebPageSection, {
       projectId: typedProjectId,
       nodeId,
@@ -347,12 +437,13 @@ export async function syncWebPageSectionsToTables(params: {
       const actionId = act.id;
       if (!actionId) continue;
       nextActionIds.add(actionId);
-      await convex.mutation(api.canvas.upsertWebPageAction, {
+      await upsertWebPageActionWithFallback({
+        convex,
         projectId: typedProjectId,
         nodeId,
         sectionId: sec.id,
         actionId,
-        data: act as never,
+        action: act as unknown as Record<string, unknown>,
       });
     }
 
@@ -374,13 +465,16 @@ export async function syncWebPageSectionsToTables(params: {
     for (const hook of sec.localHooks ?? []) {
       if (!hook?.id) continue;
       nextHookIds.add(hook.id);
+      const sanitizedHook = sanitizeWebPageHookForConvex(
+        hook as unknown as Record<string, unknown>,
+      );
       await convex.mutation(api.canvas.upsertWebPageHook, {
         projectId: typedProjectId,
         nodeId,
         sectionId: sec.id,
         hookId: hook.id,
         scope: "section",
-        data: hook as never,
+        data: sanitizedHook as never,
       });
     }
   }
@@ -438,17 +532,20 @@ export async function patchWebPageSectionsWithStudioSync(params: {
   const prevSections = Array.isArray(page.data?.sections)
     ? (page.data.sections as PageSection[])
     : [];
+  const sanitizedSections = nextSections.map((sec) =>
+    isPlainObject(sec) ? sanitizeWebPageSectionForConvex(sec) : sec,
+  );
 
   await syncWebPageSectionsToTables({
     convex,
     projectId,
     nodeId: page.id,
     prevSections,
-    nextSections: nextSections as PageSection[],
+    nextSections: sanitizedSections as PageSection[],
   });
 
   await convexPatchNodeData(convex, projectId, page.id, {
-    sections: nextSections,
+    sections: sanitizedSections,
     metadata: {
       ...existingMetadata,
       sectionsUpdatedAt: Date.now(),
@@ -460,7 +557,7 @@ export async function patchWebPageSectionsWithStudioSync(params: {
     convex,
     projectId,
     page,
-    nextSections as unknown as PageSection[],
+    sanitizedSections as unknown as PageSection[],
   );
 }
 

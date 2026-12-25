@@ -13,6 +13,7 @@ import {
   UIEventItem,
   areSectionsComponentBindingsEqual,
   ensureLayoutHasChildrenSlot,
+  findEnclosingSectionId,
   flattenStudioTreeToRecords,
   getWebPageTypeMismatches,
   projectStudioTreeToSectionBindings,
@@ -246,6 +247,26 @@ export function useStudioPersistence({
     [activeTargetNode.data?.sections],
   );
 
+  const selectedEnclosingSectionId = useMemo(() => {
+    if (isLayoutTarget) {
+      return (
+        activeSections.find((s) => !s.name?.toLowerCase().includes("children"))?.id ??
+        null
+      );
+    }
+    if (selectedNodeId) {
+      const matched = findEnclosingSectionId(studioRoot, selectedNodeId);
+      if (matched) return matched;
+    }
+    const hasAnySectionFrames = studioRoot.children.some(
+      (c) => c.nodeType === "frame" && Boolean(c.sectionId),
+    );
+    if (!hasAnySectionFrames && activeSections.length === 1) {
+      return activeSections[0]!.id;
+    }
+    return null;
+  }, [isLayoutTarget, activeSections, selectedNodeId, studioRoot]);
+
   const studioCatalog = useMemo(
     () =>
       resolveStudioDataAndFunctionCatalog({
@@ -256,6 +277,7 @@ export function useStudioPersistence({
         sections: activeSections,
         studioRoot,
         appRouterEntries,
+        targetSectionId: selectedEnclosingSectionId,
       }),
     [
       activeTargetNode,
@@ -265,6 +287,7 @@ export function useStudioPersistence({
       activeSections,
       studioRoot,
       appRouterEntries,
+      selectedEnclosingSectionId,
     ],
   );
 
@@ -504,33 +527,13 @@ export function useStudioPersistence({
   ]);
 
   const resolveTargetSectionIdForSelection = useCallback((): string | null => {
-    if (selectedNodeId) {
-      const findEnclosingSectionId = (frame: StudioFrameNode, curSecId?: string): string | null => {
-        const nextSecId = frame.sectionId || curSecId;
-        if (frame.id === selectedNodeId) return nextSecId || null;
-        for (const child of frame.children) {
-          if (child.id === selectedNodeId) return nextSecId || null;
-          if (child.nodeType === "frame") {
-            const found = findEnclosingSectionId(child, nextSecId);
-            if (found) return found;
-          } else if (child.nodeType === "component" && child.slots) {
-            for (const slot of Object.values(child.slots)) {
-              const found = findEnclosingSectionId(slot, nextSecId);
-              if (found) return found;
-            }
-          }
-        }
-        return null;
-      };
-      const matched = findEnclosingSectionId(studioRoot);
-      if (matched) return matched;
-    }
+    if (selectedEnclosingSectionId) return selectedEnclosingSectionId;
     return (
       (isLayoutTarget
         ? activeSections.find((s) => !s.name?.toLowerCase().includes("children"))
         : activeSections[0])?.id || null
     );
-  }, [selectedNodeId, studioRoot, isLayoutTarget, activeSections]);
+  }, [selectedEnclosingSectionId, isLayoutTarget, activeSections]);
 
   const handleEnsureStateSubscribed = useCallback(
     (opt: StudioCatalogDataOption) => {
@@ -618,9 +621,10 @@ export function useStudioPersistence({
         };
       });
 
+      const updatedAt = Date.now();
       const nextMeta = {
         ...(storeNode?.data?.metadata || activeTargetNode.data?.metadata || {}),
-        sectionsUpdatedAt: Date.now(),
+        sectionsUpdatedAt: updatedAt,
       };
       if (storeNode) {
         storeState.updateNode(targetId, {
@@ -636,68 +640,6 @@ export function useStudioPersistence({
         nodeId: targetId,
         patch: { sections: nextSections, metadata: nextMeta },
       }).catch(() => {});
-    },
-    [
-      activeTargetNode.id,
-      activeTargetNode.data?.metadata,
-      activeSections,
-      resolveTargetSectionIdForSelection,
-      patchNodeData,
-      projectId,
-    ],
-  );
-
-  const handleCreateSectionAction = useCallback(
-    (name: string, event: string): UIEventItem | null => {
-      const targetId = activeTargetNode.id;
-      const storeState = useBackendCanvasStore.getState();
-      const storeNode = storeState.nodes.find((n) => n.id === targetId);
-      const baseSections: PageSection[] = Array.isArray(storeNode?.data?.sections)
-        ? storeNode!.data.sections
-        : activeSections;
-      const ensuredSections: PageSection[] =
-        baseSections.length > 0
-          ? baseSections
-          : [
-              {
-                id: `sec-${Date.now()}`,
-                name: "Main",
-                renderMode: "client",
-                loadStrategy: "eager",
-                actions: [],
-                componentBindings: [],
-              },
-            ];
-      const chosenSecId = resolveTargetSectionIdForSelection() || ensuredSections[0]!.id;
-      const newAction: UIEventItem = {
-        id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name: name || "handleAction",
-        event: event || "click",
-      };
-      const nextSections = ensuredSections.map((sec) =>
-        sec.id === chosenSecId
-          ? { ...sec, actions: [...(sec.actions || []), newAction] }
-          : sec,
-      );
-      const nextMeta = {
-        ...(storeNode?.data?.metadata || activeTargetNode.data?.metadata || {}),
-        sectionsUpdatedAt: Date.now(),
-      };
-      if (storeNode) {
-        storeState.updateNode(targetId, {
-          data: {
-            ...storeNode.data,
-            sections: nextSections,
-            metadata: nextMeta,
-          },
-        });
-      }
-      void patchNodeData({
-        projectId: projectId as Id<"projects">,
-        nodeId: targetId,
-        patch: { sections: nextSections, metadata: nextMeta },
-      }).catch(() => {});
-      return newAction;
     },
     [
       activeTargetNode.id,
@@ -866,7 +808,6 @@ export function useStudioPersistence({
     handleRedo,
     persistStudioRoot,
     handleEnsureStateSubscribed,
-    handleCreateSectionAction,
     handleSaveCustomComponent,
     handleUpdateThemeTokens,
   };
