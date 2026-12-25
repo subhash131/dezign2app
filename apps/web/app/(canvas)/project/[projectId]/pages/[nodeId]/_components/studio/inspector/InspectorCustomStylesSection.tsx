@@ -6,7 +6,7 @@ import type {
   DesignStyleConfig,
   StudioNode,
 } from "@workspace/canvas";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { Code2, X } from "lucide-react";
 
@@ -165,7 +165,7 @@ export function InspectorCustomStylesSection({
         )}
       </div>
 
-      <Input
+      <LocalInput
         aria-label="Custom class names"
         value={customClassRaw}
         onChange={(e) =>

@@ -13,7 +13,7 @@ import {
   type UIEventItem,
   type VisibilityRule,
 } from "@workspace/canvas";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { Badge } from "@workspace/ui/components/badge";
 import { Switch } from "@workspace/ui/components/switch";
@@ -100,7 +100,7 @@ export function InspectorDataTab({
             <Label className="text-[10px] text-muted-foreground">
               Suspense Fallback Text (optional)
             </Label>
-            <Input
+            <LocalInput
               value={selectedNode.suspenseFallback || ""}
               onChange={(e) =>
                 onUpdateNode(selectedNode.id, {
@@ -244,7 +244,7 @@ export function InspectorDataTab({
               )}
 
               <div className="grid grid-cols-3 gap-1.5">
-                <Input
+                <LocalInput
                   value={selectedNode.repeat.arrayStateName || ""}
                   onChange={(e) =>
                     onUpdateNode(selectedNode.id, {
@@ -258,7 +258,7 @@ export function InspectorDataTab({
                   aria-label="Repeat array state name"
                   className="h-7 text-xs font-mono"
                 />
-                <Input
+                <LocalInput
                   value={selectedNode.repeat.itemAlias || "item"}
                   onChange={(e) =>
                     onUpdateNode(selectedNode.id, {
@@ -272,7 +272,7 @@ export function InspectorDataTab({
                   aria-label="Repeat item alias"
                   className="h-7 text-xs font-mono"
                 />
-                <Input
+                <LocalInput
                   value={selectedNode.repeat.keyField || ""}
                   onChange={(e) =>
                     onUpdateNode(selectedNode.id, {
@@ -384,7 +384,7 @@ export function InspectorDataTab({
               </Select>
             )}
 
-            <Input
+            <LocalInput
               value={vis.stateName || ""}
               onChange={(e) =>
                 updateVisibility({
@@ -416,7 +416,7 @@ export function InspectorDataTab({
                         : "auto"}
                     </button>
                   ) : (
-                    <Input
+                    <LocalInput
                       value={
                         previewStateValues && vis.stateName in previewStateValues
                           ? String(previewStateValues[vis.stateName] ?? "")
@@ -439,7 +439,7 @@ export function InspectorDataTab({
         )}
 
         {(vis.mode === "equals" || vis.mode === "not_equals") && (
-          <Input
+          <LocalInput
             value={vis.compareValue || ""}
             onChange={(e) => updateVisibility({ compareValue: e.target.value })}
             placeholder="Expected value (e.g. admin or true)"
@@ -449,7 +449,7 @@ export function InspectorDataTab({
 
         {vis.mode === "expression" && (
           <div className="space-y-1.5">
-            <Input
+            <LocalInput
               value={vis.expression || ""}
               onChange={(e) => updateVisibility({ expression: e.target.value })}
               placeholder="e.g. count > 0"

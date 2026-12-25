@@ -14,7 +14,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useShallow } from "zustand/react/shallow";
 import { AdditionalPropsMappingSection } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/web-page-state-config/prop-mappings/AdditionalPropsMappingSection";
 import { Button } from "@workspace/ui/components/button";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
 import { AlertCircle, Wand2 } from "lucide-react";
@@ -203,7 +203,7 @@ export function StudioBindingInspector({
                 <Label className="text-[10px] text-muted-foreground">
                   Debounce (ms)
                 </Label>
-                <Input
+                <LocalInput
                   type="number"
                   min={0}
                   step={50}

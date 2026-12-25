@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Input } from "@workspace/ui/components/input";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 
 export interface PaddingSides {
@@ -66,7 +66,7 @@ export function InspectorPaddingInputs({
       </Label>
       <div className="grid grid-cols-4 gap-1">
         {PADDING_SIDES.map(({ key, label }) => (
-          <Input
+          <LocalInput
             key={key}
             type="number"
             min={0}
