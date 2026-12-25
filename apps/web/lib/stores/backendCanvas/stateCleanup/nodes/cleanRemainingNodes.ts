@@ -6,6 +6,7 @@ import {
   ConsumedEventItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
+import { clearStoreFieldFromComponentBinding } from "@workspace/canvas";
 import { DeletedNodesMeta } from "../types";
 import { filterPipelineStepsOnNodeDeletion } from "./pipelineStepCleaners";
 
@@ -296,12 +297,65 @@ export function cleanRemainingNodes(
             });
           }
 
+          let remainingBindings = section.componentBindings;
+          if (section.componentBindings && Array.isArray(section.componentBindings)) {
+            const deletedStoreNames = meta.deletedStateStoreNames || new Set<string>();
+            const matchesDeletedStore = (item: any) => {
+              const pm = item?.propMappings;
+              const candidateStoreIds = [
+                pm?.valueStoreId,
+                pm?.checkedStoreId,
+                pm?.progressValueStoreId,
+                pm?.chatMessagesStoreId,
+                pm?.sidebarNavStoreId,
+                pm?.topbarNavStoreId,
+              ].filter(Boolean);
+              if (candidateStoreIds.some((sid) => allIdsSet.has(sid))) return true;
+              const candidateNames = [
+                item?.valueStoreName,
+                pm?.valueStoreName,
+                pm?.checkedStoreName,
+                pm?.progressValueStoreName,
+                pm?.chatMessagesStoreName,
+                pm?.sidebarNavStoreName,
+                pm?.topbarNavStoreName,
+              ]
+                .filter(Boolean)
+                .map((s: string) => s.trim().toLowerCase());
+              return candidateNames.some((n) => deletedStoreNames.has(n));
+            };
+
+            remainingBindings = section.componentBindings.map((comp: any) => {
+              let nextComp = comp;
+              if (matchesDeletedStore(comp)) {
+                secChanged = true;
+                nextComp = clearStoreFieldFromComponentBinding(comp);
+              }
+              if (Array.isArray(nextComp.elements)) {
+                let elChanged = false;
+                const nextEls = nextComp.elements.map((el: any) => {
+                  if (matchesDeletedStore(el)) {
+                    elChanged = true;
+                    return clearStoreFieldFromComponentBinding(el);
+                  }
+                  return el;
+                });
+                if (elChanged) {
+                  secChanged = true;
+                  nextComp = { ...nextComp, elements: nextEls };
+                }
+              }
+              return nextComp;
+            });
+          }
+
           if (secChanged) {
             changed = true;
             return {
               ...section,
               stateObjects: remainingStates,
               actions: remainingActions,
+              componentBindings: remainingBindings,
             };
           }
           return section;

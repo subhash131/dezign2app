@@ -4,6 +4,7 @@ import { useMemo, useRef } from "react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { useTestUsersStore } from "../../test-users/useTestUsersStore";
+import { useStudioMergedNodes } from "../../hooks/useStudioMergedNodes";
 import { compileMonorepo, CompiledMonorepoResult } from "@/lib/compiler";
 import { resolveWebAppPort } from "@/lib/compiler/generators/dockerGenerator";
 import type { BackendNode, BackendEdge } from "@/types/canvas";
@@ -61,13 +62,15 @@ export function useMonorepoEndpoints(
   const isProjectMismatch = Boolean(projectId && storeProjectId !== projectId);
 
   const stableNodesRef = useRef<BackendNode[]>(rawNodes);
-  const nodes = useMemo(() => {
+  const baseNodes = useMemo(() => {
     if (areCompilerNodesStructurallyEqual(stableNodesRef.current, rawNodes)) {
       return stableNodesRef.current;
     }
     stableNodesRef.current = rawNodes;
     return rawNodes;
   }, [rawNodes]);
+
+  const nodes = useStudioMergedNodes(isProjectMismatch ? undefined : projectId, baseNodes);
 
   const stableEdgesRef = useRef<BackendEdge[]>(rawEdges);
   const edges = useMemo(() => {

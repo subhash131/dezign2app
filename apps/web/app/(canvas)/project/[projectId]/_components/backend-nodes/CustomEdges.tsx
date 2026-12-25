@@ -258,6 +258,7 @@ export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => 
       targetType === "websocket" ||
       props.sourceHandle?.startsWith("store-field-out-") ||
       props.sourceHandle?.startsWith("ws-") ||
+      props.targetHandle?.startsWith("component-in:") ||
       props.targetHandle?.startsWith("section-state-in-") ||
       props.targetHandle?.startsWith("websocket-in-"),
   );

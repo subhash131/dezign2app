@@ -21,6 +21,7 @@ export interface UseStudioOverlayMeasurementsOptions {
   selectedNodeId: string | null;
   selectedNodeIds?: string[];
   hoveredTarget: HoveredOverlayTarget | null;
+  allowHoverOnSelected?: boolean;
   enabled?: boolean;
   layoutDeps?: unknown[];
 }
@@ -166,6 +167,7 @@ export function useStudioOverlayMeasurements({
   selectedNodeId,
   selectedNodeIds,
   hoveredTarget,
+  allowHoverOnSelected = false,
   enabled = true,
   layoutDeps = [],
 }: UseStudioOverlayMeasurementsOptions): StudioOverlayMeasurements {
@@ -258,7 +260,7 @@ export function useStudioOverlayMeasurements({
         : activeArtboards;
 
       for (const abId of hoverArtboards) {
-        if (activeSelectedSet.has(hoveredNodeId)) {
+        if (!allowHoverOnSelected && activeSelectedSet.has(hoveredNodeId)) {
           continue;
         }
         const escapedAb = escapeAttrValue(abId);
@@ -293,6 +295,7 @@ export function useStudioOverlayMeasurements({
     selectedIdsKey,
     hoveredNodeId,
     hoveredArtboardId,
+    allowHoverOnSelected,
   ]);
 
   const scheduleMeasure = useCallback(() => {

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Position, Handle, useUpdateNodeInternals } from "@xyflow/react";
 import { AlertCircle, ChevronDown, ChevronRight, Settings, Trash, Plus, Zap } from "lucide-react";
 import { BackendNode, Endpoint, UIEventItem, PageSection } from "@/types/canvas";
-import type { SectionTypeMismatch } from "@workspace/canvas";
+import { getSectionComponentInHandle, type SectionTypeMismatch } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   CANVAS_ROW_HANDLE_CLASS,
@@ -14,7 +14,6 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { generateId } from "../../../common";
 import { Input } from "@workspace/ui/components/input";
 import { SectionActionRow } from "./SectionActionRow";
-import { SectionStateObjectsList } from "./SectionStateObjectsList";
 import { SectionComponentBindingsList } from "./SectionComponentBindingsList";
 import { SectionHooksStrip } from "./SectionHooksStrip";
 
@@ -136,7 +135,7 @@ export const SectionBlock = ({
     if (typeof updateNodeInternals === "function") {
       updateNodeInternals(nodeId);
     }
-  }, [isOpen, section.actions, section.stateObjects, section.hookRefs, nodeId, updateNodeInternals]);
+  }, [isOpen, section.actions, section.componentBindings, section.hookRefs, nodeId, updateNodeInternals]);
 
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
 
@@ -406,20 +405,42 @@ export const SectionBlock = ({
               );
             })}
 
-            {/* Collapsed State Handles: keep store & shared hook state edges anchored when collapsed */}
-            {section.stateObjects
-              ?.filter((st) => !st.hookNodeId?.startsWith("local:section:"))
-              .map((st) => (
-                <Handle
-                  key={`collapsed-state-${st.id}`}
-                  type="target"
-                  position={Position.Left}
-                  id={`section-state-in-${section.id}-${st.id}`}
-                  className={cn(CANVAS_ROW_HANDLE_CLASS, CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS, "!bg-purple-500")}
-                  style={{ top: "50%" }}
-                  title={`State subscription: ${st.name} from store ${st.storeName || ""}`}
-                />
-              ))}
+            {/* Collapsed Component Handles: keep direct StateStore -> UI component edges anchored when collapsed */}
+            {(section.componentBindings || []).map((comp) => {
+              const nestedElements =
+                comp.elements && comp.elements.length > 1 ? comp.elements : null;
+              return (
+                <React.Fragment key={`collapsed-comp-${comp.id}`}>
+                  <Handle
+                    type="target"
+                    position={Position.Left}
+                    id={getSectionComponentInHandle(section.id, comp.id)}
+                    className={cn(
+                      CANVAS_ROW_HANDLE_CLASS,
+                      CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                      "!bg-cyan-500",
+                    )}
+                    style={{ top: "50%" }}
+                    title={`State mapped to UI component: ${comp.label || comp.name}`}
+                  />
+                  {nestedElements?.map((el) => (
+                    <Handle
+                      key={`collapsed-comp-el-${el.id}`}
+                      type="target"
+                      position={Position.Left}
+                      id={getSectionComponentInHandle(section.id, comp.id, el.id)}
+                      className={cn(
+                        CANVAS_ROW_HANDLE_CLASS,
+                        CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                        "!bg-cyan-500",
+                      )}
+                      style={{ top: "50%" }}
+                      title={`State mapped to UI element: ${el.label || el.name}`}
+                    />
+                  ))}
+                </React.Fragment>
+              );
+            })}
           </>
         )}
 
@@ -511,26 +532,6 @@ export const SectionBlock = ({
           >
             {loadStrategy === "dynamic-no-ssr" ? "no-ssr" : loadStrategy}
           </button>
-
-          {/* Store States Count Badge */}
-          {Boolean(section.stateObjects?.length) && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveConfigItem({
-                  type: "pageSection",
-                  id: section.id,
-                  nodeId,
-                  initialTab: "state",
-                });
-              }}
-              className="text-[8px] font-mono px-1 py-0.2 rounded border bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 border-cyan-500/30 font-medium cursor-pointer transition-colors"
-              title={`${section.stateObjects!.length} state variable${section.stateObjects!.length === 1 ? "" : "s"} rendered (Click to configure state)`}
-            >
-              {section.stateObjects!.length} {section.stateObjects!.length === 1 ? "state" : "states"}
-            </button>
-          )}
 
           {/* Local useState Count Badge */}
           {Boolean(section.states?.length) && (
@@ -636,15 +637,6 @@ export const SectionBlock = ({
               ))}
             </div>
           )}
-          {/* Subsection 1: Render State (Zustand & Hooks) */}
-          <SectionStateObjectsList
-            nodeId={nodeId}
-            section={section}
-            sections={sections}
-            updateSections={updateSections}
-            typeMismatches={typeMismatches.filter((m) => m.kind === "state")}
-          />
-
           {/* Compact Hook Mapping Strip (shared App/Zone hookRefs + section-local hooks) */}
           <SectionHooksStrip
             nodeId={nodeId}
@@ -735,8 +727,6 @@ export const SectionBlock = ({
           <SectionComponentBindingsList
             nodeId={nodeId}
             section={section}
-            sections={sections}
-            updateSections={updateSections}
             typeMismatches={typeMismatches.filter((m) => m.kind === "component")}
             isLastSubsection={isLastSection}
           />

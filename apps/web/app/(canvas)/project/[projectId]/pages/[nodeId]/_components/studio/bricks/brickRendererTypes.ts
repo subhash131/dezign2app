@@ -53,6 +53,33 @@ export const StudioPreviewThemeContext = React.createContext<{
   themeStyle?: React.CSSProperties;
 } | null>(null);
 
+export interface StudioPreviewRuntimeContextValue {
+  devicePreview: boolean;
+  stateValues: Record<string, unknown>;
+  getStateValue: (stateName: string, storeName?: string) => unknown;
+  setStateValue: (
+    stateName: string,
+    valueOrUpdater: unknown | ((cur: unknown) => unknown),
+    storeName?: string,
+  ) => void;
+  openOverlays: Record<string, boolean>;
+  setOverlayOpen: (overlayNodeId: string, open: boolean) => void;
+  triggerNodeEvent: (
+    node: StudioComponentNode,
+    eventName: string,
+    eventPayload?: {
+      value?: unknown;
+      checked?: boolean;
+      row?: unknown;
+      extra?: Record<string, unknown>;
+    },
+  ) => void;
+  onNavigateRoute?: (href: string) => void;
+}
+
+export const StudioPreviewRuntimeContext =
+  React.createContext<StudioPreviewRuntimeContextValue | null>(null);
+
 export const StudioOverlayPortalContext = React.createContext<HTMLElement | null>(null);
 
 export const StudioPopoverContext = React.createContext<boolean>(false);
@@ -267,6 +294,7 @@ export interface StudioBrickRenderContext {
   fillSidebarWidth?: boolean;
   disableSidebarWidthTransition: boolean;
   previewTheme: { darkPreview: boolean; themeStyle?: React.CSSProperties } | null;
+  previewRuntime: StudioPreviewRuntimeContextValue | null;
   inPopoverContext: boolean;
   tabsContext: StudioTabsContextValue | null;
   accordionContext: StudioAccordionContextValue | null;

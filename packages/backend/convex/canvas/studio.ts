@@ -112,7 +112,8 @@ export const upsertStudioNode = mutation({
     const { projectId, ...fields } = args;
 
     if (existing) {
-      await ctx.db.patch(existing._id, {
+      await ctx.db.replace(existing._id, {
+        projectId,
         ...fields,
         updatedAt: now,
       });
@@ -196,12 +197,11 @@ export const syncPageStudioNodes = mutation({
     for (const node of args.nodes) {
       const existingRow = existingByNodeId.get(node.nodeId);
       if (existingRow) {
-        await ctx.db.patch(existingRow._id, {
+        // Full document replace so optional fields omitted by flattenStudioTreeToRecords
+        // (e.g. removed bindings, valueStateName, actionId, repeat, visibilityRule) are deleted.
+        await ctx.db.replace(existingRow._id, {
+          projectId: args.projectId,
           ...node,
-          // Explicitly clear omitted hierarchy/ordering fields so stale values never break tree rehydration
-          parentId: node.parentId,
-          slotKey: node.slotKey,
-          childrenIds: node.childrenIds,
           updatedAt: now,
         });
       } else {

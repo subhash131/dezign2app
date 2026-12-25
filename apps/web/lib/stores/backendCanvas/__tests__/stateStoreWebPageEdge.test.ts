@@ -612,5 +612,89 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
       const action = updatedPage?.data?.sections?.[0]?.actions?.[0];
       expect(action?.storeActionBinding).toBeUndefined();
     });
+
+    it("wires store-field-out directly to UI component and cleans up on edge removal", () => {
+      const store = useBackendCanvasStore.getState();
+
+      const storeNode: BackendNode = {
+        id: "store-auth",
+        type: "state_store",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "LoginFormStore",
+          storeName: "LoginFormStore",
+          fields: [
+            { id: "f-email", name: "email", type: "string", defaultValue: "" },
+          ],
+        },
+        fractionalIndex: "a0",
+      };
+
+      const pageNode: BackendNode = {
+        id: "page-login",
+        type: "webPage",
+        position: { x: 400, y: 0 },
+        data: {
+          label: "/login",
+          sections: [
+            {
+              id: "sec-1",
+              name: "Main",
+              renderMode: "client",
+              actions: [],
+              stateObjects: [],
+              componentBindings: [
+                {
+                  id: "comp-email",
+                  name: "EmailInput",
+                  label: "Email",
+                  componentType: "input",
+                },
+              ],
+            },
+          ],
+        },
+        fractionalIndex: "a1",
+      };
+
+      store.setNodesAndEdges([storeNode, pageNode], [], [], [], [], "proj-state-test");
+
+      useBackendCanvasStore.getState().onConnect({
+        source: "store-auth",
+        target: "page-login",
+        sourceHandle: "store-field-out-f-email",
+        targetHandle: "component-in:sec-1:comp-email",
+      });
+
+      const updatedPage = useBackendCanvasStore.getState().nodes.find((n) => n.id === "page-login");
+      const boundComp = updatedPage?.data?.sections?.[0]?.componentBindings?.[0];
+      expect(boundComp?.valueStateName).toBe("email");
+      expect(boundComp?.valueSourceType).toBe("store");
+      expect(boundComp?.valueStoreName).toBe("LoginFormStore");
+      expect(boundComp?.propMappings?.valueBinding).toBe("email");
+      expect(boundComp?.propMappings?.valueStoreId).toBe("store-auth");
+
+      const createdEdge = useBackendCanvasStore.getState().edges.find(
+        (e) =>
+          e.source === "store-auth" &&
+          e.target === "page-login" &&
+          e.targetHandle === "component-in:sec-1:comp-email",
+      );
+      expect(createdEdge).toBeDefined();
+      expect(createdEdge?.data?.isStateSubscription).toBe(true);
+
+      const cleaned = cleanupDeletedEdgesState(
+        {
+          ...useBackendCanvasStore.getState(),
+        } as unknown as BackendCanvasState,
+        [createdEdge!.id],
+      );
+      expect(cleaned.edges).toHaveLength(0);
+      const clearedComp = cleaned.nodes
+        ?.find((n) => n.id === "page-login")
+        ?.data?.sections?.[0]?.componentBindings?.[0];
+      expect(clearedComp?.valueStateName).toBeUndefined();
+      expect(clearedComp?.propMappings?.valueBinding).toBeUndefined();
+    });
   });
 });

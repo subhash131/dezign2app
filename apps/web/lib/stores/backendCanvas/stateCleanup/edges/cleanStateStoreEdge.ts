@@ -1,16 +1,71 @@
 import { BackendEdge, CustomTypeItem } from "@/types/canvas";
+import {
+  clearStoreFieldFromComponentBinding,
+  parseSectionComponentInHandle,
+} from "@workspace/canvas";
 import { EdgeCleanupContext } from "../types";
 import { getSupportedActionsForType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/nodes/frontend/StateStoreNode";
 import { getSuggestedReducerCodeForChannelType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
 
 /**
- * Handles edge cleanup for StateStore connections, including section-state-in
- * subscriptions / type references and store-field-in type references.
+ * Handles edge cleanup for StateStore connections, including component-in
+ * direct value mappings, section-state-in subscriptions / type references,
+ * and store-field-in type references.
  */
 export function cleanStateStoreEdge(
   edge: BackendEdge,
   ctx: EdgeCleanupContext,
 ): void {
+  // 0. State Store <-> WebPage UI Component direct value mapping cleanup
+  const parsedCompTarget = parseSectionComponentInHandle(edge.targetHandle);
+  if (parsedCompTarget) {
+    const pageNode = ctx.nextNodes.find((n) => n.id === edge.target);
+    if (pageNode?.data?.sections && Array.isArray(pageNode.data.sections)) {
+      let pageChanged = false;
+      const newSections = pageNode.data.sections.map((section) => {
+        if (section.id !== parsedCompTarget.sectionId) return section;
+        const nextBindings = (section.componentBindings || []).map((comp) => {
+          if (comp.id !== parsedCompTarget.componentId) return comp;
+          if (parsedCompTarget.elementId) {
+            return {
+              ...comp,
+              elements: (comp.elements || []).map((el) => {
+                if (el.id !== parsedCompTarget.elementId) return el;
+                pageChanged = true;
+                return clearStoreFieldFromComponentBinding(el, edge.source);
+              }),
+            };
+          }
+          pageChanged = true;
+          return clearStoreFieldFromComponentBinding(comp, edge.source);
+        });
+        return pageChanged
+          ? { ...section, componentBindings: nextBindings }
+          : section;
+      });
+
+      if (pageChanged) {
+        ctx.nodesChanged = true;
+        const updatedPage = {
+          ...pageNode,
+          data: {
+            ...pageNode.data,
+            sections: newSections,
+            metadata: {
+              ...(pageNode.data?.metadata || {}),
+              sectionsUpdatedAt: Date.now(),
+            },
+          },
+        };
+        ctx.nextNodes = ctx.nextNodes.map((n) =>
+          n.id === pageNode.id ? updatedPage : n,
+        );
+        ctx.pendingNodeUpserts.push(updatedPage);
+      }
+    }
+    return;
+  }
+
   // 1. State Store <-> WebPage Section State Subscription cleanup
   if (edge.targetHandle?.startsWith("section-state-in-")) {
     const isTypeEdge =

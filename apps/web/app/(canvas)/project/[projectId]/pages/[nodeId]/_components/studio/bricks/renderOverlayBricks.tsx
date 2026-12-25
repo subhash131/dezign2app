@@ -1412,6 +1412,35 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         );
       }
 
+      const openOverlayBinding = studioNode?.bindings?.open;
+      const runtimeOverlayOpen =
+        devicePreview && ctx.previewRuntime
+          ? openOverlayBinding?.kind === "state" && openOverlayBinding.stateName
+            ? Boolean(
+                ctx.previewRuntime.getStateValue(
+                  openOverlayBinding.stateName,
+                  openOverlayBinding.storeName,
+                ),
+              )
+            : binding.id in ctx.previewRuntime.openOverlays
+              ? Boolean(ctx.previewRuntime.openOverlays[binding.id])
+              : undefined
+          : undefined;
+      const handleRuntimeOpenChange =
+        devicePreview && ctx.previewRuntime
+          ? (nextOpen: boolean) => {
+              if (openOverlayBinding?.kind === "state" && openOverlayBinding.stateName) {
+                ctx.previewRuntime!.setStateValue(
+                  openOverlayBinding.stateName,
+                  nextOpen,
+                  openOverlayBinding.storeName,
+                );
+              } else if (binding.id in ctx.previewRuntime!.openOverlays || nextOpen) {
+                ctx.previewRuntime!.setOverlayOpen(binding.id, nextOpen);
+              }
+            }
+          : undefined;
+
       if (binding.componentType === "alert-dialog") {
         const overlayChildren = slots?.overlay?.children || [];
         const hasOverlayHeaderOrTitle = overlayChildren.some(
@@ -1421,7 +1450,7 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         );
         const alertSize = source.overlayConfig?.size === "sm" ? "sm" : "default";
         return (
-          <AlertDialog>
+          <AlertDialog open={runtimeOverlayOpen} onOpenChange={handleRuntimeOpenChange}>
             <AlertDialogTrigger asChild>{triggerBtn}</AlertDialogTrigger>
             <AlertDialogContent
               size={alertSize}
@@ -1488,7 +1517,7 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           studioNode?.propMappings?.showCloseButton ?? true,
         );
         return (
-          <Sheet>
+          <Sheet open={runtimeOverlayOpen} onOpenChange={handleRuntimeOpenChange}>
             <SheetTrigger asChild>{triggerBtn}</SheetTrigger>
             <SheetContent side={sheetSide} showCloseButton={showCloseButton}>
               {hasOverlayChildren ? (
@@ -1522,7 +1551,7 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
         );
         return (
-          <Sheet>
+          <Sheet open={runtimeOverlayOpen} onOpenChange={handleRuntimeOpenChange}>
             <SheetTrigger asChild>{triggerBtn}</SheetTrigger>
             <SheetContent
               side="bottom"
@@ -1559,7 +1588,7 @@ export function renderOverlayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           (c.componentType === "overlay-header" || c.componentType === "overlay-title"),
       );
       return (
-        <Dialog>
+        <Dialog open={runtimeOverlayOpen} onOpenChange={handleRuntimeOpenChange}>
           <DialogTrigger asChild>{triggerBtn}</DialogTrigger>
           <DialogContent>
             {hasOverlayChildren ? (

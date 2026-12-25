@@ -114,6 +114,13 @@ function collectDeletedNodesMeta(
     }
   });
 
+  const deletedStateStoreNames = new Set(
+    currentState.nodes
+      .filter((n) => allIdsSet.has(n.id) && n.type === "state_store")
+      .map((n) => (n.data?.storeName || n.data?.label || "").trim().toLowerCase())
+      .filter(Boolean),
+  );
+
   return {
     allIdsSet,
     deletedBrokerNodes,
@@ -131,6 +138,7 @@ function collectDeletedNodesMeta(
     deletedDbRefIds,
     deletedDbRefStepIds,
     deletedPackageNamesByTarget,
+    deletedStateStoreNames,
   };
 }
 

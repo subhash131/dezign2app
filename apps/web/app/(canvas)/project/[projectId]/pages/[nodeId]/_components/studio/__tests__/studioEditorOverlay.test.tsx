@@ -1,8 +1,9 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
 import {
+  StudioComponentNode,
   buildDefaultPageStudioRoot,
   buildDefaultStudioNode,
   insertStudioNode,
@@ -392,5 +393,93 @@ describe("StudioEditorOverlay & coordinate mapping", () => {
     expect(rootOverlay.style.transform).toBe("translate3d(0px, 0px, 0)");
     expect(rootOverlay.style.width).toBe("1100px");
     expect(rootOverlay.style.height).toBe("700px");
+  });
+
+  it("keeps input placeholders clean and shows 2 prop mappings + a more button in the hover/selection header", async () => {
+    const inpRoot = buildDefaultPageStudioRoot("Login", false);
+    const emailInp = buildDefaultStudioNode({
+      id: "email-inp",
+      name: "EmailInput",
+      componentType: "input",
+    }) as StudioComponentNode;
+    emailInp.label = "Email";
+    emailInp.placeholder = "Search...";
+    emailInp.bindings = {
+      value: { kind: "state", stateName: "email", sourceType: "local" },
+      disabled: { kind: "state", stateName: "loading", sourceType: "local" },
+    };
+    emailInp.eventBindings = {
+      change: { event: "change", targetKind: "action", actionId: "act-1", actionName: "onEmail" },
+    };
+
+    const tree = insertStudioNode(inpRoot, inpRoot.id, emailInp, 0);
+    const loginPageNode: BackendNode = {
+      id: "page-login",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a3",
+      data: {
+        label: "/login",
+        studioSchemaVersion: 2,
+        studioRoot: tree,
+      },
+    };
+    const loginChain = resolveNextjsSegmentChain(
+      loginPageNode,
+      webAppNode,
+      [webAppNode, loginPageNode],
+      allEdges,
+    );
+
+    const { container } = render(
+      <StudioDesignStage
+        activeTargetNode={loginPageNode}
+        segmentChain={loginChain}
+        studioRoot={tree}
+        childPagesForLayout={[]}
+        selectedNodeId="email-inp"
+        activeOverlayNodeId={null}
+        viewport="desktop"
+        darkPreview={false}
+        motionReplayKey={0}
+        customComponents={[]}
+        onSelectTargetNode={vi.fn()}
+        onSelectNode={vi.fn()}
+        onUpdateNode={vi.fn()}
+        onInsertIntoFrame={vi.fn()}
+        onMoveNode={vi.fn()}
+        onOpenOverlay={vi.fn()}
+        onCloseOverlay={vi.fn()}
+      />,
+    );
+
+    // Input placeholder stays clean without ({email})
+    const inputEl = container.querySelector("input") as HTMLInputElement;
+    expect(inputEl.placeholder).toBe("Search...");
+
+    const stageEl = screen.getByTestId("studio-stage-viewport");
+    Object.defineProperty(stageEl, "clientWidth", { configurable: true, value: 1000 });
+    Object.defineProperty(stageEl, "clientHeight", { configurable: true, value: 700 });
+    mockRect(stageEl, { left: 0, top: 0, width: 1000, height: 700 });
+
+    const inpWrap = container.querySelector(
+      '[data-artboard-id="single-desktop"][data-node-id="email-inp"]',
+    )!;
+    mockRect(inpWrap, { left: 50, top: 80, width: 280, height: 36 });
+
+    await act(async () => {
+      fireEvent.scroll(stageEl);
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    const selOverlay = screen.getByTestId("overlay-selection-single-desktop-email-inp");
+    expect(selOverlay).toHaveTextContent("value→email");
+    expect(selOverlay).toHaveTextContent("disabled→loading");
+    expect(selOverlay).not.toHaveTextContent("on:change→onEmail");
+
+    const moreBtn = within(selOverlay).getByText("+1 more");
+    fireEvent.click(moreBtn);
+    expect(selOverlay).toHaveTextContent("Mappings (3)");
+    expect(selOverlay).toHaveTextContent("on:change");
   });
 });

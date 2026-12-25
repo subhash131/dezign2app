@@ -98,6 +98,8 @@ export const backendEdgeDataValidator = v.object({
   fieldId: v.optional(v.string()),
   sectionId: v.optional(v.string()),
   stateObjectId: v.optional(v.string()),
+  componentId: v.optional(v.string()),
+  elementId: v.optional(v.string()),
   // --- State Store Action / Realtime Binding Fields ---
   isStoreActionBinding: v.optional(v.boolean()),
   isStoreAction: v.optional(v.boolean()),

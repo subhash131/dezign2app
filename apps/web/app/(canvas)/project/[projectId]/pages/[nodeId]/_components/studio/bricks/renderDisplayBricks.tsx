@@ -314,6 +314,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
     source,
     labelText,
     devicePreview,
+    previewRuntime,
     slots,
     collection,
     defaultOptions,
@@ -365,13 +366,15 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         source,
         "icon",
         binding.propMappings?.icon || "",
+        previewRuntime,
       ).text.trim();
       const iconPos = resolvePreviewBinding(
         source,
         "iconPosition",
         binding.propMappings?.iconPosition || "left",
+        previewRuntime,
       ).text;
-      const showSpinner = resolvePreviewBool(source, "loading", false);
+      const showSpinner = resolvePreviewBool(source, "loading", false, previewRuntime);
       const variantRaw = binding.variant;
       const variant: "default" | "secondary" | "destructive" | "outline" | "ghost" | "link" =
         variantRaw === "secondary" ||
@@ -395,7 +398,15 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           </span>
         ) : null;
       return (
-        <Badge variant={variant}>
+        <Badge
+          variant={variant}
+          onClick={
+            devicePreview && previewRuntime && studioNode
+              ? () => previewRuntime.triggerNodeEvent(studioNode, "click")
+              : undefined
+          }
+          className={cn(devicePreview && studioNode?.eventBindings?.click && "cursor-pointer")}
+        >
           {startAdornment}
           <span>{labelText}</span>
           {endAdornment}
@@ -403,11 +414,18 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       );
     }
     case "icon": {
-      const iconName = resolvePreviewBinding(source, "icon", labelText || "Sparkles").text;
-      const iconSize = resolvePreviewNum(source, "iconSize", 20);
-      const strokeWidth = resolvePreviewNum(source, "iconStrokeWidth", 2);
+      const iconName = resolvePreviewBinding(source, "icon", labelText || "Sparkles", previewRuntime).text;
+      const iconSize = resolvePreviewNum(source, "iconSize", 20, previewRuntime);
+      const strokeWidth = resolvePreviewNum(source, "iconStrokeWidth", 2, previewRuntime);
       return (
-        <div className="w-full h-full flex items-center justify-center">
+        <div
+          onClick={
+            devicePreview && previewRuntime && studioNode
+              ? () => previewRuntime.triggerNodeEvent(studioNode, "click")
+              : undefined
+          }
+          className="w-full h-full flex items-center justify-center"
+        >
           <StudioLucideIcon
             name={iconName}
             fallbackIcon={Sparkles}
@@ -425,27 +443,34 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
             data-slot="dropdown-menu-label"
             className="w-full text-muted-foreground px-2 py-1.5 text-xs font-medium select-none"
           >
-            {resolvePreviewBinding(source, "text", labelText).text}
+            {resolvePreviewBinding(source, "text", labelText, previewRuntime).text}
           </div>
         );
       }
       return (
         <div
+          onClick={
+            devicePreview && previewRuntime && studioNode
+              ? () => previewRuntime.triggerNodeEvent(studioNode, "click")
+              : undefined
+          }
           className={cn(
             "w-full h-full flex items-center",
             binding.style?.fontWeight === "normal" ? "font-normal" : "font-medium px-1",
+            devicePreview && studioNode?.eventBindings?.click && "cursor-pointer",
           )}
         >
-          {resolvePreviewBinding(source, "text", labelText).text}
+          {resolvePreviewBinding(source, "text", labelText, previewRuntime).text}
         </div>
       );
     case "alert": {
-      const title = resolvePreviewBinding(source, "title", labelText).text;
-      const desc = resolvePreviewBinding(source, "description", "Status notification banner").text;
+      const title = resolvePreviewBinding(source, "title", labelText, previewRuntime).text;
+      const desc = resolvePreviewBinding(source, "description", "Status notification banner", previewRuntime).text;
       const iconName = resolvePreviewBinding(
         source,
         "icon",
         binding.propMappings?.icon || "",
+        previewRuntime,
       ).text.trim();
       return (
         <Alert
@@ -471,7 +496,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       );
     }
     case "alert-title": {
-      const titleText = resolvePreviewBinding(source, "label", labelText || "Heads up!").text;
+      const titleText = resolvePreviewBinding(source, "label", labelText || "Heads up!", previewRuntime).text;
       return <AlertTitle className="text-xs font-semibold">{titleText}</AlertTitle>;
     }
     case "alert-description": {
@@ -479,6 +504,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         source,
         "label",
         labelText || "Alert description",
+        previewRuntime,
       ).text;
       return <AlertDescription className="text-[11px]">{descText}</AlertDescription>;
     }
@@ -768,9 +794,9 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       );
     }
     case "progress": {
-      const valPrev = resolvePreviewBinding(source, "value", "65");
-      const numVal = resolvePreviewNum(source, "value", 65);
-      const showPct = resolvePreviewBool(source, "showPercent", true);
+      const valPrev = resolvePreviewBinding(source, "value", "65", previewRuntime);
+      const numVal = resolvePreviewNum(source, "value", 65, previewRuntime);
+      const showPct = resolvePreviewBool(source, "showPercent", true, previewRuntime);
       return (
         <div className="w-full h-full flex flex-col justify-center gap-1.5 px-1">
           <div className="flex justify-between text-[11px]">
