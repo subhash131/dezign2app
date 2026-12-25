@@ -135,7 +135,7 @@ export const SectionBlock = ({
     if (typeof updateNodeInternals === "function") {
       updateNodeInternals(nodeId);
     }
-  }, [isOpen, section.actions, section.componentBindings, section.hookRefs, nodeId, updateNodeInternals]);
+  }, [isOpen, section.actions, section.componentBindings, section.hookRefs, section.localHooks, nodeId, updateNodeInternals]);
 
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
 

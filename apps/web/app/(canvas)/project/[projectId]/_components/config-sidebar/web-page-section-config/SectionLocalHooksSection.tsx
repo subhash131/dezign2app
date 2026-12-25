@@ -43,8 +43,15 @@ export const SectionLocalHooksSection: React.FC<SectionLocalHooksSectionProps> =
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
 
   const localHooks: HookItem[] = Array.isArray(section.localHooks) ? section.localHooks : [];
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const selectedHookId = useBackendCanvasStore((s) => s.activeConfigItem?.selectedHookId);
+  const [expandedId, setExpandedId] = useState<string | null>(selectedHookId ?? null);
   const pageNode = allNodes.find((n) => n.id === nodeId);
+
+  React.useEffect(() => {
+    if (selectedHookId && localHooks.some((h) => h.id === selectedHookId)) {
+      setExpandedId(selectedHookId);
+    }
+  }, [selectedHookId, localHooks]);
 
   const hasClientHook = localHooks.some((h) => isClientOnlyHook(h.hookType));
   const needsClientWarning = (section.renderMode || "server") === "server" && hasClientHook;

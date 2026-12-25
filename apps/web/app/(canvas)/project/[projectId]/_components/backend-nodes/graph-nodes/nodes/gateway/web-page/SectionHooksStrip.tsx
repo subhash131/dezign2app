@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Handle, Position } from "@xyflow/react";
-import { Anchor, Check, Plus, X } from "lucide-react";
+import { Anchor, Plus, X } from "lucide-react";
 import type {
   BackendNode,
   HookItem,
   HookScope,
+  HookType,
   PageSection,
   SectionHookRef,
   WebAppZone,
@@ -14,18 +15,40 @@ import type {
 import {
   CANVAS_ROW_HANDLE_CLASS,
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+  REACT_HOOK_CATEGORY_LABELS,
+  REACT_HOOK_CATEGORY_ORDER,
   generateCanvasId,
+  getAllowedHookTypesForScope,
   getHookCatalogEntry,
   getHookOutHandle,
+  getRecommendedHookTypesForScope,
   getSectionHookInHandle,
+  isHookType,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { Badge } from "@workspace/ui/components/badge";
+import { Button, buttonVariants } from "@workspace/ui/components/button";
+import { Checkbox } from "@workspace/ui/components/checkbox";
 import {
   Popover,
   PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
   PopoverTrigger,
 } from "@workspace/ui/components/popover";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
+import { Separator } from "@workspace/ui/components/separator";
 import { cn } from "@workspace/ui/lib/utils";
+import { LocalInput } from "../../../common/LocalInput";
 
 export interface SectionHooksStripProps {
   nodeId: string;
@@ -49,10 +72,39 @@ function getScopeLabel(node: BackendNode, allNodes: BackendNode[]): string {
   return zone ? zone.name.toUpperCase() : "ZONE";
 }
 
+const SECTION_HOOK_PRESETS: readonly HookType[] = getRecommendedHookTypesForScope("section");
+
+function sanitizeHookName(rawValue: string): string {
+  return rawValue
+    .trim()
+    .replace(/\s+([a-zA-Z0-9_])/g, (_, ch: string) => ch.toUpperCase())
+    .replace(/[^a-zA-Z0-9_]/g, "");
+}
+
+function getDefaultLocalHookName(hookType: HookType, existingHooks: HookItem[]): string {
+  const base =
+    hookType === "useState"
+      ? "state"
+      : hookType === "useMemo"
+        ? "memoValue"
+        : hookType === "useCallback"
+          ? "callback"
+          : hookType === "useRef"
+            ? "ref"
+            : hookType === "useReducer"
+              ? "reducer"
+              : hookType;
+  const used = new Set(existingHooks.map((h) => h.name));
+  let idx = existingHooks.length + 1;
+  while (used.has(`${base}${idx}`)) {
+    idx += 1;
+  }
+  return `${base}${idx}`;
+}
+
 /**
  * Compact per-section Hooks mapping strip inside SectionBlock.
- * Shows which shared App/Zone HookNode items are explicitly included in this component
- * (with a quick + Include popover) plus any section-local hooks.
+ * Shows section hooks on the card and provides a quick popover to add hooks or toggle shared App/Zone HookNode refs.
  */
 export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
   nodeId,
@@ -65,7 +117,26 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
   const addEdge = useBackendCanvasStore((s) => s.addEdge);
   const deleteEdge = useBackendCanvasStore((s) => s.deleteEdge);
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
+
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [newHookName, setNewHookName] = useState("");
+  const [newHookType, setNewHookType] = useState<HookType>("useState");
+  const quickAddInputRef = useRef<HTMLInputElement>(null);
+
+  const groupedSectionHooks = useMemo(() => {
+    const entries = getAllowedHookTypesForScope("section");
+    return REACT_HOOK_CATEGORY_ORDER.map((category) => ({
+      category,
+      label: REACT_HOOK_CATEGORY_LABELS[category],
+      items: entries.filter((entry) => entry.category === category),
+    })).filter((group) => group.items.length > 0);
+  }, []);
+
+  useEffect(() => {
+    if (!pickerOpen) {
+      setNewHookName("");
+    }
+  }, [pickerOpen]);
 
   const pageNode = nodes.find((n) => n.id === nodeId);
   const connectedWebAppId = useMemo(() => {
@@ -112,8 +183,68 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
   const localHooks: HookItem[] = Array.isArray(section.localHooks) ? section.localHooks : [];
   const totalCount = hookRefs.length + localHooks.length;
 
+  const accessibleHookNodesWithItems = useMemo(
+    () =>
+      accessibleHookNodes.filter(
+        (hn) => Array.isArray(hn.data?.reactHooks) && hn.data.reactHooks.length > 0,
+      ),
+    [accessibleHookNodes],
+  );
+
   const isIncluded = (hookNodeId: string, hookId: string) =>
     hookRefs.some((r) => r.hookNodeId === hookNodeId && r.hookId === hookId);
+
+  const handleAddLocalHook = (hookType: HookType = newHookType, explicitName?: string) => {
+    const raw = explicitName ?? newHookName;
+    const sanitized = sanitizeHookName(raw);
+    const hasCustomName = sanitized.length > 0;
+    const finalName = hasCustomName
+      ? sanitized
+      : getDefaultLocalHookName(hookType, localHooks);
+    const newId = generateCanvasId("hook");
+    const newHook: HookItem = {
+      id: newId,
+      name: finalName,
+      hookType,
+    };
+
+    updateSections(
+      sections.map((s) =>
+        s.id === section.id
+          ? { ...s, localHooks: [...localHooks, newHook] }
+          : s,
+      ),
+    );
+
+    if (hasCustomName) {
+      setNewHookName("");
+    }
+    requestAnimationFrame(() => quickAddInputRef.current?.focus());
+  };
+
+  const handleDeleteLocalHook = (hookId: string) => {
+    updateSections(
+      sections.map((s) =>
+        s.id === section.id
+          ? {
+              ...s,
+              localHooks: localHooks.filter((h) => h.id !== hookId),
+            }
+          : s,
+      ),
+    );
+  };
+
+  const handleOpenSectionHooksTab = (selectedHookId?: string) => {
+    setPickerOpen(false);
+    setActiveConfigItem({
+      type: "pageSection",
+      id: section.id,
+      nodeId,
+      initialTab: "hooks",
+      ...(selectedHookId ? { selectedHookId } : {}),
+    });
+  };
 
   const handleToggleHook = (hookNode: BackendNode, hook: HookItem) => {
     const scope = getHookNodeScope(hookNode);
@@ -191,7 +322,8 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
             <button
               type="button"
               className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-600 dark:text-sky-400 border border-sky-500/30 text-[8px] font-semibold transition-colors cursor-pointer"
-              title="Include shared App or Zone hooks in this section"
+              title="Add local hook or include shared App/Zone hooks"
+              aria-label="Manage section hooks"
             >
               <Plus size={9} />
             </button>
@@ -199,108 +331,212 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
           <PopoverContent
             align="end"
             side="bottom"
-            className="w-72 p-0 nodrag nowheel"
+            className="w-80 p-0 gap-0 nodrag nowheel"
             onClick={(e) => e.stopPropagation()}
+            onInteractOutside={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('[data-slot="select-content"]')) {
+                e.preventDefault();
+              }
+            }}
           >
-            <div className="px-3 py-2 border-b border-border/60">
-              <div className="text-xs font-semibold">Include Hooks in {section.name}</div>
-              <p className="text-[10px] text-muted-foreground">
-                Selected hooks are imported directly into this section component.
-              </p>
+            {/* Header */}
+            <PopoverHeader className="px-3 py-2.5">
+              <PopoverTitle className="text-xs font-semibold">
+                Add Hook to {section.name}
+              </PopoverTitle>
+              <PopoverDescription className="text-[10px]">
+                Create a hook for this section or include shared App/Zone hooks.
+              </PopoverDescription>
+            </PopoverHeader>
+
+            <Separator />
+
+            {/* Quick-Add Form */}
+            <div className="p-2.5 space-y-2">
+              <div className="flex items-center gap-1.5">
+                <Select
+                  value={newHookType}
+                  onValueChange={(value) => {
+                    if (isHookType(value)) {
+                      setNewHookType(value);
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label="Hook type"
+                    className="h-7 w-[112px] font-mono text-[10px] shrink-0"
+                  >
+                    <SelectValue>
+                      {getHookCatalogEntry(newHookType).type === "custom"
+                        ? "custom"
+                        : getHookCatalogEntry(newHookType).label}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent className="max-h-64">
+                    {groupedSectionHooks.map((group) => (
+                      <SelectGroup key={group.category}>
+                        <SelectLabel className="text-[10px] uppercase tracking-wider">
+                          {group.label}
+                        </SelectLabel>
+                        {group.items.map((entry) => (
+                          <SelectItem
+                            key={entry.type}
+                            value={entry.type}
+                            className="font-mono text-xs"
+                          >
+                            {entry.type === "custom" ? "custom" : entry.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <LocalInput
+                  ref={quickAddInputRef}
+                  value={newHookName}
+                  debounceMs={0}
+                  autoFocus
+                  placeholder="Hook name (e.g. email)"
+                  aria-label="New hook name"
+                  className="h-7 text-xs font-mono flex-1 min-w-0"
+                  onChange={(e) => setNewHookName(e.target.value)}
+                  onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddLocalHook(newHookType, e.currentTarget.value);
+                    }
+                  }}
+                />
+
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="secondary"
+                  onClick={() => handleAddLocalHook(newHookType)}
+                  title={`Add ${newHookType} hook`}
+                  aria-label="Add hook"
+                >
+                  <Plus />
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                {SECTION_HOOK_PRESETS.map((preset) => (
+                  <Button
+                    key={preset}
+                    type="button"
+                    size="xs"
+                    variant={newHookType === preset ? "secondary" : "outline"}
+                    onClick={() => {
+                      setNewHookType(preset);
+                      handleAddLocalHook(preset);
+                    }}
+                    className="font-mono"
+                    title={`Quick add ${preset}`}
+                  >
+                    <Plus />
+                    <span>{preset}</span>
+                  </Button>
+                ))}
+              </div>
             </div>
-            <div className="max-h-60 overflow-y-auto p-1.5 space-y-1">
-              {accessibleHookNodes.length === 0 ? (
-                <p className="px-2 py-4 text-center text-[11px] text-muted-foreground">
-                  No App or Zone Hook nodes available for this page.
-                </p>
-              ) : (
-                accessibleHookNodes.map((hn) => {
-                  const scope = getHookNodeScope(hn);
-                  const items: HookItem[] = Array.isArray(hn.data?.reactHooks)
-                    ? hn.data.reactHooks
-                    : [];
-                  if (items.length === 0) return null;
-                  return (
-                    <div key={hn.id} className="space-y-0.5">
-                      <div className="px-2 py-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
-                        <span className="font-medium truncate">
-                          {hn.data?.label || (scope === "app" ? "App Hooks" : "Zone Hooks")}
-                        </span>
-                        <span
-                          className={cn(
-                            "px-1 py-0.2 rounded font-mono text-[8px] border uppercase shrink-0",
-                            scope === "app"
-                              ? "border-amber-500/40 text-amber-500 bg-amber-500/10"
-                              : "border-sky-500/40 text-sky-400 bg-sky-500/10",
-                          )}
-                        >
-                          {getScopeLabel(hn, nodes)}
-                        </span>
-                      </div>
-                      {items.map((hook) => {
-                        const checked = isIncluded(hn.id, hook.id);
-                        const entry = getHookCatalogEntry(hook.hookType);
-                        return (
-                          <button
-                            key={hook.id}
-                            type="button"
-                            onClick={() => handleToggleHook(hn, hook)}
+
+            {/* Shared App / Zone Hook Nodes (only shown when available) */}
+            {accessibleHookNodesWithItems.length > 0 && (
+              <>
+                <Separator />
+                <div className="max-h-56 overflow-y-auto p-2 space-y-2">
+                  <div className="px-1 text-[10px] font-medium text-muted-foreground">
+                    Shared App / Zone Hooks
+                  </div>
+                  {accessibleHookNodesWithItems.map((hn) => {
+                    const scope = getHookNodeScope(hn);
+                    const items: HookItem[] = Array.isArray(hn.data?.reactHooks)
+                      ? hn.data.reactHooks
+                      : [];
+                    return (
+                      <div key={hn.id} className="space-y-1">
+                        <div className="px-1.5 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                          <span className="font-medium truncate">
+                            {hn.data?.label || (scope === "app" ? "App Hooks" : "Zone Hooks")}
+                          </span>
+                          <Badge
+                            variant="outline"
                             className={cn(
-                              "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left transition-colors cursor-pointer",
-                              checked
-                                ? "bg-accent text-accent-foreground"
-                                : "hover:bg-muted/60 text-foreground",
+                              "h-4 px-1.5 font-mono text-[9px] uppercase shrink-0",
+                              scope === "app"
+                                ? "border-amber-500/40 text-amber-500 bg-amber-500/10"
+                                : "border-sky-500/40 text-sky-400 bg-sky-500/10",
                             )}
                           >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <div
+                            {getScopeLabel(hn, nodes)}
+                          </Badge>
+                        </div>
+                        <div className="space-y-0.5">
+                          {items.map((hook) => {
+                            const checked = isIncluded(hn.id, hook.id);
+                            const entry = getHookCatalogEntry(hook.hookType);
+                            return (
+                              <label
+                                key={hook.id}
                                 className={cn(
-                                  "size-3.5 rounded-[4px] border flex items-center justify-center shrink-0",
-                                  checked
-                                    ? "bg-sky-500 border-sky-500 text-white"
-                                    : "border-muted-foreground/40",
+                                  buttonVariants({
+                                    variant: checked ? "secondary" : "ghost",
+                                    size: "sm",
+                                  }),
+                                  "w-full justify-between h-7 px-2 font-normal cursor-pointer",
                                 )}
                               >
-                                {checked && <Check size={9} strokeWidth={3} />}
-                              </div>
-                              <span className="font-mono text-[11px] truncate">
-                                {hook.name}
-                              </span>
-                            </div>
-                            <span className="text-[8px] font-mono px-1 rounded border border-border/70 text-muted-foreground shrink-0">
-                              {entry.type === "custom" ? "custom" : entry.label}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-            <div className="px-3 py-1.5 border-t border-border/60 flex justify-between items-center">
-              <button
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <Checkbox
+                                    checked={checked}
+                                    onCheckedChange={() => handleToggleHook(hn, hook)}
+                                  />
+                                  <span className="font-mono text-xs truncate">
+                                    {hook.name}
+                                  </span>
+                                </span>
+                                <Badge
+                                  variant="outline"
+                                  className="h-4 px-1.5 font-mono text-[9px] shrink-0"
+                                >
+                                  {entry.type === "custom" ? "custom" : entry.label}
+                                </Badge>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            <Separator />
+
+            {/* Footer */}
+            <div className="px-2.5 py-1.5 flex justify-between items-center">
+              <Button
                 type="button"
-                onClick={() => {
-                  setPickerOpen(false);
-                  setActiveConfigItem({
-                    type: "pageSection",
-                    id: section.id,
-                    nodeId,
-                    initialTab: "hooks",
-                  });
-                }}
-                className="text-[10px] text-violet-500 hover:underline cursor-pointer"
+                variant="link"
+                size="xs"
+                onClick={() => handleOpenSectionHooksTab()}
+                className="px-0 text-[10px]"
               >
-                + Add section-local hook
-              </button>
-              <button
+                Open hook editor
+              </Button>
+              <Button
                 type="button"
+                variant="ghost"
+                size="xs"
                 onClick={() => setPickerOpen(false)}
-                className="text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                className="text-[10px] text-muted-foreground"
               >
                 Done
-              </button>
+              </Button>
             </div>
           </PopoverContent>
         </Popover>
@@ -309,13 +545,13 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
       {/* Chips Body */}
       {totalCount === 0 ? (
         <div className="py-1.5 px-2 flex items-center justify-between rounded bg-muted/10 border border-dashed border-border/50 text-[9px] text-muted-foreground/70 mx-2.5 my-1.5">
-          <span>No hooks included.</span>
+          <span>No hooks yet.</span>
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
             className="text-sky-600 dark:text-sky-400 hover:underline cursor-pointer font-medium"
           >
-            + Include hook
+            + Add hook
           </button>
         </div>
       ) : (
@@ -414,12 +650,7 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
                 key={hook.id}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setActiveConfigItem({
-                    type: "pageSection",
-                    id: section.id,
-                    nodeId,
-                    initialTab: "hooks",
-                  });
+                  handleOpenSectionHooksTab(hook.id);
                 }}
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/25 font-mono text-[9px] cursor-pointer hover:bg-violet-500/20 transition-colors"
                 title={`Section-local ${typeLabel} hook (Click to edit)`}
@@ -440,16 +671,7 @@ export const SectionHooksStrip: React.FC<SectionHooksStripProps> = ({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    updateSections(
-                      sections.map((s) =>
-                        s.id === section.id
-                          ? {
-                              ...s,
-                              localHooks: (s.localHooks || []).filter((h) => h.id !== hook.id),
-                            }
-                          : s,
-                      ),
-                    );
+                    handleDeleteLocalHook(hook.id);
                   }}
                   className="opacity-60 hover:opacity-100 hover:text-destructive cursor-pointer"
                   title={`Delete local hook "${hook.name}"`}
