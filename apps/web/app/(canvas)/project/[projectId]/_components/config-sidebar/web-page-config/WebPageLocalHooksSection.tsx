@@ -1,13 +1,15 @@
 "use client";
 
 import React, { useState } from "react";
-import { Anchor, ArrowUpRight, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, Anchor, ArrowUpRight, Plus, Trash2 } from "lucide-react";
 import type { BackendNode, HookItem, HookScope, HookShareMode, HookType, WebAppZone } from "@workspace/canvas/types";
 import {
+  buildCustomTypeMap,
   canPromoteHookToScope,
   generateCanvasId,
   getDefaultShareModeForHook,
   getHookCatalogEntry,
+  getHookInitialValueError,
   getHookOutHandle,
   getRecommendedHookTypesForScope,
   isAmbiguousSharedHook,
@@ -41,6 +43,7 @@ export const WebPageLocalHooksSection: React.FC<WebPageLocalHooksSectionProps> =
     ? pageNode.data.localHooks
     : [];
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const customTypeMap = React.useMemo(() => buildCustomTypeMap(allNodes), [allNodes]);
 
   const suggestedDeps = React.useMemo(() => {
     const names = new Set<string>();
@@ -244,22 +247,31 @@ export const WebPageLocalHooksSection: React.FC<WebPageLocalHooksSectionProps> =
           {localHooks.map((hook) => {
             const entry = getHookCatalogEntry(hook.hookType);
             const isOpen = expandedId === hook.id;
+            const hookError = getHookInitialValueError(hook, customTypeMap);
             return (
               <div key={hook.id} className="space-y-2">
                 <div
                   className={cn(
                     "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border text-left transition-colors",
-                    isOpen
-                      ? "border-cyan-500/60 bg-cyan-500/10"
-                      : "border-border/70 bg-background hover:bg-muted/40",
+                    hookError
+                      ? "border-destructive/60 bg-destructive/10"
+                      : isOpen
+                        ? "border-cyan-500/60 bg-cyan-500/10"
+                        : "border-border/70 bg-background hover:bg-muted/40",
                   )}
+                  title={hookError || undefined}
                 >
                   <button
                     type="button"
                     onClick={() => setExpandedId(isOpen ? null : hook.id)}
                     className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer"
                   >
-                    <span className="text-xs font-mono font-medium truncate">{hook.name}</span>
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      {hookError && (
+                        <AlertCircle size={12} className="text-destructive shrink-0" />
+                      )}
+                      <span className="text-xs font-mono font-medium truncate">{hook.name}</span>
+                    </span>
                     <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-500 shrink-0">
                       {entry.shortLabel}
                     </span>
