@@ -34,7 +34,7 @@ export const WebPageSectionConfig: React.FC<WebPageSectionConfigProps> = ({ id, 
     if (nextTab) {
       setActiveTab(nextTab);
     }
-  }, [activeConfigItem?.initialTab]);
+  }, [activeConfigItem]);
 
   const {
     parentNode,
