@@ -378,4 +378,116 @@ describe("hangingReferenceLayout - Auto-Layout for Hanging Reference Nodes (DB R
     expect(gapToKafka).toBeLessThanOrEqual(250);
     expect(gapToKafka).toBeGreaterThanOrEqual(100);
   });
+
+  it("places disconnected db_ref nodes outside the service node column without vertical stacking on top of it", () => {
+    const serviceNode: LayoutNode = {
+      id: "service-conversation",
+      type: "service",
+      position: { x: 0, y: 0 },
+      measured: { width: 420, height: 700 },
+      data: { label: "conversation" },
+    };
+
+    const dbRefs: LayoutNode[] = [
+      {
+        id: "db-ref-channel-member",
+        type: "db_ref",
+        position: { x: 0, y: 0 },
+        measured: { width: 320, height: 420 },
+        data: { label: "channelMember" },
+      },
+      {
+        id: "db-ref-message",
+        type: "db_ref",
+        position: { x: 0, y: 0 },
+        measured: { width: 320, height: 420 },
+        data: { label: "message" },
+      },
+      {
+        id: "db-ref-reaction",
+        type: "db_ref",
+        position: { x: 0, y: 0 },
+        measured: { width: 320, height: 420 },
+        data: { label: "messageReaction" },
+      },
+    ];
+
+    let appliedChanges: PositionNodeChange[] = [];
+    performGraphLayout({
+      nodes: [serviceNode, ...dbRefs],
+      edges: [],
+      onNodesChange: (changes) => {
+        appliedChanges = changes;
+      },
+      fitView: vi.fn(),
+      direction: "LR",
+    });
+
+    const posMap = new Map(appliedChanges.map((c) => [c.id, c.position]));
+    const servicePos = posMap.get("service-conversation")!;
+    const refPositions = dbRefs.map((n) => posMap.get(n.id)!);
+
+    // Disconnected db_refs must sit strictly to the right of the service node (not overlapping its X span)
+    const serviceRight = servicePos.x + 420;
+    refPositions.forEach((pos) => {
+      expect(pos.x).toBeGreaterThanOrEqual(serviceRight + 80);
+    });
+
+    // Service node must remain at the top row (not pushed down below all db_refs)
+    expect(servicePos.y).toBeLessThanOrEqual(refPositions[0]!.y);
+
+    // Disconnected db_refs must not overlap each other vertically
+    for (let i = 1; i < refPositions.length; i++) {
+      expect(refPositions[i]!.y).toBeGreaterThanOrEqual(
+        refPositions[i - 1]!.y + 420 + 30,
+      );
+    }
+  });
+
+  it("places disconnected db_ref nodes below the service node without overlap in TB layout", () => {
+    const serviceNode: LayoutNode = {
+      id: "service-conversation",
+      type: "service",
+      position: { x: 0, y: 0 },
+      measured: { width: 420, height: 500 },
+      data: { label: "conversation" },
+    };
+
+    const dbRefs: LayoutNode[] = [
+      {
+        id: "db-ref-1",
+        type: "db_ref",
+        position: { x: 0, y: 0 },
+        measured: { width: 320, height: 300 },
+        data: { label: "channelMember" },
+      },
+      {
+        id: "db-ref-2",
+        type: "db_ref",
+        position: { x: 0, y: 0 },
+        measured: { width: 320, height: 300 },
+        data: { label: "message" },
+      },
+    ];
+
+    let appliedChanges: PositionNodeChange[] = [];
+    performGraphLayout({
+      nodes: [serviceNode, ...dbRefs],
+      edges: [],
+      onNodesChange: (changes) => {
+        appliedChanges = changes;
+      },
+      fitView: vi.fn(),
+      direction: "TB",
+    });
+
+    const posMap = new Map(appliedChanges.map((c) => [c.id, c.position]));
+    const servicePos = posMap.get("service-conversation")!;
+    const ref1 = posMap.get("db-ref-1")!;
+    const ref2 = posMap.get("db-ref-2")!;
+
+    expect(ref1.y).toBeGreaterThanOrEqual(servicePos.y + 500 + 80);
+    expect(ref2.y).toBeGreaterThanOrEqual(servicePos.y + 500 + 80);
+    expect(ref2.x).toBeGreaterThanOrEqual(ref1.x + 320 + 30);
+  });
 });
