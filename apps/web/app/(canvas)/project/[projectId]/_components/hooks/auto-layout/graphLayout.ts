@@ -23,6 +23,10 @@ import { layoutAuthNodes } from "./authNodeLayout";
 import { layoutHangingStateStoreNodes } from "./hangingStateStoreLayout";
 import { layoutTypesNodes } from "./typesNodeLayout";
 import { computeTierRanks } from "./serviceTierLayout";
+import {
+  partitionWebSocketNodes,
+  layoutWebSocketNodes,
+} from "./websocketNodeLayout";
 import type { EndpointWithNode, EventWithNode } from "@workspace/canvas";
 import {
   CARD_HEADER_OFFSET_X,
@@ -461,6 +465,14 @@ export function performGraphLayout({
     connectedAuthNodeIdSet.has(n.id),
   );
 
+  const {
+    hangingWebSocketNodes,
+    hangingWebSocketNodeIdSet,
+    hangingWebSocketEdges,
+    wsHostServiceByWsId,
+  } = partitionWebSocketNodes(graphNodes, graphEdges);
+  const hangingWebSocketServiceIds = new Set<string>(wsHostServiceByWsId.values());
+
   // 3.5. Identify stacked WebPage zones attached to WebApp nodes
   const webAppNodes = graphNodes.filter((n) => n.type === "webApp");
   const stackedSecondaryNodeIdSet = new Set<string>();
@@ -573,6 +585,8 @@ export function performGraphLayout({
       !hangingStateStoreNodeIdSet.has(e.target) &&
       !connectedAuthNodeIdSet.has(e.source) &&
       !connectedAuthNodeIdSet.has(e.target) &&
+      !hangingWebSocketNodeIdSet.has(e.source) &&
+      !hangingWebSocketNodeIdSet.has(e.target) &&
       !stackedSecondaryEdgeIdSet.has(e.id),
   );
 
@@ -667,6 +681,44 @@ export function performGraphLayout({
     });
   });
 
+  // Bridge upstream connections through attached WebSocket nodes to their host service
+  hangingWebSocketNodes.forEach((wsNode) => {
+    const serviceId = wsHostServiceByWsId.get(wsNode.id);
+    if (!serviceId) return;
+
+    const callerEdges = graphEdges.filter(
+      (e) =>
+        (e.target === wsNode.id || e.source === wsNode.id) &&
+        e.source !== serviceId &&
+        e.target !== serviceId,
+    );
+
+    callerEdges.forEach((ce) => {
+      const callerId = ce.target === wsNode.id ? ce.source : ce.target;
+      const callerNode = graphNodes.find((n) => n.id === callerId);
+      if (
+        callerNode &&
+        callerNode.type !== "storage" &&
+        callerNode.type !== "database" &&
+        callerNode.type !== "redis_instance" &&
+        callerNode.type !== "entity" &&
+        callerId !== serviceId
+      ) {
+        const remappedCaller = secondaryToLeadPageMap.get(callerId) ?? callerId;
+        const key = `${remappedCaller}:->${serviceId}:`;
+        if (!seenFlowEdgeKeys.has(key)) {
+          seenFlowEdgeKeys.add(key);
+          flowEdges.push({
+            id: `bridge-ws-${remappedCaller}->${serviceId}`,
+            source: remappedCaller,
+            target: serviceId,
+            type: "connection",
+          });
+        }
+      }
+    });
+  });
+
   const mainGraphNodes: LayoutNode[] = graphNodes.filter(
     (n: LayoutNode) =>
       !attachedHeadNodeIdSet.has(n.id) &&
@@ -675,6 +727,7 @@ export function performGraphLayout({
       !paymentsPluginNodeIdSet.has(n.id) &&
       !hangingStateStoreNodeIdSet.has(n.id) &&
       !connectedAuthNodeIdSet.has(n.id) &&
+      !hangingWebSocketNodeIdSet.has(n.id) &&
       !stackedSecondaryNodeIdSet.has(n.id) &&
       !transformerDefNodeIdSet.has(n.id),
   );
@@ -767,6 +820,7 @@ export function performGraphLayout({
     paymentsPluginEdges,
     hangingStateStoreEdges,
     hangingStateStoreNodeIds: hangingStateStoreNodeIdSet,
+    hangingWebSocketServiceIds,
     dimensionOverrides,
     stackHandleRatios,
     secondaryToLeadPageMap,
@@ -792,6 +846,18 @@ export function performGraphLayout({
       storeEndpoints,
       storeEvents,
     }) || {};
+
+  // 6.62. Layout WebSocket nodes attached/connected to a ServiceNode on its left, or disconnected outside existing nodes
+  layoutWebSocketNodes({
+    nodes: graphNodes,
+    positionsMap,
+    wsNodes: hangingWebSocketNodes,
+    wsEdges: hangingWebSocketEdges,
+    wsHostServiceByWsId,
+    isHorizontal,
+    storeEndpoints,
+    storeEvents,
+  });
 
   // 6.64. Layout connected Auth nodes immediately behind their connected WebApp node
   layoutAuthNodes({
@@ -871,6 +937,14 @@ export function performGraphLayout({
       });
     });
     stackedStoreDeckGroups.forEach((groupIds) => {
+      const groupNodes = groupIds
+        .map((id) => graphNodes.find((n) => n.id === id))
+        .filter((n): n is LayoutNode => Boolean(n));
+      groupNodes.forEach((n) => {
+        stackByNodeId.set(n.id, groupNodes);
+      });
+    });
+    stackedRefDeckGroups.forEach((groupIds) => {
       const groupNodes = groupIds
         .map((id) => graphNodes.find((n) => n.id === id))
         .filter((n): n is LayoutNode => Boolean(n));

@@ -1,6 +1,6 @@
-import { Router, type Router as ExpressRouter } from "express";
+import { Router, type Request, type Router as ExpressRouter } from "express";
 import crypto from "crypto";
-import { extractAuthToken, resolveAuth } from "../mcp/auth";
+import { extractAuthToken, resolveAuth, type AuthContext } from "../mcp/auth";
 import { createSession, cleanupOldSessions, Session } from "../mcp/session";
 
 export const mcpRouter: ExpressRouter = Router();
@@ -11,100 +11,123 @@ const SESSION_CLEANUP_INTERVAL = 1000 * 60 * 60; // 1 hour
 
 setInterval(() => {
   cleanupOldSessions(sessions, SESSION_MAX_AGE);
-}, SESSION_CLEANUP_INTERVAL);
+}, SESSION_CLEANUP_INTERVAL).unref();
 
-mcpRouter.options("/", (req, res) => {
+function extractRequestedProjectId(req: Request): string | undefined {
+  const headerVal = req.headers["x-project-id"];
+  if (typeof headerVal === "string" && headerVal.trim().length > 0) {
+    return headerVal.trim();
+  }
+  const queryVal = req.query.projectId;
+  if (typeof queryVal === "string" && queryVal.trim().length > 0) {
+    return queryVal.trim();
+  }
+  return undefined;
+}
+
+mcpRouter.options("/", (_req, res) => {
   res.sendStatus(204);
 });
 
 mcpRouter.all("/", async (req, res) => {
   try {
-    const existingSessionId = req.headers["mcp-session-id"] as
-      | string
-      | undefined;
-
-    console.log(`\n[DEBUG] ${req.method} /mcp`);
-
+    const allowUnauthenticated = process.env.ALLOW_UNAUTHENTICATED === "true";
     const authToken = extractAuthToken(req);
 
-    // Detect if this is an initialize request
+    let authContext: AuthContext | null = null;
+    if (authToken) {
+      authContext = await resolveAuth(authToken);
+    }
+
+    if (!allowUnauthenticated && !authContext) {
+      res.status(401).json({
+        error: "Unauthorized: valid API key or JWT Bearer token required",
+      });
+      return;
+    }
+
+    const existingSessionId =
+      typeof req.headers["mcp-session-id"] === "string"
+        ? req.headers["mcp-session-id"].trim()
+        : undefined;
+
     const isInitialize =
       req.method === "POST" && req.body?.method === "initialize";
 
-    let sessionId: string;
-
-    if (isInitialize || !existingSessionId) {
-      // Resolve auth context (optional for local testing)
-      const authContext = authToken ? await resolveAuth(authToken) : null;
-
-      if (!authContext) {
-        console.warn(
-          `[AUTH] Warning: No valid auth token provided. Allowing unauthenticated session for local testing.`,
-        );
-      }
-
-      // Create a fresh session for initialize requests
-      sessionId = crypto.randomUUID();
-      console.log(
-        `\n[REQUEST] ${req.method} /mcp | New session=${sessionId} | Auth: user=${authContext?.userId || "anonymous"}`,
-      );
-
-      const session = await createSession(sessionId, authContext);
-      sessions.set(sessionId, session);
-
-      res.setHeader("mcp-session-id", sessionId);
-
-      if (req.method === "GET") {
-        res.setHeader("Content-Type", "text/event-stream");
-        res.setHeader("Cache-Control", "no-cache");
-        res.setHeader("Connection", "keep-alive");
-        await session.transport.handleRequest(req, res);
-      } else {
-        await session.transport.handleRequest(req, res, req.body);
-      }
-    } else {
-      sessionId = existingSessionId;
-      const session = sessions.get(sessionId);
-
+    if (existingSessionId && !isInitialize) {
+      const session = sessions.get(existingSessionId);
       if (!session) {
-        console.error(`[REQUEST] Session not found: ${sessionId}`);
         res.status(404).json({ error: "Session not found" });
         return;
       }
 
-      console.log(
-        `\n[REQUEST] ${req.method} /mcp | session=${sessionId}${session.userId ? ` | user=${session.userId}` : ""}`,
+      if (!allowUnauthenticated && authContext) {
+        if (session.userId && session.userId !== authContext.userId) {
+          res.status(403).json({
+            error: "Forbidden: session belongs to another user",
+          });
+          return;
+        }
+        if (
+          session.keyId &&
+          authContext.keyId &&
+          session.keyId !== authContext.keyId
+        ) {
+          res.status(403).json({
+            error: "Forbidden: session belongs to another API key",
+          });
+          return;
+        }
+        session.authToken = authContext.token;
+      }
+
+      await session.transport.handleRequest(
+        req,
+        res,
+        req.method === "POST" ? req.body : undefined,
       );
 
-      // Check for token updates
-      if (authToken) {
-        const auth = await resolveAuth(authToken);
-        if (auth && (!session.userId || session.userId !== auth.userId)) {
-          console.log(
-            `[AUTH] Updating session ${sessionId} context for user ${auth.userId}`,
-          );
-          session.userId = auth.userId;
-          session.orgId = auth.orgId;
-          session.keyId = auth.keyId;
-          session.projectId = auth.projectId;
-          session.authToken = auth.token;
-        }
+      if (req.method === "DELETE") {
+        sessions.delete(existingSessionId);
       }
-
-      res.setHeader("mcp-session-id", sessionId);
-      if (req.method === "GET") {
-        res.setHeader("Content-Type", "text/event-stream");
-        res.setHeader("Cache-Control", "no-cache");
-        res.setHeader("Connection", "keep-alive");
-        await session.transport.handleRequest(req, res);
-      } else {
-        await session.transport.handleRequest(req, res, req.body);
-      }
+      return;
     }
 
-    console.log(`[RESPONSE] Done for session=${sessionId}`);
+    if (isInitialize) {
+      const sessionId = crypto.randomUUID();
+      const requestedProjectId = extractRequestedProjectId(req);
+
+      let session: Session;
+      try {
+        session = await createSession(sessionId, authContext, {
+          requestedProjectId,
+          onClose: () => {
+            sessions.delete(sessionId);
+          },
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Forbidden";
+        res.status(403).json({ error: message });
+        return;
+      }
+
+      sessions.set(sessionId, session);
+      await session.transport.handleRequest(req, res, req.body);
+      return;
+    }
+
+    res.status(400).json({
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message: "Bad Request: No valid session ID provided",
+      },
+      id: null,
+    });
   } catch (err) {
-    console.error("[ERROR]", err);
-    res.status(500).json({ error: "Internal MCP server error" });
+    console.error("[MCP] Error handling request:", err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: "Internal MCP server error" });
+    }
   }
 });

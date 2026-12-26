@@ -80,9 +80,9 @@ const STEP_CONFIGURATORS: Record<string, StepConfigurator> = {
   webhook_push: (step, ctx) =>
     configureWebhookPushStep(step, ctx.priorSteps),
   websocket: (step, ctx) =>
-    configureWebSocketStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode),
+    configureWebSocketStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode, ctx.endpointData),
   websocket_emit: (step, ctx) =>
-    configureWebSocketStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode),
+    configureWebSocketStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode, ctx.endpointData),
   webrtc: (step, ctx) =>
     configureWebRtcStep(step, ctx.priorSteps, ctx.nodes, ctx.serviceNode),
   webrtc_emit: (step, ctx) =>

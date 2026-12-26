@@ -70,13 +70,21 @@ export function computeTierRanks({
     });
   }
 
-  // 2. Identify Tier 1 non-client (server) nodes:
-  // Any server node with a direct or bridged incoming edge from ANY client node is Tier 1.
+  // 2. Identify Tier 1 non-client (server/socket) nodes:
+  // Any non-client node with an edge from ANY client node (or a WebSocket node pushing to a client node) is Tier 1.
   const serverTierMap = new Map<string, number>();
+  const nonClientTypeById = new Map(nonClientNodes.map((n) => [n.id, n.type]));
 
   flowEdges.forEach((e) => {
     if (clientNodeIdSet.has(e.source) && nonClientIdSet.has(e.target)) {
       serverTierMap.set(e.target, 1);
+    } else if (
+      nonClientIdSet.has(e.source) &&
+      clientNodeIdSet.has(e.target) &&
+      (nonClientTypeById.get(e.source) === "websocket" ||
+        nonClientTypeById.get(e.source) === "webrtc")
+    ) {
+      serverTierMap.set(e.source, 1);
     }
   });
 

@@ -267,17 +267,28 @@ export const createEndpointSlice = (
       get().pushHistorySnapshot("graph");
       const active = get().activeConfigItem;
       const pubEventIds = new Set((endpoint.publishedEvents || []).map((p) => p.id));
+      const stepIds = new Set((endpoint.pipelineSteps || []).map((s) => s.id));
       const removedEdges = get().edges.filter((edge) => {
         if (!edge) return false;
         if (
           edge.sourceHandle === `endpoint-out-${id}` ||
+          edge.sourceHandle === `endpoint-left-out-${id}` ||
           edge.targetHandle === `endpoint-in-${id}` ||
           edge.sourceHandle === `endpoint-in-${id}` ||
           edge.targetHandle === `endpoint-out-${id}` ||
+          edge.targetHandle === `endpoint-left-out-${id}` ||
           edge.sourceHandle?.includes(id) ||
           edge.targetHandle?.includes(id)
         ) {
           return true;
+        }
+        for (const sId of stepIds) {
+          if (
+            edge.sourceHandle === `ws-out-${sId}` ||
+            edge.targetHandle === `ws-out-${sId}`
+          ) {
+            return true;
+          }
         }
         for (const peId of pubEventIds) {
           if (

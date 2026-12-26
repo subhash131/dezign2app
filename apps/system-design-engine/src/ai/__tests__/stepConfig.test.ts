@@ -8,9 +8,11 @@ import type {
 import { enrichEndpointPipelineSteps } from "../tools/pipelineStepConfig";
 import { enrichActionSteps } from "../tools/frontendStepConfig";
 import { webPageEventSchema } from "@workspace/canvas";
+import { safePipelineStepSchema } from "@workspace/backend/schema/canvasValidators";
 import {
   normalizeUpsertEndpointPipelineStepsInput,
   normalizeUpsertServiceEndpointInput,
+  pipelineStepToolSchema,
   sanitizeEndpointDataForConvex,
 } from "../tools/pipeline-steps/inputNormalization";
 import {
@@ -969,6 +971,74 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
       kind: "event_target",
       targetRef: "currentTarget",
       propPath: "formData.name",
+    });
+  });
+
+  it("preserves all safePipelineStepSchema keys (including websocketNodeId/websocketResourceId) in sanitizeEndpointDataForConvex and exposes them on pipelineStepToolSchema", () => {
+    const sampleStep: Record<string, unknown> = {};
+    for (const key of Object.keys(safePipelineStepSchema.shape)) {
+      sampleStep[key] = `val-${key}`;
+    }
+    sampleStep.id = "step-ws-1";
+    sampleStep.name = "Emit chat message";
+    sampleStep.type = "websocket_emit";
+    sampleStep.websocketNodeId = "ws-hub-1";
+    sampleStep.websocketResourceId = "wse-msg-1";
+    sampleStep.webrtcNodeId = "rtc-1";
+    sampleStep.webrtcResourceId = "rtce-1";
+    sampleStep.clientDeliveryTargetType = "web_app";
+    sampleStep.clientDeliverySocketIo = { scope: "io", action: "emit", eventName: "chat.message" };
+    sampleStep.clientDeliveryTargetMappings = [{ id: "map-1", eventName: "chat.message", targetPageId: "page-1" }];
+    sampleStep.inputBindings = [{ argName: "text", source: { kind: "req_body", field: "message" } }];
+    delete sampleStep.langGraphMessagesConfig;
+    delete sampleStep.variableSource;
+    delete sampleStep.switchSource;
+    delete sampleStep.loopSource;
+
+    const sanitized = sanitizeEndpointDataForConvex({
+      id: "ep-ws-1",
+      name: "/messages",
+      type: "POST",
+      pipelineSteps: [sampleStep],
+    });
+
+    const sanitizedStep = (sanitized.pipelineSteps as Array<Record<string, unknown>>)[0]!;
+    for (const key of Object.keys(sampleStep)) {
+      expect(sanitizedStep).toHaveProperty(key);
+    }
+    expect(sanitizedStep.websocketNodeId).toBe("ws-hub-1");
+    expect(sanitizedStep.websocketResourceId).toBe("wse-msg-1");
+    expect(sanitizedStep.clientDeliverySocketIo).toEqual({
+      scope: "io",
+      action: "emit",
+      eventName: "chat.message",
+    });
+
+    // Ensure LLM-facing pipelineStepToolSchema exposes target websocket/webrtc fields
+    const toolShape = pipelineStepToolSchema.shape;
+    expect(toolShape).toHaveProperty("websocketNodeId");
+    expect(toolShape).toHaveProperty("websocketResourceId");
+    expect(toolShape).toHaveProperty("webrtcNodeId");
+    expect(toolShape).toHaveProperty("webrtcResourceId");
+    expect(toolShape).toHaveProperty("clientDeliverySocketIo");
+    expect(toolShape).toHaveProperty("clientDeliveryTargetMappings");
+
+    // Alias normalization recovers targetWebSocketNodeId / websocketEmitterId
+    const normalized = normalizeUpsertEndpointPipelineStepsInput({
+      serviceNodeId: "svc-1",
+      endpointId: "ep-ws-1",
+      pipelineSteps: [
+        {
+          name: "Notify Room",
+          targetWebSocketNodeId: "ws-hub-1",
+          websocketEmitterId: "wse-msg-1",
+        },
+      ],
+    }) as { pipelineSteps: Array<Record<string, unknown>> };
+    expect(normalized.pipelineSteps[0]).toMatchObject({
+      type: "websocket_emit",
+      websocketNodeId: "ws-hub-1",
+      websocketResourceId: "wse-msg-1",
     });
   });
 });

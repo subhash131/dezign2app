@@ -29,6 +29,11 @@ import type {
 } from "@workspace/types";
 import { computeNextTierPosition } from "../layout/tierLayout";
 import { convexPatchNodeData, convexUpsertNode, fetchCanvasElements } from "../utils";
+import {
+  resolveDbOperationForEntity,
+  resolveDbOperationTargetEntity,
+} from "./dbOperationBindings";
+import { syncDbRefConnectionsForPipelineSteps } from "./dbRefSync";
 import { enrichWebSocketListenerPipelineSteps } from "./pipelineStepConfig";
 import {
   normalizePipelineStepItem,
@@ -40,6 +45,7 @@ import {
   mergeNamedItemsByIdOrName,
   resolveToolContext,
   snapshotToCanvasRecords,
+  type CanvasEdgeRecord,
 } from "./shared";
 import { stripAndParseAuthoritativeNodeData } from "./convexSchemaAdapter";
 
@@ -294,28 +300,71 @@ export async function wireListenerPipelineStepEdges(params: {
   listenerOutHandle: string;
   steps: readonly PipelineStepLike[];
   nodes: readonly NodeLike[];
+  edges?: readonly CanvasEdgeRecord[];
 }) {
   const { convex, projectId, sourceNodeId, listenerInHandle, listenerOutHandle, steps, nodes } = params;
+  const hostNode = nodes.find((n) => n.id === sourceNodeId);
+  const hasDbSteps = steps.some((s) => s.type === "db_operation");
+  if (hasDbSteps && hostNode && (hostNode.type === "service" || hostNode.type === "websocket" || hostNode.type === "webrtc")) {
+    const mutableNodes: NodeLike[] = nodes.map((n) => ({ ...n }));
+    const mutableEdges: CanvasEdgeRecord[] = params.edges
+      ? params.edges.map((e) => ({ ...e }))
+      : snapshotToCanvasRecords(await fetchCanvasElements(convex, projectId)).edges;
+    await syncDbRefConnectionsForPipelineSteps({
+      convex,
+      projectId,
+      serviceNode: hostNode,
+      targetHandle: listenerInHandle,
+      steps,
+      nodes: mutableNodes,
+      edges: mutableEdges,
+    });
+  }
   for (const step of steps) {
-    if (step.type === "db_operation" || step.type === "redis_operation") {
+    if (step.type === "db_operation") {
+      if (!hostNode) {
+        const { entity } = resolveDbOperationTargetEntity(step, nodes);
+        const resolvedOp = entity ? resolveDbOperationForEntity(step, entity) : undefined;
+        const dbRefId =
+          (step.dbRefNodeId as string | undefined) ||
+          nodes.find(
+            (n) =>
+              n.type === "db_ref" &&
+              (n.data?.tableRef === (entity?.id ?? step.tableNodeId) ||
+                n.data?.entityId === step.tableNodeId),
+          )?.id;
+        const opName =
+          resolvedOp?.name ||
+          step.functionRef?.name ||
+          (step.operationId as string | undefined);
+        if (dbRefId && opName) {
+          await applyConnectionWithEffects({
+            convex,
+            projectId,
+            sourceNodeId: dbRefId,
+            targetNodeId: sourceNodeId,
+            sourceHandle: `func-out-${opName}`,
+            targetHandle: listenerInHandle,
+          });
+        }
+      }
+    } else if (step.type === "redis_operation") {
       const dbRefId =
         (step.dbRefNodeId as string | undefined) ||
         nodes.find(
           (n) =>
-            (n.type === "db_ref" || n.type === "redis-cache") &&
-            (n.data?.tableRef === step.tableNodeId || n.data?.entityId === step.tableNodeId),
+            n.type === "redis-cache" &&
+            (n.data?.tableRef === step.tableNodeId ||
+              n.data?.schemaRef === step.tableNodeId ||
+              n.data?.entityId === step.tableNodeId),
         )?.id;
-      const opId = step.operationId as string | undefined;
-      if (dbRefId && opId) {
-        const refNode = nodes.find((n) => n.id === dbRefId);
-        const sourceHandle =
-          refNode?.type === "redis-cache" ? "database-source" : `func-out-${opId}`;
+      if (dbRefId) {
         await applyConnectionWithEffects({
           convex,
           projectId,
           sourceNodeId: dbRefId,
           targetNodeId: sourceNodeId,
-          sourceHandle,
+          sourceHandle: "database-source",
           targetHandle: listenerInHandle,
         });
       }

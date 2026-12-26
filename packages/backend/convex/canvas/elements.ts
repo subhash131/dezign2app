@@ -1,8 +1,171 @@
-import { v } from "convex/values";
-import { query } from "../_generated/server";
-import type { Doc } from "../_generated/dataModel";
+import { ConvexError, v } from "convex/values";
+import { query, type QueryCtx } from "../_generated/server";
+import type { Doc, Id } from "../_generated/dataModel";
+import { hashApiKey, isUserAuthorizedForOrg } from "../auth_guards";
 import { log } from "../logger";
 import { targetedCanvasElementsFilterValidators } from "../schema/canvasValidators";
+
+async function loadHydratedBackendElements(
+  ctx: QueryCtx,
+  projectId: Id<"projects">,
+) {
+  const [
+    nodes,
+    edges,
+    endpoints,
+    events,
+    testCases,
+    identityProviders,
+    wpSections,
+    wpActions,
+    wpBindings,
+    wpHooks,
+    wpRealtimeConnections,
+  ] = await Promise.all([
+    ctx.db
+      .query("canvas_backend_nodes")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_backend_edges")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_backend_endpoints")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_backend_events")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_backend_test_cases")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_backend_identity_providers")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_webpage_sections")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_webpage_actions")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_webpage_component_bindings")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_webpage_hooks")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_webpage_realtime_connections")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+  ]);
+
+  const hydratedNodes = nodes.map((node) => {
+    if (node.type !== "webPage" || !node.data) return node;
+    const nodeSections = wpSections.filter((s) => s.nodeId === node.nodeId);
+    const nodeActions = wpActions.filter((a) => a.nodeId === node.nodeId);
+    const nodeBindings = wpBindings.filter((b) => b.nodeId === node.nodeId);
+    const nodeHooks = wpHooks.filter((h) => h.nodeId === node.nodeId);
+    const nodeRealtime = wpRealtimeConnections.filter(
+      (r) => r.nodeId === node.nodeId,
+    );
+
+    if (
+      nodeSections.length === 0 &&
+      nodeActions.length === 0 &&
+      nodeBindings.length === 0 &&
+      nodeHooks.length === 0 &&
+      nodeRealtime.length === 0
+    ) {
+      return node;
+    }
+
+    const sections = nodeSections
+      .slice()
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      .map((sec) => ({
+        id: sec.sectionId,
+        name: sec.name,
+        order: sec.order,
+        renderMode: sec.renderMode,
+        loadStrategy: sec.loadStrategy,
+        description: sec.description,
+        uiPrompt: sec.uiPrompt,
+        title: sec.title,
+        libraries: sec.libraries,
+        stateObjects: sec.stateObjects,
+        hookRefs: sec.hookRefs,
+        separateUiAndCode: sec.separateUiAndCode,
+        actions: nodeActions
+          .filter((a) => a.sectionId === sec.sectionId)
+          .map((a) => ({ ...a.data, id: a.actionId })),
+        componentBindings: nodeBindings
+          .filter((b) => b.sectionId === sec.sectionId)
+          .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+          .map((b) => ({ ...b.data, id: b.bindingId })),
+        localHooks: nodeHooks
+          .filter((h) => h.scope === "section" && h.sectionId === sec.sectionId)
+          .map((h) => ({ ...h.data, id: h.hookId })),
+      }));
+
+    const pageEvents = nodeActions
+      .filter((a) => !a.sectionId)
+      .map((a) => ({ ...a.data, id: a.actionId }));
+    const pageHooks = nodeHooks
+      .filter((h) => h.scope === "page")
+      .map((h) => ({ ...h.data, id: h.hookId }));
+    const realtimeConnections = nodeRealtime.map((r) => ({
+      ...r.data,
+      id: r.connectionId,
+    }));
+
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        ...(sections.length > 0 ? { sections } : {}),
+        ...(pageEvents.length > 0 ? { events: pageEvents } : {}),
+        ...(pageHooks.length > 0 ? { localHooks: pageHooks } : {}),
+        ...(realtimeConnections.length > 0 ? { realtimeConnections } : {}),
+      },
+    };
+  });
+
+  hydratedNodes.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
+  edges.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
+
+  log(`[loadHydratedBackendElements] Returning: ${hydratedNodes.length} nodes, ${edges.length} edges, ${endpoints.length} endpoints, ${events.length} events, ${identityProviders.length} idps, ${testCases.length} testCases for project: ${projectId}`);
+
+  return {
+    nodes: hydratedNodes,
+    edges,
+    endpoints: endpoints.map((e) => ({
+      ...e.data,
+      nodeId: e.nodeId,
+      id: e.endpointId,
+    })),
+    events: events.map((e) => ({
+      ...e.data,
+      nodeId: e.nodeId,
+      variant: e.variant,
+      id: e.eventId,
+    })),
+    testCases: testCases.map((t) => ({ ...t.data, id: t.testCaseId })),
+    identityProviders: identityProviders.map((p) => ({
+      ...p.data,
+      nodeId: p.nodeId,
+      id: p.providerId,
+    })),
+  };
+}
 
 export const getCanvasRevision = query({
   args: { projectId: v.id("projects") },
@@ -43,163 +206,71 @@ export const getBackendElements = query({
       };
     }
 
-    const nodes = await ctx.db
-      .query("canvas_backend_nodes")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
+    return loadHydratedBackendElements(ctx, args.projectId);
+  },
+});
 
-    const edges = await ctx.db
-      .query("canvas_backend_edges")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
+/**
+ * Queries hydrated backend canvas elements using a validated API key for MCP clients.
+ */
+export const getBackendElementsByApiKey = query({
+  args: {
+    apiKey: v.string(),
+    projectId: v.id("projects"),
+  },
+  async handler(ctx, args) {
+    const keyHash = await hashApiKey(args.apiKey);
+    const keyRecord = await ctx.db
+      .query("api_keys")
+      .withIndex("by_key_hash", (q) => q.eq("keyHash", keyHash))
+      .unique();
 
-    const endpoints = await ctx.db
-      .query("canvas_backend_endpoints")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
+    if (!keyRecord) {
+      throw new ConvexError({
+        code: "UNAUTHORIZED",
+        message: "Invalid API key",
+      });
+    }
 
-    const events = await ctx.db
-      .query("canvas_backend_events")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
+    if (keyRecord.projectId && keyRecord.projectId !== args.projectId) {
+      throw new ConvexError({
+        code: "UNAUTHORIZED",
+        message: "API key is not authorized for this project",
+      });
+    }
 
-    const testCases = await ctx.db
-      .query("canvas_backend_test_cases")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
+    const project = await ctx.db.get(args.projectId);
+    if (!project) {
+      throw new ConvexError({
+        code: "NOT_FOUND",
+        message: "Project not found",
+      });
+    }
 
-    const identityProviders = await ctx.db
-      .query("canvas_backend_identity_providers")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-
-    const [
-      wpSections,
-      wpActions,
-      wpBindings,
-      wpHooks,
-      wpRealtimeConnections,
-    ] = await Promise.all([
-      ctx.db
-        .query("canvas_webpage_sections")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect(),
-      ctx.db
-        .query("canvas_webpage_actions")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect(),
-      ctx.db
-        .query("canvas_webpage_component_bindings")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect(),
-      ctx.db
-        .query("canvas_webpage_hooks")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect(),
-      ctx.db
-        .query("canvas_webpage_realtime_connections")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect(),
-    ]);
-
-    const hydratedNodes = nodes.map((node) => {
-      if (node.type !== "webPage" || !node.data) return node;
-      const nodeSections = wpSections.filter((s) => s.nodeId === node.nodeId);
-      const nodeActions = wpActions.filter((a) => a.nodeId === node.nodeId);
-      const nodeBindings = wpBindings.filter((b) => b.nodeId === node.nodeId);
-      const nodeHooks = wpHooks.filter((h) => h.nodeId === node.nodeId);
-      const nodeRealtime = wpRealtimeConnections.filter(
-        (r) => r.nodeId === node.nodeId,
-      );
-
-      if (
-        nodeSections.length === 0 &&
-        nodeActions.length === 0 &&
-        nodeBindings.length === 0 &&
-        nodeHooks.length === 0 &&
-        nodeRealtime.length === 0
-      ) {
-        return node;
+    let isAuthorized = project.isPublished === true;
+    if (!isAuthorized) {
+      if (project.organizationId) {
+        isAuthorized =
+          project.createdBy === keyRecord.userId ||
+          (await isUserAuthorizedForOrg(
+            ctx,
+            keyRecord.userId,
+            project.organizationId,
+            keyRecord.orgId,
+          ));
+      } else {
+        isAuthorized = project.createdBy === keyRecord.userId;
       }
+    }
 
-      const sections = nodeSections
-        .slice()
-        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-        .map((sec) => ({
-          id: sec.sectionId,
-          name: sec.name,
-          order: sec.order,
-          renderMode: sec.renderMode,
-          loadStrategy: sec.loadStrategy,
-          description: sec.description,
-          uiPrompt: sec.uiPrompt,
-          title: sec.title,
-          libraries: sec.libraries,
-          stateObjects: sec.stateObjects,
-          hookRefs: sec.hookRefs,
-          separateUiAndCode: sec.separateUiAndCode,
-          actions: nodeActions
-            .filter((a) => a.sectionId === sec.sectionId)
-            .map((a) => ({ ...a.data, id: a.actionId })),
-          componentBindings: nodeBindings
-            .filter((b) => b.sectionId === sec.sectionId)
-            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-            .map((b) => ({ ...b.data, id: b.bindingId })),
-          localHooks: nodeHooks
-            .filter((h) => h.scope === "section" && h.sectionId === sec.sectionId)
-            .map((h) => ({ ...h.data, id: h.hookId })),
-        }));
+    if (!isAuthorized) {
+      throw new ConvexError({
+        code: "UNAUTHORIZED",
+        message: "Not authorized to access this project",
+      });
+    }
 
-      const pageEvents = nodeActions
-        .filter((a) => !a.sectionId)
-        .map((a) => ({ ...a.data, id: a.actionId }));
-      const pageHooks = nodeHooks
-        .filter((h) => h.scope === "page")
-        .map((h) => ({ ...h.data, id: h.hookId }));
-      const realtimeConnections = nodeRealtime.map((r) => ({
-        ...r.data,
-        id: r.connectionId,
-      }));
-
-      return {
-        ...node,
-        data: {
-          ...node.data,
-          ...(sections.length > 0 ? { sections } : {}),
-          ...(pageEvents.length > 0 ? { events: pageEvents } : {}),
-          ...(pageHooks.length > 0 ? { localHooks: pageHooks } : {}),
-          ...(realtimeConnections.length > 0 ? { realtimeConnections } : {}),
-        },
-      };
-    });
-
-    // Sort by fractionalIndex for correct ordering
-    hydratedNodes.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
-    edges.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
-
-    log(`[getBackendElements] Returning: ${hydratedNodes.length} nodes, ${edges.length} edges, ${endpoints.length} endpoints, ${events.length} events, ${identityProviders.length} idps, ${testCases.length} testCases for project: ${args.projectId}`);
-
-    return {
-      nodes: hydratedNodes,
-      edges,
-      endpoints: endpoints.map((e) => ({
-        ...e.data,
-        nodeId: e.nodeId,
-        id: e.endpointId,
-      })),
-      events: events.map((e) => ({
-        ...e.data,
-        nodeId: e.nodeId,
-        variant: e.variant,
-        id: e.eventId,
-      })),
-      testCases: testCases.map((t) => ({ ...t.data, id: t.testCaseId })),
-      identityProviders: identityProviders.map((p) => ({
-        ...p.data,
-        nodeId: p.nodeId,
-        id: p.providerId,
-      })),
-    };
+    return loadHydratedBackendElements(ctx, args.projectId);
   },
 });
 

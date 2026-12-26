@@ -3,6 +3,7 @@ import cors from "cors";
 import fs from "node:fs";
 import path from "node:path";
 import { routes } from "./routes";
+import { mcpRouter } from "./routes/mcp";
 import { requireAuth } from "./middleware/auth";
 
 export const app: Express = express();
@@ -50,6 +51,7 @@ app.use(
       }
       callback(new Error(`Origin ${origin} not allowed by CORS`));
     },
+    exposedHeaders: ["mcp-session-id"],
   }),
 );
 app.use(express.json({ limit: "50mb" }));
@@ -84,4 +86,5 @@ app.get("/desktop-engine/index.cjs", (_req, res) => {
   res.sendFile(bundlePath);
 });
 
+app.use("/mcp", mcpRouter);
 app.use(requireAuth, routes);

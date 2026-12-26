@@ -299,6 +299,21 @@ export function getNodeDimensions(node: LayoutNodeLike): {
     case "zone": {
       return { width: 340, height: 260 };
     }
+    case "websocket": {
+      const rawData =
+        node.data && typeof node.data === "object"
+          ? (node.data as Record<string, unknown>)
+          : undefined;
+      const rowCount =
+        (Array.isArray(rawData?.emitters) ? rawData.emitters.length : 0) +
+        (Array.isArray(rawData?.listeners) ? rawData.listeners.length : 0) +
+        (Array.isArray(rawData?.clientEmitters) ? rawData.clientEmitters.length : 0) +
+        (Array.isArray(rawData?.clientListeners) ? rawData.clientListeners.length : 0);
+      return {
+        width: 340,
+        height: Math.max(240, 180 + rowCount * 32),
+      };
+    }
     case "event": {
       return { width: 260, height: 160 };
     }

@@ -1,4 +1,5 @@
 import { ConvexHttpClient } from "convex/browser";
+import { createAuthenticatedConvexClient } from "../lib/convexClient";
 import { logger } from "@workspace/logger";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
@@ -73,11 +74,7 @@ export function getConvexClient(state: { convexUrl?: string; token?: string }) {
   if (!state?.convexUrl) {
     throw new Error("Convex URL is missing from agent state.");
   }
-  const client = new ConvexHttpClient(state.convexUrl);
-  if (state.token) {
-    client.setAuth(state.token);
-  }
-  return client;
+  return createAuthenticatedConvexClient(state.convexUrl, state.token);
 }
 
 export type CanvasNodeDataRecord = Omit<

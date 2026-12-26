@@ -364,12 +364,20 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         return false;
       }
 
-      if (e.sourceHandle?.startsWith("endpoint-out-") || e.sourceHandle?.startsWith("endpoint-in-")) {
-        const epId = e.sourceHandle.replace(/^endpoint-(out|in)-/, "");
+      if (
+        e.sourceHandle?.startsWith("endpoint-out-") ||
+        e.sourceHandle?.startsWith("endpoint-left-out-") ||
+        e.sourceHandle?.startsWith("endpoint-in-")
+      ) {
+        const epId = e.sourceHandle.replace(/^endpoint-(?:left-)?(?:out|in)-/, "");
         if (!validEndpointKeys.has(`${e.source}::${epId}`)) return false;
       }
-      if (e.targetHandle?.startsWith("endpoint-in-") || e.targetHandle?.startsWith("endpoint-out-")) {
-        const epId = e.targetHandle.replace(/^endpoint-(in|out)-/, "");
+      if (
+        e.targetHandle?.startsWith("endpoint-in-") ||
+        e.targetHandle?.startsWith("endpoint-out-") ||
+        e.targetHandle?.startsWith("endpoint-left-out-")
+      ) {
+        const epId = e.targetHandle.replace(/^endpoint-(?:left-)?(?:in|out)-/, "");
         if (!validEndpointKeys.has(`${e.target}::${epId}`)) return false;
       }
 
@@ -384,15 +392,22 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
 
       if (
         e.targetHandle &&
-        /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-client-listen-in-|webrtc-in-|webrtc-client-listen-in-)/.test(
+        /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|webrtc-in-|webrtc-client-listen-in-)/.test(
           e.targetHandle,
         )
       ) {
         const actId = e.targetHandle.replace(
-          /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|ws-client-listen-in-|webrtc-in-|webrtc-client-listen-in-)/,
+          /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|sse-in-|websocket-in-|webrtc-in-|webrtc-client-listen-in-)/,
           "",
         );
         if (webPageNodeIdsSet.has(e.target) && !validWebPageActionKeys.has(`${e.target}::${actId}`)) {
+          return false;
+        }
+      }
+
+      if (e.targetHandle?.startsWith("ws-client-listen-in-")) {
+        const wlId = e.targetHandle.replace(/^ws-client-listen-in-/, "");
+        if (webPageNodeIdsSet.has(e.target) && !validWebPageWsListenerKeys.has(`${e.target}::${wlId}`)) {
           return false;
         }
       }

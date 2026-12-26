@@ -14,12 +14,25 @@ export interface Session {
   authToken?: string;
 }
 
+export interface CreateSessionOptions {
+  requestedProjectId?: string;
+  onClose?: () => void;
+}
+
 export async function createSession(
   sessionId: string,
   auth?: AuthContext | null,
+  options?: CreateSessionOptions,
 ): Promise<Session> {
+  const requestedProjectId = options?.requestedProjectId?.trim() || undefined;
+  if (auth?.projectId && requestedProjectId && auth.projectId !== requestedProjectId) {
+    throw new Error("API key is bound to a different project");
+  }
+
+  const effectiveProjectId = auth?.projectId || requestedProjectId;
+
   console.log(
-    `[SESSION] Creating new session: ${sessionId}${auth ? ` for user ${auth.userId}` : ""}`,
+    `[SESSION] Creating new session: ${sessionId}${auth ? ` for user ${auth.userId}` : ""}${effectiveProjectId ? ` (project=${effectiveProjectId})` : ""}`,
   );
 
   const server = new McpServer({
@@ -28,14 +41,18 @@ export async function createSession(
   });
 
   registerMcpTools(server, {
-    boundProjectId: auth?.projectId,
+    boundProjectId: effectiveProjectId,
     boundAuthToken: auth?.token,
-    requireBoundProject: true,
+    requireBoundProject: Boolean(effectiveProjectId),
   });
 
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: () => sessionId,
   });
+
+  if (options?.onClose) {
+    transport.onclose = options.onClose;
+  }
 
   await server.connect(transport);
 
@@ -46,7 +63,7 @@ export async function createSession(
     userId: auth?.userId,
     orgId: auth?.orgId,
     keyId: auth?.keyId,
-    projectId: auth?.projectId,
+    projectId: effectiveProjectId,
     authToken: auth?.token,
   };
 }
@@ -61,6 +78,8 @@ export function cleanupOldSessions(
     if (now - session.createdAt > maxAge) {
       console.log(`[CLEANUP] Removing session: ${id}`);
       sessions.delete(id);
+      session.transport.close().catch(() => {});
+      session.server.close().catch(() => {});
     }
   }
 }

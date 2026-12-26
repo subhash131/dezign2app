@@ -255,10 +255,30 @@ function inferPipelineStepType(rawStep: Record<string, unknown>): string | undef
   ) {
     return "transform";
   }
-  if (hasAnyNonEmptyStr(rawStep.websocketNodeId, rawStep.websocketResourceId)) {
+  if (
+    hasAnyNonEmptyStr(
+      rawStep.websocketNodeId,
+      rawStep.websocketResourceId,
+      rawStep.targetWebSocketNodeId,
+      rawStep.targetWebsocketNodeId,
+      rawStep.wsNodeId,
+      rawStep.websocketEmitterId,
+      rawStep.wsEmitterId,
+    )
+  ) {
     return "websocket_emit";
   }
-  if (hasAnyNonEmptyStr(rawStep.webrtcNodeId, rawStep.webrtcResourceId)) {
+  if (
+    hasAnyNonEmptyStr(
+      rawStep.webrtcNodeId,
+      rawStep.webrtcResourceId,
+      rawStep.targetWebRtcNodeId,
+      rawStep.targetWebrtcNodeId,
+      rawStep.rtcNodeId,
+      rawStep.webrtcEmitterId,
+      rawStep.rtcEmitterId,
+    )
+  ) {
     return "webrtc_emit";
   }
   if (hasAnyNonEmptyStr(rawStep.clientDeliveryWebhookUrl)) {
@@ -505,6 +525,61 @@ export function normalizePipelineStepItem(raw: unknown): unknown {
       if (src) next.variableSource = src;
       else delete next.variableSource;
     }
+  }
+
+  if (next.type === "websocket_emit") {
+    const wsNodeId = pickNonEmptyString(
+      next.websocketNodeId,
+      next.targetWebSocketNodeId,
+      next.targetWebsocketNodeId,
+      next.wsNodeId,
+    );
+    if (wsNodeId) next.websocketNodeId = wsNodeId;
+    const wsResId = pickNonEmptyString(
+      next.websocketResourceId,
+      next.websocketEmitterId,
+      next.wsEmitterId,
+      next.emitterId,
+    );
+    if (wsResId) next.websocketResourceId = wsResId;
+    delete next.targetWebSocketNodeId;
+    delete next.targetWebsocketNodeId;
+    delete next.wsNodeId;
+    delete next.websocketEmitterId;
+    delete next.wsEmitterId;
+    delete next.emitterId;
+  }
+
+  if (next.type === "webrtc_emit") {
+    const rtcNodeId = pickNonEmptyString(
+      next.webrtcNodeId,
+      next.targetWebRtcNodeId,
+      next.targetWebrtcNodeId,
+      next.rtcNodeId,
+    );
+    if (rtcNodeId) next.webrtcNodeId = rtcNodeId;
+    const rtcResId = pickNonEmptyString(
+      next.webrtcResourceId,
+      next.webrtcEmitterId,
+      next.rtcEmitterId,
+      next.emitterId,
+    );
+    if (rtcResId) next.webrtcResourceId = rtcResId;
+    delete next.targetWebRtcNodeId;
+    delete next.targetWebrtcNodeId;
+    delete next.rtcNodeId;
+    delete next.webrtcEmitterId;
+    delete next.rtcEmitterId;
+    delete next.emitterId;
+  }
+
+  const parsedSocketIo = parseJsonIfString(next.clientDeliverySocketIo);
+  if (isPlainObject(parsedSocketIo)) {
+    next.clientDeliverySocketIo = parsedSocketIo;
+  }
+  const parsedTargetMappings = parseJsonIfString(next.clientDeliveryTargetMappings);
+  if (Array.isArray(parsedTargetMappings)) {
+    next.clientDeliveryTargetMappings = parsedTargetMappings;
   }
 
   if (next.type === "service_call") {
@@ -923,9 +998,12 @@ export const pipelineStepToolSchema = z
     brokerNodeId: z.string().optional(),
     messagingResourceId: z.string().optional(),
     clientDeliveryProtocol: z.enum(["SSE", "WEBSOCKET", "WEBRTC", "API_PUSH"]).optional(),
+    clientDeliveryTargetType: z.enum(["web_app", "server"]).optional(),
     clientDeliveryTargetWebAppId: z.string().optional(),
     clientDeliveryTargetPageId: z.string().optional(),
     clientDeliveryPageRefNodeId: z.string().optional(),
+    clientDeliveryTargetServerId: z.string().optional(),
+    clientDeliveryTargetEndpointId: z.string().optional(),
     clientDeliveryEventName: z.string().optional(),
     clientDeliveryRoom: z.string().optional(),
     clientDeliveryMediaMode: z.enum(["data", "audio", "video", "audio-video"]).optional(),
@@ -935,6 +1013,24 @@ export const pipelineStepToolSchema = z
     clientDeliveryPayloadMapping: z.string().optional(),
     clientDeliveryPathParamBindings: z.record(z.string()).optional(),
     clientDeliveryQueryParamBindings: z.record(z.string()).optional(),
+    clientDeliverySocketIo: z.record(z.unknown()).optional(),
+    clientDeliveryTargetMappings: z.array(z.record(z.unknown())).optional(),
+    websocketNodeId: z
+      .string()
+      .optional()
+      .describe("Target WebSocketNode ID for `websocket_emit`"),
+    websocketResourceId: z
+      .string()
+      .optional()
+      .describe("Target server emitter ID on the WebSocketNode (`emitters[]`) for `websocket_emit`"),
+    webrtcNodeId: z
+      .string()
+      .optional()
+      .describe("Target WebRtcNode ID for `webrtc_emit`"),
+    webrtcResourceId: z
+      .string()
+      .optional()
+      .describe("Target channel/emitter ID on the WebRtcNode for `webrtc_emit`"),
     langGraphTargetNodeId: z.string().optional().describe("Target `langgraph` node ID for `langgraph_invoke`"),
     langGraphAction: z.enum(["invoke", "history"]).optional(),
     langGraphThreadIdSource: z.string().optional().describe("e.g. 'body.threadId', 'params.threadId', or 'auth.userId'"),
@@ -1099,9 +1195,12 @@ const ALLOWED_CONVEX_PIPELINE_STEP_KEYS = new Set<string>([
   "loopMaxIterations",
   "loopBody",
   "clientDeliveryProtocol",
+  "clientDeliveryTargetType",
   "clientDeliveryTargetWebAppId",
   "clientDeliveryTargetPageId",
   "clientDeliveryPageRefNodeId",
+  "clientDeliveryTargetServerId",
+  "clientDeliveryTargetEndpointId",
   "clientDeliveryEventName",
   "clientDeliveryRoom",
   "clientDeliveryMediaMode",
@@ -1120,6 +1219,12 @@ const ALLOWED_CONVEX_PIPELINE_STEP_KEYS = new Set<string>([
   "clientDeliveryPayloadMapping",
   "clientDeliveryPathParamBindings",
   "clientDeliveryQueryParamBindings",
+  "clientDeliverySocketIo",
+  "clientDeliveryTargetMappings",
+  "websocketNodeId",
+  "websocketResourceId",
+  "webrtcNodeId",
+  "webrtcResourceId",
   "langGraphTargetNodeId",
   "langGraphStateMapping",
   "langGraphThreadIdSource",

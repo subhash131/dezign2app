@@ -1,50 +1,18 @@
 import { PipelineStep, WebSocketListenerItem } from "@workspace/canvas/types";
 import { EdgeCleanupContext } from "../types";
+import { resolveServiceInvokerTarget } from "../../edge/handlers/invokerTargetUtils";
 
 export function extractInvokerTarget(
   invokerNodeId: string,
   invokerHandle: string | null | undefined,
   ctx: EdgeCleanupContext,
 ): { epId: string | null; evId: string | null } {
-  let epId: string | null = null;
-  let evId: string | null = null;
-
-  if (invokerHandle) {
-    const epMatch = invokerHandle.match(
-      /^(?:routeEndpoints|endpoints|endpoint)-(?:in|out)-(.+)$/,
-    );
-    const evMatch = invokerHandle.match(/^consumedEvents-(?:in|out)-(.+)$/);
-    if (epMatch?.[1]) {
-      epId = epMatch[1];
-    } else if (evMatch?.[1]) {
-      evId = evMatch[1];
-    } else {
-      const matchedEp = ctx.currentState.endpoints.find(
-        (e) => e.nodeId === invokerNodeId && e.id === invokerHandle,
-      );
-      if (matchedEp) {
-        epId = matchedEp.id;
-      } else {
-        const matchedEv = (ctx.currentState.events || []).find(
-          (e) => e.nodeId === invokerNodeId && e.id === invokerHandle,
-        );
-        if (matchedEv) {
-          evId = matchedEv.id;
-        }
-      }
-    }
-  }
-
-  if (!epId && !evId) {
-    const firstEp = ctx.currentState.endpoints.find(
-      (e) => e.nodeId === invokerNodeId,
-    );
-    if (firstEp) {
-      epId = firstEp.id;
-    }
-  }
-
-  return { epId, evId };
+  const { endpointId, consumedEventId } = resolveServiceInvokerTarget(
+    invokerNodeId,
+    invokerHandle,
+    ctx.currentState,
+  );
+  return { epId: endpointId, evId: consumedEventId };
 }
 
 export function filterStepsRecursive(
