@@ -307,6 +307,7 @@ describe("Frontend Action Flow: deriveStepsFromEdges", () => {
     const wsCanvasSteps: ActionStepItem[] = [
       {
         step: 1,
+        label: "1",
         edgeId: "edge-ws-1",
         targetNodeId: "ws-node-1",
         targetNode: {
@@ -321,6 +322,8 @@ describe("Frontend Action Flow: deriveStepsFromEdges", () => {
           source: "page-1",
           target: "ws-node-1",
           targetHandle: "ws-client-emit-in-em-1",
+          type: "connection",
+          fractionalIndex: "a0",
         },
         isStorageRef: false,
       },
@@ -344,16 +347,34 @@ describe("Frontend Action Flow: deriveStepsFromEdges", () => {
     const twoEdgesSameEndpoint: ActionStepItem[] = [
       {
         step: 1,
+        label: "1",
         edgeId: "edge-ep-1",
         targetNodeId: "service-node-1",
         endpointId: "ep-presign",
+        edge: {
+          id: "edge-ep-1",
+          source: "page-1",
+          target: "service-node-1",
+          targetHandle: "func-in-ep-presign",
+          type: "connection",
+          fractionalIndex: "a0",
+        },
         isStorageRef: false,
       },
       {
         step: 2,
+        label: "2",
         edgeId: "edge-ep-2",
         targetNodeId: "service-node-1",
         endpointId: "ep-presign",
+        edge: {
+          id: "edge-ep-2",
+          source: "page-1",
+          target: "service-node-1",
+          targetHandle: "func-in-ep-presign",
+          type: "connection",
+          fractionalIndex: "a1",
+        },
         isStorageRef: false,
       },
     ];
