@@ -92,6 +92,7 @@ export interface BarycenterRefinementParams {
   paymentsPluginEdges?: LayoutEdge[];
   hangingStateStoreEdges?: LayoutEdge[];
   hangingStateStoreNodeIds?: Set<string>;
+  hangingWebSocketServiceIds?: Set<string>;
   dimensionOverrides?: Map<string, { width: number; height: number }>;
   stackHandleRatios?: Map<string, number>;
   secondaryToLeadPageMap?: Map<string, string>;
@@ -111,6 +112,7 @@ export function runBarycenterRefinement({
   paymentsPluginEdges = [],
   hangingStateStoreEdges = [],
   hangingStateStoreNodeIds,
+  hangingWebSocketServiceIds,
   dimensionOverrides,
   stackHandleRatios,
   secondaryToLeadPageMap,
@@ -341,6 +343,11 @@ export function runBarycenterRefinement({
         (e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id,
       ),
     );
+    const hasHangingWebSocketsInRank = Boolean(
+      hangingWebSocketServiceIds &&
+        hangingWebSocketServiceIds.size > 0 &&
+        ids.some((id) => hangingWebSocketServiceIds.has(id)),
+    );
     const hasPaymentsPluginInRank = ids.some((id) =>
       paymentsPluginEdges.some(
         (e) => resolveLeadId(e.source) === id || resolveLeadId(e.target) === id,
@@ -383,8 +390,8 @@ export function runBarycenterRefinement({
     if (hasHangingStateStoresInRank) {
       return Math.max(baseRankGap, 600);
     }
-    if (hasHangingTransformersInRank || hasHangingReferencesInRank) {
-      return Math.max(baseRankGap, 500);
+    if (hasHangingTransformersInRank || hasHangingReferencesInRank || hasHangingWebSocketsInRank) {
+      return Math.max(baseRankGap, hasHangingWebSocketsInRank ? 540 : 500);
     }
     if (hasPaymentsPluginInRank) {
       return Math.max(baseRankGap, 400);
