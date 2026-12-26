@@ -75,7 +75,7 @@ export const dbOperationInputSchema = z.object({
   returnType: z
     .string()
     .optional()
-    .describe("TypeScript return type (e.g. OrderRow[], { total: number; count: number }, boolean)"),
+    .describe("TypeScript return type (e.g. Order[], { total: number; count: number }, boolean)"),
   returnTypeMode: z.enum(["fixed", "inferred"]).optional(),
   query: z.string().optional().describe("Optional SQL/Redis query hint or template"),
   pagination: z
@@ -242,8 +242,8 @@ async function buildMergedDbOperations(params: {
       opInput.returnType ||
       existing?.returnType ||
       (opKind === "findAll" || opKind === "fetchByIndex"
-        ? `${pascalTable}Row[]`
-        : `${pascalTable}Row`);
+        ? `${pascalTable}[]`
+        : `${pascalTable}`);
     const resolvedPrompt = opInput.prompt ?? existing?.prompt;
     const resolvedQuery = opInput.query ?? existing?.query;
     const resolvedDescription = opInput.description ?? existing?.description;

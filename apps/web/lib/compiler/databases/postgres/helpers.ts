@@ -8,6 +8,7 @@ import {
   generateDefaultDbOperationsForEngine,
   getEntityDbOperations,
 } from "@/lib/utils/entityOperationsHelper";
+import { parseDbFunctionSignature } from "@/lib/utils/entity-operations/signatureHelper";
 import { toPascal, getColumns, toTsType } from "./utils";
 import type { InlinePgOpContext, TableHelperResult } from "./types";
 
@@ -485,19 +486,44 @@ export function generatePostgresTableHelpers(
         : op.code || "";
 
     if (!effectiveCode || !effectiveCode.trim()) {
-      effectiveCode = generateInlinePostgresOp(op.kind || "custom", {
-        tableName,
-        pascal,
-        pascalSingular,
-        pkColName,
-        pkVarName,
-        pkTsType,
-        isStringPk,
-        isUuidPk,
-        writableCols,
-        colVarNames,
-        effectiveName,
-      });
+      if ((op.kind || "custom") === "custom" && effectiveSignature) {
+        const parsedSig = parseDbFunctionSignature(effectiveSignature);
+        if (parsedSig) {
+          const rowTypeNames = [pascal, pascalSingular, pascalPlural].filter(
+            Boolean,
+          );
+          const rowTypeRe = new RegExp(
+            `\\b(?:${rowTypeNames.join("|")})Row\\b`,
+            "g",
+          );
+          const params = parsedSig.params.replace(rowTypeRe, pascal);
+          const rawRet = parsedSig.returnType?.replace(rowTypeRe, pascal);
+          const retType = rawRet
+            ? /^Promise\s*</.test(rawRet)
+              ? rawRet
+              : `Promise<${rawRet}>`
+            : "Promise<void>";
+          effectiveCode =
+            `export async function ${effectiveName}(${params}): ${retType} {\n` +
+            `  throw new Error("Custom operation ${effectiveName} is not implemented");\n` +
+            `}`;
+        }
+      }
+      if (!effectiveCode || !effectiveCode.trim()) {
+        effectiveCode = generateInlinePostgresOp(op.kind || "custom", {
+          tableName,
+          pascal,
+          pascalSingular,
+          pkColName,
+          pkVarName,
+          pkTsType,
+          isStringPk,
+          isUuidPk,
+          writableCols,
+          colVarNames,
+          effectiveName,
+        });
+      }
     }
 
     if (effectiveCode && effectiveCode.trim()) {

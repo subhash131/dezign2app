@@ -365,6 +365,26 @@ export type RealtimeCapabilitiesParam =
       ws?: boolean;
     };
 
+export const REALTIME_TYPES_CODE = `export type JsonPrimitive = string | number | boolean | null;
+export type JsonObject = { [key: string]: JsonValue };
+export type JsonArray = JsonValue[];
+export type JsonValue = JsonPrimitive | JsonObject | JsonArray;
+`;
+
+/**
+ * Returns a minimal `import type { ... } from "./realtimeTypes"` line containing
+ * only the realtime JSON types actually referenced in `code`.
+ */
+export function buildRealtimeTypesImport(code: string): string {
+  const needed: string[] = [];
+  if (/\bJsonValue\b/.test(code)) needed.push("JsonValue");
+  if (/\bJsonObject\b/.test(code)) needed.push("JsonObject");
+  if (/\bJsonArray\b/.test(code)) needed.push("JsonArray");
+  return needed.length > 0
+    ? `import type { ${needed.join(", ")} } from "./realtimeTypes";`
+    : "";
+}
+
 export function generateLibFiles(
   hasDb: boolean = true,
   realtime: RealtimeCapabilitiesParam = true,
@@ -424,15 +444,14 @@ ${dbExport}${realtimeExport}export function formatResponse<T>(data: T, message =
     {
       filename: "src/lib/realtimeTypes.ts",
       language: "typescript",
-      content: `export type JsonPrimitive = string | number | boolean | null;
-export type JsonObject = { [key: string]: JsonValue };
-export type JsonArray = JsonValue[];
-export type JsonValue = JsonPrimitive | JsonObject | JsonArray;
-`,
+      content: REALTIME_TYPES_CODE,
     },
   ];
 
-  const realtimeReExports: string[] = ['export * from "./realtimeTypes";'];
+  const hasExternalWsPackage = Boolean(hasWs && options?.wsServerPackageName);
+  const realtimeReExports: string[] = hasExternalWsPackage
+    ? []
+    : ['export * from "./realtimeTypes";'];
 
   if (hasSse) {
     const sseCode = `import { Request, Response } from "express";

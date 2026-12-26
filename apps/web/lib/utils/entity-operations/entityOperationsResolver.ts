@@ -1,5 +1,5 @@
 import { DbOperationFunction } from "@workspace/canvas/types";
-import { toTableName, hasSingularPluralTableCollision } from "@/lib/compiler/utils";
+import { toTableName } from "@/lib/compiler/utils";
 import type { BackendNode } from "@/types/canvas";
 import { toPascal, toSingular } from "./naming";
 import { generateRedisOperations } from "./redisGenerator";
@@ -279,28 +279,48 @@ export function getEntityDbOperations(
     }
   }
 
-  const tableName = toTableName(label || "table");
-  const pascal = toPascal(tableName);
-  const hasCollision = hasSingularPluralTableCollision(tableName, allNodes);
-  const pascalSingular = hasCollision ? pascal : toSingular(pascal);
-
-  // If node already has dbOperations but lacks an upsert operation, inject default upsert
-  const hasUpsert = rawOps.some(
-    (op) => op.kind === "upsert" || op.name.toLowerCase() === `upsert${pascalSingular.toLowerCase()}`,
-  );
-  if (!hasUpsert && !isRedis) {
-    const defaults = generateDefaultDbOperationsForEngine(label, columns, indexes, allNodes, engine);
-    const defaultUpsert = defaults.find((d) => d.kind === "upsert");
-    if (defaultUpsert) {
-      const insertIdx = rawOps.findIndex((o) => o.kind === "update");
-      if (insertIdx !== -1) {
-        rawOps.splice(insertIdx + 1, 0, defaultUpsert);
-      } else {
-        rawOps.push(defaultUpsert);
+  // If node already has dbOperations (e.g. custom op added before defaults were seeded),
+  // inject any missing singleton default CRUD operations while preserving disabled ops.
+  if (!isRedis) {
+    const singletonKinds = new Set<DbOperationFunction["kind"]>([
+      "findAll",
+      "findById",
+      "create",
+      "update",
+      "upsert",
+      "delete",
+    ]);
+    const defaults = generateDefaultDbOperationsForEngine(
+      label,
+      columns,
+      indexes,
+      allNodes,
+      engine,
+    );
+    let injectedAny = false;
+    for (const defOp of defaults) {
+      if (!singletonKinds.has(defOp.kind)) continue;
+      const alreadyPresent = rawOps.some(
+        (op) =>
+          op.kind === defOp.kind ||
+          (op.name && defOp.name && op.name.toLowerCase() === defOp.name.toLowerCase()),
+      );
+      if (!alreadyPresent) {
+        if (defOp.kind === "upsert") {
+          const updateIdx = rawOps.findIndex((o) => o.kind === "update");
+          if (updateIdx !== -1) {
+            rawOps.splice(updateIdx + 1, 0, defOp);
+          } else {
+            rawOps.push(defOp);
+          }
+        } else {
+          rawOps.push(defOp);
+        }
+        injectedAny = true;
       }
-      if (entityNode.data.dbOperations) {
-        entityNode.data.dbOperations = rawOps;
-      }
+    }
+    if (injectedAny && entityNode.data.dbOperations) {
+      entityNode.data.dbOperations = rawOps;
     }
   }
 

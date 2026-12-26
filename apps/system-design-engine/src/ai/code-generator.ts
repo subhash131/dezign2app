@@ -248,7 +248,7 @@ export async function generateDbOperationCode(params: GenerateDbOperationParams)
   const opName = op?.name || `query${Pascal}`;
   const opKind = op?.kind || "custom";
   const opParams = op?.params || [];
-  const returnType = op?.returnType || `${Pascal}Row`;
+  const returnType = op?.returnType || `${Pascal}`;
 
   const columns = params.tableSchema?.columns || [];
   const formattedColumns =
@@ -298,7 +298,7 @@ export async function generateDbOperationCode(params: GenerateDbOperationParams)
 
   const effectiveReturnType =
     (isPredicate || promptIndicatesBoolean) &&
-    (returnType.includes("[]") || returnType === `${Pascal}Row` || returnType === "any")
+    (returnType.includes("[]") || returnType === `${Pascal}` || returnType === `${Pascal}Row` || returnType === "any")
       ? "boolean"
       : returnType;
 

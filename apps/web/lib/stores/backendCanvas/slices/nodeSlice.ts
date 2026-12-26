@@ -21,6 +21,8 @@ import {
   syncServiceTypesNode,
   isNodeDerivedFromLangGraph,
   buildLangGraphTypesNodeAndEdge,
+  isNodeDerivedFromWebSocket,
+  buildWebSocketTypesNodeAndEdge,
 } from "../node";
 
 export interface NodeSlice {
@@ -422,6 +424,36 @@ export const createNodeSlice = (
       );
       if (companionNode) {
         const companionRes = buildLangGraphTypesNodeAndEdge(
+          updated,
+          nextNodes,
+          edgeSync.edgesChanged ? edgeSync.nextEdges : get().edges,
+        );
+        nextNodes = nextNodes.map((n) =>
+          n.id === companionRes.typesNode.id ? companionRes.typesNode : n,
+        );
+        update.nodes = nextNodes;
+        update.pendingNodeUpserts = [
+          ...(update.pendingNodeUpserts || []),
+          companionRes.typesNode,
+        ];
+      }
+    }
+
+    // 4a. Synchronize WebSocket label or emitter/listener schema changes to companion TypesNode
+    if (
+      updated.type === "websocket" &&
+      effectiveChanges.data &&
+      ("label" in effectiveChanges.data ||
+        "emitters" in effectiveChanges.data ||
+        "clientEmitters" in effectiveChanges.data ||
+        "listeners" in effectiveChanges.data ||
+        "clientListeners" in effectiveChanges.data)
+    ) {
+      const companionNode = nextNodes.find(
+        (n) => n.type === "types" && isNodeDerivedFromWebSocket(n, id),
+      );
+      if (companionNode) {
+        const companionRes = buildWebSocketTypesNodeAndEdge(
           updated,
           nextNodes,
           edgeSync.edgesChanged ? edgeSync.nextEdges : get().edges,
