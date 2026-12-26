@@ -5,6 +5,7 @@ import { PipelineStep } from "@/types/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   CANVAS_ROW_HANDLE_CLASS,
+  CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
 } from "@workspace/canvas/constants";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -16,6 +17,8 @@ export interface WebSocketSubHandlesProps {
   itemId: string;
   sectionId?: string;
   indentClass?: string;
+  handlePosition?: React.ComponentProps<typeof Handle>["position"];
+  leftOffsetClass?: string;
 }
 
 export function getWebSocketEmittingSteps(
@@ -38,6 +41,8 @@ export const WebSocketSubHandles: React.FC<WebSocketSubHandlesProps> = ({
   itemId,
   sectionId,
   indentClass = "pl-6",
+  handlePosition,
+  leftOffsetClass,
 }) => {
   const setActiveConfigItem = useBackendCanvasStore(
     (s) => s.setActiveConfigItem,
@@ -46,8 +51,20 @@ export const WebSocketSubHandles: React.FC<WebSocketSubHandlesProps> = ({
   const wsSteps = getWebSocketEmittingSteps(pipelineSteps);
   if (wsSteps.length === 0) return null;
 
+  const resolvedPosition =
+    handlePosition ??
+    (itemType === "endpoint" || itemType === "event"
+      ? Position.Left
+      : Position.Right);
+  const isLeftHandle = resolvedPosition === Position.Left;
+  const resolvedLeftOffsetClass =
+    leftOffsetClass ??
+    (itemType === "endpoint" || itemType === "event"
+      ? "-left-[19px]"
+      : CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS);
+
   return (
-    <div className={cn("flex flex-col gap-1 w-full mt-0.5", indentClass)}>
+    <div className="flex flex-col gap-1 w-full mt-0.5">
       {wsSteps.map((step) => {
         const targetWsNode = step.websocketNodeId
           ? nodes.find((n) => n.id === step.websocketNodeId && n.type === "websocket")
@@ -81,7 +98,12 @@ export const WebSocketSubHandles: React.FC<WebSocketSubHandlesProps> = ({
             className="relative flex items-center justify-between w-full group/ws cursor-default"
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="text-[9px] font-medium text-muted-foreground truncate opacity-80 group-hover/ws:opacity-100 transition-opacity flex items-center gap-1 min-w-0 pr-2">
+            <span
+              className={cn(
+                "text-[9px] font-medium text-muted-foreground truncate opacity-80 group-hover/ws:opacity-100 transition-opacity flex items-center gap-1 min-w-0 pr-2",
+                indentClass,
+              )}
+            >
               <span className="text-[8px] opacity-50">↳</span>
               <span className="px-1 py-0.5 bg-cyan-500/15 text-cyan-500 rounded-sm font-mono shrink-0">
                 emit ws
@@ -122,11 +144,13 @@ export const WebSocketSubHandles: React.FC<WebSocketSubHandlesProps> = ({
 
             <Handle
               type="source"
-              position={Position.Right}
+              position={resolvedPosition}
               id={`ws-out-${step.id}`}
               className={cn(
                 CANVAS_ROW_HANDLE_CLASS,
-                CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+                isLeftHandle
+                  ? resolvedLeftOffsetClass
+                  : CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
                 "!bg-cyan-500 border-2 border-background transition-all hover:scale-125",
               )}
               style={{ top: "50%" }}

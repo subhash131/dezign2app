@@ -854,6 +854,7 @@ export function createDefaultStepDraft({
           serviceNodeId: attachNodeId,
           endpointId: endpoint?.id,
           consumedEventId: effectiveConsumedEventId,
+          stepId: id,
           sourceHandle: canvasSourceHandle,
         });
       }

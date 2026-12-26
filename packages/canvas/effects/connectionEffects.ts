@@ -1273,7 +1273,21 @@ export function resolveConnectionSideEffects({
     }
   }
 
-  // 5b. WebPage subscription (`ws-client-listen-out-*`) -> WebSocketNode client listener (`ws-client-listen-in-*`)
+  // 5b. WebSocketNode client listener (`ws-client-listen-out-*`) -> WebPage subscription (`ws-client-listen-in-*`)
+  if (
+    sType === "websocket" &&
+    tType === "webPage" &&
+    effSourceHandle?.startsWith(WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT) &&
+    effTargetHandle?.startsWith(WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_IN) &&
+    targetNode.data?.websocketEnabled !== true
+  ) {
+    nodePatches.push({
+      nodeId: targetNode.id,
+      dataPatch: {
+        websocketEnabled: true,
+      },
+    });
+  }
   if (
     sType === "webPage" &&
     tType === "websocket" &&
@@ -1383,12 +1397,34 @@ export function resolveConnectionSideEffects({
           ? dbRefData.label.trim().toLowerCase().replace(/[^a-z0-9]/g, "")
           : "";
       const existingSteps = readPipelineSteps(endpoint);
+      const matchesStepOp = (s: PipelineStepLike): boolean => {
+        if (!opNorm) return false;
+        const stepOpNorm = String(s.operationId || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "");
+        const stepNameNorm = String(s.name || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "");
+        const fnNameNorm = String(s.functionRef?.name || "")
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "");
+        return (
+          stepOpNorm === opNorm ||
+          stepNameNorm === opNorm ||
+          fnNameNorm === opNorm
+        );
+      };
       const hasLinkedStep = existingSteps.some(
-        (s) => s.type === "db_operation" && s.dbRefNodeId === dbRefNode.id,
+        (s) =>
+          s.type === "db_operation" &&
+          s.dbRefNodeId === dbRefNode.id &&
+          (!opNorm || matchesStepOp(s)),
       );
       if (!hasLinkedStep) {
-        const unlinkedMatchIdx = existingSteps.findIndex((s) => {
-          if (s.type !== "db_operation" || s.dbRefNodeId) return false;
+        const matchesStepTable = (s: PipelineStepLike): boolean => {
           if (dbRefData.tableRef && s.tableNodeId === dbRefData.tableRef) {
             return true;
           }
@@ -1396,28 +1432,24 @@ export function resolveConnectionSideEffects({
             typeof s.tableNodeId === "string"
               ? s.tableNodeId.trim().toLowerCase().replace(/[^a-z0-9]/g, "")
               : "";
-          if (refLabelNorm && stepTableNorm && stepTableNorm === refLabelNorm) {
-            return true;
-          }
-          const stepOpNorm = String(s.operationId || "")
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, "");
-          const stepNameNorm = String(s.name || "")
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, "");
-          const fnNameNorm = String(s.functionRef?.name || "")
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, "");
-          return Boolean(
-            opNorm &&
-            (stepOpNorm === opNorm ||
-              stepNameNorm === opNorm ||
-              fnNameNorm === opNorm),
+          return Boolean(refLabelNorm && stepTableNorm && stepTableNorm === refLabelNorm);
+        };
+
+        let unlinkedMatchIdx = existingSteps.findIndex(
+          (s) =>
+            s.type === "db_operation" &&
+            !s.dbRefNodeId &&
+            matchesStepTable(s) &&
+            matchesStepOp(s),
+        );
+        if (unlinkedMatchIdx < 0) {
+          unlinkedMatchIdx = existingSteps.findIndex(
+            (s) =>
+              s.type === "db_operation" &&
+              !s.dbRefNodeId &&
+              (matchesStepTable(s) || matchesStepOp(s)),
           );
-        });
+        }
         const nextSteps = [...existingSteps];
         if (unlinkedMatchIdx >= 0) {
           const existingStep = nextSteps[unlinkedMatchIdx]!;

@@ -142,6 +142,7 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: effectiveConsumedEventId,
+        stepId: step.id,
         sourceHandle: canvasSourceHandle,
         remainingSteps: allSteps.filter((s) => s.id !== step.id),
       });
@@ -161,6 +162,7 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: effectiveConsumedEventId,
+        stepId: step.id,
         sourceHandle: canvasSourceHandle,
       });
     }
@@ -205,6 +207,7 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: effectiveConsumedEventId,
+        stepId: step.id,
         sourceHandle: canvasSourceHandle,
         remainingSteps: allSteps.filter((s) => s.id !== step.id),
       });
@@ -217,6 +220,7 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: effectiveConsumedEventId,
+        stepId: step.id,
         sourceHandle: canvasSourceHandle,
       });
     }
@@ -258,6 +262,7 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
           serviceNodeId: attachNodeId,
           endpointId: endpoint?.id,
           consumedEventId: effectiveConsumedEventId,
+          stepId: step.id,
           sourceHandle: canvasSourceHandle,
           remainingSteps: allSteps.filter((s) => s.id !== step.id),
         });
@@ -304,6 +309,7 @@ export const WebSocketEmitStepSection: React.FC<WebSocketEmitStepSectionProps> =
         serviceNodeId: attachNodeId,
         endpointId: endpoint?.id,
         consumedEventId: effectiveConsumedEventId,
+        stepId: step.id,
         sourceHandle: canvasSourceHandle,
       });
     }

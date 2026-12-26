@@ -228,6 +228,10 @@ export function getEndpointOutHandle(endpointId: string): string {
   return `endpoint-out-${endpointId}`;
 }
 
+export function getEndpointLeftOutHandle(endpointId: string): string {
+  return `endpoint-left-out-${endpointId}`;
+}
+
 export function getPublishedEventOutHandle(eventId: string): string {
   return `publishedEvents-out-${eventId}`;
 }

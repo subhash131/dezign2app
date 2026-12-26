@@ -169,4 +169,22 @@ describe("WebSocketNode 4-section handle classification and connectability", () 
       }
     }
   });
+
+  it("classifies Service left-side output handles and validates them to WebSocket server emitters", () => {
+    expect(classifyHandle("service", "endpoint-left-out-ep1", "source")).toBe(
+      "endpoint-out",
+    );
+    expect(classifyHandle("service", "ws-out-step1", "source")).toBe(
+      "endpoint-out",
+    );
+    expect(
+      isValidConnection("service", "endpoint-left-out-ep1", "websocket", "ws-emit-in-em1").valid,
+    ).toBe(true);
+    expect(
+      isValidConnection("service", "ws-out-step1", "websocket", "ws-emit-in-em1").valid,
+    ).toBe(true);
+    expect(
+      isValidConnection("service", "endpoint-left-out-ep1", "websocket", "ws-node-in").valid,
+    ).toBe(true);
+  });
 });

@@ -24,7 +24,7 @@ import type {
 } from "@workspace/types";
 import {
   CANVAS_HANDLE_CLASS,
-  CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+  CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
   CANVAS_ROW_HANDLE_CLASS,
   CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
@@ -61,7 +61,11 @@ import { cleanupWebSocketListenerCanvasEffects } from "../../../../config-sideba
 
 type SectionItemLike = WebSocketSectionItemLike<
   NonNullable<WebSocketListenerItem["pipelineSteps"]>[number]
->;
+> & {
+  eventName?: string;
+  eventNames?: string[];
+  sourceEmitterId?: string;
+};
 type SectionDescriptor = WebSocketSectionDescriptor<SectionItemLike>;
 
 export const WebSocketNode = React.memo(
@@ -356,6 +360,60 @@ export const WebSocketNode = React.memo(
 
     const renderSection = (desc: SectionDescriptor) => {
       const items = getItemsForKey(desc.dataKey);
+      const isClientSection =
+        desc.sectionId === "clientEmitter" ||
+        desc.sectionId === "clientListener";
+      const isEmitter = desc.rowKindLabel === "emitter";
+
+      const findPairedPartner = (
+        item: SectionItemLike,
+      ): { sectionId: WebSocketSectionId; id: string; label: string } | null => {
+        const normalizeName = (raw?: string) => (raw || "").trim().toLowerCase();
+        const itemNames = new Set(
+          [item.name, item.eventName, ...(item.eventNames || [])]
+            .map(normalizeName)
+            .filter(Boolean),
+        );
+        if (desc.sectionId === "clientEmitter") {
+          const match = listeners.find(
+            (l) =>
+              l.sourceEmitterId === item.id ||
+              itemNames.has(normalizeName(l.eventName || l.name)),
+          );
+          return match
+            ? { sectionId: "listener", id: match.id, label: "→ srv" }
+            : null;
+        }
+        if (desc.sectionId === "listener") {
+          const match = clientEmitters.find(
+            (ce) =>
+              item.sourceEmitterId === ce.id ||
+              itemNames.has(normalizeName(ce.eventNames?.[0] || ce.name)),
+          );
+          return match
+            ? { sectionId: "clientEmitter", id: match.id, label: "← cli" }
+            : null;
+        }
+        if (desc.sectionId === "emitter") {
+          const match = clientListeners.find(
+            (cl) =>
+              cl.sourceEmitterId === item.id ||
+              itemNames.has(normalizeName(cl.eventName || cl.name)),
+          );
+          return match
+            ? { sectionId: "clientListener", id: match.id, label: "→ cli" }
+            : null;
+        }
+        const match = emitters.find(
+          (em) =>
+            item.sourceEmitterId === em.id ||
+            itemNames.has(normalizeName(em.eventNames?.[0] || em.name)),
+        );
+        return match
+          ? { sectionId: "emitter", id: match.id, label: "← srv" }
+          : null;
+      };
+
       return (
         <div key={desc.sectionId} className="flex flex-col">
           <div
@@ -395,6 +453,15 @@ export const WebSocketNode = React.memo(
                 const validationIssues = getItemValidationIssues(desc, item);
                 const hasItemError = validationIssues.length > 0;
                 const errorTooltip = validationIssues.join("\n");
+                const pairedPartner = findPairedPartner(item);
+                const hasLegacyStepInEdge =
+                  !isEmitter &&
+                  edges.some(
+                    (e) =>
+                      e.target === id &&
+                      e.targetHandle === `${desc.inHandlePrefix}${item.id}`,
+                  );
+
                 return (
                   <div
                     key={item.id}
@@ -406,19 +473,41 @@ export const WebSocketNode = React.memo(
                     )}
                   >
                     <div className="flex items-center justify-between px-3 py-1.5 relative">
-                      <Handle
-                        type="target"
-                        position={Position.Left}
-                        id={`${desc.inHandlePrefix}${item.id}`}
-                        className={cn(
-                          CANVAS_ROW_HANDLE_CLASS,
-                          CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
-                          "!border-2 !border-background",
-                          hasItemError ? "!bg-destructive" : "!bg-cyan-500",
-                        )}
-                        style={{ top: "50%" }}
-                        title={desc.inHandleTitle(item.name || "")}
-                      />
+                      {/* Client side: handles on LEFT ONLY (emitters = target, consumers = source) */}
+                      {isClientSection && (
+                        <Handle
+                          type={isEmitter ? "target" : "source"}
+                          position={Position.Left}
+                          id={
+                            isEmitter
+                              ? `${desc.inHandlePrefix}${item.id}`
+                              : `${desc.outHandlePrefix}${item.id}`
+                          }
+                          className={cn(
+                            CANVAS_ROW_HANDLE_CLASS,
+                            CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                            "!border-2 !border-background",
+                            hasItemError ? "!bg-destructive" : "!bg-cyan-500",
+                          )}
+                          style={{ top: "50%" }}
+                          title={
+                            isEmitter
+                              ? desc.inHandleTitle(item.name || "")
+                              : desc.outHandleTitle(item.name || "")
+                          }
+                        />
+                      )}
+
+                      {/* Invisible fallback target handle ONLY if a legacy/pipeline-step edge already targets inHandle */}
+                      {hasLegacyStepInEdge && !(isClientSection && isEmitter) && (
+                        <Handle
+                          type="target"
+                          position={Position.Left}
+                          id={`${desc.inHandlePrefix}${item.id}`}
+                          className="opacity-0 pointer-events-none"
+                          style={{ top: "50%" }}
+                        />
+                      )}
 
                       {isEditing ? (
                         <div
@@ -525,6 +614,24 @@ export const WebSocketNode = React.memo(
                                 @{item.rooms[0]}
                               </span>
                             )}
+                            {pairedPartner && (
+                              <button
+                                type="button"
+                                className="text-[8.5px] font-mono px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/25 hover:bg-cyan-500/20 shrink-0 cursor-pointer"
+                                title="Jump to paired event handler"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveConfigItem({
+                                    type: "webSocketEvent",
+                                    id: pairedPartner.id,
+                                    nodeId: id,
+                                    sectionId: pairedPartner.sectionId,
+                                  });
+                                }}
+                              >
+                                {pairedPartner.label}
+                              </button>
+                            )}
                             {hasItemError && (
                               <span
                                 className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse shrink-0"
@@ -564,19 +671,30 @@ export const WebSocketNode = React.memo(
                         </>
                       )}
 
-                      <Handle
-                        type="source"
-                        position={Position.Right}
-                        id={`${desc.outHandlePrefix}${item.id}`}
-                        className={cn(
-                          CANVAS_ROW_HANDLE_CLASS,
-                          CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
-                          "!border-2 !border-background",
-                          hasItemError ? "!bg-destructive" : "!bg-cyan-500",
-                        )}
-                        style={{ top: "50%" }}
-                        title={desc.outHandleTitle(item.name || "")}
-                      />
+                      {/* Server side: handles on RIGHT ONLY (emitters = target, consumers = source) */}
+                      {!isClientSection && (
+                        <Handle
+                          type={isEmitter ? "target" : "source"}
+                          position={Position.Right}
+                          id={
+                            isEmitter
+                              ? `${desc.inHandlePrefix}${item.id}`
+                              : `${desc.outHandlePrefix}${item.id}`
+                          }
+                          className={cn(
+                            CANVAS_ROW_HANDLE_CLASS,
+                            CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
+                            "!border-2 !border-background",
+                            hasItemError ? "!bg-destructive" : "!bg-cyan-500",
+                          )}
+                          style={{ top: "50%" }}
+                          title={
+                            isEmitter
+                              ? desc.inHandleTitle(item.name || "")
+                              : desc.outHandleTitle(item.name || "")
+                          }
+                        />
+                      )}
                     </div>
 
                     {desc.rowKindLabel === "consumer" && item.pipelineSteps && item.pipelineSteps.length > 0 && (
@@ -587,6 +705,7 @@ export const WebSocketNode = React.memo(
                           itemType="webSocketEvent"
                           itemId={item.id}
                           sectionId={desc.sectionId}
+                          handlePosition={isClientSection ? Position.Left : Position.Right}
                         />
                       </div>
                     )}
@@ -611,14 +730,14 @@ export const WebSocketNode = React.memo(
             : borderClass,
         )}
       >
-        {/* Node-level Socket.IO Target Handle (for room/socket management ops) */}
+        {/* Node-level Socket.IO Target Handle (server side, for room/socket management ops) */}
         <Handle
           type="target"
-          position={Position.Left}
+          position={Position.Right}
           id="ws-node-in"
           className={cn(
             CANVAS_HANDLE_CLASS,
-            CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+            CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
             "!bg-cyan-500 rounded-full !border-2 !border-background",
           )}
           style={{ top: "20px" }}

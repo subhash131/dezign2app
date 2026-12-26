@@ -61,6 +61,27 @@ export function appendStepToWebSocketListener(
   });
 }
 
+function pipelineHasStepId(
+  steps: PipelineStep[] | undefined,
+  stepId: string,
+): boolean {
+  if (!steps || steps.length === 0) return false;
+  return steps.some((step) => {
+    if (step.id === stepId) return true;
+    return (
+      pipelineHasStepId(step.thenSteps, stepId) ||
+      pipelineHasStepId(step.elseSteps, stepId) ||
+      pipelineHasStepId(step.trySteps, stepId) ||
+      pipelineHasStepId(step.catchSteps, stepId) ||
+      pipelineHasStepId(step.cacheMissSteps, stepId) ||
+      pipelineHasStepId(step.loopBody, stepId) ||
+      pipelineHasStepId(step.switchDefault, stepId) ||
+      Boolean(step.switchCases?.some((sc) => pipelineHasStepId(sc.steps, stepId))) ||
+      Boolean(step.parallelBranches?.some((br) => pipelineHasStepId(br.steps, stepId)))
+    );
+  });
+}
+
 export function resolveServiceInvokerTarget(
   invokerNodeId: string,
   invokerHandle: string | null | undefined,
@@ -71,13 +92,33 @@ export function resolveServiceInvokerTarget(
 
   if (invokerHandle) {
     const epMatch = invokerHandle.match(
-      /^(?:routeEndpoints|endpoints|endpoint)-(?:in|out)-(.+)$/,
+      /^(?:routeEndpoints|endpoints|endpoint)(?:-left)?-(?:in|out)-(.+)$/,
     );
     const evMatch = invokerHandle.match(/^consumedEvents-(?:in|out)-(.+)$/);
+    const wsOutMatch = invokerHandle.match(/^ws-out-(.+)$/);
     if (epMatch?.[1]) {
       endpointId = epMatch[1];
     } else if (evMatch?.[1]) {
       consumedEventId = evMatch[1];
+    } else if (wsOutMatch?.[1]) {
+      const stepId = wsOutMatch[1];
+      const matchedEp = state.endpoints.find(
+        (e) =>
+          e.nodeId === invokerNodeId &&
+          pipelineHasStepId(e.pipelineSteps, stepId),
+      );
+      if (matchedEp) {
+        endpointId = matchedEp.id;
+      } else {
+        const matchedEv = (state.events || []).find(
+          (e) =>
+            e.nodeId === invokerNodeId &&
+            pipelineHasStepId(e.pipelineSteps, stepId),
+        );
+        if (matchedEv) {
+          consumedEventId = matchedEv.id;
+        }
+      }
     } else {
       const matchedEp = state.endpoints.find(
         (e) => e.nodeId === invokerNodeId && e.id === invokerHandle,

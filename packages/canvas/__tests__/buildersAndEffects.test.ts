@@ -1391,10 +1391,10 @@ describe("@workspace/canvas builders & effects", () => {
     const subEffect = resolveConnectionSideEffects({
       nodes: [subPage, subWsNode],
       edges: [],
-      sourceNode: subPage,
-      targetNode: subWsNode,
-      sourceHandle: "ws-client-listen-out-wscl-feed-1",
-      targetHandle: "ws-client-listen-in-wscl-srv-1",
+      sourceNode: subWsNode,
+      targetNode: subPage,
+      sourceHandle: "ws-client-listen-out-wscl-srv-1",
+      targetHandle: "ws-client-listen-in-wscl-feed-1",
     });
     expect(subEffect.valid).toBe(true);
     expect(subEffect.nodePatches.find((p) => p.nodeId === "page-sub")?.dataPatch.websocketEnabled).toBe(true);
@@ -1414,10 +1414,10 @@ describe("@workspace/canvas builders & effects", () => {
       edges: [
         {
           id: "e-ws-valid",
-          source: "page-sub",
-          target: "ws-1",
-          sourceHandle: "ws-client-listen-out-wscl-feed-1",
-          targetHandle: "ws-client-listen-in-wscl-srv-1",
+          source: "ws-1",
+          target: "page-sub",
+          sourceHandle: "ws-client-listen-out-wscl-srv-1",
+          targetHandle: "ws-client-listen-in-wscl-feed-1",
         },
         {
           id: "e-ws-stale-rtc",

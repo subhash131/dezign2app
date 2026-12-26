@@ -190,23 +190,16 @@ export const WebSocketSection: React.FC<WebSocketSectionProps> = ({
                 )}
               >
                 <Handle
-                  type="target"
+                  type="source"
                   position={Position.Left}
-                  id={`ws-client-listen-in-${item.id}`}
+                  id={`ws-client-listen-out-${item.id}`}
                   className={cn(
                     CANVAS_ROW_HANDLE_CLASS,
                     CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
-                    "!border-2 !border-background transition-colors",
-                    isLinked
-                      ? "!bg-cyan-500"
-                      : "!bg-destructive ring-2 ring-destructive/50 shadow-xs",
+                    "!border-2 !border-background !bg-cyan-500",
                   )}
                   style={{ top: "50%" }}
-                  title={
-                    isLinked
-                      ? `Connected to ${wsNode?.data?.label || "WebSocket"} → ${displayName}`
-                      : "Unmapped WebSocket listener"
-                  }
+                  title="Wire WebSocket listener to State Store or action target"
                 />
 
                 <div
@@ -260,16 +253,23 @@ export const WebSocketSection: React.FC<WebSocketSectionProps> = ({
                 </div>
 
                 <Handle
-                  type="source"
+                  type="target"
                   position={Position.Right}
-                  id={`ws-client-listen-out-${item.id}`}
+                  id={`ws-client-listen-in-${item.id}`}
                   className={cn(
                     CANVAS_ROW_HANDLE_CLASS,
                     CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
-                    "!border-2 !border-background !bg-cyan-500",
+                    "!border-2 !border-background transition-colors",
+                    isLinked
+                      ? "!bg-cyan-500"
+                      : "!bg-destructive ring-2 ring-destructive/50 shadow-xs",
                   )}
                   style={{ top: "50%" }}
-                  title="Wire WebSocket listener to State Store or action target"
+                  title={
+                    isLinked
+                      ? `Connected from ${wsNode?.data?.label || "WebSocket"} → ${displayName}`
+                      : "Unmapped WebSocket listener"
+                  }
                 />
 
                 <div className="flex items-center gap-0.5 opacity-0 group-hover/row:opacity-100 transition-all shrink-0">

@@ -23,6 +23,7 @@ function matchesConsumerOrEndpointHandle(
   if (!handle) return false;
   return (
     handle === `endpoint-out-${id}` ||
+    handle === `endpoint-left-out-${id}` ||
     handle === `endpoint-in-${id}` ||
     handle === `consumedEvents-out-${id}` ||
     handle === `consumedEvents-in-${id}` ||
@@ -610,10 +611,12 @@ export function getConnectedWebSocketsForEndpoint(
   serviceNodeId: string,
   allNodes: BackendNode[] = [],
   allEdges: BackendEdge[] = [],
+  pipelineStepIds?: Iterable<string>,
 ): ConnectedWebSocketTarget[] {
   const wsNodes = allNodes.filter((n) => n.type === "websocket");
   if (wsNodes.length === 0) return [];
   const wsNodeById = new Map(wsNodes.map((n) => [n.id, n]));
+  const stepIdSet = pipelineStepIds ? new Set(pipelineStepIds) : null;
 
   const epOutHandle = `endpoint-out-${endpointOrConsumerId}`;
   const epInHandle = `endpoint-in-${endpointOrConsumerId}`;
@@ -628,17 +631,25 @@ export function getConnectedWebSocketsForEndpoint(
 
     let wsNode: BackendNode | undefined;
     let wsHandle = "";
+    const matchesStepOutHandle = (handle: string | null | undefined) =>
+      Boolean(
+        stepIdSet &&
+          handle?.startsWith("ws-out-") &&
+          stepIdSet.has(handle.slice("ws-out-".length)),
+      );
     if (
       edge.source === serviceNodeId &&
       wsNodeById.has(edge.target) &&
-      matchesConsumerOrEndpointHandle(edge.sourceHandle, endpointOrConsumerId)
+      (matchesConsumerOrEndpointHandle(edge.sourceHandle, endpointOrConsumerId) ||
+        matchesStepOutHandle(edge.sourceHandle))
     ) {
       wsNode = wsNodeById.get(edge.target);
       wsHandle = edge.targetHandle || "";
     } else if (
       edge.target === serviceNodeId &&
       wsNodeById.has(edge.source) &&
-      matchesConsumerOrEndpointHandle(edge.targetHandle, endpointOrConsumerId)
+      (matchesConsumerOrEndpointHandle(edge.targetHandle, endpointOrConsumerId) ||
+        matchesStepOutHandle(edge.targetHandle))
     ) {
       wsNode = wsNodeById.get(edge.source);
       wsHandle = edge.sourceHandle || "";
