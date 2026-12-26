@@ -1,5 +1,6 @@
 import type { LayoutNode, LayoutEdge } from "./types";
 import { getNodeDimensions, getHandleYRatio } from "./nodeDimensions";
+import { getRefStackGroupKey } from "../../backend-nodes/graph-nodes/common/useServiceStepHandLayout";
 
 export interface HangingReferenceLayoutParams {
   nodes: LayoutNode[];
@@ -259,20 +260,22 @@ export function layoutHangingReferenceNodes({
         return a.idealY - b.idealY;
       });
 
-      // Group items by endpoint to determine stacking
+      // Group items at the service level by reference type category so layout matches
+      // the card deck UI (z-index, 1/N badge, expand/collapse) in useServiceStepHandLayout.
       const expandedStacks: string[] = Array.isArray(serviceNode.data?.expandedStepStacks)
         ? (serviceNode.data.expandedStepStacks as string[])
         : [];
 
-      const endpointGroups = new Map<string, RefItem[]>();
+      const serviceTypeGroups = new Map<string, RefItem[]>();
       items.forEach((item) => {
-        if (!endpointGroups.has(item.endpointKey)) {
-          endpointGroups.set(item.endpointKey, []);
+        const groupKey = getRefStackGroupKey(item.node.type);
+        if (!serviceTypeGroups.has(groupKey)) {
+          serviceTypeGroups.set(groupKey, []);
         }
-        endpointGroups.get(item.endpointKey)!.push(item);
+        serviceTypeGroups.get(groupKey)!.push(item);
       });
 
-      // Represent each endpoint group as a layout block
+      // Represent each service-level type group as a layout block
       interface GroupBlock {
         key: string;
         items: RefItem[];
@@ -282,7 +285,7 @@ export function layoutHangingReferenceNodes({
       }
 
       const groupBlocks: GroupBlock[] = [];
-      endpointGroups.forEach((groupItems, key) => {
+      serviceTypeGroups.forEach((groupItems, key) => {
         const isStacked = groupItems.length > 1 && !expandedStacks.includes(key);
         const leadItem = groupItems[0]!;
         const totalHeight = isStacked

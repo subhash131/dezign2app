@@ -39,6 +39,7 @@ import {
   entityDataSchema,
   externalDataSchema,
   findAndRemoveOrphanedGraphEdges,
+  frontendActionStepSchema,
   findServicesForEmailNode,
   findWebAppsForEmailNode,
   getCreemWebhookInputFields,
@@ -1087,6 +1088,13 @@ describe("@workspace/canvas builders & effects", () => {
     expect(updatedActionSteps[0]!.id).toBe("astep-1");
     expect(updatedActionSteps[0]!.endpointId).toBe("ep-create-order");
     expect(updatedActionSteps[0]!.serviceNodeId).toBe("srv-orders");
+    expect(updatedActionSteps[0]!).not.toHaveProperty("endpointEnvVarName");
+    expect(updatedActionSteps[0]!).not.toHaveProperty("method");
+    expect(updatedActionSteps[0]!).not.toHaveProperty("url");
+    expect(updatedActionSteps[0]!).not.toHaveProperty("route");
+    expect(updatedActionSteps[0]!).not.toHaveProperty("targetNodeId");
+    expect(updatedActionSteps[0]!).not.toHaveProperty("targetEndpointId");
+    expect(frontendActionStepSchema.safeParse(updatedActionSteps[0]).success).toBe(true);
     expect(updatedActionSteps[1]!.type).toBe("state_mutation");
 
     const dbToService = resolveConnectionSideEffects({

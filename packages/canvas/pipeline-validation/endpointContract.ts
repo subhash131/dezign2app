@@ -218,7 +218,7 @@ export function getMissingEndpointHeaderFields(
   return missing;
 }
 
-function isObjectContainerType(typeName?: string): boolean {
+export function isObjectContainerType(typeName?: string): boolean {
   const norm = (typeName || "").trim().toLowerCase();
   return (
     norm === "object" ||
@@ -230,7 +230,7 @@ function isObjectContainerType(typeName?: string): boolean {
   );
 }
 
-function collectObjectPathsRecursive(
+export function collectObjectPathsRecursive(
   obj: object,
   prefix: string,
   out: DeclaredSchemaPath[],
@@ -429,6 +429,11 @@ export function getStepEndpointSourceIssues(
   }
   if (Array.isArray(s.cacheMiss?.inputBindings)) {
     for (const b of s.cacheMiss.inputBindings) {
+      checkBinding(b);
+    }
+  }
+  if (Array.isArray(s.cacheMiss?.writeBackInputBindings)) {
+    for (const b of s.cacheMiss.writeBackInputBindings) {
       checkBinding(b);
     }
   }

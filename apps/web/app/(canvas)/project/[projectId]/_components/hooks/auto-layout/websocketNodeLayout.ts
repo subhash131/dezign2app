@@ -1,5 +1,6 @@
 import type { LayoutNode, LayoutEdge } from "./types";
 import { getNodeDimensions, getHandleYRatio } from "./nodeDimensions";
+import { REFERENCE_NODE_TYPES } from "./hangingReferenceLayout";
 
 export const WEBSOCKET_HOST_SERVICE_TYPES = new Set<string>([
   "service",
@@ -229,7 +230,26 @@ export function layoutWebSocketNodes({
       const maxWsW = Math.max(
         ...serviceWsNodes.map((w) => getNodeDimensions(w).width),
       );
-      const targetX = servicePos.x - maxWsW - gapX;
+      // Place WebSocket nodes in a column behind (to the left of) any reference/DB operation nodes
+      // already positioned immediately to the left of this service.
+      let anchorLeftX = servicePos.x;
+      positionsMap.forEach((pos, existingId) => {
+        if (existingId === serviceId) return;
+        const existingNode = nodes.find((n) => n.id === existingId);
+        if (!existingNode || !REFERENCE_NODE_TYPES.has(existingNode.type ?? "")) {
+          return;
+        }
+        const dim = getNodeDimensions(existingNode);
+        const existingRight = pos.x + dim.width;
+        if (
+          existingRight <= servicePos.x &&
+          servicePos.x - existingRight <= 300 &&
+          pos.x < anchorLeftX
+        ) {
+          anchorLeftX = pos.x;
+        }
+      });
+      const targetX = anchorLeftX - maxWsW - gapX;
 
       const items = serviceWsNodes
         .map((wsNode) => {

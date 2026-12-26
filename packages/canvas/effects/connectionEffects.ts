@@ -889,7 +889,13 @@ export function resolveConnectionSideEffects({
           return {
             ...act,
             ...(extraActionPatch || {}),
-            actionSteps: [...prevSteps, asActionStepDraft(step)],
+            actionSteps: [
+              ...prevSteps,
+              asActionStepDraft({
+                ...step,
+                order: typeof step.order === "number" ? step.order : prevSteps.length + 1,
+              }),
+            ],
           };
         }),
       }));
@@ -931,12 +937,19 @@ export function resolveConnectionSideEffects({
               ? prevSteps.map((rawStep, idx) => {
                 if (idx !== matchIdx) return rawStep;
                 const s = asActionStepLike(rawStep);
-                return asActionStepDraft({
+                const merged: FrontendActionStepLike = {
                   ...s,
                   ...stepPatch,
                   id: s.id || stepPatch.id,
                   order: typeof s.order === "number" ? s.order : idx + 1,
-                });
+                };
+                delete merged.method;
+                delete merged.url;
+                delete merged.route;
+                delete merged.targetNodeId;
+                delete merged.targetEndpointId;
+                delete merged.endpointEnvVarName;
+                return asActionStepDraft(merged);
               })
               : [
                 ...prevSteps,
@@ -969,14 +982,8 @@ export function resolveConnectionSideEffects({
             id: generateCanvasId("astep"),
             type: "api_call",
             name: `${ep.type} ${ep.name}`,
-            method: ep.type,
-            url: ep.name,
-            route: ep.name,
             serviceNodeId: targetNode.id,
             endpointId: ep.id,
-            targetNodeId: targetNode.id,
-            targetEndpointId: ep.id,
-            endpointEnvVarName: publicEnvVarName,
           },
           ep.type,
           ep.name,
@@ -1029,10 +1036,11 @@ export function resolveConnectionSideEffects({
         appendActionStep({
           id: generateCanvasId("astep"),
           type: "state_mutation",
-          storeNodeId: targetNode.id,
-          targetFieldId: matchedField.id,
-          targetFieldName: matchedField.name,
-          actionType: "set",
+          stateTargetKind: "store",
+          stateStoreNodeId: targetNode.id,
+          stateTargetFieldId: matchedField.id,
+          stateKey: matchedField.name,
+          stateUpdateType: "set",
         }, {
           storeActionBinding: binding,
         });
@@ -1047,12 +1055,10 @@ export function resolveConnectionSideEffects({
       appendActionStep({
         id: generateCanvasId("astep"),
         type: "browser_storage",
-        storageNodeId: targetNode.id,
-        storageName: storageData.storageName || storageData.label,
+        browserStorageNodeId: targetNode.id,
         storageEngine: storageData.storageEngine || "localStorage",
-        keyId: matchedKey?.id,
-        keyName: matchedKey?.name,
-        operation: "set",
+        storageKey: matchedKey?.name,
+        storageOperation: "set",
       });
     } else if (tType === "page_ref") {
       const targetPageId = readNodeData<CanvasPageRefNodeData>(targetNode).targetPageId;
@@ -1062,9 +1068,9 @@ export function resolveConnectionSideEffects({
         {
           id: generateCanvasId("astep"),
           type: "navigation",
+          navType: "page",
           targetPageId,
           targetRoute,
-          navigationType: "router",
         },
         {
           targetPageId,

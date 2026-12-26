@@ -16,6 +16,31 @@ export const SERVICE_STEP_NODE_TYPES = new Set<string>([
   "storage_operation_ref",
 ]);
 
+/**
+ * Maps a reference/step node type to its service-level stack group key so all
+ * nodes of the same category connected to a service stack into one deck.
+ */
+export function getRefStackGroupKey(type?: string): string {
+  if (type === "db_ref") return "db_ref";
+  if (type === "redis-cache") return "redis-cache";
+  if (type === "vector_db_ref") return "vector_db_ref";
+  if (
+    type === "storage_operation_ref" ||
+    type === "storage_ref" ||
+    type === "StorageOperationRefNode" ||
+    type === "StorageBucketRefNode"
+  )
+    return "storage";
+  if (
+    type === "langgraph" ||
+    type === "langgraph_agent" ||
+    type === "langgraph_node"
+  )
+    return "langgraph";
+  if (type === "websocket_ref") return "websocket_ref";
+  return type ?? "default";
+}
+
 export interface ServiceStepHandItem {
   cardIndex: number;
   totalCards: number;
@@ -154,41 +179,29 @@ export function buildServiceStepHandMap(
       : [];
 
     const nodeEdges = edgesByNodeId.get(serviceNode.id) || [];
-    const endpointGroups = new Map<string, BackendNode[]>();
+    const stackGroups = new Map<string, BackendNode[]>();
     for (const e of nodeEdges) {
       const isSrc = e.source === serviceNode.id;
       const otherId = isSrc ? e.target : e.source;
       const otherNode = nodeById.get(otherId);
       if (!otherNode || !SERVICE_STEP_NODE_TYPES.has(otherNode.type || "")) continue;
 
-      const handle = isSrc ? e.sourceHandle : e.targetHandle;
-      const targetEndpointId = handle
-        ? handle.replace(STEP_HANDLE_PREFIX_RE, "")
-        : null;
-      const stackKey = targetEndpointId || serviceNode.id || "default";
+      const stackKey = getRefStackGroupKey(otherNode.type);
 
-      const existingGroup = endpointGroups.get(stackKey);
+      const existingGroup = stackGroups.get(stackKey);
       if (existingGroup) {
         if (!existingGroup.some((n) => n.id === otherNode.id)) {
           existingGroup.push(otherNode);
         }
       } else {
-        endpointGroups.set(stackKey, [otherNode]);
+        stackGroups.set(stackKey, [otherNode]);
       }
     }
 
-    endpointGroups.forEach((stepNodes, stackKey) => {
+    stackGroups.forEach((stepNodes, stackKey) => {
       if (stepNodes.length > 1) {
         const isStacked = !expandedStepStacks.includes(stackKey);
-        const targetEndpointId =
-          stackKey === serviceNode.id || stackKey === "default"
-            ? null
-            : stackKey;
-        const sorted = sortServiceStepNodes(
-          stepNodes,
-          serviceNode,
-          targetEndpointId,
-        );
+        const sorted = sortServiceStepNodes(stepNodes, serviceNode, null);
         sorted.forEach((step, idx) => {
           stepHandMap.set(step.id, {
             cardIndex: idx,
@@ -244,7 +257,17 @@ export function useServiceStepHandLayout(
     return serviceHandle.replace(STEP_HANDLE_PREFIX_RE, "");
   }, [serviceEdge, connectedServiceNode]);
 
-  // Find all sibling step nodes connected to the same service node & endpoint
+  const currentNode = useMemo(
+    () => nodes.find((n) => n.id === nodeId) || null,
+    [nodes, nodeId],
+  );
+
+  const stackKey = useMemo(
+    () => getRefStackGroupKey(currentNode?.type),
+    [currentNode?.type],
+  );
+
+  // Find all sibling step nodes connected to the same service node & type category
   const siblingSteps = useMemo(() => {
     if (!connectedServiceNode) return [];
     const connectedEdges = edges.filter((e) => {
@@ -254,12 +277,7 @@ export function useServiceStepHandLayout(
       const otherId = isSrc ? e.target : e.source;
       const otherNode = nodes.find((n) => n.id === otherId);
       if (!otherNode || !SERVICE_STEP_NODE_TYPES.has(otherNode.type || "")) return false;
-
-      if (targetEndpointId) {
-        const handle = isSrc ? e.sourceHandle : e.targetHandle;
-        return !handle || handle.includes(targetEndpointId);
-      }
-      return true;
+      return getRefStackGroupKey(otherNode.type) === stackKey;
     });
 
     const stepIds = new Set(
@@ -271,8 +289,8 @@ export function useServiceStepHandLayout(
       (n) => SERVICE_STEP_NODE_TYPES.has(n.type || "") && stepIds.has(n.id),
     );
 
-    return sortServiceStepNodes(stepNodes, connectedServiceNode, targetEndpointId);
-  }, [connectedServiceNode, targetEndpointId, edges, nodes]);
+    return sortServiceStepNodes(stepNodes, connectedServiceNode, null);
+  }, [connectedServiceNode, stackKey, edges, nodes]);
 
   const cardIndex = useMemo(() => {
     const idx = siblingSteps.findIndex((s) => s.id === nodeId);
@@ -281,8 +299,6 @@ export function useServiceStepHandLayout(
 
   const totalCards = siblingSteps.length;
   const hasMultipleCards = totalCards > 1;
-
-  const stackKey = targetEndpointId || connectedServiceNode?.id || "default";
 
   const isStackExpanded = useMemo(() => {
     if (!connectedServiceNode) return false;

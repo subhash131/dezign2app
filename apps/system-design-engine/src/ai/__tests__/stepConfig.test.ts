@@ -7,6 +7,7 @@ import type {
 } from "@workspace/types";
 import { enrichEndpointPipelineSteps } from "../tools/pipelineStepConfig";
 import { enrichActionSteps } from "../tools/frontendStepConfig";
+import { resolveStateVariableTypeAndRef } from "../tools/shared";
 import { webPageEventSchema } from "@workspace/canvas";
 import { safePipelineStepSchema } from "@workspace/backend/schema/canvasValidators";
 import {
@@ -16,9 +17,13 @@ import {
   sanitizeEndpointDataForConvex,
 } from "../tools/pipeline-steps/inputNormalization";
 import {
+  collectActionStepMappingWarnings,
   sanitizeWebPageActionForConvex,
   stripLegacyUnsupportedWebPageActionFields,
 } from "../tools/gateway-and-auth/web-page/sectionInputNormalization";
+import { fetchAndFormatWebPageSlice } from "../tools/gateway-and-auth/web-page/webPageReadHelpers";
+import { auditCanvasInvariants } from "../agent/nodes/audit";
+import { formatCanvasState } from "../utils";
 import { patchWebPageSectionsWithStudioSync } from "../tools/gateway-and-auth/web-page/studioHelpers";
 import { upsertWebPageActionTool } from "../tools/gateway-and-auth/web-page/upsertWebPageActionTool";
 import { convexUpsertEndpoint } from "../utils";
@@ -175,8 +180,9 @@ describe("Backend pipelineStepConfig (enrichEndpointPipelineSteps)", () => {
     expect(varStep.declarationKind).toBe("let");
     expect(varStep.outputVariable).toBe("isEligible");
 
-    const condExpr = condStep.conditionExpr as { clauses: Array<{ left: { stepId: string } }> };
-    expect(condExpr.clauses[0]?.left.stepId).toBe(varStep.id);
+    const condExpr = condStep.conditionExpr as { left: { stepId: string }; operator: string };
+    expect(condExpr.left.stepId).toBe(varStep.id);
+    expect(condExpr.operator).toBe("is_falsy");
     expect((condStep.thenSteps as Array<{ statusCode?: number }>)[0]?.statusCode).toBe(400);
 
     expect(payStep.paymentsNodeId).toBe("pay-1");
@@ -990,6 +996,11 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
     sampleStep.clientDeliverySocketIo = { scope: "io", action: "emit", eventName: "chat.message" };
     sampleStep.clientDeliveryTargetMappings = [{ id: "map-1", eventName: "chat.message", targetPageId: "page-1" }];
     sampleStep.inputBindings = [{ argName: "text", source: { kind: "req_body", field: "message" } }];
+    sampleStep.runIf = { left: { kind: "auth", field: "userId" }, operator: "exists" };
+    sampleStep.conditionExpr = { left: { kind: "req_body", field: "message" }, operator: "truthy" };
+    sampleStep.loopConditionExpr = { left: { kind: "req_query", field: "next" }, operator: "exists" };
+    sampleStep.cacheMiss = { enabled: true, action: "fallback_db" };
+    sampleStep.onError = { action: "throw" };
     delete sampleStep.langGraphMessagesConfig;
     delete sampleStep.variableSource;
     delete sampleStep.switchSource;
@@ -1040,5 +1051,555 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
       websocketNodeId: "ws-hub-1",
       websocketResourceId: "wse-msg-1",
     });
+  });
+
+  it("resolves frontend prev_response stepId/fieldPath, auto-maps omitted requestBindings, and surfaces endpoint responseBody & mapping diagnostics", async () => {
+    const svcNode: NodeLike = {
+      id: "svc-orders",
+      type: "service",
+      data: { label: "OrdersService" },
+    };
+    const orderPage: NodeLike = {
+      id: "page-order",
+      type: "webPage",
+      data: {
+        label: "/orders/[orgId]",
+        route: "/orders/[orgId]",
+        pathParams: [{ id: "pp-org", name: "orgId", type: "string" }],
+        sections: [],
+      },
+    };
+    const orderEp = {
+      id: "ep-create-order",
+      nodeId: "svc-orders",
+      name: "/orders/:orgId",
+      type: "POST",
+      requireAuth: true,
+      pathParams: [{ id: "ep-p1", name: "orgId", type: "string", required: true }],
+      requestBody: {
+        id: "rb-order",
+        fields: [{ id: "ep-b1", name: "title", type: "string", required: true }],
+      },
+      responseBody: {
+        id: "resb-order",
+        fields: [
+          { id: "ep-r1", name: "orderId", type: "string", required: true },
+          { id: "ep-r2", name: "uploadUrl", type: "string", required: true },
+        ],
+      },
+    };
+
+    // 1. Auto-maps omitted api_call requestBindings from page pathParams & localHooks,
+    //    and resolves prev_response by 1-based index + strips redundant prefix
+    const enriched = enrichActionSteps(
+      [
+        {
+          type: "api_call",
+          name: "createOrder",
+          method: "POST",
+          route: "/orders/:orgId",
+        },
+        {
+          type: "storage_put",
+          bucketId: "avatars",
+          presignedUrlSource: { stepId: "1", fieldPath: "uploadurl" },
+        },
+        {
+          type: "variable",
+          outputVariable: "createdOrderId",
+          variableOperation: "declare",
+          variableSource: {
+            kind: "prev_response",
+            stepId: "createOrder",
+            fieldPath: "response.orderId",
+          },
+        },
+      ],
+      {
+        nodes: [...mockNodes, svcNode, orderPage],
+        endpoints: [orderEp],
+        sectionStates: [],
+        pageNodeId: "page-order",
+        sectionId: "sec-order",
+        sectionLocalHooks: [{ id: "h-title", name: "title", hookType: "useState" }],
+      },
+    );
+
+    const apiStep = enriched[0]!;
+    expect(apiStep.requestBindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          slot: "header",
+          targetField: "Authorization",
+          source: { kind: "auth_token", tokenType: "session" },
+        }),
+        expect.objectContaining({
+          slot: "path_param",
+          targetField: "orgId",
+          source: { kind: "route_param", paramName: "orgId" },
+        }),
+        expect.objectContaining({
+          slot: "body",
+          targetField: "title",
+          source: { kind: "state_var", sourceType: "local", stateKey: "title" },
+        }),
+      ]),
+    );
+    expect(enriched[1]?.presignedUrlSource).toEqual({
+      stepId: apiStep.id,
+      fieldPath: "uploadUrl",
+    });
+    expect(enriched[2]?.variableSource).toEqual({
+      kind: "prev_response",
+      stepId: apiStep.id,
+      fieldPath: "orderId",
+    });
+
+    // 2. formatCanvasState includes endpoint responseBody fields
+    const canvasText = formatCanvasState(
+      {
+        nodes: [{ id: "svc-orders", nodeId: "svc-orders", type: "service", data: svcNode.data }],
+        edges: [],
+        endpoints: [orderEp],
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      },
+      { detail: "full", includeToon: false },
+    );
+    expect(canvasText).toContain("body=[title]");
+    expect(canvasText).toContain("response=[orderId,uploadUrl]");
+
+    // 3. get_webpage_actions slice exposes step IDs and bindings
+    const pageWithBadAction: NodeLike = {
+      id: "page-order",
+      type: "webPage",
+      data: {
+        label: "/orders/[orgId]",
+        route: "/orders/[orgId]",
+        sections: [
+          {
+            id: "sec-order",
+            name: "Order Form",
+            actions: [
+              {
+                id: "act-submit",
+                name: "handleOrderSubmit",
+                event: "submit",
+                actionSteps: [
+                  {
+                    id: "astep-api-1",
+                    order: 1,
+                    type: "api_call",
+                    serviceNodeId: "svc-orders",
+                    endpointId: "ep-create-order",
+                    requestBindings: [
+                      {
+                        id: "b-ghost",
+                        slot: "body",
+                        targetField: "nonexistentField",
+                        source: { kind: "literal", value: "bad" },
+                      },
+                    ],
+                  },
+                  {
+                    id: "astep-var-2",
+                    order: 2,
+                    type: "variable",
+                    outputVariable: "x",
+                    variableSource: {
+                      kind: "prev_response",
+                      stepId: "astep-api-1",
+                      fieldPath: "nonexistentResField",
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const actionSliceText = await fetchAndFormatWebPageSlice({
+      convex: null,
+      node: pageWithBadAction,
+      slice: "actions",
+      filter: { includeAll: true },
+    });
+    expect(actionSliceText).toContain("#astep-api-1");
+    expect(actionSliceText).toContain("req={body.nonexistentField=");
+    expect(actionSliceText).toContain("variable#astep-var-2=>x");
+
+    // 4. collectActionStepMappingWarnings and auditCanvasInvariants flag nonexistent body/response fields
+    const warnings = collectActionStepMappingWarnings({
+      actions: (pageWithBadAction.data?.sections as Array<{ actions: Array<{ id?: string; name?: string; actionSteps?: unknown[] }> }>)[0]!.actions,
+      sectionId: "sec-order",
+      sectionName: "Order Form",
+      nodes: [svcNode, pageWithBadAction],
+      endpoints: [orderEp],
+    });
+    expect(warnings.some((w) => w.includes('request body field "nonexistentField"'))).toBe(true);
+    expect(warnings.some((w) => w.includes('field "nonexistentResField"'))).toBe(true);
+
+    const auditWarnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "svc-orders",
+          type: "service",
+          position: { x: 0, y: 0 },
+          data: svcNode.data as Parameters<typeof auditCanvasInvariants>[0]["rawNodes"][number]["data"],
+        },
+        {
+          nodeId: "page-order",
+          type: "webPage",
+          position: { x: 300, y: 0 },
+          data: pageWithBadAction.data as Parameters<typeof auditCanvasInvariants>[0]["rawNodes"][number]["data"],
+        },
+      ],
+      rawEdges: [],
+      endpoints: [orderEp],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(auditWarnings.some((w) => w.includes('request body field "nonexistentField"'))).toBe(true);
+    expect(auditWarnings.some((w) => w.includes('field "nonexistentResField"'))).toBe(true);
+  });
+});
+
+describe("EndpointConfig & PipelineStepEditor full parity (endpoint contract, conditions, prior-step auto-map, and Convex sanitization)", () => {
+  it("normalizes EndpointConfig fields (authRuleId, scopes, audience, modes, rawJson, errorResponseBody) and ConditionExpr shapes for Convex", () => {
+    const rawInput = normalizeUpsertServiceEndpointInput({
+      serviceNodeId: "svc-1",
+      method: "POST",
+      route: "/uploads/presign",
+      authRuleId: "rule-jwt-1",
+      requiredScopes: ["uploads:write"],
+      audience: "api://uploads",
+      requestBodyMode: "raw_json",
+      requestBodyRawJson: '{"filename":"a.png","contentType":"image/png"}',
+      responseMode: "raw_json",
+      responseBodyRawJson: '{"uploadUrl":"https://...","key":"k"}',
+      errorResponseBodyFields: [{ name: "error", type: "string", required: true }],
+      interServiceProtocol: "http",
+      connectedStorageNodeId: "storage-1",
+      pipelineSteps: [
+        {
+          id: "st-storage",
+          name: "Presign",
+          type: "storage_operation",
+          operationId: "getUploadPresignedUrl",
+          outputVariable: "presign",
+        },
+        {
+          id: "st-cond",
+          name: "Check URL",
+          type: "condition",
+          runIf: {
+            left: { kind: "body", field: "filename" },
+            operator: "startsWith",
+            right: { kind: "inline", value: "avatar" },
+          },
+          conditionExpr: {
+            clauses: [
+              {
+                left: { kind: "step", stepId: "presign", field: "uploadUrl" },
+                operator: "==",
+                right: { kind: "inline", value: "" },
+              },
+            ],
+            logic: "or",
+          },
+          thenSteps: [
+            {
+              id: "st-try",
+              name: "Wrap",
+              type: "try_catch",
+              trySteps: [],
+              catchSteps: [],
+            },
+          ],
+        },
+      ],
+    }) as Record<string, unknown>;
+
+    expect(rawInput.authRuleId).toBe("rule-jwt-1");
+    expect(rawInput.requiredScopes).toEqual(["uploads:write"]);
+    expect(rawInput.requestBodyMode).toBe("raw_json");
+    expect(rawInput.responseBodyRawJson).toBe('{"uploadUrl":"https://...","key":"k"}');
+    expect(rawInput.connectedStorageNodeId).toBe("storage-1");
+
+    const enriched = enrichEndpointPipelineSteps(
+      {
+        id: "ep-presign",
+        type: "POST",
+        name: "/uploads/presign",
+        requestBody: {
+          fields: [{ name: "filename", type: "string", required: true }],
+        },
+        pipelineSteps: rawInput.pipelineSteps as PipelineStepLike[],
+      },
+      mockNodes,
+    );
+
+    const condStep = enriched.pipelineSteps?.[1];
+    expect(condStep?.runIf).toEqual({
+      left: { kind: "req_body", field: "filename" },
+      operator: "starts_with",
+      right: { kind: "inline", value: "avatar" },
+    });
+    expect(condStep?.conditionExpr).toEqual({
+      left: { kind: "step_output", stepId: "st-storage", field: "uploadUrl" },
+      operator: "eq",
+      right: { kind: "inline", value: "" },
+    });
+
+    const sanitized = sanitizeEndpointDataForConvex({
+      pipelineSteps: enriched.pipelineSteps,
+    });
+    const savedSteps = sanitized.pipelineSteps as Array<Record<string, unknown>>;
+    for (const st of savedSteps) {
+      expect(() => safePipelineStepSchema.parse(st)).not.toThrow();
+    }
+  });
+
+  it("auto-maps prior storage/payments step outputs into subsequent db_operation & variable steps instead of fabricating req_body fields, and prints stepDetails in full detail", () => {
+    const nodesWithEntity: NodeLike[] = [
+      ...mockNodes,
+      {
+        id: "ent-files",
+        type: "entity",
+        data: {
+          tableName: "files",
+          columns: [
+            { name: "id", type: "string", isPrimaryKey: true },
+            { name: "key", type: "string", isNotNull: true },
+            { name: "uploadUrl", type: "string", isNotNull: true },
+          ],
+        },
+      },
+    ];
+
+    const enriched = enrichEndpointPipelineSteps(
+      {
+        id: "ep-file",
+        type: "POST",
+        name: "/files",
+        requestBody: { id: "req-file", fields: [] },
+        pipelineSteps: [
+          {
+            id: "s-store",
+            name: "Presign Upload",
+            type: "storage_operation",
+            storageNodeId: "storage-1",
+            operationId: "getUploadPresignedUrl",
+            outputVariable: "presign",
+          },
+          {
+            id: "s-var",
+            name: "Extract Key",
+            type: "variable",
+            outputVariable: "fileKey",
+            variableOperation: "declare",
+            variableSource: { kind: "step_output", stepId: "presign", field: "key" },
+          },
+          {
+            id: "s-db",
+            name: "Save File",
+            type: "db_operation",
+            tableNodeId: "ent-files",
+            operationId: "createFile",
+            inputBindings: [],
+          },
+        ] as PipelineStepLike[],
+      },
+      nodesWithEntity,
+    );
+
+    const varStep = enriched.pipelineSteps?.[1];
+    expect(varStep?.variableSource).toEqual({
+      kind: "step_output",
+      stepId: "s-store",
+      field: "key",
+    });
+
+    const dbStep = enriched.pipelineSteps?.[2];
+    expect(dbStep?.inputBindings).toEqual(
+      expect.arrayContaining([
+        { argName: "key", source: { kind: "step_output", stepId: "s-store", field: "key" } },
+        { argName: "uploadUrl", source: { kind: "step_output", stepId: "s-store", field: "uploadUrl" } },
+      ]),
+    );
+    expect(enriched.requestBody?.fields).toEqual([]);
+
+    const fullCanvasText = formatCanvasState(
+      {
+        nodes: [{ id: "svc-1", nodeId: "svc-1", type: "service", data: { label: "Files API" } }],
+        edges: [],
+        endpoints: [
+          {
+            ...enriched,
+            nodeId: "svc-1",
+            pipelineSteps: enriched.pipelineSteps as PipelineStepLike[],
+          } as Parameters<typeof formatCanvasState>[0] extends infer E
+            ? E extends { endpoints?: Array<infer Ep> }
+              ? Ep
+              : never
+            : never,
+        ],
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      },
+      { detail: "full", includeToon: false },
+    );
+    expect(fullCanvasText).toContain("pipeline=[1:storage_operation:Presign Upload->presign");
+    expect(fullCanvasText).toContain("stepDetails=[");
+    expect(fullCanvasText).toContain("s-store:storage_operation->presign");
+  });
+});
+
+describe("Frontend prior-step resolution, unique step IDs, and state variable type resolution", () => {
+  it("resolves descriptive LLM stepId refs (e.g. step-create-channel-api) to the actual prior api_call step id and deduplicates step ids", () => {
+    const steps = enrichActionSteps(
+      [
+        {
+          type: "api_call",
+          method: "POST",
+          route: "/api/channels",
+        },
+        {
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-conv",
+          stateKey: "channels",
+          stateUpdateType: "append",
+          stateValueSource: {
+            kind: "prev_response",
+            stepId: "step-create-channel-api",
+            fieldPath: "channel",
+          },
+        },
+        {
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-conv",
+          stateKey: "activeChannelId",
+          stateUpdateType: "set",
+          stateValueSource: {
+            kind: "prev_response",
+            stepId: "step-create-channel-api",
+            fieldPath: "channel.id",
+          },
+        },
+      ],
+      {
+        nodes: [],
+        endpoints: [],
+        sectionStates: [],
+      },
+    );
+
+    const apiStepId = steps[0]?.id;
+    expect(apiStepId).toBeTruthy();
+    expect(steps[1]?.stateValueSource).toEqual({
+      kind: "prev_response",
+      stepId: apiStepId,
+      fieldPath: "channel",
+    });
+    expect(steps[2]?.stateValueSource).toEqual({
+      kind: "prev_response",
+      stepId: apiStepId,
+      fieldPath: "channel.id",
+    });
+
+    // Duplicate explicit IDs within the same action get deduplicated
+    const dupSteps = enrichActionSteps(
+      [
+        { id: "step-dup", type: "api_call", method: "GET", route: "/api/a" },
+        { id: "step-dup", type: "api_call", method: "GET", route: "/api/b" },
+      ],
+      { nodes: [], endpoints: [], sectionStates: [] },
+    );
+    expect(dupSteps[0]?.id).toBe("step-dup");
+    expect(dupSteps[1]?.id).not.toBe("step-dup");
+  });
+
+  it("resolves untyped state variable types (any / any[]) against DB entity schemas and TypesNode, and flags unresolved untyped fields in audit", () => {
+    const channelEntity: NodeLike = {
+      id: "ent-channels",
+      type: "entity",
+      data: { label: "Channel", tableName: "channels" },
+    };
+    const msgTypesNode: NodeLike = {
+      id: "types-global",
+      type: "types",
+      data: {
+        types: [{ id: "type-msg-1", name: "ChatMessage", kind: "interface" }],
+      },
+    };
+
+    const resolvedChannels = resolveStateVariableTypeAndRef({
+      name: "channels",
+      rawType: "any[]",
+      nodes: [channelEntity, msgTypesNode],
+    });
+    expect(resolvedChannels).toEqual({
+      type: "Channel[]",
+      isArray: true,
+      customTypeId: "type-entity-ent-channels",
+      isUntyped: false,
+    });
+
+    const resolvedMessages = resolveStateVariableTypeAndRef({
+      name: "messages",
+      rawType: "any[]",
+      nodes: [channelEntity, msgTypesNode],
+    });
+    expect(resolvedMessages.customTypeId).toBeUndefined();
+    expect(resolvedMessages.isUntyped).toBe(true);
+
+    const resolvedChatMessages = resolveStateVariableTypeAndRef({
+      name: "chatMessages",
+      rawType: "any[]",
+      nodes: [channelEntity, msgTypesNode],
+    });
+    expect(resolvedChatMessages).toEqual({
+      type: "ChatMessage[]",
+      isArray: true,
+      customTypeId: "type-msg-1",
+      customTypeGroupId: "types-global",
+      isUntyped: false,
+    });
+
+    // Scalar ID field must not be turned into an entity type
+    const unresolvedId = resolveStateVariableTypeAndRef({
+      name: "activeChannelId",
+      rawType: "any",
+      nodes: [channelEntity, msgTypesNode],
+    });
+    expect(unresolvedId.customTypeId).toBeUndefined();
+    expect(unresolvedId.isUntyped).toBe(true);
+
+    const auditWarnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "store-1",
+          type: "state_store",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Conv Store",
+            storeName: "useConvStore",
+            fields: [{ id: "f-1", name: "items", type: "any[]", isArray: true }],
+          },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(auditWarnings.some((w) => w.includes('uses untyped "any[]"'))).toBe(true);
   });
 });

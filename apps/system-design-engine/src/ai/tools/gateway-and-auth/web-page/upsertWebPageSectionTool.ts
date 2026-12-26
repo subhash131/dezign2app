@@ -42,6 +42,7 @@ import {
   findMatchingServiceEndpointForApiCall,
   mergeNamedItemsByIdOrName,
   resolveCustomTypeRef,
+  resolveStateVariableTypeAndRef,
   resolveToolContext,
   snapshotToCanvasRecords,
   type CanvasNodeRecord,
@@ -67,6 +68,7 @@ import {
 } from "./sectionHelpers";
 import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import {
+  collectActionStepMappingWarnings,
   normalizeUpsertWebPageSectionInput,
   upsertWebPageSectionBaseSchema,
   type UpsertWebPageSectionInput,
@@ -358,14 +360,18 @@ export async function ensureStateStoresForSectionStates(params: {
     });
 
     const mergedFields = mergeNamedItemsByIdOrName(upgradedExistingFields, missingFields).map((f) => {
-      const resolvedType = resolveCustomTypeRef(
-        f.type,
+      const resolvedType = resolveStateVariableTypeAndRef({
+        name: f.name,
+        rawType: f.type,
+        isArray: f.isArray,
         nodes,
-        f.customTypeId,
-        f.customTypeGroupId,
-      );
+        explicitCustomTypeId: f.customTypeId,
+        explicitCustomTypeGroupId: f.customTypeGroupId,
+      });
       return {
         ...f,
+        type: resolvedType.type,
+        isArray: resolvedType.isArray,
         ...(resolvedType.customTypeId ? { customTypeId: resolvedType.customTypeId } : {}),
         ...(resolvedType.customTypeGroupId
           ? { customTypeGroupId: resolvedType.customTypeGroupId }
@@ -490,29 +496,37 @@ export function buildSectionStates(
           ? matchedStore.data.label
           : undefined) || st.storeName;
     const resolvedFieldId = matchedStoreField?.id || requestedFieldId;
-    const resolvedType =
+    const rawResolvedType =
       st.type ||
       matchedStoreField?.type ||
       (typeof matchedPrevState?.type === "string" && matchedPrevState.type
         ? matchedPrevState.type
         : undefined) ||
       "string";
-    const customType = resolveCustomTypeRef(
-      resolvedType,
+    const resolvedStateType = resolveStateVariableTypeAndRef({
+      name: st.name,
+      rawType: rawResolvedType,
+      isArray:
+        st.isArray ??
+        matchedStoreField?.isArray ??
+        (typeof matchedPrevState?.isArray === "boolean" ? matchedPrevState.isArray : undefined),
       nodes,
-      st.customTypeId || matchedStoreField?.customTypeId,
-      matchedStoreField?.customTypeGroupId,
-    );
+      explicitCustomTypeId: st.customTypeId || matchedStoreField?.customTypeId,
+      explicitCustomTypeGroupId: matchedStoreField?.customTypeGroupId,
+    });
+    const resolvedType = resolvedStateType.type;
+    const customType = {
+      ...(resolvedStateType.customTypeId ? { customTypeId: resolvedStateType.customTypeId } : {}),
+      ...(resolvedStateType.customTypeGroupId
+        ? { customTypeGroupId: resolvedStateType.customTypeGroupId }
+        : {}),
+    };
 
     const nextState = {
       id: st.id || (typeof matchedPrevState?.id === "string" ? matchedPrevState.id : undefined) || generateCanvasId("st"),
       name: st.name,
       type: resolvedType,
-      isArray:
-        st.isArray ??
-        matchedStoreField?.isArray ??
-        (typeof matchedPrevState?.isArray === "boolean" ? matchedPrevState.isArray : undefined) ??
-        resolvedType.endsWith("[]"),
+      isArray: resolvedStateType.isArray,
       ...(st.defaultValue !== undefined ? { defaultValue: st.defaultValue } : {}),
       ...(st.description ? { description: st.description } : {}),
       ...(st.renderConfig ? { renderConfig: st.renderConfig } : {}),
@@ -1677,6 +1691,16 @@ export const upsertWebPageSectionTool = tool(
         `${unmatchedApiCalls.length} api_call step(s) did not match any existing Service endpoint and were not wired.`,
       );
     }
+    warnings.push(
+      ...collectActionStepMappingWarnings({
+        actions: builtActions,
+        sectionId,
+        sectionName: effectiveSectionName,
+        nodes,
+        endpoints,
+        localHooks: workingLocalHooks,
+      }),
+    );
 
     logger.info(
       `[upsert_web_page_section] page=${page.id} (${pageLabel}) section=${sectionId} ("${input.name}") actions=${builtActions.length} states=${builtStates.length} hookRefs=${mergedHookRefs.length} localHooks=${workingLocalHooks.length} components=${builtComponents.length} wired=${wiredEndpoints.length} unmatched=${unmatchedApiCalls.length}`,

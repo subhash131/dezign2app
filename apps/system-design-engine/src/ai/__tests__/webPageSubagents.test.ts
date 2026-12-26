@@ -1313,6 +1313,37 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(warnings.some((w) => w.includes('invalid triggerEvent "add SignInForm"'))).toBe(true);
   });
 
+  it("allows shadcn input-group and its sub-components in auth page structure audit", async () => {
+    const { auditAuthWebPageStructure } = await import(
+      "../tools/gateway-and-auth/web-page/authPageGuard"
+    );
+    const warnings = auditAuthWebPageStructure({
+      id: "page-login-ig",
+      type: "webPage",
+      data: {
+        label: "/login",
+        route: "/login",
+        accessType: "public",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Content",
+            localHooks: [{ id: "h1", name: "email" }],
+            componentBindings: [
+              { id: "c1", name: "Input-group", componentType: "input-group" },
+              { id: "c2", name: "Email Input", componentType: "input-group-input" },
+              { id: "c3", name: "Notes", componentType: "input-group-textarea" },
+              { id: "c4", name: "Addon", componentType: "input-group-addon" },
+              { id: "c5", name: "Toggle", componentType: "input-group-button" },
+              { id: "c6", name: "Prefix", componentType: "input-group-text" },
+            ],
+          },
+        ],
+      },
+    });
+    expect(warnings.some((w) => w.includes("unrecognized componentType"))).toBe(false);
+  });
+
   it("flags signInWithEmail auth steps that map authEmailSource/authPasswordSource to e.currentTarget.email/password", async () => {
     const { auditAuthWebPageStructure } = await import(
       "../tools/gateway-and-auth/web-page/authPageGuard"

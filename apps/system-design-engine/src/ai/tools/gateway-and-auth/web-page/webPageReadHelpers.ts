@@ -1,10 +1,18 @@
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
-import type { NodeLike, PageSection } from "@workspace/canvas";
+import {
+  getActionStepTypeMismatches,
+  type BackendNode,
+  type Endpoint,
+  type HookItem,
+  type NodeLike,
+  type PageSection,
+} from "@workspace/canvas";
 import type { CanvasContextReference } from "@workspace/types";
 import type { CachedWebPageSlices } from "../../../state";
 import type { FetchedCanvasElements, FetchedCanvasNode } from "../../../utils";
+import { collectActionStepMappingWarnings } from "./sectionInputNormalization";
 
 export type WebPageSliceKind =
   | "sections"
@@ -416,20 +424,65 @@ function applySliceDisplayPolicy<T>(params: {
   ].join("\n");
 }
 
-function summarizeActionSteps(steps: unknown): string {
+function formatSliceFieldSource(src: unknown): string {
+  if (!src || typeof src !== "object") return "?";
+  const s = src as Record<string, unknown>;
+  switch (s.kind) {
+    case "literal":
+      return JSON.stringify(s.value ?? "");
+    case "state_var":
+      return s.storeName
+        ? `${String(s.storeName)}.${String(s.stateKey || "")}`
+        : `state.${String(s.stateKey || "")}`;
+    case "prev_response":
+      return `prev(${String(s.stepId || "?")}).${String(s.fieldPath || "")}`;
+    case "event_target":
+      return `e.${String(s.targetRef || "currentTarget")}.${String(s.propPath || "value")}`;
+    case "route_param":
+      return `params.${String(s.paramName || "")}`;
+    case "query_param":
+      return `query.${String(s.paramName || "")}`;
+    case "local_storage":
+      return `localStorage.${String(s.key || "")}`;
+    case "session_storage":
+      return `sessionStorage.${String(s.key || "")}`;
+    case "cookie":
+      return `cookie.${String(s.cookieName || "")}`;
+    case "auth_token":
+      return "auth.token";
+    case "realtime_payload":
+      return `stream.${String(s.fieldPath || "payload")}`;
+    default:
+      return String(s.kind || "?");
+  }
+}
+
+function summarizeActionSteps(steps: unknown, includeBindings = false): string {
   if (!Array.isArray(steps) || steps.length === 0) return "none";
   return steps
     .map((raw) => {
       if (!raw || typeof raw !== "object") return "step";
       const st = raw as Record<string, unknown>;
       const t = typeof st.type === "string" ? st.type : "step";
+      const idTag =
+        includeBindings && typeof st.id === "string" && st.id
+          ? `#${st.id}`
+          : "";
+      const outTag =
+        includeBindings && typeof st.outputVariable === "string" && st.outputVariable
+          ? `=>${st.outputVariable}`
+          : "";
       if (t === "hook_call") {
         const target =
           (typeof st.hookSetterName === "string" && st.hookSetterName) ||
           (typeof st.hookName === "string" && st.hookName) ||
           "hook";
         const mode = typeof st.hookCallMode === "string" ? `(${st.hookCallMode})` : "";
-        return `hook_call ${target}${mode}`;
+        const valTag =
+          includeBindings && st.hookValueSource
+            ? `=${formatSliceFieldSource(st.hookValueSource)}`
+            : "";
+        return `hook_call${idTag} ${target}${mode}${valTag}${outTag}`;
       }
       if (t === "state_mutation") {
         const key = typeof st.stateKey === "string" ? st.stateKey : "state";
@@ -437,11 +490,15 @@ function summarizeActionSteps(steps: unknown): string {
           (typeof st.stateActionName === "string" && st.stateActionName) ||
           (typeof st.stateUpdateType === "string" && st.stateUpdateType) ||
           "set";
-        return `state_mutation(${key}.${op})`;
+        const valTag =
+          includeBindings && st.stateValueSource
+            ? `=${formatSliceFieldSource(st.stateValueSource)}`
+            : "";
+        return `state_mutation${idTag}(${key}.${op}${valTag})`;
       }
       if (t === "auth") {
         const op = typeof st.authOperation === "string" ? st.authOperation : "auth";
-        return `auth(${op})`;
+        return `auth${idTag}(${op})${outTag}`;
       }
       if (t === "api_call") {
         const m = typeof st.method === "string" ? st.method.toUpperCase() : "";
@@ -449,12 +506,23 @@ function summarizeActionSteps(steps: unknown): string {
           (typeof st.route === "string" && st.route) ||
           (typeof st.url === "string" && st.url) ||
           "";
-        return [t, m, r].filter(Boolean).join(" ");
+        const epId =
+          includeBindings && typeof st.endpointId === "string" && st.endpointId
+            ? ` ep=${st.endpointId}`
+            : "";
+        const reqB =
+          includeBindings && Array.isArray(st.requestBindings) && st.requestBindings.length > 0
+            ? ` req={${(st.requestBindings as Array<{ slot?: string; targetField?: string; source?: unknown }>)
+                .slice(0, 6)
+                .map((b) => `${b.slot || "body"}.${b.targetField || "?"}=${formatSliceFieldSource(b.source)}`)
+                .join(", ")}}`
+            : "";
+        return `${[t + idTag, m, r].filter(Boolean).join(" ")}${epId}${reqB}${outTag}`;
       }
       if (t === "navigation" && typeof st.targetRoute === "string") {
-        return `navigation ${st.targetRoute}`;
+        return `navigation${idTag} ${st.targetRoute}`;
       }
-      return t;
+      return `${t}${idTag}${outTag}`;
     })
     .join(" -> ");
 }
@@ -675,6 +743,8 @@ export async function fetchAndFormatWebPageSlice(params: {
   cache?: Record<string, CachedWebPageSlices>;
   revision?: number;
   onHydrated?: (nodeId: string, entry: CachedWebPageSlices) => void;
+  allNodes?: readonly NodeLike[];
+  endpoints?: readonly Endpoint[];
 }): Promise<string> {
   const nid = "nodeId" in params.node ? params.node.nodeId : params.node.id;
   const rawData = (params.node.data ?? {}) as Record<string, unknown>;
@@ -969,15 +1039,58 @@ export async function fetchAndFormatWebPageSlice(params: {
           ? `section="${a.sectionName}" (sectionId="${a.sectionId}")`
           : "scope=page";
         const stepsCount = Array.isArray(a.actionSteps) ? a.actionSteps.length : 0;
-        const flow = summarizeActionSteps(a.actionSteps);
+        const flow = summarizeActionSteps(a.actionSteps, true);
         const timing =
           a.timingConfig?.mode && a.timingConfig.mode !== "none"
             ? `, timing=${String(a.timingConfig.mode)}(${String(a.timingConfig.delayMs ?? 0)}ms)`
             : "";
-        return `- ${a.name} [id="${a.id}", event=${a.event}, ${where}${timing}] steps=${stepsCount} (${flow})`;
+        const actionErrors: string[] = [];
+        if (Array.isArray(a.actionSteps) && a.actionSteps.length > 0 && params.allNodes) {
+          const sec = sections.find((s) => s.id === a.sectionId);
+          for (const m of getActionStepTypeMismatches(
+            a.actionSteps as Parameters<typeof getActionStepTypeMismatches>[0],
+            params.allNodes as unknown as BackendNode[],
+            {
+              sectionId: a.sectionId,
+              sectionName: a.sectionName,
+              actionId: a.id,
+              actionName: a.name,
+              localHooks: (sec?.localHooks ?? data.localHooks) as HookItem[] | undefined,
+              endpoints: (params.endpoints || []) as Endpoint[],
+            },
+          )) {
+            actionErrors.push(m.message);
+          }
+          for (const w of collectActionStepMappingWarnings({
+            actions: [{ id: a.id, name: a.name, actionSteps: a.actionSteps }],
+            sectionId: a.sectionId,
+            sectionName: a.sectionName,
+            nodes: params.allNodes,
+            endpoints: params.endpoints || [],
+          })) {
+            if (!actionErrors.includes(w)) actionErrors.push(w);
+          }
+        }
+        const errSuffix =
+          actionErrors.length > 0
+            ? ` [errors: ${actionErrors.join(" | ")}]`
+            : "";
+        return `- ${a.name} [id="${a.id}", event=${a.event}, ${where}${timing}] steps=${stepsCount} (${flow})${errSuffix}`;
       },
-      formatCompact: (a) =>
-        `- ${a.name} [id="${a.id}", event=${a.event}${a.sectionName ? `, section="${a.sectionName}"` : ""}]`,
+      formatCompact: (a) => {
+        const actionErrorCount =
+          Array.isArray(a.actionSteps) && a.actionSteps.length > 0 && params.allNodes
+            ? collectActionStepMappingWarnings({
+                actions: [{ id: a.id, name: a.name, actionSteps: a.actionSteps }],
+                sectionId: a.sectionId,
+                sectionName: a.sectionName,
+                nodes: params.allNodes,
+                endpoints: params.endpoints || [],
+              }).length
+            : 0;
+        const errBadge = actionErrorCount > 0 ? `, errors=${actionErrorCount}` : "";
+        return `- ${a.name} [id="${a.id}", event=${a.event}${a.sectionName ? `, section="${a.sectionName}"` : ""}${errBadge}]`;
+      },
     });
   }
 
@@ -1126,8 +1239,17 @@ export async function fetchAndFormatWebPageSlice(params: {
     formatCompact: (item) => `- ${item.kind} [id="${item.id}"]`,
   });
 
-  if (unmountCleanup && unmountCleanup.enabled) {
-    return `${listText}\n- unmountCleanup: enabled=true, resetStores=${JSON.stringify(unmountCleanup.resetStoreNames ?? unmountCleanup.resetStoreIds ?? [])}, keepalive=${Boolean(unmountCleanup.keepalive)}`;
+  const statusNotes: string[] = [];
+  if (data.websocketEnabled === true && wsListeners.length === 0) {
+    statusNotes.push("- websocketEnabled: true (no websocketListeners[] mapped)");
   }
-  return listText;
+  if (data.webrtcEnabled === true && rtcListeners.length === 0) {
+    statusNotes.push("- webrtcEnabled: true (no webrtcListeners[] mapped)");
+  }
+  if (unmountCleanup && unmountCleanup.enabled) {
+    statusNotes.push(
+      `- unmountCleanup: enabled=true, resetStores=${JSON.stringify(unmountCleanup.resetStoreNames ?? unmountCleanup.resetStoreIds ?? [])}, keepalive=${Boolean(unmountCleanup.keepalive)}`,
+    );
+  }
+  return statusNotes.length > 0 ? `${listText}\n${statusNotes.join("\n")}` : listText;
 }

@@ -9,6 +9,13 @@ import type {
   SectionComponentBinding,
   UIEventItem,
 } from "./types";
+import { parseSchemaJsonObject } from "./pipeline-validation/bindingsAndTree";
+import { matchesDeclaredPath } from "./pipeline-validation/endpointContract";
+import type { DeclaredSchemaPath } from "./pipeline-validation/types";
+import {
+  extractEndpointPathParams,
+  extractEndpointQueryParams,
+} from "./utils";
 
 export interface SectionTypeMismatch {
   sectionId: string;
@@ -122,14 +129,46 @@ function findBackingStoreField(
   };
 }
 
+function normalizeEndpointRoute(raw?: string): string {
+  if (!raw) return "";
+  return `/${(raw.trim().split("?")[0] || "").replace(/^\/+|\/+$/g, "")}`;
+}
+
 function findLinkedEndpoint(
   step: Record<string, unknown>,
   allNodes: readonly BackendNode[],
+  endpoints?: readonly Endpoint[],
 ): Endpoint | undefined {
   const endpointId = typeof step.endpointId === "string" ? step.endpointId : undefined;
   const serviceNodeId = typeof step.serviceNodeId === "string" ? step.serviceNodeId : undefined;
   const route = typeof step.route === "string" ? step.route.trim() : undefined;
   const method = typeof step.method === "string" ? step.method.trim().toUpperCase() : undefined;
+  const normTargetRoute = normalizeEndpointRoute(route);
+
+  const matchFromList = (eps: readonly Endpoint[]): Endpoint | undefined => {
+    for (const ep of eps) {
+      if (endpointId && ep.id === endpointId) return ep;
+    }
+    if (normTargetRoute) {
+      for (const ep of eps) {
+        if (
+          normalizeEndpointRoute(ep.name) === normTargetRoute &&
+          (!method || (ep.type || "GET").toUpperCase() === method)
+        ) {
+          return ep;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  if (Array.isArray(endpoints) && endpoints.length > 0) {
+    const scoped = serviceNodeId
+      ? endpoints.filter((ep) => (ep as Endpoint & { nodeId?: string }).nodeId === serviceNodeId || !("nodeId" in ep))
+      : endpoints;
+    const hit = matchFromList(scoped);
+    if (hit) return hit;
+  }
 
   const serviceNodes = serviceNodeId
     ? allNodes.filter((n) => n.id === serviceNodeId)
@@ -137,12 +176,8 @@ function findLinkedEndpoint(
 
   for (const svc of serviceNodes) {
     const eps = Array.isArray(svc.data?.endpoints) ? (svc.data.endpoints as Endpoint[]) : [];
-    for (const ep of eps) {
-      if (endpointId && ep.id === endpointId) return ep;
-      if (route && ep.name?.trim() === route && (!method || (ep.type || "GET").toUpperCase() === method)) {
-        return ep;
-      }
-    }
+    const hit = matchFromList(eps);
+    if (hit) return hit;
   }
   return undefined;
 }
@@ -151,6 +186,333 @@ function hasAnySourceConfigured(src: unknown): boolean {
   if (!src || typeof src !== "object") return false;
   const s = src as Record<string, unknown>;
   return typeof s.kind === "string" && s.kind.trim().length > 0;
+}
+
+function isObjectContainerSchemaType(typeName?: string): boolean {
+  const norm = (typeName || "").trim().toLowerCase();
+  return (
+    norm === "object" ||
+    norm === "json" ||
+    norm === "jsonb" ||
+    norm === "record" ||
+    norm === "any" ||
+    norm.startsWith("record<")
+  );
+}
+
+function collectObjectSchemaPaths(
+  obj: object,
+  prefix: string,
+  out: DeclaredSchemaPath[],
+): void {
+  for (const [key, val] of Object.entries(obj)) {
+    const fullPath = prefix ? `${prefix}.${key}` : key;
+    const isNestedObj =
+      val !== null && typeof val === "object" && !Array.isArray(val);
+    out.push({ path: fullPath, isObjectContainer: isNestedObj });
+    if (isNestedObj) {
+      collectObjectSchemaPaths(val, fullPath, out);
+    }
+  }
+}
+
+function collectEndpointBodyPaths(ep: Endpoint): DeclaredSchemaPath[] {
+  const paths: DeclaredSchemaPath[] = [];
+  if (Array.isArray(ep.requestBody?.fields)) {
+    for (const f of ep.requestBody.fields) {
+      if (f?.name?.trim()) {
+        paths.push({
+          path: f.name.trim(),
+          isObjectContainer: isObjectContainerSchemaType(f.type),
+        });
+      }
+    }
+  }
+  const rawJson = ep.requestBody?.rawJson || ep.body;
+  if (typeof rawJson === "string" && rawJson.trim()) {
+    const parsed = parseSchemaJsonObject(rawJson);
+    if (parsed) collectObjectSchemaPaths(parsed, "", paths);
+  }
+  return paths;
+}
+
+function collectEndpointResponsePaths(ep: Endpoint): DeclaredSchemaPath[] {
+  const paths: DeclaredSchemaPath[] = [];
+  if (Array.isArray(ep.responseBody?.fields)) {
+    for (const f of ep.responseBody.fields) {
+      if (f?.name?.trim()) {
+        paths.push({
+          path: f.name.trim(),
+          isObjectContainer: isObjectContainerSchemaType(f.type),
+        });
+      }
+    }
+  }
+  if (Array.isArray(ep.responseFields)) {
+    for (const rf of ep.responseFields) {
+      if (rf?.name?.trim()) {
+        paths.push({
+          path: rf.name.trim(),
+          isObjectContainer: isObjectContainerSchemaType(rf.type),
+        });
+      }
+    }
+  }
+  if (typeof ep.responseBody?.rawJson === "string" && ep.responseBody.rawJson.trim()) {
+    const parsed = parseSchemaJsonObject(ep.responseBody.rawJson);
+    if (parsed) collectObjectSchemaPaths(parsed, "", paths);
+  }
+  return paths;
+}
+
+const BETTER_AUTH_STEP_OUTPUT_PATHS: DeclaredSchemaPath[] = [
+  { path: "data", isObjectContainer: true },
+  { path: "user", isObjectContainer: true },
+  { path: "session", isObjectContainer: true },
+  { path: "error", isObjectContainer: true },
+  { path: "token" },
+  { path: "url" },
+];
+
+const STORAGE_PUT_OUTPUT_PATHS: DeclaredSchemaPath[] = [
+  { path: "presignedUrl" },
+  { path: "signedUrl" },
+  { path: "uploadUrl" },
+  { path: "downloadUrl" },
+  { path: "url" },
+  { path: "fileUrl" },
+  { path: "data", isObjectContainer: true },
+  { path: "key" },
+  { path: "fileKey" },
+  { path: "id" },
+];
+
+interface ReturnSchemaPathField {
+  name?: string;
+  type?: string;
+  nestedFields?: ReadonlyArray<unknown>;
+}
+
+function collectReturnSchemaPathsRecursive(
+  fields: ReadonlyArray<ReturnSchemaPathField>,
+  prefix: string,
+  out: DeclaredSchemaPath[],
+): void {
+  for (const f of fields) {
+    if (!f || typeof f !== "object" || !f.name?.trim()) continue;
+    const fullPath = prefix ? `${prefix}.${f.name.trim()}` : f.name.trim();
+    const hasNested = Array.isArray(f.nestedFields) && f.nestedFields.length > 0;
+    out.push({
+      path: fullPath,
+      isObjectContainer: hasNested || isObjectContainerSchemaType(f.type),
+    });
+    if (hasNested) {
+      collectReturnSchemaPathsRecursive(
+        f.nestedFields as ReadonlyArray<ReturnSchemaPathField>,
+        fullPath,
+        out,
+      );
+    }
+  }
+}
+
+function getFrontendStepOutputSchema(
+  priorStep: Record<string, unknown>,
+  allNodes: readonly BackendNode[],
+  endpoints?: readonly Endpoint[],
+): { hasKnownSchema: boolean; paths: DeclaredSchemaPath[] } {
+  const stepType = typeof priorStep.type === "string" ? priorStep.type : "";
+  if (stepType === "api_call") {
+    const ep = findLinkedEndpoint(priorStep, allNodes, endpoints);
+    if (!ep) return { hasKnownSchema: false, paths: [] };
+    const paths = collectEndpointResponsePaths(ep);
+    return { hasKnownSchema: paths.length > 0, paths };
+  }
+  if (stepType === "auth") {
+    return { hasKnownSchema: true, paths: BETTER_AUTH_STEP_OUTPUT_PATHS };
+  }
+  if (stepType === "storage_put") {
+    return { hasKnownSchema: true, paths: STORAGE_PUT_OUTPUT_PATHS };
+  }
+  if (stepType === "transform") {
+    const trId =
+      typeof priorStep.transformerNodeId === "string"
+        ? priorStep.transformerNodeId
+        : undefined;
+    const trRefId =
+      typeof priorStep.transformerRefNodeId === "string"
+        ? priorStep.transformerRefNodeId
+        : undefined;
+    const trName =
+      typeof priorStep.transformerName === "string"
+        ? priorStep.transformerName
+        : undefined;
+    const fnName = (priorStep.functionRef as { name?: string } | undefined)?.name;
+
+    let trNode = trId
+      ? allNodes.find((n) => n.id === trId)
+      : trRefId
+        ? allNodes.find((n) => n.id === trRefId)
+        : undefined;
+    if (trNode?.type === "transformer_ref" && typeof trNode.data?.transformerRef === "string") {
+      const refTarget = trNode.data.transformerRef;
+      trNode =
+        allNodes.find(
+          (n) =>
+            n.type === "transformer" &&
+            (n.id === refTarget || n.data?.functionName === refTarget || n.data?.label === refTarget),
+        ) || trNode;
+    }
+    if (!trNode && (fnName || trName)) {
+      trNode = allNodes.find(
+        (n) =>
+          n.type === "transformer" &&
+          ((fnName && (n.data?.functionName === fnName || n.data?.label === fnName)) ||
+            (trName && (n.data?.label === trName || n.data?.functionName === trName))),
+      );
+    }
+
+    const paths: DeclaredSchemaPath[] = [];
+    if (
+      trNode?.data?.returnSchemaMode === "raw_json" &&
+      typeof trNode.data?.returnSchemaRawJson === "string"
+    ) {
+      const parsed = parseSchemaJsonObject(trNode.data.returnSchemaRawJson);
+      if (parsed) collectObjectSchemaPaths(parsed, "", paths);
+    }
+    if (Array.isArray(trNode?.data?.returnSchema)) {
+      collectReturnSchemaPathsRecursive(
+        trNode.data.returnSchema as Array<{ name?: string; type?: string; nestedFields?: unknown[] }>,
+        "",
+        paths,
+      );
+    }
+    const fnReturn = (
+      priorStep.functionRef as { returnSchema?: Array<{ name?: string; type?: string }> } | undefined
+    )?.returnSchema;
+    if (paths.length === 0 && Array.isArray(fnReturn)) {
+      collectReturnSchemaPathsRecursive(fnReturn, "", paths);
+    }
+    return { hasKnownSchema: paths.length > 0, paths };
+  }
+  if (stepType === "websocket_emit" || stepType === "webrtc_emit") {
+    const fnReturn = (
+      priorStep.functionRef as { returnSchema?: Array<{ name?: string; type?: string }> } | undefined
+    )?.returnSchema;
+    if (Array.isArray(fnReturn) && fnReturn.length > 0) {
+      const paths: DeclaredSchemaPath[] = [];
+      collectReturnSchemaPathsRecursive(fnReturn, "", paths);
+      return { hasKnownSchema: true, paths };
+    }
+    return {
+      hasKnownSchema: true,
+      paths: [{ path: "emitted" }, { path: "event" }],
+    };
+  }
+  return { hasKnownSchema: false, paths: [] };
+}
+
+function validatePrevResponseRef(params: {
+  src: Record<string, unknown> | undefined;
+  priorSteps: readonly Record<string, unknown>[];
+  allNodes: readonly BackendNode[];
+  endpoints?: readonly Endpoint[];
+  mismatches: SectionTypeMismatch[];
+  sectionId: string;
+  sectionName: string;
+  actionId?: string;
+  actionName: string;
+  stepId?: string;
+  label: string;
+  expected?: string;
+}): void {
+  const {
+    src,
+    priorSteps,
+    allNodes,
+    endpoints,
+    mismatches,
+    sectionId,
+    sectionName,
+    actionId,
+    actionName,
+    stepId,
+    label,
+    expected = "string",
+  } = params;
+  if (!src) return;
+
+  const refStepId = typeof src.stepId === "string" ? src.stepId.trim() : "";
+  const fieldPath = typeof src.fieldPath === "string" ? src.fieldPath.trim() : "";
+
+  if (priorSteps.length === 0) {
+    mismatches.push({
+      sectionId,
+      sectionName,
+      kind: "action",
+      itemId: actionId,
+      itemName: actionName,
+      stepId,
+      expected,
+      actual: "undefined",
+      message: `Action "${actionName}" ${label} uses prev_response with no preceding step (passes undefined).`,
+    });
+    return;
+  }
+
+  let matchedPrior: Record<string, unknown> | undefined;
+  if (refStepId) {
+    matchedPrior = priorSteps.find((ps) => ps.id === refStepId);
+    if (!matchedPrior) {
+      mismatches.push({
+        sectionId,
+        sectionName,
+        kind: "action",
+        itemId: actionId,
+        itemName: actionName,
+        stepId,
+        expected: "prior step id",
+        actual: refStepId,
+        message: `Action "${actionName}" ${label} references missing prior step "${refStepId}".`,
+      });
+      return;
+    }
+  } else {
+    matchedPrior = [...priorSteps].reverse().find((ps) => {
+      const t = typeof ps.type === "string" ? ps.type : "";
+      return (
+        t === "api_call" ||
+        t === "transform" ||
+        t === "auth" ||
+        t === "storage_put" ||
+        t === "websocket_emit" ||
+        t === "webrtc_emit"
+      );
+    });
+  }
+
+  if (matchedPrior && fieldPath) {
+    const schema = getFrontendStepOutputSchema(matchedPrior, allNodes, endpoints);
+    if (schema.hasKnownSchema && schema.paths.length > 0) {
+      if (!matchesDeclaredPath(fieldPath, schema.paths)) {
+        const available = schema.paths
+          .slice(0, 8)
+          .map((p) => p.path)
+          .join(", ");
+        mismatches.push({
+          sectionId,
+          sectionName,
+          kind: "action",
+          itemId: actionId,
+          itemName: actionName,
+          stepId,
+          expected: available || expected,
+          actual: fieldPath,
+          message: `Action "${actionName}" ${label} references field "${fieldPath}" which does not exist on prior step "${String(matchedPrior.name || matchedPrior.type || "step")}" (available: ${available}).`,
+        });
+      }
+    }
+  }
 }
 
 export function getActionStepTypeMismatches(
@@ -162,6 +524,8 @@ export function getActionStepTypeMismatches(
     actionId?: string;
     actionName?: string;
     hasPriorProducerStep?: boolean;
+    priorSteps?: readonly Record<string, unknown>[];
+    endpoints?: readonly Endpoint[];
     localHooks?: ReadonlyArray<{
       id?: string;
       name?: string;
@@ -176,13 +540,36 @@ export function getActionStepTypeMismatches(
   const sectionName = options?.sectionName || "";
   const actionId = options?.actionId;
   const actionName = options?.actionName || "action";
-  let sawProducerStep = Boolean(options?.hasPriorProducerStep);
+  const endpoints = options?.endpoints;
+  const priorSteps: Record<string, unknown>[] = [...(options?.priorSteps || [])];
+  let sawProducerStep = Boolean(options?.hasPriorProducerStep) || priorSteps.length > 0;
 
   const sorted = [...steps].sort((a, b) => {
     const ao = typeof (a as Record<string, unknown>)?.order === "number" ? ((a as Record<string, unknown>).order as number) : 0;
     const bo = typeof (b as Record<string, unknown>)?.order === "number" ? ((b as Record<string, unknown>).order as number) : 0;
     return ao - bo;
   });
+
+  const checkSourcePrevResponse = (src: unknown, label: string, stepId?: string, expected?: string) => {
+    if (!src || typeof src !== "object") return;
+    const s = src as Record<string, unknown>;
+    if (s.kind === "prev_response") {
+      validatePrevResponseRef({
+        src: s,
+        priorSteps: sawProducerStep && priorSteps.length === 0 ? [{ id: "__prior__", type: "api_call" }] : priorSteps,
+        allNodes,
+        endpoints,
+        mismatches,
+        sectionId,
+        sectionName,
+        actionId,
+        actionName,
+        stepId,
+        label,
+        expected,
+      });
+    }
+  };
 
   for (const rawStep of sorted) {
     if (!rawStep || typeof rawStep !== "object") continue;
@@ -191,9 +578,47 @@ export function getActionStepTypeMismatches(
     const stepId = typeof step.id === "string" ? step.id : undefined;
 
     if (stepType === "api_call") {
-      const ep = findLinkedEndpoint(step, allNodes);
+      const ep = findLinkedEndpoint(step, allNodes, endpoints);
+      const reqBindings = Array.isArray(step.requestBindings)
+        ? (step.requestBindings as Array<{
+            id?: string;
+            slot?: string;
+            targetField?: string;
+            source?: Record<string, unknown>;
+          }>)
+        : [];
+      for (const b of reqBindings) {
+        const slot = b.slot || "body";
+        const target = (b.targetField || "").trim();
+        if (!hasAnySourceConfigured(b.source)) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: "source",
+            actual: "undefined",
+            message: `Action "${actionName}" request binding (${slot}: "${target || "field"}") has no value source configured.`,
+          });
+        } else {
+          checkSourcePrevResponse(
+            b.source,
+            `request binding (${slot}: "${target || "field"}")`,
+            stepId,
+          );
+        }
+      }
+
       if (ep) {
         const pathParams = ep.pathParams || [];
+        const declaredPathNames = new Set<string>(
+          [
+            ...pathParams.map((p) => p?.name?.trim()).filter((x): x is string => Boolean(x)),
+            ...extractEndpointPathParams(ep.name || "").map((p) => p.trim()).filter(Boolean),
+          ],
+        );
         const bindings = (step.paramBindings || step.pathParamBindings || {}) as Record<string, unknown>;
         const apiBindings = Array.isArray(step.apiBindings)
           ? (step.apiBindings as Array<{ name?: string; argName?: string; source?: unknown }>)
@@ -204,10 +629,14 @@ export function getActionStepTypeMismatches(
           const apiBinding = apiBindings.find(
             (ab) => ab.name === p.name || ab.argName === p.name,
           );
+          const reqPathBinding = reqBindings.find(
+            (rb) => rb.slot === "path_param" && rb.targetField?.trim() === p.name,
+          );
           const hasDirectVal =
             boundVal !== undefined && boundVal !== null && String(boundVal).trim() !== "";
           const hasApiBinding = apiBinding && hasAnySourceConfigured(apiBinding.source);
-          if (!hasDirectVal && !hasApiBinding) {
+          const hasReqBinding = reqPathBinding && hasAnySourceConfigured(reqPathBinding.source);
+          if (!hasDirectVal && !hasApiBinding && !hasReqBinding) {
             mismatches.push({
               sectionId,
               sectionName,
@@ -221,6 +650,83 @@ export function getActionStepTypeMismatches(
             });
           }
         }
+
+        const declaredQueryNames = new Set<string>(
+          [
+            ...(ep.queryParams || []).map((q) => q?.name?.trim()).filter((x): x is string => Boolean(x)),
+            ...extractEndpointQueryParams(ep.name || "").map((q) => q.name.trim()).filter(Boolean),
+          ],
+        );
+        const declaredBodyPaths = collectEndpointBodyPaths(ep);
+
+        for (const b of reqBindings) {
+          const target = (b.targetField || "").trim();
+          if (!target) continue;
+          if (b.slot === "path_param" && declaredPathNames.size > 0 && !declaredPathNames.has(target)) {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: Array.from(declaredPathNames).join(", "),
+              actual: target,
+              message: `Action "${actionName}" maps path param "${target}" which does not exist on ${ep.type || "GET"} ${ep.name}.`,
+            });
+          } else if (
+            b.slot === "query_param" &&
+            declaredQueryNames.size > 0 &&
+            !declaredQueryNames.has(target)
+          ) {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: Array.from(declaredQueryNames).join(", "),
+              actual: target,
+              message: `Action "${actionName}" maps query param "${target}" which does not exist on ${ep.type || "GET"} ${ep.name}.`,
+            });
+          } else if (
+            (b.slot === "body" || !b.slot) &&
+            declaredBodyPaths.length > 0 &&
+            !matchesDeclaredPath(target, declaredBodyPaths)
+          ) {
+            const availableBody = declaredBodyPaths.map((d) => d.path).join(", ");
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: availableBody,
+              actual: target,
+              message: `Action "${actionName}" maps request body field "${target}" which does not exist on ${ep.type || "POST"} ${ep.name} (available: ${availableBody}).`,
+            });
+          }
+        }
+      }
+      sawProducerStep = true;
+    } else if (stepType === "storage_put") {
+      if (step.presignedUrlSource && typeof step.presignedUrlSource === "object") {
+        validatePrevResponseRef({
+          src: step.presignedUrlSource as Record<string, unknown>,
+          priorSteps: sawProducerStep && priorSteps.length === 0 ? [{ id: "__prior__", type: "api_call" }] : priorSteps,
+          allNodes,
+          endpoints,
+          mismatches,
+          sectionId,
+          sectionName,
+          actionId,
+          actionName,
+          stepId,
+          label: "presignedUrlSource",
+          expected: "presignedUrl",
+        });
       }
       sawProducerStep = true;
     } else if (stepType === "transform") {
@@ -241,19 +747,24 @@ export function getActionStepTypeMismatches(
             actual: "undefined",
             message: `Action "${actionName}" transform arg "${argLabel}" has no source (passes undefined).`,
           });
-        } else if (b.source?.kind === "prev_response" && !sawProducerStep) {
-          mismatches.push({
-            sectionId,
-            sectionName,
-            kind: "action",
-            itemId: actionId,
-            itemName: actionName,
-            stepId,
-            expected: "string",
-            actual: "undefined",
-            message: `Action "${actionName}" transform arg "${argLabel}" uses prev_response with no preceding step (passes undefined).`,
-          });
+        } else {
+          checkSourcePrevResponse(b.source, `transform arg "${argLabel}"`, stepId);
         }
+      }
+      if (step.responseSource && typeof step.responseSource === "object") {
+        validatePrevResponseRef({
+          src: step.responseSource as Record<string, unknown>,
+          priorSteps: sawProducerStep && priorSteps.length === 0 ? [{ id: "__prior__", type: "api_call" }] : priorSteps,
+          allNodes,
+          endpoints,
+          mismatches,
+          sectionId,
+          sectionName,
+          actionId,
+          actionName,
+          stepId,
+          label: "responseSource",
+        });
       }
       sawProducerStep = true;
     } else if (stepType === "websocket_emit") {
@@ -274,7 +785,18 @@ export function getActionStepTypeMismatches(
             actual: "undefined",
             message: `Action "${actionName}" websocket arg "${argLabel}" has no source (passes undefined).`,
           });
-        } else if (b.source?.kind === "prev_response" && !sawProducerStep) {
+        } else {
+          checkSourcePrevResponse(b.source, `websocket arg "${argLabel}"`, stepId);
+        }
+      }
+      sawProducerStep = true;
+    } else if (stepType === "webrtc_emit") {
+      const rtcBindings = Array.isArray(step.webrtcBindings)
+        ? (step.webrtcBindings as Array<{ argName?: string; source?: Record<string, unknown> }>)
+        : [];
+      for (const b of rtcBindings) {
+        const argLabel = b.argName || "arg";
+        if (!hasAnySourceConfigured(b.source)) {
           mismatches.push({
             sectionId,
             sectionName,
@@ -284,8 +806,10 @@ export function getActionStepTypeMismatches(
             stepId,
             expected: "string",
             actual: "undefined",
-            message: `Action "${actionName}" websocket arg "${argLabel}" uses prev_response with no preceding step (passes undefined).`,
+            message: `Action "${actionName}" webrtc arg "${argLabel}" has no source (passes undefined).`,
           });
+        } else {
+          checkSourcePrevResponse(b.source, `webrtc arg "${argLabel}"`, stepId);
         }
       }
       sawProducerStep = true;
@@ -303,19 +827,40 @@ export function getActionStepTypeMismatches(
           actual: "undefined",
           message: `Action "${actionName}" state mutation "${String(step.stateKey || "state")}" has empty literal value (passes undefined).`,
         });
-      } else if (src?.kind === "prev_response" && !sawProducerStep) {
-        mismatches.push({
-          sectionId,
-          sectionName,
-          kind: "action",
-          itemId: actionId,
-          itemName: actionName,
+      } else {
+        checkSourcePrevResponse(
+          src,
+          `state mutation "${String(step.stateKey || "state")}"`,
           stepId,
-          expected: "string",
-          actual: "undefined",
-          message: `Action "${actionName}" state mutation "${String(step.stateKey || "state")}" uses prev_response with no preceding step (passes undefined).`,
-        });
+        );
       }
+    } else if (stepType === "auth") {
+      checkSourcePrevResponse(step.authEmailSource, "auth email source", stepId);
+      checkSourcePrevResponse(step.authPasswordSource, "auth password source", stepId);
+      checkSourcePrevResponse(step.authNameSource, "auth name source", stepId);
+      checkSourcePrevResponse(step.authOrgIdSource, "auth orgId source", stepId);
+      sawProducerStep = true;
+    } else if (stepType === "navigation") {
+      for (const b of (Array.isArray(step.pathParamBindings) ? step.pathParamBindings : []) as Array<{ paramName?: string; source?: unknown }>) {
+        checkSourcePrevResponse(b.source, `navigation path param "${b.paramName || "param"}"`, stepId);
+      }
+      for (const b of (Array.isArray(step.queryParamBindings) ? step.queryParamBindings : []) as Array<{ key?: string; source?: unknown }>) {
+        checkSourcePrevResponse(b.source, `navigation query param "${b.key || "key"}"`, stepId);
+      }
+    } else if (stepType === "update_query_params") {
+      checkSourcePrevResponse(step.queryParamValueSource, `query param "${String(step.queryParamKey || "key")}"`, stepId);
+      for (const u of (Array.isArray(step.queryParamsUpdates) ? step.queryParamsUpdates : []) as Array<{ key?: string; valueSource?: unknown }>) {
+        checkSourcePrevResponse(u.valueSource, `query param "${u.key || "key"}"`, stepId);
+      }
+    } else if (stepType === "browser_storage") {
+      checkSourcePrevResponse(step.storageValueSource, `browser storage "${String(step.storageKey || "key")}"`, stepId);
+    } else if (stepType === "variable") {
+      checkSourcePrevResponse(step.variableSource, `variable "${String(step.outputVariable || "var")}"`, stepId);
+      sawProducerStep = true;
+    } else if (stepType === "loop") {
+      checkSourcePrevResponse(step.loopSource, "loop collection source", stepId);
+    } else if (stepType === "early_return") {
+      checkSourcePrevResponse(step.returnValueSource, "early_return value source", stepId);
     } else if (stepType === "hook_call") {
       const hookNodeId = typeof step.hookNodeId === "string" ? step.hookNodeId : undefined;
       const hookId = typeof step.hookId === "string" ? step.hookId : undefined;
@@ -510,18 +1055,13 @@ export function getActionStepTypeMismatches(
               });
             }
           }
-        } else if (src?.kind === "prev_response" && !sawProducerStep) {
-          mismatches.push({
-            sectionId,
-            sectionName,
-            kind: "action",
-            itemId: actionId,
-            itemName: actionName,
+        } else if (src?.kind === "prev_response") {
+          checkSourcePrevResponse(
+            src,
+            `${setterLabel}()`,
             stepId,
-            expected: expectedType || "value",
-            actual: "undefined",
-            message: `Action "${actionName}" ${setterLabel}() uses prev_response with no preceding step.`,
-          });
+            expectedType || "value",
+          );
         } else if (src?.kind === "state_var" && expectedType) {
           const stateKey = typeof src.stateKey === "string" ? src.stateKey : "";
           const storeNodeId =
@@ -577,19 +1117,7 @@ export function getActionStepTypeMismatches(
         }
       } else if (mode === "dispatch") {
         const src = step.hookValueSource as Record<string, unknown> | undefined;
-        if (src?.kind === "prev_response" && !sawProducerStep) {
-          mismatches.push({
-            sectionId,
-            sectionName,
-            kind: "action",
-            itemId: actionId,
-            itemName: actionName,
-            stepId,
-            expected: "payload",
-            actual: "undefined",
-            message: `Action "${actionName}" dispatch payload uses prev_response with no preceding step.`,
-          });
-        }
+        checkSourcePrevResponse(src, "dispatch payload", stepId, "payload");
       } else {
         const hBindings = Array.isArray(step.hookBindings)
           ? (step.hookBindings as Array<{ paramName?: string; argName?: string; source?: Record<string, unknown> }>)
@@ -608,25 +1136,24 @@ export function getActionStepTypeMismatches(
               actual: "undefined",
               message: `Action "${actionName}" hook "${hookName}" arg "${argLabel}" has no source configured.`,
             });
-          } else if (b.source?.kind === "prev_response" && !sawProducerStep) {
-            mismatches.push({
-              sectionId,
-              sectionName,
-              kind: "action",
-              itemId: actionId,
-              itemName: actionName,
-              stepId,
-              expected: "string",
-              actual: "undefined",
-              message: `Action "${actionName}" hook "${hookName}" arg "${argLabel}" uses prev_response with no preceding step.`,
-            });
+          } else {
+            checkSourcePrevResponse(b.source, `hook "${hookName}" arg "${argLabel}"`, stepId);
           }
         }
         sawProducerStep = true;
       }
     }
 
-    for (const nestedKey of ["thenSteps", "elseSteps", "onExecutingSteps", "onSuccessSteps", "onErrorSteps"]) {
+    for (const nestedKey of [
+      "thenSteps",
+      "elseSteps",
+      "onExecutingSteps",
+      "onSuccessSteps",
+      "onErrorSteps",
+      "loopSteps",
+      "trySteps",
+      "catchSteps",
+    ]) {
       if (Array.isArray(step[nestedKey])) {
         mismatches.push(
           ...getActionStepTypeMismatches(step[nestedKey] as unknown[], allNodes, {
@@ -635,10 +1162,32 @@ export function getActionStepTypeMismatches(
             actionId,
             actionName,
             hasPriorProducerStep: sawProducerStep,
+            priorSteps: [...priorSteps, step],
+            endpoints,
+            localHooks: options?.localHooks,
           }),
         );
       }
     }
+    if (Array.isArray(step.parallelBranches)) {
+      for (const branch of step.parallelBranches as Array<{ steps?: unknown[] }>) {
+        if (branch && Array.isArray(branch.steps)) {
+          mismatches.push(
+            ...getActionStepTypeMismatches(branch.steps, allNodes, {
+              sectionId,
+              sectionName,
+              actionId,
+              actionName,
+              hasPriorProducerStep: sawProducerStep,
+              priorSteps: [...priorSteps, step],
+              endpoints,
+              localHooks: options?.localHooks,
+            }),
+          );
+        }
+      }
+    }
+    priorSteps.push(step);
   }
 
   return mismatches;
@@ -647,6 +1196,7 @@ export function getActionStepTypeMismatches(
 export function getWebPageSectionTypeMismatches(
   section: PageSection,
   allNodes: readonly BackendNode[],
+  options?: { endpoints?: readonly Endpoint[] },
 ): SectionTypeMismatch[] {
   const mismatches: SectionTypeMismatch[] = [];
   const sectionName = section.name || section.id;
@@ -792,6 +1342,7 @@ export function getWebPageSectionTypeMismatches(
           actionId: act.id,
           actionName: act.name,
           localHooks: section.localHooks,
+          endpoints: options?.endpoints,
         }),
       );
     }
@@ -1566,6 +2117,7 @@ export function getWebPageTypeMismatches(
   sections: readonly PageSection[],
   allNodes: readonly BackendNode[],
   pageLocalHooks?: readonly HookItem[],
+  options?: { endpoints?: readonly Endpoint[] },
 ): SectionTypeMismatch[] {
   const all: SectionTypeMismatch[] = [];
   if (Array.isArray(pageLocalHooks) && pageLocalHooks.length > 0) {
@@ -1578,7 +2130,7 @@ export function getWebPageTypeMismatches(
     );
   }
   for (const sec of sections) {
-    all.push(...getWebPageSectionTypeMismatches(sec, allNodes));
+    all.push(...getWebPageSectionTypeMismatches(sec, allNodes, options));
   }
   return all;
 }
