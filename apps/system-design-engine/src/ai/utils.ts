@@ -1375,6 +1375,7 @@ export function formatCanvasState(
   }
 
   const isTopology = options?.detail === "topology";
+  const isFullDetail = options?.detail === "full";
   const includeToon = options?.includeToon === true;
   const lines: string[] = [];
   const detectedErrors: string[] = [];
@@ -1945,7 +1946,8 @@ export function formatCanvasState(
                   ? `, stepErrors=[${stepErrors.join("; ")}]`
                   : "";
               const pipelineSummary =
-                (stepErrors.length > 0 || unmapped.length > 0) && steps.length > 0
+                (isFullDetail || stepErrors.length > 0 || unmapped.length > 0) &&
+                steps.length > 0
                   ? `, pipeline=[${steps
                     .map((s, idx) => {
                       const outVar =
@@ -1960,6 +1962,29 @@ export function formatCanvasState(
                       return `${idx + 1}:${s.type}:${s.name || s.type}${tgt}${outVar}`;
                     })
                     .join(", ")}]`
+                  : "";
+              const stepDetailsSummary =
+                isFullDetail && steps.length > 0
+                  ? `, stepDetails=[${steps
+                    .map((s) => {
+                      const bindings = Array.isArray(s.inputBindings)
+                        ? s.inputBindings
+                            .map((b) => {
+                              const src = b?.source;
+                              if (!src) return `${b?.argName || ""}=?`;
+                              if (src.kind === "step_output") {
+                                return `${b.argName}<=step:${src.stepId || "?"}${src.field ? `.${src.field}` : ""}`;
+                              }
+                              if (src.kind === "inline") {
+                                return `${b.argName}=${JSON.stringify(src.value)}`;
+                              }
+                              return `${b.argName}<=${src.kind}${src.field ? `.${src.field}` : ""}`;
+                            })
+                            .join(",")
+                        : "";
+                      return `${s.id || ""}:${s.type}${s.outputVariable ? `->${s.outputVariable}` : ""}${bindings ? `(${bindings})` : ""}`;
+                    })
+                    .join("; ")}]`
                   : "";
               const lgSteps = steps.filter((s) => s.type === "langgraph_invoke");
               const langGraphSummary =
@@ -2011,7 +2036,7 @@ export function formatCanvasState(
                   : "";
               return isTopology
                 ? `${ep.type} ${ep.name}(id="${ep.id}", steps=${steps.length}${unmappedSuffix}${stepErrorsSuffix})`
-                : `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${contractSuffix}${pipelineSummary}${langGraphSummary}${unmappedSuffix}${stepErrorsSuffix})`;
+                : `${ep.type} ${ep.name}(id="${ep.id}", in="endpoint-in-${ep.id}", out="endpoint-out-${ep.id}", steps=${steps.length}${contractSuffix}${pipelineSummary}${stepDetailsSummary}${langGraphSummary}${unmappedSuffix}${stepErrorsSuffix})`;
             })
             .join("; ")}`,
         );

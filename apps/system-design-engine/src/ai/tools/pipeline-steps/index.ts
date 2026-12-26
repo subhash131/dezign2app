@@ -7,7 +7,7 @@ import type {
 } from "@workspace/types";
 import { enrichEndpointDbOperationSteps } from "../dbOperationBindings";
 import { assignStepIdentity } from "./identity";
-import { ensureHeaderField, resolveStepInputBindings } from "./bindings";
+import { ensureHeaderField, resolveBindingList, resolveStepInputBindings } from "./bindings";
 import { configureAuthVerifyStep } from "./handlers/auth";
 import {
   configureRedisStep,
@@ -28,8 +28,10 @@ import {
 import {
   configureConditionStep,
   configureLoopStep,
+  configureParallelStep,
   configureSwitchStep,
   configureTryCatchStep,
+  normalizeConditionExpr,
 } from "./handlers/controlFlow";
 import {
   configureEarlyReturnStep,
@@ -45,7 +47,8 @@ export { resolvePriorStepId } from "./bindings";
 const STEP_CONFIGURATORS: Record<string, StepConfigurator> = {
   auth_verify: (step, ctx) =>
     configureAuthVerifyStep(step, ctx.nodes, ctx.headers),
-  variable: (step) => configureVariableStep(step),
+  variable: (step, ctx) =>
+    configureVariableStep(step, ctx.priorSteps, ctx.legacyIdMap, ctx.nodes),
   transform: (step, ctx) =>
     configureTransformStep(step, ctx.nodes, ctx.priorSteps, ctx.endpointData),
   redis_operation: (step, ctx) => configureRedisStep(step, ctx.nodes),
@@ -69,11 +72,12 @@ const STEP_CONFIGURATORS: Record<string, StepConfigurator> = {
   langgraph_invoke: (step, ctx) =>
     configureLangGraphStep(step, ctx.nodes, ctx.endpointData, ctx.serviceNode),
   condition: (step, ctx) =>
-    configureConditionStep(step, ctx.priorSteps, ctx.legacyIdMap),
+    configureConditionStep(step, ctx.priorSteps, ctx.legacyIdMap, ctx.nodes),
   switch: (step, ctx) =>
-    configureSwitchStep(step, ctx.priorSteps, ctx.legacyIdMap),
+    configureSwitchStep(step, ctx.priorSteps, ctx.legacyIdMap, ctx.nodes),
   loop: (step, ctx) =>
-    configureLoopStep(step, ctx.priorSteps, ctx.legacyIdMap),
+    configureLoopStep(step, ctx.priorSteps, ctx.legacyIdMap, ctx.nodes),
+  parallel: (step) => configureParallelStep(step),
   try_catch: (step) => configureTryCatchStep(step),
   sse: (step, ctx) =>
     configureSseStep(step, ctx.priorSteps),
@@ -109,6 +113,45 @@ function processStepList(
     let step: PipelineStepLike = {
       ...raw,
       inputBindings: resolveStepInputBindings(raw, priorSteps, legacyIdMap, nodes),
+      ...(raw.runIf
+        ? {
+            runIf: normalizeConditionExpr(
+              raw.runIf,
+              priorSteps,
+              legacyIdMap,
+              nodes,
+            ),
+          }
+        : {}),
+      ...(raw.cacheMiss && typeof raw.cacheMiss === "object"
+        ? {
+            cacheMiss: {
+              ...(raw.cacheMiss as Record<string, unknown>),
+              ...(Array.isArray((raw.cacheMiss as Record<string, unknown>).inputBindings)
+                ? {
+                    inputBindings: resolveBindingList(
+                      (raw.cacheMiss as Record<string, unknown>).inputBindings,
+                      raw.type,
+                      priorSteps,
+                      legacyIdMap,
+                      nodes,
+                    ),
+                  }
+                : {}),
+              ...(Array.isArray((raw.cacheMiss as Record<string, unknown>).writeBackInputBindings)
+                ? {
+                    writeBackInputBindings: resolveBindingList(
+                      (raw.cacheMiss as Record<string, unknown>).writeBackInputBindings,
+                      raw.type,
+                      priorSteps,
+                      legacyIdMap,
+                      nodes,
+                    ),
+                  }
+                : {}),
+            },
+          }
+        : {}),
     };
 
     const childOuter = [...priorSteps, step];

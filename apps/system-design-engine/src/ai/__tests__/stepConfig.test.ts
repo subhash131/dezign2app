@@ -179,8 +179,9 @@ describe("Backend pipelineStepConfig (enrichEndpointPipelineSteps)", () => {
     expect(varStep.declarationKind).toBe("let");
     expect(varStep.outputVariable).toBe("isEligible");
 
-    const condExpr = condStep.conditionExpr as { clauses: Array<{ left: { stepId: string } }> };
-    expect(condExpr.clauses[0]?.left.stepId).toBe(varStep.id);
+    const condExpr = condStep.conditionExpr as { left: { stepId: string }; operator: string };
+    expect(condExpr.left.stepId).toBe(varStep.id);
+    expect(condExpr.operator).toBe("is_falsy");
     expect((condStep.thenSteps as Array<{ statusCode?: number }>)[0]?.statusCode).toBe(400);
 
     expect(payStep.paymentsNodeId).toBe("pay-1");
@@ -994,6 +995,11 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
     sampleStep.clientDeliverySocketIo = { scope: "io", action: "emit", eventName: "chat.message" };
     sampleStep.clientDeliveryTargetMappings = [{ id: "map-1", eventName: "chat.message", targetPageId: "page-1" }];
     sampleStep.inputBindings = [{ argName: "text", source: { kind: "req_body", field: "message" } }];
+    sampleStep.runIf = { left: { kind: "auth", field: "userId" }, operator: "exists" };
+    sampleStep.conditionExpr = { left: { kind: "req_body", field: "message" }, operator: "truthy" };
+    sampleStep.loopConditionExpr = { left: { kind: "req_query", field: "next" }, operator: "exists" };
+    sampleStep.cacheMiss = { enabled: true, action: "fallback_db" };
+    sampleStep.onError = { action: "throw" };
     delete sampleStep.langGraphMessagesConfig;
     delete sampleStep.variableSource;
     delete sampleStep.switchSource;
@@ -1257,5 +1263,197 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
     });
     expect(auditWarnings.some((w) => w.includes('request body field "nonexistentField"'))).toBe(true);
     expect(auditWarnings.some((w) => w.includes('field "nonexistentResField"'))).toBe(true);
+  });
+});
+
+describe("EndpointConfig & PipelineStepEditor full parity (endpoint contract, conditions, prior-step auto-map, and Convex sanitization)", () => {
+  it("normalizes EndpointConfig fields (authRuleId, scopes, audience, modes, rawJson, errorResponseBody) and ConditionExpr shapes for Convex", () => {
+    const rawInput = normalizeUpsertServiceEndpointInput({
+      serviceNodeId: "svc-1",
+      method: "POST",
+      route: "/uploads/presign",
+      authRuleId: "rule-jwt-1",
+      requiredScopes: ["uploads:write"],
+      audience: "api://uploads",
+      requestBodyMode: "raw_json",
+      requestBodyRawJson: '{"filename":"a.png","contentType":"image/png"}',
+      responseMode: "raw_json",
+      responseBodyRawJson: '{"uploadUrl":"https://...","key":"k"}',
+      errorResponseBodyFields: [{ name: "error", type: "string", required: true }],
+      interServiceProtocol: "http",
+      connectedStorageNodeId: "storage-1",
+      pipelineSteps: [
+        {
+          id: "st-storage",
+          name: "Presign",
+          type: "storage_operation",
+          operationId: "getUploadPresignedUrl",
+          outputVariable: "presign",
+        },
+        {
+          id: "st-cond",
+          name: "Check URL",
+          type: "condition",
+          runIf: {
+            left: { kind: "body", field: "filename" },
+            operator: "startsWith",
+            right: { kind: "inline", value: "avatar" },
+          },
+          conditionExpr: {
+            clauses: [
+              {
+                left: { kind: "step", stepId: "presign", field: "uploadUrl" },
+                operator: "==",
+                right: { kind: "inline", value: "" },
+              },
+            ],
+            logic: "or",
+          },
+          thenSteps: [
+            {
+              id: "st-try",
+              name: "Wrap",
+              type: "try_catch",
+              trySteps: [],
+              catchSteps: [],
+            },
+          ],
+        },
+      ],
+    }) as Record<string, unknown>;
+
+    expect(rawInput.authRuleId).toBe("rule-jwt-1");
+    expect(rawInput.requiredScopes).toEqual(["uploads:write"]);
+    expect(rawInput.requestBodyMode).toBe("raw_json");
+    expect(rawInput.responseBodyRawJson).toBe('{"uploadUrl":"https://...","key":"k"}');
+    expect(rawInput.connectedStorageNodeId).toBe("storage-1");
+
+    const enriched = enrichEndpointPipelineSteps(
+      {
+        id: "ep-presign",
+        type: "POST",
+        name: "/uploads/presign",
+        requestBody: {
+          fields: [{ name: "filename", type: "string", required: true }],
+        },
+        pipelineSteps: rawInput.pipelineSteps as PipelineStepLike[],
+      },
+      mockNodes,
+    );
+
+    const condStep = enriched.pipelineSteps?.[1];
+    expect(condStep?.runIf).toEqual({
+      left: { kind: "req_body", field: "filename" },
+      operator: "starts_with",
+      right: { kind: "inline", value: "avatar" },
+    });
+    expect(condStep?.conditionExpr).toEqual({
+      left: { kind: "step_output", stepId: "st-storage", field: "uploadUrl" },
+      operator: "eq",
+      right: { kind: "inline", value: "" },
+    });
+
+    const sanitized = sanitizeEndpointDataForConvex({
+      pipelineSteps: enriched.pipelineSteps,
+    });
+    const savedSteps = sanitized.pipelineSteps as Array<Record<string, unknown>>;
+    for (const st of savedSteps) {
+      expect(() => safePipelineStepSchema.parse(st)).not.toThrow();
+    }
+  });
+
+  it("auto-maps prior storage/payments step outputs into subsequent db_operation & variable steps instead of fabricating req_body fields, and prints stepDetails in full detail", () => {
+    const nodesWithEntity: NodeLike[] = [
+      ...mockNodes,
+      {
+        id: "ent-files",
+        type: "entity",
+        data: {
+          tableName: "files",
+          columns: [
+            { name: "id", type: "string", isPrimaryKey: true },
+            { name: "key", type: "string", isNotNull: true },
+            { name: "uploadUrl", type: "string", isNotNull: true },
+          ],
+        },
+      },
+    ];
+
+    const enriched = enrichEndpointPipelineSteps(
+      {
+        id: "ep-file",
+        type: "POST",
+        name: "/files",
+        requestBody: { id: "req-file", fields: [] },
+        pipelineSteps: [
+          {
+            id: "s-store",
+            name: "Presign Upload",
+            type: "storage_operation",
+            storageNodeId: "storage-1",
+            operationId: "getUploadPresignedUrl",
+            outputVariable: "presign",
+          },
+          {
+            id: "s-var",
+            name: "Extract Key",
+            type: "variable",
+            outputVariable: "fileKey",
+            variableOperation: "declare",
+            variableSource: { kind: "step_output", stepId: "presign", field: "key" },
+          },
+          {
+            id: "s-db",
+            name: "Save File",
+            type: "db_operation",
+            tableNodeId: "ent-files",
+            operationId: "createFile",
+            inputBindings: [],
+          },
+        ] as PipelineStepLike[],
+      },
+      nodesWithEntity,
+    );
+
+    const varStep = enriched.pipelineSteps?.[1];
+    expect(varStep?.variableSource).toEqual({
+      kind: "step_output",
+      stepId: "s-store",
+      field: "key",
+    });
+
+    const dbStep = enriched.pipelineSteps?.[2];
+    expect(dbStep?.inputBindings).toEqual(
+      expect.arrayContaining([
+        { argName: "key", source: { kind: "step_output", stepId: "s-store", field: "key" } },
+        { argName: "uploadUrl", source: { kind: "step_output", stepId: "s-store", field: "uploadUrl" } },
+      ]),
+    );
+    expect(enriched.requestBody?.fields).toEqual([]);
+
+    const fullCanvasText = formatCanvasState(
+      {
+        nodes: [{ id: "svc-1", nodeId: "svc-1", type: "service", data: { label: "Files API" } }],
+        edges: [],
+        endpoints: [
+          {
+            ...enriched,
+            nodeId: "svc-1",
+            pipelineSteps: enriched.pipelineSteps as PipelineStepLike[],
+          } as Parameters<typeof formatCanvasState>[0] extends infer E
+            ? E extends { endpoints?: Array<infer Ep> }
+              ? Ep
+              : never
+            : never,
+        ],
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      },
+      { detail: "full", includeToon: false },
+    );
+    expect(fullCanvasText).toContain("pipeline=[1:storage_operation:Presign Upload->presign");
+    expect(fullCanvasText).toContain("stepDetails=[");
+    expect(fullCanvasText).toContain("s-store:storage_operation->presign");
   });
 });

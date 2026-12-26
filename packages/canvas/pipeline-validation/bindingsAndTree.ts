@@ -185,6 +185,11 @@ export function collectStepBindingSources(
       if (b?.source) sources.push(b.source);
     }
   }
+  if (Array.isArray(step.cacheMiss?.writeBackInputBindings)) {
+    for (const b of step.cacheMiss.writeBackInputBindings) {
+      if (b?.source) sources.push(b.source);
+    }
+  }
   return sources;
 }
 
