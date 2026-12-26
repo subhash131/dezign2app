@@ -15,6 +15,7 @@ import {
   countChildrenSlots,
   getWebPageTypeMismatches,
   type BackendNode,
+  type Endpoint,
   type PageSection,
   type StudioDocumentRecord,
   type StudioNode,
@@ -759,7 +760,7 @@ async function runProgrammaticWebPageAudit(params: {
     }
   }
 
-  const { nodes, edges } = snapshotToCanvasRecords(snapshot);
+  const { nodes, edges, endpoints } = snapshotToCanvasRecords(snapshot);
   const webPages = nodes.filter((n) => n.type === "webPage");
   const targetPages =
     targetNodeIds && targetNodeIds.length > 0
@@ -845,6 +846,8 @@ async function runProgrammaticWebPageAudit(params: {
     const typeMismatches = getWebPageTypeMismatches(
       sections,
       nodes as unknown as BackendNode[],
+      pageHooks,
+      { endpoints: endpoints as unknown as Endpoint[] },
     );
     for (const mismatch of typeMismatches.slice(0, 6)) {
       issues.push(

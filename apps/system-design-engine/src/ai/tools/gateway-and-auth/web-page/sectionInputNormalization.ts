@@ -1,8 +1,11 @@
 import {
   generateCanvasId,
+  getActionStepTypeMismatches,
   hookReducerActionSchema,
   reactHookTypeSchema,
   WEB_PAGE_EVENTS,
+  type BackendNode,
+  type Endpoint,
 } from "@workspace/canvas";
 import { z } from "zod";
 import { isPlainObject, pickNonEmptyString, stripNullishFields } from "../helpers";
@@ -258,6 +261,22 @@ function normalizeFieldSource(raw: unknown): { kind: string; [k: string]: unknow
           ? { targetRef }
           : {}),
         propPath: propPath ?? "value",
+      };
+    }
+    if (
+      lowerKind === "prev_response" ||
+      lowerKind === "prevresponse" ||
+      lowerKind === "step_output" ||
+      lowerKind === "prior_step" ||
+      lowerKind === "previous_step" ||
+      lowerKind === "step"
+    ) {
+      const stepId = pickNonEmptyString(cleaned.stepId, cleaned.step, cleaned.sourceStepId);
+      const fieldPath = pickNonEmptyString(cleaned.fieldPath, cleaned.field, cleaned.path);
+      return {
+        kind: "prev_response",
+        stepId: stepId ?? "",
+        fieldPath: fieldPath ?? "",
       };
     }
     if (lowerKind === "literal") {
@@ -555,6 +574,19 @@ export function normalizeWebPageActionObject(raw: unknown): unknown {
       });
     }
     na.effectConfig = ec;
+  }
+
+  if (isPlainObject(na.sseConfig)) {
+    const sc = stripNullishFields(na.sseConfig);
+    if (sc.retryDelayMs === undefined && typeof sc.retryDelay === "number") {
+      sc.retryDelayMs = sc.retryDelay;
+    }
+    if (sc.eventFilters === undefined && Array.isArray(sc.eventTypes)) {
+      sc.eventFilters = sc.eventTypes;
+    }
+    delete sc.retryDelay;
+    delete sc.eventTypes;
+    na.sseConfig = sc;
   }
 
   if (isPlainObject(na.wsConfig)) {
@@ -2442,6 +2474,7 @@ export function stripLegacyUnsupportedWebPageActionFields(
     for (const k of [
       "thenSteps",
       "elseSteps",
+      "onExecutingSteps",
       "onSuccessSteps",
       "onErrorSteps",
       "loopSteps",
@@ -2467,4 +2500,51 @@ export function stripLegacyUnsupportedWebPageActionFields(
       ? { actionSteps: action.actionSteps.map(stripStep) }
       : {}),
   };
+}
+
+/**
+ * Validates `actionSteps[]` field mappings (`requestBindings` vs endpoint schema and
+ * `prev_response` references vs prior step outputs) so WebPage action tools surface
+ * precise diagnostics immediately when a step maps nonexistent fields.
+ */
+export function collectActionStepMappingWarnings(params: {
+  actions: ReadonlyArray<{
+    id?: string;
+    name?: string;
+    actionSteps?: readonly unknown[];
+  }>;
+  sectionId?: string;
+  sectionName?: string;
+  nodes: readonly unknown[];
+  endpoints: readonly unknown[];
+  localHooks?: ReadonlyArray<{
+    id?: string;
+    name?: string;
+    hookType?: string;
+    valueType?: string;
+    setterName?: string;
+  }>;
+}): string[] {
+  const warnings: string[] = [];
+  for (const act of params.actions) {
+    if (!Array.isArray(act.actionSteps) || act.actionSteps.length === 0) continue;
+    const mismatches = getActionStepTypeMismatches(
+      act.actionSteps,
+      params.nodes as readonly BackendNode[],
+      {
+        sectionId: params.sectionId,
+        sectionName: params.sectionName,
+        actionId: act.id,
+        actionName: act.name,
+        localHooks: params.localHooks,
+        endpoints: params.endpoints as readonly Endpoint[],
+      },
+    );
+    for (const m of mismatches) {
+      if (m.message && !warnings.includes(m.message)) {
+        warnings.push(m.message);
+      }
+    }
+  }
+  return warnings;
 }

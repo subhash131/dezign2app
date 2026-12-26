@@ -15,6 +15,7 @@ import { isPlainObject, readPlainObjectArray } from "../helpers";
 import { detectAuthPageDomainPollution } from "./authPageGuard";
 import { resolveTargetWebPage } from "./sectionHelpers";
 import {
+  collectActionStepMappingWarnings,
   normalizeWebPageActionObject,
   pickNonEmptyString,
   stripNullishFields,
@@ -223,6 +224,15 @@ export const upsertWebPageActionTool = tool(
           cb.actionName.trim().toLowerCase() === builtAction.name.trim().toLowerCase()),
     );
 
+    const mappingWarnings = collectActionStepMappingWarnings({
+      actions: [builtAction],
+      sectionId,
+      sectionName,
+      nodes,
+      endpoints,
+      localHooks: sectionLocalHooks,
+    });
+
     return JSON.stringify({
       ok: true,
       webPageNodeId: page.id,
@@ -235,12 +245,13 @@ export const upsertWebPageActionTool = tool(
       },
       wiredEndpoints,
       ...(unmatchedApiCalls.length > 0 ? { unmatchedApiCalls } : {}),
+      ...(mappingWarnings.length > 0 ? { warnings: mappingWarnings } : {}),
       ...(!hasBoundComponent
         ? {
             unboundComponentHint: `No componentBindings[] entry in section "${sectionName}" references action "${builtAction.name}" (${builtAction.id}). If you are adding a UI control (e.g. a login button), call \`upsert_web_page_component\` to bind it to \`actionId: "${builtAction.id}"\` — do NOT remove and recreate this action.`,
           }
         : {}),
-      message: `Upserted action "${builtAction.name}" (${builtAction.event}, steps=${builtAction.actionSteps.length}) in section "${sectionName}" on WebPage "${String(page.data?.label || page.id)}".`,
+      message: `Upserted action "${builtAction.name}" (${builtAction.event}, steps=${builtAction.actionSteps.length}) in section "${sectionName}" on WebPage "${String(page.data?.label || page.id)}".${mappingWarnings.length > 0 ? ` Warnings: ${mappingWarnings.join(" ")}` : ""}`,
     });
   },
   {

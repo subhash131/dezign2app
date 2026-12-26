@@ -1,6 +1,7 @@
 import { toVarName } from "@workspace/canvas";
-import type { NodeLike, PipelineStepLike } from "@workspace/types";
+import type { NodeLike, PipelineStepLike, SourceRefLike } from "@workspace/types";
 import { normalizeIdentifier } from "../../dbOperationBindings";
+import { resolveSourceRefStepId } from "../bindings";
 
 export function configureRedisStep(
   step: PipelineStepLike,
@@ -68,7 +69,12 @@ export function configureStorageStep(
   };
 }
 
-export function configureVariableStep(step: PipelineStepLike): PipelineStepLike {
+export function configureVariableStep(
+  step: PipelineStepLike,
+  priorSteps: readonly PipelineStepLike[] = [],
+  legacyIdMap: ReadonlyMap<string, string> = new Map(),
+  nodes: readonly NodeLike[] = [],
+): PipelineStepLike {
   const variableOperation =
     step.variableOperation === "assign" || step.variableOperation === "mutate"
       ? "assign"
@@ -82,11 +88,17 @@ export function configureVariableStep(step: PipelineStepLike): PipelineStepLike 
   const outputVariable =
     step.outputVariable?.trim() || toVarName(step.name || "myVar") || "myVar";
 
+  const rawVarSource = step.variableSource as SourceRefLike | undefined;
+  const resolvedVarSource = rawVarSource
+    ? resolveSourceRefStepId(rawVarSource, priorSteps, legacyIdMap, nodes, outputVariable)
+    : undefined;
+
   return {
     ...step,
     variableOperation,
     ...(variableOperation === "declare" ? { declarationKind } : {}),
     variableOperator: (step.variableOperator as string | undefined) || "=",
+    ...(resolvedVarSource ? { variableSource: resolvedVarSource } : {}),
     outputVariable,
   };
 }

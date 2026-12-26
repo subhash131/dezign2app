@@ -1,10 +1,8 @@
 import {
   canUseHookInScope,
-  generateCanvasId,
   isHookType,
   toVarName,
   type HookItem,
-  type SectionHookRef,
 } from "@workspace/canvas";
 import { normalizeIdentifier } from "../dbOperationBindings";
 import { findMatchingServiceEndpointForApiCall } from "../shared";
@@ -14,16 +12,15 @@ import type {
   FrontendFieldSource,
   FrontendStepContext,
 } from "@workspace/types";
+import {
+  type EnrichFrontendStepContext,
+  normalizePrevResponseFieldPath,
+  resolveApiCallRequestBindings,
+  resolveFrontendPrevResponseSource,
+  resolvePriorFrontendStepId,
+} from "./bindings";
 
-export interface EnrichFrontendStepContext extends FrontendStepContext {
-  pageNodeId?: string;
-  sectionId?: string;
-  sectionLocalHooks?: ReadonlyArray<HookItem>;
-  pageLocalHooks?: ReadonlyArray<HookItem>;
-  sectionHookRefs?: ReadonlyArray<SectionHookRef>;
-  actionEvent?: string;
-  defaultTargetRef?: EventTargetRef;
-}
+export type { EnrichFrontendStepContext };
 
 const INTERACTION_EVENT_RE = /^(?:change|input|keydown|keyup|submit)$/i;
 
@@ -97,6 +94,9 @@ function normalizeFrontendFieldSource(
       stateKey: typeof source.fieldName === "string" ? source.fieldName : "",
     };
   }
+  if (source.kind === "prev_response") {
+    return resolveFrontendPrevResponseSource(source, ctx);
+  }
   if (source.kind === "literal") {
     const rawVal =
       source.value === undefined || source.value === null
@@ -128,14 +128,12 @@ export function configureApiCallStep(
     ctx.endpoints as Parameters<typeof findMatchingServiceEndpointForApiCall>[2],
   );
 
-  const requestBindings = Array.isArray(step.requestBindings)
-    ? step.requestBindings.map((b) => ({
-        ...b,
-        id: b.id || generateCanvasId("bind"),
-        source:
-          normalizeFrontendFieldSource(b.source, ctx) || b.source,
-      }))
-    : [];
+  const requestBindings = resolveApiCallRequestBindings(
+    step,
+    matchedEp as Parameters<typeof resolveApiCallRequestBindings>[1],
+    ctx,
+    normalizeFrontendFieldSource,
+  );
 
   const hasExecutingSteps =
     Array.isArray(step.onExecutingSteps) && step.onExecutingSteps.length > 0;
@@ -294,6 +292,9 @@ function normalizeAuthFieldSource(
   }
 
   // Resolve shorthand literal identifier strings (e.g. "email" / "password") when a matching hook/state exists.
+  if (source.kind === "prev_response") {
+    return resolveFrontendPrevResponseSource(source, ctx);
+  }
   if (source.kind === "literal") {
     const rawVal =
       source.value === undefined || source.value === null ? "" : String(source.value).trim();
@@ -354,7 +355,7 @@ export function configureAuthActionStep(
 
 export function configureStoragePutStep(
   step: FrontendActionStepLike,
-  ctx: FrontendStepContext,
+  ctx: EnrichFrontendStepContext,
 ): FrontendActionStepLike {
   const storageNodes = ctx.nodes.filter((n) => n.type === "storage");
   const matchedStorage =
@@ -370,10 +371,30 @@ export function configureStoragePutStep(
       ? buckets.find((b) => b.id === step.bucketId || b.name === step.bucketId)
       : undefined) || buckets[0];
 
+  let presignedUrlSource = step.presignedUrlSource;
+  if (presignedUrlSource && typeof presignedUrlSource === "object") {
+    const priorSteps = ctx.priorSteps ?? [];
+    const resolvedStepId =
+      resolvePriorFrontendStepId(presignedUrlSource.stepId, priorSteps) ??
+      presignedUrlSource.stepId;
+    const matchedPrior = resolvedStepId
+      ? priorSteps.find((s) => s.id === resolvedStepId)
+      : undefined;
+    presignedUrlSource = {
+      stepId: resolvedStepId || "",
+      fieldPath: normalizePrevResponseFieldPath(
+        presignedUrlSource.fieldPath,
+        matchedPrior,
+        ctx,
+      ),
+    };
+  }
+
   return {
     ...step,
     ...(matchedStorage ? { storageNodeId: matchedStorage.id } : {}),
     ...(matchedBucket?.id ? { bucketId: matchedBucket.id } : {}),
+    ...(presignedUrlSource ? { presignedUrlSource } : {}),
   };
 }
 
@@ -433,7 +454,7 @@ export function configureBrowserStorageStep(
 
 export function configureNavigationStep(
   step: FrontendActionStepLike,
-  ctx: FrontendStepContext,
+  ctx: EnrichFrontendStepContext,
 ): FrontendActionStepLike {
   const pages = ctx.nodes.filter((n) => n.type === "webPage");
   const routeNorm = normalizeIdentifier(step.targetRoute);
@@ -448,6 +469,19 @@ export function configureNavigationStep(
           normalizeIdentifier(String(p.data?.label || "")) === routeNorm),
     );
 
+  const pathParamBindings = Array.isArray(step.pathParamBindings)
+    ? step.pathParamBindings.map((b) => ({
+        ...b,
+        source: normalizeFrontendFieldSource(b.source, ctx) || b.source,
+      }))
+    : undefined;
+  const queryParamBindings = Array.isArray(step.queryParamBindings)
+    ? step.queryParamBindings.map((b) => ({
+        ...b,
+        source: normalizeFrontendFieldSource(b.source, ctx) || b.source,
+      }))
+    : undefined;
+
   return {
     ...step,
     navType: step.navType || (matchedPage ? "page" : "route"),
@@ -458,12 +492,14 @@ export function configureNavigationStep(
         }
       : {}),
     navCondition: step.navCondition || "direct",
+    ...(pathParamBindings ? { pathParamBindings } : {}),
+    ...(queryParamBindings ? { queryParamBindings } : {}),
   };
 }
 
 export function configureFrontendTransformStep(
   step: FrontendActionStepLike,
-  ctx: FrontendStepContext,
+  ctx: EnrichFrontendStepContext,
 ): FrontendActionStepLike {
   const candidates = ctx.nodes.filter(
     (n) => n.type === "transformer" || n.type === "transformer_ref",
@@ -478,6 +514,36 @@ export function configureFrontendTransformStep(
           normalizeIdentifier(String(n.data?.label || "")) === fnNorm)),
   );
 
+  const transformBindings = Array.isArray(step.transformBindings)
+    ? step.transformBindings.map((b) => ({
+        ...b,
+        source: normalizeFrontendFieldSource(b.source, ctx) || b.source,
+      }))
+    : undefined;
+
+  let responseSource = step.responseSource;
+  if (responseSource && typeof responseSource === "object") {
+    const priorSteps = ctx.priorSteps ?? [];
+    const resolvedStepId =
+      resolvePriorFrontendStepId(responseSource.stepId, priorSteps) ??
+      responseSource.stepId;
+    const matchedPrior = resolvedStepId
+      ? priorSteps.find((s) => s.id === resolvedStepId)
+      : undefined;
+    responseSource = {
+      stepId: resolvedStepId || "",
+      ...(responseSource.fieldPath !== undefined
+        ? {
+            fieldPath: normalizePrevResponseFieldPath(
+              responseSource.fieldPath,
+              matchedPrior,
+              ctx,
+            ),
+          }
+        : {}),
+    };
+  }
+
   return {
     ...step,
     ...(matched ? { transformerNodeId: matched.id } : {}),
@@ -490,6 +556,8 @@ export function configureFrontendTransformStep(
       importPath:
         step.functionRef?.importPath || "@workspace/transformers",
     },
+    ...(transformBindings ? { transformBindings } : {}),
+    ...(responseSource ? { responseSource } : {}),
   };
 }
 
@@ -503,9 +571,71 @@ export function configureNotificationStep(
   };
 }
 
+export function configureUpdateQueryParamsStep(
+  step: FrontendActionStepLike,
+  ctx: EnrichFrontendStepContext,
+): FrontendActionStepLike {
+  const queryParamValueSource = normalizeFrontendFieldSource(
+    step.queryParamValueSource,
+    ctx,
+  );
+  const queryParamsUpdates = Array.isArray(step.queryParamsUpdates)
+    ? step.queryParamsUpdates.map((u) => ({
+        ...u,
+        ...(u.valueSource !== undefined
+          ? {
+              valueSource:
+                normalizeFrontendFieldSource(u.valueSource, ctx) || u.valueSource,
+            }
+          : {}),
+      }))
+    : undefined;
+  return {
+    ...step,
+    ...(queryParamValueSource ? { queryParamValueSource } : {}),
+    ...(queryParamsUpdates ? { queryParamsUpdates } : {}),
+  };
+}
+
+export function configureVariableActionStep(
+  step: FrontendActionStepLike,
+  ctx: EnrichFrontendStepContext,
+): FrontendActionStepLike {
+  const variableSource = normalizeFrontendFieldSource(step.variableSource, ctx);
+  return {
+    ...step,
+    ...(variableSource ? { variableSource } : {}),
+  };
+}
+
+export function configureLoopActionStep(
+  step: FrontendActionStepLike,
+  ctx: EnrichFrontendStepContext,
+): FrontendActionStepLike {
+  const loopSource = normalizeFrontendFieldSource(step.loopSource, ctx);
+  return {
+    ...step,
+    ...(loopSource ? { loopSource } : {}),
+  };
+}
+
+export function configureEarlyReturnActionStep(
+  step: FrontendActionStepLike,
+  ctx: EnrichFrontendStepContext,
+): FrontendActionStepLike {
+  const returnValueSource = normalizeFrontendFieldSource(
+    step.returnValueSource,
+    ctx,
+  );
+  return {
+    ...step,
+    ...(returnValueSource ? { returnValueSource } : {}),
+  };
+}
+
 export function configureWebSocketEmitActionStep(
   step: FrontendActionStepLike,
-  ctx: FrontendStepContext,
+  ctx: EnrichFrontendStepContext,
 ): FrontendActionStepLike {
   const wsNodes = ctx.nodes.filter((n) => n.type === "websocket");
   const wsNode =
@@ -532,6 +662,13 @@ export function configureWebSocketEmitActionStep(
     clientEmitters[0] ||
     serverEmitters[0];
 
+  const websocketBindings = Array.isArray(step.websocketBindings)
+    ? step.websocketBindings.map((b) => ({
+        ...b,
+        source: normalizeFrontendFieldSource(b.source, ctx) || b.source,
+      }))
+    : undefined;
+
   return {
     ...step,
     ...(wsNode ? { websocketNodeId: wsNode.id } : {}),
@@ -539,12 +676,13 @@ export function configureWebSocketEmitActionStep(
     ...(matchedEmitter?.name && !step.websocketEmitterName
       ? { websocketEmitterName: matchedEmitter.name }
       : {}),
+    ...(websocketBindings ? { websocketBindings } : {}),
   };
 }
 
 export function configureWebRtcEmitActionStep(
   step: FrontendActionStepLike,
-  ctx: FrontendStepContext,
+  ctx: EnrichFrontendStepContext,
 ): FrontendActionStepLike {
   const rtcNodes = ctx.nodes.filter((n) => n.type === "webrtc");
   const rtcNode =
@@ -571,6 +709,13 @@ export function configureWebRtcEmitActionStep(
     clientEmitters[0] ||
     serverEmitters[0];
 
+  const webrtcBindings = Array.isArray(step.webrtcBindings)
+    ? step.webrtcBindings.map((b) => ({
+        ...b,
+        source: normalizeFrontendFieldSource(b.source, ctx) || b.source,
+      }))
+    : undefined;
+
   return {
     ...step,
     ...(rtcNode ? { webrtcNodeId: rtcNode.id } : {}),
@@ -578,6 +723,7 @@ export function configureWebRtcEmitActionStep(
     ...(matchedEmitter?.name && !step.webrtcEmitterName
       ? { webrtcEmitterName: matchedEmitter.name }
       : {}),
+    ...(webrtcBindings ? { webrtcBindings } : {}),
   };
 }
 

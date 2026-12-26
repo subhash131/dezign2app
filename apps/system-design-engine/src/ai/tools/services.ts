@@ -7,6 +7,7 @@ import {
   generateCanvasId,
   getEndpointInHandle,
   getEndpointOutHandle,
+  getStepValidationIssues,
   getTypeItemOutHandle,
   getWsEmitInHandle,
   WS_NODE_IN_HANDLE,
@@ -81,6 +82,7 @@ const storedBodySchema = z
   .object({
     id: z.string().optional(),
     fields: z.array(storedParamFieldSchema).optional(),
+    rawJson: z.string().optional(),
   })
   .passthrough();
 
@@ -135,7 +137,7 @@ export function extractExistingParams(raw: SnapshotEndpoint[string]): ParamField
 
 export function extractExistingBody(
   raw: SnapshotEndpoint[string],
-): { id?: string; fields?: ParamFieldLike[] } | undefined {
+): { id?: string; fields?: ParamFieldLike[]; rawJson?: string } | undefined {
   const parsed = storedBodySchema.safeParse(raw);
   return parsed.success ? parsed.data : undefined;
 }
@@ -395,19 +397,28 @@ function deduplicateEndpointPipelineSteps(
 function collectPipelineStepWarnings(
   steps: readonly PipelineStepLike[] | undefined,
   nodes: readonly NodeLike[],
+  endpointData?: EndpointDataForBinding,
 ): string[] {
   if (!Array.isArray(steps)) return [];
   const warnings: string[] = [];
-  for (const step of steps) {
-    if (step.type !== "db_operation") continue;
-    const { entity } = resolveDbOperationTargetEntity(step, nodes);
-    if (!entity) {
+  const allSteps = collectEndpointStepsRecursive(steps);
+  for (const step of allSteps) {
+    if (step.type === "db_operation") {
+      const { entity } = resolveDbOperationTargetEntity(step, nodes);
+      if (!entity) {
+        warnings.push(
+          `DB operation step "${step.name || step.outputVariable || "db_operation"}" did not match any SchemaView entity on the canvas.`,
+        );
+      }
+    }
+    const validationIssues = getStepValidationIssues(step, nodes, endpointData);
+    for (const issue of validationIssues) {
       warnings.push(
-        `DB operation step "${step.name || step.outputVariable || "db_operation"}" did not match any SchemaView entity on the canvas.`,
+        `Step "${step.name || step.outputVariable || step.type}": ${issue}`,
       );
     }
   }
-  return warnings;
+  return Array.from(new Set(warnings));
 }
 
 function mergeEndpointDatabaseNodeIds(
@@ -757,6 +768,65 @@ export const upsertServiceEndpointTool = tool(
 
     const existingReqBody = extractExistingBody(existingEp?.requestBody);
     const existingResBody = extractExistingBody(existingEp?.responseBody);
+    const existingErrBody = extractExistingBody(
+      (existingEp as { errorResponseBody?: SnapshotEndpoint[string] } | undefined)?.errorResponseBody,
+    );
+
+    const requestBody =
+      input.requestBodyFields !== undefined || input.requestBodyRawJson !== undefined
+        ? {
+            ...(existingReqBody || {}),
+            id: existingReqBody?.id || generateCanvasId("req"),
+            fields:
+              input.requestBodyFields !== undefined
+                ? mapParams(input.requestBodyFields)
+                : existingReqBody?.fields || [],
+            ...(input.requestBodyRawJson !== undefined
+              ? { rawJson: input.requestBodyRawJson }
+              : existingReqBody?.rawJson !== undefined
+                ? { rawJson: existingReqBody.rawJson }
+                : {}),
+          }
+        : existingReqBody || {
+            id: generateCanvasId("req"),
+            fields: [],
+          };
+
+    const responseBody =
+      input.responseBodyFields !== undefined || input.responseBodyRawJson !== undefined
+        ? {
+            ...(existingResBody || {}),
+            id: existingResBody?.id || generateCanvasId("res"),
+            fields:
+              input.responseBodyFields !== undefined
+                ? mapParams(input.responseBodyFields)
+                : existingResBody?.fields || [],
+            ...(input.responseBodyRawJson !== undefined
+              ? { rawJson: input.responseBodyRawJson }
+              : existingResBody?.rawJson !== undefined
+                ? { rawJson: existingResBody.rawJson }
+                : {}),
+          }
+        : existingResBody || {
+            id: generateCanvasId("res"),
+            fields: [],
+          };
+
+    const errorResponseBody = input.errorResponseBody
+      ? {
+          ...(existingErrBody || {}),
+          id: input.errorResponseBody.id || existingErrBody?.id || generateCanvasId("err"),
+          fields:
+            input.errorResponseBody.fields !== undefined
+              ? mapParams(input.errorResponseBody.fields)
+              : existingErrBody?.fields || [],
+          ...(input.errorResponseBody.rawJson !== undefined
+            ? { rawJson: input.errorResponseBody.rawJson }
+            : existingErrBody?.rawJson !== undefined
+              ? { rawJson: existingErrBody.rawJson }
+              : {}),
+        }
+      : existingErrBody;
 
     const rawEndpointData: EndpointDataForBinding = {
       ...(existingEp ? (() => { const { nodeId: _drop, ...rest } = existingEp; return rest; })() : {}),
@@ -773,7 +843,35 @@ export const upsertServiceEndpointTool = tool(
       requireAuth:
         input.requireAuth ??
         (typeof existingEp?.requireAuth === "boolean" ? existingEp.requireAuth : false),
+      ...(input.authRuleId !== undefined ? { authRuleId: input.authRuleId } : {}),
       ...(input.requiredRoles ? { requiredRoles: input.requiredRoles } : {}),
+      ...(input.requiredScopes ? { requiredScopes: input.requiredScopes } : {}),
+      ...(input.audience !== undefined ? { audience: input.audience } : {}),
+      ...(input.requestBodyMode
+        ? { requestBodyMode: input.requestBodyMode }
+        : input.requestBodyRawJson !== undefined
+          ? { requestBodyMode: "raw_json" as const }
+          : {}),
+      ...(input.responseMode
+        ? { responseMode: input.responseMode }
+        : input.responseBodyRawJson !== undefined
+          ? { responseMode: "raw_json" as const }
+          : {}),
+      ...(input.responseExpression !== undefined
+        ? { responseExpression: input.responseExpression }
+        : {}),
+      ...(input.interServiceProtocol !== undefined
+        ? { interServiceProtocol: input.interServiceProtocol }
+        : {}),
+      ...(input.connectedStorageNodeId !== undefined
+        ? { connectedStorageNodeId: input.connectedStorageNodeId }
+        : {}),
+      ...(input.uploadMaxFileSizeMb !== undefined
+        ? { uploadMaxFileSizeMb: input.uploadMaxFileSizeMb }
+        : {}),
+      ...(input.uploadAcceptedMimeTypes !== undefined
+        ? { uploadAcceptedMimeTypes: input.uploadAcceptedMimeTypes }
+        : {}),
       headers: input.headers ? mapParams(input.headers) : extractExistingParams(existingEp?.headers),
       pathParams: input.pathParams
         ? mapParams(input.pathParams)
@@ -781,24 +879,9 @@ export const upsertServiceEndpointTool = tool(
       queryParams: input.queryParams
         ? mapParams(input.queryParams)
         : extractExistingParams(existingEp?.queryParams),
-      requestBody: input.requestBodyFields
-        ? {
-          id: existingReqBody?.id || generateCanvasId("req"),
-          fields: mapParams(input.requestBodyFields),
-        }
-        : existingReqBody || {
-          id: generateCanvasId("req"),
-          fields: [],
-        },
-      responseBody: input.responseBodyFields
-        ? {
-          id: existingResBody?.id || generateCanvasId("res"),
-          fields: mapParams(input.responseBodyFields),
-        }
-        : existingResBody || {
-          id: generateCanvasId("res"),
-          fields: [],
-        },
+      requestBody,
+      responseBody,
+      ...(errorResponseBody ? { errorResponseBody } : {}),
       pipelineSteps,
     };
 
@@ -822,7 +905,7 @@ export const upsertServiceEndpointTool = tool(
     const savedSteps = Array.isArray(endpointData.pipelineSteps)
       ? endpointData.pipelineSteps
       : [];
-    const warnings = collectPipelineStepWarnings(savedSteps, nodes);
+    const warnings = collectPipelineStepWarnings(savedSteps, nodes, endpointData);
 
     return JSON.stringify({
       ok: true,
@@ -934,7 +1017,7 @@ export const upsertEndpointPipelineStepsTool = tool(
     const savedSteps = Array.isArray(endpointData.pipelineSteps)
       ? endpointData.pipelineSteps
       : [];
-    const warnings = collectPipelineStepWarnings(savedSteps, nodes);
+    const warnings = collectPipelineStepWarnings(savedSteps, nodes, endpointData);
 
     return JSON.stringify({
       ok: true,

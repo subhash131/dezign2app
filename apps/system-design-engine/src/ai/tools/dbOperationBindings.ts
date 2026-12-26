@@ -1,5 +1,6 @@
 import {
   generateCanvasId,
+  getPriorStepDeclaredOutputPaths,
   resolveDbHelperImportPath,
   toPascalCase,
   toSqlIdentifier,
@@ -708,6 +709,35 @@ export function enrichEndpointDbOperationSteps<T extends EndpointDataForBinding>
               mappedBindings.push({
                 argName: arg.name,
                 source: { kind: "req_body", field: bodyMatch },
+              });
+              continue;
+            }
+
+            let matchedPriorOutput: { stepId: string; field: string } | undefined;
+            const argNormForPrior = normalizeIdentifier(arg.name);
+            for (let i = priorSteps.length - 1; i >= 0; i--) {
+              const p = priorSteps[i]!;
+              if (p.enabled === false || !p.id) continue;
+              const declared = getPriorStepDeclaredOutputPaths(
+                p as unknown as PipelineStepDraft,
+                nodes,
+              );
+              const matchedField = declared.paths.find(
+                (dp) => normalizeIdentifier(dp.path) === argNormForPrior,
+              );
+              if (matchedField) {
+                matchedPriorOutput = { stepId: p.id, field: matchedField.path };
+                break;
+              }
+            }
+            if (matchedPriorOutput) {
+              mappedBindings.push({
+                argName: arg.name,
+                source: {
+                  kind: "step_output",
+                  stepId: matchedPriorOutput.stepId,
+                  field: matchedPriorOutput.field,
+                },
               });
               continue;
             }

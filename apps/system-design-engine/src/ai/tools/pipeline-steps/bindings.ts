@@ -1,16 +1,17 @@
-import { generateCanvasId } from "@workspace/canvas";
+import {
+  generateCanvasId,
+  getPriorStepDeclaredOutputPaths,
+  type PipelineStepDraft,
+} from "@workspace/canvas";
 import type {
   EndpointDataForBinding,
-  EntityColumnLike,
   NodeLike,
   ParamFieldLike,
   PipelineStepLike,
+  SourceRefLike,
   StepInputBindingLike,
 } from "@workspace/types";
-import {
-  normalizeIdentifier,
-  resolveDbOperationTargetEntity,
-} from "../dbOperationBindings";
+import { normalizeIdentifier } from "../dbOperationBindings";
 
 export const DATA_PRODUCING_STEP_TYPES = new Set([
   "db_operation",
@@ -199,6 +200,35 @@ export function autoMapArgsForStep(
       continue;
     }
 
+    let matchedPriorStep: { stepId: string; field: string } | undefined;
+    for (let i = priorSteps.length - 1; i >= 0; i--) {
+      const candidate = priorSteps[i]!;
+      if (candidate.enabled === false || !candidate.id) continue;
+      if (
+        !DATA_PRODUCING_STEP_TYPES.has(candidate.type) &&
+        candidate.type !== "auth_verify"
+      ) {
+        continue;
+      }
+      const outFields = getPriorStepOutputFields(candidate, nodes);
+      const found = outFields.find((f) => normalizeIdentifier(f) === argNorm);
+      if (found) {
+        matchedPriorStep = { stepId: candidate.id, field: found };
+        break;
+      }
+    }
+    if (matchedPriorStep) {
+      mapped.push({
+        argName: arg.name,
+        source: {
+          kind: "step_output",
+          stepId: matchedPriorStep.stepId,
+          field: matchedPriorStep.field,
+        },
+      });
+      continue;
+    }
+
     if (
       (endpointData.requireAuth || hasAuthNode) &&
       (argNorm === "userid" ||
@@ -224,58 +254,15 @@ export function autoMapArgsForStep(
   return mapped;
 }
 
-const AUTH_VERIFY_OUTPUT_FIELDS = [
-  "id",
-  "userId",
-  "email",
-  "name",
-  "username",
-  "role",
-  "activeOrganizationId",
-  "orgRole",
-] as const;
-
 export function getPriorStepOutputFields(
   priorStep: PipelineStepLike,
   nodes: readonly NodeLike[],
 ): string[] {
-  const fields: string[] = [];
-  const pushField = (f?: string) => {
-    const trimmed = f?.trim();
-    if (trimmed && !fields.includes(trimmed)) fields.push(trimmed);
-  };
-
-  const outputSchema = priorStep.outputSchema as
-    | Array<{ name?: string }>
-    | undefined;
-  if (Array.isArray(outputSchema)) {
-    for (const f of outputSchema) pushField(f?.name);
-  }
-
-  if (priorStep.type === "auth_verify") {
-    for (const f of AUTH_VERIFY_OUTPUT_FIELDS) pushField(f);
-  }
-
-  if (priorStep.type === "db_operation") {
-    const { entity } = resolveDbOperationTargetEntity(priorStep, nodes);
-    const cols = entity?.data?.columns as EntityColumnLike[] | undefined;
-    if (Array.isArray(cols)) {
-      for (const c of cols) pushField(c?.name);
-    }
-  }
-
-  if (priorStep.type === "transform") {
-    const returnSchema = (
-      priorStep.functionRef as
-        | { returnSchema?: Array<{ name?: string }> }
-        | undefined
-    )?.returnSchema;
-    if (Array.isArray(returnSchema)) {
-      for (const f of returnSchema) pushField(f?.name);
-    }
-  }
-
-  return fields;
+  const declared = getPriorStepDeclaredOutputPaths(
+    priorStep as unknown as PipelineStepDraft,
+    nodes,
+  );
+  return declared.paths.map((p) => p.path);
 }
 
 function normalizeStepOutputField(
@@ -334,16 +321,45 @@ function normalizeStepOutputField(
   return findMatchingOutputField(trimmed) || trimmed;
 }
 
-export function resolveStepInputBindings(
-  step: PipelineStepLike,
+export function resolveSourceRefStepId(
+  src: SourceRefLike | undefined,
+  priorSteps: readonly PipelineStepLike[],
+  legacyIdMap: ReadonlyMap<string, string>,
+  nodes: readonly NodeLike[] = [],
+  argName?: string,
+): SourceRefLike | undefined {
+  if (!src || src.kind !== "step_output") return src;
+  const resolvedStepId = resolvePriorStepId(src.stepId, priorSteps, legacyIdMap);
+  if (!resolvedStepId) {
+    return {
+      ...src,
+      stepId: "",
+    };
+  }
+  const targetStep = priorSteps.find((s) => s.id === resolvedStepId);
+  const normalizedField = targetStep
+    ? normalizeStepOutputField(argName, src.field, targetStep, nodes)
+    : (src.field ?? "");
+  return {
+    ...src,
+    stepId: resolvedStepId,
+    field: normalizedField,
+  };
+}
+
+export function resolveBindingList(
+  rawBindings: unknown,
+  stepType: string,
   priorSteps: readonly PipelineStepLike[],
   legacyIdMap: ReadonlyMap<string, string>,
   nodes: readonly NodeLike[],
 ): StepInputBindingLike[] {
-  const rawBindings = Array.isArray(step.inputBindings) ? step.inputBindings : [];
+  const list = Array.isArray(rawBindings)
+    ? (rawBindings as StepInputBindingLike[])
+    : [];
   const lastDataStep = findLastDataStep(priorSteps);
 
-  return rawBindings.map((b) => {
+  return list.map((b) => {
     if (b.source?.kind !== "step_output") return b;
     const resolvedStepId = resolvePriorStepId(
       b.source.stepId,
@@ -366,12 +382,12 @@ export function resolveStepInputBindings(
     }
 
     if (
-      (step.type === "return_response" ||
-        step.type === "early_return" ||
-        step.type === "sse" ||
-        step.type === "webhook_push" ||
-        step.type === "websocket_emit" ||
-        step.type === "webrtc_emit") &&
+      (stepType === "return_response" ||
+        stepType === "early_return" ||
+        stepType === "sse" ||
+        stepType === "webhook_push" ||
+        stepType === "websocket_emit" ||
+        stepType === "webrtc_emit") &&
       isWholeObjectArgName(b.argName) &&
       lastDataStep?.id
     ) {
@@ -399,6 +415,21 @@ export function resolveStepInputBindings(
       },
     };
   });
+}
+
+export function resolveStepInputBindings(
+  step: PipelineStepLike,
+  priorSteps: readonly PipelineStepLike[],
+  legacyIdMap: ReadonlyMap<string, string>,
+  nodes: readonly NodeLike[],
+): StepInputBindingLike[] {
+  return resolveBindingList(
+    step.inputBindings,
+    step.type,
+    priorSteps,
+    legacyIdMap,
+    nodes,
+  );
 }
 
 export function findMatchingEndpointSource(

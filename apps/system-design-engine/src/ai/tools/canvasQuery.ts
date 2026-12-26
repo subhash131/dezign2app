@@ -1,10 +1,13 @@
 import { tool } from "@langchain/core/tools";
 import {
+  getEndpointPipelineValidationIssues,
+  getNodePipelineValidationIssues,
   getWebPageActionOutHandle,
   type BackendEdgeType,
   type BackendNodeData,
   type BackendNodeType,
   type CanvasElements,
+  type Endpoint,
   type NodeLike,
   type PageSection,
   type RawEndpointRecord,
@@ -22,8 +25,10 @@ import {
 import { resolveHandleLabel } from "../../graph/engine/formatters";
 import { buildGraph } from "../../graph/engine/builder";
 import { fetchStudioSummaryBlock } from "./gateway-and-auth/web-page/studioHelpers";
+import { collectActionStepMappingWarnings } from "./gateway-and-auth/web-page/sectionInputNormalization";
 import {
   fetchAndFormatWebPageSlice,
+  hydrateSnapshotWebPagesById,
   hydrateTargetedWebPagesInSnapshot,
   type WebPageToolSliceType,
 } from "./gateway-and-auth/web-page/webPageReadHelpers";
@@ -458,7 +463,7 @@ export function formatWebPageSectionTraversal(
       : [];
     if (page.data?.websocketEnabled || wsListeners.length > 0) {
       lines.push(
-        `  websocketListeners: ${wsListeners.length > 0 ? wsListeners.map((l) => String(l.eventName || l.name || l.id || "ws")).join(", ") : "(enabled, none)"}`,
+        `  websocketEnabled=${Boolean(page.data?.websocketEnabled)}, websocketListeners: ${wsListeners.length > 0 ? wsListeners.map((l) => String(l.eventName || l.name || l.id || "ws")).join(", ") : "none"}`,
       );
     }
     const rtcListeners = Array.isArray(page.data?.webrtcListeners)
@@ -466,7 +471,7 @@ export function formatWebPageSectionTraversal(
       : [];
     if (page.data?.webrtcEnabled || rtcListeners.length > 0) {
       lines.push(
-        `  webrtcListeners: ${rtcListeners.length > 0 ? rtcListeners.map((l) => String(l.eventName || l.name || l.id || "rtc")).join(", ") : "(enabled, none)"}`,
+        `  webrtcEnabled=${Boolean(page.data?.webrtcEnabled)}, webrtcListeners: ${rtcListeners.length > 0 ? rtcListeners.map((l) => String(l.eventName || l.name || l.id || "rtc")).join(", ") : "none"}`,
       );
     }
     if (page.data?.unmountCleanup && typeof page.data.unmountCleanup === "object") {
@@ -1426,6 +1431,13 @@ function createWebPageSliceTool(params: {
         cache: state.webPageSliceCache,
         revision,
         onHydrated,
+        allNodes: snapshot.rawNodes.map((n) => ({
+          id: n.nodeId,
+          type: n.type,
+          position: n.position,
+          data: n.data || {},
+        })),
+        endpoints: snapshot.endpoints as unknown as Endpoint[],
         filter: {
           sectionId: input.sectionId,
           sectionNames: input.sectionNames,
@@ -1487,8 +1499,247 @@ export const WEBPAGE_SLICE_QUERY_TOOLS = [
   getWebPageRealtimeTool,
 ];
 
+export const auditCanvasErrorsSchema = z.object({
+  nodeIds: z
+    .array(z.string())
+    .optional()
+    .describe("Optional node IDs to filter reported errors to specific nodes."),
+  categories: z
+    .array(z.enum(["backend_pipeline", "frontend_webpage", "architecture_wiring", "tests"]))
+    .optional()
+    .describe("Optional error categories to include (defaults to all)."),
+  hydrateWebPages: z
+    .boolean()
+    .optional()
+    .describe("Hydrate WebPage slices from Convex before validating actions/hooks/components (default true)."),
+});
+
+export const auditCanvasErrorsTool = tool(
+  async (input, config) => {
+    const { state, snapshot } = await resolveFreshSnapshotWithState(config);
+    const requestedIds = new Set(
+      (input.nodeIds ?? []).map(unwrapRawNodeId).filter(Boolean),
+    );
+    const filterByNode = requestedIds.size > 0;
+    const allowedCategories = input.categories?.length
+      ? new Set(input.categories)
+      : new Set(["backend_pipeline", "frontend_webpage", "architecture_wiring", "tests"]);
+
+    const convexClient = state.convexUrl ? getConvexClient(state) : null;
+    const shouldHydrate = input.hydrateWebPages !== false;
+    const webPageIdsToHydrate = new Set(
+      snapshot.rawNodes
+        .filter((n) => n.type === "webPage" && (!filterByNode || requestedIds.has(n.nodeId)))
+        .map((n) => n.nodeId),
+    );
+    const hydratedSnapshot =
+      shouldHydrate && convexClient && webPageIdsToHydrate.size > 0
+        ? await hydrateSnapshotWebPagesById({
+            convex: convexClient,
+            projectId: state.projectId,
+            snapshot,
+            targetNodeIds: webPageIdsToHydrate,
+          })
+        : snapshot;
+
+    const validationNodes = hydratedSnapshot.rawNodes.map((n) => ({
+      id: n.nodeId,
+      type: n.type,
+      position: n.position,
+      data: n.data || {},
+    }));
+    const validationEdges = hydratedSnapshot.rawEdges.map((e) => ({
+      id: e.edgeId,
+      edgeId: e.edgeId,
+      source: e.source,
+      target: e.target,
+      type: e.type,
+      sourceHandle: e.sourceHandle,
+      targetHandle: e.targetHandle,
+    }));
+
+    const nodeErrorMap = new Map<string, Set<string>>();
+    const nodeMetaMap = new Map<string, { label: string; type: string }>();
+    for (const n of hydratedSnapshot.rawNodes) {
+      nodeMetaMap.set(n.nodeId, {
+        label: String(n.data?.label || n.data?.route || n.nodeId),
+        type: String(n.type || "unknown"),
+      });
+    }
+    const canvasWideErrors = new Set<string>();
+    const testErrors: Array<{
+      testCaseId: string;
+      name: string;
+      targetNodeId?: string;
+      lastError: string;
+    }> = [];
+
+    const addNodeError = (nodeId: string, msg: string) => {
+      if (filterByNode && !requestedIds.has(nodeId)) return;
+      let set = nodeErrorMap.get(nodeId);
+      if (!set) {
+        set = new Set<string>();
+        nodeErrorMap.set(nodeId, set);
+      }
+      set.add(msg);
+    };
+
+    // 1. UI-parity per-node & per-endpoint pipeline checks
+    if (allowedCategories.has("backend_pipeline")) {
+      for (const n of hydratedSnapshot.rawNodes) {
+        if (filterByNode && !requestedIds.has(n.nodeId)) continue;
+        const issues = getNodePipelineValidationIssues(
+          n.nodeId,
+          validationNodes,
+          validationEdges,
+          hydratedSnapshot.endpoints,
+          hydratedSnapshot.events,
+        );
+        for (const msg of issues) {
+          addNodeError(n.nodeId, msg);
+        }
+        // Also ensure disconnected/per-endpoint issues are visible on compute nodes
+        if (n.type === "service" || n.type === "serverless" || n.type === "api_gateway") {
+          for (const ep of hydratedSnapshot.endpoints.filter((e) => e.nodeId === n.nodeId)) {
+            for (const msg of getEndpointPipelineValidationIssues(
+              ep,
+              n.nodeId,
+              validationNodes,
+              validationEdges,
+            )) {
+              addNodeError(n.nodeId, `${ep.type || ""} ${ep.name || ep.id}: ${msg}`);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Frontend WebPage action/binding checks
+    if (allowedCategories.has("frontend_webpage")) {
+      for (const page of hydratedSnapshot.rawNodes.filter((n) => n.type === "webPage")) {
+        if (filterByNode && !requestedIds.has(page.nodeId)) continue;
+        const sections = Array.isArray(page.data?.sections)
+          ? (page.data.sections as Array<{
+              id?: string;
+              name?: string;
+              actions?: Array<{ id?: string; name?: string; actionSteps?: unknown[] }>;
+            }>)
+          : [];
+        for (const sec of sections) {
+          for (const w of collectActionStepMappingWarnings({
+            actions: sec.actions || [],
+            sectionId: sec.id,
+            sectionName: sec.name,
+            nodes: validationNodes,
+            endpoints: hydratedSnapshot.endpoints as unknown as Endpoint[],
+          })) {
+            addNodeError(page.nodeId, w);
+          }
+        }
+      }
+    }
+
+    // 3. Full canvas architectural & invariant audit
+    if (
+      allowedCategories.has("architecture_wiring") ||
+      allowedCategories.has("frontend_webpage") ||
+      allowedCategories.has("backend_pipeline")
+    ) {
+      const { auditCanvasInvariants } = await import("../agent/nodes/audit");
+      const invariantWarnings = auditCanvasInvariants(hydratedSnapshot);
+      const nodeIdsSorted = Array.from(nodeMetaMap.keys()).sort((a, b) => b.length - a.length);
+      for (const w of invariantWarnings) {
+        const isBackendMsg =
+          w.includes("db_operation") ||
+          w.includes("endpoint") ||
+          w.includes("Service ") ||
+          w.includes("email_send") ||
+          w.includes("Global transformer");
+        const isWebPageMsg =
+          w.includes("WebPage ") ||
+          w.includes("WebApp ") ||
+          w.includes("HookNode") ||
+          w.includes("action ") ||
+          w.includes("componentBinding") ||
+          w.includes("localHooks");
+        if (isBackendMsg && !allowedCategories.has("backend_pipeline") && !allowedCategories.has("architecture_wiring")) {
+          continue;
+        }
+        if (isWebPageMsg && !allowedCategories.has("frontend_webpage") && !allowedCategories.has("architecture_wiring")) {
+          continue;
+        }
+
+        const matchedId = nodeIdsSorted.find((id) => w.includes(`"${id}"`) || w.includes(`\`${id}\``) || w.includes(id));
+        if (matchedId) {
+          addNodeError(matchedId, w);
+        } else if (!filterByNode && allowedCategories.has("architecture_wiring")) {
+          canvasWideErrors.add(w);
+        }
+      }
+    }
+
+    // 4. Stored test case failure diagnostics
+    if (allowedCategories.has("tests")) {
+      for (const tc of hydratedSnapshot.testCases || []) {
+        if (!tc.lastError) continue;
+        if (filterByNode && (!tc.targetNodeId || !requestedIds.has(tc.targetNodeId))) {
+          continue;
+        }
+        testErrors.push({
+          testCaseId: tc.id,
+          name: tc.name || tc.label || tc.id,
+          ...(tc.targetNodeId ? { targetNodeId: tc.targetNodeId } : {}),
+          lastError: tc.lastError,
+        });
+        if (tc.targetNodeId) {
+          addNodeError(tc.targetNodeId, `Test "${tc.name || tc.id}" failed: ${tc.lastError}`);
+        }
+      }
+    }
+
+    const byNode = Array.from(nodeErrorMap.entries()).map(([nodeId, errs]) => {
+      const meta = nodeMetaMap.get(nodeId);
+      return {
+        nodeId,
+        label: meta?.label || nodeId,
+        type: meta?.type || "unknown",
+        errors: Array.from(errs),
+      };
+    });
+
+    const nodeErrorCount = byNode.reduce((sum, n) => sum + n.errors.length, 0);
+    const totalErrors = nodeErrorCount + canvasWideErrors.size;
+
+    return JSON.stringify(
+      {
+        ok: true,
+        totalErrors,
+        summary:
+          totalErrors === 0
+            ? "No validation or pipeline errors detected on the canvas."
+            : `Found ${totalErrors} error(s) across ${byNode.length} node(s)${canvasWideErrors.size > 0 ? ` and ${canvasWideErrors.size} canvas-wide issue(s)` : ""}.`,
+        ...(filterByNode ? { filteredNodeIds: Array.from(requestedIds) } : {}),
+        byNode,
+        ...(canvasWideErrors.size > 0
+          ? { canvasWideErrors: Array.from(canvasWideErrors) }
+          : {}),
+        ...(testErrors.length > 0 ? { testErrors } : {}),
+      },
+      null,
+      2,
+    );
+  },
+  {
+    name: "audit_canvas_errors",
+    description:
+      "Inspect all validation, pipeline, binding, WebPage action, architectural wiring, and test failure errors across the live canvas (or specific `nodeIds`). Available to both engine agents and MCP clients.",
+    schema: auditCanvasErrorsSchema,
+  },
+);
+
 export const CANVAS_QUERY_TOOLS = [
   queryCanvasNodesTool,
   getNodeDetailsTool,
   traverseCanvasGraphTool,
+  auditCanvasErrorsTool,
 ];

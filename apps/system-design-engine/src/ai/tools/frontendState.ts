@@ -38,8 +38,10 @@ import {
   applyConnectionWithEffects,
   mergeNamedItemsByIdOrName,
   resolveCustomTypeRef,
+  resolveStateVariableTypeAndRef,
   resolveToolContext,
   snapshotToCanvasRecords,
+  UNTYPED_GENERIC_STATE_TYPES,
   type CanvasNodeRecord,
 } from "./shared";
 
@@ -105,17 +107,28 @@ export const upsertStateStoreTool = tool(
           actionType: a.actionType === "stream" ? "custom" : a.actionType,
         }))
       : [];
+    const untypedFieldWarnings: string[] = [];
     const mergedFields = mergeNamedItemsByIdOrName(existingFields, input.fields).map((f) => {
-      const resolvedType = resolveCustomTypeRef(
-        f.type,
+      const resolvedType = resolveStateVariableTypeAndRef({
+        name: f.name,
+        rawType: f.type,
+        isArray: f.isArray,
         nodes,
-        f.customTypeId,
-        "customTypeGroupId" in f && typeof f.customTypeGroupId === "string"
-          ? f.customTypeGroupId
-          : undefined,
-      );
+        explicitCustomTypeId: f.customTypeId,
+        explicitCustomTypeGroupId:
+          "customTypeGroupId" in f && typeof f.customTypeGroupId === "string"
+            ? f.customTypeGroupId
+            : undefined,
+      });
+      if (resolvedType.isUntyped) {
+        untypedFieldWarnings.push(
+          `StateStore field "${f.name}" uses untyped "${resolvedType.type}". Select an existing TypesNode / DB entity type (customTypeId: "type-entity-<id>") or create a concrete interface via upsert_types_node.`,
+        );
+      }
       return {
         ...f,
+        type: resolvedType.type,
+        isArray: resolvedType.isArray,
         ...(resolvedType.customTypeId ? { customTypeId: resolvedType.customTypeId } : {}),
         ...(resolvedType.customTypeGroupId
           ? { customTypeGroupId: resolvedType.customTypeGroupId }
@@ -199,6 +212,7 @@ export const upsertStateStoreTool = tool(
         outHandle: getStateStoreFieldOutHandle(f.id),
       })),
       bindings: bindingResults,
+      ...(untypedFieldWarnings.length > 0 ? { warnings: untypedFieldWarnings } : {}),
     });
   },
   {
@@ -216,7 +230,12 @@ export const upsertStateStoreTool = tool(
         z.object({
           id: z.string().optional(),
           name: z.string(),
-          type: z.string().default("string"),
+          type: z
+            .string()
+            .default("string")
+            .describe(
+              "Concrete TypeScript type (e.g. 'string', 'boolean', 'Channel[]', 'User'). NEVER use 'any', 'any[]', 'unknown', 'object', or 'array' — select an existing TypesNode / DB entity type or create one via upsert_types_node first.",
+            ),
           isArray: z.boolean().optional(),
           required: z.boolean().optional(),
           defaultValue: z.any().optional(),

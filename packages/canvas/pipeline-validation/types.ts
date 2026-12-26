@@ -48,3 +48,13 @@ export interface DeclaredSchemaPath {
   path: string;
   isObjectContainer?: boolean;
 }
+
+export interface ValidationEdgeLike {
+  id?: string;
+  edgeId?: string;
+  source?: string;
+  target?: string;
+  type?: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+}

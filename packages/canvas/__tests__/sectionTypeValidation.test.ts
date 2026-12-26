@@ -1,13 +1,14 @@
 import { describe, it, expect } from "vitest";
 import {
   buildCustomTypeMap,
+  getActionStepTypeMismatches,
   getDefaultInitialValueForType,
   getHookInitialValueError,
   getWebPageSectionTypeMismatches,
   getWebPageTypeMismatches,
   validateHookInitialValue,
 } from "../sectionTypeValidation";
-import type { BackendNode, CustomTypeItem, PageSection } from "../types";
+import type { BackendNode, CustomTypeItem, Endpoint, PageSection } from "../types";
 
 const accountCustomType: CustomTypeItem = {
   id: "type-account",
@@ -214,5 +215,194 @@ describe("Hook initial-value type validation", () => {
         customTypeMap,
       ),
     ).not.toBeNull();
+  });
+});
+
+describe("Frontend actionSteps contract and prev_response validation", () => {
+  const endpoints: Array<Endpoint & { nodeId?: string }> = [
+    {
+      id: "ep-create-order",
+      nodeId: "svc-orders",
+      name: "/orders/:orgId",
+      type: "POST",
+      pathParams: [{ id: "pp-1", name: "orgId", type: "string", required: true }],
+      queryParams: [{ id: "qp-1", name: "dryRun", type: "boolean", required: false }],
+      requestBody: {
+        id: "rb-1",
+        fields: [
+          { id: "bf-1", name: "title", type: "string", required: true },
+          { id: "bf-2", name: "amount", type: "number", required: true },
+        ],
+      },
+      responseBody: {
+        id: "resb-1",
+        fields: [
+          { id: "rf-1", name: "orderId", type: "string", required: true },
+          { id: "rf-2", name: "uploadUrl", type: "string", required: true },
+        ],
+      },
+    },
+  ];
+
+  const serviceNode: BackendNode = {
+    id: "svc-orders",
+    type: "service",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
+    data: {
+      label: "Orders Service",
+      endpoints,
+    },
+  };
+
+  const transformerNode: BackendNode = {
+    id: "tr-normalize",
+    type: "transformer",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a1",
+    data: {
+      label: "NormalizeOrder",
+      functionName: "normalizeOrder",
+      returnSchema: [{ id: "r1", name: "normalizedId", type: "string", required: true }],
+    },
+  };
+
+  it("validates valid requestBindings and prev_response mappings with zero mismatches", () => {
+    const mismatches = getActionStepTypeMismatches(
+      [
+        {
+          id: "astep-api",
+          order: 1,
+          type: "api_call",
+          serviceNodeId: "svc-orders",
+          endpointId: "ep-create-order",
+          requestBindings: [
+            {
+              id: "b1",
+              slot: "path_param",
+              targetField: "orgId",
+              source: { kind: "route_param", paramName: "orgId" },
+            },
+            {
+              id: "b2",
+              slot: "query_param",
+              targetField: "dryRun",
+              source: { kind: "literal", value: "false" },
+            },
+            {
+              id: "b3",
+              slot: "body",
+              targetField: "title",
+              source: { kind: "state_var", sourceType: "local", stateKey: "title" },
+            },
+          ],
+        },
+        {
+          id: "astep-put",
+          order: 2,
+          type: "storage_put",
+          presignedUrlSource: { stepId: "astep-api", fieldPath: "uploadUrl" },
+        },
+        {
+          id: "astep-tr",
+          order: 3,
+          type: "transform",
+          transformerNodeId: "tr-normalize",
+          transformBindings: [
+            {
+              argName: "id",
+              source: { kind: "prev_response", stepId: "astep-api", fieldPath: "orderId" },
+            },
+          ],
+        },
+        {
+          id: "astep-var",
+          order: 4,
+          type: "variable",
+          outputVariable: "finalId",
+          variableSource: {
+            kind: "prev_response",
+            stepId: "astep-tr",
+            fieldPath: "normalizedId",
+          },
+        },
+      ],
+      [serviceNode, transformerNode],
+      { sectionId: "sec-1", sectionName: "Orders", actionName: "submitOrder", endpoints },
+    );
+
+    expect(mismatches).toEqual([]);
+  });
+
+  it("flags nonexistent requestBindings fields, missing path params, and nonexistent prev_response step/fields", () => {
+    const mismatches = getActionStepTypeMismatches(
+      [
+        {
+          id: "astep-api",
+          order: 1,
+          type: "api_call",
+          serviceNodeId: "svc-orders",
+          endpointId: "ep-create-order",
+          requestBindings: [
+            {
+              id: "b-bad-query",
+              slot: "query_param",
+              targetField: "nonexistentQuery",
+              source: { kind: "literal", value: "1" },
+            },
+            {
+              id: "b-bad-body",
+              slot: "body",
+              targetField: "ghostBodyField",
+              source: { kind: "literal", value: "abc" },
+            },
+          ],
+        },
+        {
+          id: "astep-var-bad-field",
+          order: 2,
+          type: "variable",
+          outputVariable: "badVar",
+          variableSource: {
+            kind: "prev_response",
+            stepId: "astep-api",
+            fieldPath: "doesNotExist",
+          },
+        },
+        {
+          id: "astep-loop",
+          order: 3,
+          type: "loop",
+          loopKind: "for_each",
+          loopSource: {
+            kind: "prev_response",
+            stepId: "missing-step-id",
+            fieldPath: "items",
+          },
+          loopSteps: [
+            {
+              id: "astep-nested",
+              order: 1,
+              type: "early_return",
+              returnValueSource: {
+                kind: "prev_response",
+                stepId: "astep-api",
+                fieldPath: "missingNestedField",
+              },
+            },
+          ],
+        },
+      ],
+      [serviceNode],
+      { sectionId: "sec-1", sectionName: "Orders", actionName: "submitOrder", endpoints },
+    );
+
+    const messages = mismatches.map((m) => m.message);
+    expect(messages.some((m) => m.includes('missing required path param "orgId"'))).toBe(true);
+    expect(messages.some((m) => m.includes('query param "nonexistentQuery"'))).toBe(true);
+    expect(messages.some((m) => m.includes('request body field "ghostBodyField"'))).toBe(true);
+    expect(messages.some((m) => m.includes('field "doesNotExist"'))).toBe(true);
+    expect(messages.some((m) => m.includes('missing prior step "missing-step-id"'))).toBe(true);
+    expect(messages.some((m) => m.includes('field "missingNestedField"'))).toBe(true);
   });
 });

@@ -152,7 +152,7 @@ const VALID_TRIGGER_EVENT_RE =
   /^(?:click|submit|change|input|onMount|unmount|effect|interval|paramChange|visibilityChange|beforeUnload|focus|blur|hover|drag|dblclick|keydown|keyup|mouseenter|mouseleave|navigateToPage|sse|websocket|webrtc|polling)$/i;
 
 const KNOWN_FORM_CONTROL_COMPONENT_RE =
-  /^(?:input|textarea|password|select|checkbox|switch|radio|button|submit|form|card|field|label|alert|badge|link|separator|text|heading|avatar|tabs|dialog|modal|drawer|toast)$/i;
+  /^(?:input|input-group(?:-(?:input|textarea|addon|button|text))?|textarea|password|select|checkbox|switch|radio|button|submit|form|card|field|label|alert|badge|link|separator|text|heading|avatar|tabs|dialog|modal|drawer|toast)$/i;
 
 /**
  * Validates auth page sections for duplicate auth operations, incomplete `auth` steps

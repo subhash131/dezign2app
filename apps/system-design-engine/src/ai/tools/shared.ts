@@ -784,6 +784,193 @@ export function resolveCustomTypeRef(
   return {};
 }
 
+export const UNTYPED_GENERIC_STATE_TYPES = new Set([
+  "",
+  "any",
+  "any[]",
+  "unknown",
+  "unknown[]",
+  "object",
+  "object[]",
+  "array",
+]);
+
+function toPascalTypeName(raw: string): string {
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_]+/g, " ");
+  return cleaned
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join("");
+}
+
+/**
+ * Resolves a state variable's TypeScript type and `customTypeId`.
+ * When the caller supplies an untyped generic (`any`, `any[]`, `unknown[]`, `object`, `array`),
+ * infers a concrete type from matching `TypesNode` items or auto-generated DB `entity` schemas,
+ * and flags `isUntyped: true` if no concrete type could be resolved.
+ */
+export function resolveStateVariableTypeAndRef(params: {
+  name: string;
+  rawType: string | undefined;
+  isArray?: boolean;
+  nodes: readonly NodeLike[];
+  explicitCustomTypeId?: string;
+  explicitCustomTypeGroupId?: string;
+}): {
+  type: string;
+  isArray: boolean;
+  customTypeId?: string;
+  customTypeGroupId?: string;
+  isUntyped: boolean;
+} {
+  const rawTrimmed = (params.rawType || "").trim();
+  const rawLower = rawTrimmed.toLowerCase();
+  const wantsArray = Boolean(
+    params.isArray || rawTrimmed.endsWith("[]") || rawLower === "array",
+  );
+
+  if (!UNTYPED_GENERIC_STATE_TYPES.has(rawLower)) {
+    const resolved = resolveCustomTypeRef(
+      rawTrimmed,
+      params.nodes,
+      params.explicitCustomTypeId,
+      params.explicitCustomTypeGroupId,
+    );
+    return {
+      type: rawTrimmed,
+      isArray: wantsArray,
+      ...(resolved.customTypeId ? { customTypeId: resolved.customTypeId } : {}),
+      ...(resolved.customTypeGroupId
+        ? { customTypeGroupId: resolved.customTypeGroupId }
+        : {}),
+      isUntyped: false,
+    };
+  }
+
+  // 1. If explicitCustomTypeId was provided alongside an untyped string, resolve its name
+  if (params.explicitCustomTypeId) {
+    for (const node of params.nodes) {
+      if (node.type !== "types") continue;
+      const types = Array.isArray(node.data?.types)
+        ? (node.data.types as Array<{ id?: string; name?: string }>)
+        : [];
+      const hit = types.find((t) => t.id === params.explicitCustomTypeId);
+      if (hit?.name) {
+        const typeStr = wantsArray && !hit.name.endsWith("[]") ? `${hit.name}[]` : hit.name;
+        return {
+          type: typeStr,
+          isArray: wantsArray,
+          customTypeId: hit.id,
+          customTypeGroupId: params.explicitCustomTypeGroupId || node.id,
+          isUntyped: false,
+        };
+      }
+    }
+    if (params.explicitCustomTypeId.startsWith("type-entity-")) {
+      const entityId = params.explicitCustomTypeId.slice("type-entity-".length);
+      const ent = params.nodes.find((n) => n.id === entityId);
+      const rawName = String(ent?.data?.label || ent?.data?.tableName || "").trim();
+      if (rawName) {
+        const pascal = toPascalTypeName(rawName) || rawName;
+        return {
+          type: wantsArray ? `${pascal}[]` : pascal,
+          isArray: wantsArray,
+          customTypeId: params.explicitCustomTypeId,
+          isUntyped: false,
+        };
+      }
+    }
+  }
+
+  // 2. Infer from variable name against TypesNode items and DB entity nodes
+  const nameTrimmed = params.name.trim();
+  const normName = normalizeTypeLookupKey(nameTrimmed);
+  // Do not turn scalar ID / boolean flag names into entity object types
+  const isLikelyIdOrBool =
+    /(?:Id|Ids|Flag|Enabled|Disabled|Open|Visible|Loading|Pending|Error|Count|Index|Total)$/i.test(
+      nameTrimmed,
+    ) || /^(?:is|has|can|should|show)[A-Z]/.test(nameTrimmed);
+
+  if (normName && !isLikelyIdOrBool) {
+    const candidateKeys = new Set<string>([normName]);
+    if (normName.endsWith("ies") && normName.length > 4) {
+      candidateKeys.add(`${normName.slice(0, -3)}y`);
+    } else if (normName.endsWith("s") && normName.length > 3) {
+      candidateKeys.add(normName.slice(0, -1));
+    }
+    for (const suffix of ["list", "items", "data", "records", "rows", "state"]) {
+      if (normName.endsWith(suffix) && normName.length > suffix.length + 2) {
+        const stem = normName.slice(0, -suffix.length);
+        candidateKeys.add(stem);
+        if (stem.endsWith("s") && stem.length > 3) candidateKeys.add(stem.slice(0, -1));
+      }
+    }
+    for (const prefix of ["selected", "active", "current", "editing", "edited", "draft", "new"]) {
+      if (normName.startsWith(prefix) && normName.length > prefix.length + 2) {
+        const stem = normName.slice(prefix.length);
+        candidateKeys.add(stem);
+        if (stem.endsWith("s") && stem.length > 3) candidateKeys.add(stem.slice(0, -1));
+      }
+    }
+
+    for (const node of params.nodes) {
+      if (node.type !== "types") continue;
+      const types = Array.isArray(node.data?.types)
+        ? (node.data.types as Array<{ id?: string; name?: string }>)
+        : [];
+      const matched = types.find((t) => candidateKeys.has(normalizeTypeLookupKey(t.name)));
+      if (matched?.id && matched.name) {
+        const typeStr =
+          wantsArray && !matched.name.endsWith("[]") ? `${matched.name}[]` : matched.name;
+        return {
+          type: typeStr,
+          isArray: wantsArray,
+          customTypeId: matched.id,
+          customTypeGroupId: node.id,
+          isUntyped: false,
+        };
+      }
+    }
+
+    for (const node of params.nodes) {
+      if (node.type !== "entity" && node.type !== "redis_schema" && node.type !== "redis-cache") {
+        continue;
+      }
+      const labelKey = normalizeTypeLookupKey(node.data?.label);
+      const tableKey = normalizeTypeLookupKey(node.data?.tableName);
+      const singularTable =
+        tableKey.endsWith("s") && tableKey.length > 3 ? tableKey.slice(0, -1) : tableKey;
+      if (
+        candidateKeys.has(labelKey) ||
+        candidateKeys.has(tableKey) ||
+        candidateKeys.has(singularTable)
+      ) {
+        const rawLabel = String(node.data?.label || node.data?.tableName || "").trim();
+        const singularRaw =
+          rawLabel.endsWith("s") && rawLabel.length > 3 && !rawLabel.endsWith("ss")
+            ? rawLabel.slice(0, -1)
+            : rawLabel;
+        const pascal = toPascalTypeName(singularRaw) || "Record<string, unknown>";
+        return {
+          type: wantsArray ? `${pascal}[]` : pascal,
+          isArray: wantsArray,
+          customTypeId: `type-entity-${node.id}`,
+          isUntyped: false,
+        };
+      }
+    }
+  }
+
+  return {
+    type: rawTrimmed || (wantsArray ? "any[]" : "string"),
+    isArray: wantsArray,
+    isUntyped: UNTYPED_GENERIC_STATE_TYPES.has(
+      (rawTrimmed || (wantsArray ? "any[]" : "string")).toLowerCase(),
+    ),
+  };
+}
+
 export function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;

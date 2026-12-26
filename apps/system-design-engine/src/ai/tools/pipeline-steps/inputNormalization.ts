@@ -454,6 +454,157 @@ function normalizeStepSource(raw: unknown): { kind: string; [k: string]: unknown
   };
 }
 
+const CONDITION_OPERATOR_ALIASES: Record<string, string> = {
+  "==": "eq",
+  "===": "eq",
+  equals: "eq",
+  equal: "eq",
+  "!=": "neq",
+  "!==": "neq",
+  not_equals: "neq",
+  not_equal: "neq",
+  ">": "gt",
+  greater_than: "gt",
+  ">=": "gte",
+  greater_than_or_equal: "gte",
+  "<": "lt",
+  less_than: "lt",
+  "<=": "lte",
+  less_than_or_equal: "lte",
+  "!": "falsy",
+  is_falsy: "falsy",
+  is_false: "falsy",
+  is_truthy: "truthy",
+  is_true: "truthy",
+  is_null: "not_exists",
+  missing: "not_exists",
+  notexists: "not_exists",
+  not_null: "exists",
+  present: "exists",
+  includes: "contains",
+  startswith: "starts_with",
+  endswith: "ends_with",
+};
+
+const VALID_CONDITION_OPERATORS = new Set([
+  "eq",
+  "neq",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "truthy",
+  "falsy",
+  "exists",
+  "not_exists",
+  "contains",
+  "starts_with",
+  "ends_with",
+]);
+
+const UNARY_CONDITION_OPERATORS = new Set([
+  "truthy",
+  "falsy",
+  "exists",
+  "not_exists",
+]);
+
+function normalizeConditionOperator(raw: unknown): string {
+  if (typeof raw !== "string") return "truthy";
+  const trimmed = raw.trim();
+  if (CONDITION_OPERATOR_ALIASES[trimmed]) {
+    return CONDITION_OPERATOR_ALIASES[trimmed]!;
+  }
+  const key = normalizeKey(trimmed);
+  const mapped = CONDITION_OPERATOR_ALIASES[key] ?? key;
+  return VALID_CONDITION_OPERATORS.has(mapped) ? mapped : "eq";
+}
+
+function normalizeConditionExprInput(raw: unknown): unknown {
+  const parsed = parseJsonIfString(raw);
+  if (!isPlainObject(parsed)) return parsed;
+  const cleaned = stripNullishFields(parsed);
+
+  if (Array.isArray(cleaned.and)) {
+    return { and: cleaned.and.map(normalizeConditionExprInput) };
+  }
+  if (Array.isArray(cleaned.or)) {
+    return { or: cleaned.or.map(normalizeConditionExprInput) };
+  }
+  if (cleaned.not !== undefined) {
+    return { not: normalizeConditionExprInput(cleaned.not) };
+  }
+  if (Array.isArray(cleaned.clauses)) {
+    const items = cleaned.clauses.map(normalizeConditionExprInput);
+    if (items.length === 1) return items[0];
+    const logic = String(cleaned.logic || cleaned.combinator || "and").toLowerCase();
+    return logic === "or" ? { or: items } : { and: items };
+  }
+
+  const left = normalizeStepSource(cleaned.left ?? cleaned.source) ?? {
+    kind: "inline",
+    value: "",
+  };
+  const operator = normalizeConditionOperator(cleaned.operator ?? cleaned.op);
+  const rawRight = cleaned.right ?? cleaned.value;
+  const right =
+    !UNARY_CONDITION_OPERATORS.has(operator) && rawRight !== undefined
+      ? normalizeStepSource(rawRight)
+      : undefined;
+
+  return {
+    left,
+    operator,
+    ...(right ? { right } : {}),
+  };
+}
+
+function sanitizeConditionExprForConvex(
+  raw: unknown,
+  depth = 0,
+): Record<string, unknown> | undefined {
+  const normalized = normalizeConditionExprInput(raw);
+  if (!isPlainObject(normalized)) return undefined;
+
+  if (depth === 0) {
+    if (Array.isArray(normalized.and)) {
+      const children = normalized.and
+        .map((c) => sanitizeConditionExprForConvex(c, 1))
+        .filter((c): c is Record<string, unknown> => Boolean(c));
+      return children.length > 0 ? { and: children } : undefined;
+    }
+    if (Array.isArray(normalized.or)) {
+      const children = normalized.or
+        .map((c) => sanitizeConditionExprForConvex(c, 1))
+        .filter((c): c is Record<string, unknown> => Boolean(c));
+      return children.length > 0 ? { or: children } : undefined;
+    }
+    if (isPlainObject(normalized.not)) {
+      const child = sanitizeConditionExprForConvex(normalized.not, 1);
+      return child ? { not: child } : undefined;
+    }
+  }
+
+  if (normalized.left !== undefined) {
+    const left = normalizeStepSource(normalized.left) ?? {
+      kind: "inline",
+      value: "",
+    };
+    const operator = normalizeConditionOperator(normalized.operator);
+    const right =
+      !UNARY_CONDITION_OPERATORS.has(operator) && normalized.right !== undefined
+        ? normalizeStepSource(normalized.right)
+        : undefined;
+    return {
+      left,
+      operator,
+      ...(right ? { right } : {}),
+    };
+  }
+
+  return undefined;
+}
+
 function normalizeInputBinding(raw: unknown): unknown {
   if (!isPlainObject(raw)) return raw;
   const nb = stripNullishFields(raw);
@@ -619,7 +770,46 @@ export function normalizePipelineStepItem(raw: unknown): unknown {
 
   const parsedCond = parseJsonIfString(next.conditionExpr);
   if (isPlainObject(parsedCond)) {
-    next.conditionExpr = parsedCond;
+    next.conditionExpr = normalizeConditionExprInput(parsedCond);
+  }
+
+  const parsedRunIf = parseJsonIfString(next.runIf);
+  if (isPlainObject(parsedRunIf)) {
+    next.runIf = normalizeConditionExprInput(parsedRunIf);
+  }
+
+  const parsedLoopCond = parseJsonIfString(next.loopConditionExpr);
+  if (isPlainObject(parsedLoopCond)) {
+    next.loopConditionExpr = normalizeConditionExprInput(parsedLoopCond);
+  }
+
+  const parsedCacheMiss = parseJsonIfString(next.cacheMiss);
+  if (isPlainObject(parsedCacheMiss)) {
+    const cm = stripNullishFields(parsedCacheMiss);
+    if (Array.isArray(cm.inputBindings)) {
+      cm.inputBindings = cm.inputBindings.map(normalizeInputBinding);
+    }
+    if (Array.isArray(cm.writeBackInputBindings)) {
+      cm.writeBackInputBindings = cm.writeBackInputBindings.map(normalizeInputBinding);
+    }
+    next.cacheMiss = cm;
+  }
+
+  const parsedOnError = parseJsonIfString(next.onError);
+  if (isPlainObject(parsedOnError)) {
+    const oe = stripNullishFields(parsedOnError);
+    if (typeof oe.action === "string") {
+      const act = normalizeKey(oe.action);
+      if (
+        act === "throw" ||
+        act === "fallback" ||
+        act === "early_return" ||
+        act === "ignore"
+      ) {
+        oe.action = act;
+      }
+    }
+    next.onError = oe;
   }
 
   const parsedMsgCfg = parseJsonIfString(next.langGraphMessagesConfig);
@@ -795,13 +985,22 @@ export function normalizeUpsertServiceEndpointInput(raw: unknown): unknown {
     }
   }
 
+  const rawReqBodyObj = parseJsonIfString(next.requestBody ?? next.body);
+  if (isPlainObject(rawReqBodyObj)) {
+    if (next.requestBodyMode === undefined && typeof rawReqBodyObj.mode === "string") {
+      next.requestBodyMode = rawReqBodyObj.mode;
+    }
+    if (next.requestBodyRawJson === undefined && typeof rawReqBodyObj.rawJson === "string") {
+      next.requestBodyRawJson = rawReqBodyObj.rawJson;
+    }
+  }
   const reqBodySource = parseJsonIfString(
     next.requestBodyFields ?? next.bodyFields ?? next.requestBody ?? next.body,
   );
   if (next.requestBodyFields === undefined && reqBodySource !== undefined) {
     if (isPlainObject(reqBodySource) && reqBodySource.fields !== undefined) {
       next.requestBodyFields = reqBodySource.fields;
-    } else {
+    } else if (!(isPlainObject(reqBodySource) && reqBodySource.rawJson !== undefined)) {
       next.requestBodyFields = reqBodySource;
     }
   }
@@ -809,18 +1008,52 @@ export function normalizeUpsertServiceEndpointInput(raw: unknown): unknown {
     next.requestBodyFields = normalizeParamList(next.requestBodyFields);
   }
 
+  const rawResBodyObj = parseJsonIfString(next.responseBody);
+  if (isPlainObject(rawResBodyObj)) {
+    if (next.responseMode === undefined && typeof rawResBodyObj.mode === "string") {
+      next.responseMode = rawResBodyObj.mode;
+    }
+    if (next.responseBodyRawJson === undefined && typeof rawResBodyObj.rawJson === "string") {
+      next.responseBodyRawJson = rawResBodyObj.rawJson;
+    }
+  }
   const resBodySource = parseJsonIfString(
     next.responseBodyFields ?? next.responseFields ?? next.responseBody,
   );
   if (next.responseBodyFields === undefined && resBodySource !== undefined) {
     if (isPlainObject(resBodySource) && resBodySource.fields !== undefined) {
       next.responseBodyFields = resBodySource.fields;
-    } else {
+    } else if (!(isPlainObject(resBodySource) && resBodySource.rawJson !== undefined)) {
       next.responseBodyFields = resBodySource;
     }
   }
   if (next.responseBodyFields !== undefined) {
     next.responseBodyFields = normalizeParamList(next.responseBodyFields);
+  }
+
+  const rawErrBodyObj = parseJsonIfString(next.errorResponseBody);
+  if (
+    next.errorResponseBodyFields !== undefined ||
+    next.errorResponseBodyRawJson !== undefined ||
+    isPlainObject(rawErrBodyObj)
+  ) {
+    const errFields =
+      next.errorResponseBodyFields !== undefined
+        ? normalizeParamList(next.errorResponseBodyFields)
+        : isPlainObject(rawErrBodyObj) && rawErrBodyObj.fields !== undefined
+          ? normalizeParamList(rawErrBodyObj.fields)
+          : undefined;
+    const errRawJson =
+      typeof next.errorResponseBodyRawJson === "string"
+        ? next.errorResponseBodyRawJson
+        : isPlainObject(rawErrBodyObj) && typeof rawErrBodyObj.rawJson === "string"
+          ? rawErrBodyObj.rawJson
+          : undefined;
+    next.errorResponseBody = {
+      ...(isPlainObject(rawErrBodyObj) ? rawErrBodyObj : {}),
+      ...(Array.isArray(errFields) ? { fields: errFields } : {}),
+      ...(errRawJson !== undefined ? { rawJson: errRawJson } : {}),
+    };
   }
 
   let rawSteps = parseJsonIfString(next.pipelineSteps ?? next.steps);
@@ -919,7 +1152,12 @@ export const pipelineStepToolSchema = z
         }),
       )
       .optional(),
-    runIf: z.record(z.unknown()).optional(),
+    runIf: z
+      .record(z.unknown())
+      .optional()
+      .describe(
+        "Optional step guard ConditionExpr: { left, operator, right } | { and: [...] } | { or: [...] } | { not: ... }",
+      ),
     onError: z
       .object({
         action: z.enum(["throw", "fallback", "early_return", "ignore"]),
@@ -974,7 +1212,12 @@ export const pipelineStepToolSchema = z
     variableOperator: z.enum(["=", "+=", "-=", "push"]).optional(),
     variablePropertyPath: z.string().optional(),
     variableMutationKind: z.enum(["variable", "property", "array_push"]).optional(),
-    conditionExpr: z.record(z.unknown()).optional(),
+    conditionExpr: z
+      .record(z.unknown())
+      .optional()
+      .describe(
+        "ConditionExpr for `condition` step: { left, operator, right } | { and: [...] } | { or: [...] } | { not: ... }",
+      ),
     thenSteps: z.array(z.record(z.unknown())).optional(),
     elseSteps: z.array(z.record(z.unknown())).optional(),
     trySteps: z.array(z.record(z.unknown())).optional(),
@@ -1100,12 +1343,34 @@ export const upsertServiceEndpointBaseSchema = z.object({
       "Concise step-by-step pseudo-code for this endpoint (e.g. '1. Verify JWT & org membership\\n2. Validate body\\n3. Insert row into orders\\n4. Return 201')",
     ),
   requireAuth: z.boolean().optional(),
+  authRuleId: z.string().optional().describe("Reusable API Gateway AuthRule ID"),
   requiredRoles: z.array(z.string()).optional(),
+  requiredScopes: z.array(z.string()).optional(),
+  audience: z.string().optional(),
   headers: z.array(paramSchemaField).optional(),
   pathParams: z.array(paramSchemaField).optional(),
   queryParams: z.array(paramSchemaField).optional(),
+  requestBodyMode: z.enum(["field_builder", "raw_json"]).optional(),
   requestBodyFields: z.array(paramSchemaField).optional(),
+  requestBodyRawJson: z.string().optional(),
+  responseMode: z
+    .enum(["field_builder", "raw_json", "custom_expression", "schema_builder", "inferred"])
+    .optional(),
   responseBodyFields: z.array(paramSchemaField).optional(),
+  responseBodyRawJson: z.string().optional(),
+  responseExpression: z.string().optional(),
+  errorResponseBody: z
+    .object({
+      id: z.string().optional(),
+      fields: z.array(paramSchemaField).optional(),
+      rawJson: z.string().optional(),
+    })
+    .passthrough()
+    .optional(),
+  interServiceProtocol: z.enum(["http", "grpc"]).optional(),
+  connectedStorageNodeId: z.string().optional(),
+  uploadMaxFileSizeMb: z.number().optional(),
+  uploadAcceptedMimeTypes: z.string().optional(),
   pipelineSteps: z.array(pipelineStepToolSchema).optional(),
 });
 
@@ -1312,6 +1577,29 @@ function sanitizePipelineStepForConvex(raw: unknown): Record<string, unknown> {
       if (ALLOWED_LANGGRAPH_MESSAGES_CONFIG_KEYS.has(k)) cfg[k] = v;
     }
     out.langGraphMessagesConfig = cfg;
+  }
+
+  for (const exprKey of ["runIf", "conditionExpr", "loopConditionExpr"] as const) {
+    if (out[exprKey] !== undefined) {
+      const sanitizedExpr = sanitizeConditionExprForConvex(out[exprKey]);
+      if (sanitizedExpr) out[exprKey] = sanitizedExpr;
+      else delete out[exprKey];
+    }
+  }
+
+  if (isPlainObject(out.cacheMiss)) {
+    const cm = { ...out.cacheMiss };
+    for (const bKey of ["inputBindings", "writeBackInputBindings"] as const) {
+      if (Array.isArray(cm[bKey])) {
+        cm[bKey] = (cm[bKey] as unknown[])
+          .filter(isPlainObject)
+          .map((b) => ({
+            argName: typeof b.argName === "string" ? b.argName : "",
+            source: normalizeStepSource(b.source) ?? { kind: "inline", value: "" },
+          }));
+      }
+    }
+    out.cacheMiss = cm;
   }
 
   for (const nestedKey of [

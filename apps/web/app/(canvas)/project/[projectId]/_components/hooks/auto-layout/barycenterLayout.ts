@@ -390,6 +390,9 @@ export function runBarycenterRefinement({
     if (hasHangingStateStoresInRank) {
       return Math.max(baseRankGap, 600);
     }
+    if (hasHangingWebSocketsInRank && hasHangingReferencesInRank) {
+      return Math.max(baseRankGap, 1000);
+    }
     if (hasHangingTransformersInRank || hasHangingReferencesInRank || hasHangingWebSocketsInRank) {
       return Math.max(baseRankGap, hasHangingWebSocketsInRank ? 540 : 500);
     }
