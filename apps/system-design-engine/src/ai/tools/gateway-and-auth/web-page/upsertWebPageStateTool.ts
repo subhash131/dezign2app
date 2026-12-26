@@ -3,7 +3,7 @@ import { generateCanvasId } from "@workspace/canvas";
 import { z } from "zod";
 import { fetchCanvasElements } from "../../../utils";
 import { extractHumanConversationText } from "../../routeNaming";
-import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
+import { resolveToolContext, snapshotToCanvasRecords, UNTYPED_GENERIC_STATE_TYPES } from "../../shared";
 import { isPlainObject, readPlainObjectArray } from "../helpers";
 import { detectAuthPageDomainPollution } from "./authPageGuard";
 import { resolveTargetWebPage } from "./sectionHelpers";
@@ -183,6 +183,14 @@ export const upsertWebPageStateTool = tool(
       removedHookRefs: [],
     });
 
+    const untypedWarning = UNTYPED_GENERIC_STATE_TYPES.has(
+      String(builtState.type || "").trim().toLowerCase(),
+    )
+      ? [
+          `Section state "${builtState.name}" uses untyped "${builtState.type}". Select an existing TypesNode / DB entity type (customTypeId: "type-entity-<id>") or create a concrete interface via upsert_types_node.`,
+        ]
+      : [];
+
     return JSON.stringify({
       ok: true,
       webPageNodeId: page.id,
@@ -191,6 +199,7 @@ export const upsertWebPageStateTool = tool(
       stateObject: builtState,
       provisionedStores,
       wiredStoreBindings,
+      ...(untypedWarning.length > 0 ? { warnings: untypedWarning } : {}),
       message: `Upserted state "${builtState.name}" (${builtState.type}) in section "${sectionName}" on WebPage "${String(page.data?.label || page.id)}".`,
     });
   },

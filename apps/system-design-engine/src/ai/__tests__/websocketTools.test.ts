@@ -24,6 +24,7 @@ import {
 import { getActionBodyGenerator } from "../tools";
 import { upsertWebSocketTool } from "../tools/websocket";
 import { formatNodeSchemaContextForSpecialist } from "../tools/nodeSchemaContext";
+import { fetchAndFormatWebPageSlice } from "../tools/gateway-and-auth/web-page/webPageReadHelpers";
 import {
   webSocketClientConfigSchema,
   webSocketNodeDataSchema,
@@ -1122,5 +1123,83 @@ describe("WebSocketNode system-design-engine integration", () => {
     const savedStep = (sanitized.pipelineSteps as Array<Record<string, unknown>>)[0]!;
     expect(savedStep.websocketNodeId).toBe("ws-chat");
     expect(savedStep.websocketResourceId).toBe("wse-chat-msg");
+  });
+
+  it("flags WebPage with websocketEnabled=true and unwired WebSocketNode client sections in auditCanvasInvariants and surfaces websocketEnabled in get_webpage_realtime", async () => {
+    const nodes: NodeLike[] = [
+      {
+        id: "page-conv",
+        type: "webPage",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "/conversation",
+          route: "/conversation",
+          websocketEnabled: true,
+          websocketListeners: [],
+          sections: [
+            {
+              id: "sec-main",
+              name: "Main Content",
+              actions: [
+                {
+                  id: "act-send",
+                  name: "handleSendMessageSubmit",
+                  event: "submit",
+                  actionSteps: [],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        id: "ws-slack",
+        type: "websocket",
+        position: { x: 400, y: 0 },
+        data: {
+          label: "Slack Realtime Socket",
+          clientConfig: { enabled: true },
+          clientEmitters: [{ id: "wsce-join", name: "channel.join", rooms: ["channelId"] }],
+          listeners: [{ id: "wsl-join", name: "channel.join", sourceEmitterId: "wsce-join" }],
+          emitters: [{ id: "wse-msg", name: "message.new", rooms: ["channelId"] }],
+          clientListeners: [{ id: "wscl-msg", name: "message.new", sourceEmitterId: "wse-msg" }],
+        },
+      },
+    ];
+
+    const warnings = auditCanvasInvariants({
+      rawNodes: nodes.map((n) => ({
+        nodeId: n.id,
+        type: n.type ?? "webPage",
+        position: n.position ?? { x: 0, y: 0 },
+        data: (n.data ?? { label: n.id }) as never,
+      })),
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(
+      warnings.some((w) =>
+        w.includes('WebPage "page-conv" has `websocketEnabled: true` but no `websocketListeners[]`'),
+      ),
+    ).toBe(true);
+    expect(
+      warnings.some((w) =>
+        w.includes('WebSocketNode "ws-slack" defines client emitters/listeners'),
+      ),
+    ).toBe(true);
+
+    const realtimeText = await fetchAndFormatWebPageSlice({
+      convex: null,
+      projectId: "proj-1",
+      node: nodes[0]!,
+      slice: "realtime",
+      allNodes: nodes,
+      endpoints: [],
+      filter: { includeAll: true },
+    });
+    expect(realtimeText).toContain("websocketEnabled: true (no websocketListeners[] mapped)");
   });
 });

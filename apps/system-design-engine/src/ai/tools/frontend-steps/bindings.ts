@@ -93,6 +93,81 @@ export function resolvePriorFrontendStepId(
     }
   }
 
+  // Token-overlap match for descriptive LLM step IDs (e.g. "step-create-channel-api" -> POST /api/channels)
+  const GENERIC_REF_TOKENS = new Set([
+    "step",
+    "prev",
+    "previous",
+    "prior",
+    "response",
+    "res",
+    "result",
+    "output",
+    "data",
+  ]);
+  const tokenize = (val: unknown): string[] =>
+    typeof val === "string"
+      ? val
+          .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((t) => t.length >= 2 && !GENERIC_REF_TOKENS.has(t))
+      : [];
+
+  const refTokens = new Set(tokenize(cleaned));
+  const dataProducers = priorSteps.filter(
+    (s) => DATA_PRODUCING_FRONTEND_STEP_TYPES.has(s.type) && s.id,
+  );
+  const pool = dataProducers.length > 0 ? dataProducers : priorSteps.filter((s) => s.id);
+
+  if (refTokens.size > 0 && pool.length > 0) {
+    let bestScore = 0;
+    let bestStep: FrontendActionStepLike | undefined;
+    let tie = false;
+
+    for (const candidate of pool) {
+      const candidateTokens = new Set<string>([
+        ...tokenize(candidate.id),
+        ...tokenize(candidate.name),
+        ...tokenize(candidate.outputVariable),
+        ...tokenize(candidate.authOutputVariable),
+        ...tokenize(candidate.route),
+        ...tokenize(candidate.method),
+        ...tokenize(candidate.transformerName),
+        ...tokenize(candidate.functionRef?.name),
+        ...tokenize(candidate.authOperation),
+        ...tokenize(candidate.type),
+        ...(candidate.type === "api_call" ? ["api", "request", "fetch"] : []),
+      ]);
+      let score = 0;
+      for (const rt of refTokens) {
+        if (
+          candidateTokens.has(rt) ||
+          (rt.endsWith("s") && candidateTokens.has(rt.slice(0, -1))) ||
+          candidateTokens.has(`${rt}s`)
+        ) {
+          score += 1;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestStep = candidate;
+        tie = false;
+      } else if (score > 0 && score === bestScore) {
+        tie = true;
+      }
+    }
+
+    if (bestStep?.id && !tie) {
+      return bestStep.id;
+    }
+  }
+
+  // If there is a single data-producing prior step, any unresolved descriptive ref maps to it.
+  if (dataProducers.length === 1 && dataProducers[0]?.id) {
+    return dataProducers[0].id;
+  }
+
   return undefined;
 }
 

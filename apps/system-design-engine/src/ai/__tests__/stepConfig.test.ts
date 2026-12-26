@@ -7,6 +7,7 @@ import type {
 } from "@workspace/types";
 import { enrichEndpointPipelineSteps } from "../tools/pipelineStepConfig";
 import { enrichActionSteps } from "../tools/frontendStepConfig";
+import { resolveStateVariableTypeAndRef } from "../tools/shared";
 import { webPageEventSchema } from "@workspace/canvas";
 import { safePipelineStepSchema } from "@workspace/backend/schema/canvasValidators";
 import {
@@ -1455,5 +1456,150 @@ describe("EndpointConfig & PipelineStepEditor full parity (endpoint contract, co
     expect(fullCanvasText).toContain("pipeline=[1:storage_operation:Presign Upload->presign");
     expect(fullCanvasText).toContain("stepDetails=[");
     expect(fullCanvasText).toContain("s-store:storage_operation->presign");
+  });
+});
+
+describe("Frontend prior-step resolution, unique step IDs, and state variable type resolution", () => {
+  it("resolves descriptive LLM stepId refs (e.g. step-create-channel-api) to the actual prior api_call step id and deduplicates step ids", () => {
+    const steps = enrichActionSteps(
+      [
+        {
+          type: "api_call",
+          method: "POST",
+          route: "/api/channels",
+        },
+        {
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-conv",
+          stateKey: "channels",
+          stateUpdateType: "append",
+          stateValueSource: {
+            kind: "prev_response",
+            stepId: "step-create-channel-api",
+            fieldPath: "channel",
+          },
+        },
+        {
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-conv",
+          stateKey: "activeChannelId",
+          stateUpdateType: "set",
+          stateValueSource: {
+            kind: "prev_response",
+            stepId: "step-create-channel-api",
+            fieldPath: "channel.id",
+          },
+        },
+      ],
+      {
+        nodes: [],
+        endpoints: [],
+        sectionStates: [],
+      },
+    );
+
+    const apiStepId = steps[0]?.id;
+    expect(apiStepId).toBeTruthy();
+    expect(steps[1]?.stateValueSource).toEqual({
+      kind: "prev_response",
+      stepId: apiStepId,
+      fieldPath: "channel",
+    });
+    expect(steps[2]?.stateValueSource).toEqual({
+      kind: "prev_response",
+      stepId: apiStepId,
+      fieldPath: "channel.id",
+    });
+
+    // Duplicate explicit IDs within the same action get deduplicated
+    const dupSteps = enrichActionSteps(
+      [
+        { id: "step-dup", type: "api_call", method: "GET", route: "/api/a" },
+        { id: "step-dup", type: "api_call", method: "GET", route: "/api/b" },
+      ],
+      { nodes: [], endpoints: [], sectionStates: [] },
+    );
+    expect(dupSteps[0]?.id).toBe("step-dup");
+    expect(dupSteps[1]?.id).not.toBe("step-dup");
+  });
+
+  it("resolves untyped state variable types (any / any[]) against DB entity schemas and TypesNode, and flags unresolved untyped fields in audit", () => {
+    const channelEntity: NodeLike = {
+      id: "ent-channels",
+      type: "entity",
+      data: { label: "Channel", tableName: "channels" },
+    };
+    const msgTypesNode: NodeLike = {
+      id: "types-global",
+      type: "types",
+      data: {
+        types: [{ id: "type-msg-1", name: "ChatMessage", kind: "interface" }],
+      },
+    };
+
+    const resolvedChannels = resolveStateVariableTypeAndRef({
+      name: "channels",
+      rawType: "any[]",
+      nodes: [channelEntity, msgTypesNode],
+    });
+    expect(resolvedChannels).toEqual({
+      type: "Channel[]",
+      isArray: true,
+      customTypeId: "type-entity-ent-channels",
+      isUntyped: false,
+    });
+
+    const resolvedMessages = resolveStateVariableTypeAndRef({
+      name: "messages",
+      rawType: "any[]",
+      nodes: [channelEntity, msgTypesNode],
+    });
+    expect(resolvedMessages.customTypeId).toBeUndefined();
+    expect(resolvedMessages.isUntyped).toBe(true);
+
+    const resolvedChatMessages = resolveStateVariableTypeAndRef({
+      name: "chatMessages",
+      rawType: "any[]",
+      nodes: [channelEntity, msgTypesNode],
+    });
+    expect(resolvedChatMessages).toEqual({
+      type: "ChatMessage[]",
+      isArray: true,
+      customTypeId: "type-msg-1",
+      customTypeGroupId: "types-global",
+      isUntyped: false,
+    });
+
+    // Scalar ID field must not be turned into an entity type
+    const unresolvedId = resolveStateVariableTypeAndRef({
+      name: "activeChannelId",
+      rawType: "any",
+      nodes: [channelEntity, msgTypesNode],
+    });
+    expect(unresolvedId.customTypeId).toBeUndefined();
+    expect(unresolvedId.isUntyped).toBe(true);
+
+    const auditWarnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "store-1",
+          type: "state_store",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Conv Store",
+            storeName: "useConvStore",
+            fields: [{ id: "f-1", name: "items", type: "any[]", isArray: true }],
+          },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(auditWarnings.some((w) => w.includes('uses untyped "any[]"'))).toBe(true);
   });
 });

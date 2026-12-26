@@ -630,7 +630,10 @@ export const SectionBlock = ({
           {hasTypeMismatch && (
             <div className="px-2.5 py-1.5 bg-destructive/10 border-b border-destructive/25 flex flex-col gap-0.5 text-[10px] text-destructive leading-tight nodrag">
               {typeMismatches.map((m, idx) => (
-                <div key={`${m.kind}-${m.itemId || idx}`} className="flex items-start gap-1.5">
+                <div
+                  key={`${m.kind}-${m.itemId ?? "item"}-${m.stepId ?? idx}-${idx}`}
+                  className="flex items-start gap-1.5"
+                >
                   <AlertCircle size={11} className="shrink-0 mt-0.5 text-destructive" />
                   <span>{m.message}</span>
                 </div>

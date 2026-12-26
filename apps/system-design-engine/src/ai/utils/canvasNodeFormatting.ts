@@ -266,6 +266,22 @@ function formatWebPageNode(ctx: NodeFormatContext): void {
   );
   if (!isTopology) {
     lines.push(`  handles: target=\`page-in\``);
+    const wsListeners = Array.isArray(data.websocketListeners)
+      ? data.websocketListeners
+      : [];
+    if (data.websocketEnabled === true || wsListeners.length > 0) {
+      lines.push(
+        `  websocket: enabled=${Boolean(data.websocketEnabled)}, listeners=[${wsListeners.map((l) => String(l.eventName || l.id || "ws")).join(", ")}]`,
+      );
+    }
+    const rtcListeners = Array.isArray(data.webrtcListeners)
+      ? data.webrtcListeners
+      : [];
+    if (data.webrtcEnabled === true || rtcListeners.length > 0) {
+      lines.push(
+        `  webrtc: enabled=${Boolean(data.webrtcEnabled)}, listeners=[${rtcListeners.map((l) => String(l.eventName || l.id || "rtc")).join(", ")}]`,
+      );
+    }
   }
   const pageLocalHooks = Array.isArray(data.localHooks) ? data.localHooks : [];
   if (!isTopology && pageLocalHooks.length > 0) {

@@ -463,7 +463,7 @@ export function formatWebPageSectionTraversal(
       : [];
     if (page.data?.websocketEnabled || wsListeners.length > 0) {
       lines.push(
-        `  websocketListeners: ${wsListeners.length > 0 ? wsListeners.map((l) => String(l.eventName || l.name || l.id || "ws")).join(", ") : "(enabled, none)"}`,
+        `  websocketEnabled=${Boolean(page.data?.websocketEnabled)}, websocketListeners: ${wsListeners.length > 0 ? wsListeners.map((l) => String(l.eventName || l.name || l.id || "ws")).join(", ") : "none"}`,
       );
     }
     const rtcListeners = Array.isArray(page.data?.webrtcListeners)
@@ -471,7 +471,7 @@ export function formatWebPageSectionTraversal(
       : [];
     if (page.data?.webrtcEnabled || rtcListeners.length > 0) {
       lines.push(
-        `  webrtcListeners: ${rtcListeners.length > 0 ? rtcListeners.map((l) => String(l.eventName || l.name || l.id || "rtc")).join(", ") : "(enabled, none)"}`,
+        `  webrtcEnabled=${Boolean(page.data?.webrtcEnabled)}, webrtcListeners: ${rtcListeners.length > 0 ? rtcListeners.map((l) => String(l.eventName || l.name || l.id || "rtc")).join(", ") : "none"}`,
       );
     }
     if (page.data?.unmountCleanup && typeof page.data.unmountCleanup === "object") {

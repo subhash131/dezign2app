@@ -524,18 +524,20 @@ export function auditCanvasInvariants(
     "string",
     "number",
     "boolean",
-    "unknown",
-    "any",
     "void",
     "null",
     "undefined",
     "never",
     "date",
-    "object",
-    "array",
     "json",
     "navitem",
     "chatmessage",
+  ]);
+  const UNTYPED_GENERIC_STATE_TYPES = new Set([
+    "any",
+    "unknown",
+    "object",
+    "array",
   ]);
   const knownTypeNames = new Set<string>();
   const knownTypeIds = new Set<string>();
@@ -560,11 +562,17 @@ export function auditCanvasInvariants(
   }
   const hasAnyTypedContractRegistry =
     knownTypeNames.size > 0 || knownTypeIds.size > 0;
+  const isUntypedGeneric = (rawType: unknown): boolean => {
+    if (typeof rawType !== "string") return false;
+    const base = rawType.trim().replace(/\[\]$/, "").trim().toLowerCase();
+    return UNTYPED_GENERIC_STATE_TYPES.has(base);
+  };
   const isResolvableStateType = (rawType: unknown, customTypeId: unknown): boolean => {
     if (typeof customTypeId === "string" && knownTypeIds.has(customTypeId)) return true;
     if (typeof rawType !== "string" || !rawType.trim()) return true;
     const base = rawType.trim().replace(/\[\]$/, "").trim();
     const lower = base.toLowerCase();
+    if (UNTYPED_GENERIC_STATE_TYPES.has(lower)) return false;
     if (
       PRIMITIVE_OR_BUILTIN_STATE_TYPES.has(lower) ||
       /^record<|[\s|&{}<>()=>]/.test(base)
@@ -577,7 +585,11 @@ export function auditCanvasInvariants(
   for (const n of nodes) {
     if (n.type === "state_store" && Array.isArray(n.data?.fields)) {
       for (const f of n.data.fields) {
-        if (!isResolvableStateType(f.type, f.customTypeId)) {
+        if (isUntypedGeneric(f.type)) {
+          warnings.push(
+            `StateStore "${n.id}" field "${f.name || "unnamed"}" uses untyped "${f.type}"; select an existing \`TypesNode\` / DB entity type (\`type-entity-<id>\`) or create one via \`upsert_types_node\`.`,
+          );
+        } else if (!isResolvableStateType(f.type, f.customTypeId)) {
           warnings.push(
             `StateStore "${n.id}" field "${f.name || "unnamed"}" uses non-primitive type "${f.type}" that is missing from \`TypesNode\` / SchemaView entities; define it via \`upsert_types_node\` or reference an existing entity type.`,
           );
@@ -587,7 +599,11 @@ export function auditCanvasInvariants(
     if (n.type === "webPage" && Array.isArray(n.data?.sections)) {
       for (const sec of n.data.sections) {
         for (const st of sec.stateObjects || []) {
-          if (!isResolvableStateType(st.type, st.customTypeId)) {
+          if (isUntypedGeneric(st.type)) {
+            warnings.push(
+              `WebPage "${n.id}" section "${sec.name || sec.id}" state "${st.name || "unnamed"}" uses untyped "${st.type}"; select an existing \`TypesNode\` / DB entity type or create one via \`upsert_types_node\`.`,
+            );
+          } else if (!isResolvableStateType(st.type, st.customTypeId)) {
             warnings.push(
               `WebPage "${n.id}" section "${sec.name || sec.id}" state "${st.name || "unnamed"}" uses non-primitive type "${st.type}" not found in \`TypesNode\` or SchemaView entities; define it via \`upsert_types_node\`.`,
             );
@@ -996,6 +1012,19 @@ export function auditCanvasInvariants(
         `WebSocketNode "${ws.id}" defines client emitters/listeners while \`clientConfig.enabled\` is false.`,
       );
     }
+    if ((clientEmitters.length > 0 || clientListeners.length > 0) && clientConfig?.enabled !== false) {
+      const hasWebPageClientEdge = edges.some(
+        (e) =>
+          e.target === ws.id &&
+          (String(e.targetHandle || "").startsWith(WEBSOCKET_HANDLE_PREFIXES.CLIENT_EMIT_IN) ||
+            String(e.targetHandle || "").startsWith(WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN)),
+      );
+      if (!hasWebPageClientEdge) {
+        warnings.push(
+          `WebSocketNode "${ws.id}" defines client emitters/listeners (\`clientEnabled: true\`) but has no edge connecting any WebPageNode (\`ws-client-emit-in-*\` / \`ws-client-listen-in-*\`).`,
+        );
+      }
+    }
 
     // 9b. Flow enforcement: client emit -> server listen -> server emit -> client listen
     for (const ce of clientEmitters) {
@@ -1129,6 +1158,19 @@ export function auditCanvasInvariants(
     const wsListeners = Array.isArray(pageData?.websocketListeners)
       ? pageData.websocketListeners
       : [];
+    const sectionsForWsCheck = Array.isArray(pageData?.sections) ? pageData.sections : [];
+    const hasWsEmitStep = sectionsForWsCheck.some((sec) =>
+      (sec.actions || []).some((act) =>
+        (Array.isArray(act.actionSteps) ? act.actionSteps : []).some(
+          (st) => st.type === "websocket_emit",
+        ),
+      ),
+    );
+    if (wsEnabled && wsListeners.length === 0 && !hasWsEmitStep) {
+      warnings.push(
+        `WebPage "${page.id}" has \`websocketEnabled: true\` but no \`websocketListeners[]\` or \`websocket_emit\` action steps wired to a WebSocketNode.`,
+      );
+    }
 
     for (const wl of wsListeners) {
       const wlId = String(wl.id || "");

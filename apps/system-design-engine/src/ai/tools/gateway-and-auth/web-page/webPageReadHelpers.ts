@@ -1239,8 +1239,17 @@ export async function fetchAndFormatWebPageSlice(params: {
     formatCompact: (item) => `- ${item.kind} [id="${item.id}"]`,
   });
 
-  if (unmountCleanup && unmountCleanup.enabled) {
-    return `${listText}\n- unmountCleanup: enabled=true, resetStores=${JSON.stringify(unmountCleanup.resetStoreNames ?? unmountCleanup.resetStoreIds ?? [])}, keepalive=${Boolean(unmountCleanup.keepalive)}`;
+  const statusNotes: string[] = [];
+  if (data.websocketEnabled === true && wsListeners.length === 0) {
+    statusNotes.push("- websocketEnabled: true (no websocketListeners[] mapped)");
   }
-  return listText;
+  if (data.webrtcEnabled === true && rtcListeners.length === 0) {
+    statusNotes.push("- webrtcEnabled: true (no webrtcListeners[] mapped)");
+  }
+  if (unmountCleanup && unmountCleanup.enabled) {
+    statusNotes.push(
+      `- unmountCleanup: enabled=true, resetStores=${JSON.stringify(unmountCleanup.resetStoreNames ?? unmountCleanup.resetStoreIds ?? [])}, keepalive=${Boolean(unmountCleanup.keepalive)}`,
+    );
+  }
+  return statusNotes.length > 0 ? `${listText}\n${statusNotes.join("\n")}` : listText;
 }

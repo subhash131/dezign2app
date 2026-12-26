@@ -58,9 +58,11 @@ function enrichActionStepsWithScope(
     const priorSteps = [...outerPriorSteps, ...result];
     const stepCtx: EnrichFrontendStepContext = { ...ctx, priorSteps };
 
+    const usedIds = new Set(priorSteps.map((s) => s.id).filter(Boolean));
+    const rawId = typeof raw.id === "string" ? raw.id.trim() : "";
     let step: FrontendActionStepLike = {
       ...raw,
-      id: typeof raw.id === "string" && raw.id ? raw.id : generateCanvasId("astep"),
+      id: rawId && !usedIds.has(rawId) ? rawId : generateCanvasId("astep"),
       order: typeof raw.order === "number" ? raw.order : idx + 1,
     };
 
