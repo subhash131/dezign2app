@@ -1,5 +1,5 @@
 import type { BackendNode, Endpoint, UIEventItem } from "@workspace/canvas";
-import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
+import { generateCanvasId, getWebSocketEmitterFunctionName } from "@workspace/canvas";
 import type {
   TransformerHelperNodeData,
   CustomTypeItem,
@@ -830,7 +830,7 @@ export function deriveStepsFromEdges(
   const existingByStorage = new Map<string, FrontendActionStepDraft>();
   const existingByWs = new Map<string, FrontendActionStepDraft>();
   const existingByRtc = new Map<string, FrontendActionStepDraft>();
-  const nonEdgeSteps: FrontendActionStepDraft[] = [];
+  const consumedDrafts = new Set<FrontendActionStepDraft>();
 
   if (existing) {
     for (const draft of existing) {
@@ -858,58 +858,38 @@ export function deriveStepsFromEdges(
       if (draft.webrtcNodeId && !existingByRtc.has(`${draft.webrtcNodeId}:${draft.webrtcEmitterId || ""}`)) {
         existingByRtc.set(`${draft.webrtcNodeId}:${draft.webrtcEmitterId || ""}`, draft);
       }
-      if (!edgeId) {
-        const hasEdgeTargetMatch =
-          (draft.type === "api_call" &&
-            Boolean(
-              (draft.serviceNodeId &&
-                draft.endpointId &&
-                canvasSteps.some(
-                  (c) =>
-                    c.targetNodeId === draft.serviceNodeId && c.endpointId === draft.endpointId,
-                )) ||
-                (draft.endpointId && canvasSteps.some((c) => c.endpointId === draft.endpointId)),
-            )) ||
-          (draft.type === "transform" &&
-            Boolean(
-              draft.transformerNodeId &&
-                canvasSteps.some((c) => c.targetNode?.id === draft.transformerNodeId),
-            )) ||
-          (draft.type === "storage_put" &&
-            Boolean(
-              draft.storageNodeId &&
-                canvasSteps.some((c) => c.targetNodeId === draft.storageNodeId),
-            ));
-        // Retain steps without a canvas edge (e.g. state_mutation, update_query_params, navigate, transform)
-        if (
-          !hasEdgeTargetMatch &&
-          draft.type !== "api_call" &&
-          draft.type !== "storage_put" &&
-          draft.type !== "transform"
-        ) {
-          nonEdgeSteps.push(draft);
-        }
-      }
     }
   }
+
+  const claimDraft = (
+    candidate: FrontendActionStepDraft | undefined,
+  ): FrontendActionStepDraft | undefined => {
+    if (!candidate || consumedDrafts.has(candidate)) return undefined;
+    consumedDrafts.add(candidate);
+    return candidate;
+  };
 
   const edgeSteps: FrontendActionStepDraft[] = canvasSteps.map((cStep, idx) => {
     const wsEmMatch = (cStep.edge?.targetHandle || "").match(/^ws-(?:client-)?emit-in-(.+)$/);
     const rtcEmMatch = (cStep.edge?.targetHandle || "").match(/^webrtc-(?:client-)?emit-in-(.+)$/);
     const existingDraft =
-      existingByEdgeId.get(cStep.edgeId) ||
-      (cStep.targetNodeId && cStep.endpointId
-        ? existingByEndpoint.get(`${cStep.targetNodeId}:${cStep.endpointId}`)
-        : undefined) ||
-      (cStep.endpointId ? existingByEndpointIdOnly.get(cStep.endpointId) : undefined) ||
-      (cStep.targetNode?.id ? existingByTransformer.get(cStep.targetNode.id) : undefined) ||
-      (cStep.targetNodeId ? existingByStorage.get(cStep.targetNodeId) : undefined) ||
-      (cStep.targetNode?.id
-        ? existingByWs.get(`${cStep.targetNode.id}:${wsEmMatch?.[1] || ""}`) ||
-          existingByWs.get(`${cStep.targetNode.id}:`) ||
-          existingByRtc.get(`${cStep.targetNode.id}:${rtcEmMatch?.[1] || ""}`) ||
-          existingByRtc.get(`${cStep.targetNode.id}:`)
-        : undefined);
+      claimDraft(existingByEdgeId.get(cStep.edgeId)) ||
+      claimDraft(
+        cStep.targetNodeId && cStep.endpointId
+          ? existingByEndpoint.get(`${cStep.targetNodeId}:${cStep.endpointId}`)
+          : undefined,
+      ) ||
+      claimDraft(cStep.endpointId ? existingByEndpointIdOnly.get(cStep.endpointId) : undefined) ||
+      claimDraft(cStep.targetNode?.id ? existingByTransformer.get(cStep.targetNode.id) : undefined) ||
+      claimDraft(cStep.targetNodeId ? existingByStorage.get(cStep.targetNodeId) : undefined) ||
+      claimDraft(
+        cStep.targetNode?.id
+          ? existingByWs.get(`${cStep.targetNode.id}:${wsEmMatch?.[1] || ""}`) ||
+            existingByWs.get(`${cStep.targetNode.id}:`) ||
+            existingByRtc.get(`${cStep.targetNode.id}:${rtcEmMatch?.[1] || ""}`) ||
+            existingByRtc.get(`${cStep.targetNode.id}:`)
+          : undefined,
+      );
 
     const isTransformer =
       cStep.targetNode?.type === "transformer" ||
@@ -1087,14 +1067,74 @@ export function deriveStepsFromEdges(
     return draft;
   });
 
+  const nonEdgeSteps: FrontendActionStepDraft[] = [];
+  if (existing) {
+    for (const draft of existing) {
+      if (consumedDrafts.has(draft)) continue;
+      const edgeId =
+        draft.edgeId ||
+        (canvasSteps.some((c) => c.edgeId === draft.id) ? draft.id : undefined);
+      if (edgeId) continue;
+      const hasEdgeTargetMatch =
+        (draft.type === "api_call" &&
+          Boolean(
+            (draft.serviceNodeId &&
+              draft.endpointId &&
+              canvasSteps.some(
+                (c) =>
+                  c.targetNodeId === draft.serviceNodeId && c.endpointId === draft.endpointId,
+              )) ||
+              (draft.endpointId && canvasSteps.some((c) => c.endpointId === draft.endpointId)),
+          )) ||
+        (draft.type === "transform" &&
+          Boolean(
+            draft.transformerNodeId &&
+              canvasSteps.some((c) => c.targetNode?.id === draft.transformerNodeId),
+          )) ||
+        (draft.type === "storage_put" &&
+          Boolean(
+            draft.storageNodeId &&
+              canvasSteps.some((c) => c.targetNodeId === draft.storageNodeId),
+          )) ||
+        (draft.type === "websocket_emit" &&
+          Boolean(
+            draft.websocketNodeId &&
+              canvasSteps.some((c) => c.targetNode?.id === draft.websocketNodeId),
+          )) ||
+        (draft.type === "webrtc_emit" &&
+          Boolean(
+            draft.webrtcNodeId &&
+              canvasSteps.some((c) => c.targetNode?.id === draft.webrtcNodeId),
+          ));
+      // Retain steps without a canvas edge (e.g. state_mutation, update_query_params, navigation)
+      if (
+        !hasEdgeTargetMatch &&
+        draft.type !== "api_call" &&
+        draft.type !== "storage_put" &&
+        draft.type !== "transform" &&
+        draft.type !== "websocket_emit" &&
+        draft.type !== "webrtc_emit"
+      ) {
+        nonEdgeSteps.push(draft);
+      }
+    }
+  }
+
   // Merge edge steps with non-edge steps and sort by order
   const combined = [...edgeSteps, ...nonEdgeSteps].sort((a, b) => a.order - b.order);
 
-  // Normalize order to 1-based sequential integers
-  return combined.map((step, index) => ({
-    ...step,
-    order: index + 1,
-  }));
+  // Normalize order to 1-based sequential integers and guarantee unique step IDs
+  const seenIds = new Set<string>();
+  return combined.map((step, index) => {
+    const rawId = typeof step.id === "string" ? step.id.trim() : "";
+    const uniqueId = rawId && !seenIds.has(rawId) ? rawId : generateCanvasId("astep");
+    seenIds.add(uniqueId);
+    return {
+      ...step,
+      id: uniqueId,
+      order: index + 1,
+    };
+  });
 }
 
 /**

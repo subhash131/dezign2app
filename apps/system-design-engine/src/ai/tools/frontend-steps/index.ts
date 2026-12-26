@@ -46,10 +46,41 @@ const FRONTEND_STEP_CONFIGURATORS: Record<string, FrontendStepConfigurator> = {
   early_return: configureEarlyReturnActionStep,
 };
 
+function collectStepIdsInto(
+  steps: readonly FrontendActionStepLike[] | undefined,
+  usedIds: Set<string>,
+): void {
+  if (!Array.isArray(steps)) return;
+  for (const s of steps) {
+    if (typeof s.id === "string" && s.id.trim()) {
+      usedIds.add(s.id.trim());
+    }
+    collectStepIdsInto(s.thenSteps, usedIds);
+    collectStepIdsInto(s.elseSteps, usedIds);
+    collectStepIdsInto(s.onExecutingSteps, usedIds);
+    collectStepIdsInto(s.onSuccessSteps, usedIds);
+    collectStepIdsInto(s.onErrorSteps, usedIds);
+    collectStepIdsInto(s.loopSteps, usedIds);
+    collectStepIdsInto(s.trySteps, usedIds);
+    collectStepIdsInto(s.catchSteps, usedIds);
+    if (Array.isArray(s.parallelBranches)) {
+      for (const branch of s.parallelBranches) {
+        if (branch && Array.isArray(branch.steps)) {
+          collectStepIdsInto(
+            branch.steps as unknown as FrontendActionStepLike[],
+            usedIds,
+          );
+        }
+      }
+    }
+  }
+}
+
 function enrichActionStepsWithScope(
   steps: readonly FrontendActionStepLike[],
   outerPriorSteps: readonly FrontendActionStepLike[],
   ctx: EnrichFrontendStepContext,
+  usedIds: Set<string>,
 ): FrontendActionStepLike[] {
   const result: FrontendActionStepLike[] = [];
 
@@ -58,11 +89,12 @@ function enrichActionStepsWithScope(
     const priorSteps = [...outerPriorSteps, ...result];
     const stepCtx: EnrichFrontendStepContext = { ...ctx, priorSteps };
 
-    const usedIds = new Set(priorSteps.map((s) => s.id).filter(Boolean));
     const rawId = typeof raw.id === "string" ? raw.id.trim() : "";
+    const uniqueId = rawId && !usedIds.has(rawId) ? rawId : generateCanvasId("astep");
+    usedIds.add(uniqueId);
     let step: FrontendActionStepLike = {
       ...raw,
-      id: rawId && !usedIds.has(rawId) ? rawId : generateCanvasId("astep"),
+      id: uniqueId,
       order: typeof raw.order === "number" ? raw.order : idx + 1,
     };
 
@@ -73,7 +105,7 @@ function enrichActionStepsWithScope(
 
     const childPrior = [...priorSteps, step];
     const recurse = (children: readonly FrontendActionStepLike[]) =>
-      enrichActionStepsWithScope(children, childPrior, ctx);
+      enrichActionStepsWithScope(children, childPrior, ctx, usedIds);
 
     if (Array.isArray(step.thenSteps)) {
       step.thenSteps = recurse(step.thenSteps);
@@ -126,5 +158,7 @@ export function enrichActionSteps(
   steps: readonly FrontendActionStepLike[],
   ctx: EnrichFrontendStepContext,
 ): FrontendActionStepLike[] {
-  return enrichActionStepsWithScope(steps, ctx.priorSteps ?? [], ctx);
+  const usedIds = new Set<string>();
+  collectStepIdsInto(ctx.priorSteps, usedIds);
+  return enrichActionStepsWithScope(steps, ctx.priorSteps ?? [], ctx, usedIds);
 }
