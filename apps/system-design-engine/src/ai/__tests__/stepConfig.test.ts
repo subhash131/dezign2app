@@ -16,9 +16,13 @@ import {
   sanitizeEndpointDataForConvex,
 } from "../tools/pipeline-steps/inputNormalization";
 import {
+  collectActionStepMappingWarnings,
   sanitizeWebPageActionForConvex,
   stripLegacyUnsupportedWebPageActionFields,
 } from "../tools/gateway-and-auth/web-page/sectionInputNormalization";
+import { fetchAndFormatWebPageSlice } from "../tools/gateway-and-auth/web-page/webPageReadHelpers";
+import { auditCanvasInvariants } from "../agent/nodes/audit";
+import { formatCanvasState } from "../utils";
 import { patchWebPageSectionsWithStudioSync } from "../tools/gateway-and-auth/web-page/studioHelpers";
 import { upsertWebPageActionTool } from "../tools/gateway-and-auth/web-page/upsertWebPageActionTool";
 import { convexUpsertEndpoint } from "../utils";
@@ -1040,5 +1044,218 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
       websocketNodeId: "ws-hub-1",
       websocketResourceId: "wse-msg-1",
     });
+  });
+
+  it("resolves frontend prev_response stepId/fieldPath, auto-maps omitted requestBindings, and surfaces endpoint responseBody & mapping diagnostics", async () => {
+    const svcNode: NodeLike = {
+      id: "svc-orders",
+      type: "service",
+      data: { label: "OrdersService" },
+    };
+    const orderPage: NodeLike = {
+      id: "page-order",
+      type: "webPage",
+      data: {
+        label: "/orders/[orgId]",
+        route: "/orders/[orgId]",
+        pathParams: [{ id: "pp-org", name: "orgId", type: "string" }],
+        sections: [],
+      },
+    };
+    const orderEp = {
+      id: "ep-create-order",
+      nodeId: "svc-orders",
+      name: "/orders/:orgId",
+      type: "POST",
+      requireAuth: true,
+      pathParams: [{ id: "ep-p1", name: "orgId", type: "string", required: true }],
+      requestBody: {
+        id: "rb-order",
+        fields: [{ id: "ep-b1", name: "title", type: "string", required: true }],
+      },
+      responseBody: {
+        id: "resb-order",
+        fields: [
+          { id: "ep-r1", name: "orderId", type: "string", required: true },
+          { id: "ep-r2", name: "uploadUrl", type: "string", required: true },
+        ],
+      },
+    };
+
+    // 1. Auto-maps omitted api_call requestBindings from page pathParams & localHooks,
+    //    and resolves prev_response by 1-based index + strips redundant prefix
+    const enriched = enrichActionSteps(
+      [
+        {
+          type: "api_call",
+          name: "createOrder",
+          method: "POST",
+          route: "/orders/:orgId",
+        },
+        {
+          type: "storage_put",
+          bucketId: "avatars",
+          presignedUrlSource: { stepId: "1", fieldPath: "uploadurl" },
+        },
+        {
+          type: "variable",
+          outputVariable: "createdOrderId",
+          variableOperation: "declare",
+          variableSource: {
+            kind: "prev_response",
+            stepId: "createOrder",
+            fieldPath: "response.orderId",
+          },
+        },
+      ],
+      {
+        nodes: [...mockNodes, svcNode, orderPage],
+        endpoints: [orderEp],
+        sectionStates: [],
+        pageNodeId: "page-order",
+        sectionId: "sec-order",
+        sectionLocalHooks: [{ id: "h-title", name: "title", hookType: "useState" }],
+      },
+    );
+
+    const apiStep = enriched[0]!;
+    expect(apiStep.requestBindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          slot: "header",
+          targetField: "Authorization",
+          source: { kind: "auth_token", tokenType: "session" },
+        }),
+        expect.objectContaining({
+          slot: "path_param",
+          targetField: "orgId",
+          source: { kind: "route_param", paramName: "orgId" },
+        }),
+        expect.objectContaining({
+          slot: "body",
+          targetField: "title",
+          source: { kind: "state_var", sourceType: "local", stateKey: "title" },
+        }),
+      ]),
+    );
+    expect(enriched[1]?.presignedUrlSource).toEqual({
+      stepId: apiStep.id,
+      fieldPath: "uploadUrl",
+    });
+    expect(enriched[2]?.variableSource).toEqual({
+      kind: "prev_response",
+      stepId: apiStep.id,
+      fieldPath: "orderId",
+    });
+
+    // 2. formatCanvasState includes endpoint responseBody fields
+    const canvasText = formatCanvasState(
+      {
+        nodes: [{ id: "svc-orders", nodeId: "svc-orders", type: "service", data: svcNode.data }],
+        edges: [],
+        endpoints: [orderEp],
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      },
+      { detail: "full", includeToon: false },
+    );
+    expect(canvasText).toContain("body=[title]");
+    expect(canvasText).toContain("response=[orderId,uploadUrl]");
+
+    // 3. get_webpage_actions slice exposes step IDs and bindings
+    const pageWithBadAction: NodeLike = {
+      id: "page-order",
+      type: "webPage",
+      data: {
+        label: "/orders/[orgId]",
+        route: "/orders/[orgId]",
+        sections: [
+          {
+            id: "sec-order",
+            name: "Order Form",
+            actions: [
+              {
+                id: "act-submit",
+                name: "handleOrderSubmit",
+                event: "submit",
+                actionSteps: [
+                  {
+                    id: "astep-api-1",
+                    order: 1,
+                    type: "api_call",
+                    serviceNodeId: "svc-orders",
+                    endpointId: "ep-create-order",
+                    requestBindings: [
+                      {
+                        id: "b-ghost",
+                        slot: "body",
+                        targetField: "nonexistentField",
+                        source: { kind: "literal", value: "bad" },
+                      },
+                    ],
+                  },
+                  {
+                    id: "astep-var-2",
+                    order: 2,
+                    type: "variable",
+                    outputVariable: "x",
+                    variableSource: {
+                      kind: "prev_response",
+                      stepId: "astep-api-1",
+                      fieldPath: "nonexistentResField",
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const actionSliceText = await fetchAndFormatWebPageSlice({
+      convex: null,
+      node: pageWithBadAction,
+      slice: "actions",
+      filter: { includeAll: true },
+    });
+    expect(actionSliceText).toContain("#astep-api-1");
+    expect(actionSliceText).toContain("req={body.nonexistentField=");
+    expect(actionSliceText).toContain("variable#astep-var-2=>x");
+
+    // 4. collectActionStepMappingWarnings and auditCanvasInvariants flag nonexistent body/response fields
+    const warnings = collectActionStepMappingWarnings({
+      actions: (pageWithBadAction.data?.sections as Array<{ actions: Array<{ id?: string; name?: string; actionSteps?: unknown[] }> }>)[0]!.actions,
+      sectionId: "sec-order",
+      sectionName: "Order Form",
+      nodes: [svcNode, pageWithBadAction],
+      endpoints: [orderEp],
+    });
+    expect(warnings.some((w) => w.includes('request body field "nonexistentField"'))).toBe(true);
+    expect(warnings.some((w) => w.includes('field "nonexistentResField"'))).toBe(true);
+
+    const auditWarnings = auditCanvasInvariants({
+      rawNodes: [
+        {
+          nodeId: "svc-orders",
+          type: "service",
+          position: { x: 0, y: 0 },
+          data: svcNode.data as Parameters<typeof auditCanvasInvariants>[0]["rawNodes"][number]["data"],
+        },
+        {
+          nodeId: "page-order",
+          type: "webPage",
+          position: { x: 300, y: 0 },
+          data: pageWithBadAction.data as Parameters<typeof auditCanvasInvariants>[0]["rawNodes"][number]["data"],
+        },
+      ],
+      rawEdges: [],
+      endpoints: [orderEp],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    expect(auditWarnings.some((w) => w.includes('request body field "nonexistentField"'))).toBe(true);
+    expect(auditWarnings.some((w) => w.includes('field "nonexistentResField"'))).toBe(true);
   });
 });

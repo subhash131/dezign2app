@@ -67,6 +67,7 @@ import {
 } from "./sectionHelpers";
 import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import {
+  collectActionStepMappingWarnings,
   normalizeUpsertWebPageSectionInput,
   upsertWebPageSectionBaseSchema,
   type UpsertWebPageSectionInput,
@@ -1677,6 +1678,16 @@ export const upsertWebPageSectionTool = tool(
         `${unmatchedApiCalls.length} api_call step(s) did not match any existing Service endpoint and were not wired.`,
       );
     }
+    warnings.push(
+      ...collectActionStepMappingWarnings({
+        actions: builtActions,
+        sectionId,
+        sectionName: effectiveSectionName,
+        nodes,
+        endpoints,
+        localHooks: workingLocalHooks,
+      }),
+    );
 
     logger.info(
       `[upsert_web_page_section] page=${page.id} (${pageLabel}) section=${sectionId} ("${input.name}") actions=${builtActions.length} states=${builtStates.length} hookRefs=${mergedHookRefs.length} localHooks=${workingLocalHooks.length} components=${builtComponents.length} wired=${wiredEndpoints.length} unmatched=${unmatchedApiCalls.length}`,

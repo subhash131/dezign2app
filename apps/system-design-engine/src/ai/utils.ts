@@ -1896,16 +1896,43 @@ export function formatCanvasState(
                   return null;
                 })
                 .filter((v): v is string => Boolean(v));
+              const readRawJsonKeys = (raw: unknown): string[] => {
+                if (typeof raw !== "string" || !raw.trim()) return [];
+                try {
+                  const parsed = JSON.parse(raw);
+                  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                    return Object.keys(parsed as Record<string, unknown>);
+                  }
+                } catch {
+                  // ignore non-JSON raw preview
+                }
+                return [];
+              };
               const pathNames = readFieldNames(ep.pathParams);
               const queryNames = readFieldNames(ep.queryParams);
               const headerNames = readFieldNames(ep.headers);
-              const reqBody = ep.requestBody as { fields?: unknown } | undefined;
-              const bodyNames = readFieldNames(reqBody?.fields);
+              const reqBody = ep.requestBody as { fields?: unknown; rawJson?: unknown } | undefined;
+              const bodyNames = Array.from(
+                new Set([
+                  ...readFieldNames(reqBody?.fields),
+                  ...readRawJsonKeys(reqBody?.rawJson),
+                ]),
+              );
+              const resBody = (ep as { responseBody?: { fields?: unknown; rawJson?: unknown }; responseFields?: unknown }).responseBody;
+              const resFields = (ep as { responseFields?: unknown }).responseFields;
+              const responseNames = Array.from(
+                new Set([
+                  ...readFieldNames(resBody?.fields),
+                  ...readFieldNames(resFields),
+                  ...readRawJsonKeys(resBody?.rawJson),
+                ]),
+              );
               const contractParts = [
                 pathNames.length > 0 ? `params=[${pathNames.join(",")}]` : "",
                 queryNames.length > 0 ? `query=[${queryNames.join(",")}]` : "",
                 headerNames.length > 0 ? `headers=[${headerNames.join(",")}]` : "",
                 bodyNames.length > 0 ? `body=[${bodyNames.join(",")}]` : "",
+                responseNames.length > 0 ? `response=[${responseNames.join(",")}]` : "",
               ].filter(Boolean);
               const contractSuffix =
                 contractParts.length > 0 ? `, ${contractParts.join(", ")}` : "";

@@ -4,12 +4,16 @@ import {
   configureAuthActionStep,
   configureBrowserStorageStep,
   configureDefineHookStep,
+  configureEarlyReturnActionStep,
   configureFrontendTransformStep,
   configureHookCallStep,
+  configureLoopActionStep,
   configureNavigationStep,
   configureNotificationStep,
   configureStateMutationStep,
   configureStoragePutStep,
+  configureUpdateQueryParamsStep,
+  configureVariableActionStep,
   configureWebRtcEmitActionStep,
   configureWebSocketEmitActionStep,
   type EnrichFrontendStepContext,
@@ -36,7 +40,81 @@ const FRONTEND_STEP_CONFIGURATORS: Record<string, FrontendStepConfigurator> = {
   notification: (step) => configureNotificationStep(step),
   websocket_emit: configureWebSocketEmitActionStep,
   webrtc_emit: configureWebRtcEmitActionStep,
+  update_query_params: configureUpdateQueryParamsStep,
+  variable: configureVariableActionStep,
+  loop: configureLoopActionStep,
+  early_return: configureEarlyReturnActionStep,
 };
+
+function enrichActionStepsWithScope(
+  steps: readonly FrontendActionStepLike[],
+  outerPriorSteps: readonly FrontendActionStepLike[],
+  ctx: EnrichFrontendStepContext,
+): FrontendActionStepLike[] {
+  const result: FrontendActionStepLike[] = [];
+
+  for (let idx = 0; idx < steps.length; idx++) {
+    const raw = steps[idx]!;
+    const priorSteps = [...outerPriorSteps, ...result];
+    const stepCtx: EnrichFrontendStepContext = { ...ctx, priorSteps };
+
+    let step: FrontendActionStepLike = {
+      ...raw,
+      id: typeof raw.id === "string" && raw.id ? raw.id : generateCanvasId("astep"),
+      order: typeof raw.order === "number" ? raw.order : idx + 1,
+    };
+
+    const configurator = FRONTEND_STEP_CONFIGURATORS[step.type];
+    if (configurator) {
+      step = configurator(step, stepCtx);
+    }
+
+    const childPrior = [...priorSteps, step];
+    const recurse = (children: readonly FrontendActionStepLike[]) =>
+      enrichActionStepsWithScope(children, childPrior, ctx);
+
+    if (Array.isArray(step.thenSteps)) {
+      step.thenSteps = recurse(step.thenSteps);
+    }
+    if (Array.isArray(step.elseSteps)) {
+      step.elseSteps = recurse(step.elseSteps);
+    }
+    if (Array.isArray(step.onExecutingSteps)) {
+      step.onExecutingSteps = recurse(step.onExecutingSteps);
+    }
+    if (Array.isArray(step.onSuccessSteps)) {
+      step.onSuccessSteps = recurse(step.onSuccessSteps);
+    }
+    if (Array.isArray(step.onErrorSteps)) {
+      step.onErrorSteps = recurse(step.onErrorSteps);
+    }
+    if (Array.isArray(step.loopSteps)) {
+      step.loopSteps = recurse(step.loopSteps);
+    }
+    if (Array.isArray(step.trySteps)) {
+      step.trySteps = recurse(step.trySteps);
+    }
+    if (Array.isArray(step.catchSteps)) {
+      step.catchSteps = recurse(step.catchSteps);
+    }
+    if (Array.isArray(step.parallelBranches)) {
+      step.parallelBranches = step.parallelBranches.map((branch) =>
+        branch && Array.isArray(branch.steps)
+          ? {
+              ...branch,
+              steps: recurse(
+                branch.steps as unknown as FrontendActionStepLike[],
+              ) as typeof branch.steps,
+            }
+          : branch,
+      );
+    }
+
+    result.push(step);
+  }
+
+  return result;
+}
 
 /**
  * Normalizes and enriches frontend `WebPageNode` `actionSteps[]`
@@ -46,56 +124,5 @@ export function enrichActionSteps(
   steps: readonly FrontendActionStepLike[],
   ctx: EnrichFrontendStepContext,
 ): FrontendActionStepLike[] {
-  return steps.map((raw, idx) => {
-    let step: FrontendActionStepLike = {
-      ...raw,
-      id: typeof raw.id === "string" && raw.id ? raw.id : generateCanvasId("astep"),
-      order: typeof raw.order === "number" ? raw.order : idx + 1,
-    };
-
-    if (Array.isArray(step.thenSteps)) {
-      step.thenSteps = enrichActionSteps(step.thenSteps, ctx);
-    }
-    if (Array.isArray(step.elseSteps)) {
-      step.elseSteps = enrichActionSteps(step.elseSteps, ctx);
-    }
-    if (Array.isArray(step.onExecutingSteps)) {
-      step.onExecutingSteps = enrichActionSteps(step.onExecutingSteps, ctx);
-    }
-    if (Array.isArray(step.onSuccessSteps)) {
-      step.onSuccessSteps = enrichActionSteps(step.onSuccessSteps, ctx);
-    }
-    if (Array.isArray(step.onErrorSteps)) {
-      step.onErrorSteps = enrichActionSteps(step.onErrorSteps, ctx);
-    }
-    if (Array.isArray(step.loopSteps)) {
-      step.loopSteps = enrichActionSteps(step.loopSteps, ctx);
-    }
-    if (Array.isArray(step.trySteps)) {
-      step.trySteps = enrichActionSteps(step.trySteps, ctx);
-    }
-    if (Array.isArray(step.catchSteps)) {
-      step.catchSteps = enrichActionSteps(step.catchSteps, ctx);
-    }
-    if (Array.isArray(step.parallelBranches)) {
-      step.parallelBranches = step.parallelBranches.map((branch) =>
-        branch && Array.isArray(branch.steps)
-          ? {
-              ...branch,
-              steps: enrichActionSteps(
-                branch.steps as unknown as FrontendActionStepLike[],
-                ctx,
-              ) as typeof branch.steps,
-            }
-          : branch,
-      );
-    }
-
-    const configurator = FRONTEND_STEP_CONFIGURATORS[step.type];
-    if (configurator) {
-      step = configurator(step, ctx);
-    }
-
-    return step;
-  });
+  return enrichActionStepsWithScope(steps, ctx.priorSteps ?? [], ctx);
 }

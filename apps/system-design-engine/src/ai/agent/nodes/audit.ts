@@ -1,6 +1,7 @@
 import {
   canUseHookInScope,
   flattenAllPipelineSteps,
+  getActionStepTypeMismatches,
   getEndpointInHandle,
   getHookOutHandle,
   getSectionHookInHandle,
@@ -8,6 +9,8 @@ import {
   getWebPageActionOutHandle,
   isClientOnlyHook,
   WEBSOCKET_HANDLE_PREFIXES,
+  type BackendNode,
+  type Endpoint,
   type HookItem,
   type PipelineStepDraft,
   type WebSocketEmitterItem,
@@ -679,6 +682,23 @@ export function auditCanvasInvariants(
           }),
         );
         for (const act of sec.actions || []) {
+          if (Array.isArray(act.actionSteps) && act.actionSteps.length > 0) {
+            const stepMismatches = getActionStepTypeMismatches(
+              act.actionSteps,
+              nodes as unknown as BackendNode[],
+              {
+                sectionId: sec.id,
+                sectionName: sec.name,
+                actionId: act.id,
+                actionName: act.name,
+                localHooks: sec.localHooks as HookItem[] | undefined,
+                endpoints: endpoints as unknown as Endpoint[],
+              },
+            );
+            for (const mismatch of stepMismatches) {
+              warnings.push(`WebPage "${n.id}": ${mismatch.message}`);
+            }
+          }
           for (const step of act.actionSteps || []) {
             if (step.type === "define_hook") {
               warnings.push(
