@@ -31,6 +31,7 @@ import {
   reorderActionStepEdges,
 } from "./actionStepCanvasSync";
 import {
+  generateCanvasId,
   getWebRtcEmitterFunctionName,
   getWebSocketEmitterFunctionName,
 } from "@workspace/canvas";
@@ -67,6 +68,16 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
   const effectiveDefaultTargetRef =
     defaultTargetRef || item?.eventHandlerConfig?.defaultTargetRef || "currentTarget";
 
+  const deduplicateStepIds = (steps: FrontendActionStepDraft[]): FrontendActionStepDraft[] => {
+    const seenIds = new Set<string>();
+    return steps.map((step) => {
+      const rawId = typeof step.id === "string" ? step.id.trim() : "";
+      const uniqueId = rawId && !seenIds.has(rawId) ? rawId : generateCanvasId("astep");
+      seenIds.add(uniqueId);
+      return uniqueId === step.id ? step : { ...step, id: uniqueId };
+    });
+  };
+
   const [drafts, setDrafts] = useState<FrontendActionStepDraft[]>(() => {
     if (item?.actionSteps && item.actionSteps.length > 0) {
       const hasUnmergedCanvasStep = canvasSteps.some(
@@ -75,7 +86,7 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
       if (hasUnmergedCanvasStep) {
         return deriveStepsFromEdges(canvasSteps, item.actionSteps, isProtected);
       }
-      return item.actionSteps.map((s) => {
+      return deduplicateStepIds(item.actionSteps.map((s) => {
         if (s.type === "api_call") {
           const ep = endpoints.find((e) => e.id === s.endpointId);
           const bindings = s.requestBindings && s.requestBindings.length > 0
@@ -87,7 +98,7 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
           };
         }
         return s;
-      });
+      }));
     }
     return deriveStepsFromEdges(canvasSteps, item?.actionSteps, isProtected);
   });
@@ -106,7 +117,7 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
           onSave(derived);
         }
       } else {
-        const mapped = item.actionSteps.map((s) => {
+        const mapped = deduplicateStepIds(item.actionSteps.map((s) => {
           if (s.type === "api_call") {
             const ep = endpoints.find((e) => e.id === s.endpointId);
             const bindings = s.requestBindings && s.requestBindings.length > 0
@@ -118,7 +129,7 @@ export const ActionFlowEditor: React.FC<ActionFlowEditorProps> = ({
             };
           }
           return s;
-        });
+        }));
         setDrafts(mapped);
       }
     } else if (canvasSteps.length > 0) {

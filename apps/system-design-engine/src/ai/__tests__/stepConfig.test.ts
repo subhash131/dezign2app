@@ -1523,6 +1523,22 @@ describe("Frontend prior-step resolution, unique step IDs, and state variable ty
     );
     expect(dupSteps[0]?.id).toBe("step-dup");
     expect(dupSteps[1]?.id).not.toBe("step-dup");
+
+    // Duplicate explicit IDs across nested/sibling branches also get deduplicated
+    const nestedDupSteps = enrichActionSteps(
+      [
+        {
+          id: "astep-cond",
+          type: "condition",
+          conditionExpr: "ok",
+          thenSteps: [{ id: "astep-shared", type: "notification", notifyMessage: "yes" }],
+          elseSteps: [{ id: "astep-shared", type: "notification", notifyMessage: "no" }],
+        },
+      ],
+      { nodes: [], endpoints: [], sectionStates: [] },
+    );
+    expect(nestedDupSteps[0]?.thenSteps?.[0]?.id).toBe("astep-shared");
+    expect(nestedDupSteps[0]?.elseSteps?.[0]?.id).not.toBe("astep-shared");
   });
 
   it("resolves untyped state variable types (any / any[]) against DB entity schemas and TypesNode, and flags unresolved untyped fields in audit", () => {
