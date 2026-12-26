@@ -9,8 +9,43 @@ import {
   getEntityDbOperations,
 } from "@/lib/utils/entityOperationsHelper";
 import { parseDbFunctionSignature } from "@/lib/utils/entity-operations/signatureHelper";
-import { toPascal, getColumns, toTsType } from "./utils";
-import type { InlinePgOpContext, TableHelperResult } from "./types";
+import { toPascal, getColumns, toTsType, toPostgresType } from "./utils";
+import {
+  escapeSqlForJsSingleQuote,
+  isColumnOptionalOnInsert,
+  isCreatedAtColumn,
+  isTimestampPgType,
+  isUpdatedAtColumn,
+  resolvePostgresColumnDefault,
+} from "./defaults";
+import type { InlinePgOpContext, PgColumnMeta, TableHelperResult } from "./types";
+
+function buildInsertPlaceholder(c: PgColumnMeta, paramIndex: number): string {
+  const resolved = resolvePostgresColumnDefault(c);
+  if (!resolved) return `$${paramIndex}`;
+  const pgCast = toPostgresType(c.type, false).toLowerCase();
+  return `COALESCE($${paramIndex}::${pgCast}, ${escapeSqlForJsSingleQuote(resolved.sqlExpr)})`;
+}
+
+function buildUpdateSetClause(c: PgColumnMeta, paramIndex: number): string {
+  if (isUpdatedAtColumn(c.name)) {
+    const resolved = resolvePostgresColumnDefault(c);
+    if (resolved) {
+      const pgCast = toPostgresType(c.type, false).toLowerCase();
+      return `"${c.name}" = COALESCE($${paramIndex}::${pgCast}, ${escapeSqlForJsSingleQuote(resolved.sqlExpr)})`;
+    }
+  }
+  return `"${c.name}" = $${paramIndex}`;
+}
+
+function buildInsertArgVal(c: PgColumnMeta): string {
+  const colName = c.name;
+  const isColUuid = (c.type || "").toLowerCase().includes("uuid");
+  if (isColUuid) {
+    return `(${colName} && isUuid(${colName})) ? ${colName} : (${colName} ? toValidUuid(${colName}) : null)`;
+  }
+  return `${colName} ?? null`;
+}
 
 /**
  * Inline fallback code generator for standard Postgres operation kinds.
@@ -29,26 +64,33 @@ export function generateInlinePostgresOp(
     isStringPk,
     isUuidPk = isStringPk,
     writableCols,
-    colVarNames,
     effectiveName,
   } = ctx;
 
-  const msgCreated = colVarNames.has("message")
-    ? ""
-    : `, message: "${pascalSingular} created successfully"`;
-  const msgUpdated = colVarNames.has("message")
-    ? ""
-    : `, message: "${pascalSingular} updated successfully"`;
+  const hasTimestampCols = writableCols.some((c) =>
+    isTimestampPgType(toPostgresType(c.type, false)),
+  );
+  const queryType = hasTimestampCols ? `${pascal}DbRow` : pascal;
+  const mapRow = (expr: string) =>
+    hasTimestampCols ? `normalize${pascal}(${expr})` : expr;
+  const mapNullableRow = (expr: string) =>
+    hasTimestampCols
+      ? `${expr} ? normalize${pascal}(${expr}) : null`
+      : `${expr} || null`;
+  const mapRows = (expr: string) =>
+    hasTimestampCols ? `${expr}.map(normalize${pascal})` : expr;
+
+  const updateCols = writableCols.filter((c) => !isCreatedAtColumn(c.name));
 
   switch (kind) {
     case "findAll":
       return (
         `export async function ${effectiveName}(limit = 20, offset = 0): Promise<${pascal}[]> {\n` +
-        `  const res = await query<${pascal}>(\n` +
+        `  const res = await query<${queryType}>(\n` +
         `    'SELECT * FROM "${tableName}" ORDER BY "${pkColName}" LIMIT $1 OFFSET $2',\n` +
         `    [limit, offset]\n` +
         `  );\n` +
-        `  return res.rows;\n` +
+        `  return ${mapRows("res.rows")};\n` +
         `}`
       );
     case "findById": {
@@ -58,21 +100,21 @@ export function generateInlinePostgresOp(
           `  if (!isUuid(${pkVarName})) {\n` +
           `    return null;\n` +
           `  }\n` +
-          `  const res = await query<${pascal}>(\n` +
+          `  const res = await query<${queryType}>(\n` +
           `    'SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1',\n` +
           `    [${pkVarName}]\n` +
           `  );\n` +
-          `  return res.rows[0] || null;\n` +
+          `  return ${mapNullableRow("res.rows[0]")};\n` +
           `}`
         );
       }
       return (
         `export async function ${effectiveName}(${pkVarName}: ${pkTsType}): Promise<${pascal} | null> {\n` +
-        `  const res = await query<${pascal}>(\n` +
+        `  const res = await query<${queryType}>(\n` +
         `    'SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1',\n` +
         `    [${pkVarName}]\n` +
         `  );\n` +
-        `  return res.rows[0] || null;\n` +
+        `  return ${mapNullableRow("res.rows[0]")};\n` +
         `}`
       );
     }
@@ -81,11 +123,11 @@ export function generateInlinePostgresOp(
         return (
           `export async function ${effectiveName}({ ${pkVarName} }: Create${pascal}Data = {}): Promise<${pascal}> {\n` +
           `  const res = ${pkVarName} !== undefined\n` +
-          `    ? await query<${pascal}>(\n` +
+          `    ? await query<${queryType}>(\n` +
           `        'INSERT INTO "${tableName}" ("${pkColName}") VALUES ($1) RETURNING *',\n` +
           `        [${pkVarName}]\n` +
           `      )\n` +
-          `    : await query<${pascal}>(\n` +
+          `    : await query<${queryType}>(\n` +
           `        'INSERT INTO "${tableName}" DEFAULT VALUES RETURNING *',\n` +
           `        []\n` +
           `      );\n` +
@@ -93,28 +135,19 @@ export function generateInlinePostgresOp(
           `  if (!row) {\n` +
           `    throw new Error("Failed to insert record into ${tableName}");\n` +
           `  }\n` +
-          `  return row;\n` +
+          `  return ${mapRow("row")};\n` +
           `}`
         );
       }
       const insertCols = writableCols.map((c) => `"${c.name}"`).join(", ");
       const insertParams = writableCols
-        .map((_, i) => `$${isStringPk ? i + 2 : i + 1}`)
+        .map((c, i) => buildInsertPlaceholder(c, isStringPk ? i + 2 : i + 1))
         .join(", ");
       const destructuredFields = [
         ...(isStringPk ? [pkVarName] : []),
         ...writableCols.map((c) => c.name),
       ].join(", ") || pkVarName;
-      const insertArgVals = writableCols
-        .map((c) => {
-          const colName = c.name;
-          const isColUuid = (c.type || "").toLowerCase().includes("uuid");
-          if (isColUuid) {
-            return `(${colName} && isUuid(${colName})) ? ${colName} : (${colName} ? toValidUuid(${colName}) : null)`;
-          }
-          return `${colName} ?? null`;
-        })
-        .join(", ");
+      const insertArgVals = writableCols.map(buildInsertArgVal).join(", ");
       if (isStringPk) {
         const idAssign = isUuidPk
           ? `  const _id = (${pkVarName} && isUuid(${pkVarName})) ? ${pkVarName} : randomUUID();\n`
@@ -122,7 +155,7 @@ export function generateInlinePostgresOp(
         return (
           `export async function ${effectiveName}({ ${destructuredFields} }: Create${pascal}Data): Promise<${pascal}> {\n` +
           idAssign +
-          `  const res = await query<${pascal}>(\n` +
+          `  const res = await query<${queryType}>(\n` +
           `    'INSERT INTO "${tableName}" ("${pkColName}"${insertCols ? `, ${insertCols}` : ""}) VALUES ($1${insertParams ? `, ${insertParams}` : ""}) RETURNING *',\n` +
           `    [_id${insertArgVals ? `, ${insertArgVals}` : ""}]\n` +
           `  );\n` +
@@ -130,13 +163,13 @@ export function generateInlinePostgresOp(
           `  if (!row) {\n` +
           `    throw new Error("Failed to insert record into ${tableName}");\n` +
           `  }\n` +
-          `  return row;\n` +
+          `  return ${mapRow("row")};\n` +
           `}`
         );
       }
       return (
         `export async function ${effectiveName}({ ${destructuredFields} }: Create${pascal}Data): Promise<${pascal}> {\n` +
-        `  const res = await query<${pascal}>(\n` +
+        `  const res = await query<${queryType}>(\n` +
         `    'INSERT INTO "${tableName}" (${insertCols}) VALUES (${insertParams}) RETURNING *',\n` +
         `    [${insertArgVals}]\n` +
         `  );\n` +
@@ -144,47 +177,38 @@ export function generateInlinePostgresOp(
         `  if (!row) {\n` +
         `    throw new Error("Failed to insert record into ${tableName}");\n` +
         `  }\n` +
-        `  return row;\n` +
+        `  return ${mapRow("row")};\n` +
         `}`
       );
     }
     case "update": {
-      if (writableCols.length > 0) {
-        const updateDestructured = writableCols.map((c) => c.name).join(", ");
-        const setClauses = writableCols
-          .map((c, i) => `"${c.name}" = $${i + 2}`)
+      if (updateCols.length > 0) {
+        const updateDestructured = updateCols.map((c) => c.name).join(", ");
+        const setClauses = updateCols
+          .map((c, i) => buildUpdateSetClause(c, i + 2))
           .join(", ");
-        const setArgs = writableCols
-          .map((c) => {
-            const colName = c.name;
-            const isColUuid = (c.type || "").toLowerCase().includes("uuid");
-            if (isColUuid) {
-              return `(${colName} && isUuid(${colName})) ? ${colName} : (${colName} ? toValidUuid(${colName}) : null)`;
-            }
-            return `${colName} ?? null`;
-          })
-          .join(", ");
+        const setArgs = updateCols.map(buildInsertArgVal).join(", ");
         if (isUuidPk) {
           return (
             `export async function ${effectiveName}(${pkVarName}: ${pkTsType}, { ${updateDestructured} }: Update${pascal}Data): Promise<${pascal} | null> {\n` +
             `  if (!isUuid(${pkVarName})) {\n` +
             `    return null;\n` +
             `  }\n` +
-            `  const res = await query<${pascal}>(\n` +
+            `  const res = await query<${queryType}>(\n` +
             `    'UPDATE "${tableName}" SET ${setClauses} WHERE "${pkColName}" = $1 RETURNING *',\n` +
             `    [${pkVarName}, ${setArgs}]\n` +
             `  );\n` +
-            `  return res.rows[0] || null;\n` +
+            `  return ${mapNullableRow("res.rows[0]")};\n` +
             `}`
           );
         }
         return (
           `export async function ${effectiveName}(${pkVarName}: ${pkTsType}, { ${updateDestructured} }: Update${pascal}Data): Promise<${pascal} | null> {\n` +
-          `  const res = await query<${pascal}>(\n` +
+          `  const res = await query<${queryType}>(\n` +
           `    'UPDATE "${tableName}" SET ${setClauses} WHERE "${pkColName}" = $1 RETURNING *',\n` +
           `    [${pkVarName}, ${setArgs}]\n` +
           `  );\n` +
-          `  return res.rows[0] || null;\n` +
+          `  return ${mapNullableRow("res.rows[0]")};\n` +
           `}`
         );
       }
@@ -194,34 +218,39 @@ export function generateInlinePostgresOp(
           `  if (!isUuid(${pkVarName})) {\n` +
           `    return null;\n` +
           `  }\n` +
-          `  const res = await query<${pascal}>(\n` +
+          `  const res = await query<${queryType}>(\n` +
           `    'SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1',\n` +
           `    [${pkVarName}]\n` +
           `  );\n` +
-          `  return res.rows[0] || null;\n` +
+          `  return ${mapNullableRow("res.rows[0]")};\n` +
           `}`
         );
       }
       return (
         `export async function ${effectiveName}(${pkVarName}: ${pkTsType}): Promise<${pascal} | null> {\n` +
-        `  const res = await query<${pascal}>(\n` +
+        `  const res = await query<${queryType}>(\n` +
         `    'SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1',\n` +
         `    [${pkVarName}]\n` +
         `  );\n` +
-        `  return res.rows[0] || null;\n` +
+        `  return ${mapNullableRow("res.rows[0]")};\n` +
         `}`
       );
     }
     case "upsert": {
+      const pgConflictSets =
+        updateCols.length > 0
+          ? `DO UPDATE SET ` +
+            updateCols.map((c) => `"${c.name}" = EXCLUDED."${c.name}"`).join(", ")
+          : `DO NOTHING`;
       if (writableCols.length === 0 && !isStringPk) {
         return (
           `export async function ${effectiveName}({ ${pkVarName} }: Upsert${pascal}Data = {}): Promise<${pascal}> {\n` +
           `  const res = ${pkVarName} !== undefined\n` +
-          `    ? await query<${pascal}>(\n` +
-          `        'INSERT INTO "${tableName}" ("${pkColName}") VALUES ($1) ON CONFLICT ("${pkColName}") DO NOTHING RETURNING *',\n` +
+          `    ? await query<${queryType}>(\n` +
+          `        'INSERT INTO "${tableName}" ("${pkColName}") VALUES ($1) ON CONFLICT ("${pkColName}") ${pgConflictSets} RETURNING *',\n` +
           `        [${pkVarName}]\n` +
           `      )\n` +
-          `    : await query<${pascal}>(\n` +
+          `    : await query<${queryType}>(\n` +
           `        'INSERT INTO "${tableName}" DEFAULT VALUES RETURNING *',\n` +
           `        []\n` +
           `      );\n` +
@@ -229,31 +258,19 @@ export function generateInlinePostgresOp(
           `  if (!row) {\n` +
           `    throw new Error("Failed to upsert record into ${tableName}");\n` +
           `  }\n` +
-          `  return row;\n` +
+          `  return ${mapRow("row")};\n` +
           `}`
         );
       }
       const insertCols = writableCols.map((c) => `"${c.name}"`).join(", ");
       const insertParams = writableCols
-        .map((_, i) => `$${isStringPk ? i + 2 : i + 1}`)
+        .map((c, i) => buildInsertPlaceholder(c, isStringPk ? i + 2 : i + 1))
         .join(", ");
       const destructuredFields = [
         ...(isStringPk ? [pkVarName] : []),
         ...writableCols.map((c) => c.name),
       ].join(", ") || pkVarName;
-      const insertArgVals = writableCols
-        .map((c) => {
-          const colName = c.name;
-          const isColUuid = (c.type || "").toLowerCase().includes("uuid");
-          if (isColUuid) {
-            return `(${colName} && isUuid(${colName})) ? ${colName} : (${colName} ? toValidUuid(${colName}) : null)`;
-          }
-          return `${colName} ?? null`;
-        })
-        .join(", ");
-      const pgConflictSets = writableCols.length > 0
-        ? `DO UPDATE SET ` + writableCols.map((c) => `"${c.name}" = EXCLUDED."${c.name}"`).join(", ")
-        : `DO NOTHING`;
+      const insertArgVals = writableCols.map(buildInsertArgVal).join(", ");
 
       if (isStringPk) {
         const idAssign = isUuidPk
@@ -262,7 +279,7 @@ export function generateInlinePostgresOp(
         return (
           `export async function ${effectiveName}({ ${destructuredFields} }: Upsert${pascal}Data): Promise<${pascal}> {\n` +
           idAssign +
-          `  const res = await query<${pascal}>(\n` +
+          `  const res = await query<${queryType}>(\n` +
           `    'INSERT INTO "${tableName}" ("${pkColName}"${insertCols ? `, ${insertCols}` : ""}) VALUES ($1${insertParams ? `, ${insertParams}` : ""}) ON CONFLICT ("${pkColName}") ${pgConflictSets} RETURNING *',\n` +
           `    [_id${insertArgVals ? `, ${insertArgVals}` : ""}]\n` +
           `  );\n` +
@@ -270,13 +287,13 @@ export function generateInlinePostgresOp(
           `  if (!row) {\n` +
           `    throw new Error("Failed to upsert record into ${tableName}");\n` +
           `  }\n` +
-          `  return row;\n` +
+          `  return ${mapRow("row")};\n` +
           `}`
         );
       }
       return (
         `export async function ${effectiveName}({ ${destructuredFields} }: Upsert${pascal}Data): Promise<${pascal}> {\n` +
-        `  const res = await query<${pascal}>(\n` +
+        `  const res = await query<${queryType}>(\n` +
         `    'INSERT INTO "${tableName}" (${insertCols}) VALUES (${insertParams}) ON CONFLICT ("${pkColName}") ${pgConflictSets} RETURNING *',\n` +
         `    [${insertArgVals}]\n` +
         `  );\n` +
@@ -284,7 +301,7 @@ export function generateInlinePostgresOp(
         `  if (!row) {\n` +
         `    throw new Error("Failed to upsert record into ${tableName}");\n` +
         `  }\n` +
-        `  return row;\n` +
+        `  return ${mapRow("row")};\n` +
         `}`
       );
     }
@@ -388,10 +405,10 @@ export function generatePostgresTableHelpers(
   }
   code += `}\n\n`;
 
-  // Create data type
+  // Create data type — optional when nullable OR guaranteed by a resolved default
   const createFields = writableCols
     .map((c) => {
-      const opt = c.isNotNull ? "" : "?";
+      const opt = isColumnOptionalOnInsert(c) ? "?" : "";
       return `  ${c.name}${opt}: ${toTsType(c.type)};`;
     })
     .join("\n");
@@ -399,6 +416,45 @@ export function generatePostgresTableHelpers(
 
   code += `export type Update${pascal}Data = Partial<Create${pascal}Data>;\n\n`;
   code += `export type Upsert${pascal}Data = Create${pascal}Data;\n\n`;
+
+  // Normalize `pg` Date values on timestamp/date columns to ISO-8601 strings
+  // without mutating global `pg.types` (so Better Auth keeps receiving Dates).
+  const timestampCols = cols.filter((c) =>
+    isTimestampPgType(toPostgresType(c.type, c.isPrimaryKey)),
+  );
+  if (timestampCols.length > 0) {
+    const hasNullableTs = timestampCols.some(
+      (c) => !c.isPrimaryKey && !c.isNotNull,
+    );
+    const omitKeys = timestampCols.map((c) => JSON.stringify(c.name)).join(" | ");
+    code += `interface ${pascal}DbRow extends Omit<${pascal}, ${omitKeys}> {\n`;
+    timestampCols.forEach((c) => {
+      const isReq = Boolean(c.isPrimaryKey || c.isNotNull);
+      code += `  ${c.name}${isReq ? "" : "?"}: string | Date${isReq ? "" : " | null"};\n`;
+    });
+    code += `}\n\n`;
+    if (timestampCols.some((c) => c.isPrimaryKey || c.isNotNull)) {
+      code += `function toIsoTimestamp(value: string | Date): string {\n`;
+      code += `  return value instanceof Date ? value.toISOString() : value;\n`;
+      code += `}\n\n`;
+    }
+    if (hasNullableTs) {
+      code += `function toOptionalIsoTimestamp(value: string | Date | null | undefined): string | undefined {\n`;
+      code += `  if (value === null || value === undefined) return undefined;\n`;
+      code += `  return value instanceof Date ? value.toISOString() : value;\n`;
+      code += `}\n\n`;
+    }
+    code += `function normalize${pascal}(row: ${pascal}DbRow): ${pascal} {\n`;
+    code += `  return {\n`;
+    code += `    ...row,\n`;
+    timestampCols.forEach((c) => {
+      const isReq = Boolean(c.isPrimaryKey || c.isNotNull);
+      const fn = isReq ? "toIsoTimestamp" : "toOptionalIsoTimestamp";
+      code += `    ${c.name}: ${fn}(row.${c.name}),\n`;
+    });
+    code += `  };\n`;
+    code += `}\n\n`;
+  }
 
   const declaredTypes = new Set<string>([
     pascal,

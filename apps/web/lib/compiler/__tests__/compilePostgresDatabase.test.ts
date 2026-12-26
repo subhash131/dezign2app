@@ -231,8 +231,8 @@ describe("compilePostgresDatabase", () => {
     expect(code).not.toContain("as Order");
     expect(code).not.toContain("as any");
     expect(code).toContain("const row = res.rows[0];");
-    expect(code).toContain("return row;");
-    expect(code).toContain("return res.rows[0] || null;");
+    expect(code).toContain("return normalizeOrder(row);");
+    expect(code).toContain("return res.rows[0] ? normalizeOrder(res.rows[0]) : null;");
   });
 
   it("should avoid any, unknown, or as xyz type assertions in generated local sync files and scripts", () => {

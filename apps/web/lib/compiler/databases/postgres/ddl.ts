@@ -1,6 +1,7 @@
 import { toSqlIdentifier } from "../../utils";
-import type { PgColumnMeta } from "./types";
+import type { PgColumnMeta, PgSchemaColumn } from "./types";
 import { toPostgresType } from "./utils";
+import { resolvePostgresColumnDefault } from "./defaults";
 import type { PersonaSeed } from "../../types/testPersona";
 import { generatePersonaSeedSql } from "../shared/generatePersonaSeedSql";
 
@@ -11,7 +12,7 @@ export function buildTableDDL(
   tableName: string,
   cols: PgColumnMeta[],
   indexes: { name?: string; columns?: string; isUnique?: boolean }[] = [],
-  tableSchemas: Record<string, Array<{ name: string; pgType: string }>> = {},
+  tableSchemas: Record<string, PgSchemaColumn[]> = {},
 ): string[] {
   const stmts: string[] = [];
   const pkCols = cols.filter((c) => c.isPrimaryKey);
@@ -19,6 +20,7 @@ export function buildTableDDL(
 
   const colDefs = cols.map((c) => {
     const pgType = toPostgresType(c.type, c.isPrimaryKey);
+    const resolvedDefault = resolvePostgresColumnDefault(c);
     let colDef = `  "${c.name}" ${pgType}`;
     if (c.isPrimaryKey) {
       if (isCompositePk) {
@@ -37,6 +39,7 @@ export function buildTableDDL(
         }
       }
     } else {
+      if (resolvedDefault) colDef += ` DEFAULT ${resolvedDefault.sqlExpr}`;
       if (c.isNotNull) colDef += " NOT NULL";
       if (c.isUnique) colDef += " UNIQUE";
     }
@@ -53,10 +56,21 @@ export function buildTableDDL(
   );
 
   // Register column schema for auto-migration
-  tableSchemas[tableName] = cols.map((c) => ({
-    name: c.name,
-    pgType: toPostgresType(c.type, c.isPrimaryKey),
-  }));
+  tableSchemas[tableName] = cols.map((c) => {
+    const resolvedDefault = resolvePostgresColumnDefault(c);
+    return {
+      name: c.name,
+      pgType: toPostgresType(c.type, c.isPrimaryKey),
+      ...(c.isPrimaryKey ? { isPrimaryKey: true } : {}),
+      ...(c.isNotNull ? { isNotNull: true } : {}),
+      ...(resolvedDefault
+        ? {
+            defaultExpr: resolvedDefault.sqlExpr,
+            isNowDefault: !resolvedDefault.isBackfillSafe,
+          }
+        : {}),
+    };
+  });
 
   // Named indexes
   indexes.forEach((idx) => {
@@ -282,7 +296,7 @@ export const PG_SEED_SQL = "";
 // Auto-migration schema tracking
 // ---------------------------------------------------------------------------
 
-export const BETTERAUTH_PG_SCHEMAS: Record<string, Array<{ name: string; pgType: string }>> = {
+export const BETTERAUTH_PG_SCHEMAS: Record<string, PgSchemaColumn[]> = {
   user: [
     { name: "name", pgType: "TEXT" },
     { name: "email", pgType: "TEXT" },

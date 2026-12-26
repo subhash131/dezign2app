@@ -3,6 +3,14 @@ import { sqlColumnToTsType } from "@workspace/canvas/constants";
 import { toSqlIdentifier, toTableName, toVarName, hasSingularPluralTableCollision } from "@/lib/compiler/utils";
 import type { BackendNode } from "@/types/canvas";
 import { toPascal, toSingular, toPlural, RawTableColumn } from "./naming";
+import {
+  escapeSqlForJsSingleQuote,
+  isCreatedAtColumn,
+  isTimestampPgType,
+  isUpdatedAtColumn,
+  resolvePostgresColumnDefault,
+} from "@/lib/compiler/databases/postgres/defaults";
+import { toPostgresType } from "@/lib/compiler/databases/postgres/utils";
 
 /**
  * Generates PostgreSQL-flavored async default operations ($1, $2 parameterized queries with RETURNING *).
@@ -37,20 +45,48 @@ export function generatePostgresDbOperations(
     (pkCol.type || "").toLowerCase().includes("uuid") ||
     pkCol.type?.toUpperCase() === "UUID";
   const writableCols = columns.filter((c) => !c.isPrimaryKey);
-  const isCreatedAt = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "") === "createdat";
-  const isUpdatedAt = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "") === "updatedat";
+  const hasTimestampCols = columns.some((c) =>
+    isTimestampPgType(toPostgresType(c.type, c.isPrimaryKey)),
+  );
+  const queryType = hasTimestampCols ? `${pascal}DbRow` : pascal;
+  const mapRow = (expr: string) =>
+    hasTimestampCols ? `normalize${pascal}(${expr})` : expr;
+  const mapNullableRow = (expr: string) =>
+    hasTimestampCols
+      ? `${expr} ? normalize${pascal}(${expr}) : null`
+      : `${expr} || null`;
+  const mapRows = (expr: string) =>
+    hasTimestampCols ? `${expr}.map(normalize${pascal})` : expr;
+
+  const formatInsertPlaceholder = (c: RawTableColumn, index: number): string => {
+    if (c.isPrimaryKey) return `$${index}`;
+    const resolved = resolvePostgresColumnDefault(c);
+    if (!resolved) return `$${index}`;
+    const pgCast = toPostgresType(c.type, false).toLowerCase();
+    return `COALESCE($${index}::${pgCast}, ${escapeSqlForJsSingleQuote(resolved.sqlExpr)})`;
+  };
+
+  const formatUpdateSetClause = (c: RawTableColumn, index: number): string => {
+    if (isUpdatedAtColumn(c.name)) {
+      const resolved = resolvePostgresColumnDefault(c);
+      if (resolved) {
+        const pgCast = toPostgresType(c.type, false).toLowerCase();
+        return `"${c.name}" = COALESCE($${index}::${pgCast}, ${escapeSqlForJsSingleQuote(resolved.sqlExpr)})`;
+      }
+    }
+    return `"${c.name}" = $${index}`;
+  };
 
   // Build param lists
   const insertColList = isStringPk ? [pkCol, ...writableCols] : writableCols;
   const insertColNames = insertColList.map((c) => `"${c.name}"`).join(", ");
-  const insertParams = insertColList.map((_, i) => `$${i + 1}`).join(", ");
+  const insertParams = insertColList
+    .map((c, i) => formatInsertPlaceholder(c, i + 1))
+    .join(", ");
   const insertArgVals = insertColList
     .map((c) => {
       if (c.isPrimaryKey) return "_id";
       const colName = c.name;
-      if (isCreatedAt(c.name) || isUpdatedAt(c.name)) {
-        return `${colName} || new Date().toISOString()`;
-      }
       const isColUuid = (c.type || "").toLowerCase().includes("uuid");
       if (isColUuid) {
         return `(${colName} && isUuid(${colName})) ? ${colName} : (${colName} ? toValidUuid(${colName}) : null)`;
@@ -65,15 +101,14 @@ export function generatePostgresDbOperations(
       .join(", ") || pkVarName;
   const createDestructuredParam = `{ ${destructuredFields} }`;
 
-  const updateCols = writableCols.filter((c) => !isCreatedAt(c.name));
-  const setClauses = updateCols.map((c, i) => `"${c.name}" = $${i + 2}`).join(", ");
+  const updateCols = writableCols.filter((c) => !isCreatedAtColumn(c.name));
+  const setClauses = updateCols
+    .map((c, i) => formatUpdateSetClause(c, i + 2))
+    .join(", ");
   const updateDestructured = updateCols.map((c) => c.name).join(", ");
   const updateArgVals = updateCols
     .map((c) => {
       const colName = c.name;
-      if (isUpdatedAt(c.name)) {
-        return `${colName} || new Date().toISOString()`;
-      }
       const isColUuid = (c.type || "").toLowerCase().includes("uuid");
       if (isColUuid) {
         return `(${colName} && isUuid(${colName})) ? ${colName} : (${colName} ? toValidUuid(${colName}) : null)`;
@@ -82,41 +117,44 @@ export function generatePostgresDbOperations(
     })
     .join(", ");
 
-  const pgConflictSets = writableCols.length > 0
-    ? `DO UPDATE SET ` + writableCols.map((c) => `"${c.name}" = EXCLUDED."${c.name}"`).join(", ")
-    : `DO NOTHING`;
+  // Preserve createdAt on upsert by excluding it from DO UPDATE SET.
+  const pgConflictSets =
+    updateCols.length > 0
+      ? `DO UPDATE SET ` +
+        updateCols.map((c) => `"${c.name}" = EXCLUDED."${c.name}"`).join(", ")
+      : `DO NOTHING`;
 
   let createCode: string;
   let upsertCode: string;
   if (writableCols.length === 0 && !isStringPk) {
-    createCode = `export async function create${pascalSingular}({ ${pkVarName} }: Create${pascal}Data = {}): Promise<${pascal}> {\n  const res = ${pkVarName} !== undefined\n    ? await query<${pascal}>(\n        'INSERT INTO "${tableName}" ("${pkColName}") VALUES ($1) RETURNING *',\n        [${pkVarName}]\n      )\n    : await query<${pascal}>(\n        'INSERT INTO "${tableName}" DEFAULT VALUES RETURNING *',\n        []\n      );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to insert record into ${tableName}");\n  }\n  return row;\n}`;
-    upsertCode = `export async function upsert${pascalSingular}({ ${pkVarName} }: Upsert${pascal}Data = {}): Promise<${pascal}> {\n  const res = ${pkVarName} !== undefined\n    ? await query<${pascal}>(\n        'INSERT INTO "${tableName}" ("${pkColName}") VALUES ($1) ON CONFLICT ("${pkColName}") ${pgConflictSets} RETURNING *',\n        [${pkVarName}]\n      )\n    : await query<${pascal}>(\n        'INSERT INTO "${tableName}" DEFAULT VALUES RETURNING *',\n        []\n      );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to upsert record into ${tableName}");\n  }\n  return row;\n}`;
+    createCode = `export async function create${pascalSingular}({ ${pkVarName} }: Create${pascal}Data = {}): Promise<${pascal}> {\n  const res = ${pkVarName} !== undefined\n    ? await query<${queryType}>(\n        'INSERT INTO "${tableName}" ("${pkColName}") VALUES ($1) RETURNING *',\n        [${pkVarName}]\n      )\n    : await query<${queryType}>(\n        'INSERT INTO "${tableName}" DEFAULT VALUES RETURNING *',\n        []\n      );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to insert record into ${tableName}");\n  }\n  return ${mapRow("row")};\n}`;
+    upsertCode = `export async function upsert${pascalSingular}({ ${pkVarName} }: Upsert${pascal}Data = {}): Promise<${pascal}> {\n  const res = ${pkVarName} !== undefined\n    ? await query<${queryType}>(\n        'INSERT INTO "${tableName}" ("${pkColName}") VALUES ($1) ON CONFLICT ("${pkColName}") ${pgConflictSets} RETURNING *',\n        [${pkVarName}]\n      )\n    : await query<${queryType}>(\n        'INSERT INTO "${tableName}" DEFAULT VALUES RETURNING *',\n        []\n      );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to upsert record into ${tableName}");\n  }\n  return ${mapRow("row")};\n}`;
   } else if (isStringPk) {
     const idAssignment = isUuidPk
       ? `  const _id = (${pkVarName} && isUuid(${pkVarName})) ? ${pkVarName} : randomUUID();\n`
       : `  const _id = ${pkVarName} || randomUUID();\n`;
-    createCode = `export async function create${pascalSingular}({ ${destructuredFields} }: Create${pascal}Data): Promise<${pascal}> {\n${idAssignment}  const res = await query<${pascal}>(\n    'INSERT INTO "${tableName}" (${insertColNames}) VALUES (${insertParams}) RETURNING *',\n    [${insertArgVals}]\n  );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to insert record into ${tableName}");\n  }\n  return row;\n}`;
-    upsertCode = `export async function upsert${pascalSingular}({ ${destructuredFields} }: Upsert${pascal}Data): Promise<${pascal}> {\n${idAssignment}  const res = await query<${pascal}>(\n    'INSERT INTO "${tableName}" (${insertColNames}) VALUES (${insertParams}) ON CONFLICT ("${pkColName}") ${pgConflictSets} RETURNING *',\n    [${insertArgVals}]\n  );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to upsert record into ${tableName}");\n  }\n  return row;\n}`;
+    createCode = `export async function create${pascalSingular}({ ${destructuredFields} }: Create${pascal}Data): Promise<${pascal}> {\n${idAssignment}  const res = await query<${queryType}>(\n    'INSERT INTO "${tableName}" (${insertColNames}) VALUES (${insertParams}) RETURNING *',\n    [${insertArgVals}]\n  );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to insert record into ${tableName}");\n  }\n  return ${mapRow("row")};\n}`;
+    upsertCode = `export async function upsert${pascalSingular}({ ${destructuredFields} }: Upsert${pascal}Data): Promise<${pascal}> {\n${idAssignment}  const res = await query<${queryType}>(\n    'INSERT INTO "${tableName}" (${insertColNames}) VALUES (${insertParams}) ON CONFLICT ("${pkColName}") ${pgConflictSets} RETURNING *',\n    [${insertArgVals}]\n  );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to upsert record into ${tableName}");\n  }\n  return ${mapRow("row")};\n}`;
   } else {
-    createCode = `export async function create${pascalSingular}({ ${destructuredFields} }: Create${pascal}Data): Promise<${pascal}> {\n  const res = await query<${pascal}>(\n    'INSERT INTO "${tableName}" (${insertColNames}) VALUES (${insertParams}) RETURNING *',\n    [${insertArgVals}]\n  );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to insert record into ${tableName}");\n  }\n  return row;\n}`;
-    upsertCode = `export async function upsert${pascalSingular}({ ${destructuredFields} }: Upsert${pascal}Data): Promise<${pascal}> {\n  const res = await query<${pascal}>(\n    'INSERT INTO "${tableName}" (${insertColNames}) VALUES (${insertParams}) ON CONFLICT ("${pkColName}") ${pgConflictSets} RETURNING *',\n    [${insertArgVals}]\n  );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to upsert record into ${tableName}");\n  }\n  return row;\n}`;
+    createCode = `export async function create${pascalSingular}({ ${destructuredFields} }: Create${pascal}Data): Promise<${pascal}> {\n  const res = await query<${queryType}>(\n    'INSERT INTO "${tableName}" (${insertColNames}) VALUES (${insertParams}) RETURNING *',\n    [${insertArgVals}]\n  );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to insert record into ${tableName}");\n  }\n  return ${mapRow("row")};\n}`;
+    upsertCode = `export async function upsert${pascalSingular}({ ${destructuredFields} }: Upsert${pascal}Data): Promise<${pascal}> {\n  const res = await query<${queryType}>(\n    'INSERT INTO "${tableName}" (${insertColNames}) VALUES (${insertParams}) ON CONFLICT ("${pkColName}") ${pgConflictSets} RETURNING *',\n    [${insertArgVals}]\n  );\n  const row = res.rows[0];\n  if (!row) {\n    throw new Error("Failed to upsert record into ${tableName}");\n  }\n  return ${mapRow("row")};\n}`;
   }
 
   const updateCode = updateCols.length > 0
     ? isUuidPk
-      ? `export async function update${pascalSingular}(${pkVarName}: ${pkType}, { ${updateDestructured} }: Update${pascal}Data): Promise<${pascal} | null> {\n  if (!isUuid(${pkVarName})) {\n    return null;\n  }\n  const res = await query<${pascal}>(\n    'UPDATE "${tableName}" SET ${setClauses} WHERE "${pkColName}" = $1 RETURNING *',\n    [${pkVarName}, ${updateArgVals}]\n  );\n  return res.rows[0] || null;\n}`
-      : `export async function update${pascalSingular}(${pkVarName}: ${pkType}, { ${updateDestructured} }: Update${pascal}Data): Promise<${pascal} | null> {\n  const res = await query<${pascal}>(\n    'UPDATE "${tableName}" SET ${setClauses} WHERE "${pkColName}" = $1 RETURNING *',\n    [${pkVarName}, ${updateArgVals}]\n  );\n  return res.rows[0] || null;\n}`
+      ? `export async function update${pascalSingular}(${pkVarName}: ${pkType}, { ${updateDestructured} }: Update${pascal}Data): Promise<${pascal} | null> {\n  if (!isUuid(${pkVarName})) {\n    return null;\n  }\n  const res = await query<${queryType}>(\n    'UPDATE "${tableName}" SET ${setClauses} WHERE "${pkColName}" = $1 RETURNING *',\n    [${pkVarName}, ${updateArgVals}]\n  );\n  return ${mapNullableRow("res.rows[0]")};\n}`
+      : `export async function update${pascalSingular}(${pkVarName}: ${pkType}, { ${updateDestructured} }: Update${pascal}Data): Promise<${pascal} | null> {\n  const res = await query<${queryType}>(\n    'UPDATE "${tableName}" SET ${setClauses} WHERE "${pkColName}" = $1 RETURNING *',\n    [${pkVarName}, ${updateArgVals}]\n  );\n  return ${mapNullableRow("res.rows[0]")};\n}`
     : isUuidPk
-    ? `export async function update${pascalSingular}(${pkVarName}: ${pkType}): Promise<${pascal} | null> {\n  if (!isUuid(${pkVarName})) {\n    return null;\n  }\n  const res = await query<${pascal}>('SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1', [${pkVarName}]);\n  return res.rows[0] || null;\n}`
-    : `export async function update${pascalSingular}(${pkVarName}: ${pkType}): Promise<${pascal} | null> {\n  const res = await query<${pascal}>('SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1', [${pkVarName}]);\n  return res.rows[0] || null;\n}`;
+    ? `export async function update${pascalSingular}(${pkVarName}: ${pkType}): Promise<${pascal} | null> {\n  if (!isUuid(${pkVarName})) {\n    return null;\n  }\n  const res = await query<${queryType}>('SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1', [${pkVarName}]);\n  return ${mapNullableRow("res.rows[0]")};\n}`
+    : `export async function update${pascalSingular}(${pkVarName}: ${pkType}): Promise<${pascal} | null> {\n  const res = await query<${queryType}>('SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1', [${pkVarName}]);\n  return ${mapNullableRow("res.rows[0]")};\n}`;
 
   const deleteCode = isUuidPk
     ? `export async function delete${pascalSingular}ById(${pkVarName}: ${pkType}): Promise<{ success: boolean; message: string }> {\n  if (!isUuid(${pkVarName})) {\n    return { success: false, message: "Record not found (invalid UUID)" };\n  }\n  await query('DELETE FROM "${tableName}" WHERE "${pkColName}" = $1', [${pkVarName}]);\n  return { success: true, message: "${pascalSingular} deleted successfully" };\n}`
     : `export async function delete${pascalSingular}ById(${pkVarName}: ${pkType}): Promise<{ success: boolean; message: string }> {\n  await query('DELETE FROM "${tableName}" WHERE "${pkColName}" = $1', [${pkVarName}]);\n  return { success: true, message: "${pascalSingular} deleted successfully" };\n}`;
 
   const findByIdCode = isUuidPk
-    ? `export async function find${pascalSingular}ById(${pkVarName}: ${pkType}): Promise<${pascal} | null> {\n  if (!isUuid(${pkVarName})) {\n    return null;\n  }\n  const res = await query<${pascal}>('SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1', [${pkVarName}]);\n  return res.rows[0] || null;\n}`
-    : `export async function find${pascalSingular}ById(${pkVarName}: ${pkType}): Promise<${pascal} | null> {\n  const res = await query<${pascal}>('SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1', [${pkVarName}]);\n  return res.rows[0] || null;\n}`;
+    ? `export async function find${pascalSingular}ById(${pkVarName}: ${pkType}): Promise<${pascal} | null> {\n  if (!isUuid(${pkVarName})) {\n    return null;\n  }\n  const res = await query<${queryType}>('SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1', [${pkVarName}]);\n  return ${mapNullableRow("res.rows[0]")};\n}`
+    : `export async function find${pascalSingular}ById(${pkVarName}: ${pkType}): Promise<${pascal} | null> {\n  const res = await query<${queryType}>('SELECT * FROM "${tableName}" WHERE "${pkColName}" = $1 LIMIT 1', [${pkVarName}]);\n  return ${mapNullableRow("res.rows[0]")};\n}`;
 
   const ops: DbOperationFunction[] = [
     {
@@ -133,7 +171,7 @@ export function generatePostgresDbOperations(
       pagination: { enabled: true, defaultLimit: 20, maxLimit: 100, mode: "offset" },
       logicMode: "code",
       prompt: `Retrieve all records from the ${tableName} table using parameterized PostgreSQL query with limit and offset.`,
-      code: `export async function findAll${pascalPlural}(limit = 20, offset = 0): Promise<${pascal}[]> {\n  const res = await query<${pascal}>('SELECT * FROM "${tableName}" ORDER BY "${pkColName}" LIMIT $1 OFFSET $2', [limit, offset]);\n  return res.rows;\n}`,
+      code: `export async function findAll${pascalPlural}(limit = 20, offset = 0): Promise<${pascal}[]> {\n  const res = await query<${queryType}>('SELECT * FROM "${tableName}" ORDER BY "${pkColName}" LIMIT $1 OFFSET $2', [limit, offset]);\n  return ${mapRows("res.rows")};\n}`,
       enabled: true,
       isAutoGenerated: true,
     },
@@ -278,8 +316,8 @@ export function generatePostgresDbOperations(
       .join(", ");
 
     const indexCode = isUnique
-      ? `export async function ${fnName}(${paramSig}): ${returnType} {\n  const res = await query<${pascal}>('SELECT * FROM "${tableName}" WHERE ${where} LIMIT 1', [${args}]);\n  return res.rows[0] || null;\n}`
-      : `export async function ${fnName}(${paramSig}): ${returnType} {\n  const res = await query<${pascal}>('SELECT * FROM "${tableName}" WHERE ${where} LIMIT $${colList.length + 1} OFFSET $${colList.length + 2}', [${args}, limit, offset]);\n  return res.rows;\n}`;
+      ? `export async function ${fnName}(${paramSig}): ${returnType} {\n  const res = await query<${queryType}>('SELECT * FROM "${tableName}" WHERE ${where} LIMIT 1', [${args}]);\n  return ${mapNullableRow("res.rows[0]")};\n}`
+      : `export async function ${fnName}(${paramSig}): ${returnType} {\n  const res = await query<${queryType}>('SELECT * FROM "${tableName}" WHERE ${where} LIMIT $${colList.length + 1} OFFSET $${colList.length + 2}', [${args}, limit, offset]);\n  return ${mapRows("res.rows")};\n}`;
 
     ops.push({
       id: opId,
