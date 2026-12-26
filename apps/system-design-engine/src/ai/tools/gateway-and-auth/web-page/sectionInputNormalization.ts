@@ -1584,10 +1584,13 @@ export function sanitizeFrontendActionStepForConvex(
   raw: unknown,
   idx = 0,
   depth = 0,
+  usedIds: Set<string> = new Set<string>(),
 ): Record<string, unknown> {
   if (!isPlainObject(raw)) {
+    const fallbackId = generateCanvasId("astep");
+    usedIds.add(fallbackId);
     return {
-      id: generateCanvasId("astep"),
+      id: fallbackId,
       order: idx + 1,
       type: "notification",
       notifyType: "toast",
@@ -1597,8 +1600,11 @@ export function sanitizeFrontendActionStepForConvex(
 
   const s = stripNullishFields(raw);
   const type = typeof s.type === "string" ? s.type : "notification";
+  const rawId = typeof s.id === "string" ? s.id.trim() : "";
+  const uniqueId = rawId && !usedIds.has(rawId) ? rawId : generateCanvasId("astep");
+  usedIds.add(uniqueId);
   const base: Record<string, unknown> = {
-    id: typeof s.id === "string" && s.id ? s.id : generateCanvasId("astep"),
+    id: uniqueId,
     order: typeof s.order === "number" && Number.isFinite(s.order) ? s.order : idx + 1,
     type,
     ...(typeof s.name === "string" ? { name: s.name } : {}),
@@ -1636,7 +1642,7 @@ export function sanitizeFrontendActionStepForConvex(
         ...(includeBranches && Array.isArray(s.onExecutingSteps)
           ? {
               onExecutingSteps: s.onExecutingSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
               ),
             }
           : {}),
@@ -1646,7 +1652,7 @@ export function sanitizeFrontendActionStepForConvex(
         ...(includeBranches && Array.isArray(s.onSuccessSteps)
           ? {
               onSuccessSteps: s.onSuccessSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
               ),
             }
           : {}),
@@ -1656,7 +1662,7 @@ export function sanitizeFrontendActionStepForConvex(
         ...(includeBranches && Array.isArray(s.onErrorSteps)
           ? {
               onErrorSteps: s.onErrorSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
               ),
             }
           : {}),
@@ -2016,14 +2022,14 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.thenSteps)
           ? {
               thenSteps: s.thenSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
               ),
             }
           : {}),
         ...(Array.isArray(s.elseSteps)
           ? {
               elseSteps: s.elseSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
               ),
             }
           : {}),
@@ -2059,7 +2065,7 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.onExecutingSteps)
           ? {
               onExecutingSteps: s.onExecutingSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
               ),
             }
           : {}),
@@ -2069,7 +2075,7 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.onSuccessSteps)
           ? {
               onSuccessSteps: s.onSuccessSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
               ),
             }
           : {}),
@@ -2079,7 +2085,7 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.onErrorSteps)
           ? {
               onErrorSteps: s.onErrorSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
               ),
             }
           : {}),
@@ -2109,7 +2115,7 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.loopSteps)
           ? {
               loopSteps: s.loopSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
               ),
             }
           : {}),
@@ -2121,14 +2127,14 @@ export function sanitizeFrontendActionStepForConvex(
         ...(Array.isArray(s.trySteps)
           ? {
               trySteps: s.trySteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
               ),
             }
           : {}),
         ...(Array.isArray(s.catchSteps)
           ? {
               catchSteps: s.catchSteps.map((st, cIdx) =>
-                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
               ),
             }
           : {}),
@@ -2147,7 +2153,7 @@ export function sanitizeFrontendActionStepForConvex(
                 typeof b.label === "string" && b.label ? b.label : `Branch ${bIdx + 1}`,
               steps: Array.isArray(b.steps)
                 ? b.steps.map((st, cIdx) =>
-                    sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1),
+                    sanitizeFrontendActionStepForConvex(st, cIdx, depth + 1, usedIds),
                   )
                 : [],
             }))
@@ -2388,8 +2394,9 @@ export function sanitizeWebPageActionForConvex(
     ]);
   }
   if (Array.isArray(cleaned.actionSteps)) {
+    const usedIds = new Set<string>();
     out.actionSteps = cleaned.actionSteps.map((st, idx) =>
-      sanitizeFrontendActionStepForConvex(st, idx),
+      sanitizeFrontendActionStepForConvex(st, idx, 0, usedIds),
     );
   }
 
@@ -2400,19 +2407,21 @@ export function sanitizeWebPageHookForConvex(
   raw: Record<string, unknown>,
 ): Record<string, unknown> {
   const cleaned = stripNullishFields(raw);
+  const actionUsedIds = new Set<string>();
+  const cleanupUsedIds = new Set<string>();
   return {
     ...cleaned,
     ...(Array.isArray(cleaned.actionSteps)
       ? {
           actionSteps: cleaned.actionSteps.map((st, idx) =>
-            sanitizeFrontendActionStepForConvex(st, idx),
+            sanitizeFrontendActionStepForConvex(st, idx, 0, actionUsedIds),
           ),
         }
       : {}),
     ...(Array.isArray(cleaned.cleanupSteps)
       ? {
           cleanupSteps: cleaned.cleanupSteps.map((st, idx) =>
-            sanitizeFrontendActionStepForConvex(st, idx),
+            sanitizeFrontendActionStepForConvex(st, idx, 0, cleanupUsedIds),
           ),
         }
       : {}),

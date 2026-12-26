@@ -302,4 +302,73 @@ describe("Frontend Action Flow: deriveStepsFromEdges", () => {
     expect(auth).toBeDefined();
     expect(auth?.slot).toBe("header");
   });
+
+  it("does not duplicate websocket_emit or api_call step IDs when merging unmerged canvasSteps", () => {
+    const wsCanvasSteps: ActionStepItem[] = [
+      {
+        step: 1,
+        edgeId: "edge-ws-1",
+        targetNodeId: "ws-node-1",
+        targetNode: {
+          id: "ws-node-1",
+          type: "websocket",
+          data: {
+            clientEmitters: [{ id: "em-1", name: "sendMessage" }],
+          },
+        } as unknown as BackendNode,
+        edge: {
+          id: "edge-ws-1",
+          source: "page-1",
+          target: "ws-node-1",
+          targetHandle: "ws-client-emit-in-em-1",
+        },
+        isStorageRef: false,
+      },
+    ];
+
+    const existingWsDrafts: FrontendActionStepDraft[] = [
+      {
+        id: "astep-07dadc74-ebfd-4ac5-8b78-e914ed6418d1",
+        order: 1,
+        type: "websocket_emit",
+        websocketNodeId: "ws-node-1",
+        websocketEmitterId: "em-1",
+      },
+    ];
+
+    const wsDerived = deriveStepsFromEdges(wsCanvasSteps, existingWsDrafts);
+    expect(wsDerived).toHaveLength(1);
+    expect(wsDerived[0]?.id).toBe("astep-07dadc74-ebfd-4ac5-8b78-e914ed6418d1");
+
+    // Two canvas edges pointing to the same endpoint with a single existing draft without edgeId
+    const twoEdgesSameEndpoint: ActionStepItem[] = [
+      {
+        step: 1,
+        edgeId: "edge-ep-1",
+        targetNodeId: "service-node-1",
+        endpointId: "ep-presign",
+        isStorageRef: false,
+      },
+      {
+        step: 2,
+        edgeId: "edge-ep-2",
+        targetNodeId: "service-node-1",
+        endpointId: "ep-presign",
+        isStorageRef: false,
+      },
+    ];
+    const singleExistingApiDraft: FrontendActionStepDraft[] = [
+      {
+        id: "astep-07dadc74-ebfd-4ac5-8b78-e914ed6418d1",
+        order: 1,
+        type: "api_call",
+        serviceNodeId: "service-node-1",
+        endpointId: "ep-presign",
+      },
+    ];
+
+    const apiDerived = deriveStepsFromEdges(twoEdgesSameEndpoint, singleExistingApiDraft);
+    expect(apiDerived).toHaveLength(2);
+    expect(new Set(apiDerived.map((d) => d.id)).size).toBe(2);
+  });
 });
