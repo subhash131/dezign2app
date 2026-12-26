@@ -5,6 +5,18 @@ import { components } from "./_generated/api";
 import { UserIdentity } from "convex/server";
 
 /**
+ * Computes the SHA-256 hex digest of an API key for lookup/storage.
+ */
+export async function hashApiKey(key: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(key);
+  const hash = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(hash))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
  * Verifies if a user is an authorized member of an organization.
  */
 export async function isUserAuthorizedForOrg(

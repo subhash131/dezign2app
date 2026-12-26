@@ -51,7 +51,7 @@ function base64UrlDecode(input: string): Buffer {
   return Buffer.from(padded + "=".repeat(padLen), "base64");
 }
 
-async function verifyJwtWithJwks(token: string, jwksUrl: string, expectedIssuer?: string): Promise<JWTPayload> {
+export async function verifyJwtWithJwks(token: string, jwksUrl: string, expectedIssuer?: string): Promise<JWTPayload> {
   const parts = token.split(".");
   if (parts.length !== 3) {
     throw new Error("Invalid JWT format");
@@ -118,7 +118,7 @@ function extractToken(req: Request): string | null {
   return null;
 }
 
-function resolveJwksUrl(): string | null {
+export function resolveJwksUrl(): string | null {
   if (process.env.JWT_JWKS_URL) {
     return process.env.JWT_JWKS_URL;
   }
