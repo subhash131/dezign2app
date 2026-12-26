@@ -10,8 +10,10 @@ import {
   flattenAllPipelineSteps,
   generateCanvasId,
   getEmailTemplateOutHandle,
+  getEndpointPipelineValidationIssues,
   getHookInHandle,
   getHookOutHandle,
+  getNodePipelineValidationIssues,
   getSectionHookInHandle,
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
@@ -33,6 +35,7 @@ import {
   type CanvasEntityNodeData,
   type CanvasTransformerNodeData,
   type CanvasWebAppNodeData,
+  type Endpoint,
   type EdgeData,
   type IdentityProviderWithNode,
   type Parameter,
@@ -160,6 +163,7 @@ export type CanvasSnapshotTestCaseRecord = (RawTestCaseRecord | (Partial<RawTest
   initialState?: Record<string, unknown>;
   expectedState?: Record<string, unknown>;
   expectedPath?: string[];
+  lastError?: string;
 };
 
 export interface FetchedCanvasElements {
@@ -1847,13 +1851,13 @@ export function formatCanvasState(
         `  [${roleLabel}] port=${data.port ?? ""}, tech=${data.techStack ?? "express"}${data.techVersion ? `@${data.techVersion}` : ""}; target=\`types-in\``,
       );
       const nodeEps = endpoints.filter((e) => e.nodeId === nid);
+      const formatNodes = rawNodes.map((n) => ({
+        id: n.nodeId || n.id || "unknown",
+        type: n.type,
+        position: n.position,
+        data: n.data || {},
+      }));
       if (nodeEps.length > 0) {
-        const formatNodes = rawNodes.map((n) => ({
-          id: n.nodeId || n.id || "unknown",
-          type: n.type,
-          position: n.position,
-          data: n.data || {},
-        }));
         const readFieldNames = (arr: unknown): string[] =>
           Array.isArray(arr)
             ? arr
@@ -1897,6 +1901,22 @@ export function formatCanvasState(
                   return null;
                 })
                 .filter((v): v is string => Boolean(v));
+              const epPipelineIssues = !options?.omitDisconnectedDiagnostics
+                ? getEndpointPipelineValidationIssues(ep, nid, formatNodes, rawEdges)
+                : [];
+              const extraEpErrors: string[] = [];
+              for (const epIssue of epPipelineIssues) {
+                const alreadyRecorded =
+                  stepErrors.some((se) => se.includes(epIssue)) ||
+                  unmapped.length > 0 && epIssue.includes("has unconfigured inputs");
+                if (!alreadyRecorded) {
+                  detectedErrors.push(
+                    `**${label}** (serviceNodeId=\`${nid}\`, endpointId=\`${ep.id}\`) \`${ep.type} ${ep.name}\`: ${epIssue}`,
+                  );
+                  extraEpErrors.push(epIssue);
+                }
+              }
+              const combinedEpErrors = [...stepErrors, ...extraEpErrors];
               const readRawJsonKeys = (raw: unknown): string[] => {
                 if (typeof raw !== "string" || !raw.trim()) return [];
                 try {
@@ -1942,11 +1962,11 @@ export function formatCanvasState(
                   ? `, unmappedDbSteps=[${unmapped.join("; ")}]`
                   : "";
               const stepErrorsSuffix =
-                stepErrors.length > 0
-                  ? `, stepErrors=[${stepErrors.join("; ")}]`
+                combinedEpErrors.length > 0
+                  ? `, stepErrors=[${combinedEpErrors.join("; ")}]`
                   : "";
               const pipelineSummary =
-                (isFullDetail || stepErrors.length > 0 || unmapped.length > 0) &&
+                (isFullDetail || combinedEpErrors.length > 0 || unmapped.length > 0) &&
                 steps.length > 0
                   ? `, pipeline=[${steps
                     .map((s, idx) => {
@@ -2045,7 +2065,20 @@ export function formatCanvasState(
       if (nodeEvs.length > 0) {
         lines.push(
           `  events: ${nodeEvs
-            .map((ev) => `${ev.variant || "event"}:${ev.name}(id="${ev.id}")`)
+            .map((ev) => {
+              const evIssues =
+                ev.variant === "consume" && !options?.omitDisconnectedDiagnostics
+                  ? getEndpointPipelineValidationIssues(ev, nid, formatNodes, rawEdges)
+                  : [];
+              for (const msg of evIssues) {
+                detectedErrors.push(
+                  `**${label}** (nodeId=\`${nid}\`, eventId=\`${ev.id}\`) consumer \`${ev.name || ev.id}\`: ${msg}`,
+                );
+              }
+              const errSuffix =
+                evIssues.length > 0 ? `, errors=[${evIssues.join(" | ")}]` : "";
+              return `${ev.variant || "event"}:${ev.name}(id="${ev.id}"${errSuffix})`;
+            })
             .join(", ")}`,
         );
       }
@@ -2275,6 +2308,35 @@ export function formatCanvasState(
         `  [Node:${type}]${extraParts.length > 0 ? ` ${extraParts.join(", ")}` : ""}`,
       );
     }
+
+    if (
+      !options?.omitDisconnectedDiagnostics &&
+      type !== "service" &&
+      type !== "serverless" &&
+      type !== "api_gateway"
+    ) {
+      const uiFormatNodes = rawNodes.map((n) => ({
+        id: n.nodeId || n.id || "unknown",
+        type: n.type,
+        position: n.position,
+        data: n.data || {},
+      }));
+      const nodeIssues = getNodePipelineValidationIssues(
+        nid,
+        uiFormatNodes,
+        rawEdges,
+        endpoints,
+        events,
+      );
+      if (nodeIssues.length > 0) {
+        for (const msg of nodeIssues) {
+          detectedErrors.push(`**${label}** (nodeId=\`${nid}\`, type=\`${type}\`): ${msg}`);
+        }
+        if (!isTopology) {
+          lines.push(`  nodeErrors: [${nodeIssues.join(" | ")}]`);
+        }
+      }
+    }
   }
 
   lines.push(`\n### EXISTING CONNECTIONS (${rawEdges.length})`);
@@ -2319,6 +2381,14 @@ export function formatCanvasState(
         if (tc.expectedPath && tc.expectedPath.length > 0) {
           lines.push(`  expectedPath: [${tc.expectedPath.join(" -> ")}]`);
         }
+        if (tc.lastError) {
+          lines.push(`  lastError: ${tc.lastError}`);
+        }
+      }
+      if (tc.lastError) {
+        detectedErrors.push(
+          `TestCase "${tcName}" (id=\`${tc.id}\`${tc.targetNodeId ? `, targetNodeId=\`${tc.targetNodeId}\`` : ""}): ${tc.lastError}`,
+        );
       }
     }
   }

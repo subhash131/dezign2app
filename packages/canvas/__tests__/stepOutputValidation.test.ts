@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  getEndpointPipelineValidationIssues,
+  getNodePipelineValidationIssues,
   getPriorStepDeclaredOutputPaths,
   getStepOutputSourceIssues,
   getStepValidationIssues,
+  isNodePipelineUnconfigured,
   type ValidationNodeLike,
 } from "../pipelineStepValidation";
 
@@ -203,5 +206,68 @@ describe("stepOutputContract & getStepValidationIssues", () => {
     expect(
       redisIssues.some((m) => m.includes('Field "doesNotExist" is not declared in Request Body')),
     ).toBe(true);
+  });
+
+  it("computes shared node and endpoint UI-parity validation issues across services, connected transformers, and external nodes", () => {
+    const nodes: ValidationNodeLike[] = [
+      { id: "svc-1", type: "service", data: { label: "API" } },
+      {
+        id: "tx-1",
+        type: "transformer",
+        data: {
+          functionName: "formatOrder",
+          inputSchema: [{ name: "amount", type: "number", required: true }],
+        },
+      },
+      {
+        id: "ext-bad",
+        type: "external",
+        data: {
+          label: "BadExt",
+          baseUrl: "",
+          endpoints: [{ id: "ext-ep-1", name: "/pay", type: "POST" }],
+        },
+      },
+    ];
+    const endpoints = [
+      {
+        id: "ep-1",
+        nodeId: "svc-1",
+        name: "/orders",
+        type: "POST",
+        pipelineSteps: [],
+      },
+    ];
+    const edges = [
+      {
+        id: "e-tx",
+        source: "tx-1",
+        target: "svc-1",
+        targetHandle: "endpoint-in-ep-1",
+      },
+    ];
+
+    const epIssues = getEndpointPipelineValidationIssues(
+      endpoints[0]!,
+      "svc-1",
+      nodes,
+      edges,
+    );
+    expect(epIssues.some((m) => m.includes('Connected transformer "formatOrder"'))).toBe(true);
+
+    expect(isNodePipelineUnconfigured("ext-bad", nodes, edges, endpoints, [])).toBe(true);
+    const extIssues = getNodePipelineValidationIssues(
+      "ext-bad",
+      nodes,
+      edges,
+      endpoints,
+      [],
+    );
+    expect(extIssues).toEqual(
+      expect.arrayContaining([
+        "External service Base URL is not configured.",
+        expect.stringContaining("missing an output schema"),
+      ]),
+    );
   });
 });

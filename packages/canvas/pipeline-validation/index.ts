@@ -30,17 +30,27 @@ import {
   isWebSocketEmitStepUnconfigured,
   isWebhookPushStepUnconfigured,
 } from "./step-validators/realtimeSteps";
+import {
+  collectEndpointPipelineValidationIssues,
+  collectNodePipelineValidationIssues,
+  isEndpointOutputSchemaMissing,
+} from "./endpointAndNodeValidation";
 import type {
+  ValidationEdgeLike,
   ValidationEndpointLike,
   ValidationNodeLike,
   ValidationStepLike,
 } from "./types";
 
 export type {
+  DeclaredSchemaPath,
+  ValidationEdgeLike,
   ValidationEndpointLike,
   ValidationNodeLike,
   ValidationStepLike,
 } from "./types";
+
+export { isEndpointOutputSchemaMissing } from "./endpointAndNodeValidation";
 
 export {
   collectNestedSteps,
@@ -187,4 +197,76 @@ export function getStepValidationIssues(
   }
 
   return Array.from(new Set([...baseIssues, ...outputIssues]));
+}
+
+export function getEndpointPipelineValidationIssues(
+  endpointOrConsumer: ValidationEndpointLike,
+  serviceNodeId: string,
+  allNodes: readonly ValidationNodeLike[] = [],
+  allEdges: readonly ValidationEdgeLike[] = [],
+): string[] {
+  return collectEndpointPipelineValidationIssues(
+    endpointOrConsumer,
+    serviceNodeId,
+    allNodes,
+    allEdges,
+    {
+      isStepInputUnconfigured,
+      getStepValidationIssues,
+    },
+  );
+}
+
+export function isEndpointPipelineUnconfigured(
+  endpointOrConsumer: ValidationEndpointLike,
+  serviceNodeId: string,
+  allNodes: readonly ValidationNodeLike[] = [],
+  allEdges: readonly ValidationEdgeLike[] = [],
+): boolean {
+  return (
+    getEndpointPipelineValidationIssues(
+      endpointOrConsumer,
+      serviceNodeId,
+      allNodes,
+      allEdges,
+    ).length > 0
+  );
+}
+
+export function getNodePipelineValidationIssues(
+  nodeId: string,
+  allNodes: readonly ValidationNodeLike[] = [],
+  allEdges: readonly ValidationEdgeLike[] = [],
+  allEndpoints: readonly ValidationEndpointLike[] = [],
+  allEvents: readonly ValidationEndpointLike[] = [],
+): string[] {
+  return collectNodePipelineValidationIssues(
+    nodeId,
+    allNodes,
+    allEdges,
+    allEndpoints,
+    allEvents,
+    {
+      isStepInputUnconfigured,
+      getStepValidationIssues,
+    },
+  );
+}
+
+export function isNodePipelineUnconfigured(
+  nodeId: string,
+  allNodes: readonly ValidationNodeLike[] = [],
+  allEdges: readonly ValidationEdgeLike[] = [],
+  allEndpoints: readonly ValidationEndpointLike[] = [],
+  allEvents: readonly ValidationEndpointLike[] = [],
+): boolean {
+  return (
+    getNodePipelineValidationIssues(
+      nodeId,
+      allNodes,
+      allEdges,
+      allEndpoints,
+      allEvents,
+    ).length > 0
+  );
 }

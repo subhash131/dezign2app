@@ -1,10 +1,18 @@
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
-import type { NodeLike, PageSection } from "@workspace/canvas";
+import {
+  getActionStepTypeMismatches,
+  type BackendNode,
+  type Endpoint,
+  type HookItem,
+  type NodeLike,
+  type PageSection,
+} from "@workspace/canvas";
 import type { CanvasContextReference } from "@workspace/types";
 import type { CachedWebPageSlices } from "../../../state";
 import type { FetchedCanvasElements, FetchedCanvasNode } from "../../../utils";
+import { collectActionStepMappingWarnings } from "./sectionInputNormalization";
 
 export type WebPageSliceKind =
   | "sections"
@@ -735,6 +743,8 @@ export async function fetchAndFormatWebPageSlice(params: {
   cache?: Record<string, CachedWebPageSlices>;
   revision?: number;
   onHydrated?: (nodeId: string, entry: CachedWebPageSlices) => void;
+  allNodes?: readonly NodeLike[];
+  endpoints?: readonly Endpoint[];
 }): Promise<string> {
   const nid = "nodeId" in params.node ? params.node.nodeId : params.node.id;
   const rawData = (params.node.data ?? {}) as Record<string, unknown>;
@@ -1034,10 +1044,53 @@ export async function fetchAndFormatWebPageSlice(params: {
           a.timingConfig?.mode && a.timingConfig.mode !== "none"
             ? `, timing=${String(a.timingConfig.mode)}(${String(a.timingConfig.delayMs ?? 0)}ms)`
             : "";
-        return `- ${a.name} [id="${a.id}", event=${a.event}, ${where}${timing}] steps=${stepsCount} (${flow})`;
+        const actionErrors: string[] = [];
+        if (Array.isArray(a.actionSteps) && a.actionSteps.length > 0 && params.allNodes) {
+          const sec = sections.find((s) => s.id === a.sectionId);
+          for (const m of getActionStepTypeMismatches(
+            a.actionSteps as Parameters<typeof getActionStepTypeMismatches>[0],
+            params.allNodes as unknown as BackendNode[],
+            {
+              sectionId: a.sectionId,
+              sectionName: a.sectionName,
+              actionId: a.id,
+              actionName: a.name,
+              localHooks: (sec?.localHooks ?? data.localHooks) as HookItem[] | undefined,
+              endpoints: (params.endpoints || []) as Endpoint[],
+            },
+          )) {
+            actionErrors.push(m.message);
+          }
+          for (const w of collectActionStepMappingWarnings({
+            actions: [{ id: a.id, name: a.name, actionSteps: a.actionSteps }],
+            sectionId: a.sectionId,
+            sectionName: a.sectionName,
+            nodes: params.allNodes,
+            endpoints: params.endpoints || [],
+          })) {
+            if (!actionErrors.includes(w)) actionErrors.push(w);
+          }
+        }
+        const errSuffix =
+          actionErrors.length > 0
+            ? ` [errors: ${actionErrors.join(" | ")}]`
+            : "";
+        return `- ${a.name} [id="${a.id}", event=${a.event}, ${where}${timing}] steps=${stepsCount} (${flow})${errSuffix}`;
       },
-      formatCompact: (a) =>
-        `- ${a.name} [id="${a.id}", event=${a.event}${a.sectionName ? `, section="${a.sectionName}"` : ""}]`,
+      formatCompact: (a) => {
+        const actionErrorCount =
+          Array.isArray(a.actionSteps) && a.actionSteps.length > 0 && params.allNodes
+            ? collectActionStepMappingWarnings({
+                actions: [{ id: a.id, name: a.name, actionSteps: a.actionSteps }],
+                sectionId: a.sectionId,
+                sectionName: a.sectionName,
+                nodes: params.allNodes,
+                endpoints: params.endpoints || [],
+              }).length
+            : 0;
+        const errBadge = actionErrorCount > 0 ? `, errors=${actionErrorCount}` : "";
+        return `- ${a.name} [id="${a.id}", event=${a.event}${a.sectionName ? `, section="${a.sectionName}"` : ""}${errBadge}]`;
+      },
     });
   }
 

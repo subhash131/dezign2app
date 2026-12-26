@@ -13,10 +13,13 @@ import {
 import { createAgentNodes } from "../agent/nodes";
 import { afterTools, routeAfterChat } from "../agent/router";
 import {
+  auditCanvasErrorsTool,
   getNodeDetailsTool,
+  getWebPageActionsTool,
   queryCanvasNodesTool,
   traverseCanvasGraphTool,
 } from "../tools/canvasQuery";
+import { registerEngineTools } from "../../mcp/registerEngineTools";
 
 const mockConvexQuery = vi.fn();
 
@@ -1239,5 +1242,185 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     );
     expect(inspectNoEdges).not.toContain("DISCONNECTED");
     expect(inspectNoEdges).toContain("connected=unknown (edges omitted)");
+  });
+
+  it("audits and exposes UI-parity node/endpoint/webpage/test errors via audit_canvas_errors, formatCanvasState, get_webpage_actions, and MCP registration", async () => {
+    const brokenSnapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          nodeId: "svc-1",
+          type: "service",
+          position: { x: 0, y: 0 },
+          data: { label: "Orders API" },
+        },
+        {
+          nodeId: "ext-1",
+          type: "external",
+          position: { x: 250, y: 0 },
+          data: {
+            label: "Stripe",
+            baseUrl: "",
+            endpoints: [{ id: "ext-ep-1", name: "/charges", type: "POST" }],
+          },
+        },
+        {
+          nodeId: "tx-1",
+          type: "transformer",
+          position: { x: 250, y: 200 },
+          data: {
+            label: "NormalizeOrder",
+            functionName: "normalizeOrder",
+            inputSchema: [{ name: "raw", type: "object", required: true }],
+          },
+        },
+        {
+          nodeId: "page-1",
+          type: "webPage",
+          position: { x: -250, y: 0 },
+          data: {
+            label: "/orders",
+            route: "/orders",
+            sections: [
+              {
+                id: "sec-1",
+                name: "Order Form",
+                actions: [
+                  {
+                    id: "act-1",
+                    name: "submitOrder",
+                    event: "submit",
+                    actionSteps: [
+                      {
+                        id: "ast-1",
+                        order: 1,
+                        type: "api_call",
+                        serviceNodeId: "svc-1",
+                        endpointId: "ep-1",
+                        requestBindings: [
+                          {
+                            id: "b-1",
+                            slot: "body",
+                            targetField: "ghostBodyField",
+                            source: { kind: "literal", value: "x" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      rawEdges: [
+        {
+          edgeId: "edge-tx-svc",
+          source: "tx-1",
+          target: "svc-1",
+          sourceHandle: "transformer-out",
+          targetHandle: "endpoint-in-ep-1",
+          type: "connection",
+        },
+      ],
+      endpoints: [
+        {
+          id: "ep-1",
+          nodeId: "svc-1",
+          type: "POST",
+          name: "/orders",
+          requestBody: {
+            id: "rb-1",
+            fields: [{ id: "f-1", name: "itemId", type: "string", required: true }],
+          },
+          pipelineSteps: [
+            {
+              id: "st-auth",
+              name: "Verify Auth",
+              type: "auth_verify",
+              enabled: true,
+              inputBindings: [],
+            },
+          ],
+        },
+      ],
+      events: [],
+      identityProviders: [],
+      testCases: [
+        {
+          id: "tc-fail",
+          name: "POST /orders",
+          targetNodeId: "svc-1",
+          lastError: "Expected 201, received 500",
+        },
+      ],
+    };
+
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: brokenSnapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    // 1. audit_canvas_errors aggregates backend, external resource, webpage, and test errors by node
+    const rawAudit = await auditCanvasErrorsTool.invoke({}, cfg);
+    const parsedAudit = JSON.parse(String(rawAudit)) as {
+      ok: boolean;
+      totalErrors: number;
+      byNode: Array<{ nodeId: string; errors: string[] }>;
+      testErrors: Array<{ testCaseId: string; lastError: string }>;
+    };
+    expect(parsedAudit.ok).toBe(true);
+    expect(parsedAudit.totalErrors).toBeGreaterThanOrEqual(5);
+
+    const svcErrors = parsedAudit.byNode.find((n) => n.nodeId === "svc-1")?.errors ?? [];
+    expect(svcErrors.some((e) => e.includes('Connected transformer "normalizeOrder"'))).toBe(true);
+    expect(svcErrors.some((e) => e.includes("Expected 201, received 500"))).toBe(true);
+
+    const extErrors = parsedAudit.byNode.find((n) => n.nodeId === "ext-1")?.errors ?? [];
+    expect(extErrors).toContain("External service Base URL is not configured.");
+
+    const pageErrors = parsedAudit.byNode.find((n) => n.nodeId === "page-1")?.errors ?? [];
+    expect(pageErrors.some((e) => e.includes('request body field "ghostBodyField"'))).toBe(true);
+    expect(parsedAudit.testErrors).toHaveLength(1);
+
+    // Filtered audit returns only the requested node
+    const filteredAudit = JSON.parse(
+      String(await auditCanvasErrorsTool.invoke({ nodeIds: ["ext-1"] }, cfg)),
+    ) as { byNode: Array<{ nodeId: string }> };
+    expect(filteredAudit.byNode.map((n) => n.nodeId)).toEqual(["ext-1"]);
+
+    // 2. formatCanvasState surfaces nodeErrors on external resource nodes and testCase lastError
+    const formatted = formatSnapshotCanvasState(brokenSnapshot);
+    expect(formatted).toContain("nodeErrors: [External service Base URL is not configured.");
+    expect(formatted).toContain("lastError: Expected 201, received 500");
+
+    // 3. get_webpage_actions exposes action mapping errors inline
+    const actionsOut = String(
+      await getWebPageActionsTool.invoke(
+        { webPageNodeId: "page-1", includeAll: true },
+        cfg,
+      ),
+    );
+    expect(actionsOut).toContain('request body field "ghostBodyField"');
+
+    // 4. MCP registerEngineTools registers audit_canvas_errors automatically
+    const registeredMcpNames: string[] = [];
+    const fakeMcpServer = {
+      registerTool(name: string) {
+        registeredMcpNames.push(name);
+      },
+    } as unknown as Parameters<typeof registerEngineTools>[0];
+    registerEngineTools(fakeMcpServer, {
+      resolveProjectId: () => "proj-1",
+      requireBoundProject: false,
+      registeredNames: new Set<string>(),
+    });
+    expect(registeredMcpNames).toContain("audit_canvas_errors");
   });
 });
