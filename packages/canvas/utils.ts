@@ -226,6 +226,7 @@ export function classifyHandle(
     return "endpoint-in";
   if (
     id.startsWith("endpoint-out-") ||
+    id.startsWith("endpoint-left-out-") ||
     id.startsWith("endpoints-out-") ||
     id.startsWith("routeEndpoints-out-") ||
     id.startsWith("ws-out-")

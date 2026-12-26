@@ -369,4 +369,167 @@ describe("handleWebSocketNodeConnect", () => {
 
     expect(state.endpoints[0]?.pipelineSteps).toHaveLength(0);
   });
+
+  it("maps WebPage websocketListeners when wiring WebSocketNode client listener -> WebPage ws-client-listen-in", () => {
+    const wsNode: BackendNode = {
+      id: "ws-1",
+      type: "websocket",
+      position: { x: 300, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "ChatWS",
+        engine: "socket.io",
+        clientListeners: [{ id: "cl-1", name: "message.new", listenerMode: "on" }],
+      },
+    };
+    const webPageNode: BackendNode = {
+      id: "page-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Chat",
+        websocketEnabled: false,
+        websocketListeners: [],
+      },
+    };
+
+    const state = {
+      nodes: [wsNode, webPageNode],
+      edges: [] as BackendEdge[],
+      endpoints: [] as Endpoint[],
+      events: [] as Array<{ id: string; pipelineSteps?: unknown[] }>,
+      updateNode: (nodeId: string, patch: Partial<BackendNode>) => {
+        state.nodes = state.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
+      },
+      updateEndpoint: () => {},
+      updateEvent: () => {},
+    };
+    const set = vi.fn((updater: unknown) => {
+      const next = typeof updater === "function" ? updater(state) : updater;
+      Object.assign(state, next);
+    });
+    const get = vi.fn(() => state as never);
+
+    handleWebSocketNodeConnect({
+      set: set as never,
+      get,
+      connection: {
+        source: "ws-1",
+        target: "page-1",
+        sourceHandle: "ws-client-listen-out-cl-1",
+        targetHandle: "ws-client-listen-in-wscl-map-1",
+      },
+      sourceNode: wsNode,
+      targetNode: webPageNode,
+      newEdge: {
+        id: "edge-ws-to-page",
+        type: "connection",
+        fractionalIndex: "a0",
+        source: "ws-1",
+        target: "page-1",
+        sourceHandle: "ws-client-listen-out-cl-1",
+        targetHandle: "ws-client-listen-in-wscl-map-1",
+      },
+    });
+
+    const updatedPage = state.nodes.find((n) => n.id === "page-1");
+    expect(updatedPage?.data?.websocketEnabled).toBe(true);
+    expect(updatedPage?.data?.websocketListeners).toEqual([
+      {
+        id: "wscl-map-1",
+        websocketNodeId: "ws-1",
+        websocketListenerId: "cl-1",
+        eventName: "message.new",
+      },
+    ]);
+  });
+
+  it("auto-adds `websocket_emit` to the targeted endpoint when connecting from left-side endpoint-left-out-<epId>", () => {
+    const serviceNode: BackendNode = {
+      id: "svc-left",
+      type: "service",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Chat API" },
+    };
+    const wsNode: BackendNode = {
+      id: "ws-left",
+      type: "websocket",
+      position: { x: -300, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "ChatSocket",
+        engine: "socket.io",
+        attachMode: "attach",
+        emitters: [{ id: "em-msg", name: "message.new", action: "emit" }],
+        listeners: [],
+      },
+    };
+    const ep1: Endpoint & { nodeId: string } = {
+      id: "ep-health",
+      nodeId: "svc-left",
+      name: "/health",
+      type: "GET",
+      pipelineSteps: [],
+    };
+    const ep2: Endpoint & { nodeId: string } = {
+      id: "ep-msg",
+      nodeId: "svc-left",
+      name: "/messages",
+      type: "POST",
+      pipelineSteps: [
+        { id: "ret-2", name: "Return", type: "return_response", enabled: true, statusCode: 201 },
+      ],
+    };
+
+    const state = {
+      nodes: [serviceNode, wsNode],
+      edges: [] as BackendEdge[],
+      endpoints: [ep1, ep2],
+      events: [] as Array<{ id: string; pipelineSteps?: unknown[] }>,
+      updateNode: (nodeId: string, patch: Partial<BackendNode>) => {
+        state.nodes = state.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
+      },
+      updateEndpoint: (endpointId: string, patch: Partial<Endpoint>) => {
+        state.endpoints = state.endpoints.map((e) =>
+          e.id === endpointId ? { ...e, ...patch } : e,
+        );
+      },
+      updateEvent: () => {},
+    };
+    const set = vi.fn((updater: unknown) => {
+      const next = typeof updater === "function" ? updater(state) : updater;
+      Object.assign(state, next);
+    });
+    const get = vi.fn(() => state as never);
+
+    handleWebSocketNodeConnect({
+      set: set as never,
+      get,
+      connection: {
+        source: "svc-left",
+        target: "ws-left",
+        sourceHandle: "endpoint-left-out-ep-msg",
+        targetHandle: "ws-emit-in-em-msg",
+      },
+      sourceNode: serviceNode,
+      targetNode: wsNode,
+      newEdge: {
+        id: "edge-left-1",
+        type: "connection",
+        fractionalIndex: "a0",
+        source: "svc-left",
+        target: "ws-left",
+        sourceHandle: "endpoint-left-out-ep-msg",
+        targetHandle: "ws-emit-in-em-msg",
+      },
+    });
+
+    expect(state.endpoints[0]?.pipelineSteps).toEqual([]);
+    const targetSteps = state.endpoints[1]?.pipelineSteps || [];
+    expect(targetSteps.map((s) => s.type)).toEqual(["websocket_emit", "return_response"]);
+    expect(targetSteps[0]?.websocketNodeId).toBe("ws-left");
+    expect(targetSteps[0]?.websocketResourceId).toBe("em-msg");
+  });
 });

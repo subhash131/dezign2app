@@ -402,6 +402,11 @@ export function useCanvasStepSync({
     steps,
   ]);
 
+  const stepIdsForEndpoint = useMemo(
+    () => flattenAllPipelineSteps(steps).map((s) => s.id),
+    [steps],
+  );
+
   const connectedWebSockets = useMemo(() => {
     if (!targetId || !attachNodeId) return [];
     return getConnectedWebSocketsForEndpoint(
@@ -409,8 +414,9 @@ export function useCanvasStepSync({
       attachNodeId,
       allNodes,
       allEdges,
+      stepIdsForEndpoint,
     );
-  }, [targetId, attachNodeId, allNodes, allEdges]);
+  }, [targetId, attachNodeId, allNodes, allEdges, stepIdsForEndpoint]);
 
   // Auto-synchronize connected WebSocketNode emitters into dedicated "websocket_emit" pipeline steps
   useEffect(() => {

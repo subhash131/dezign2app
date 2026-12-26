@@ -1,5 +1,6 @@
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
+import { createAuthenticatedConvexClient } from "../lib/convexClient";
 import {
   type AiUsageEventInput,
   type AiUsageFeature,
@@ -23,16 +24,7 @@ function resolveConvexClient(ctx: UsageTrackingContext): ConvexHttpClient | null
   const url = ctx.convexUrl || process.env.CONVEX_URL || process.env.NEXT_PUBLIC_CONVEX_URL;
   if (!url) return null;
 
-  const client = new ConvexHttpClient(url);
-  if (
-    ctx.token &&
-    typeof ctx.token === "string" &&
-    ctx.token.includes(".") &&
-    !ctx.token.startsWith("sk_")
-  ) {
-    client.setAuth(ctx.token);
-  }
-  return client;
+  return createAuthenticatedConvexClient(url, ctx.token);
 }
 
 export async function persistUsageEvents(

@@ -90,15 +90,15 @@ describe("WebPageNode WebSocketSection", () => {
     const edges = useBackendCanvasStore.getState().edges;
     expect(edges).toHaveLength(1);
     expect(edges[0]).toMatchObject({
-      source: "wp-chat",
-      target: "ws-hub-1",
-      sourceHandle: "ws-client-listen-out-wscl-page-1",
-      targetHandle: "ws-client-listen-in-wscl-msg-1",
+      source: "ws-hub-1",
+      target: "wp-chat",
+      sourceHandle: "ws-client-listen-out-wscl-msg-1",
+      targetHandle: "ws-client-listen-in-wscl-page-1",
       type: "connection",
     });
   });
 
-  it("replaces legacy rtc-out- edges when syncing WebPage WebSocket listener edges", () => {
+  it("replaces legacy rtc-out- and reversed ws-client-listen-out- edges when syncing WebPage WebSocket listener edges", () => {
     useBackendCanvasStore.setState({
       edges: [
         {
@@ -109,6 +109,15 @@ describe("WebPageNode WebSocketSection", () => {
           targetHandle: "ws-client-listen-in-wscl-msg-1",
           type: "connection",
           fractionalIndex: "a0",
+        },
+        {
+          id: "edge-legacy-reversed",
+          source: "wp-chat",
+          target: "ws-hub-1",
+          sourceHandle: "ws-client-listen-out-wscl-page-1",
+          targetHandle: "ws-client-listen-in-wscl-msg-1",
+          type: "connection",
+          fractionalIndex: "a1",
         },
       ],
     });
@@ -123,7 +132,11 @@ describe("WebPageNode WebSocketSection", () => {
 
     const edges = useBackendCanvasStore.getState().edges;
     expect(edges).toHaveLength(1);
-    expect(edges[0]?.sourceHandle).toBe("ws-client-listen-out-wscl-page-1");
-    expect(edges[0]?.targetHandle).toBe("ws-client-listen-in-wscl-msg-1");
+    expect(edges[0]).toMatchObject({
+      source: "ws-hub-1",
+      target: "wp-chat",
+      sourceHandle: "ws-client-listen-out-wscl-msg-1",
+      targetHandle: "ws-client-listen-in-wscl-page-1",
+    });
   });
 });

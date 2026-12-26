@@ -160,6 +160,7 @@ import {
   upsertWebAppTool,
   upsertWebPageSectionTool,
   upsertWebPageTool,
+  upsertWebSocketTool,
 } from "../tools";
 
 const RUN_CONFIG = {
@@ -6164,5 +6165,90 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(sliced).toContain("claims=[orgRole:orgRole]");
     expect(sliced).toContain("hooksCount=1");
     expect(sliced).toContain("https://admin.example.com");
+  });
+
+  it("persists websocketNodeId, websocketResourceId, and ws-out edge on service endpoints with websocket_emit steps", async () => {
+    const svcRes = parseToolResult(
+      await upsertServiceTool.invoke(
+        { label: "Realtime Service", techStack: "express" },
+        RUN_CONFIG,
+      ),
+    );
+    expect(svcRes.ok).toBe(true);
+    const serviceId = String(svcRes.nodeId);
+
+    const wsRes = parseToolResult(
+      await upsertWebSocketTool.invoke(
+        {
+          label: "Chat Hub",
+          attachMode: "attach",
+          hostServiceNodeId: serviceId,
+          emitters: [
+            {
+              name: "chat.message",
+              payloadFields: [{ name: "content", type: "string", required: true }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(wsRes.ok).toBe(true);
+    const wsNodeId = String(wsRes.websocketNodeId);
+    const emitterId = String((wsRes.emitters as Array<{ id: string }>)[0]!.id);
+
+    const epRes = parseToolResult(
+      await upsertServiceEndpointTool.invoke(
+        {
+          serviceNodeId: serviceId,
+          method: "POST",
+          route: "/messages",
+          requestBodyFields: [{ name: "content", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "Emit Chat Message",
+              type: "websocket_emit",
+              websocketNodeId: wsNodeId,
+              websocketResourceId: emitterId,
+            },
+            {
+              name: "Return 201",
+              type: "return_response",
+              statusCode: 201,
+              inputBindings: [{ argName: "body", source: { kind: "inline", value: "{ ok: true }" } }],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(epRes.ok).toBe(true);
+    const endpointId = String(epRes.endpointId);
+
+    const savedEp = mockStore.endpoints.get(`${serviceId}::${endpointId}`) as {
+      pipelineSteps?: Array<Record<string, unknown>>;
+    };
+    const wsStep = savedEp.pipelineSteps?.[0];
+    expect(wsStep).toMatchObject({
+      type: "websocket_emit",
+      websocketNodeId: wsNodeId,
+      websocketResourceId: emitterId,
+      functionRef: {
+        name: "emitChatMessage",
+        importPath: "../lib/wsEmitters",
+      },
+    });
+
+    const edges = Array.from(mockStore.edges.values());
+    expect(edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source: serviceId,
+          target: wsNodeId,
+          sourceHandle: `ws-out-${String(wsStep?.id)}`,
+          targetHandle: `ws-emit-in-${emitterId}`,
+        }),
+      ]),
+    );
   });
 });

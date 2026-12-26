@@ -366,6 +366,51 @@ describe("websocket_emit step compilation & canvas sync", () => {
     );
     const remainingSteps = cleanedSvc.endpoints?.[0]?.pipelineSteps || [];
     expect(remainingSteps.map((s) => s.type)).toEqual(["return_response"]);
+
+    // Delete Service -> WebSocket left-side ws-out-<stepId> / endpoint-left-out-<epId> removes only the owning endpoint's step
+    const epFirst: Endpoint & { nodeId: string } = {
+      id: "ep-first",
+      nodeId: "svc-chat",
+      name: "/health",
+      type: "GET",
+      pipelineSteps: [
+        {
+          id: "step-keep",
+          name: "Keep Emit",
+          type: "websocket_emit",
+          enabled: true,
+          websocketNodeId: "ws-hub-1",
+          websocketResourceId: "em-server-msg",
+          inputBindings: [],
+        },
+      ],
+    };
+    const svcLeftEdge: BackendEdge = {
+      id: "edge-svc-ws-left",
+      type: "connection",
+      fractionalIndex: "a2",
+      source: "svc-chat",
+      target: "ws-hub-1",
+      sourceHandle: "ws-out-step-wse-1",
+      targetHandle: "ws-emit-in-em-server-msg",
+    };
+    const cleanedLeft = cleanupDeletedEdgesState(
+      {
+        nodes: [serviceNode, wsNode],
+        edges: [svcLeftEdge],
+        endpoints: [epFirst, { ...svcEp, id: "ep-2" }],
+        events: [],
+        pendingNodeUpserts: [],
+        pendingEndpointUpserts: [],
+        pendingEventUpserts: [],
+        pendingEdgeUpserts: [],
+        pendingEdgeRemovals: [],
+        pendingEventRemovals: [],
+      } as unknown as BackendCanvasState,
+      ["edge-svc-ws-left"],
+    );
+    expect(cleanedLeft.endpoints?.[0]?.pipelineSteps?.map((s) => s.id)).toEqual(["step-keep"]);
+    expect(cleanedLeft.endpoints?.[1]?.pipelineSteps?.map((s) => s.type)).toEqual(["return_response"]);
   });
 
   it("compiles io(url, options) connect and connect_error handlers into standalone lib/ws-emitters.ts", async () => {

@@ -527,6 +527,7 @@ export function handleStepUpdateCanvasEffects({
         serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        stepId: prevStep.id,
         sourceHandle: canvasSourceHandle,
         remainingSteps,
       });
@@ -547,6 +548,7 @@ export function handleStepUpdateCanvasEffects({
         serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        stepId: prevStep.id,
         sourceHandle: canvasSourceHandle,
         remainingSteps,
       });
@@ -558,6 +560,7 @@ export function handleStepUpdateCanvasEffects({
         serviceNodeId: attachNodeId,
         endpointId,
         consumedEventId,
+        stepId: updatedStep.id,
         sourceHandle: canvasSourceHandle,
       });
     }
@@ -845,6 +848,7 @@ export function handleStepDeleteCanvasEffects({
       serviceNodeId: attachNodeId,
       endpointId: endpoint?.id,
       consumedEventId,
+      stepId: stepToDelete.id,
       sourceHandle: canvasSourceHandle,
       remainingSteps,
     });

@@ -12,7 +12,10 @@ import { routeAfterIntent } from "../agent/router";
 import type { SupportedChatModel } from "../llmFactory";
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, type GraphAnnotation } from "../state";
 import { enrichEndpointPipelineSteps, enrichWebSocketListenerPipelineSteps } from "../tools/pipelineStepConfig";
-import { normalizePipelineStepItem } from "../tools/pipeline-steps/inputNormalization";
+import {
+  normalizePipelineStepItem,
+  sanitizeEndpointDataForConvex,
+} from "../tools/pipeline-steps/inputNormalization";
 import {
   sliceBackendContext,
   sliceFrontendContext,
@@ -1030,5 +1033,94 @@ describe("WebSocketNode system-design-engine integration", () => {
       expect(messages).toContain("Emitter requires name or eventName");
       expect(messages).toContain("Listener requires name or eventName");
     }
+  });
+
+  it("resolves target websocketNodeId, emitter ID, functionRef, and payload bindings across multiple WebSocketNodes and preserves them through Convex sanitization", () => {
+    const nodes: NodeLike[] = [
+      {
+        id: "svc-1",
+        type: "service",
+        position: { x: 0, y: 0 },
+        data: { label: "Chat API" },
+      },
+      {
+        id: "ws-notifications",
+        type: "websocket",
+        position: { x: 100, y: 0 },
+        data: {
+          label: "Notifications WS",
+          emitters: [{ id: "wse-notif", name: "notification.new" }],
+        },
+      },
+      {
+        id: "ws-chat",
+        type: "websocket",
+        position: { x: 200, y: 0 },
+        data: {
+          label: "Chat WS",
+          emitters: [
+            {
+              id: "wse-chat-msg",
+              name: "chat.message",
+              payloadSchema: {
+                fields: [
+                  { name: "roomId", type: "string", required: true },
+                  { name: "content", type: "string", required: true },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ];
+
+    const normalized = normalizePipelineStepItem({
+      name: "Broadcast chat message",
+      type: "websocket_emit",
+      websocketEmitterId: "chat.message",
+      clientDeliveryEventName: "chat.message",
+    });
+
+    const enriched = enrichEndpointPipelineSteps(
+      {
+        type: "POST",
+        name: "/rooms/:roomId/messages",
+        pathParams: [{ name: "roomId", type: "string", required: true }],
+        requestBody: {
+          fields: [{ name: "content", type: "string", required: true }],
+        },
+        pipelineSteps: [normalized as { id?: string; name: string; type: string }],
+      },
+      nodes,
+      { serviceNode: nodes[0] },
+    );
+
+    const step = enriched.pipelineSteps?.[0] as Record<string, unknown> | undefined;
+    expect(step).toMatchObject({
+      type: "websocket_emit",
+      websocketNodeId: "ws-chat",
+      websocketResourceId: "wse-chat-msg",
+      clientDeliveryEventName: "chat.message",
+      functionRef: {
+        name: "emitChatMessage",
+        importPath: "../lib/wsEmitters",
+      },
+    });
+    expect(step?.inputBindings).toEqual(
+      expect.arrayContaining([
+        { argName: "roomId", source: { kind: "req_params", field: "roomId" } },
+        { argName: "content", source: { kind: "req_body", field: "content" } },
+      ]),
+    );
+
+    const sanitized = sanitizeEndpointDataForConvex({
+      id: "ep-chat-1",
+      name: "/rooms/:roomId/messages",
+      type: "POST",
+      pipelineSteps: enriched.pipelineSteps,
+    });
+    const savedStep = (sanitized.pipelineSteps as Array<Record<string, unknown>>)[0]!;
+    expect(savedStep.websocketNodeId).toBe("ws-chat");
+    expect(savedStep.websocketResourceId).toBe("wse-chat-msg");
   });
 });

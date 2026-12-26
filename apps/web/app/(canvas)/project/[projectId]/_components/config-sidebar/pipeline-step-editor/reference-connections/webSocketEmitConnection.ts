@@ -10,6 +10,7 @@ export interface EnsureWebSocketEmitConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  stepId?: string;
   sourceHandle?: string;
 }
 
@@ -19,6 +20,7 @@ export interface CleanupWebSocketEmitConnectionParams {
   serviceNodeId?: string;
   endpointId?: string;
   consumedEventId?: string;
+  stepId?: string;
   sourceHandle?: string;
   remainingSteps: PipelineStepDraft[];
 }
@@ -26,14 +28,41 @@ export interface CleanupWebSocketEmitConnectionParams {
 function getServiceSourceHandle(
   endpointId?: string,
   consumedEventId?: string,
+  stepId?: string,
 ): string | null {
-  if (endpointId) return `endpoint-out-${endpointId}`;
+  if (stepId && (endpointId || consumedEventId)) {
+    return `ws-out-${stepId}`;
+  }
+  if (endpointId) return `endpoint-left-out-${endpointId}`;
   if (consumedEventId) return `consumedEvents-out-${consumedEventId}`;
   return null;
 }
 
+function getCandidateServiceSourceHandles({
+  explicitSourceHandle,
+  endpointId,
+  consumedEventId,
+  stepId,
+}: {
+  explicitSourceHandle?: string;
+  endpointId?: string;
+  consumedEventId?: string;
+  stepId?: string;
+}): string[] {
+  const handles = new Set<string>();
+  if (explicitSourceHandle) handles.add(explicitSourceHandle);
+  if (stepId) handles.add(`ws-out-${stepId}`);
+  if (endpointId) {
+    handles.add(`endpoint-left-out-${endpointId}`);
+    handles.add(`endpoint-out-${endpointId}`);
+  }
+  if (consumedEventId) handles.add(`consumedEvents-out-${consumedEventId}`);
+  return Array.from(handles);
+}
+
 /**
  * Ensures a canvas edge connects the invoking Service endpoint or consumed event
+ * (from its left-side `ws-out-<stepId>` or `endpoint-left-out-<endpointId>` handle)
  * to the target WebSocketNode's emitter handle (`ws-emit-in-<emitterId>` or `ws-node-in`).
  */
 export function ensureWebSocketEmitConnection({
@@ -42,10 +71,13 @@ export function ensureWebSocketEmitConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  stepId,
   sourceHandle: explicitSourceHandle,
 }: EnsureWebSocketEmitConnectionParams): void {
   if (!websocketNodeId || !serviceNodeId || websocketNodeId === serviceNodeId) return;
-  const sourceHandle = explicitSourceHandle || getServiceSourceHandle(endpointId, consumedEventId);
+  const sourceHandle =
+    explicitSourceHandle ||
+    getServiceSourceHandle(endpointId, consumedEventId, stepId);
   if (!sourceHandle) return;
 
   const store = useBackendCanvasStore.getState();
@@ -77,7 +109,32 @@ export function ensureWebSocketEmitConnection({
 
   const targetHandle = emitterId ? getWsEmitInHandle(emitterId) : WS_NODE_IN_HANDLE;
 
-  const alreadyExists = store.edges.some(
+  // Replace any legacy right-side endpoint-out-* / consumedEvents-out-* edge for the same emitter.
+  const legacyHandles = new Set<string>();
+  if (endpointId && sourceHandle !== `endpoint-out-${endpointId}`) {
+    legacyHandles.add(`endpoint-out-${endpointId}`);
+  }
+  if (endpointId && stepId && sourceHandle === `ws-out-${stepId}`) {
+    legacyHandles.add(`endpoint-left-out-${endpointId}`);
+  }
+  if (consumedEventId && sourceHandle !== `consumedEvents-out-${consumedEventId}`) {
+    legacyHandles.add(`consumedEvents-out-${consumedEventId}`);
+  }
+
+  if (legacyHandles.size > 0) {
+    store.edges
+      .filter(
+        (e) =>
+          e.source === serviceNode.id &&
+          e.target === wsNode.id &&
+          e.targetHandle === targetHandle &&
+          Boolean(e.sourceHandle && legacyHandles.has(e.sourceHandle)),
+      )
+      .forEach((e) => store.deleteEdge(e.id));
+  }
+
+  const latestEdges = useBackendCanvasStore.getState().edges;
+  const alreadyExists = latestEdges.some(
     (e) =>
       e.source === serviceNode.id &&
       e.target === wsNode.id &&
@@ -106,12 +163,18 @@ export function cleanupWebSocketEmitConnection({
   serviceNodeId,
   endpointId,
   consumedEventId,
+  stepId,
   sourceHandle: explicitSourceHandle,
   remainingSteps,
 }: CleanupWebSocketEmitConnectionParams): void {
   if (!websocketNodeId || !serviceNodeId || websocketNodeId === serviceNodeId) return;
-  const sourceHandle = explicitSourceHandle || getServiceSourceHandle(endpointId, consumedEventId);
-  if (!sourceHandle) return;
+  const candidateSourceHandles = getCandidateServiceSourceHandles({
+    explicitSourceHandle,
+    endpointId,
+    consumedEventId,
+    stepId,
+  });
+  if (candidateSourceHandles.length === 0) return;
 
   const flatRemaining = flattenAllPipelineSteps(remainingSteps);
   const stillReferenced = flatRemaining.some(
@@ -123,13 +186,14 @@ export function cleanupWebSocketEmitConnection({
   if (stillReferenced) return;
 
   const targetHandle = emitterId ? getWsEmitInHandle(emitterId) : WS_NODE_IN_HANDLE;
+  const handleSet = new Set(candidateSourceHandles);
 
   const store = useBackendCanvasStore.getState();
   const edgesToDelete = store.edges.filter(
     (e) =>
       e.source === serviceNodeId &&
       e.target === websocketNodeId &&
-      e.sourceHandle === sourceHandle &&
+      Boolean(e.sourceHandle && handleSet.has(e.sourceHandle)) &&
       e.targetHandle === targetHandle,
   );
   edgesToDelete.forEach((e) => store.deleteEdge(e.id));

@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ConvexHttpClient } from "convex/browser";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
 import {
@@ -16,6 +17,7 @@ import {
   generateSystemOverview,
 } from "../graph/engine.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { registerEngineTools } from "./registerEngineTools.js";
 import {
   BACKEND_EDGE_TYPES,
   BACKEND_NODE_TYPES,
@@ -293,14 +295,34 @@ export async function fetchMcpCanvasElements(
   if (!convexUrl) throw new Error("CONVEX_URL environment variable is not set.");
   if (!isProjectId(projectId)) throw new Error("projectId must not be empty.");
 
-  const client = new ConvexHttpClient(convexUrl);
-  if (authToken && authToken.includes(".") && !authToken.startsWith("sk_")) {
-    client.setAuth(authToken);
-  }
+  const token =
+    authToken ||
+    process.env.DEZIGN2APP_API_KEY?.trim() ||
+    process.env.SYSTEM_DESIGN_ENGINE_API_KEY?.trim() ||
+    process.env.MCP_API_KEY?.trim();
 
-  const raw = await client.query(api.canvas.getBackendElements, {
-    projectId,
-  });
+  const client = new ConvexHttpClient(convexUrl);
+  let raw: FunctionReturnType<typeof api.canvas.getBackendElements>;
+
+  if (token && (token.startsWith("sk_live_") || token.startsWith("sk_test_"))) {
+    raw = await client.query(api.canvas.getBackendElementsByApiKey, {
+      apiKey: token,
+      projectId,
+    });
+  } else if (token && token.includes(".")) {
+    client.setAuth(token);
+    raw = await client.query(api.canvas.getBackendElements, {
+      projectId,
+    });
+  } else if (process.env.ALLOW_UNAUTHENTICATED === "true") {
+    raw = await client.query(api.canvas.getBackendElements, {
+      projectId,
+    });
+  } else {
+    throw new Error(
+      "Authentication token is required (provide Authorization: Bearer <token> or set DEZIGN2APP_API_KEY).",
+    );
+  }
 
   const nodes: RawNodeRecord[] = (raw.nodes ?? []).map((n) => {
     const rawData = n.data;
@@ -683,12 +705,16 @@ export function registerMcpTools(server: McpServer, opts: RegisterMcpToolsOption
       if (!boundProjectId) {
         return {
           error:
-            "Unauthorized: this API key is not bound to a project. Please regenerate your key from the Dezign2App dashboard.",
+            "Unauthorized: this session is not bound to a project. Please regenerate your API key or pass a projectId.",
         };
       }
       return boundProjectId;
     }
-    return argProjectId || boundProjectId || "";
+    const resolved = argProjectId || boundProjectId || "";
+    if (!resolved) {
+      return { error: "projectId is required." };
+    }
+    return resolved;
   };
 
   const runContextTool = async (args: { projectId?: string; query?: string }): Promise<CallToolResult> => {
@@ -890,4 +916,17 @@ export function registerMcpTools(server: McpServer, opts: RegisterMcpToolsOption
       (args) => runSearchTool(args),
     );
   }
+
+  const registeredNames = new Set<string>([
+    "get_system_design_context",
+    "traverse_architecture_graph",
+    "search_architecture_nodes",
+  ]);
+
+  registerEngineTools(server, {
+    resolveProjectId,
+    boundAuthToken,
+    requireBoundProject,
+    registeredNames,
+  });
 }

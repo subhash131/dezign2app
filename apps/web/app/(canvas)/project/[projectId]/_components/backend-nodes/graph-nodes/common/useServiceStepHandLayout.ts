@@ -38,7 +38,7 @@ export interface ServiceStepHandLayoutInfo {
 }
 
 const STEP_HANDLE_PREFIX_RE =
-  /^(endpoint-in-|endpoint-out-|consumedEvents-in-|consumedEvents-out-|events-|event-in-|pageload-in-|action-in-|rtc-out-|rtc-in-|ws-listen-in-|ws-listen-out-|ws-client-listen-in-|ws-client-listen-out-|ws-emit-in-|ws-emit-out-|ws-client-emit-in-|ws-client-emit-out-)/;
+  /^(endpoint-in-|endpoint-out-|endpoint-left-out-|consumedEvents-in-|consumedEvents-out-|events-|event-in-|pageload-in-|action-in-|rtc-out-|rtc-in-|ws-listen-in-|ws-listen-out-|ws-client-listen-in-|ws-client-listen-out-|ws-emit-in-|ws-emit-out-|ws-client-emit-in-|ws-client-emit-out-)/;
 
 /**
  * Sorts service step reference nodes in a stable, logical order:

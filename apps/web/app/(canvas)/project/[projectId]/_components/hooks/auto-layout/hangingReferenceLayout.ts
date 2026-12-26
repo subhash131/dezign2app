@@ -22,6 +22,7 @@ export const REFERENCE_NODE_TYPES = new Set<string>([
   "storage_ref",
   "StorageOperationRefNode",
   "StorageBucketRefNode",
+  "websocket_ref",
 ]);
 
 const STEP_CARD_HEADER_OFFSET_Y = 44;
@@ -161,7 +162,10 @@ export function layoutHangingReferenceNodes({
   refsByService.forEach((refs, serviceId) => {
     const serviceNode = nodes.find((n) => n.id === serviceId);
     const servicePos = positionsMap.get(serviceId);
-    if (!serviceNode || !servicePos) return;
+    if (!serviceNode || !servicePos) {
+      unattachedRefs.push(...refs);
+      return;
+    }
 
     const { width: serviceW, height: serviceH } = getNodeDimensions(serviceNode);
 
@@ -244,7 +248,8 @@ export function layoutHangingReferenceNodes({
             type === "langgraph_node"
           )
             return 5;
-          return 6;
+          if (type === "websocket_ref") return 6;
+          return 7;
         };
 
         const pA = typePriority(a.node.type);
@@ -381,23 +386,54 @@ export function layoutHangingReferenceNodes({
     }
   });
 
-  // If there are unattached reference nodes, place them gracefully near the bottom right
+  // If there are unattached reference nodes, place them cleanly outside existing nodes
   if (unattachedRefs.length > 0) {
-    let maxY = 0;
-    let maxX = 0;
-    positionsMap.forEach((pos) => {
-      if (pos.y > maxY) maxY = pos.y;
-      if (pos.x > maxX) maxX = pos.x;
+    let maxRight = -Infinity;
+    let maxBottom = -Infinity;
+    let minTop = Infinity;
+
+    positionsMap.forEach((pos, nodeId) => {
+      const positionedNode = nodes.find((n) => n.id === nodeId);
+      const dim = positionedNode
+        ? getNodeDimensions(positionedNode)
+        : { width: 280, height: 160 };
+      if (pos.x + dim.width > maxRight) maxRight = pos.x + dim.width;
+      if (pos.y + dim.height > maxBottom) maxBottom = pos.y + dim.height;
+      if (pos.y < minTop) minTop = pos.y;
     });
 
-    unattachedRefs.forEach((node, idx) => {
-      if (!positionsMap.has(node.id)) {
-        positionsMap.set(node.id, {
-          x: isHorizontal ? maxX + 80 : 80 + idx * 260,
-          y: isHorizontal ? 80 + idx * 90 : maxY + 80,
-        });
-      }
-    });
+    const gap = 80;
+    const itemGap = 30;
+
+    if (isHorizontal) {
+      const startX = maxRight !== -Infinity ? maxRight + gap : 80;
+      let curY = minTop !== Infinity ? minTop : 80;
+
+      unattachedRefs.forEach((node) => {
+        if (!positionsMap.has(node.id)) {
+          const { height } = getNodeDimensions(node);
+          positionsMap.set(node.id, {
+            x: startX,
+            y: curY,
+          });
+          curY += height + itemGap;
+        }
+      });
+    } else {
+      const startY = maxBottom !== -Infinity ? maxBottom + gap : 80;
+      let curX = 80;
+
+      unattachedRefs.forEach((node) => {
+        if (!positionsMap.has(node.id)) {
+          const { width } = getNodeDimensions(node);
+          positionsMap.set(node.id, {
+            x: curX,
+            y: startY,
+          });
+          curX += width + itemGap;
+        }
+      });
+    }
   }
 
   return { stackedRefDeckGroups };

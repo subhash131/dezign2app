@@ -248,6 +248,51 @@ export function handleWebSocketNodeConnect({
     ? clientListeners.find((l) => l.id === clientListenerId)
     : undefined;
 
+  // Case 1a: WebSocketNode client listener (`ws-client-listen-out-*`) -> WebPage subscription (`ws-client-listen-in-*`)
+  if (
+    isSourceWs &&
+    otherNode.type === "webPage" &&
+    wsHandle?.startsWith("ws-client-listen-out-") &&
+    otherHandle?.startsWith("ws-client-listen-in-") &&
+    matchedClientListener
+  ) {
+    const wlMappingId = otherHandle.slice("ws-client-listen-in-".length);
+    const existingListeners = otherNode.data?.websocketListeners || [];
+    const hasExisting = existingListeners.some((l) => l.id === wlMappingId);
+    const nextListeners = hasExisting
+      ? existingListeners.map((l) =>
+          l.id === wlMappingId
+            ? {
+                ...l,
+                websocketNodeId: wsNode.id,
+                websocketListenerId: matchedClientListener.id,
+                eventName: matchedClientListener.name || l.eventName,
+              }
+            : l,
+        )
+      : [
+          ...existingListeners,
+          {
+            id: wlMappingId,
+            websocketNodeId: wsNode.id,
+            websocketListenerId: matchedClientListener.id,
+            eventName: matchedClientListener.name,
+          },
+        ];
+
+    get().updateNode(otherNode.id, {
+      data: {
+        ...otherNode.data,
+        websocketEnabled: true,
+        websocketListeners: nextListeners,
+      },
+    });
+    toast.success(
+      `Subscribed ${otherNode.data?.label || "page"} to "${matchedClientListener.name || "WebSocket"}"`,
+    );
+    return false;
+  }
+
   // Case 1: WebSocketNode Server Emitter or Client Consumer -> WebPage or PageRef
   if (
     isSourceWs &&

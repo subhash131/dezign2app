@@ -40,6 +40,7 @@ import {
   normalizeIdentifier,
   resolveDbOperationForEntity,
 } from "./dbOperationBindings";
+import { findReusableDbRefNode } from "./dbRefSync";
 
 // ─── 1. SchemaView: Database & Entity / Redis Instance & Schema ───────────────
 
@@ -847,7 +848,7 @@ export const upsertDbRefTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes } = snapshotToCanvasRecords(snapshot);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
     const entity = nodes.find((n) => n.id === input.entityNodeId && n.type === "entity");
     if (!entity) {
@@ -856,15 +857,35 @@ export const upsertDbRefTool = tool(
 
     const existing = input.nodeId
       ? nodes.find((n) => n.id === input.nodeId && n.type === "db_ref")
-      : undefined;
+      : input.wireToService?.serviceNodeId
+        ? findReusableDbRefNode(
+            nodes,
+            edges,
+            entity.id,
+            input.wireToService.serviceNodeId,
+          )
+        : undefined;
     const nodeId = existing?.id || generateCanvasId("dbref");
 
     const built = buildDbRefData({
-      label: input.label || entity.data?.label || "Table Ref",
+      label:
+        input.label ||
+        (typeof existing?.data?.label === "string" ? existing.data.label : undefined) ||
+        entity.data?.label ||
+        "Table Ref",
       tableRef: entity.id,
-      databaseId: input.databaseId || entity.data?.databaseId,
-      targetServiceId: input.wireToService?.serviceNodeId,
-      endpointId: input.wireToService?.endpointId,
+      databaseId:
+        input.databaseId ||
+        entity.data?.databaseId ||
+        (typeof existing?.data?.databaseId === "string" ? existing.data.databaseId : undefined),
+      targetServiceId:
+        input.wireToService?.serviceNodeId ||
+        (typeof existing?.data?.targetServiceId === "string"
+          ? existing.data.targetServiceId
+          : undefined),
+      endpointId:
+        input.wireToService?.endpointId ||
+        (typeof existing?.data?.endpointId === "string" ? existing.data.endpointId : undefined),
     });
 
     const position =
@@ -874,7 +895,10 @@ export const upsertDbRefTool = tool(
         offsetX: 430,
       });
 
-    await convexUpsertNode(convex, projectId, nodeId, "db_ref", position, built);
+    await convexUpsertNode(convex, projectId, nodeId, "db_ref", position, {
+      ...(existing?.data || {}),
+      ...built,
+    });
 
     let wireNote = "";
     if (input.wireToService) {
