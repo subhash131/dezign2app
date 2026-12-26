@@ -8,6 +8,8 @@ import {
   getEndpointInHandle,
   getEndpointOutHandle,
   getTypeItemOutHandle,
+  getWsEmitInHandle,
+  WS_NODE_IN_HANDLE,
   type EdgeLike,
 } from "@workspace/canvas";
 import { computeNextTierPosition } from "../layout/tierLayout";
@@ -40,6 +42,7 @@ import {
   resolveDbOperationForEntity,
   resolveDbOperationTargetEntity,
 } from "./dbOperationBindings";
+import { syncDbRefConnectionsForPipelineSteps } from "./dbRefSync";
 import { enrichEndpointPipelineSteps } from "./pipelineStepConfig";
 import {
   normalizeUpsertEndpointPipelineStepsInput,
@@ -407,6 +410,171 @@ function collectPipelineStepWarnings(
   return warnings;
 }
 
+function mergeEndpointDatabaseNodeIds(
+  endpointData: EndpointDataForBinding,
+  addedIds: readonly string[],
+  removedIds: readonly string[],
+): string[] | undefined {
+  const existing = Array.isArray(endpointData.databaseNodeIds)
+    ? (endpointData.databaseNodeIds as unknown[]).filter(
+        (id): id is string => typeof id === "string" && id.trim().length > 0,
+      )
+    : [];
+  const removedSet = new Set(removedIds);
+  const next = existing.filter((id) => !removedSet.has(id));
+  for (const id of addedIds) {
+    if (!next.includes(id)) next.push(id);
+  }
+  return next.length > 0 ? next : undefined;
+}
+
+async function persistEndpointWithDbRefSync(params: {
+  convex: Parameters<typeof convexUpsertEndpoint>[0];
+  projectId: string;
+  serviceNode: NodeLike;
+  endpointId: string;
+  endpointData: EndpointDataForBinding;
+  existingSteps: readonly PipelineStepLike[];
+  cleanupRemovedEdges: boolean;
+  nodes: ReturnType<typeof snapshotToCanvasRecords>["nodes"];
+  edges: ReturnType<typeof snapshotToCanvasRecords>["edges"];
+}): Promise<EndpointDataForBinding> {
+  const {
+    convex,
+    projectId,
+    serviceNode,
+    endpointId,
+    endpointData,
+    existingSteps,
+    cleanupRemovedEdges,
+    nodes,
+    edges,
+  } = params;
+
+  const synced = await syncDbRefConnectionsForPipelineSteps({
+    convex,
+    projectId,
+    serviceNode,
+    targetHandle: getEndpointInHandle(endpointId),
+    endpointId,
+    steps: endpointData.pipelineSteps || [],
+    existingSteps,
+    cleanupRemovedEdges,
+    nodes,
+    edges,
+  });
+
+  const nextDbNodeIds = mergeEndpointDatabaseNodeIds(
+    endpointData,
+    synced.dbRefNodeIds,
+    synced.removedDbRefNodeIds,
+  );
+  const finalEndpointData: EndpointDataForBinding = {
+    ...endpointData,
+    pipelineSteps: synced.steps,
+    ...(nextDbNodeIds !== undefined
+      ? { databaseNodeIds: nextDbNodeIds, databaseNodeId: nextDbNodeIds[0] }
+      : {}),
+  };
+
+  await convexUpsertEndpoint(
+    convex,
+    projectId,
+    serviceNode.id,
+    endpointId,
+    finalEndpointData,
+  );
+
+  await syncWebSocketEmitEdgesForEndpointSteps({
+    convex,
+    projectId,
+    serviceNodeId: serviceNode.id,
+    steps: synced.steps,
+    nodes,
+    edges,
+  });
+
+  return finalEndpointData;
+}
+
+function collectEndpointStepsRecursive(
+  steps: readonly PipelineStepLike[],
+): PipelineStepLike[] {
+  const out: PipelineStepLike[] = [];
+  for (const step of steps) {
+    out.push(step);
+    for (const key of [
+      "thenSteps",
+      "elseSteps",
+      "trySteps",
+      "catchSteps",
+      "loopBody",
+      "cacheMissSteps",
+      "switchDefault",
+    ] as const) {
+      const branch = step[key];
+      if (Array.isArray(branch)) {
+        out.push(...collectEndpointStepsRecursive(branch as PipelineStepLike[]));
+      }
+    }
+    if (Array.isArray(step.switchCases)) {
+      for (const c of step.switchCases as Array<{ steps?: PipelineStepLike[] }>) {
+        if (Array.isArray(c?.steps)) {
+          out.push(...collectEndpointStepsRecursive(c.steps));
+        }
+      }
+    }
+    if (Array.isArray(step.parallelBranches)) {
+      for (const b of step.parallelBranches as Array<{ steps?: PipelineStepLike[] }>) {
+        if (Array.isArray(b?.steps)) {
+          out.push(...collectEndpointStepsRecursive(b.steps));
+        }
+      }
+    }
+  }
+  return out;
+}
+
+async function syncWebSocketEmitEdgesForEndpointSteps(params: {
+  convex: Parameters<typeof convexUpsertEndpoint>[0];
+  projectId: string;
+  serviceNodeId: string;
+  steps: readonly PipelineStepLike[];
+  nodes: ReturnType<typeof snapshotToCanvasRecords>["nodes"];
+  edges: ReturnType<typeof snapshotToCanvasRecords>["edges"];
+}): Promise<void> {
+  const { convex, projectId, serviceNodeId, steps, nodes, edges } = params;
+  const allSteps = collectEndpointStepsRecursive(steps);
+  for (const step of allSteps) {
+    if (step.enabled === false) continue;
+    if (step.type !== "websocket_emit" || !step.id || !step.websocketNodeId) continue;
+    const wsNode = nodes.find(
+      (n) => n.id === step.websocketNodeId && n.type === "websocket",
+    );
+    if (!wsNode || wsNode.id === serviceNodeId) continue;
+    const sourceHandle = `ws-out-${step.id}`;
+    const targetHandle = step.websocketResourceId
+      ? getWsEmitInHandle(String(step.websocketResourceId))
+      : WS_NODE_IN_HANDLE;
+    const alreadyExists = edges.some(
+      (e) =>
+        e.source === serviceNodeId &&
+        e.target === wsNode.id &&
+        e.sourceHandle === sourceHandle &&
+        e.targetHandle === targetHandle,
+    );
+    if (alreadyExists) continue;
+    await applyConnectionWithEffects({
+      convex,
+      projectId,
+      sourceNodeId: serviceNodeId,
+      targetNodeId: wsNode.id,
+      sourceHandle,
+      targetHandle,
+    });
+  }
+}
+
 // ─── 1. Service Node & Normalized Endpoints ───────────────────────────────────
 
 export const upsertServiceTool = tool(
@@ -634,12 +802,22 @@ export const upsertServiceEndpointTool = tool(
       pipelineSteps,
     };
 
-    const endpointData = enrichEndpointPipelineSteps(rawEndpointData, nodes, {
+    const enrichedEndpointData = enrichEndpointPipelineSteps(rawEndpointData, nodes, {
       existingSteps,
       serviceNode,
     });
 
-    await convexUpsertEndpoint(convex, projectId, serviceNode.id, endpointId, endpointData);
+    const endpointData = await persistEndpointWithDbRefSync({
+      convex,
+      projectId,
+      serviceNode,
+      endpointId,
+      endpointData: enrichedEndpointData,
+      existingSteps,
+      cleanupRemovedEdges: Boolean(input.pipelineSteps),
+      nodes,
+      edges,
+    });
 
     const savedSteps = Array.isArray(endpointData.pipelineSteps)
       ? endpointData.pipelineSteps
@@ -736,12 +914,22 @@ export const upsertEndpointPipelineStepsTool = tool(
       pipelineSteps: nextSteps,
     };
 
-    const endpointData = enrichEndpointPipelineSteps(rawEndpointData, nodes, {
+    const enrichedEndpointData = enrichEndpointPipelineSteps(rawEndpointData, nodes, {
       existingSteps,
       serviceNode,
     });
 
-    await convexUpsertEndpoint(convex, projectId, serviceNode.id, existingEp.id, endpointData);
+    const endpointData = await persistEndpointWithDbRefSync({
+      convex,
+      projectId,
+      serviceNode,
+      endpointId: existingEp.id,
+      endpointData: enrichedEndpointData,
+      existingSteps,
+      cleanupRemovedEdges: input.mode !== "append",
+      nodes,
+      edges,
+    });
 
     const savedSteps = Array.isArray(endpointData.pipelineSteps)
       ? endpointData.pipelineSteps

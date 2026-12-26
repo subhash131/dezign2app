@@ -582,202 +582,278 @@ export function enrichEndpointDbOperationSteps<T extends EndpointDataForBinding>
     ensureParamField(pathParams, rp, "string", true);
   }
 
-  const priorSteps: PipelineStepLike[] = [];
-  const nextSteps: PipelineStepLike[] = [];
+  const enrichStepList = (
+    stepList: readonly PipelineStepLike[],
+    outerPriorSteps: readonly PipelineStepLike[],
+  ): PipelineStepLike[] => {
+    const priorSteps: PipelineStepLike[] = [...outerPriorSteps];
+    const nextSteps: PipelineStepLike[] = [];
 
-  for (const rawStep of rawSteps) {
-    if (rawStep.type !== "db_operation") {
-      for (const b of rawStep.inputBindings || []) {
-        const field = b.source?.field?.trim();
-        if (!field) continue;
-        if (b.source.kind === "req_body") ensureParamField(requestBodyFields, field);
-        else if (b.source.kind === "req_params") ensureParamField(pathParams, field);
-        else if (b.source.kind === "req_query") ensureParamField(queryParams, field, "string", false);
-      }
-      priorSteps.push(rawStep);
-      nextSteps.push(rawStep);
-      continue;
-    }
+    for (const rawStep of stepList) {
+      let stepToProcess: PipelineStepLike = rawStep;
 
-    const { entity, databaseId } = resolveDbOperationTargetEntity(rawStep, nodes);
-    const existingBindings = (rawStep.inputBindings || []).filter((b) =>
-      isBindingConfigured(b),
-    );
-
-    for (const b of existingBindings) {
-      const field = b.source?.field?.trim();
-      if (!field) continue;
-      if (b.source.kind === "req_body") ensureParamField(requestBodyFields, field);
-      else if (b.source.kind === "req_params") ensureParamField(pathParams, field);
-      else if (b.source.kind === "req_query") ensureParamField(queryParams, field, "string", false);
-    }
-
-    if (!entity) {
-      const stepOut: PipelineStepLike = {
-        ...rawStep,
-        ...(databaseId ? { databaseId } : {}),
-        inputBindings: existingBindings,
-      };
-      priorSteps.push(stepOut);
-      nextSteps.push(stepOut);
-      continue;
-    }
-
-    const resolvedOp = resolveDbOperationForEntity(rawStep, entity);
-    const expectedArgs = resolvedOp
-      ? resolvedOp.args
-      : getExpectedDbArgs(rawStep, entity);
-    const tableName = toTableName(
-      String(entity.data?.tableName || entity.data?.label || "table"),
-    );
-
-    const hasPriorAuthVerify = priorSteps.find(
-      (s) => s.type === "auth_verify" && s.enabled !== false && s.id,
-    );
-    const opLower = (
-      resolvedOp?.name ||
-      rawStep.operationId ||
-      rawStep.functionRef?.name ||
-      rawStep.name ||
-      ""
-    ).toLowerCase();
-    const isCreateOp =
-      resolvedOp?.kind === "create" ||
-      resolvedOp?.kind === "upsert" ||
-      opLower.includes("create") ||
-      opLower.includes("insert") ||
-      opLower.includes("upsert");
-    const hasAnyNotNullArg = expectedArgs.some((a) => a.required);
-
-    const mappedBindings: StepInputBindingLike[] = [...existingBindings];
-    const isArgMapped = (argName: string) =>
-      mappedBindings.some(
-        (b) => normalizeIdentifier(b.argName) === normalizeIdentifier(argName),
-      );
-
-    for (const arg of expectedArgs) {
-      if (isArgMapped(arg.name)) continue;
-
-      const paramMatch =
-        findMatchingParamName(arg.name, pathParams) ||
-        (normalizeIdentifier(arg.name) === "id" && pathParams.length === 1
-          ? pathParams[0]?.name
-          : undefined);
-      if (paramMatch) {
-        mappedBindings.push({
-          argName: arg.name,
-          source: { kind: "req_params", field: paramMatch },
-        });
-        continue;
-      }
-
-      const queryMatch = findMatchingParamName(arg.name, queryParams);
-      if (queryMatch) {
-        mappedBindings.push({
-          argName: arg.name,
-          source: { kind: "req_query", field: queryMatch },
-        });
-        continue;
-      }
-
-      if (hasPriorAuthVerify?.id) {
-        if (isUserIdentityField(arg.name)) {
-          mappedBindings.push({
-            argName: arg.name,
-            source: {
-              kind: "step_output",
-              stepId: hasPriorAuthVerify.id,
-              field: "userId",
-            },
-          });
-          continue;
+      if (rawStep.type !== "db_operation") {
+        for (const b of rawStep.inputBindings || []) {
+          const field = b.source?.field?.trim();
+          if (!field) continue;
+          if (b.source.kind === "req_body") ensureParamField(requestBodyFields, field);
+          else if (b.source.kind === "req_params") ensureParamField(pathParams, field);
+          else if (b.source.kind === "req_query") ensureParamField(queryParams, field, "string", false);
         }
-        if (isOrgIdentityField(arg.name)) {
-          mappedBindings.push({
-            argName: arg.name,
-            source: {
-              kind: "step_output",
-              stepId: hasPriorAuthVerify.id,
-              field: "orgId",
-            },
-          });
-          continue;
-        }
-      }
-
-      const bodyMatch = findMatchingParamName(arg.name, requestBodyFields);
-      if (bodyMatch) {
-        mappedBindings.push({
-          argName: arg.name,
-          source: { kind: "req_body", field: bodyMatch },
-        });
-        continue;
-      }
-
-      if ((endpointData.requireAuth || hasAuthNode) && isUserIdentityField(arg.name)) {
-        mappedBindings.push({
-          argName: arg.name,
-          source: { kind: "auth", field: "userId" },
-        });
-        continue;
-      }
-      if ((endpointData.requireAuth || hasAuthNode) && isOrgIdentityField(arg.name)) {
-        mappedBindings.push({
-          argName: arg.name,
-          source: { kind: "auth", field: "orgId" },
-        });
-        continue;
-      }
-
-      const mustBind =
-        arg.required || (isCreateOp && !hasAnyNotNullArg && mappedBindings.length === 0);
-      if (!mustBind) continue;
-
-      const fieldName = toVarName(arg.name) || arg.name;
-      if (isBodyMethod) {
-        ensureParamField(requestBodyFields, fieldName, arg.type, true);
-        mappedBindings.push({
-          argName: arg.name,
-          source: { kind: "req_body", field: fieldName },
-        });
       } else {
-        ensureParamField(queryParams, fieldName, arg.type, true);
-        mappedBindings.push({
-          argName: arg.name,
-          source: { kind: "req_query", field: fieldName },
-        });
+        const { entity, databaseId } = resolveDbOperationTargetEntity(rawStep, nodes);
+        const existingBindings = (rawStep.inputBindings || []).filter((b) =>
+          isBindingConfigured(b),
+        );
+
+        for (const b of existingBindings) {
+          const field = b.source?.field?.trim();
+          if (!field) continue;
+          if (b.source.kind === "req_body") ensureParamField(requestBodyFields, field);
+          else if (b.source.kind === "req_params") ensureParamField(pathParams, field);
+          else if (b.source.kind === "req_query") ensureParamField(queryParams, field, "string", false);
+        }
+
+        if (!entity) {
+          stepToProcess = {
+            ...rawStep,
+            ...(databaseId ? { databaseId } : {}),
+            inputBindings: existingBindings,
+          };
+        } else {
+          const resolvedOp = resolveDbOperationForEntity(rawStep, entity);
+          const expectedArgs = resolvedOp
+            ? resolvedOp.args
+            : getExpectedDbArgs(rawStep, entity);
+          const tableName = toTableName(
+            String(entity.data?.tableName || entity.data?.label || "table"),
+          );
+
+          const hasPriorAuthVerify = priorSteps.find(
+            (s) => s.type === "auth_verify" && s.enabled !== false && s.id,
+          );
+          const opLower = (
+            resolvedOp?.name ||
+            rawStep.operationId ||
+            rawStep.functionRef?.name ||
+            rawStep.name ||
+            ""
+          ).toLowerCase();
+          const isCreateOp =
+            resolvedOp?.kind === "create" ||
+            resolvedOp?.kind === "upsert" ||
+            opLower.includes("create") ||
+            opLower.includes("insert") ||
+            opLower.includes("upsert");
+          const hasAnyNotNullArg = expectedArgs.some((a) => a.required);
+
+          const mappedBindings: StepInputBindingLike[] = [...existingBindings];
+          const isArgMapped = (argName: string) =>
+            mappedBindings.some(
+              (b) => normalizeIdentifier(b.argName) === normalizeIdentifier(argName),
+            );
+
+          for (const arg of expectedArgs) {
+            if (isArgMapped(arg.name)) continue;
+
+            const paramMatch =
+              findMatchingParamName(arg.name, pathParams) ||
+              (normalizeIdentifier(arg.name) === "id" && pathParams.length === 1
+                ? pathParams[0]?.name
+                : undefined);
+            if (paramMatch) {
+              mappedBindings.push({
+                argName: arg.name,
+                source: { kind: "req_params", field: paramMatch },
+              });
+              continue;
+            }
+
+            const queryMatch = findMatchingParamName(arg.name, queryParams);
+            if (queryMatch) {
+              mappedBindings.push({
+                argName: arg.name,
+                source: { kind: "req_query", field: queryMatch },
+              });
+              continue;
+            }
+
+            if (hasPriorAuthVerify?.id) {
+              if (isUserIdentityField(arg.name)) {
+                mappedBindings.push({
+                  argName: arg.name,
+                  source: {
+                    kind: "step_output",
+                    stepId: hasPriorAuthVerify.id,
+                    field: "userId",
+                  },
+                });
+                continue;
+              }
+              if (isOrgIdentityField(arg.name)) {
+                mappedBindings.push({
+                  argName: arg.name,
+                  source: {
+                    kind: "step_output",
+                    stepId: hasPriorAuthVerify.id,
+                    field: "orgId",
+                  },
+                });
+                continue;
+              }
+            }
+
+            const bodyMatch = findMatchingParamName(arg.name, requestBodyFields);
+            if (bodyMatch) {
+              mappedBindings.push({
+                argName: arg.name,
+                source: { kind: "req_body", field: bodyMatch },
+              });
+              continue;
+            }
+
+            if ((endpointData.requireAuth || hasAuthNode) && isUserIdentityField(arg.name)) {
+              mappedBindings.push({
+                argName: arg.name,
+                source: { kind: "auth", field: "userId" },
+              });
+              continue;
+            }
+            if ((endpointData.requireAuth || hasAuthNode) && isOrgIdentityField(arg.name)) {
+              mappedBindings.push({
+                argName: arg.name,
+                source: { kind: "auth", field: "orgId" },
+              });
+              continue;
+            }
+
+            const mustBind =
+              arg.required || (isCreateOp && !hasAnyNotNullArg && mappedBindings.length === 0);
+            if (!mustBind) continue;
+
+            const fieldName = toVarName(arg.name) || arg.name;
+            if (isBodyMethod) {
+              ensureParamField(requestBodyFields, fieldName, arg.type, true);
+              mappedBindings.push({
+                argName: arg.name,
+                source: { kind: "req_body", field: fieldName },
+              });
+            } else {
+              ensureParamField(queryParams, fieldName, arg.type, true);
+              mappedBindings.push({
+                argName: arg.name,
+                source: { kind: "req_query", field: fieldName },
+              });
+            }
+          }
+
+          stepToProcess = {
+            ...rawStep,
+            tableNodeId: entity.id,
+            ...(databaseId ? { databaseId } : {}),
+            ...(resolvedOp
+              ? {
+                  operationId: resolvedOp.id,
+                  functionRef: rawStep.functionRef?.name
+                    ? {
+                        ...rawStep.functionRef,
+                        importPath: resolveDbHelperImportPath(
+                          tableName,
+                          rawStep.functionRef.importPath,
+                        ),
+                      }
+                    : {
+                        name: resolvedOp.name,
+                        importPath: resolveDbHelperImportPath(tableName),
+                        signature: resolvedOp.signature,
+                        returnIsArray: resolvedOp.returnIsArray,
+                      },
+                }
+              : {}),
+            inputBindings: mappedBindings,
+          };
+        }
       }
+
+      const childOuter = [...priorSteps, stepToProcess];
+      const enrichedChildren: PipelineStepLike = { ...stepToProcess };
+      if (Array.isArray(stepToProcess.thenSteps)) {
+        enrichedChildren.thenSteps = enrichStepList(
+          stepToProcess.thenSteps as PipelineStepLike[],
+          childOuter,
+        );
+      }
+      if (Array.isArray(stepToProcess.elseSteps)) {
+        enrichedChildren.elseSteps = enrichStepList(
+          stepToProcess.elseSteps as PipelineStepLike[],
+          childOuter,
+        );
+      }
+      if (Array.isArray(stepToProcess.trySteps)) {
+        enrichedChildren.trySteps = enrichStepList(
+          stepToProcess.trySteps as PipelineStepLike[],
+          childOuter,
+        );
+      }
+      if (Array.isArray(stepToProcess.catchSteps)) {
+        enrichedChildren.catchSteps = enrichStepList(
+          stepToProcess.catchSteps as PipelineStepLike[],
+          childOuter,
+        );
+      }
+      if (Array.isArray(stepToProcess.loopBody)) {
+        enrichedChildren.loopBody = enrichStepList(
+          stepToProcess.loopBody as PipelineStepLike[],
+          childOuter,
+        );
+      }
+      if (Array.isArray(stepToProcess.cacheMissSteps)) {
+        enrichedChildren.cacheMissSteps = enrichStepList(
+          stepToProcess.cacheMissSteps as PipelineStepLike[],
+          childOuter,
+        );
+      }
+      if (Array.isArray(stepToProcess.switchDefault)) {
+        enrichedChildren.switchDefault = enrichStepList(
+          stepToProcess.switchDefault as PipelineStepLike[],
+          childOuter,
+        );
+      }
+      if (Array.isArray(stepToProcess.switchCases)) {
+        enrichedChildren.switchCases = (
+          stepToProcess.switchCases as Array<{
+            steps?: PipelineStepLike[];
+            [k: string]: unknown;
+          }>
+        ).map((c) => ({
+          ...c,
+          steps: Array.isArray(c?.steps)
+            ? enrichStepList(c.steps, childOuter)
+            : c?.steps,
+        }));
+      }
+      if (Array.isArray(stepToProcess.parallelBranches)) {
+        enrichedChildren.parallelBranches = (
+          stepToProcess.parallelBranches as Array<{
+            steps?: PipelineStepLike[];
+            [k: string]: unknown;
+          }>
+        ).map((b) => ({
+          ...b,
+          steps: Array.isArray(b?.steps)
+            ? enrichStepList(b.steps, childOuter)
+            : b?.steps,
+        }));
+      }
+
+      priorSteps.push(enrichedChildren);
+      nextSteps.push(enrichedChildren);
     }
 
-    const enrichedStep: PipelineStepLike = {
-      ...rawStep,
-      tableNodeId: entity.id,
-      ...(databaseId ? { databaseId } : {}),
-      ...(resolvedOp
-        ? {
-            operationId: resolvedOp.id,
-            functionRef: rawStep.functionRef?.name
-              ? {
-                  ...rawStep.functionRef,
-                  importPath: resolveDbHelperImportPath(
-                    tableName,
-                    rawStep.functionRef.importPath,
-                  ),
-                }
-              : {
-                  name: resolvedOp.name,
-                  importPath: resolveDbHelperImportPath(tableName),
-                  signature: resolvedOp.signature,
-                  returnIsArray: resolvedOp.returnIsArray,
-                },
-          }
-        : {}),
-      inputBindings: mappedBindings,
-    };
+    return nextSteps;
+  };
 
-    priorSteps.push(enrichedStep);
-    nextSteps.push(enrichedStep);
-  }
+  const nextSteps = enrichStepList(rawSteps, []);
 
   return {
     ...endpointData,

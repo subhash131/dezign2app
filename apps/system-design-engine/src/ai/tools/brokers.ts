@@ -22,6 +22,9 @@ import {
   resolveToolContext,
   snapshotToCanvasRecords,
 } from "./shared";
+import type { PipelineStepLike } from "@workspace/types";
+import { enrichEndpointDbOperationSteps } from "./dbOperationBindings";
+import { syncDbRefConnectionsForPipelineSteps } from "./dbRefSync";
 
 // ─── 1. Kafka Broker & Normalized Publish/Consume Events ──────────────────────
 
@@ -29,7 +32,7 @@ export const upsertKafkaAndEventsTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes } = snapshotToCanvasRecords(snapshot);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
     const existing = input.nodeId
       ? nodes.find((n) => n.id === input.nodeId && n.type === "kafka")
@@ -122,6 +125,29 @@ export const upsertKafkaAndEventsTool = tool(
       const topic = built.topics.find((t) => t.name === sub.topicName) || built.topics[0];
       if (!topic) continue;
       const evId = sub.eventId || generateCanvasId("subev");
+      const rawConsumerSteps = Array.isArray(sub.pipelineSteps)
+        ? (sub.pipelineSteps as PipelineStepLike[])
+        : [];
+      const enrichedConsumer = enrichEndpointDbOperationSteps(
+        { pipelineSteps: rawConsumerSteps },
+        nodes,
+      );
+      let finalConsumerSteps = enrichedConsumer.pipelineSteps || [];
+      const consumerServiceNode = nodes.find((n) => n.id === sub.serviceNodeId);
+      if (consumerServiceNode && finalConsumerSteps.length > 0) {
+        const synced = await syncDbRefConnectionsForPipelineSteps({
+          convex,
+          projectId,
+          serviceNode: consumerServiceNode,
+          targetHandle: getConsumedEventInHandle(evId),
+          consumedEventId: evId,
+          steps: finalConsumerSteps,
+          nodes,
+          edges,
+        });
+        finalConsumerSteps = synced.steps;
+      }
+
       await convexUpsertEvent(convex, projectId, sub.serviceNodeId, evId, "consume", {
         id: evId,
         name: sub.eventName || topic.name,
@@ -132,7 +158,7 @@ export const upsertKafkaAndEventsTool = tool(
         eventId: evId,
         retryPolicy: "NONE",
         isIdempotent: true,
-        pipelineSteps: sub.pipelineSteps || [],
+        pipelineSteps: finalConsumerSteps,
       });
 
       await applyConnectionWithEffects({
@@ -214,7 +240,7 @@ export const upsertExternalApiTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
-    const { nodes } = snapshotToCanvasRecords(snapshot);
+    const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
     const existing = input.nodeId
       ? nodes.find((n) => n.id === input.nodeId && n.type === "external")
