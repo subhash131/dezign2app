@@ -248,6 +248,9 @@ export const HTTPConnectionEdge = React.memo(
       targetHandle?: string | null;
     },
   ) => {
+  const sourceHandle = props.sourceHandle ?? props.sourceHandleId;
+  const targetHandle = props.targetHandle ?? props.targetHandleId;
+
   const {
     sourceType,
     targetType,
@@ -255,6 +258,7 @@ export const HTTPConnectionEdge = React.memo(
     isThisDbRefSelected,
     hasOtherDbRefSelected,
     isConnectedNodeSelected,
+    hasMultipleActionEdges,
   } = useBackendCanvasStore(
     useShallow((s) => {
       const src = s.nodes.find((n) => n.id === props.source);
@@ -267,6 +271,15 @@ export const HTTPConnectionEdge = React.memo(
         Boolean(tgt?.selected) ||
         activeId === props.source ||
         activeId === props.target;
+      const multipleActionEdges =
+        sType === "webPage" && Boolean(sourceHandle?.startsWith("events-"))
+          ? s.edges.some(
+              (e) =>
+                e.id !== props.id &&
+                e.source === props.source &&
+                e.sourceHandle === sourceHandle,
+            )
+          : false;
       const isDbRef = sType === "db_ref" || tType === "db_ref";
       if (!isDbRef) {
         return {
@@ -276,6 +289,7 @@ export const HTTPConnectionEdge = React.memo(
           isThisDbRefSelected: false,
           hasOtherDbRefSelected: false,
           isConnectedNodeSelected: isNodeSelected,
+          hasMultipleActionEdges: multipleActionEdges,
         };
       }
       const dbRefId = sType === "db_ref" ? props.source : props.target;
@@ -291,6 +305,7 @@ export const HTTPConnectionEdge = React.memo(
         isThisDbRefSelected: isThisSelected,
         hasOtherDbRefSelected: anyDbRefSelected && !isThisSelected,
         isConnectedNodeSelected: isNodeSelected,
+        hasMultipleActionEdges: multipleActionEdges,
       };
     }),
   );
@@ -328,9 +343,6 @@ export const HTTPConnectionEdge = React.memo(
     targetY,
     targetPosition,
   });
-
-  const sourceHandle = props.sourceHandle ?? props.sourceHandleId;
-  const targetHandle = props.targetHandle ?? props.targetHandleId;
 
   const isWebPageActionEdge =
     !isDbRefEdge &&
@@ -463,9 +475,10 @@ export const HTTPConnectionEdge = React.memo(
         />
       )}
 
-      {/* Edge label badge (never shown for state subscriptions, email edges, or payments edges) */}
+      {/* Edge label badge (never shown for state subscriptions, email edges, payments edges, or single-step WebPage actions) */}
       {props.data?.label &&
         !isStateSubscription &&
+        (!sourceHandle?.startsWith("events-") || hasMultipleActionEdges) &&
         !sourceHandle?.startsWith("email-") &&
         !targetHandle?.startsWith("email-") &&
         !props.data?.emailTemplateId &&
