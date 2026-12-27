@@ -1344,6 +1344,37 @@ describe("WebPage subagents and auth-page isolation", () => {
     expect(warnings.some((w) => w.includes("unrecognized componentType"))).toBe(false);
   });
 
+  it("allows valid studio display and container component types including icon on auth pages", async () => {
+    const { auditAuthWebPageStructure } = await import(
+      "../tools/gateway-and-auth/web-page/authPageGuard"
+    );
+    const warnings = auditAuthWebPageStructure({
+      id: "page-login-icons",
+      type: "webPage",
+      data: {
+        label: "/login",
+        route: "/login",
+        accessType: "public",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Login Form",
+            localHooks: [{ id: "h1", name: "email" }],
+            componentBindings: [
+              { id: "i1", name: "Brand Icon", componentType: "icon" },
+              { id: "i2", name: "Logo", componentType: "image" },
+              { id: "i3", name: "Spinner", componentType: "spinner" },
+              { id: "i4", name: "Card Header", componentType: "card-header" },
+              { id: "i5", name: "OTP", componentType: "input-otp" },
+              { id: "f1", name: "Email", componentType: "input" },
+            ],
+          },
+        ],
+      },
+    });
+    expect(warnings.some((w) => w.includes("unrecognized componentType"))).toBe(false);
+  });
+
   it("flags signInWithEmail auth steps that map authEmailSource/authPasswordSource to e.currentTarget.email/password", async () => {
     const { auditAuthWebPageStructure } = await import(
       "../tools/gateway-and-auth/web-page/authPageGuard"
