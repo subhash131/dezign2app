@@ -210,6 +210,13 @@ export function buildWebAppData(input: BuildWebAppInput) {
 
   const envVars = getDefaultNodeEnvVars("webApp", { port });
   if (input.authNodeId) {
+    if ((input.authMode ?? "better_auth") === "better_auth") {
+      envVars.push({
+        id: "app-better-auth-secret",
+        name: "BETTER_AUTH_SECRET",
+        description: "Better Auth secret key for session signing",
+      });
+    }
     envVars.push(
       { id: "app-better-auth-url", name: "BETTER_AUTH_URL", description: "Better Auth server URL" },
       { id: "app-auth-srv-url", name: "AUTH_SERVICE_URL", description: "Auth backend service URL" },

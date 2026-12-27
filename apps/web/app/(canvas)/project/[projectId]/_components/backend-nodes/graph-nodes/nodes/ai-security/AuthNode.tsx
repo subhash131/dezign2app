@@ -29,6 +29,9 @@ import { useBetterAuthTableSync } from "../../../../config-sidebar/auth-config/c
 import { useTestUsersStore } from "../../../../test-users/useTestUsersStore";
 import { isRealJwt, formatBearerHeader } from "../../../../test-users/tokenGenerator";
 import { toast } from "sonner";
+import { NodeEnvVarsSection } from "./ExternalEnvVarsDrawer";
+import { useLocalEnvValue } from "../../../../hooks/useLocalEnvValue";
+import { getBetterAuthSecretError } from "@/lib/utils/localEnvSync";
 
 export const AuthNode = React.memo(({
   id,
@@ -91,6 +94,10 @@ export const AuthNode = React.memo(({
   ].filter((name): name is string => Boolean(name));
   const showMissingEmailBanner =
     missingEmailPlugins.length > 0 && !isEmailPluginInjected;
+  const betterAuthSecretVal = useLocalEnvValue("BETTER_AUTH_SECRET");
+  const missingSecretError = isBetterAuth
+    ? getBetterAuthSecretError(betterAuthSecretVal)
+    : null;
 
   const orgConfig = data.organization || { enabled: true };
   const isOrgEnabled = orgConfig.enabled ?? true;
@@ -310,6 +317,30 @@ export const AuthNode = React.memo(({
             </div>
           )}
 
+          {missingSecretError && (
+            <div
+              role="alert"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveConfigItem({
+                  type: "auth",
+                  id,
+                  nodeId: id,
+                });
+              }}
+              className="mx-3 mb-2 flex items-start gap-2 p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-[10.5px] leading-snug nodrag cursor-pointer hover:bg-red-500/15 transition-colors"
+              title="Click to configure BETTER_AUTH_SECRET in Auth Config"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <span className="font-semibold">BETTER_AUTH_SECRET required</span>
+                <span className="text-[10px] text-red-600/90 dark:text-red-400/90">
+                  {missingSecretError}
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Database Node Selector */}
           <div className="px-3 py-1.5 bg-muted/30 border-t border-border/50 flex items-center justify-between gap-2 nodrag">
             <div className="flex items-center gap-1.5 text-muted-foreground min-w-0">
@@ -418,6 +449,9 @@ export const AuthNode = React.memo(({
           </span>
         </div>
       )}
+
+      {/* Environment Variables (.env) Section */}
+      {isBetterAuth && <NodeEnvVarsSection nodeId={id} />}
 
       {/* Test Personas & Real Bearer Tokens Bar */}
       <div className="px-3 py-2 bg-indigo-500/[0.04] border-t border-border/50 flex flex-col gap-1.5 rounded-b-xl nodrag">

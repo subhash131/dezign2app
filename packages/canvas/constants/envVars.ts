@@ -103,6 +103,7 @@ export interface NodeEnvDataConfig {
   fromEmailEnv?: string;
   receivingDomainEnv?: string;
   requiresBetterAuthSecret?: boolean;
+  framework?: string;
   customLlmNodes?: CustomLlmNodeConfig[];
   memoryConfig?: {
     enabled?: boolean;
@@ -659,15 +660,26 @@ export function getDefaultNodeEnvVars(
   }
 
   if (nodeType === "webApp") {
-    return [
+    const vars: EnvVarTemplate[] = [
       { id: "app-port", name: "PORT", description: `Web app port (default: ${nodeData?.port || 3000})` },
       { id: "app-url", name: "NEXT_PUBLIC_APP_URL", description: "Canonical public app URL" },
       { id: "app-debug-logs", name: "NEXT_PUBLIC_ENABLE_DEBUG_LOGS", description: "Enable/disable output logs on web pages (default: false)" },
       { id: "app-debug-state", name: "NEXT_PUBLIC_ENABLE_DEBUG_STATE", description: "Enable/disable state variables preview on web pages (default: false)" },
     ];
+    if (nodeData?.requiresBetterAuthSecret) {
+      vars.push({
+        id: "app-better-auth-secret",
+        name: "BETTER_AUTH_SECRET",
+        description: "Better Auth secret key for session signing",
+      });
+    }
+    return vars;
   }
 
   if (nodeType === "auth") {
+    if (nodeData?.framework && nodeData.framework !== "better_auth") {
+      return [];
+    }
     return [
       { id: "auth-secret", name: "BETTER_AUTH_SECRET", description: "Better Auth secret key for session signing" },
       { id: "auth-url", name: "BETTER_AUTH_URL", description: "Base URL of the authentication server" },

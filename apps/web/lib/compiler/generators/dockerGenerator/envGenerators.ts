@@ -1,4 +1,5 @@
 import { BackendNode } from "@/types/canvas";
+import { resolveRuntimeEnvValue } from "../generateEnvFile";
 
 export function generateRootEnvExample(
   hasPostgres: boolean,
@@ -123,6 +124,9 @@ export function generateServiceEnvExample(
     const authPort = String(authNode.data?.port || "3000");
     const authUrl = authNode.data?.baseUrl || `http://localhost:${authPort}`;
     lines.push("# Auth Server / JWKS Verification");
+    if ((authNode.data?.framework || "better_auth") === "better_auth") {
+      lines.push(`BETTER_AUTH_SECRET=${resolveRuntimeEnvValue("BETTER_AUTH_SECRET").trim()}`);
+    }
     lines.push(`AUTH_SERVER_URL=${authUrl}`);
     lines.push(`BETTER_AUTH_URL=${authUrl}`);
     lines.push("");

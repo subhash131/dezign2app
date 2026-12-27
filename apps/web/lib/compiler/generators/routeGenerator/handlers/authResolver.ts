@@ -321,3 +321,41 @@ export function serviceRequiresBetterAuthSecret(
   const authCtx = resolveServiceAuthContext(serviceNode, allNodes, allEdges);
   return authCtx.strategy === "db";
 }
+
+/**
+ * Determines whether an AuthNode uses Better Auth and therefore requires `BETTER_AUTH_SECRET`.
+ */
+export function authNodeRequiresBetterAuthSecret(authNode?: BackendNode): boolean {
+  if (!authNode || authNode.type !== "auth") return false;
+  return (authNode.data?.framework || DEFAULT_AUTH_FRAMEWORK) === AUTH_FRAMEWORK_BETTER_AUTH;
+}
+
+/**
+ * Determines whether a WebAppNode requires `BETTER_AUTH_SECRET` (true when it uses
+ * Better Auth directly or is connected to a Better Auth AuthNode).
+ */
+export function webAppRequiresBetterAuthSecret(
+  webAppNode?: BackendNode,
+  allNodes: BackendNode[] = [],
+  allEdges: BackendEdge[] = [],
+): boolean {
+  if (!webAppNode || webAppNode.type !== "webApp") return false;
+
+  const authNodes = allNodes.filter((n) => n.type === "auth");
+  const explicitAuthId = webAppNode.data?.authNodeId;
+  const connectedAuth =
+    (explicitAuthId ? authNodes.find((n) => n.id === explicitAuthId) : undefined) ||
+    authNodes.find((an) =>
+      allEdges.some(
+        (e) =>
+          (e.source === webAppNode.id && e.target === an.id) ||
+          (e.target === webAppNode.id && e.source === an.id),
+      ),
+    );
+
+  if (connectedAuth) {
+    return authNodeRequiresBetterAuthSecret(connectedAuth);
+  }
+
+  return webAppNode.data?.authMode === AUTH_FRAMEWORK_BETTER_AUTH;
+}

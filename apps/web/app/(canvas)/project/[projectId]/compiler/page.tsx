@@ -26,6 +26,13 @@ import { useTerminalWorkspace } from "../_components/terminal/hooks/useTerminalW
 import { useStoreHydration } from "./_lib/useStoreHydration";
 import { useMonacoEditor } from "./_lib/useMonacoEditor";
 import { findEndpointForFile } from "./_lib/editorUtils";
+import {
+  authNodeRequiresBetterAuthSecret,
+  serviceRequiresBetterAuthSecret,
+  webAppRequiresBetterAuthSecret,
+} from "@/lib/compiler/generators/routeGenerator/handlers/authResolver";
+import { useLocalEnvValue } from "../_components/hooks/useLocalEnvValue";
+import { getBetterAuthSecretError } from "@/lib/utils/localEnvSync";
 
 export default function CompilerPage({
   params,
@@ -74,6 +81,25 @@ export default function CompilerPage({
     () => compileMonorepo(mergedNodes, endpoints, events, edges, testCases, formattedProjectName, personas),
     [mergedNodes, endpoints, events, edges, testCases, formattedProjectName, personas],
   );
+
+  const projectRequiresBetterAuthSecret = useMemo(
+    () =>
+      mergedNodes.some((n) => {
+        if (n.type === "auth") return authNodeRequiresBetterAuthSecret(n);
+        if (n.type === "webApp") return webAppRequiresBetterAuthSecret(n, mergedNodes, edges);
+        if (n.type === "service") {
+          const srvEps = endpoints.filter((ep) => ep.nodeId === n.id);
+          const srvEvs = events.filter((ev) => ev.nodeId === n.id && ev.variant === "consume");
+          return serviceRequiresBetterAuthSecret(n, mergedNodes, edges, srvEps, srvEvs);
+        }
+        return false;
+      }),
+    [mergedNodes, edges, endpoints, events],
+  );
+  const betterAuthSecretVal = useLocalEnvValue("BETTER_AUTH_SECRET", projectId);
+  const missingSecretError = projectRequiresBetterAuthSecret
+    ? getBetterAuthSecretError(betterAuthSecretVal)
+    : null;
 
   const files = monorepoResult.files;
   const fileTree = useMemo(() => buildFileTree(files), [files]);
@@ -268,6 +294,9 @@ export default function CompilerPage({
 
   const handleDownloadZip = async () => {
     if (!files.length) return;
+    if (missingSecretError) {
+      toast.error(missingSecretError);
+    }
     setDownloadingZip(true);
     toast.info("Compressing project into ZIP...");
     try {
@@ -291,6 +320,9 @@ export default function CompilerPage({
 
   const handleRunInCloud = () => {
     if (!files.length) return;
+    if (missingSecretError) {
+      toast.error(missingSecretError);
+    }
     const fileMap: Record<string, string> = {};
     files.forEach((f) => (fileMap[f.filename] = f.content));
     const openFile =
@@ -355,6 +387,24 @@ export default function CompilerPage({
         terminalOpen={terminalOpen}
         onToggleTerminal={handleToggleTerminal}
       />
+
+      {missingSecretError && (
+        <div
+          role="alert"
+          className="px-4 py-2 bg-red-950/60 border-b border-red-800/60 text-red-200 text-xs flex items-center justify-between gap-3 shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            <span className="truncate">{missingSecretError}</span>
+          </div>
+          <Link
+            href={`/project/${projectId}`}
+            className="text-[11px] font-medium underline text-red-300 hover:text-white shrink-0"
+          >
+            Configure on Canvas
+          </Link>
+        </div>
+      )}
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <FileExplorer

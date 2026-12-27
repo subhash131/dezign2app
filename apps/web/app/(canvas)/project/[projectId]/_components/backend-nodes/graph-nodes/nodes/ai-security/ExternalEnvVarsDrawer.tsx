@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { Plus, Trash2, Eye, EyeOff, Check, Settings, ChevronDown } from "lucide-react";
+import { Plus, Trash2, Eye, EyeOff, Check, Settings, ChevronDown, AlertCircle } from "lucide-react";
 import { Input } from "@workspace/ui/components/input";
 import { Button } from "@workspace/ui/components/button";
 import { cn } from "@workspace/ui/lib/utils";
@@ -12,6 +12,8 @@ import {
   getLocalEnvVariable,
   fetchLocalEnvVariable,
   deleteLocalEnvVariable,
+  getBetterAuthSecretError,
+  LOCAL_ENV_CHANGED_EVENT,
 } from "@/lib/utils/localEnvSync";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import type { BackendNode, FrontendActionStepDraft } from "@/types/canvas";
@@ -28,7 +30,12 @@ import {
   getDefaultNodeEnvVars,
 } from "@workspace/canvas";
 import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
-import { serviceRequiresBetterAuthSecret } from "@/lib/compiler/generators/routeGenerator/handlers/authResolver";
+import {
+  authNodeRequiresBetterAuthSecret,
+  serviceRequiresBetterAuthSecret,
+  webAppRequiresBetterAuthSecret,
+} from "@/lib/compiler/generators/routeGenerator/handlers/authResolver";
+import { useLocalEnvValue } from "../../../../hooks/useLocalEnvValue";
 
 export interface ExternalEnvVarsDrawerProps {
   nodeId: string;
@@ -186,6 +193,7 @@ interface EnvVarRowProps {
   id: string;
   name: string;
   fallbackValue?: string;
+  isRequiredSecret?: boolean;
   onSaveSecretValue?: (val: string) => void;
   projectId?: string;
   isEditing: boolean;
@@ -199,6 +207,7 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
   id,
   name,
   fallbackValue,
+  isRequiredSecret = false,
   onSaveSecretValue,
   projectId,
   isEditing,
@@ -216,6 +225,8 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
   const [showSecret, setShowSecret] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
+
+  const isRowEditing = isEditing || isConfigOpen;
 
   useEffect(() => {
     setTempName(name);
@@ -241,6 +252,19 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
       });
     }
   }, [name, projectId, fallbackValue]);
+
+  useEffect(() => {
+    if (!name || isRowEditing) return;
+    const clean = cleanEnvVarName(name);
+    const onEnvChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ key?: string; value?: string }>).detail;
+      if (detail?.key === clean) {
+        setSecretVal(detail.value ?? "");
+      }
+    };
+    window.addEventListener(LOCAL_ENV_CHANGED_EVENT, onEnvChanged);
+    return () => window.removeEventListener(LOCAL_ENV_CHANGED_EVENT, onEnvChanged);
+  }, [name, isRowEditing]);
 
   const handleSaveSecret = useCallback(
     async (val: string, varName: string = name) => {
@@ -274,9 +298,11 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
         await deleteLocalEnvVariable(name, projectId);
       }
       onSaveName(clean);
-      if (secretVal && secretVal !== getLocalEnvVariable(clean)) {
+      if (secretVal !== getLocalEnvVariable(clean)) {
         await handleSaveSecret(secretVal, clean);
-        toast.success(`Saved ${clean} to local .env`);
+        if (secretVal) {
+          toast.success(`Saved ${clean} to local .env`);
+        }
       }
     }
     setIsConfigOpen(false);
@@ -290,13 +316,17 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
     onCancelEdit();
   }, [name, onDelete, onCancelEdit]);
 
-  const isRowEditing = isEditing || isConfigOpen;
+  const secretError =
+    isRequiredSecret && cleanEnvVarName(name) === "BETTER_AUTH_SECRET"
+      ? getBetterAuthSecretError(secretVal)
+      : null;
 
   return (
     <div
       className={cn(
         "flex flex-col border-b last:border-b-0 text-xs relative group/row hover:bg-secondary/15 transition-colors px-3 py-1.5 gap-1.5 nodrag",
         isRowEditing && "bg-secondary/10",
+        secretError && "bg-destructive/5",
       )}
       onBlur={(e) => {
         const related = e.relatedTarget as HTMLElement | null;
@@ -331,11 +361,34 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
             />
           ) : (
             <span
-              className="font-mono font-medium truncate text-foreground cursor-pointer hover:underline"
-              onClick={onStartEdit}
-              title="Click to edit variable & secret"
+              className={cn(
+                "font-mono font-medium truncate cursor-pointer hover:underline",
+                secretError ? "text-destructive" : "text-foreground",
+              )}
+              onClick={() => {
+                onStartEdit();
+                setIsConfigOpen(true);
+              }}
+              title={
+                secretError
+                  ? "BETTER_AUTH_SECRET is empty — click to configure secret key"
+                  : "Click to edit variable & secret"
+              }
             >
               {name}
+            </span>
+          )}
+          {secretError && !isRowEditing && (
+            <span
+              role="alert"
+              onClick={() => {
+                onStartEdit();
+                setIsConfigOpen(true);
+              }}
+              className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-destructive/15 text-destructive border border-destructive/30 shrink-0 cursor-pointer"
+              title={secretError}
+            >
+              Empty — set key
             </span>
           )}
         </div>
@@ -378,39 +431,50 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
 
       {/* Secret value input: shown ONLY when the env is being edited; hidden when edit is over */}
       {isRowEditing && (
-        <div className="flex items-center gap-1.5 pl-7 pt-0.5 animate-in fade-in slide-in-from-top-1 duration-150">
-          <div className="relative flex-1">
-            <Input
-              type={showSecret ? "text" : "password"}
-              className="h-6 text-[11px] bg-background/80 font-mono pr-6"
-              placeholder="Secret value (.env)"
-              value={secretVal}
-              onChange={(e) => setSecretVal(e.target.value)}
-              onBlur={() => {
-                if (secretVal !== getLocalEnvVariable(name)) {
-                  handleSaveSecret(secretVal, name);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleFinishEdit();
-                if (e.key === "Escape") {
-                  setIsConfigOpen(false);
-                  onCancelEdit();
-                }
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => setShowSecret(!showSecret)}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              title={showSecret ? "Hide secret" : "Show secret"}
-            >
-              {showSecret ? <EyeOff size={11} /> : <Eye size={11} />}
-            </button>
+        <div className="flex flex-col gap-1 pl-7 pt-0.5 animate-in fade-in slide-in-from-top-1 duration-150">
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <Input
+                type={showSecret ? "text" : "password"}
+                className={cn(
+                  "h-6 text-[11px] bg-background/80 font-mono pr-6",
+                  secretError && "border-destructive focus-visible:ring-destructive",
+                )}
+                placeholder="Secret value (.env)"
+                value={secretVal}
+                onChange={(e) => setSecretVal(e.target.value)}
+                onBlur={() => {
+                  if (secretVal !== getLocalEnvVariable(name)) {
+                    handleSaveSecret(secretVal, name);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleFinishEdit();
+                  if (e.key === "Escape") {
+                    setIsConfigOpen(false);
+                    onCancelEdit();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowSecret(!showSecret)}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                title={showSecret ? "Hide secret" : "Show secret"}
+              >
+                {showSecret ? <EyeOff size={11} /> : <Eye size={11} />}
+              </button>
+            </div>
+            {isSaved && (
+              <span className="text-[10px] text-primary font-medium px-1.5 py-0.5 rounded bg-primary/10 shrink-0 flex items-center gap-0.5">
+                <Check size={10} /> Saved
+              </span>
+            )}
           </div>
-          {isSaved && (
-            <span className="text-[10px] text-primary font-medium px-1.5 py-0.5 rounded bg-primary/10 shrink-0 flex items-center gap-0.5">
-              <Check size={10} /> Saved
+          {secretError && (
+            <span role="alert" className="text-[10px] text-destructive font-medium flex items-center gap-1">
+              <AlertCircle size={10} className="shrink-0" />
+              <span>{secretError}</span>
             </span>
           )}
         </div>
@@ -436,6 +500,7 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
   const envVars = node?.data?.envVars || [];
   const dismissedAutoVarsRef = React.useRef<Set<string>>(new Set());
   const prevRequiresAuthSecretRef = React.useRef<boolean>(false);
+  const betterAuthSecretVal = useLocalEnvValue("BETTER_AUTH_SECRET", projectId);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
@@ -446,7 +511,36 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
       ? "Web App"
       : node?.type === "service"
         ? "Service"
-        : "External API");
+        : node?.type === "auth"
+          ? "BetterAuth"
+          : "External API");
+
+  const requiresBetterAuthSecret = React.useMemo(() => {
+    if (!node) return false;
+    if (node.type === "service") {
+      const serviceEndpoints = allEndpoints.filter((ep) => ep.nodeId === nodeId);
+      const serviceEvents = allEvents.filter(
+        (ev) => ev.nodeId === nodeId && ev.variant === "consume",
+      );
+      return serviceRequiresBetterAuthSecret(
+        node,
+        allNodes,
+        allEdges,
+        serviceEndpoints,
+        serviceEvents,
+      );
+    }
+    if (node.type === "webApp") {
+      return webAppRequiresBetterAuthSecret(node, allNodes, allEdges);
+    }
+    if (node.type === "auth") {
+      return authNodeRequiresBetterAuthSecret(node);
+    }
+    return false;
+  }, [node, nodeId, allNodes, allEdges, allEndpoints, allEvents]);
+
+  const missingBetterAuthSecretError =
+    requiresBetterAuthSecret ? getBetterAuthSecretError(betterAuthSecretVal) : null;
 
   useEffect(() => {
     if (typeof updateNodeInternals === "function") {
@@ -455,32 +549,52 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
   }, [isOpen, nodeId, updateNodeInternals, envVars.length]);
 
   // Auto-seed default env vars if this node has never had envVars defined,
-  // or merge missing default / auth env vars for service and webApp nodes
+  // or merge missing default / auth env vars for service, webApp, and auth nodes
   useEffect(() => {
     if (node?.data) {
-      const serviceEndpoints =
-        node.type === "service"
-          ? allEndpoints.filter((ep) => ep.nodeId === nodeId)
-          : [];
-      const serviceEvents =
-        node.type === "service"
-          ? allEvents.filter((ev) => ev.nodeId === nodeId && ev.variant === "consume")
-          : [];
-      const requiresBetterAuthSecret =
-        node.type === "service"
-          ? serviceRequiresBetterAuthSecret(
-              node,
-              allNodes,
-              allEdges,
-              serviceEndpoints,
-              serviceEvents,
-            )
-          : false;
-
       const defaults = getDefaultNodeEnvVars(node.type, {
         ...node.data,
         requiresBetterAuthSecret,
       });
+
+      const syncBetterAuthSecret = (
+        vars: EnvVarTemplate[],
+        autoId: string,
+        description: string,
+      ): { vars: EnvVarTemplate[]; changed: boolean } => {
+        if (requiresBetterAuthSecret && !prevRequiresAuthSecretRef.current) {
+          dismissedAutoVarsRef.current.delete("BETTER_AUTH_SECRET");
+        }
+        prevRequiresAuthSecretRef.current = requiresBetterAuthSecret;
+
+        const hasAuthSecret = vars.some((v) => v.name === "BETTER_AUTH_SECRET");
+        if (
+          requiresBetterAuthSecret &&
+          !hasAuthSecret &&
+          !dismissedAutoVarsRef.current.has("BETTER_AUTH_SECRET")
+        ) {
+          return {
+            vars: [...vars, { id: autoId, name: "BETTER_AUTH_SECRET", description }],
+            changed: true,
+          };
+        }
+        if (!requiresBetterAuthSecret && hasAuthSecret) {
+          const filtered = vars.filter(
+            (v) =>
+              !(
+                v.name === "BETTER_AUTH_SECRET" &&
+                (v.id === autoId ||
+                  v.description === "Better Auth secret key for session signing" ||
+                  v.description === "Better Auth secret key for HS256 JWT verification")
+              ),
+          );
+          if (filtered.length !== vars.length) {
+            dismissedAutoVarsRef.current.delete("BETTER_AUTH_SECRET");
+            return { vars: filtered, changed: true };
+          }
+        }
+        return { vars, changed: false };
+      };
 
       if (node.data.envVars === undefined) {
         if (defaults.length > 0) {
@@ -491,45 +605,28 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
             },
           });
         }
-      } else if (node.type === "service") {
-        if (requiresBetterAuthSecret && !prevRequiresAuthSecretRef.current) {
-          dismissedAutoVarsRef.current.delete("BETTER_AUTH_SECRET");
-        }
-        prevRequiresAuthSecretRef.current = requiresBetterAuthSecret;
-
-        const currentVars = node.data.envVars;
-        const hasAuthSecret = currentVars.some(
-          (v: { name?: string }) => v.name === "BETTER_AUTH_SECRET",
+      } else if (node.type === "auth") {
+        const synced = syncBetterAuthSecret(
+          node.data.envVars,
+          "auth-secret",
+          "Better Auth secret key for session signing",
         );
-
-        let nextVars = currentVars;
-        let changed = false;
-
-        if (
-          requiresBetterAuthSecret &&
-          !hasAuthSecret &&
-          !dismissedAutoVarsRef.current.has("BETTER_AUTH_SECRET")
-        ) {
-          nextVars = [
-            ...nextVars,
-            {
-              id: "srv-better-auth-secret",
-              name: "BETTER_AUTH_SECRET",
-              description: "Better Auth secret key for HS256 JWT verification",
+        if (synced.changed) {
+          updateNode(nodeId, {
+            data: {
+              ...node.data,
+              envVars: synced.vars,
             },
-          ];
-          changed = true;
-        } else if (!requiresBetterAuthSecret && hasAuthSecret) {
-          const filtered = nextVars.filter(
-            (v: { id?: string; name?: string }) =>
-              !(v.id === "srv-better-auth-secret" && v.name === "BETTER_AUTH_SECRET"),
-          );
-          if (filtered.length !== nextVars.length) {
-            dismissedAutoVarsRef.current.delete("BETTER_AUTH_SECRET");
-            nextVars = filtered;
-            changed = true;
-          }
+          });
         }
+      } else if (node.type === "service") {
+        const syncedAuth = syncBetterAuthSecret(
+          node.data.envVars,
+          "srv-better-auth-secret",
+          "Better Auth secret key for HS256 JWT verification",
+        );
+        let nextVars = syncedAuth.vars;
+        let changed = syncedAuth.changed;
 
         const connectedEmailNodes = findEmailNodesForService(
           node,
@@ -796,17 +893,22 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
         }
 
         const combinedToAdd = [...missingDefaults, ...serviceVarsToAdd];
-        if (combinedToAdd.length > 0 || hadRedundant) {
+        const syncedAuth = syncBetterAuthSecret(
+          [...currentVars, ...combinedToAdd],
+          "app-better-auth-secret",
+          "Better Auth secret key for session signing",
+        );
+        if (combinedToAdd.length > 0 || hadRedundant || syncedAuth.changed) {
           updateNode(nodeId, {
             data: {
               ...node.data,
-              envVars: [...currentVars, ...combinedToAdd],
+              envVars: syncedAuth.vars,
             },
           });
         }
       }
     }
-  }, [nodeId, node, allNodes, allEdges, allEndpoints, allEvents, updateNode]);
+  }, [nodeId, node, requiresBetterAuthSecret, allNodes, allEdges, allEndpoints, allEvents, updateNode]);
 
   const handleAddVariable = useCallback(() => {
     setIsOpen(true);
@@ -825,7 +927,10 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
 
   const handleLoadDefaults = useCallback(() => {
     setIsOpen(true);
-    const defaults = getDefaultNodeEnvVars(node?.type, node?.data);
+    const defaults = getDefaultNodeEnvVars(node?.type, {
+      ...node?.data,
+      requiresBetterAuthSecret,
+    });
     if (defaults.length > 0) {
       updateNode(nodeId, {
         data: {
@@ -906,6 +1011,15 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
               {envVars.length}
             </span>
           )}
+          {missingBetterAuthSecretError && (
+            <span
+              role="alert"
+              className="text-[9px] font-semibold px-1.5 py-0.2 rounded bg-destructive/15 text-destructive border border-destructive/30 shrink-0 normal-case tracking-normal"
+              title={missingBetterAuthSecretError}
+            >
+              Missing secret
+            </span>
+          )}
         </span>
         <div
           className="opacity-0 group-hover:opacity-100 cursor-pointer text-muted-foreground hover:text-foreground transition-all p-0.5 rounded hover:bg-secondary shrink-0"
@@ -942,6 +1056,7 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
                   id={v.id}
                   name={v.name}
                   fallbackValue={fallbackVal}
+                  isRequiredSecret={requiresBetterAuthSecret && v.name === "BETTER_AUTH_SECRET"}
                   onSaveSecretValue={(val) => {
                     if (node && node.data) {
                       const clean = cleanEnvVarName(v.name);
