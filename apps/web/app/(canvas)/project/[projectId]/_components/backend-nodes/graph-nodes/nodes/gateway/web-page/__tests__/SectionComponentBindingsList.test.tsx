@@ -340,4 +340,130 @@ describe("SectionComponentBindingsList (read-only stacked view) & StudioComponen
     fireEvent.click(submitPreviewEl);
     expect(document.querySelector('[data-node-id="comp-btn"] .ring-violet-500')).toBeTruthy();
   });
+
+  it("displays only mapped components & nested elements by default with a collapsible toggle for unmapped items", () => {
+    const section: PageSection = {
+      id: "sec-1",
+      name: "Auth",
+      renderMode: "client",
+      loadStrategy: "eager",
+      actions: [{ id: "act-submit", name: "handleSignIn", event: "submit" }],
+      stateObjects: [],
+      componentBindings: [
+        {
+          id: "comp-icon",
+          name: "BrandIcon",
+          label: "Brand Icon",
+          componentType: "badge",
+        },
+        {
+          id: "comp-title",
+          name: "Heading",
+          label: "My Web App",
+          componentType: "card-title",
+        },
+        {
+          id: "comp-card",
+          name: "SignInCard",
+          label: "Sign in to your workspace",
+          componentType: "card",
+          elements: [
+            {
+              id: "el-welcome",
+              name: "Welcome",
+              label: "Welcome back",
+              elementType: "card-title",
+            },
+            {
+              id: "el-error",
+              name: "ErrorAlert",
+              label: "Error Alert",
+              elementType: "alert",
+              visibilityRule: { mode: "state_truthy", stateName: "error" },
+            },
+            {
+              id: "el-show-pw",
+              name: "ShowPassword",
+              label: "Show password",
+              elementType: "checkbox",
+              valueStateName: "showPassword",
+            },
+            {
+              id: "el-submit",
+              name: "SubmitBtn",
+              label: "Sign in to workspace",
+              elementType: "button",
+              disabledStateName: "loading",
+              actionId: "act-submit",
+              actionName: "handleSignIn",
+            },
+          ],
+        },
+      ],
+    };
+
+    render(<SectionComponentBindingsList nodeId="page-1" section={section} />);
+
+    // Mapped component & mapped nested elements are visible by default
+    expect(screen.getByText("Sign in to your workspace")).toBeTruthy();
+    expect(screen.getByText("3/4 mapped")).toBeTruthy();
+    expect(screen.getByText("Error Alert")).toBeTruthy();
+    expect(screen.getByText("Show password")).toBeTruthy();
+    expect(screen.getByText("Sign in to workspace")).toBeTruthy();
+    expect(screen.getByText("(1/3)")).toBeTruthy();
+
+    // Unmapped components & unmapped nested elements are hidden by default
+    expect(screen.queryByText("Brand Icon")).toBeNull();
+    expect(screen.queryByText("My Web App")).toBeNull();
+    expect(screen.queryByText("Welcome back")).toBeNull();
+
+    // Hidden target handles stay mounted on the header so React Flow edges never detach
+    expect(screen.getByTestId("handle-component-in:sec-1:comp-icon")).toBeTruthy();
+    expect(screen.getByTestId("handle-component-in:sec-1:comp-card:el-welcome")).toBeTruthy();
+
+    // Clicking the collapsible button reveals all unmapped components & nested elements
+    const expandBtn = screen.getByText("Show 2 unmapped (+1 nested)");
+    fireEvent.click(expandBtn);
+
+    expect(screen.getByText("Brand Icon")).toBeTruthy();
+    expect(screen.getByText("My Web App")).toBeTruthy();
+    expect(screen.getByText("Welcome back")).toBeTruthy();
+    expect(screen.getByText("4 elements")).toBeTruthy();
+    expect(screen.getByText("(3)")).toBeTruthy();
+
+    // Clicking again collapses unmapped items back down
+    fireEvent.click(screen.getByText("Hide unmapped (1 mapped)"));
+    expect(screen.queryByText("Brand Icon")).toBeNull();
+    expect(screen.queryByText("Welcome back")).toBeNull();
+
+    // Searching finds unmapped components even while collapsed
+    fireEvent.click(screen.getByTitle("Search components"));
+    const searchInput = screen.getByPlaceholderText("Filter components...");
+    fireEvent.change(searchInput, { target: { value: "Brand" } });
+    expect(screen.getByText("Brand Icon")).toBeTruthy();
+  });
+
+  it("shows empty-mapped message and collapsible button when all components are unmapped", () => {
+    const section: PageSection = {
+      id: "sec-1",
+      name: "Static",
+      renderMode: "server",
+      loadStrategy: "eager",
+      actions: [],
+      stateObjects: [],
+      componentBindings: [
+        { id: "c1", name: "Title", label: "Hero Title", componentType: "card-title" },
+        { id: "c2", name: "Desc", label: "Hero Subtitle", componentType: "card-description" },
+      ],
+    };
+
+    render(<SectionComponentBindingsList nodeId="page-1" section={section} />);
+
+    expect(screen.getByText("No components with state, hook, or function mappings.")).toBeTruthy();
+    expect(screen.queryByText("Hero Title")).toBeNull();
+
+    fireEvent.click(screen.getByText("Show 2 unmapped"));
+    expect(screen.getByText("Hero Title")).toBeTruthy();
+    expect(screen.getByText("Hero Subtitle")).toBeTruthy();
+  });
 });

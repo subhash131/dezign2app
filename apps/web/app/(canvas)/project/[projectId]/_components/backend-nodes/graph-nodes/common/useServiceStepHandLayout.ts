@@ -216,6 +216,106 @@ export function buildServiceStepHandMap(
   return stepHandMap;
 }
 
+const SERVICE_TARGET_NODE_TYPES = new Set(["service", "webPage", "websocket"]);
+
+/**
+ * Brings a service-step card (`db_ref`, `transformer_ref`, `redis-cache`, `langgraph`, etc.)
+ * to the front of its stack (if stacked) and selects it in the canvas store.
+ */
+export function bringServiceStepCardToFront(
+  nodeId: string,
+  { selectAllExclusive = true }: { selectAllExclusive?: boolean } = {},
+): boolean {
+  const store = useBackendCanvasStore.getState();
+  const { nodes, edges, updateNode, onNodesChange } = store;
+  const currentNode = nodes.find((n) => n.id === nodeId);
+  if (!currentNode || !SERVICE_STEP_NODE_TYPES.has(currentNode.type || "")) {
+    return false;
+  }
+
+  const serviceEdge = edges.find((e) => {
+    if (e.source === nodeId) {
+      const target = nodes.find((n) => n.id === e.target);
+      return Boolean(target && SERVICE_TARGET_NODE_TYPES.has(target.type || ""));
+    }
+    if (e.target === nodeId) {
+      const source = nodes.find((n) => n.id === e.source);
+      return Boolean(source && SERVICE_TARGET_NODE_TYPES.has(source.type || ""));
+    }
+    return false;
+  });
+
+  if (serviceEdge) {
+    const serviceId =
+      serviceEdge.source === nodeId ? serviceEdge.target : serviceEdge.source;
+    const connectedServiceNode = nodes.find((n) => n.id === serviceId);
+    const stackKey = getRefStackGroupKey(currentNode.type);
+    const expandedList = Array.isArray(connectedServiceNode?.data?.expandedStepStacks)
+      ? connectedServiceNode.data.expandedStepStacks
+      : [];
+    const isStackExpanded = expandedList.includes(stackKey);
+
+    if (connectedServiceNode && !isStackExpanded) {
+      const connectedEdges = edges.filter((e) => {
+        const isSrc = e.source === connectedServiceNode.id;
+        const isTgt = e.target === connectedServiceNode.id;
+        if (!isSrc && !isTgt) return false;
+        const otherId = isSrc ? e.target : e.source;
+        const otherNode = nodes.find((n) => n.id === otherId);
+        if (!otherNode || !SERVICE_STEP_NODE_TYPES.has(otherNode.type || "")) return false;
+        return getRefStackGroupKey(otherNode.type) === stackKey;
+      });
+      const stepIds = new Set(
+        connectedEdges.map((e) =>
+          e.source === connectedServiceNode.id ? e.target : e.source,
+        ),
+      );
+      const siblingSteps = sortServiceStepNodes(
+        nodes.filter((n) => SERVICE_STEP_NODE_TYPES.has(n.type || "") && stepIds.has(n.id)),
+        connectedServiceNode,
+        null,
+      );
+
+      if (siblingSteps.length > 1) {
+        const currentIndex = siblingSteps.findIndex((s) => s.id === nodeId);
+        if (currentIndex !== -1 && currentIndex !== siblingSteps.length - 1) {
+          const nextSteps = siblingSteps.filter((s) => s.id !== nodeId);
+          const thisCard = siblingSteps[currentIndex];
+          if (thisCard) {
+            nextSteps.push(thisCard);
+            const baseX = siblingSteps[0]?.position?.x ?? 0;
+            const baseY = siblingSteps[0]?.position?.y ?? 0;
+
+            nextSteps.forEach((step, idx) => {
+              updateNode(step.id, {
+                position: {
+                  x: baseX + idx * STEP_CARD_HEADER_OFFSET_X,
+                  y: baseY + idx * STEP_CARD_HEADER_OFFSET_Y,
+                },
+                data: {
+                  ...step.data,
+                  stackOrder: idx,
+                },
+              });
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const targetNodes = selectAllExclusive
+    ? nodes
+    : nodes.filter((n) => SERVICE_STEP_NODE_TYPES.has(n.type || ""));
+  const selectChanges: NodeChange[] = targetNodes.map((n) => ({
+    type: "select",
+    id: n.id,
+    selected: n.id === nodeId,
+  }));
+  onNodesChange(selectChanges);
+  return true;
+}
+
 /**
  * Hook for service step reference nodes (db_ref, transformer_ref, redis-cache, langgraph)
  * to manage their hand-of-cards stack status on the left of their service node.
@@ -417,46 +517,8 @@ export function useServiceStepHandLayout(
   );
 
   const bringCardToFront = useCallback(() => {
-    if (siblingSteps.length <= 1) return;
-    const currentIndex = siblingSteps.findIndex((s) => s.id === nodeId);
-    if (currentIndex === -1) return;
-
-    if (currentIndex === siblingSteps.length - 1) {
-      selectCard(currentIndex);
-      return;
-    }
-
-    const nextSteps = siblingSteps.filter((s) => s.id !== nodeId);
-    const thisCard = siblingSteps[currentIndex];
-    if (!thisCard) return;
-    nextSteps.push(thisCard);
-
-    const baseX = siblingSteps[0]?.position?.x ?? 0;
-    const baseY = siblingSteps[0]?.position?.y ?? 0;
-
-    nextSteps.forEach((step, idx) => {
-      updateNode(step.id, {
-        position: {
-          x: baseX + idx * STEP_CARD_HEADER_OFFSET_X,
-          y: baseY + idx * STEP_CARD_HEADER_OFFSET_Y,
-        },
-        data: {
-          ...step.data,
-          stackOrder: idx,
-        },
-      });
-    });
-
-    const store = useBackendCanvasStore.getState();
-    const selectChanges: NodeChange[] = nodes
-      .filter((n) => SERVICE_STEP_NODE_TYPES.has(n.type || ""))
-      .map((n) => ({
-        type: "select",
-        id: n.id,
-        selected: n.id === nodeId,
-      }));
-      store.onNodesChange(selectChanges);
-  }, [siblingSteps, nodeId, updateNode, nodes, selectCard]);
+    bringServiceStepCardToFront(nodeId, { selectAllExclusive: false });
+  }, [nodeId]);
 
   const toggleStack = useCallback(() => {
     if (!connectedServiceNode) return;
