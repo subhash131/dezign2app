@@ -57,6 +57,14 @@ export interface GenerateStudioUiTsxParams {
   customComponents: CustomStudioComponent[];
 }
 
+function buildNodeClassAttr(safeId: string, customClassName?: string): string {
+  const trimmed = customClassName?.trim();
+  if (!trimmed) {
+    return `className={styles.node_${safeId}}`;
+  }
+  return `className={[styles.node_${safeId}, ${JSON.stringify(trimmed)}].join(" ")}`;
+}
+
 /**
  * Generates `<CompName>.tsx` containing the compiled React component tree,
  * imports, optional controller hook wiring, and route/search param hooks.
@@ -98,13 +106,14 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
     if (motionExpr) ctx.needsFramerMotion = true;
     if (node.motionPreset?.animatePresence && visExpr) ctx.needsAnimatePresence = true;
 
+    const classAttr = buildNodeClassAttr(safeId, node.style?.customClassName);
     let innerJsx: string;
     if (node.nodeType === "children-slot") {
       if (node.suspenseFallback?.trim()) {
         ctx.reactImports.add("Suspense");
-        innerJsx = `<div className={styles.node_${safeId}}>\n${pad}  <Suspense fallback={<div>${node.suspenseFallback}</div>}>\n${pad}    {children}\n${pad}  </Suspense>\n${pad}</div>`;
+        innerJsx = `<div ${classAttr}>\n${pad}  <Suspense fallback={<div>${node.suspenseFallback}</div>}>\n${pad}    {children}\n${pad}  </Suspense>\n${pad}</div>`;
       } else {
-        innerJsx = `<div className={styles.node_${safeId}}>{children}</div>`;
+        innerJsx = `<div ${classAttr}>{children}</div>`;
       }
     } else if (node.nodeType === "frame") {
       const tag = motionExpr ? "motion.div" : node.htmlTag || "div";
@@ -113,13 +122,13 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
         .map((c) => renderNodeJsx(c, depth + 1))
         .join("\n");
       innerJsx = childrenJsx
-        ? `<${tag} className={styles.node_${safeId}}${motionAttr}>\n${childrenJsx}\n${pad}</${tag}>`
-        : `<${tag} className={styles.node_${safeId}}${motionAttr} />`;
+        ? `<${tag} ${classAttr}${motionAttr}>\n${childrenJsx}\n${pad}</${tag}>`
+        : `<${tag} ${classAttr}${motionAttr} />`;
     } else {
       const tag = motionExpr ? "motion.div" : "div";
       const motionAttr = motionExpr ? ` ${motionExpr}` : "";
       const compBody = renderComponentInnerJsx(node, depth, ctx);
-      innerJsx = `<${tag} className={styles.node_${safeId}}${motionAttr}>\n${pad}  ${compBody}\n${pad}</${tag}>`;
+      innerJsx = `<${tag} ${classAttr}${motionAttr}>\n${pad}  ${compBody}\n${pad}</${tag}>`;
     }
 
     if (node.linkTo && node.linkTo.trim()) {

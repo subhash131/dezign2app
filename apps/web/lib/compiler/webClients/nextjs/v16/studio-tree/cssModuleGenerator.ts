@@ -119,6 +119,7 @@ function buildBoxCssDeclarations(
   box: Partial<StudioBoxLayout>,
   parentDisplay?: StudioFrameLayout["display"],
   stackTierZ?: number,
+  isRoot: boolean = false,
 ): string[] {
   const decls: string[] = [];
   if (box.position) {
@@ -157,7 +158,11 @@ function buildBoxCssDeclarations(
 
   if (box.heightMode === "fill") {
     if (parentDisplay === "stack-v") {
-      decls.push(`  flex: 1 1 0%;`, `  min-height: 0;`);
+      if (isRoot && (!box.overflow || box.overflow === "visible")) {
+        decls.push(`  flex: 1 0 auto;`);
+      } else {
+        decls.push(`  flex: 1 1 0%;`, `  min-height: 0;`);
+      }
     } else {
       decls.push(`  height: 100%;`);
     }
@@ -274,6 +279,7 @@ export function generateStudioCssModule(
   const emitCssRecursive = (
     node: StudioNode,
     parentDisplay?: StudioFrameLayout["display"],
+    isRoot: boolean = false,
   ) => {
     const safeId = toSafeCssIdent(node.id);
     const className = `node_${safeId}`;
@@ -282,7 +288,12 @@ export function generateStudioCssModule(
     const resolvedBoxLayout = isSidebar
       ? applyFrozenSidebarPosition(node.layout)
       : node.layout;
-    const boxDecls = buildBoxCssDeclarations(resolvedBoxLayout, parentDisplay, stackZ);
+    const boxDecls = buildBoxCssDeclarations(
+      resolvedBoxLayout,
+      parentDisplay,
+      stackZ,
+      isRoot,
+    );
     if (isSidebar && resolvedBoxLayout.widthMode !== "fill") {
       const sideBinding = resolveNodeBinding(node, "sidebarSide");
       const rawSide =
@@ -324,12 +335,14 @@ export function generateStudioCssModule(
       node.nodeType === "component" && node.componentType === "button";
 
     cssBaseRules.push(
-      `.${className} {`,
-      ...(node.hidden ? [`  display: none;`] : []),
-      ...boxDecls,
-      ...(isButtonNode ? [] : styleDecls),
-      ...frameDecls,
-      `}`,
+      [
+        `.${className} {`,
+        ...boxDecls,
+        ...(isButtonNode ? [] : styleDecls),
+        ...frameDecls,
+        ...(node.hidden ? [`  display: none;`] : []),
+        `}`,
+      ].join("\n"),
     );
 
     if (isButtonNode && styleDecls.length > 0) {
@@ -350,10 +363,12 @@ export function generateStudioCssModule(
         btnExtraDecls.push(`  width: 100%;`);
       }
       cssBaseRules.push(
-        `.${className}_btn {`,
-        ...btnExtraDecls,
-        ...styleDecls,
-        `}`,
+        [
+          `.${className}_btn {`,
+          ...btnExtraDecls,
+          ...styleDecls,
+          `}`,
+        ].join("\n"),
       );
     }
 
@@ -404,7 +419,7 @@ export function generateStudioCssModule(
     }
   };
 
-  emitCssRecursive(rootFrame, "stack-v");
+  emitCssRecursive(rootFrame, "stack-v", true);
 
   const cssBlocks = [
     cssBaseRules.join("\n\n"),
