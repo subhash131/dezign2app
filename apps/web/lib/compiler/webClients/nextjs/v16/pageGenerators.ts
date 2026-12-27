@@ -486,6 +486,23 @@ ${pageLoadSectionJsx}${mediaSectionJsx}${contentSectionsJsx ? `          {/* Pag
   }
 
 
+  const hasStudioPageView = sectionsMeta.some((s) => s.id === "studio-page-view");
+  if (hasStudioPageView) {
+    const auxSections = [pageLoadSectionJsx, mediaSectionJsx, triggerLogsSectionJsx]
+      .filter(Boolean)
+      .join("");
+    return `"use client";
+
+${reactImport}
+${reactDomImportLine}${dynamicNavigationImport}${uiImports.join("\n")}${uiImports.length > 0 ? "\n" : ""}${storeImports ? `${storeImports}\n` : ""}${extraActionImports ? `${extraActionImports}\n` : ""}${unmountHandlerImports ? `${unmountHandlerImports}\n` : ""}${allImports ? `${allImports}\n` : ""}${extraHookHelperBlock}${jsonValueTypeDecl}${namedTypeDecl}${compPropsDecl}${compSignature} {
+${routeParamsHookJsx}${extraHookDeclBlock}${pageLoadStateJsx}${mediaStateJsx}${triggerLogsStateJsx}${pageLoadEffectJsx}${lifecycleEffectsJsx ? `${lifecycleEffectsJsx}\n` : ""}${sseEffectsJsx}${wsEffectsJsx}${webrtcEffectsJsx}${triggerHandlerJsx}  return (
+    <main className="min-h-screen w-full bg-background text-foreground flex flex-col font-sans">
+${sectionsJsx ? `      {/* Page Sections */}\n      <Suspense fallback={null}>\n${sectionsJsx}\n      </Suspense>\n` : ""}${auxSections ? `      <div className="w-full max-w-5xl mx-auto px-6 py-4 space-y-6">\n${auxSections}      </div>\n` : ""}    </main>
+  );
+}
+`;
+  }
+
   const containerClass = isAuth
     ? "min-h-screen bg-background text-foreground flex items-center justify-center p-4 font-sans"
     : "min-h-screen bg-background text-foreground p-6 md:p-10 font-sans";
