@@ -1010,6 +1010,7 @@ export function StudioNodeRenderer(props: StudioNodeRendererProps) {
       style={combinedStyle}
       className={cn(
         "group relative transition-shadow",
+        node.nodeType === "frame" && node.style?.customClassName,
         !devicePreview && readOnly && !selectionOnly && node.nodeType === "component" && "opacity-90",
         selectionOnly && !devicePreview && "cursor-pointer",
         devicePreview &&
