@@ -5,11 +5,12 @@ import {
   NavigationQueryParamBinding,
   EventHandlerConfig,
 } from "@workspace/canvas/types";
-import { ResolvedEventParameters } from "../types";
+import { ResolvedEventParameters, type SecondaryApiCallMeta } from "../types";
 import {
   buildFallbackResponseTypeDecl,
   generateStoreUpdatesCode,
   inferStoreBindingsFromActionSteps,
+  renderSecondaryApiCallsCode,
 } from "../storeBindingHelpers";
 import { resolveBaseUrlInfo } from "../paramUtils";
 import {
@@ -146,6 +147,7 @@ export function generateInteractiveFormEventTemplate({
   queryParamBindings,
   hasEndpointLink = false,
   eventHandlerConfig,
+  secondaryApiCalls,
 }: {
   componentName: string;
   eventName: string;
@@ -165,6 +167,7 @@ export function generateInteractiveFormEventTemplate({
   queryParamBindings?: NavigationQueryParamBinding[];
   hasEndpointLink?: boolean;
   eventHandlerConfig?: EventHandlerConfig;
+  secondaryApiCalls?: SecondaryApiCallMeta[];
 }): string {
   const {
     mergedPathParams,
@@ -293,6 +296,17 @@ export function generateInteractiveFormEventTemplate({
     stepOutputMap.set("resData", "resData");
   }
 
+  const secondaryApiResult = renderSecondaryApiCallsCode({
+    secondaryApiCalls,
+    componentName,
+    eventName,
+    eventType,
+    stepOutputMap,
+    hasPrimaryApiUrl: hasApiUrl,
+    hasPrimaryPathParams: true,
+    payloadVar: "bodyFields",
+  });
+
   const navResult = renderActionStepNavigation(navStep, targetRoute, stepOutputMap, {
     hasTriggerResult: hasApiUrl,
     resDataVar: hasApiUrl ? "resData" : undefined,
@@ -328,6 +342,7 @@ export function generateInteractiveFormEventTemplate({
       ...navResult.storeNames,
       ...apiBindings.storeNames,
       ...hookReqs.storeNames,
+      ...secondaryApiResult.storeNames,
     ]),
   );
 
@@ -348,7 +363,17 @@ export function generateInteractiveFormEventTemplate({
     lastTransformerOutputVar,
     payloadVar: hasPayload ? "payloadBody" : "undefined",
     hasPayload,
+    actionSteps,
+    stepResponseVarMap: secondaryApiResult.stepResponseVarMap,
   });
+  const secondaryTypeImports =
+    secondaryApiResult.typeImportLines.length > 0
+      ? `${secondaryApiResult.typeImportLines.join("\n")}\n`
+      : "";
+  const secondaryFallbackTypeDecls =
+    secondaryApiResult.fallbackTypeDecls.length > 0
+      ? `${secondaryApiResult.fallbackTypeDecls.join("")}`
+      : "";
   const fallbackResponseTypeDecl =
     hasApiUrl && !hasEndpointLink ? buildFallbackResponseTypeDecl(componentName) : "";
   const apiResponseType = hasEndpointLink
@@ -357,8 +382,8 @@ export function generateInteractiveFormEventTemplate({
 
   const navImports = new Set<string>();
   if (navResult.needsUseRouter || authReqs.needsUseRouter || apiBranchReqs.needsUseRouter) navImports.add("useRouter");
-  if (hasPathParams || transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBranchReqs.needsUseParams || apiBindings.needsUseParams || wsEmitImports.needsUseParams || rtcEmitImports.needsUseParams || hookReqs.needsUseParams) navImports.add("useParams");
-  if (hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBranchReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || wsEmitImports.needsUseSearchParams || rtcEmitImports.needsUseSearchParams || hookReqs.needsUseSearchParams) navImports.add("useSearchParams");
+  if (hasPathParams || transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBranchReqs.needsUseParams || apiBindings.needsUseParams || wsEmitImports.needsUseParams || rtcEmitImports.needsUseParams || hookReqs.needsUseParams || secondaryApiResult.needsUseParams) navImports.add("useParams");
+  if (hasQueryParams || transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBranchReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || wsEmitImports.needsUseSearchParams || rtcEmitImports.needsUseSearchParams || hookReqs.needsUseSearchParams || secondaryApiResult.needsUseSearchParams) navImports.add("useSearchParams");
   const apiToastImportLine =
     !authImports.needsToast && apiBranchReqs.needsToast
       ? `import { toast } from "sonner";\n`
@@ -400,8 +425,8 @@ import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@workspace
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Textarea } from "@workspace/ui/components/textarea";
-${libImports}${typeDefs.join("\n\n")}
-${fallbackResponseTypeDecl}export interface ${componentName}ActionContext {
+${libImports}${secondaryTypeImports}${typeDefs.join("\n\n")}
+${fallbackResponseTypeDecl}${secondaryFallbackTypeDecls}export interface ${componentName}ActionContext {
   onTrigger?: ${componentName}Props["onTrigger"];
   router?: { push: (href: string) => void; replace?: (href: string) => void };
   routeParams?: Record<string, string | string[] | undefined>;
@@ -457,7 +482,7 @@ ${hasQueryParams || apiBindings.hasQueryBindings ? `    const search = new URLSe
     } catch {
       // programmatic trigger continues with raw/undefined
     }
-  }\n` : ""}${apiBindings.hasBodyBindings ? `  payloadBody = payloadBody || {};\n${apiBindings.bodyAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${preAuthCode}${preStepsCode}${preWsEmitCode}${preRtcEmitCode}${storeSnippet.preTrigger}${preHookCode}${apiExecutingCode}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: finalUrl,\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n    customHeaders: ${hasHeaders || apiBindings.hasHeaderBindings ? "Object.keys(customHeaders).length > 0 ? customHeaders : undefined" : "undefined"},\n    queryParams: ${hasQueryParams || apiBindings.hasQueryBindings ? "Object.keys(queryParams).length > 0 ? queryParams : undefined" : "undefined"},\n    requestBody: ${hasBodyFields || hasRawJson || apiBindings.hasBodyBindings ? "payloadBody" : "undefined"},\n  });\n  const resData = result.data;\n` : ""}${apiOutcomeCode}
+  }\n` : ""}${apiBindings.hasBodyBindings ? `  payloadBody = payloadBody || {};\n${apiBindings.bodyAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${preAuthCode}${preStepsCode}${preWsEmitCode}${preRtcEmitCode}${storeSnippet.preTrigger}${preHookCode}${apiExecutingCode}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: finalUrl,\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n    customHeaders: ${hasHeaders || apiBindings.hasHeaderBindings ? "Object.keys(customHeaders).length > 0 ? customHeaders : undefined" : "undefined"},\n    queryParams: ${hasQueryParams || apiBindings.hasQueryBindings ? "Object.keys(queryParams).length > 0 ? queryParams : undefined" : "undefined"},\n    requestBody: ${hasBodyFields || hasRawJson || apiBindings.hasBodyBindings ? "payloadBody" : "undefined"},\n  });\n  const resData = result.data;\n` : ""}${secondaryApiResult.code}${apiOutcomeCode}
 ${postAuthCode}${postStepsCode}${postWsEmitCode}${postRtcEmitCode}${storeSnippet.postTrigger}${postHookCode}${navResult.navigationCode ? `${navResult.navigationCode}\n` : ""}${hasApiUrl ? "  return resData;\n" : ""}}
 
 export function ${componentName}({ onTrigger${hookCallbacks.length > 0 ? ", hooks" : ""} }: ${componentName}Props${hookCallbacks.length > 0 ? ` & { hooks?: ${hooksPropType} }` : ""}) {

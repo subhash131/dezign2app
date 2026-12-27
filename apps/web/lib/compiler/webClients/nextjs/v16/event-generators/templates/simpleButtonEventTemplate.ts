@@ -8,7 +8,9 @@ import {
   buildFallbackResponseTypeDecl,
   generateStoreUpdatesCode,
   inferStoreBindingsFromActionSteps,
+  renderSecondaryApiCallsCode,
 } from "../storeBindingHelpers";
+import type { SecondaryApiCallMeta } from "../types";
 import { resolveBaseUrlInfo } from "../paramUtils";
 import {
   partitionTransformerSteps,
@@ -77,6 +79,7 @@ export function generateSimpleButtonEventTemplate({
   pathParamBindings,
   queryParamBindings,
   hasEndpointLink = false,
+  secondaryApiCalls,
 }: {
   componentName: string;
   eventName: string;
@@ -94,6 +97,7 @@ export function generateSimpleButtonEventTemplate({
   pathParamBindings?: NavigationPathParamBinding[];
   queryParamBindings?: NavigationQueryParamBinding[];
   hasEndpointLink?: boolean;
+  secondaryApiCalls?: SecondaryApiCallMeta[];
 }): string {
   const libImports = resolveActionLibImports(libraries);
   const hasApiUrl = Boolean(url && url.trim() && url !== "#");
@@ -230,6 +234,17 @@ export function generateSimpleButtonEventTemplate({
     stepOutputMap.set("resData", "resData");
   }
 
+  const secondaryApiResult = renderSecondaryApiCallsCode({
+    secondaryApiCalls,
+    componentName,
+    eventName,
+    eventType,
+    stepOutputMap,
+    hasPrimaryApiUrl: hasApiUrl,
+    hasPrimaryPathParams: apiBindings.hasPathBindings,
+    payloadVar: "bodyFields",
+  });
+
   const navResult = renderActionStepNavigation(navStep, targetRoute, stepOutputMap, {
     hasTriggerResult: hasApiUrl,
     resDataVar: hasApiUrl ? "resData" : undefined,
@@ -252,6 +267,7 @@ export function generateSimpleButtonEventTemplate({
       ...navResult.storeNames,
       ...apiBindings.storeNames,
       ...hookReqs.storeNames,
+      ...secondaryApiResult.storeNames,
     ]),
   );
 
@@ -289,7 +305,17 @@ export function generateSimpleButtonEventTemplate({
     bindings,
     hasApiUrl,
     lastTransformerOutputVar,
+    actionSteps,
+    stepResponseVarMap: secondaryApiResult.stepResponseVarMap,
   });
+  const secondaryTypeImports =
+    secondaryApiResult.typeImportLines.length > 0
+      ? `${secondaryApiResult.typeImportLines.join("\n")}\n`
+      : "";
+  const secondaryFallbackTypeDecls =
+    secondaryApiResult.fallbackTypeDecls.length > 0
+      ? `${secondaryApiResult.fallbackTypeDecls.join("")}`
+      : "";
   const fallbackResponseTypeDecl =
     hasApiUrl && !hasEndpointLink ? buildFallbackResponseTypeDecl(componentName) : "";
   const apiResponseType = hasEndpointLink
@@ -316,8 +342,8 @@ export function generateSimpleButtonEventTemplate({
 
 import React, { useState } from "react";
 ${navImportLines}${storeImports}${transformerImportLines}${authImports.importStatement}${apiToastImportLine}${libImports}${hasApiUrl ? `import { executeApiAction } from "@/lib/api-client";\n` : ""}import { Button } from "@workspace/ui/components/button";
-${typeDefs.join("\n\n")}
-${fallbackResponseTypeDecl}export interface ${componentName}ActionContext {
+${secondaryTypeImports}${typeDefs.join("\n\n")}
+${fallbackResponseTypeDecl}${secondaryFallbackTypeDecls}export interface ${componentName}ActionContext {
   onTrigger?: ${componentName}Props["onTrigger"];
   router?: { push: (href: string) => void; replace?: (href: string) => void };
   routeParams?: Record<string, string | string[] | undefined>;
@@ -329,7 +355,7 @@ ${eventTargetRefs.length > 0 ? `  eventTarget?: Record<string, unknown>;\n` : ""
 export async function handle${componentName}(ctx: ${componentName}ActionContext = {}) {
   const onTrigger = ctx.onTrigger;
 ${eventTargetRefs.length > 0 ? `  const eventTarget = ctx.eventTarget || {};\n` : ""}${needsBodyFieldsWithBindings ? `  const bodyFields: Record<string, string | number | boolean | null | undefined> = { ...(ctx.bodyFields || ctx.payload || {}) };\n` : ""}${navResult.needsUseRouter || authReqs.needsUseRouter || apiBranchReqs.needsUseRouter ? `  const routerContext = ctx.router;\n  const router = { push: (url: string) => { if (routerContext) { routerContext.push(url); } else if (typeof window !== "undefined") { window.location.href = url; } }, replace: (url: string) => { if (routerContext?.replace) { routerContext.replace(url); } else if (typeof window !== "undefined") { window.location.replace(url); } } };\n` : ""}${transImports.needsUseParams || navResult.needsUseParams || authReqs.needsUseParams || apiBranchReqs.needsUseParams || apiBindings.needsUseParams || hookReqs.needsUseParams ? `  const routeParams = ctx.routeParams;\n` : ""}${transImports.needsUseSearchParams || navResult.needsUseSearchParams || authReqs.needsUseSearchParams || apiBranchReqs.needsUseSearchParams || apiBindings.needsUseSearchParams || hookReqs.needsUseSearchParams ? `  const routeSearchParams = ctx.routeSearchParams;\n` : ""}
-${urlInfo.baseUrlDeclaration ? `  ${urlInfo.baseUrlDeclaration}\n` : ""}${preAuthCode}${preStepsCode}${preWsEmitCode}${preRtcEmitCode}${storeSnippet.preTrigger}${preHookCode}${apiBindings.hasPathBindings ? `  const pathParams: Record<string, string> = {};\n${apiBindings.pathAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasQueryBindings ? `  const queryParams: Record<string, string> = {};\n${apiBindings.queryAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasHeaderBindings ? `  const customHeaders: Record<string, string> = {};\n${apiBindings.headerAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasBodyBindings ? `  const payloadBody: Record<string, string | number | boolean | null | undefined> = {};\n${apiBindings.bodyAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasPathBindings ? `  let resolvedUrl = ${urlInfo.urlExpression};\n  Object.entries(pathParams).forEach(([key, val]) => {\n    if (val !== undefined && val !== "") {\n      resolvedUrl = resolvedUrl.replace(new RegExp(":" + key + "\\\\b|\\\\{" + key + "\\\\}", "g"), encodeURIComponent(String(val)));\n    }\n  });\n` : ""}${apiExecutingCode}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: ${apiBindings.hasPathBindings ? "resolvedUrl" : urlInfo.urlExpression},\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n${apiBindings.hasHeaderBindings ? `    customHeaders: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,\n` : ""}${apiBindings.hasQueryBindings ? `    queryParams: Object.keys(queryParams).length > 0 ? queryParams : undefined,\n` : ""}${apiBindings.hasBodyBindings ? `    requestBody: Object.keys(payloadBody).length > 0 ? payloadBody : undefined,\n` : ""}  });\n  const resData = result.data;\n` : ""}${apiOutcomeCode}
+${urlInfo.baseUrlDeclaration ? `  ${urlInfo.baseUrlDeclaration}\n` : ""}${preAuthCode}${preStepsCode}${preWsEmitCode}${preRtcEmitCode}${storeSnippet.preTrigger}${preHookCode}${apiBindings.hasPathBindings ? `  const pathParams: Record<string, string> = {};\n${apiBindings.pathAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasQueryBindings ? `  const queryParams: Record<string, string> = {};\n${apiBindings.queryAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasHeaderBindings ? `  const customHeaders: Record<string, string> = {};\n${apiBindings.headerAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasBodyBindings ? `  const payloadBody: Record<string, string | number | boolean | null | undefined> = {};\n${apiBindings.bodyAssignments.map((a) => `  ${a}\n`).join("")}` : ""}${apiBindings.hasPathBindings ? `  let resolvedUrl = ${urlInfo.urlExpression};\n  Object.entries(pathParams).forEach(([key, val]) => {\n    if (val !== undefined && val !== "") {\n      resolvedUrl = resolvedUrl.replace(new RegExp(":" + key + "\\\\b|\\\\{" + key + "\\\\}", "g"), encodeURIComponent(String(val)));\n    }\n  });\n` : ""}${apiExecutingCode}${hasApiUrl ? `  const result = await executeApiAction<${apiResponseType}>({\n    eventName: "${eventName}",\n    eventType: "${eventType}",\n    url: ${apiBindings.hasPathBindings ? "resolvedUrl" : urlInfo.urlExpression},\n    method: "${upperMethod}",\n    requireAuth: ${Boolean(requireAuth)},\n${apiBindings.hasHeaderBindings ? `    customHeaders: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,\n` : ""}${apiBindings.hasQueryBindings ? `    queryParams: Object.keys(queryParams).length > 0 ? queryParams : undefined,\n` : ""}${apiBindings.hasBodyBindings ? `    requestBody: Object.keys(payloadBody).length > 0 ? payloadBody : undefined,\n` : ""}  });\n  const resData = result.data;\n` : ""}${secondaryApiResult.code}${apiOutcomeCode}
 ${postAuthCode}${postStepsCode}${postWsEmitCode}${postRtcEmitCode}${storeSnippet.postTrigger}${postHookCode}${navResult.navigationCode ? `${navResult.navigationCode}\n` : ""}${hasApiUrl ? "  return resData;\n" : ""}}
 
 export function ${componentName}({ onTrigger${hookCallbacks.length > 0 ? ", hooks" : ""} }: ${componentName}Props${hookCallbacks.length > 0 ? ` & { hooks?: ${hooksPropType} }` : ""}) {

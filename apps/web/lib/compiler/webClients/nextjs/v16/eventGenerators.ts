@@ -10,6 +10,7 @@ import {
   generateInteractiveFormEventTemplate,
   generateStorageUploadEventTemplate,
   StorageUploadConfig,
+  type SecondaryApiCallMeta,
 } from "./event-generators";
 
 export type { EventComponentMeta };
@@ -73,6 +74,7 @@ export function generateEventComponent(
   endpoint?: Endpoint,
   serviceName?: string,
   storageConfig?: StorageUploadConfig,
+  secondaryApiCalls?: SecondaryApiCallMeta[],
 ): string {
   // 1. Navigation Event (pure navigation without transformers or other active steps)
   const navStep = Array.isArray(eventItem?.actionSteps)
@@ -210,6 +212,7 @@ export function generateEventComponent(
       pathParamBindings: effectivePathParamBindings,
       queryParamBindings: effectiveQueryParamBindings,
       hasEndpointLink: Boolean(endpointLink),
+      secondaryApiCalls,
     });
   }
 
@@ -233,6 +236,7 @@ export function generateEventComponent(
     queryParamBindings: effectiveQueryParamBindings,
     hasEndpointLink: Boolean(endpointLink),
     eventHandlerConfig: eventItem?.eventHandlerConfig,
+    secondaryApiCalls,
   });
 }
 

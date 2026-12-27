@@ -1,5 +1,16 @@
 import { UIEventItem, Parameter, Schema } from "@/types/canvas";
-import { Endpoint, JSONValue } from "@workspace/canvas";
+import { Endpoint, FrontendActionStepDraft, JSONValue } from "@workspace/canvas";
+
+export interface SecondaryApiCallMeta {
+  stepId: string;
+  stepName?: string;
+  url: string;
+  method: string;
+  requireAuth: boolean;
+  serviceName?: string;
+  responseTypeName?: string;
+  step: FrontendActionStepDraft;
+}
 
 export interface EventComponentMeta {
   componentName: string;

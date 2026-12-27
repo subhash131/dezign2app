@@ -150,6 +150,23 @@ export function buildEventTargetSnapshotCode(
     } else if (r.targetRef === "event") {
       const chain = formatSafeOptionalPropChain(r.propPath);
       lines.push(`${indent}  ${JSON.stringify(r.key)}: (e as unknown as Record<string, unknown>)${chain},`);
+    } else if (r.propPath.startsWith("dataset.")) {
+      const dataKey = r.propPath.slice("dataset.".length);
+      lines.push(
+        `${indent}  ${JSON.stringify(r.key)}: e.${r.targetRef} instanceof HTMLElement ? e.${r.targetRef}.dataset[${JSON.stringify(dataKey)}] : undefined,`,
+      );
+    } else if (r.propPath === "value") {
+      lines.push(
+        `${indent}  ${JSON.stringify(r.key)}: (e.${r.targetRef} instanceof HTMLInputElement || e.${r.targetRef} instanceof HTMLTextAreaElement || e.${r.targetRef} instanceof HTMLSelectElement) ? e.${r.targetRef}.value : undefined,`,
+      );
+    } else if (r.propPath === "checked") {
+      lines.push(
+        `${indent}  ${JSON.stringify(r.key)}: e.${r.targetRef} instanceof HTMLInputElement ? e.${r.targetRef}.checked : undefined,`,
+      );
+    } else if (r.propPath === "id" || r.propPath === "textContent") {
+      lines.push(
+        `${indent}  ${JSON.stringify(r.key)}: e.${r.targetRef} instanceof HTMLElement ? e.${r.targetRef}.${r.propPath} : undefined,`,
+      );
     } else {
       const chain = formatSafeOptionalPropChain(r.propPath);
       lines.push(`${indent}  ${JSON.stringify(r.key)}: (e.${r.targetRef} as unknown as Record<string, unknown>)${chain},`);

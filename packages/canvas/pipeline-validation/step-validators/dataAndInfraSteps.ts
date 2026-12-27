@@ -134,14 +134,31 @@ export function isTransformerStepUnconfigured(
   return false;
 }
 
-export function isDbOperationStepUnconfigured(
-  step: PipelineStepDraft,
-  allNodes: ValidationNodeLike[],
-  bindings: StepBinding[],
-): boolean {
-  const tableId = step.tableNodeId || step.databaseId;
-  if (!tableId) return true;
+interface DbOperationEntry {
+  id?: string;
+  name?: string;
+  kind?: string;
+  enabled?: boolean;
+  params?: Array<{ name?: string; required?: boolean }>;
+}
 
+const DB_OP_KIND_ALIASES: Readonly<Record<string, string>> = {
+  findall: "findAll",
+  findbyid: "findById",
+  create: "create",
+  insert: "create",
+  update: "update",
+  upsert: "upsert",
+  delete: "delete",
+  deletebyid: "delete",
+};
+
+function resolveDbTableNodeForValidation(
+  step: PipelineStepDraft,
+  allNodes: readonly ValidationNodeLike[],
+): ValidationNodeLike | undefined {
+  const tableId = step.tableNodeId || step.databaseId;
+  if (!tableId) return undefined;
   let tableNode = allNodes.find(
     (n) =>
       (n.type === "entity" || n.type === "db_ref") &&
@@ -151,7 +168,125 @@ export function isDbOperationStepUnconfigured(
     const master = allNodes.find((n) => n.id === tableNode!.data!.tableRef);
     if (master) tableNode = master;
   }
+  return tableNode;
+}
 
+function matchesDbOpName(op: DbOperationEntry, target: string): boolean {
+  const name = (op.name || "").trim();
+  const trimmedTarget = target.trim();
+  if (!name || !trimmedTarget) return false;
+  return (
+    name === trimmedTarget ||
+    name.toLowerCase() === trimmedTarget.toLowerCase() ||
+    toVarName(name) === toVarName(trimmedTarget)
+  );
+}
+
+function findMatchingDbOperation(
+  step: PipelineStepDraft,
+  dbOps: readonly DbOperationEntry[],
+  requireEnabled: boolean,
+): DbOperationEntry | undefined {
+  const pool = requireEnabled
+    ? dbOps.filter((o) => o && o.enabled !== false)
+    : dbOps.filter(Boolean);
+  const fnName = (step.functionRef?.name || "").trim();
+  const opId = (step.operationId || "").trim();
+
+  if (fnName) {
+    return pool.find((o) => matchesDbOpName(o, fnName));
+  }
+
+  if (!opId) return undefined;
+
+  const directMatch = pool.find(
+    (o) => o.id === opId || matchesDbOpName(o, opId),
+  );
+  if (directMatch) return directMatch;
+
+  const aliasKind = DB_OP_KIND_ALIASES[opId.toLowerCase()];
+  if (aliasKind) {
+    return pool.find((o) => o.kind === aliasKind);
+  }
+  return undefined;
+}
+
+/**
+ * Validates that a `db_operation` step references an existing, enabled operation
+ * on its target entity (matching what `@workspace/db/helpers/<table>` exports).
+ */
+export function getDbOperationStepValidationIssues(
+  step: PipelineStepDraft,
+  allNodes: readonly ValidationNodeLike[],
+): string[] {
+  if (step.enabled === false) return [];
+  const tableId = step.tableNodeId || step.databaseId;
+  if (!tableId) {
+    return ["Target database table is required."];
+  }
+  const fnName = (step.functionRef?.name || "").trim();
+  const opId = (step.operationId || "").trim();
+  if (!fnName && !opId) {
+    return ["Target database operation is required."];
+  }
+
+  const tableNode = resolveDbTableNodeForValidation(step, allNodes);
+  if (allNodes.length > 0 && !tableNode) {
+    return ["Referenced database table no longer exists on canvas."];
+  }
+
+  const dbOps = Array.isArray(tableNode?.data?.dbOperations)
+    ? (tableNode.data.dbOperations as DbOperationEntry[])
+    : [];
+  if (dbOps.length === 0) {
+    return [];
+  }
+
+  const enabledMatch = findMatchingDbOperation(step, dbOps, true);
+  if (enabledMatch) {
+    return [];
+  }
+
+  const tableLabel = String(
+    tableNode?.data?.label || tableNode?.data?.tableName || tableNode?.data?.tableRef || tableId,
+  );
+  const requested = fnName || opId;
+  const disabledMatch = findMatchingDbOperation(step, dbOps, false);
+  if (disabledMatch) {
+    return [
+      `Database operation "${requested}" is disabled on table "${tableLabel}".`,
+    ];
+  }
+
+  const availableNames = dbOps
+    .filter((o) => o && o.enabled !== false && o.name)
+    .map((o) => o.name!)
+    .slice(0, 8);
+  const availableSuffix =
+    availableNames.length > 0 ? ` (available: ${availableNames.join(", ")})` : "";
+  return [
+    `Database operation "${requested}" does not exist on table "${tableLabel}"${availableSuffix}.`,
+  ];
+}
+
+function isAutoTimestampCol(name?: string): boolean {
+  const compact = (name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  return compact === "createdat" || compact === "updatedat";
+}
+
+export function isDbOperationStepUnconfigured(
+  step: PipelineStepDraft,
+  allNodes: ValidationNodeLike[],
+  bindings: StepBinding[],
+): boolean {
+  if (getDbOperationStepValidationIssues(step, allNodes).length > 0) {
+    return true;
+  }
+
+  const tableNode = resolveDbTableNodeForValidation(step, allNodes);
   const columns: EntityColumn[] = tableNode?.data?.columns || [];
   const pkCol = columns.find((c) => c.isPrimaryKey) || columns[0];
   const op = (step.operationId || step.functionRef?.name || "").toLowerCase();
@@ -162,13 +297,19 @@ export function isDbOperationStepUnconfigured(
     return false;
   }
 
+  const isWriteWithAutoTimestamps =
+    op.includes("create") ||
+    op.includes("insert") ||
+    op.includes("update") ||
+    op.includes("upsert");
+
   // Any non-optional binding that is present must be properly configured (non-empty source/field)
   if (
     bindings.some((b) => {
-      const isOptionalPagination =
-        b.argName?.toLowerCase() === "limit" ||
-        b.argName?.toLowerCase() === "offset";
+      const argLower = (b.argName || "").trim().toLowerCase();
+      const isOptionalPagination = argLower === "limit" || argLower === "offset";
       if (isOptionalPagination) return false;
+      if (isWriteWithAutoTimestamps && isAutoTimestampCol(b.argName)) return false;
       return !isBindingSourceConfigured(b);
     })
   ) {
@@ -177,13 +318,6 @@ export function isDbOperationStepUnconfigured(
 
   // 2. create / insert: requires not-null non-timestamp columns (or writable cols if none)
   if (op.includes("create") || op.includes("insert")) {
-    const isAutoTimestampCol = (name?: string) => {
-      const compact = (name || "")
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, "");
-      return compact === "createdat" || compact === "updatedat";
-    };
     const requiredCols = columns.filter(
       (c) =>
         c.isNotNull &&

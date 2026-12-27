@@ -24,6 +24,7 @@ import {
   isApiRoutePath,
   isBetterAuthBuiltinEndpointRoute,
 } from "../../tools/routeNaming";
+import { hydrateEntityDbOperationsForValidation } from "../../tools/dbOperationBindings";
 import {
   isHookNodeAccessibleToPage,
   isTrivialStateWrapperHook,
@@ -437,7 +438,8 @@ export function auditCanvasInvariants(
             );
           }
         }
-        const stepIssues = getStepValidationIssues(step, nodes, ep);
+        const hydratedNodes = hydrateEntityDbOperationsForValidation(nodes);
+        const stepIssues = getStepValidationIssues(step, hydratedNodes, ep);
         if (stepIssues.length > 0) {
           warnings.push(
             `Service "${svc.id}" endpoint ${ep.type} ${ep.name} (\`${ep.id}\`) step "${step.name || step.type}" has invalid/missing mapping(s): ${stepIssues.join("; ")}; fix the endpoint contract (\`requestBodyFields\` / \`pathParams\` / \`queryParams\` / \`headers\`) or step bindings via \`upsert_service_endpoint\` / \`upsert_endpoint_pipeline_steps\`.`,
@@ -1064,7 +1066,8 @@ export function auditCanvasInvariants(
       }
       if (Array.isArray(ls.pipelineSteps)) {
         for (const step of flattenAllPipelineSteps(ls.pipelineSteps)) {
-          const issues = getStepValidationIssues(step, nodes);
+          const hydratedNodes = hydrateEntityDbOperationsForValidation(nodes);
+          const issues = getStepValidationIssues(step, hydratedNodes);
           if (issues.length > 0) {
             warnings.push(
               `WebSocketNode "${ws.id}" listener "${String(ls.name || ls.id || "")}" step "${step.name || step.type}" has invalid/missing mapping(s): ${issues.join("; ")}`,
@@ -1085,7 +1088,8 @@ export function auditCanvasInvariants(
       }
       if (Array.isArray(cl.pipelineSteps)) {
         for (const step of flattenAllPipelineSteps(cl.pipelineSteps)) {
-          const issues = getStepValidationIssues(step, nodes);
+          const hydratedNodes = hydrateEntityDbOperationsForValidation(nodes);
+          const issues = getStepValidationIssues(step, hydratedNodes);
           if (issues.length > 0) {
             warnings.push(
               `WebSocketNode "${ws.id}" client listener "${String(cl.name || cl.id || "")}" step "${step.name || step.type}" has invalid/missing mapping(s): ${issues.join("; ")}`,

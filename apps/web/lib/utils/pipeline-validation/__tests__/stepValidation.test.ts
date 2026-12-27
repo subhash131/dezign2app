@@ -1322,5 +1322,180 @@ describe("pipeline-validation: websocket_emit step", () => {
   });
 });
 
+describe("pipeline-validation: build-parity db_operation hydration & AuthUser checks", () => {
+  const pgDbNode = {
+    id: "db-pg",
+    type: "database",
+    data: { label: "Primary DB", dbEngine: "postgres" },
+  } as any;
+
+  const messageEntityWithoutOps = {
+    id: "ent-message",
+    type: "entity",
+    data: {
+      label: "message",
+      databaseId: "db-pg",
+      columns: [
+        { name: "id", type: "uuid", isPrimaryKey: true },
+        { name: "channelId", type: "uuid", isNotNull: true },
+        { name: "parentMessageId", type: "uuid", isNotNull: false },
+        { name: "createdAt", type: "timestamptz", isNotNull: false },
+      ],
+      indexes: [
+        { name: "idx_message_channel_created_at", columns: "channelId, createdAt" },
+        { name: "idx_message_parent_message_id", columns: "parentMessageId" },
+      ],
+    },
+  } as any;
+
+  const messageRefNode = {
+    id: "db-ref-message",
+    type: "db_ref",
+    data: { label: "message", tableRef: "ent-message" },
+  } as any;
+
+  it("flags nonexistent DB helper names even when entity.data.dbOperations is not persisted yet without mutating nodes", () => {
+    const epMissing = {
+      id: "ep-thread",
+      nodeId: "svc-conv",
+      name: "/api/messages/:messageId/thread",
+      type: "GET",
+      pathParams: [{ id: "p-1", name: "messageId", type: "string", required: true }],
+      pipelineSteps: [
+        {
+          id: "step-thread",
+          name: "Fetch Thread Replies",
+          type: "db_operation" as const,
+          enabled: true,
+          tableNodeId: "db-ref-message",
+          operationId: "findThreadReplies",
+          functionRef: {
+            name: "findThreadReplies",
+            importPath: "@workspace/db/helpers/message",
+          },
+          inputBindings: [
+            { argName: "messageId", source: { kind: "req_params" as const, field: "messageId" } },
+          ],
+        },
+      ],
+    } as any;
+
+    expect(
+      isEndpointPipelineUnconfigured(
+        epMissing,
+        "svc-conv",
+        [pgDbNode, messageEntityWithoutOps, messageRefNode],
+        [],
+      ),
+    ).toBe(true);
+    const issues = getEndpointPipelineValidationIssues(
+      epMissing,
+      "svc-conv",
+      [pgDbNode, messageEntityWithoutOps, messageRefNode],
+      [],
+    );
+    expect(
+      issues.some((i) => i.includes('Database operation "findThreadReplies" does not exist')),
+    ).toBe(true);
+    expect(
+      isNodePipelineUnconfigured(
+        "db-ref-message",
+        [pgDbNode, messageEntityWithoutOps, messageRefNode],
+        [],
+        [epMissing],
+        [],
+      ),
+    ).toBe(true);
+    // Ensure validation never mutates Zustand store nodes
+    expect(messageEntityWithoutOps.data.dbOperations).toBeUndefined();
+
+    const epValid = {
+      ...epMissing,
+      pipelineSteps: [
+        {
+          ...epMissing.pipelineSteps[0],
+          operationId: "findAllMessagesByParentMessageId",
+          functionRef: {
+            name: "findAllMessagesByParentMessageId",
+            importPath: "@workspace/db/helpers/message",
+          },
+          inputBindings: [
+            { argName: "parentMessageId", source: { kind: "req_params" as const, field: "messageId" } },
+          ],
+        },
+      ],
+    } as any;
+
+    expect(
+      isEndpointPipelineUnconfigured(
+        epValid,
+        "svc-conv",
+        [pgDbNode, messageEntityWithoutOps, messageRefNode],
+        [],
+      ),
+    ).toBe(false);
+    expect(
+      isNodePipelineUnconfigured(
+        "db-ref-message",
+        [pgDbNode, messageEntityWithoutOps, messageRefNode],
+        [],
+        [epValid],
+        [],
+      ),
+    ).toBe(false);
+  });
+
+  it("flags endpoint when websocket_emit binds undeclared auth.createdAt to required string field", () => {
+    const wsNode = {
+      id: "ws-slack",
+      type: "websocket",
+      data: {
+        label: "SlackWS",
+        emitters: [
+          {
+            id: "em-msg-new",
+            name: "message.new",
+            payloadSchema: {
+              fields: [
+                { id: "f-sender", name: "senderId", type: "string", required: true },
+                { id: "f-created", name: "createdAt", type: "string", required: true },
+              ],
+            },
+          },
+        ],
+      },
+    } as any;
+
+    const ep = {
+      id: "ep-send",
+      nodeId: "svc-conv",
+      name: "/api/channels/:channelId/messages",
+      type: "POST",
+      requireAuth: true,
+      pipelineSteps: [
+        {
+          id: "step-emit",
+          name: "Emit message.new",
+          type: "websocket_emit" as const,
+          enabled: true,
+          websocketNodeId: "ws-slack",
+          websocketResourceId: "em-msg-new",
+          inputBindings: [
+            { argName: "senderId", source: { kind: "auth" as const, field: "userId" } },
+            { argName: "createdAt", source: { kind: "auth" as const, field: "createdAt" } },
+          ],
+        },
+      ],
+    } as any;
+
+    expect(isEndpointPipelineUnconfigured(ep, "svc-conv", [wsNode], [])).toBe(true);
+    expect(
+      getEndpointPipelineValidationIssues(ep, "svc-conv", [wsNode], []).some((i) =>
+        i.includes("createdAt"),
+      ),
+    ).toBe(true);
+  });
+});
+
 
 

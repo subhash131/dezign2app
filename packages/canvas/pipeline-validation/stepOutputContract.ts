@@ -12,6 +12,7 @@ import {
   parseSchemaJsonObject,
 } from "./bindingsAndTree";
 import {
+  AUTH_USER_FIELD_CONTRACTS,
   collectObjectPathsRecursive,
   isObjectContainerType,
   matchesDeclaredPath,
@@ -948,6 +949,31 @@ export function resolveBindingSourceContract(
       ...(tsType ? { tsType } : {}),
       isArray,
       isOptional: source.kind === "req_query" && matched.required === false,
+    };
+  }
+
+  if (source.kind === "auth") {
+    const field = (source.field || "").trim();
+    if (!field) return null;
+    const contract = Object.prototype.hasOwnProperty.call(
+      AUTH_USER_FIELD_CONTRACTS,
+      field,
+    )
+      ? AUTH_USER_FIELD_CONTRACTS[field]
+      : undefined;
+    if (contract) {
+      return {
+        label: `auth.${field}`,
+        tsType: contract.tsType,
+        isArray: contract.isArray,
+        isOptional: contract.isOptional,
+      };
+    }
+    return {
+      label: `auth.${field}`,
+      tsType: "string | number | boolean | null | undefined",
+      isArray: false,
+      isOptional: true,
     };
   }
 
