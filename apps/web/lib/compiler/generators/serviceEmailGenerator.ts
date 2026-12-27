@@ -10,6 +10,7 @@ import { BackendNode, BackendEdge } from "@/types/canvas";
 import { CompiledFile } from "@workspace/canvas/types";
 import { parseEmailWebhookOutHandle } from "@workspace/canvas";
 import { collectPipelineImports, renderPipeline } from "./routeGenerator/pipeline";
+import { resolveRuntimeEnvValue } from "./generateEnvFile";
 
 export function resolveServiceEmailNode(
   serviceNode: BackendNode,
@@ -56,17 +57,25 @@ function appendResendEnvVars(
   receivingDomainEnv: string,
   receivingDomain: string,
 ) {
-  const envBlock =
-    [
-      "",
-      "# Resend Email & Mailbox",
-      `${apiKeyEnv}=re_your_resend_api_key_here`,
-      `${fromEmailEnv}=${defaultFromEmail}`,
-      `${webhookSecretEnv}=whsec_your_resend_webhook_secret_here`,
-      `${receivingDomainEnv}=${receivingDomain}`,
-    ].join("\n") + "\n";
+  const buildBlock = (includeSecrets: boolean) => {
+    const apiKeyVal = includeSecrets ? resolveRuntimeEnvValue(apiKeyEnv).trim() : "re_your_resend_api_key_here";
+    const webhookSecretVal = includeSecrets
+      ? resolveRuntimeEnvValue(webhookSecretEnv).trim()
+      : "whsec_your_resend_webhook_secret_here";
+    return (
+      [
+        "",
+        "# Resend Email & Mailbox",
+        `${apiKeyEnv}=${apiKeyVal}`,
+        `${fromEmailEnv}=${defaultFromEmail}`,
+        `${webhookSecretEnv}=${webhookSecretVal}`,
+        `${receivingDomainEnv}=${receivingDomain}`,
+      ].join("\n") + "\n"
+    );
+  };
 
   for (const fname of [".env", ".env.example"]) {
+    const envBlock = buildBlock(fname === ".env");
     const idx = files.findIndex((f) => f.filename === fname);
     if (idx !== -1 && !files[idx]!.content.includes(apiKeyEnv)) {
       files[idx]!.content += envBlock;

@@ -91,6 +91,84 @@ export function resolveAuthRoles(data?: {
   return { userRoles, orgRoles, allRoles };
 }
 
+export interface AuthEmailFeature {
+  key: "emailVerification" | "magicLink" | "emailOtp" | "orgInvitations";
+  label: string;
+}
+
+/**
+ * Resolves all enabled AuthNode features that require an outbound Email (Resend) node.
+ */
+export function getEnabledAuthEmailFeatures(
+  data?: Pick<AuthNodeData, "providers" | "plugins" | "organization"> | null,
+): AuthEmailFeature[] {
+  if (!data) return [];
+  const enabledPlugins = data.plugins || ["bearer", "admin", "organization", "jwt"];
+  const features: AuthEmailFeature[] = [];
+
+  if (
+    data.providers?.emailPassword?.enabled !== false &&
+    Boolean(data.providers?.emailPassword?.requireVerification)
+  ) {
+    features.push({ key: "emailVerification", label: "Email Verification" });
+  }
+
+  if (enabledPlugins.includes("magicLink") || Boolean(data.providers?.magicLink)) {
+    features.push({ key: "magicLink", label: "Magic Link" });
+  }
+
+  if (enabledPlugins.includes("emailOtp")) {
+    features.push({ key: "emailOtp", label: "Email OTP" });
+  }
+
+  const org = data.organization;
+  const deliveryMethod = org?.invitationsConfig?.deliveryMethod;
+  const orgInvitesEnabled =
+    Boolean(org?.enabled) &&
+    ((Boolean(org?.invitations) && deliveryMethod !== "link") ||
+      (org?.invitations !== false &&
+        (deliveryMethod === "email" || deliveryMethod === "both")));
+  if (orgInvitesEnabled) {
+    features.push({ key: "orgInvitations", label: "Org Invitations" });
+  }
+
+  return features;
+}
+
+/**
+ * Checks whether an AuthNode has an active canvas edge connecting it to an Email node.
+ */
+export function hasAuthEmailNodeConnection(
+  authNodeId: string,
+  nodes: ReadonlyArray<{ id: string; type?: string }>,
+  edges: ReadonlyArray<{
+    source: string;
+    target: string;
+    sourceHandle?: string | null;
+    targetHandle?: string | null;
+  }>,
+): boolean {
+  return edges.some(
+    (e) =>
+      (e.target === authNodeId && e.targetHandle === "email-plugin-in") ||
+      (e.source === authNodeId && e.sourceHandle === "email-plugin-in") ||
+      (e.target === authNodeId &&
+        nodes.some((n) => n.id === e.source && n.type === "email")) ||
+      (e.source === authNodeId &&
+        nodes.some((n) => n.id === e.target && n.type === "email")),
+  );
+}
+
+/**
+ * Formats a list of feature labels cleanly (e.g. "A", "A & B", "A, B & C").
+ */
+export function formatAuthEmailFeatureList(labels: string[]): string {
+  if (labels.length === 0) return "";
+  if (labels.length === 1) return labels[0] ?? "";
+  if (labels.length === 2) return `${labels[0] ?? ""} & ${labels[1] ?? ""}`;
+  return `${labels.slice(0, -1).join(", ")} & ${labels[labels.length - 1] ?? ""}`;
+}
+
 export const ACCOUNT_LINKING_POLICY_OPTIONS = [
   {
     id: "prompt",

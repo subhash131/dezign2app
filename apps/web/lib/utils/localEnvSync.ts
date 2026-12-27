@@ -22,6 +22,20 @@ export function getBetterAuthSecretError(value: string | undefined | null): stri
 }
 
 /**
+ * Returns an error message when the Email (Resend) API key is empty, or `null` when configured.
+ */
+export function getEmailApiKeyError(
+  value: string | undefined | null,
+  envVarName = "RESEND_API_KEY",
+): string | null {
+  const cleanKey = cleanEnvVarName(envVarName) || "RESEND_API_KEY";
+  if (!value || !value.trim()) {
+    return `${cleanKey} is empty. Configure your Resend API key in Email Config.`;
+  }
+  return null;
+}
+
+/**
  * Normalizes an environment variable name.
  * Strips leading 'process.env.' and non-alphanumeric/underscore chars.
  * E.g. 'process.env.STRIPE_SECRET_KEY' -> 'STRIPE_SECRET_KEY'

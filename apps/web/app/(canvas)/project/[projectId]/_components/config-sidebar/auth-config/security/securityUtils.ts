@@ -1,6 +1,6 @@
 import { BackendNode } from "@/types/canvas";
 import { labelToSlug } from "@/lib/compiler/webClients/nextjs/v16/slugUtils";
-import { computeCompiledPageRoute } from "@workspace/canvas";
+import { computeCompiledPageRoute, arePageRoutesEqual, RedirectsConfig } from "@workspace/canvas";
 import { ConfiguredPage } from "./types";
 
 export const getConfiguredPages = (allNodes: BackendNode[]): ConfiguredPage[] => {
@@ -66,3 +66,81 @@ export const getConfiguredPages = (allNodes: BackendNode[]): ConfiguredPage[] =>
 
   return pagesList;
 };
+
+export const AUTH_REDIRECT_PAGE_FIELDS: Array<{
+  urlKey: keyof RedirectsConfig;
+  nodeIdKey: keyof RedirectsConfig;
+  label: string;
+  placeholder: string;
+}> = [
+  { urlKey: "signInPageUrl", nodeIdKey: "signInPageNodeId", label: "Sign-In Page", placeholder: "/login" },
+  { urlKey: "signUpPageUrl", nodeIdKey: "signUpPageNodeId", label: "Sign-Up Page", placeholder: "/register" },
+  { urlKey: "signInRedirectUrl", nodeIdKey: "signInRedirectNodeId", label: "Sign-In Redirect", placeholder: "/dashboard" },
+  { urlKey: "signUpRedirectUrl", nodeIdKey: "signUpRedirectNodeId", label: "Sign-Up Redirect", placeholder: "/onboarding" },
+  { urlKey: "signOutRedirectUrl", nodeIdKey: "signOutRedirectNodeId", label: "Sign-Out Redirect", placeholder: "/login" },
+  { urlKey: "unauthorizedUrl", nodeIdKey: "unauthorizedNodeId", label: "Unauthorized Redirect", placeholder: "/unauthorized" },
+  { urlKey: "pricingUrl", nodeIdKey: "pricingNodeId", label: "Payment-Gated Redirect", placeholder: "/pricing" },
+];
+
+/**
+ * Resolves the canvas page matching an Auth redirect route by node ID or normalized route path.
+ */
+export function matchConfiguredPageForRedirect(
+  configuredPages: ConfiguredPage[],
+  value?: string,
+  nodeIdValue?: string,
+): ConfiguredPage | undefined {
+  const matchingByNodeId = nodeIdValue
+    ? configuredPages.find((p) => p.id === nodeIdValue)
+    : undefined;
+  const matchingByPath = configuredPages.find((p) =>
+    arePageRoutesEqual(p.path, value || ""),
+  );
+  return matchingByNodeId &&
+    (!value ||
+      arePageRoutesEqual(matchingByNodeId.path, value) ||
+      arePageRoutesEqual(matchingByNodeId.label, value))
+    ? matchingByNodeId
+    : matchingByPath;
+}
+
+export interface MissingAuthRedirectRoute {
+  urlKey: keyof RedirectsConfig;
+  label: string;
+  route: string;
+}
+
+/**
+ * Returns Auth redirect fields whose target route does not match any canvas WebPage/WebApp route.
+ * When `onlyConfigured` is true, empty/unset redirect fields are ignored.
+ */
+export function getMissingAuthRedirectRoutes(
+  redirects: RedirectsConfig | undefined,
+  configuredPages: ConfiguredPage[],
+  options?: { onlyConfigured?: boolean },
+): MissingAuthRedirectRoute[] {
+  const r = redirects || {};
+  const onlyConfigured = options?.onlyConfigured ?? false;
+  const missing: MissingAuthRedirectRoute[] = [];
+
+  for (const field of AUTH_REDIRECT_PAGE_FIELDS) {
+    const rawValue = typeof r[field.urlKey] === "string" ? (r[field.urlKey] as string).trim() : "";
+    const nodeIdValue = typeof r[field.nodeIdKey] === "string" ? (r[field.nodeIdKey] as string) : undefined;
+    if (onlyConfigured && !rawValue && !nodeIdValue) continue;
+
+    const matchedPage = matchConfiguredPageForRedirect(
+      configuredPages,
+      rawValue,
+      nodeIdValue,
+    );
+    if (!matchedPage?.isCanvasPage) {
+      missing.push({
+        urlKey: field.urlKey,
+        label: field.label,
+        route: rawValue || field.placeholder,
+      });
+    }
+  }
+
+  return missing;
+}

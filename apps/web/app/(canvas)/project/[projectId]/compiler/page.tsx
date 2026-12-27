@@ -32,7 +32,10 @@ import {
   webAppRequiresBetterAuthSecret,
 } from "@/lib/compiler/generators/routeGenerator/handlers/authResolver";
 import { useLocalEnvValue } from "../_components/hooks/useLocalEnvValue";
-import { getBetterAuthSecretError } from "@/lib/utils/localEnvSync";
+import {
+  getBetterAuthSecretError,
+  getEmailApiKeyError,
+} from "@/lib/utils/localEnvSync";
 
 export default function CompilerPage({
   params,
@@ -100,6 +103,19 @@ export default function CompilerPage({
   const missingSecretError = projectRequiresBetterAuthSecret
     ? getBetterAuthSecretError(betterAuthSecretVal)
     : null;
+
+  const emailNode = useMemo(
+    () => mergedNodes.find((n) => n.type === "email"),
+    [mergedNodes],
+  );
+  const emailApiKeyEnv = emailNode?.data?.apiKeyEnv || "RESEND_API_KEY";
+  const emailApiKeyVal = useLocalEnvValue(emailApiKeyEnv, projectId);
+  const missingEmailApiKeyError = emailNode
+    ? getEmailApiKeyError(emailApiKeyVal, emailApiKeyEnv)
+    : null;
+  const compilerEnvError =
+    [missingSecretError, missingEmailApiKeyError].filter(Boolean).join(" ") ||
+    null;
 
   const files = monorepoResult.files;
   const fileTree = useMemo(() => buildFileTree(files), [files]);
@@ -294,8 +310,8 @@ export default function CompilerPage({
 
   const handleDownloadZip = async () => {
     if (!files.length) return;
-    if (missingSecretError) {
-      toast.error(missingSecretError);
+    if (compilerEnvError) {
+      toast.error(compilerEnvError);
     }
     setDownloadingZip(true);
     toast.info("Compressing project into ZIP...");
@@ -320,8 +336,8 @@ export default function CompilerPage({
 
   const handleRunInCloud = () => {
     if (!files.length) return;
-    if (missingSecretError) {
-      toast.error(missingSecretError);
+    if (compilerEnvError) {
+      toast.error(compilerEnvError);
     }
     const fileMap: Record<string, string> = {};
     files.forEach((f) => (fileMap[f.filename] = f.content));
@@ -388,14 +404,14 @@ export default function CompilerPage({
         onToggleTerminal={handleToggleTerminal}
       />
 
-      {missingSecretError && (
+      {compilerEnvError && (
         <div
           role="alert"
           className="px-4 py-2 bg-red-950/60 border-b border-red-800/60 text-red-200 text-xs flex items-center justify-between gap-3 shrink-0"
         >
           <div className="flex items-center gap-2 min-w-0">
             <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-            <span className="truncate">{missingSecretError}</span>
+            <span className="truncate">{compilerEnvError}</span>
           </div>
           <Link
             href={`/project/${projectId}`}

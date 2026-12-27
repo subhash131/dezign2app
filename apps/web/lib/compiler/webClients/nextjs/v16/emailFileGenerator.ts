@@ -25,6 +25,7 @@ import {
   generateMailboxRoutes,
 } from "./email/routes";
 import { generateMailboxInboxComponent } from "./email/ui";
+import { resolveRuntimeEnvValue } from "../../../generators/generateEnvFile";
 
 export interface GenerateEmailFilesParams {
   files: CompiledFile[];
@@ -167,8 +168,19 @@ export function generateEmailFilesAndDependencies({
     }
   }
 
-  // 5. Update .env and .env.example
+  // 5. Update .env (real configured secrets or empty, never fake placeholders) and .env.example
+  const resolvedApiKey = resolveRuntimeEnvValue(apiKeyEnv).trim();
+  const resolvedWebhookSecret = resolveRuntimeEnvValue(webhookSecretEnv).trim();
+
   const envLines: string[] = [
+    "",
+    "# Resend Email & Mailbox",
+    `${apiKeyEnv}=${resolvedApiKey}`,
+    `${fromEmailEnv}=${defaultFromEmail}`,
+    `${webhookSecretEnv}=${resolvedWebhookSecret}`,
+    `${receivingDomainEnv}=${receivingDomain}`,
+  ];
+  const envExampleLines: string[] = [
     "",
     "# Resend Email & Mailbox",
     `${apiKeyEnv}=re_your_resend_api_key_here`,
@@ -177,5 +189,5 @@ export function generateEmailFilesAndDependencies({
     `${receivingDomainEnv}=${receivingDomain}`,
   ];
   appendEnvBlock(files, ".env", "dotenv", envLines);
-  appendEnvBlock(files, ".env.example", "dotenv", envLines);
+  appendEnvBlock(files, ".env.example", "dotenv", envExampleLines);
 }

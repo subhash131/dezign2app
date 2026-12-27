@@ -1,3 +1,4 @@
+import { hasAuthEmailNodeConnection } from "@workspace/canvas";
 import { KafkaTopic, MESSAGING_TYPES } from "@workspace/canvas/types";
 import { BackendCanvasState } from "../../types";
 import { resolveCascadeDeletedNodeIds } from "../../node/nodeEntitySync";
@@ -224,6 +225,21 @@ export function cleanupDeletedNodesState(
   const removedEdgeSet = new Set(removedEdgeIds);
   const nextEdges = currentState.edges.filter((e) => !removedEdgeSet.has(e.id));
 
+  // Clear stale emailPlugin on Auth nodes when their connected Email node was deleted
+  const finalNodes = nextNodes.map((n) => {
+    if (
+      n.type === "auth" &&
+      n.data?.emailPlugin &&
+      !hasAuthEmailNodeConnection(n.id, nextNodes, nextEdges)
+    ) {
+      return {
+        ...n,
+        data: { ...n.data, emailPlugin: undefined },
+      };
+    }
+    return n;
+  });
+
   // 7. Config sidebar reset
   let nextActiveConfigItem = currentState.activeConfigItem;
   if (nextActiveConfigItem) {
@@ -247,13 +263,13 @@ export function cleanupDeletedNodesState(
     return old && old !== ev;
   });
 
-  const changedNodes = nextNodes.filter((n) => {
+  const changedNodes = finalNodes.filter((n) => {
     const old = currentState.nodes.find((o) => o.id === n.id);
     return old && old !== n;
   });
 
   return {
-    nodes: nextNodes,
+    nodes: finalNodes,
     edges: nextEdges,
     endpoints: nextEndpoints,
     events: nextEvents,
