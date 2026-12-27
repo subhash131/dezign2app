@@ -1423,4 +1423,79 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     });
     expect(registeredMcpNames).toContain("audit_canvas_errors");
   });
+
+  it("attributes AuthNode email-auth errors to AuthNode and reports missing Auth redirect routes", async () => {
+    const authSnapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          nodeId: "auth-a1",
+          type: "auth",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Auth",
+            framework: "better_auth",
+            plugins: ["bearer", "jwt", "organization"],
+            providers: {
+              emailPassword: { enabled: true, requireVerification: true },
+            },
+            organization: {
+              enabled: true,
+              invitations: true,
+              invitationsConfig: { deliveryMethod: "email" },
+            },
+            redirects: {
+              signInPageUrl: "/signin",
+              signUpPageUrl: "/signup",
+              unauthorizedUrl: "/unauthorized",
+            },
+          },
+        },
+        {
+          nodeId: "email-very-long-id-12345",
+          type: "email",
+          position: { x: 300, y: 0 },
+          data: { label: "Email" },
+        },
+        {
+          nodeId: "page-signup",
+          type: "webPage",
+          position: { x: 600, y: 0 },
+          data: { label: "/signup", route: "/signup", zoneId: "public", accessType: "public" },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: authSnapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    const parsed = JSON.parse(
+      String(await auditCanvasErrorsTool.invoke({ nodeIds: ["auth-a1"] }, cfg)),
+    ) as {
+      ok: boolean;
+      totalErrors: number;
+      byNode: Array<{ nodeId: string; errors: string[] }>;
+    };
+
+    expect(parsed.ok).toBe(true);
+    expect(parsed.byNode.map((n) => n.nodeId)).toEqual(["auth-a1"]);
+    const authErrors = parsed.byNode[0]?.errors ?? [];
+    expect(authErrors.some((e) => e.includes("enables email-based auth"))).toBe(true);
+    expect(authErrors.some((e) => e.includes("missing redirect route(s)"))).toBe(true);
+    expect(authErrors.some((e) => e.includes("Sign-In Page (/signin)"))).toBe(true);
+    expect(authErrors.some((e) => e.includes("Unauthorized Redirect (/unauthorized)"))).toBe(true);
+    expect(authErrors.some((e) => e.includes("/signup"))).toBe(false);
+  });
 });
