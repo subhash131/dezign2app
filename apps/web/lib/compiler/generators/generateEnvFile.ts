@@ -27,7 +27,10 @@ import {
   INTER_SERVICE_PROTOCOL_GRPC,
 } from "@workspace/canvas";
 import { toEnvVarName, toServiceBaseUrlEnvName } from "../utils";
-import { serviceRequiresBetterAuthSecret } from "./routeGenerator/handlers/authResolver";
+import {
+  serviceRequiresBetterAuthSecret,
+  webAppRequiresBetterAuthSecret,
+} from "./routeGenerator/handlers/authResolver";
 
 export interface EnvVarEntry {
   name: string;
@@ -1056,6 +1059,20 @@ export function collectEnvSections(
     }
 
     if (appNode.type === "webApp") {
+      const hasBetterAuthFromPackage = Array.from(packageSectionsMap.values()).some((sec) =>
+        sec.vars.some((v) => v.name === "BETTER_AUTH_SECRET"),
+      );
+      if (
+        !ownVarNames.has("BETTER_AUTH_SECRET") &&
+        !hasBetterAuthFromPackage &&
+        webAppRequiresBetterAuthSecret(appNode, allNodes, allEdges)
+      ) {
+        appVars.push({
+          name: "BETTER_AUTH_SECRET",
+          description: "Better Auth secret key for session signing",
+          exampleValue: resolveEnvValue("BETTER_AUTH_SECRET", appNode),
+        });
+      }
       if (!ownVarNames.has("NEXT_PUBLIC_LOG_LEVEL")) {
         appVars.push({
           name: "NEXT_PUBLIC_LOG_LEVEL",

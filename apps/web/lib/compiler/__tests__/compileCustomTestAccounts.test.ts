@@ -280,4 +280,51 @@ describe("Custom Test Accounts Seeding Integration", () => {
     expect(authEnv.env).not.toContain("your_super_secret_key_change_in_production");
     expect(authEnv.envExample).toContain("BETTER_AUTH_SECRET=");
   });
+
+  it("automatically adds BETTER_AUTH_SECRET to Better Auth WebApp env defaults and generated .env without a hardcoded fallback", async () => {
+    const { getDefaultNodeEnvVars } = await import("@workspace/canvas");
+    const { webAppRequiresBetterAuthSecret, authNodeRequiresBetterAuthSecret } = await import(
+      "../generators/routeGenerator/handlers/authResolver"
+    );
+    const { generateEnvFilesForNode } = await import("../generators/generateEnvFile");
+
+    const authNode: BackendNode = {
+      id: "auth-1",
+      type: "auth",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Auth", framework: "better_auth" },
+    };
+    const webAppNode: BackendNode = {
+      id: "web-1",
+      type: "webApp",
+      position: { x: 300, y: 0 },
+      fractionalIndex: "a1",
+      data: { label: "WebApp", authNodeId: "auth-1", authMode: "better_auth" } as unknown as BackendNode["data"],
+    };
+    const publicWebApp: BackendNode = {
+      id: "web-2",
+      type: "webApp",
+      position: { x: 300, y: 200 },
+      fractionalIndex: "a2",
+      data: { label: "PublicWebApp", authMode: "none" } as unknown as BackendNode["data"],
+    };
+
+    expect(authNodeRequiresBetterAuthSecret(authNode)).toBe(true);
+    expect(webAppRequiresBetterAuthSecret(webAppNode, [authNode, webAppNode], [])).toBe(true);
+    expect(webAppRequiresBetterAuthSecret(publicWebApp, [authNode, publicWebApp], [])).toBe(false);
+
+    const webDefaults = getDefaultNodeEnvVars("webApp", {
+      ...webAppNode.data,
+      requiresBetterAuthSecret: true,
+    });
+    expect(webDefaults.some((v) => v.name === "BETTER_AUTH_SECRET")).toBe(true);
+
+    const webEnv = generateEnvFilesForNode(webAppNode, [authNode, webAppNode], []);
+    expect(webEnv.env).toContain("BETTER_AUTH_SECRET=");
+    expect(webEnv.envExample).toContain("BETTER_AUTH_SECRET=");
+
+    const publicWebEnv = generateEnvFilesForNode(publicWebApp, [authNode, publicWebApp], []);
+    expect(publicWebEnv.env).not.toContain("BETTER_AUTH_SECRET");
+  });
 });

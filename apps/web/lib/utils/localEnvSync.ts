@@ -1,5 +1,26 @@
 import { getElectronAPI } from "@/lib/electron";
 
+export const LOCAL_ENV_CHANGED_EVENT = "dezign2app:env-changed";
+
+function notifyLocalEnvChanged(key: string, value: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent(LOCAL_ENV_CHANGED_EVENT, { detail: { key, value } }),
+    );
+  } catch {}
+}
+
+/**
+ * Returns an error message when `BETTER_AUTH_SECRET` is required but empty, or `null` when configured.
+ */
+export function getBetterAuthSecretError(value: string | undefined | null): string | null {
+  if (!value || !value.trim()) {
+    return "BETTER_AUTH_SECRET is empty. Configure a secret key in Environment Variables.";
+  }
+  return null;
+}
+
 /**
  * Normalizes an environment variable name.
  * Strips leading 'process.env.' and non-alphanumeric/underscore chars.
@@ -116,6 +137,7 @@ export async function saveLocalEnvVariable(
     try {
       localStorage.setItem(`dezign2app_env_${cleanKey}`, value);
     } catch {}
+    notifyLocalEnvChanged(cleanKey, value);
   }
 
   const outputDir = getActiveProjectOutputDir(projectId);
@@ -223,6 +245,7 @@ export async function fetchLocalEnvVariable(
         const val = match[1].trim();
         if (typeof window !== "undefined") {
           localStorage.setItem(`dezign2app_env_${cleanKey}`, val);
+          notifyLocalEnvChanged(cleanKey, val);
         }
         return val;
       }
@@ -239,6 +262,7 @@ export async function fetchLocalEnvVariable(
         const data = await res.json();
         if (data.value !== undefined && data.value !== null && data.value !== "") {
           localStorage.setItem(`dezign2app_env_${cleanKey}`, data.value);
+          notifyLocalEnvChanged(cleanKey, data.value);
           return data.value;
         }
       }
@@ -287,6 +311,7 @@ export async function deleteLocalEnvVariable(
     try {
       localStorage.removeItem(`dezign2app_env_${cleanKey}`);
     } catch {}
+    notifyLocalEnvChanged(cleanKey, "");
   }
 
   const outputDir = getActiveProjectOutputDir(projectId);

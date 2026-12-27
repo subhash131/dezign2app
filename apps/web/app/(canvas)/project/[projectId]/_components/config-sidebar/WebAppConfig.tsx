@@ -26,7 +26,11 @@ import {
   Settings,
   Database,
   KeyRound,
+  AlertCircle,
 } from "lucide-react";
+import { webAppRequiresBetterAuthSecret } from "@/lib/compiler/generators/routeGenerator/handlers/authResolver";
+import { useLocalEnvValue } from "../hooks/useLocalEnvValue";
+import { getBetterAuthSecretError } from "@/lib/utils/localEnvSync";
 import { WebAppGlobalStoresTab } from "./WebAppGlobalStoresTab";
 import { StudioThemeSidebar } from "../../pages/[nodeId]/_components/studio/StudioThemeSidebar";
 import {
@@ -106,13 +110,42 @@ export const WebAppConfig = ({
     }
   }, [activeConfigItem?.nodeId, activeConfigItem?.initialTab, nodeId]);
 
-  // Auto-seed default env vars if missing
+  const requiresBetterAuthSecret = node
+    ? webAppRequiresBetterAuthSecret(node, allNodes, allEdges)
+    : false;
+  const betterAuthSecretVal = useLocalEnvValue("BETTER_AUTH_SECRET", id);
+  const missingSecretError = requiresBetterAuthSecret
+    ? getBetterAuthSecretError(betterAuthSecretVal)
+    : null;
+
+  // Auto-seed default env vars if missing, or sync BETTER_AUTH_SECRET when Better Auth is wired
   useEffect(() => {
-    if (node && node.data.envVars === undefined) {
-      const defaults = getDefaultNodeEnvVars("webApp", node.data);
+    if (!node) return;
+    if (node.data.envVars === undefined) {
+      const defaults = getDefaultNodeEnvVars("webApp", {
+        ...node.data,
+        requiresBetterAuthSecret,
+      });
       updateNode(nodeId, { data: { ...node.data, envVars: defaults } });
+    } else if (
+      requiresBetterAuthSecret &&
+      !node.data.envVars.some((v) => v.name === "BETTER_AUTH_SECRET")
+    ) {
+      updateNode(nodeId, {
+        data: {
+          ...node.data,
+          envVars: [
+            ...node.data.envVars,
+            {
+              id: "app-better-auth-secret",
+              name: "BETTER_AUTH_SECRET",
+              description: "Better Auth secret key for session signing",
+            },
+          ],
+        },
+      });
     }
-  }, [nodeId, node, updateNode]);
+  }, [nodeId, node, requiresBetterAuthSecret, updateNode]);
 
   if (!node) return null;
 
@@ -314,6 +347,9 @@ export const WebAppConfig = ({
               <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500/20 text-amber-500 font-mono font-bold">
                 {data.envVars!.length}
               </span>
+            )}
+            {missingSecretError && (
+              <AlertCircle className="w-3 h-3 text-destructive shrink-0" />
             )}
           </TabsTrigger>
         </TabsList>
@@ -606,14 +642,33 @@ export const WebAppConfig = ({
         </TabsContent>
 
         {/* Tab 4: Environment Variables */}
-        <TabsContent value="envvars" className="pt-2">
+        <TabsContent value="envvars" className="pt-2 space-y-3">
+          {missingSecretError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 p-2.5 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-xs"
+            >
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>{missingSecretError}</span>
+            </div>
+          )}
           <NodeEnvVarsSection
             mode="app"
             nodeId={nodeId}
             projectId={id}
             envVars={data.envVars ?? []}
-            defaultEnvVars={getDefaultNodeEnvVars("webApp", data)}
-            onLoadDefaults={() => updateData({ envVars: getDefaultNodeEnvVars("webApp", data) })}
+            defaultEnvVars={getDefaultNodeEnvVars("webApp", {
+              ...data,
+              requiresBetterAuthSecret,
+            })}
+            onLoadDefaults={() =>
+              updateData({
+                envVars: getDefaultNodeEnvVars("webApp", {
+                  ...data,
+                  requiresBetterAuthSecret,
+                }),
+              })
+            }
             onChange={(updated) => updateData({ envVars: updated })}
             onSaveSecretValue={(name, val) => {
               if (name === "PORT") {

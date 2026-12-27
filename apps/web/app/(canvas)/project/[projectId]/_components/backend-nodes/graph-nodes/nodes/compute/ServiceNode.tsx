@@ -30,6 +30,9 @@ import {
   INTER_SERVICE_PROTOCOL_HTTP,
 } from "@workspace/canvas";
 import { NodeEnvVarsSection } from "../ai-security/ExternalEnvVarsDrawer";
+import { serviceRequiresBetterAuthSecret } from "@/lib/compiler/generators/routeGenerator/handlers/authResolver";
+import { useLocalEnvValue } from "../../../../hooks/useLocalEnvValue";
+import { getBetterAuthSecretError } from "@/lib/utils/localEnvSync";
 import { createDefaultHealthEndpoint } from "@/lib/utils/healthCheckEndpoint";
 import { ServiceWebSocketList } from "./ServiceWebSocketList";
 import { ServiceWebRtcList } from "./ServiceWebRtcList";
@@ -213,6 +216,28 @@ export const ServiceNode = React.memo(({ id, data, selected }: NodeProps<Backend
   const hasPipelineError = useNodePipelineError(id);
   const allNodes = useBackendCanvasStore((s) => s.nodes);
   const allEdges = useBackendCanvasStore((s) => s.edges);
+  const serviceEndpoints = React.useMemo(
+    () => allEndpoints.filter((ep) => ep.nodeId === id),
+    [allEndpoints, id],
+  );
+  const thisServiceNode: BackendNode = allNodes.find((n) => n.id === id) || {
+    id,
+    type: "service",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
+    data,
+  };
+  const requiresBetterAuthSecret = serviceRequiresBetterAuthSecret(
+    thisServiceNode,
+    allNodes,
+    allEdges,
+    serviceEndpoints,
+    consumedEvents,
+  );
+  const betterAuthSecretVal = useLocalEnvValue("BETTER_AUTH_SECRET");
+  const missingSecretError = requiresBetterAuthSecret
+    ? getBetterAuthSecretError(betterAuthSecretVal)
+    : null;
   const pipelineIssues = React.useMemo(() => {
     if (!hasPipelineError) return [];
     const nodeEndpoints = allEndpoints.filter((ep) => ep.nodeId === id);
@@ -340,6 +365,25 @@ export const ServiceNode = React.memo(({ id, data, selected }: NodeProps<Backend
               ? `Pipeline error (${pipelineIssues.length}): ${pipelineIssues[0]}`
               : "Required pipeline field(s) not mapped"}
           </span>
+        </div>
+      )}
+
+      {/* Missing BETTER_AUTH_SECRET banner */}
+      {missingSecretError && (
+        <div
+          role="alert"
+          onClick={() =>
+            useBackendCanvasStore.getState().setActiveConfigItem({
+              type: "service",
+              id,
+              nodeId: id,
+            })
+          }
+          className="px-3 py-1.5 bg-destructive/10 border-b border-destructive/25 flex items-center gap-1.5 text-[10px] text-destructive font-medium leading-tight nodrag cursor-pointer hover:bg-destructive/15 transition-colors"
+          title="Click to configure BETTER_AUTH_SECRET in Environment Variables"
+        >
+          <AlertCircle size={12} className="shrink-0 text-destructive" />
+          <span className="truncate">{missingSecretError}</span>
         </div>
       )}
 

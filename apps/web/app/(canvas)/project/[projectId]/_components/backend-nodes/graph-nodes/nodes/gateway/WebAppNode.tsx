@@ -13,6 +13,7 @@ import {
   Layers,
   KeyRound,
   Palette,
+  AlertTriangle,
 } from "lucide-react";
 import { BackendNode } from "@/types/canvas";
 import { toast } from "sonner";
@@ -44,6 +45,9 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useShallow } from "zustand/react/shallow";
 import { NodeHeader } from "../../common";
 import { NodeEnvVarsSection } from "../ai-security/ExternalEnvVarsDrawer";
+import { webAppRequiresBetterAuthSecret } from "@/lib/compiler/generators/routeGenerator/handlers/authResolver";
+import { useLocalEnvValue } from "../../../../hooks/useLocalEnvValue";
+import { getBetterAuthSecretError } from "@/lib/utils/localEnvSync";
 import { toggleZoneHandLayout } from "./web-page";
 import {
   resolveStateStoreZoneGroups,
@@ -131,6 +135,7 @@ export const WebAppNode = React.memo(({
     connectedAuthNodeId,
     connectedPaymentsNodeId,
     connectedPaymentsLabel,
+    requiresBetterAuthSecret,
   } = useBackendCanvasStore(
     useShallow((s) => {
       const authNode =
@@ -163,7 +168,13 @@ export const WebAppNode = React.memo(({
         })() ||
         null;
 
-      const thisNode = s.nodes.find((n) => n.id === id) || { id, type: "webApp", data };
+      const thisNode: BackendNode = s.nodes.find((n) => n.id === id) || {
+        id,
+        type: "webApp",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data,
+      };
       const connectedPayments = findPaymentsNodesForWebApp(thisNode, s.nodes, s.edges);
       const firstPayments = connectedPayments[0] || null;
 
@@ -175,9 +186,14 @@ export const WebAppNode = React.memo(({
         connectedPaymentsLabel:
           (typeof firstPayments?.data?.label === "string" && firstPayments.data.label) ||
           "Creem",
+        requiresBetterAuthSecret: webAppRequiresBetterAuthSecret(thisNode, s.nodes, s.edges),
       };
     }),
   );
+  const betterAuthSecretVal = useLocalEnvValue("BETTER_AUTH_SECRET");
+  const missingSecretError = requiresBetterAuthSecret
+    ? getBetterAuthSecretError(betterAuthSecretVal)
+    : null;
 
   // User-defined zones or default zones
   const zones: WebAppZone[] = Array.isArray(data.zones) ? data.zones : DEFAULT_ZONES;
@@ -830,6 +846,25 @@ export const WebAppNode = React.memo(({
           </button>
         </div>
       </div>
+
+      {/* Missing BETTER_AUTH_SECRET banner */}
+      {missingSecretError && (
+        <div
+          role="alert"
+          onClick={() =>
+            setActiveConfigItem({
+              type: "webApp",
+              id,
+              nodeId: id,
+            })
+          }
+          className="px-3 py-1.5 bg-destructive/10 border-b border-destructive/25 flex items-center gap-1.5 text-[10px] text-destructive font-medium leading-tight nodrag cursor-pointer hover:bg-destructive/15 transition-colors"
+          title="Click to configure BETTER_AUTH_SECRET in Environment Variables"
+        >
+          <AlertTriangle size={12} className="shrink-0 text-destructive" />
+          <span className="truncate">{missingSecretError}</span>
+        </div>
+      )}
 
       {/* Dynamic Protection Sections Container */}
       <div className="p-2.5 flex flex-col gap-2 bg-muted/60 opacity-100 nodrag">

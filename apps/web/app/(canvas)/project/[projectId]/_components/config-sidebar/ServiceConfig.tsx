@@ -22,7 +22,10 @@ import {
   Package,
   Settings,
   KeyRound,
+  AlertCircle,
 } from "lucide-react";
+import { useLocalEnvValue } from "../hooks/useLocalEnvValue";
+import { getBetterAuthSecretError } from "@/lib/utils/localEnvSync";
 import { NodePackageManager } from "./NodePackageManager";
 import { NodeEnvVarsSection } from "./NodeEnvVarsSection";
 import { NodeDependencyItem, getDefaultNodeEnvVars } from "@workspace/canvas";
@@ -57,15 +60,38 @@ export const ServiceConfig: React.FC<ServiceConfigProps> = ({ id, nodeId }) => {
   const requiresBetterAuthSecret = node
     ? serviceRequiresBetterAuthSecret(node, allNodes, allEdges, nodeEndpoints, nodeConsumedEvents)
     : false;
+  const betterAuthSecretVal = useLocalEnvValue("BETTER_AUTH_SECRET", id);
+  const missingSecretError = requiresBetterAuthSecret
+    ? getBetterAuthSecretError(betterAuthSecretVal)
+    : null;
 
-  // Auto-seed default env vars if missing
+  // Auto-seed default env vars if missing, or add BETTER_AUTH_SECRET if required
   useEffect(() => {
-    if (!node || node.data.envVars !== undefined) return;
-    const defaults = getDefaultNodeEnvVars("service", {
-      ...node.data,
-      requiresBetterAuthSecret,
-    });
-    updateNode(nodeId, { data: { ...node.data, envVars: defaults } });
+    if (!node) return;
+    if (node.data.envVars === undefined) {
+      const defaults = getDefaultNodeEnvVars("service", {
+        ...node.data,
+        requiresBetterAuthSecret,
+      });
+      updateNode(nodeId, { data: { ...node.data, envVars: defaults } });
+    } else if (
+      requiresBetterAuthSecret &&
+      !node.data.envVars.some((v) => v.name === "BETTER_AUTH_SECRET")
+    ) {
+      updateNode(nodeId, {
+        data: {
+          ...node.data,
+          envVars: [
+            ...node.data.envVars,
+            {
+              id: "srv-better-auth-secret",
+              name: "BETTER_AUTH_SECRET",
+              description: "Better Auth secret key for HS256 JWT verification",
+            },
+          ],
+        },
+      });
+    }
   }, [node, nodeId, requiresBetterAuthSecret, updateNode]);
 
   if (!node) return null;
@@ -412,7 +438,16 @@ export const ServiceConfig: React.FC<ServiceConfigProps> = ({ id, nodeId }) => {
         </TabsContent>
 
         {/* Tab 3: Environment Variables */}
-        <TabsContent value="envvars" className="pt-3">
+        <TabsContent value="envvars" className="pt-3 space-y-3">
+          {missingSecretError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 p-2.5 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-xs"
+            >
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>{missingSecretError}</span>
+            </div>
+          )}
           <NodeEnvVarsSection
             mode="app"
             nodeId={nodeId}
