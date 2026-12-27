@@ -21,6 +21,7 @@ import {
   resolveApiRequestBindings,
   collectEventTargetRefs,
   buildEventTargetSnapshotCode,
+  buildEventTargetType,
 } from "../transformerStepResolver";
 import {
   partitionWebSocketEmitSteps,
@@ -45,10 +46,12 @@ import {
 import {
   partitionHookCallSteps,
   collectHookCallCallbacks,
+  collectHookCallbackTypeImports,
   buildHooksContextInterfaceField,
   buildHooksContextType,
   renderHookCallInvocationList,
   resolveHookCallRequirements,
+  type HookSetterValueTypeMap,
 } from "../hookCallStepResolver";
 
 function resolveActionLibImports(libraries?: string[]): string {
@@ -148,6 +151,7 @@ export function generateInteractiveFormEventTemplate({
   hasEndpointLink = false,
   eventHandlerConfig,
   secondaryApiCalls,
+  hookSetterTypes,
 }: {
   componentName: string;
   eventName: string;
@@ -168,6 +172,7 @@ export function generateInteractiveFormEventTemplate({
   hasEndpointLink?: boolean;
   eventHandlerConfig?: EventHandlerConfig;
   secondaryApiCalls?: SecondaryApiCallMeta[];
+  hookSetterTypes?: HookSetterValueTypeMap;
 }): string {
   const {
     mergedPathParams,
@@ -207,7 +212,7 @@ export function generateInteractiveFormEventTemplate({
   const authReqs = resolveAuthStepRequirements(filterAuthSteps(actionSteps));
 
   const { preHookSteps, postHookSteps } = partitionHookCallSteps(actionSteps, hasApiUrl);
-  const hookCallbacks = collectHookCallCallbacks(actionSteps);
+  const hookCallbacks = collectHookCallCallbacks(actionSteps, hookSetterTypes);
   const hookReqs = resolveHookCallRequirements(actionSteps);
   const hooksContextField = buildHooksContextInterfaceField(hookCallbacks);
   const hooksPropType = buildHooksContextType(hookCallbacks);
@@ -231,11 +236,17 @@ export function generateInteractiveFormEventTemplate({
     hasTriggerResult: false,
     payloadVar: "bodyFields",
   });
-  const preHookCode = renderHookCallInvocationList(preHookSteps, stepOutputMap, {
+  const preHookCode = renderHookCallInvocationList(
+    preHookSteps,
     stepOutputMap,
-    hasTriggerResult: false,
-    payloadVar: "bodyFields",
-  });
+    {
+      stepOutputMap,
+      hasTriggerResult: false,
+      payloadVar: "bodyFields",
+    },
+    "  ",
+    hookSetterTypes,
+  );
   const postAuthCode = renderAuthStepList(postAuthSteps, stepOutputMap, {
     hasTriggerResult: hasApiUrl,
     resDataVar: hasApiUrl ? "resData" : undefined,
@@ -258,12 +269,18 @@ export function generateInteractiveFormEventTemplate({
     resDataVar: hasApiUrl ? "resData" : undefined,
     payloadVar: "bodyFields",
   });
-  const postHookCode = renderHookCallInvocationList(postHookSteps, stepOutputMap, {
+  const postHookCode = renderHookCallInvocationList(
+    postHookSteps,
     stepOutputMap,
-    hasTriggerResult: hasApiUrl,
-    resDataVar: hasApiUrl ? "resData" : undefined,
-    payloadVar: "bodyFields",
-  });
+    {
+      stepOutputMap,
+      hasTriggerResult: hasApiUrl,
+      resDataVar: hasApiUrl ? "resData" : undefined,
+      payloadVar: "bodyFields",
+    },
+    "  ",
+    hookSetterTypes,
+  );
 
   const lastStep =
     postSteps.length > 0
@@ -400,8 +417,13 @@ export function generateInteractiveFormEventTemplate({
       : "";
 
   const eventTargetRefs = collectEventTargetRefs(actionSteps);
+  const eventTargetType = buildEventTargetType(eventTargetRefs, "  ");
   const eventTargetSnapshotCode = buildEventTargetSnapshotCode(eventTargetRefs);
   const handlerControls = buildEventHandlerControlLines(eventHandlerConfig, eventType);
+  const hookTypeImports = collectHookCallbackTypeImports(
+    hookCallbacks,
+    `${secondaryTypeImports}${typeDefs.join("\n\n")}`,
+  );
 
   const apiExecutingCode = hasApiUrl
     ? renderApiCallExecutingSteps(apiStep, stepOutputMap, {
@@ -425,7 +447,7 @@ import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@workspace
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Textarea } from "@workspace/ui/components/textarea";
-${libImports}${secondaryTypeImports}${typeDefs.join("\n\n")}
+${libImports}${secondaryTypeImports}${hookTypeImports}${typeDefs.join("\n\n")}
 ${fallbackResponseTypeDecl}${secondaryFallbackTypeDecls}export interface ${componentName}ActionContext {
   onTrigger?: ${componentName}Props["onTrigger"];
   router?: { push: (href: string) => void; replace?: (href: string) => void };
@@ -437,7 +459,7 @@ ${fallbackResponseTypeDecl}${secondaryFallbackTypeDecls}export interface ${compo
   headers?: Record<string, string>;
   bodyFields?: Record<string, string | number | boolean | null | undefined>;
   rawJsonBody?: string;
-  eventTarget?: Record<string, string | number | boolean | null | undefined>;
+  eventTarget?: ${eventTargetType};
 ${hooksContextField}}
 
 export async function handle${componentName}(ctx: ${componentName}ActionContext = {}) {

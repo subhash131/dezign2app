@@ -5,6 +5,8 @@ import {
   type SourceResolutionContext,
 } from "./transformerStepResolver";
 
+export type HookSetterValueTypeMap = ReadonlyMap<string, string>;
+
 export interface HookCallCallbackDescriptor {
   key: string;
   mode: "setter" | "dispatch" | "call";
@@ -73,7 +75,14 @@ export function resolveHookCallCallbackKey(step: FrontendActionStepDraft): {
   return { key: hookName, mode: "call" };
 }
 
-function inferHookSetterValueType(step: FrontendActionStepDraft): string {
+function inferHookSetterValueType(
+  step: FrontendActionStepDraft,
+  setterValueTypes?: HookSetterValueTypeMap,
+): string {
+  const { key } = resolveHookCallCallbackKey(step);
+  const declaredType = setterValueTypes?.get(key);
+  if (declaredType) return declaredType;
+
   const src = step.hookValueSource;
   if (!src) return "string | number | boolean | null | undefined";
   if (src.kind === "literal") {
@@ -84,26 +93,25 @@ function inferHookSetterValueType(step: FrontendActionStepDraft): string {
   }
   if (src.kind === "event_target") {
     const prop = (src.propPath || "").trim();
-    if (prop === "checked") return "boolean | undefined";
-    if (
-      prop === "value" ||
-      prop === "id" ||
-      prop === "textContent" ||
-      prop === "key" ||
-      prop === "code" ||
-      prop.startsWith("dataset.") ||
-      prop.startsWith("aria-") ||
-      prop.startsWith("formData.") ||
-      /files\[\d+\]\.name/.test(prop)
-    ) {
-      return "string | undefined";
-    }
+    if (prop === "checked") return "boolean";
+    return "string";
+  }
+  if (
+    src.kind === "query_param" ||
+    src.kind === "route_param" ||
+    src.kind === "cookie" ||
+    src.kind === "auth_token" ||
+    src.kind === "local_storage" ||
+    src.kind === "session_storage"
+  ) {
+    return "string";
   }
   return "string | number | boolean | null | undefined";
 }
 
 export function collectHookCallCallbacks(
   actionSteps?: FrontendActionStepDraft[],
+  setterValueTypes?: HookSetterValueTypeMap,
 ): HookCallCallbackDescriptor[] {
   const seen = new Set<string>();
   const result: HookCallCallbackDescriptor[] = [];
@@ -115,7 +123,7 @@ export function collectHookCallCallbacks(
 
     const tsType =
       mode === "setter"
-        ? `(value: ${inferHookSetterValueType(step)}) => void`
+        ? `(value: ${inferHookSetterValueType(step, setterValueTypes)}) => void`
         : mode === "dispatch"
           ? "(action: { type: string; payload?: string | number | boolean | null | object }) => void"
           : "(...args: (string | number | boolean | null | undefined | object)[]) => string | number | boolean | null | undefined | object | void";
@@ -124,6 +132,47 @@ export function collectHookCallCallbacks(
   }
 
   return result;
+}
+
+const BUILTIN_TS_TYPE_NAMES = new Set([
+  "string",
+  "number",
+  "boolean",
+  "null",
+  "undefined",
+  "void",
+  "never",
+  "object",
+  "symbol",
+  "bigint",
+  "Record",
+  "Array",
+  "Promise",
+  "Set",
+  "Map",
+  "Date",
+  "Partial",
+  "Required",
+  "Readonly",
+  "Pick",
+  "Omit",
+]);
+
+export function collectHookCallbackTypeImports(
+  callbacks: HookCallCallbackDescriptor[],
+  existingSource: string = "",
+): string {
+  const names = new Set<string>();
+  for (const cb of callbacks) {
+    const matches = cb.tsType.match(/\b[A-Z][A-Za-z0-9_$]*\b/g) || [];
+    for (const ident of matches) {
+      if (BUILTIN_TS_TYPE_NAMES.has(ident)) continue;
+      if (new RegExp(`\\b${ident}\\b`).test(existingSource)) continue;
+      names.add(ident);
+    }
+  }
+  if (names.size === 0) return "";
+  return `import type { ${Array.from(names).sort().join(", ")} } from "@workspace/types";\n`;
 }
 
 export function buildHooksContextType(
@@ -147,14 +196,136 @@ export function renderHookCallInvocation(
   stepOutputMap: Map<string, string>,
   ctx: SourceResolutionContext,
   indent: string = "  ",
+  setterValueTypes?: HookSetterValueTypeMap,
 ): string {
   const { key, mode } = resolveHookCallCallbackKey(step);
 
   if (mode === "setter") {
-    const valExpr = step.hookValueSource
-      ? resolveFieldSourceExpression(step.hookValueSource, ctx)
-      : "undefined";
-    return `${indent}ctx.hooks?.${key}?.(${valExpr});\n`;
+    const targetType = inferHookSetterValueType(step, setterValueTypes);
+    const src = step.hookValueSource;
+
+    if (!src) {
+      if (targetType === "boolean") return `${indent}ctx.hooks?.${key}?.(false);\n`;
+      if (targetType === "number") return `${indent}ctx.hooks?.${key}?.(0);\n`;
+      if (targetType === "string") return `${indent}ctx.hooks?.${key}?.("");\n`;
+      return `${indent}ctx.hooks?.${key}?.(undefined);\n`;
+    }
+
+    if (src.kind === "literal") {
+      const raw = String(src.value ?? "").trim();
+      if (targetType === "boolean") {
+        return `${indent}ctx.hooks?.${key}?.(${raw.toLowerCase() === "true"});\n`;
+      }
+      if (targetType === "number") {
+        const num = Number(raw);
+        return `${indent}ctx.hooks?.${key}?.(${raw !== "" && Number.isFinite(num) ? num : 0});\n`;
+      }
+      if (targetType.endsWith("[]") && raw === "[]") {
+        return `${indent}ctx.hooks?.${key}?.([]);\n`;
+      }
+      if (targetType.startsWith("Record<") && raw === "{}") {
+        return `${indent}ctx.hooks?.${key}?.({});\n`;
+      }
+      if (raw === "null" && targetType.includes("null")) {
+        return `${indent}ctx.hooks?.${key}?.(null);\n`;
+      }
+      return `${indent}ctx.hooks?.${key}?.(${JSON.stringify(src.value ?? "")});\n`;
+    }
+
+    const valExpr = resolveFieldSourceExpression(src, ctx);
+
+    if (targetType === "string") {
+      if (
+        src.kind === "query_param" ||
+        src.kind === "cookie" ||
+        src.kind === "auth_token"
+      ) {
+        return `${indent}ctx.hooks?.${key}?.(${valExpr});\n`;
+      }
+      if (
+        src.kind === "state_var" ||
+        src.kind === "prev_response" ||
+        src.kind === "realtime_payload"
+      ) {
+        return (
+          `${indent}{\n` +
+          `${indent}  const _hookVal = ${valExpr};\n` +
+          `${indent}  if (typeof _hookVal === "string") {\n` +
+          `${indent}    ctx.hooks?.${key}?.(_hookVal);\n` +
+          `${indent}  } else if (typeof _hookVal === "number" || typeof _hookVal === "boolean") {\n` +
+          `${indent}    ctx.hooks?.${key}?.(String(_hookVal));\n` +
+          `${indent}  }\n` +
+          `${indent}}\n`
+        );
+      }
+      return (
+        `${indent}{\n` +
+        `${indent}  const _hookVal = ${valExpr};\n` +
+        `${indent}  if (typeof _hookVal === "string") {\n` +
+        `${indent}    ctx.hooks?.${key}?.(_hookVal);\n` +
+        `${indent}  }\n` +
+        `${indent}}\n`
+      );
+    }
+
+    if (targetType === "boolean") {
+      return (
+        `${indent}{\n` +
+        `${indent}  const _hookVal = ${valExpr};\n` +
+        `${indent}  if (typeof _hookVal === "boolean") {\n` +
+        `${indent}    ctx.hooks?.${key}?.(_hookVal);\n` +
+        `${indent}  } else if (typeof _hookVal === "string") {\n` +
+        `${indent}    ctx.hooks?.${key}?.(_hookVal === "true");\n` +
+        `${indent}  }\n` +
+        `${indent}}\n`
+      );
+    }
+
+    if (targetType === "number") {
+      return (
+        `${indent}{\n` +
+        `${indent}  const _hookVal = ${valExpr};\n` +
+        `${indent}  if (typeof _hookVal === "number") {\n` +
+        `${indent}    ctx.hooks?.${key}?.(_hookVal);\n` +
+        `${indent}  } else if (typeof _hookVal === "string" && _hookVal.trim() !== "" && !Number.isNaN(Number(_hookVal))) {\n` +
+        `${indent}    ctx.hooks?.${key}?.(Number(_hookVal));\n` +
+        `${indent}  }\n` +
+        `${indent}}\n`
+      );
+    }
+
+    if (targetType === "string[]") {
+      return (
+        `${indent}{\n` +
+        `${indent}  const _hookVal = ${valExpr};\n` +
+        `${indent}  if (Array.isArray(_hookVal) && _hookVal.every((_item): _item is string => typeof _item === "string")) {\n` +
+        `${indent}    ctx.hooks?.${key}?.(_hookVal);\n` +
+        `${indent}  }\n` +
+        `${indent}}\n`
+      );
+    }
+
+    if (targetType === "string | number | boolean | null | undefined") {
+      if (src.kind === "route_param") {
+        return (
+          `${indent}{\n` +
+          `${indent}  const _hookVal = ${valExpr};\n` +
+          `${indent}  ctx.hooks?.${key}?.(Array.isArray(_hookVal) ? _hookVal.join("/") : _hookVal);\n` +
+          `${indent}}\n`
+        );
+      }
+      return `${indent}ctx.hooks?.${key}?.(${valExpr});\n`;
+    }
+
+    const allowsNull = targetType.includes("null");
+    return (
+      `${indent}{\n` +
+      `${indent}  const _hookVal = ${valExpr};\n` +
+      `${indent}  if (_hookVal !== undefined${allowsNull ? "" : " && _hookVal !== null"}) {\n` +
+      `${indent}    ctx.hooks?.${key}?.(_hookVal);\n` +
+      `${indent}  }\n` +
+      `${indent}}\n`
+    );
   }
 
   if (mode === "dispatch") {
@@ -188,9 +359,10 @@ export function renderHookCallInvocationList(
   stepOutputMap: Map<string, string>,
   ctx: SourceResolutionContext,
   indent: string = "  ",
+  setterValueTypes?: HookSetterValueTypeMap,
 ): string {
   return steps
-    .map((s) => renderHookCallInvocation(s, stepOutputMap, ctx, indent))
+    .map((s) => renderHookCallInvocation(s, stepOutputMap, ctx, indent, setterValueTypes))
     .join("");
 }
 
