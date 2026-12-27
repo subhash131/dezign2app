@@ -1672,7 +1672,25 @@ export const auditCanvasErrorsTool = tool(
           continue;
         }
 
-        const matchedId = nodeIdsSorted.find((id) => w.includes(`"${id}"`) || w.includes(`\`${id}\``) || w.includes(id));
+        // Attribute the warning to the first (subject) node ID mentioned in the message,
+        // breaking ties by longest ID to avoid prefix collisions.
+        let matchedId: string | undefined;
+        let earliestIdx = Infinity;
+        for (const id of nodeIdsSorted) {
+          const quotedIdx = w.indexOf(`"${id}"`);
+          const tickIdx = w.indexOf(`\`${id}\``);
+          const rawIdx = w.indexOf(id);
+          const idx =
+            quotedIdx >= 0
+              ? quotedIdx
+              : tickIdx >= 0
+                ? tickIdx
+                : rawIdx;
+          if (idx >= 0 && (idx < earliestIdx || (idx === earliestIdx && (!matchedId || id.length > matchedId.length)))) {
+            earliestIdx = idx;
+            matchedId = id;
+          }
+        }
         if (matchedId) {
           addNodeError(matchedId, w);
         } else if (!filterByNode && allowedCategories.has("architecture_wiring")) {
