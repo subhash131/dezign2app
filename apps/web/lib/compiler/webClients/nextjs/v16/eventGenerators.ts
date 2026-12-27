@@ -12,6 +12,7 @@ import {
   StorageUploadConfig,
   type SecondaryApiCallMeta,
 } from "./event-generators";
+import type { HookSetterValueTypeMap } from "./event-generators/hookCallStepResolver";
 
 export type { EventComponentMeta };
 export { METHOD_BADGE_CLASSES };
@@ -75,6 +76,7 @@ export function generateEventComponent(
   serviceName?: string,
   storageConfig?: StorageUploadConfig,
   secondaryApiCalls?: SecondaryApiCallMeta[],
+  hookSetterTypes?: HookSetterValueTypeMap,
 ): string {
   // 1. Navigation Event (pure navigation without transformers or other active steps)
   const navStep = Array.isArray(eventItem?.actionSteps)
@@ -213,6 +215,7 @@ export function generateEventComponent(
       queryParamBindings: effectiveQueryParamBindings,
       hasEndpointLink: Boolean(endpointLink),
       secondaryApiCalls,
+      hookSetterTypes,
     });
   }
 
@@ -237,6 +240,7 @@ export function generateEventComponent(
     hasEndpointLink: Boolean(endpointLink),
     eventHandlerConfig: eventItem?.eventHandlerConfig,
     secondaryApiCalls,
+    hookSetterTypes,
   });
 }
 

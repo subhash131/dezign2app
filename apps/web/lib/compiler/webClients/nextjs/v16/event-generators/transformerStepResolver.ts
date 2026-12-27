@@ -125,6 +125,28 @@ export function collectEventTargetRefs(
 }
 
 /**
+ * Generates a concrete per-property TypeScript object type for the referenced
+ * `event_target` fields (avoiding loose `Record<string, ...>` widening).
+ */
+export function buildEventTargetType(
+  refs: EventTargetRefEntry[],
+  indent = "  ",
+): string {
+  if (refs.length === 0) {
+    return "Record<string, string | number | boolean | null | undefined>";
+  }
+  const fields = refs.map((r) => {
+    const fieldType =
+      r.targetRef !== "event" && r.propPath === "checked" ? "boolean" : "string";
+    return `${JSON.stringify(r.key)}?: ${fieldType};`;
+  });
+  if (fields.length === 1) {
+    return `{ ${fields[0]} }`;
+  }
+  return `{\n${fields.map((f) => `${indent}  ${f}`).join("\n")}\n${indent}}`;
+}
+
+/**
  * Generates synchronous snapshot capture code for all referenced `event_target` values
  * before any async work or debounce runs.
  */
@@ -142,11 +164,21 @@ export function buildEventTargetSnapshotCode(
       `${indent}const _formData = e.currentTarget instanceof HTMLFormElement ? new FormData(e.currentTarget) : undefined;`,
     );
   }
-  lines.push(`${indent}const eventTarget: Record<string, string | number | boolean | null | undefined> = {`);
+  const formDataVars = new Map<string, string>();
+  let formDataIdx = 0;
   for (const r of refs) {
     if (r.targetRef !== "event" && r.propPath.startsWith("formData.")) {
       const field = r.propPath.slice("formData.".length);
-      lines.push(`${indent}  ${JSON.stringify(r.key)}: _formData?.get(${JSON.stringify(field)}) instanceof File ? undefined : (_formData?.get(${JSON.stringify(field)}) ?? ""),`);
+      const varName = `_fd${formDataIdx++}`;
+      formDataVars.set(r.key, varName);
+      lines.push(`${indent}const ${varName} = _formData?.get(${JSON.stringify(field)});`);
+    }
+  }
+  lines.push(`${indent}const eventTarget: ${buildEventTargetType(refs, indent)} = {`);
+  for (const r of refs) {
+    if (r.targetRef !== "event" && r.propPath.startsWith("formData.")) {
+      const varName = formDataVars.get(r.key) || "_fd0";
+      lines.push(`${indent}  ${JSON.stringify(r.key)}: typeof ${varName} === "string" ? ${varName} : (${varName} === null ? "" : undefined),`);
     } else if (r.targetRef === "event") {
       if (r.propPath === "key" || r.propPath === "code") {
         lines.push(
@@ -359,7 +391,8 @@ export function resolveFieldSourceExpression(
       return `routeParams?.["${source.paramName}"]`;
     }
     case "query_param": {
-      return `(routeSearchParams?.get("${source.paramName}") ?? "")`;
+      const paramKey = JSON.stringify(source.paramName);
+      return `(routeSearchParams instanceof URLSearchParams ? (routeSearchParams.get(${paramKey}) ?? "") : (typeof routeSearchParams?.[${paramKey}] === "string" ? routeSearchParams[${paramKey}] : ""))`;
     }
     case "event_target": {
       const ref = source.targetRef || "currentTarget";

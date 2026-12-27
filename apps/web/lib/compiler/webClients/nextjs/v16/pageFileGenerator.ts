@@ -10,8 +10,11 @@ import { Endpoint, FrontendActionStepDraft, HookItem, UIEventItem, PageSection, 
 import {
   type CompiledFrontendResult,
   generateHookDeclarationLines,
+  resolveUseStateSetterName,
+  resolveUseStateValueType,
   sortHooksByEmissionOrder,
 } from "../../../compileFrontendHelpers";
+import type { HookSetterValueTypeMap } from "./event-generators/hookCallStepResolver";
 import { PageInfo } from "./types";
 import { resolveLinkedEndpoint, resolveActionStepEndpointLink, resolveEndpointById, resolvePageRefLink } from "./endpointResolver";
 import { labelToSlug, slugToComponentName } from "./slugUtils";
@@ -64,7 +67,7 @@ import {
   STANDARD_TS_TYPES,
   toPascalCase as toStorePascalCase,
 } from "./storeGenerators";
-import { deriveRouteFileName, toPascalCase, toPascalServiceName } from "../../../utils";
+import { deriveRouteFileName, toPascalCase, toPascalServiceName, toVarName } from "../../../utils";
 import { compileStudioTreeToFiles } from "./studioTreeCompiler";
 import { resolveEventTiming } from "./eventTiming";
 
@@ -101,6 +104,95 @@ function collectCustomHookTypeImports(hooks: HookItem[]): string[] {
     }
   }
   return Array.from(customTypes).sort();
+}
+
+function collectSectionProviderHookIds(sec: PageSection): string[] {
+  const ids: string[] = [];
+  (sec.hookRefs || []).forEach((ref) => {
+    if (ref.hookId) ids.push(ref.hookId);
+  });
+  (sec.stateObjects || []).forEach((st) => {
+    if (st.hookId) ids.push(st.hookId);
+  });
+  (sec.actions || []).forEach((act) => {
+    (act.actionSteps || []).forEach((step) => {
+      if (step.type === "hook_call" && typeof step.hookId === "string") {
+        ids.push(step.hookId);
+      }
+    });
+  });
+  return ids;
+}
+
+function collectHookSetterValueTypes(
+  hooks: HookItem[],
+  states: Array<{ name?: string; type?: string }> = [],
+  stateObjects: Array<{ name?: string; type?: string; storeName?: string; sourceType?: string; hookId?: string }> = [],
+  providerHookIds: string[] = [],
+  compiledFrontend?: CompiledFrontendResult,
+  baseTypes?: HookSetterValueTypeMap,
+): Map<string, string> {
+  const map = new Map<string, string>(baseTypes);
+  const mapSimpleStateType = (type?: string): string => {
+    switch (type) {
+      case "string":
+        return "string";
+      case "number":
+        return "number";
+      case "boolean":
+        return "boolean";
+      case "array":
+        return "unknown[]";
+      case "object":
+        return "Record<string, unknown>";
+      default:
+        return "unknown";
+    }
+  };
+  if (compiledFrontend) {
+    for (const hookId of providerHookIds) {
+      const providerMeta = compiledFrontend.providersByHookId.get(hookId);
+      if (!providerMeta) continue;
+      for (const exp of providerMeta.exports) {
+        const match = exp.tsType.match(/^React\.Dispatch<React\.SetStateAction<(.+)>>$/);
+        if (match?.[1]) {
+          map.set(exp.name, match[1]);
+        }
+      }
+    }
+  }
+  for (const st of states) {
+    const name = st.name?.trim();
+    if (!name) continue;
+    const setter = `set${toPascalCase(toVarName(name))}`;
+    if (!map.has(setter)) {
+      map.set(setter, mapSimpleStateType(st.type));
+    }
+  }
+  for (const st of stateObjects) {
+    if (st.storeName || st.sourceType === "hook" || st.hookId) continue;
+    const name = st.name?.trim();
+    if (!name) continue;
+    const setter = `set${toPascalCase(toVarName(name))}`;
+    if (!map.has(setter)) {
+      map.set(setter, mapSimpleStateType(st.type));
+    }
+  }
+  for (const h of hooks) {
+    if (h.hookType !== "useState") continue;
+    const tsType = resolveUseStateValueType(h);
+    const setter = resolveUseStateSetterName(h);
+    map.set(setter, tsType);
+    const rawSetter = h.setterName?.trim() ? toVarName(h.setterName.trim()) : "";
+    if (rawSetter && !map.has(rawSetter)) {
+      map.set(rawSetter, tsType);
+    }
+    const rawDerivedSetter = `set${toPascalCase(toVarName(h.name || "hookValue"))}`;
+    if (!map.has(rawDerivedSetter)) {
+      map.set(rawDerivedSetter, tsType);
+    }
+  }
+  return map;
 }
 
 export interface GeneratePageAndComponentFilesParams {
@@ -1082,6 +1174,38 @@ export function generatePageAndComponentFiles({
 
     const sectionsMeta: SectionMeta[] = [];
     const pageUnmountHandlers: PageUnmountHandlerCall[] = [];
+    const pageLocalHooks: HookItem[] = Array.isArray(node.data?.localHooks)
+      ? sortHooksByEmissionOrder(node.data.localHooks)
+      : [];
+    const pageProviderHookIds = allEdges
+      .filter(
+        (e) =>
+          e.target === node.id &&
+          e.type === "hook-reference" &&
+          !(typeof e.targetHandle === "string" && e.targetHandle.startsWith(SECTION_HOOK_IN_HANDLE_PREFIX)),
+      )
+      .map((e) => (typeof e.data?.hookId === "string" ? e.data.hookId : ""))
+      .filter(Boolean);
+    const pageSetterTypes = collectHookSetterValueTypes(
+      pageLocalHooks,
+      [],
+      [],
+      pageProviderHookIds,
+      compiledFrontend,
+    );
+    const hasUnifiedStudioTree = Boolean(
+      node.data?.studioSchemaVersion === 2 && node.data?.studioRoot,
+    );
+    const unifiedSetterTypes = hasUnifiedStudioTree
+      ? collectHookSetterValueTypes(
+          normalizedSections.flatMap((s) => (Array.isArray(s.localHooks) ? s.localHooks : [])),
+          normalizedSections.flatMap((s) => s.states || []),
+          normalizedSections.flatMap((s) => s.stateObjects || []),
+          normalizedSections.flatMap((s) => collectSectionProviderHookIds(s)),
+          compiledFrontend,
+          pageSetterTypes,
+        )
+      : pageSetterTypes;
 
     const compileLifecycleActionModule = (
       act: UIEventItem,
@@ -1090,6 +1214,7 @@ export function generatePageAndComponentFiles({
       baseHandlerName: string,
       outputDir: string,
       secFolderForImport: string,
+      hookSetterTypes?: HookSetterValueTypeMap,
     ) => {
       const target = resolveActionExecutionTarget(act, eventType);
       if (!target.hasExecutableStepsOrEndpoint) {
@@ -1140,6 +1265,7 @@ export function generatePageAndComponentFiles({
         pathParamBindings: act.pathParamBindings,
         queryParamBindings: act.queryParamBindings,
         hasEndpointLink: Boolean(target.link?.endpoint),
+        hookSetterTypes,
       });
 
       if (
@@ -1172,6 +1298,7 @@ export function generatePageAndComponentFiles({
       baseHandlerName: string,
       outputDir: string,
       secFolderForImport: string,
+      hookSetterTypes?: HookSetterValueTypeMap,
     ) =>
       compileLifecycleActionModule(
         act,
@@ -1180,6 +1307,7 @@ export function generatePageAndComponentFiles({
         baseHandlerName,
         outputDir,
         secFolderForImport,
+        hookSetterTypes,
       );
 
     // Compile page-level Unmount Functions configured directly on WebPageNode.data.unmountCleanup.actionSteps
@@ -1205,15 +1333,13 @@ export function generatePageAndComponentFiles({
         "PageUnmountCleanupAction",
         baseComponentsDir,
         "",
+        unifiedSetterTypes,
       );
       if (compiledPageUnmount) {
         pageUnmountHandlers.push(compiledPageUnmount);
       }
     }
 
-    const hasUnifiedStudioTree = Boolean(
-      node.data?.studioSchemaVersion === 2 && node.data?.studioRoot,
-    );
     const unifiedActionMetas: EventComponentMeta[] = [];
     const unifiedUnmountHooks: SectionUnmountHook[] = [];
     const unifiedUnmountInlineStatements: string[] = [];
@@ -1232,6 +1358,16 @@ export function generatePageAndComponentFiles({
       const secCompName = baseComp.endsWith("Section") ? baseComp : `${baseComp}Section`;
       const sectionImportFolder = hasUnifiedStudioTree ? "studio" : secFolder;
       const sectionDir = `${baseComponentsDir}/${sectionImportFolder}`;
+      const secSetterTypes = hasUnifiedStudioTree
+        ? unifiedSetterTypes
+        : collectHookSetterValueTypes(
+            Array.isArray(sec.localHooks) ? sec.localHooks : [],
+            sec.states || [],
+            sec.stateObjects || [],
+            collectSectionProviderHookIds(sec),
+            compiledFrontend,
+            pageSetterTypes,
+          );
 
       const secActionMetas: EventComponentMeta[] = [];
       const usedSectionHandlerFiles = new Set<string>();
@@ -1573,6 +1709,7 @@ export function generatePageAndComponentFiles({
           link?.serviceName || link?.targetNodeName,
           storageConfig,
           secondaryApiCalls.length > 0 ? secondaryApiCalls : undefined,
+          secSetterTypes,
         );
         if (actionComponentCode.includes("@workspace/transformers")) {
           hasTransformers = true;
@@ -1630,6 +1767,7 @@ export function generatePageAndComponentFiles({
           baseHandlerName,
           sectionDir,
           sectionImportFolder,
+          secSetterTypes,
         );
         if (!compiledHandler) return;
 
@@ -2015,6 +2153,7 @@ export function generatePageAndComponentFiles({
           baseHandlerName,
           baseComponentsDir,
           "",
+          unifiedSetterTypes,
         );
         if (compiled) {
           const importPath = isNestedClientView
@@ -2070,9 +2209,6 @@ export function generatePageAndComponentFiles({
     );
 
     // Page-level localHooks + hook-reference edges targeting this page
-    const pageLocalHooks: HookItem[] = Array.isArray(node.data?.localHooks)
-      ? sortHooksByEmissionOrder(node.data.localHooks)
-      : [];
     const pageHookImports: string[] = [];
     const pageHookReactImports: string[] = [];
     const pageHookReactDomImports: string[] = [];

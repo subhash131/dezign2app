@@ -41,9 +41,11 @@ import {
 import {
   partitionHookCallSteps,
   collectHookCallCallbacks,
+  collectHookCallbackTypeImports,
   buildHooksContextInterfaceField,
   renderHookCallInvocationList,
   resolveHookCallRequirements,
+  type HookSetterValueTypeMap,
 } from "../hookCallStepResolver";
 
 export interface LifecycleHandlerTemplateInput {
@@ -64,6 +66,7 @@ export interface LifecycleHandlerTemplateInput {
   pathParamBindings?: NavigationPathParamBinding[];
   queryParamBindings?: NavigationQueryParamBinding[];
   hasEndpointLink?: boolean;
+  hookSetterTypes?: HookSetterValueTypeMap;
 }
 
 export interface LifecycleHandlerTemplateResult {
@@ -145,6 +148,7 @@ export function generateLifecycleHandlerTemplate({
   pathParamBindings,
   queryParamBindings,
   hasEndpointLink = false,
+  hookSetterTypes,
 }: LifecycleHandlerTemplateInput): LifecycleHandlerTemplateResult {
   const libImports = resolveActionLibImports(libraries);
   const hasApiUrl = Boolean(url && url.trim() && url !== "#");
@@ -188,9 +192,13 @@ export function generateLifecycleHandlerTemplate({
     actionSteps,
     hasApiUrl,
   );
-  const hookCallbacks = collectHookCallCallbacks(actionSteps);
+  const hookCallbacks = collectHookCallCallbacks(actionSteps, hookSetterTypes);
   const hookReqs = resolveHookCallRequirements(actionSteps);
   const hooksContextField = buildHooksContextInterfaceField(hookCallbacks);
+  const hookTypeImports = collectHookCallbackTypeImports(
+    hookCallbacks,
+    typeDefs.join("\n\n"),
+  );
 
   const stepOutputMap = new Map<string, string>();
   const preAuthCode = renderAuthStepList(preAuthSteps, stepOutputMap, {
@@ -240,6 +248,7 @@ export function generateLifecycleHandlerTemplate({
       payloadVar: "bodyFields",
     },
     "  ",
+    hookSetterTypes,
   );
 
   const apiStep = Array.isArray(actionSteps)
@@ -322,6 +331,7 @@ export function generateLifecycleHandlerTemplate({
       resDataVar: hasApiUrl ? "resData" : undefined,
     },
     "  ",
+    hookSetterTypes,
   );
 
   const navResult = renderActionStepNavigation(navStep, targetRoute, stepOutputMap, {
@@ -451,7 +461,7 @@ export function generateLifecycleHandlerTemplate({
 
   const code = `"use client";
 
-${storeImports}${transformerImportLines}${authImports.importStatement}${toastImportLine}${libImports}${hasApiUrl ? `import { executeApiAction } from "@/lib/api-client";\n` : ""}
+${storeImports}${transformerImportLines}${authImports.importStatement}${toastImportLine}${libImports}${hasApiUrl ? `import { executeApiAction } from "@/lib/api-client";\n` : ""}${hookTypeImports}
 ${typeDefs.join("\n\n")}${typeDefs.length > 0 ? "\n\n" : ""}${fallbackResponseTypeDecl}export interface ${componentName}ActionContext {
   router?: { push: (href: string) => void; replace?: (href: string) => void };
   routeParams?: Record<string, string | string[] | undefined>;

@@ -193,6 +193,23 @@ function inferTypeFromInitialValue(initialValue?: string): string {
   return "string | number | boolean | null";
 }
 
+export function resolveUseStateValueType(hook: HookItem): string {
+  return hook.valueType
+    ? mapTypeToTs(hook.valueType)
+    : inferTypeFromInitialValue(hook.initialValue);
+}
+
+export function resolveUseStateSetterName(hook: HookItem): string {
+  const rawVarName = toVarName(hook.name || "hookValue");
+  const varName = sanitizeStateVarName(hook.name, "value");
+  const pascal = toPascalCase(varName);
+  const rawSetter = hook.setterName?.trim() ? toVarName(hook.setterName.trim()) : "";
+  const rawDerivedSetter = `set${toPascalCase(rawVarName)}`;
+  return rawSetter && (varName === rawVarName || rawSetter !== rawDerivedSetter)
+    ? rawSetter
+    : `set${pascal}`;
+}
+
 function mapTypeToTs(type?: string): string {
   const t = (type || "string").trim();
   const lower = t.toLowerCase();
@@ -433,15 +450,8 @@ export function generateHookDeclarationLines(
   switch (hook.hookType) {
     case "useState": {
       reactImports.add("useState");
-      const rawSetter = hook.setterName?.trim() ? toVarName(hook.setterName.trim()) : "";
-      const rawDerivedSetter = `set${toPascalCase(rawVarName)}`;
-      const setter =
-        rawSetter && (varName === rawVarName || rawSetter !== rawDerivedSetter)
-          ? rawSetter
-          : `set${pascal}`;
-      const stateType = hook.valueType
-        ? mapTypeToTs(hook.valueType)
-        : inferTypeFromInitialValue(hook.initialValue);
+      const setter = resolveUseStateSetterName(hook);
+      const stateType = resolveUseStateValueType(hook);
       const typeArg = `<${stateType}>`;
       const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "null";
       lines.push(`${indent}const [${varName}, ${setter}] = useState${typeArg}(${initExpr});`);
@@ -873,9 +883,7 @@ export function generateHookDeclarationLines(
         const setter = hook.setterName?.trim()
           ? toVarName(hook.setterName.trim())
           : `set${pascal}`;
-        const stateType = hook.valueType
-          ? mapTypeToTs(hook.valueType)
-          : inferTypeFromInitialValue(hook.initialValue);
+        const stateType = resolveUseStateValueType(hook);
         const typeArg = `<${stateType}>`;
         const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "null";
         lines.push(`${indent}const [${varName}, ${setter}] = useState${typeArg}(${initExpr});`);
