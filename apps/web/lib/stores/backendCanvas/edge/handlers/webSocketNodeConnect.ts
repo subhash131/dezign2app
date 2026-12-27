@@ -5,13 +5,12 @@ import {
   WebSocketEmitterItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
-import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
+import { buildStepFromWebSocketEmitter } from "@/lib/utils/pipeline-validation/webSocketEmitStepBuilder";
 import { toast } from "sonner";
 import { ConnectionContext } from "../types";
 import { ensureWsPackageInService } from "../../packageTypesSync";
 import {
   insertStepBeforeReturnResponse,
-  nextUniqueOutputVariable,
   resolveServiceInvokerTarget,
 } from "./invokerTargetUtils";
 
@@ -37,63 +36,6 @@ function parseClientListenerHandle(handle?: string | null): string | null {
   if (!handle) return null;
   const m = handle.match(/^ws-client-listen-(?:in|out)-(.+)$/);
   return m?.[1] || null;
-}
-
-function buildStepFromWebSocketEmitter(params: {
-  wsNodeId: string;
-  wsNodeLabel: string;
-  emitter?: WebSocketEmitterItem;
-  existingSteps: PipelineStep[];
-}): PipelineStep {
-  const { wsNodeId, wsNodeLabel, emitter, existingSteps } = params;
-  const stepId = `step-ws-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const outputVariable = nextUniqueOutputVariable("wsEmitResult", existingSteps);
-  const emitterEvents =
-    emitter?.eventNames && emitter.eventNames.length > 0
-      ? emitter.eventNames
-      : emitter?.name?.trim()
-        ? [emitter.name.trim()]
-        : [];
-  const eventName =
-    emitterEvents.find((e) => e.trim().length > 0)?.trim() || undefined;
-  const fnName = emitter
-    ? getWebSocketEmitterFunctionName(emitter.name, "server")
-    : undefined;
-  const fields = emitter?.payloadSchema?.fields || [];
-
-  return {
-    id: stepId,
-    name: eventName ? `Emit ${eventName}` : `WebSocket Emit (${wsNodeLabel})`,
-    type: "websocket_emit",
-    enabled: true,
-    outputVariable,
-    websocketNodeId: wsNodeId,
-    websocketResourceId: emitter?.id,
-    functionRef: fnName
-      ? {
-          name: fnName,
-          importPath: "../lib/wsEmitters",
-          inputSchema: fields
-            .filter((f) => Boolean(f.name?.trim()))
-            .map((f) => ({
-              name: f.name.trim(),
-              type: f.type || "string",
-              required: f.required !== false,
-            })),
-          returnSchema: emitter?.ackSchema?.fields?.map((f) => ({
-            name: f.name,
-            type: f.type || "string",
-            required: f.required !== false,
-          })),
-        }
-      : undefined,
-    inputBindings: fields
-      .filter((f) => Boolean(f.name?.trim()))
-      .map((f) => ({
-        argName: f.name.trim(),
-        source: { kind: "req_body" as const, field: f.name.trim() },
-      })),
-  };
 }
 
 /**
