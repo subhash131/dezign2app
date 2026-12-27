@@ -530,7 +530,7 @@ ${controllerHookHelpersBlock}export interface ${compName}TriggerFn {
     customHeaders?: Record<string, string>,
     queryParams?: Record<string, string>,
     requestBody?: Record<string, string | number | boolean | null | undefined>,
-  ): Promise<unknown> | void;
+  ): Promise<object | string | number | boolean | null | void> | void;
 }
 
 export function ${controllerHookName}({ onTrigger }: { onTrigger?: ${compName}TriggerFn }) {

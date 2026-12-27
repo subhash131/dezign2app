@@ -142,14 +142,22 @@ export function buildEventTargetSnapshotCode(
       `${indent}const _formData = e.currentTarget instanceof HTMLFormElement ? new FormData(e.currentTarget) : undefined;`,
     );
   }
-  lines.push(`${indent}const eventTarget: Record<string, unknown> = {`);
+  lines.push(`${indent}const eventTarget: Record<string, string | number | boolean | null | undefined> = {`);
   for (const r of refs) {
     if (r.targetRef !== "event" && r.propPath.startsWith("formData.")) {
       const field = r.propPath.slice("formData.".length);
-      lines.push(`${indent}  ${JSON.stringify(r.key)}: _formData?.get(${JSON.stringify(field)}) ?? "",`);
+      lines.push(`${indent}  ${JSON.stringify(r.key)}: _formData?.get(${JSON.stringify(field)}) instanceof File ? undefined : (_formData?.get(${JSON.stringify(field)}) ?? ""),`);
     } else if (r.targetRef === "event") {
-      const chain = formatSafeOptionalPropChain(r.propPath);
-      lines.push(`${indent}  ${JSON.stringify(r.key)}: (e as unknown as Record<string, unknown>)${chain},`);
+      if (r.propPath === "key" || r.propPath === "code") {
+        lines.push(
+          `${indent}  ${JSON.stringify(r.key)}: (${JSON.stringify(r.propPath)} in e && typeof e.${r.propPath} === "string") ? e.${r.propPath} : undefined,`,
+        );
+      } else {
+        const chain = formatSafeOptionalPropChain(r.propPath);
+        lines.push(
+          `${indent}  ${JSON.stringify(r.key)}: (${JSON.stringify(r.propPath.split(".")[0] || "")} in e) ? String(e${chain} ?? "") : undefined,`,
+        );
+      }
     } else if (r.propPath.startsWith("dataset.")) {
       const dataKey = r.propPath.slice("dataset.".length);
       lines.push(
@@ -165,11 +173,21 @@ export function buildEventTargetSnapshotCode(
       );
     } else if (r.propPath === "id" || r.propPath === "textContent") {
       lines.push(
-        `${indent}  ${JSON.stringify(r.key)}: e.${r.targetRef} instanceof HTMLElement ? e.${r.targetRef}.${r.propPath} : undefined,`,
+        `${indent}  ${JSON.stringify(r.key)}: e.${r.targetRef} instanceof HTMLElement ? (e.${r.targetRef}.${r.propPath} ?? undefined) : undefined,`,
+      );
+    } else if (/^files\[(\d+)\]\.name$/.test(r.propPath)) {
+      const idx = r.propPath.match(/^files\[(\d+)\]\.name$/)?.[1] || "0";
+      lines.push(
+        `${indent}  ${JSON.stringify(r.key)}: e.${r.targetRef} instanceof HTMLInputElement ? e.${r.targetRef}.files?.[${idx}]?.name : undefined,`,
+      );
+    } else if (r.propPath.includes("-")) {
+      lines.push(
+        `${indent}  ${JSON.stringify(r.key)}: e.${r.targetRef} instanceof Element ? (e.${r.targetRef}.getAttribute(${JSON.stringify(r.propPath)}) ?? undefined) : undefined,`,
       );
     } else {
-      const chain = formatSafeOptionalPropChain(r.propPath);
-      lines.push(`${indent}  ${JSON.stringify(r.key)}: (e.${r.targetRef} as unknown as Record<string, unknown>)${chain},`);
+      lines.push(
+        `${indent}  ${JSON.stringify(r.key)}: e.${r.targetRef} instanceof Element ? (e.${r.targetRef}.getAttribute(${JSON.stringify(r.propPath)}) ?? undefined) : undefined,`,
+      );
     }
   }
   lines.push(`${indent}};`);

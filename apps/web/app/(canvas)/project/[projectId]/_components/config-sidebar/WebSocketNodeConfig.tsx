@@ -69,11 +69,16 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
     [nodes],
   );
 
-  const [activeTab, setActiveTab] = useState(
+  const [activeTab, setActiveTab] = useState<"client" | "contracts" | "server">(
     initialTab === "client" || initialTab === "contracts" || initialTab === "server"
       ? initialTab
       : "server",
   );
+  const handleTabChange = (value: string) => {
+    if (value === "client" || value === "contracts" || value === "server") {
+      setActiveTab(value);
+    }
+  };
   useEffect(() => {
     if (initialTab === "client" || initialTab === "contracts" || initialTab === "server") {
       setActiveTab(initialTab);
@@ -518,7 +523,7 @@ export const WebSocketNodeConfig: React.FC<WebSocketNodeConfigProps> = ({
         </div>
       </div>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
         <TabsList className="w-full grid grid-cols-3 p-1 bg-muted/50 rounded-lg">
           <TabsTrigger
             value="server"

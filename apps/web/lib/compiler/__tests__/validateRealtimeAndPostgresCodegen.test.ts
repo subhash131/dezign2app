@@ -46,6 +46,7 @@ function typecheckVirtualFiles(
   const host: ts.CompilerHost = {
     ...defaultHost,
     ...moduleResolutionHost,
+    useCaseSensitiveFileNames: defaultHost.useCaseSensitiveFileNames,
     getSourceFile: (fileName, languageVersion) => {
       const virtual = virtualMap.get(normalize(fileName));
       if (virtual !== undefined) {
@@ -256,29 +257,31 @@ describe("Validated codegen algorithms", () => {
           {
             id: "step-emit",
             type: "websocket_emit",
-            label: "Emit message",
+            description: "Emit message",
             name: "message.new",
             websocketNodeId: "ws-slack",
+            websocketResourceId: "em-msg",
             functionRef: {
-              nodeId: "ws-slack",
-              emitterId: "em-msg",
               name: "emitMessageNew",
+              importPath: "./wsEmitters",
             },
           },
           {
             id: "step-emit-global",
             type: "websocket_emit",
-            label: "Emit global ping",
+            description: "Emit global ping",
             name: "system.ping",
+            websocketResourceId: "em-ping",
             functionRef: {
               name: "emitSystemPing",
+              importPath: "./wsEmitters",
               inputSchema: [
                 { name: "ts", type: "number", required: true },
               ],
             },
           },
         ],
-      } as Endpoint & { nodeId?: string },
+      },
     ];
 
     const compiled = compileWebSocketNodes([wsNode, svcNode]);
@@ -457,14 +460,17 @@ export async function wsFetchSockets(room?: string): Promise<string[]> {
         {
           id: "step-list-channels",
           type: "db_operation",
-          label: "List Channels",
+          name: "List Channels",
           tableNodeId: "ent-channel",
           operationId: "op-find-channels",
           outputVariable: "channels",
-          functionRef: { name: "findChannelsByOrganizationAndUser" },
+          functionRef: {
+            name: "findChannelsByOrganizationAndUser",
+            importPath: "@workspace/db",
+          },
         },
       ],
-    } as Endpoint;
+    };
 
     const entityImports = new Set<string>();
     const inferred = inferBindingType(

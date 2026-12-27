@@ -95,11 +95,16 @@ export const WebRtcNodeConfig: React.FC<WebRtcNodeConfigProps> = ({
     [nodes],
   );
 
-  const [activeTab, setActiveTab] = useState(
+  const [activeTab, setActiveTab] = useState<"client" | "contracts" | "server">(
     initialTab === "client" || initialTab === "contracts" || initialTab === "server"
       ? initialTab
       : "server",
   );
+  const handleTabChange = (value: string) => {
+    if (value === "client" || value === "contracts" || value === "server") {
+      setActiveTab(value);
+    }
+  };
   useEffect(() => {
     if (
       initialTab === "client" ||
@@ -532,7 +537,7 @@ export const WebRtcNodeConfig: React.FC<WebRtcNodeConfigProps> = ({
         </Badge>
       </div>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
         <TabsList className="grid w-full grid-cols-3 h-8">
           <TabsTrigger value="server" className="text-xs">
             Signaling & ICE

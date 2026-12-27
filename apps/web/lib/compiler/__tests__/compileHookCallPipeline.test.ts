@@ -31,7 +31,8 @@ describe("hook_call pipeline compilation", () => {
 
     expect(result.hookCallbackKeys).toEqual(["setState2"]);
     expect(result.code).toContain("hooks?: {");
-    expect(result.code).toContain("setState2?: (value: any) => void;");
+    expect(result.code).toMatch(/setState2\?:\s*\(value:\s*string\)\s*=>\s*void;/);
+    expect(result.code).not.toMatch(/:\s*any\b|\bas\s+unknown\b/);
     expect(result.code).toContain('ctx.hooks?.setState2?.("ready");');
   });
 
@@ -43,7 +44,7 @@ describe("hook_call pipeline compilation", () => {
       url: "https://api.example.com/save",
       upperMethod: "POST",
       typeDefs: [
-        "export interface SaveButtonProps { onTrigger?: (...args: unknown[]) => unknown; }",
+        "export interface SaveButtonProps { onTrigger?: (...args: (string | number | boolean | null | undefined | object)[]) => string | number | boolean | null | undefined | object | void; }",
       ],
       actionSteps: [
         { id: "api-1", order: 1, type: "api_call" },
@@ -63,8 +64,9 @@ describe("hook_call pipeline compilation", () => {
     });
 
     expect(code).toContain("hooks?: {");
-    expect(code).toContain("setState2?: (value: any) => void;");
-    expect(code).toContain("refreshFeed?: (...args: unknown[]) => unknown;");
+    expect(code).toMatch(/setState2\?:\s*\(value:\s*string\)\s*=>\s*void;/);
+    expect(code).toContain("refreshFeed?:");
+    expect(code).not.toMatch(/:\s*any\b|\bpayload\?:\s*unknown\b|\(\.\.\.args:\s*unknown\[\]\)/);
     expect(code).toContain('ctx.hooks?.setState2?.("ready");');
     expect(code).toContain('const feedRes = ctx.hooks?.refreshFeed?.("10");');
     expect(code).toContain("{ onTrigger, hooks }");
@@ -174,16 +176,14 @@ describe("hook_call pipeline compilation", () => {
       actionSteps: [eventTargetStep, nestedAndHyphenStep],
     });
 
-    expect(buttonCode).toContain("eventTarget?: Record<string, unknown>;");
-    expect(buttonCode).toContain(
-      '"currentTarget.value": (e.currentTarget as unknown as Record<string, unknown>)?.value,',
-    );
-    expect(buttonCode).toContain(
-      '"target.files[0].name": (e.target as unknown as Record<string, unknown>)?.files?.[0]?.name,',
-    );
-    expect(buttonCode).toContain(
-      '"currentTarget.aria-label": (e.currentTarget as unknown as Record<string, unknown>)?.["aria-label"],',
-    );
+    expect(buttonCode).toContain("eventTarget?: Record<string, string | number | boolean | null | undefined>;");
+    expect(buttonCode).toContain('"currentTarget.value":');
+    expect(buttonCode).toContain("instanceof HTMLInputElement");
+    expect(buttonCode).toContain('"target.files[0].name":');
+    expect(buttonCode).toContain(".files?.[0]?.name");
+    expect(buttonCode).toContain('"currentTarget.aria-label":');
+    expect(buttonCode).toContain('getAttribute("aria-label")');
+    expect(buttonCode).not.toContain("as unknown as");
     expect(buttonCode).toContain('ctx.hooks?.setEmail?.(eventTarget?.["currentTarget.value"]);');
 
     const formCode = generateInteractiveFormEventTemplate({
@@ -220,9 +220,9 @@ describe("hook_call pipeline compilation", () => {
       actionSteps: [eventTargetStep],
     });
 
-    expect(formCode).toContain(
-      '"currentTarget.value": (e.currentTarget as unknown as Record<string, unknown>)?.value,',
-    );
+    expect(formCode).toContain('"currentTarget.value":');
+    expect(formCode).toContain("instanceof HTMLInputElement");
+    expect(formCode).not.toContain("as unknown as");
     expect(formCode).toContain('ctx.hooks?.setEmail?.(eventTarget?.["currentTarget.value"]);');
   });
 });
