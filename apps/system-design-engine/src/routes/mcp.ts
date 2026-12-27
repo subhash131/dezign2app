@@ -52,11 +52,26 @@ mcpRouter.all("/", async (req, res) => {
         : undefined;
 
     const isInitialize =
-      req.method === "POST" && req.body?.method === "initialize";
+      req.method === "POST" &&
+      (req.body?.method === "initialize" ||
+        (Array.isArray(req.body) &&
+          req.body.some(
+            (m: unknown) =>
+              Boolean(m && typeof m === "object" && "method" in m && m.method === "initialize"),
+          )));
+
+    if (req.method === "GET") {
+      res.setHeader("X-Accel-Buffering", "no");
+    }
 
     if (existingSessionId && !isInitialize) {
       const session = sessions.get(existingSessionId);
       if (!session) {
+        const rpcMethod =
+          typeof req.body?.method === "string" ? req.body.method : req.method;
+        console.warn(
+          `[MCP] 404 Session not found: ${existingSessionId} (${rpcMethod})`,
+        );
         res.status(404).json({ error: "Session not found" });
         return;
       }
@@ -112,7 +127,15 @@ mcpRouter.all("/", async (req, res) => {
       }
 
       sessions.set(sessionId, session);
-      await session.transport.handleRequest(req, res, req.body);
+      try {
+        await session.transport.handleRequest(req, res, req.body);
+      } catch (err) {
+        sessions.delete(sessionId);
+        throw err;
+      }
+      if (res.statusCode >= 400) {
+        sessions.delete(sessionId);
+      }
       return;
     }
 

@@ -48,6 +48,7 @@ export async function createSession(
 
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: () => sessionId,
+    enableJsonResponse: true,
   });
 
   if (options?.onClose) {
@@ -78,8 +79,8 @@ export function cleanupOldSessions(
     if (now - session.createdAt > maxAge) {
       console.log(`[CLEANUP] Removing session: ${id}`);
       sessions.delete(id);
-      session.transport.close().catch(() => {});
-      session.server.close().catch(() => {});
+      session.transport.close().catch(() => { });
+      session.server.close().catch(() => { });
     }
   }
 }

@@ -1436,7 +1436,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
             framework: "better_auth",
             plugins: ["bearer", "jwt", "organization"],
             providers: {
-              emailPassword: { enabled: true, requireVerification: true },
+              emailPassword: { enabled: true, requireVerification: true, minLength: 8 },
             },
             organization: {
               enabled: true,
