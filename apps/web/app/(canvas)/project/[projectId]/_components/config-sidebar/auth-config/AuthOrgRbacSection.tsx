@@ -16,7 +16,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@workspace/ui/components/accordion";
-import { Users, Mail, Shield, Plus } from "lucide-react";
+import { AlertTriangle, Users, Mail, Shield, Plus } from "lucide-react";
 import {
   AUTH_FRAMEWORK_BETTER_AUTH,
   DEFAULT_AUTH_FRAMEWORK,
@@ -24,6 +24,8 @@ import {
   DEFAULT_USER_ROLES,
   OrgInvitationsConfig,
   RbacConfig,
+  getEnabledAuthEmailFeatures,
+  hasAuthEmailNodeConnection,
 } from "@workspace/canvas";
 import { AuthConfigSectionProps } from "./types";
 
@@ -42,7 +44,14 @@ function normalizeRoleSlug(raw: string): string {
 export const AuthOrgRbacSection: React.FC<AuthConfigSectionProps> = ({
   data,
   updateData,
+  allNodes,
+  edges,
+  nodeId,
 }) => {
+  const isEmailConnected = hasAuthEmailNodeConnection(nodeId, allNodes, edges);
+  const needsEmailForOrgInvites = getEnabledAuthEmailFeatures(data).some(
+    (f) => f.key === "orgInvitations",
+  );
   const isBetterAuth =
     (data.framework || DEFAULT_AUTH_FRAMEWORK) === AUTH_FRAMEWORK_BETTER_AUTH;
   const enabledPlugins = data.plugins || ["bearer", "admin", "organization", "jwt"];
@@ -465,6 +474,21 @@ export const AuthOrgRbacSection: React.FC<AuthConfigSectionProps> = ({
                       Allow standard members to send invitations (default: Owners/Admins only)
                     </Label>
                   </div>
+
+                  {needsEmailForOrgInvites && !isEmailConnected && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-semibold">Email provider required</span>
+                          <span className="text-[11px] leading-relaxed text-red-600/90 dark:text-red-400/90">
+                            Org Invitations requires an <span className="font-semibold">Email (Resend)</span> node connected to this Auth node.
+                          </span>
+                        </div>
+                      </div>
+                    )}
                 </div>
               </div>
               )}

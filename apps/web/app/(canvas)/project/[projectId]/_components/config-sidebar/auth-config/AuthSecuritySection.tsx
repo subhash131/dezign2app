@@ -9,6 +9,7 @@ import { RedirectsConfig, arePageRoutesEqual } from "@workspace/canvas";
 import { AuthConfigSectionProps } from "./types";
 import {
   getConfiguredPages,
+  getMissingAuthRedirectRoutes,
   useAuthPageCreation,
   ProtectedRoutesInfoCard,
   AuthPagesQuickSetupBanner,
@@ -38,6 +39,7 @@ export const AuthSecuritySection: React.FC<AuthConfigSectionProps> = ({
 
   const configuredPages = getConfiguredPages(allNodes);
   const canvasPagesCount = configuredPages.filter((p) => p.isCanvasPage).length;
+  const missingRedirectRoutes = getMissingAuthRedirectRoutes(redirects, configuredPages);
 
   const {
     missingPages,
@@ -118,6 +120,15 @@ export const AuthSecuritySection: React.FC<AuthConfigSectionProps> = ({
             Auth Pages, Redirects & CORS
           </span>
           <div className="flex items-center gap-1.5 ml-auto mr-2">
+            {missingRedirectRoutes.length > 0 && (
+              <span
+                role="alert"
+                className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30 font-medium"
+              >
+                {missingRedirectRoutes.length}{" "}
+                {missingRedirectRoutes.length === 1 ? "route" : "routes"} not found
+              </span>
+            )}
             {canvasPagesCount > 0 && (
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/20 font-medium">
                 {canvasPagesCount} {canvasPagesCount === 1 ? "Page" : "Pages"}

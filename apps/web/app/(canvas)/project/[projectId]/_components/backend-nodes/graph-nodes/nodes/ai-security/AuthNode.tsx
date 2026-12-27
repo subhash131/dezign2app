@@ -24,6 +24,9 @@ import {
   CANVAS_HANDLE_LEFT_OFFSET_CLASS,
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
   resolveAuthRoles,
+  getEnabledAuthEmailFeatures,
+  hasAuthEmailNodeConnection,
+  formatAuthEmailFeatureList,
 } from "@workspace/canvas";
 import { useBetterAuthTableSync } from "../../../../config-sidebar/auth-config/core-entities";
 import { useTestUsersStore } from "../../../../test-users/useTestUsersStore";
@@ -32,6 +35,10 @@ import { toast } from "sonner";
 import { NodeEnvVarsSection } from "./ExternalEnvVarsDrawer";
 import { useLocalEnvValue } from "../../../../hooks/useLocalEnvValue";
 import { getBetterAuthSecretError } from "@/lib/utils/localEnvSync";
+import {
+  getConfiguredPages,
+  getMissingAuthRedirectRoutes,
+} from "../../../../config-sidebar/auth-config/security/securityUtils";
 
 export const AuthNode = React.memo(({
   id,
@@ -71,33 +78,39 @@ export const AuthNode = React.memo(({
       (e) => e.target === id && e.targetHandle === "payments-plugin-in",
     ),
   );
-  // Check if Email (Resend) node is connected via email-plugin-in handle
-  const hasEmailPluginEdge = useBackendCanvasStore((s) =>
-    s.edges.some(
-      (e) =>
-        (e.target === id && e.targetHandle === "email-plugin-in") ||
-        (e.source === id && e.sourceHandle === "email-plugin-in"),
-    ),
+  // Check if Email (Resend) node is connected via email-plugin-in handle or direct email node edge
+  const isEmailPluginInjected = useBackendCanvasStore((s) =>
+    hasAuthEmailNodeConnection(id, s.nodes, s.edges),
   );
-  const isEmailPluginInjected =
-    Boolean(data.emailPlugin) || hasEmailPluginEdge;
 
   const enabledPlugins = data.plugins || ["bearer", "admin", "organization", "jwt"];
   const isJwksEnabled = enabledPlugins.includes("jwt");
   const isRedisSecondaryEnabled = Boolean(data.secondaryStorage?.enabled);
   const { allRoles } = resolveAuthRoles(data);
-  const missingEmailPlugins = [
-    enabledPlugins.includes("magicLink") || Boolean(data.providers?.magicLink)
-      ? "Magic Link"
-      : null,
-    enabledPlugins.includes("emailOtp") ? "Email OTP" : null,
-  ].filter((name): name is string => Boolean(name));
+  const missingEmailFeatures = getEnabledAuthEmailFeatures(data);
   const showMissingEmailBanner =
-    missingEmailPlugins.length > 0 && !isEmailPluginInjected;
+    missingEmailFeatures.length > 0 && !isEmailPluginInjected;
   const betterAuthSecretVal = useLocalEnvValue("BETTER_AUTH_SECRET");
   const missingSecretError = isBetterAuth
     ? getBetterAuthSecretError(betterAuthSecretVal)
     : null;
+  const pageAndAppNodes = useBackendCanvasStore(
+    useShallow((s) =>
+      s.nodes.filter((n) => n.type === "webPage" || n.type === "webApp"),
+    ),
+  );
+  const missingRedirectRoutes = React.useMemo(
+    () =>
+      getMissingAuthRedirectRoutes(
+        data.redirects,
+        getConfiguredPages(pageAndAppNodes),
+        { onlyConfigured: true },
+      ),
+    [data.redirects, pageAndAppNodes],
+  );
+  const hasNodeError =
+    (isBetterAuth && (showMissingEmailBanner || Boolean(missingSecretError))) ||
+    missingRedirectRoutes.length > 0;
 
   const orgConfig = data.organization || { enabled: true };
   const isOrgEnabled = orgConfig.enabled ?? true;
@@ -182,7 +195,11 @@ export const AuthNode = React.memo(({
     <div
       className={cn(
         "shadow-xl rounded-xl bg-card border-2 min-w-[300px] max-w-[370px] flex flex-col relative transition-all duration-200",
-        selected ? "border-indigo-500" : "border-border",
+        selected
+          ? "border-indigo-500"
+          : hasNodeError
+            ? "border-destructive/70"
+            : "border-border",
       )}
     >
       {/* Target input handle from Payments node (Plugin injection) */}
@@ -310,8 +327,8 @@ export const AuthNode = React.memo(({
               <div className="flex flex-col gap-0.5 min-w-0">
                 <span className="font-semibold">Email provider required</span>
                 <span className="text-[10px] text-red-600/90 dark:text-red-400/90">
-                  {missingEmailPlugins.join(" & ")}{" "}
-                  {missingEmailPlugins.length === 1 ? "requires" : "require"} an Email (Resend) node connected to Auth.
+                  {formatAuthEmailFeatureList(missingEmailFeatures.map((f) => f.label))}{" "}
+                  {missingEmailFeatures.length === 1 ? "requires" : "require"} an Email (Resend) node connected to Auth.
                 </span>
               </div>
             </div>
@@ -452,6 +469,41 @@ export const AuthNode = React.memo(({
 
       {/* Environment Variables (.env) Section */}
       {isBetterAuth && <NodeEnvVarsSection nodeId={id} />}
+
+      {missingRedirectRoutes.length > 0 && (
+        <div
+          role="alert"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActiveConfigItem({
+              type: "auth",
+              id,
+              nodeId: id,
+            });
+          }}
+          className="mx-3 my-2 flex items-start gap-2 p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-[10.5px] leading-snug nodrag cursor-pointer hover:bg-red-500/15 transition-colors"
+          title="Click to configure or create missing page nodes in Auth Config"
+        >
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="font-semibold">
+              {missingRedirectRoutes.length === 1
+                ? "Page route not found"
+                : `${missingRedirectRoutes.length} page routes not found`}
+            </span>
+            <span className="text-[10px] text-red-600/90 dark:text-red-400/90">
+              {missingRedirectRoutes
+                .slice(0, 3)
+                .map((m) => `${m.label} (${m.route})`)
+                .join(", ")}
+              {missingRedirectRoutes.length > 3
+                ? ` +${missingRedirectRoutes.length - 3} more`
+                : ""}{" "}
+              not found on canvas.
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Test Personas & Real Bearer Tokens Bar */}
       <div className="px-3 py-2 bg-indigo-500/[0.04] border-t border-border/50 flex flex-col gap-1.5 rounded-b-xl nodrag">

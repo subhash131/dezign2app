@@ -11,6 +11,7 @@ import {
   DEFAULT_BETTER_AUTH_VERSION,
   EmailPasswordConfig,
   AccountLinkingPolicy,
+  hasAuthEmailNodeConnection,
 } from "@workspace/canvas";
 import { AuthConfigSectionProps } from "./types";
 import {
@@ -23,7 +24,11 @@ import {
 export const AuthProvidersSection: React.FC<AuthConfigSectionProps> = ({
   data,
   updateData,
+  allNodes,
+  edges,
+  nodeId,
 }) => {
+  const isEmailConnected = hasAuthEmailNodeConnection(nodeId, allNodes, edges);
   const selectedFramework = data.framework || DEFAULT_AUTH_FRAMEWORK;
   const isBetterAuth = selectedFramework === AUTH_FRAMEWORK_BETTER_AUTH;
   const selectedVersion = data.version || DEFAULT_BETTER_AUTH_VERSION;
@@ -99,6 +104,7 @@ export const AuthProvidersSection: React.FC<AuthConfigSectionProps> = ({
                 emailPassword={emailPassword}
                 providers={providers}
                 updateData={updateData}
+                isEmailConnected={isEmailConnected}
               />
 
               {/* OAuth Providers Table with Secret Security Indicators */}
