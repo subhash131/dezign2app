@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  getDbOperationStepValidationIssues,
   getEndpointPipelineValidationIssues,
   getNodePipelineValidationIssues,
   getPriorStepDeclaredOutputPaths,
+  getStepEndpointSourceIssues,
   getStepOutputSourceIssues,
   getStepValidationIssues,
+  getWebSocketEmitStepValidationIssues,
   isNodePipelineUnconfigured,
+  isStepInputUnconfigured,
   type ValidationNodeLike,
 } from "../pipelineStepValidation";
 
@@ -269,5 +273,223 @@ describe("stepOutputContract & getStepValidationIssues", () => {
         expect.stringContaining("missing an output schema"),
       ]),
     );
+  });
+
+  it("flags nonexistent or disabled db_operation functions when entity dbOperations are defined", () => {
+    const messageNode: ValidationNodeLike = {
+      id: "ent-message",
+      type: "entity",
+      data: {
+        label: "message",
+        columns: [
+          { name: "id", type: "uuid", isPrimaryKey: true },
+          { name: "channelId", type: "uuid", isNotNull: true },
+          { name: "parentMessageId", type: "uuid", isNotNull: false },
+        ],
+        dbOperations: [
+          { id: "auto-find-all-message", name: "findAllMessages", kind: "findAll", enabled: true },
+          { id: "auto-find-by-id-message", name: "findMessageById", kind: "findById", enabled: true },
+          {
+            id: "auto-index-parent",
+            name: "findAllMessagesByParentMessageId",
+            kind: "fetchByIndex",
+            enabled: true,
+          },
+          { id: "custom-disabled", name: "findArchivedMessages", kind: "custom", enabled: false },
+        ],
+      },
+    };
+
+    const missingStep = {
+      id: "s-missing",
+      name: "Fetch Channel Messages",
+      type: "db_operation" as const,
+      tableNodeId: "ent-message",
+      operationId: "findMessagesByChannel",
+      functionRef: {
+        name: "findMessagesByChannel",
+        importPath: "@workspace/db/helpers/message",
+      },
+      inputBindings: [],
+    };
+    const missingIssues = getDbOperationStepValidationIssues(missingStep, [messageNode]);
+    expect(missingIssues).toHaveLength(1);
+    expect(missingIssues[0]).toContain('Database operation "findMessagesByChannel" does not exist');
+    expect(missingIssues[0]).toContain("findAllMessagesByParentMessageId");
+    expect(isStepInputUnconfigured(missingStep, [messageNode])).toBe(true);
+
+    const disabledStep = {
+      ...missingStep,
+      id: "s-disabled",
+      operationId: "custom-disabled",
+      functionRef: {
+        name: "findArchivedMessages",
+        importPath: "@workspace/db/helpers/message",
+      },
+    };
+    expect(getDbOperationStepValidationIssues(disabledStep, [messageNode])).toEqual([
+      'Database operation "findArchivedMessages" is disabled on table "message".',
+    ]);
+    expect(isStepInputUnconfigured(disabledStep, [messageNode])).toBe(true);
+
+    const validStep = {
+      ...missingStep,
+      id: "s-valid",
+      operationId: "auto-index-parent",
+      functionRef: {
+        name: "findAllMessagesByParentMessageId",
+        importPath: "@workspace/db/helpers/message",
+      },
+    };
+    expect(getDbOperationStepValidationIssues(validStep, [messageNode])).toEqual([]);
+    expect(isStepInputUnconfigured(validStep, [messageNode])).toBe(false);
+  });
+
+  it("flags undeclared, optional, and mismatched AuthUser fields in auth bindings", () => {
+    const wsNode: ValidationNodeLike = {
+      id: "ws-1",
+      type: "websocket",
+      data: {
+        label: "SlackWS",
+        emitters: [
+          {
+            id: "em-msg-new",
+            name: "message.new",
+            payloadSchema: {
+              fields: [
+                { id: "f-sender", name: "senderId", type: "string", required: true },
+                { id: "f-created", name: "createdAt", type: "string", required: true },
+              ],
+            },
+          },
+        ],
+      },
+    };
+    const ep = {
+      id: "ep-post-msg",
+      name: "/api/channels/:channelId/messages",
+      type: "POST",
+      requireAuth: true,
+    };
+
+    const badStep = {
+      id: "s-emit-bad",
+      name: "Emit message.new",
+      type: "websocket_emit" as const,
+      websocketNodeId: "ws-1",
+      websocketResourceId: "em-msg-new",
+      inputBindings: [
+        { argName: "senderId", source: { kind: "auth" as const, field: "userId" } },
+        { argName: "createdAt", source: { kind: "auth" as const, field: "createdAt" } },
+      ],
+    };
+    const badIssues = getWebSocketEmitStepValidationIssues(badStep, [wsNode], ep);
+    expect(badIssues.some((m) => m.includes('AuthUser field "createdAt" is not declared'))).toBe(true);
+    expect(badIssues.some((m) => m.includes('may be undefined or null'))).toBe(true);
+    expect(badIssues.some((m) => m.includes('string | number | boolean | null | undefined'))).toBe(true);
+    expect(isStepInputUnconfigured(badStep, [wsNode], ep)).toBe(true);
+
+    expect(
+      getStepEndpointSourceIssues(
+        {
+          id: "s-var-auth-bad",
+          name: "Read CreatedAt",
+          type: "variable",
+          outputVariable: "ts",
+          variableSource: { kind: "auth", field: "createdAt" },
+        },
+        ep,
+      ),
+    ).toEqual([
+      'ts: AuthUser field "createdAt" is not declared on AuthUser (typed as string | number | boolean | null | undefined).',
+    ]);
+
+    const optionalEmailStep = {
+      ...badStep,
+      id: "s-emit-email",
+      inputBindings: [
+        { argName: "senderId", source: { kind: "auth" as const, field: "userId" } },
+        { argName: "createdAt", source: { kind: "auth" as const, field: "email" } },
+      ],
+    };
+    expect(
+      getWebSocketEmitStepValidationIssues(optionalEmailStep, [wsNode], ep).some((m) =>
+        m.includes('"auth.email" may be undefined or null'),
+      ),
+    ).toBe(true);
+
+    const typeMismatchStep = {
+      ...badStep,
+      id: "s-emit-exp",
+      inputBindings: [
+        { argName: "senderId", source: { kind: "auth" as const, field: "userId" } },
+        { argName: "createdAt", source: { kind: "auth" as const, field: "expiresAt" } },
+      ],
+    };
+    expect(
+      getWebSocketEmitStepValidationIssues(typeMismatchStep, [wsNode], ep).some((m) =>
+        m.includes('expects "string", but "auth.expiresAt" is "number"'),
+      ),
+    ).toBe(true);
+
+    const validStep = {
+      ...badStep,
+      id: "s-emit-ok",
+      inputBindings: [
+        { argName: "senderId", source: { kind: "auth" as const, field: "userId" } },
+        { argName: "createdAt", source: { kind: "auth" as const, field: "id" } },
+      ],
+    };
+    expect(getWebSocketEmitStepValidationIssues(validStep, [wsNode], ep)).toEqual([]);
+    expect(isStepInputUnconfigured(validStep, [wsNode], ep)).toBe(false);
+  });
+
+  it("ignores blank auto-populated createdAt/updatedAt bindings on db_operation write steps", () => {
+    const messageNode: ValidationNodeLike = {
+      id: "ent-message",
+      type: "entity",
+      data: {
+        label: "message",
+        columns: [
+          { name: "id", type: "uuid", isPrimaryKey: true },
+          { name: "content", type: "text", isNotNull: true },
+          { name: "createdAt", type: "timestamptz", isNotNull: false },
+          { name: "updatedAt", type: "timestamptz", isNotNull: false },
+        ],
+      },
+    };
+
+    const createWithBlankTimestamps = {
+      id: "s-create-msg",
+      name: "Save Message",
+      type: "db_operation" as const,
+      tableNodeId: "ent-message",
+      operationId: "createMessage",
+      functionRef: {
+        name: "createMessage",
+        importPath: "@workspace/db/helpers/message",
+      },
+      inputBindings: [
+        { argName: "content", source: { kind: "req_body" as const, field: "content" } },
+        { argName: "createdAt", source: { kind: "req_body" as const, field: "" } },
+        { argName: "updatedAt", source: { kind: "req_body" as const, field: "" } },
+      ],
+    };
+    expect(isStepInputUnconfigured(createWithBlankTimestamps, [messageNode])).toBe(false);
+
+    const updateWithBlankTimestamps = {
+      ...createWithBlankTimestamps,
+      id: "s-update-msg",
+      operationId: "updateMessage",
+      functionRef: {
+        name: "updateMessage",
+        importPath: "@workspace/db/helpers/message",
+      },
+      inputBindings: [
+        { argName: "id", source: { kind: "req_params" as const, field: "messageId" } },
+        { argName: "updatedAt", source: { kind: "req_body" as const, field: "" } },
+      ],
+    };
+    expect(isStepInputUnconfigured(updateWithBlankTimestamps, [messageNode])).toBe(false);
   });
 });

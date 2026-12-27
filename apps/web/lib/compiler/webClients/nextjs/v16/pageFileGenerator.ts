@@ -60,10 +60,48 @@ import {
 import { isAuthPage, isAuthLoginPage, isAuthRegisterPage } from "../../../compileAuth";
 import { typeStrToTsAndZod } from "../../../generators/schemaToTypeScript";
 import { generateApiClientFile } from "./apiClientTemplate";
-import { toPascalCase as toStorePascalCase } from "./storeGenerators";
+import {
+  STANDARD_TS_TYPES,
+  toPascalCase as toStorePascalCase,
+} from "./storeGenerators";
 import { deriveRouteFileName, toPascalCase, toPascalServiceName } from "../../../utils";
 import { compileStudioTreeToFiles } from "./studioTreeCompiler";
 import { resolveEventTiming } from "./eventTiming";
+
+function collectCustomHookTypeImports(hooks: HookItem[]): string[] {
+  const customTypes = new Set<string>();
+  const primitiveLower = new Set([
+    "string",
+    "number",
+    "boolean",
+    "text",
+    "uuid",
+    "date",
+    "datetime",
+    "int",
+    "integer",
+    "float",
+    "double",
+    "bool",
+    "record",
+    "object",
+    "array",
+  ]);
+  for (const h of hooks) {
+    const raw = (h.valueType || "").trim();
+    const base = raw.replace(/\[\]$/, "").trim();
+    if (
+      base &&
+      /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(base) &&
+      !STANDARD_TS_TYPES.has(base) &&
+      !STANDARD_TS_TYPES.has(raw) &&
+      !primitiveLower.has(base.toLowerCase())
+    ) {
+      customTypes.add(base);
+    }
+  }
+  return Array.from(customTypes).sort();
+}
 
 export interface GeneratePageAndComponentFilesParams {
   webClientNodes: BackendNode[];
@@ -1192,9 +1230,8 @@ export function generatePageAndComponentFiles({
       const secFolder = labelToSlug(secName, secIdx);
       const baseComp = slugToComponentName(secFolder).replace(/Page$/, "");
       const secCompName = baseComp.endsWith("Section") ? baseComp : `${baseComp}Section`;
-      const sectionDir = hasUnifiedStudioTree
-        ? `${baseComponentsDir}/studio`
-        : `${baseComponentsDir}/${secFolder}`;
+      const sectionImportFolder = hasUnifiedStudioTree ? "studio" : secFolder;
+      const sectionDir = `${baseComponentsDir}/${sectionImportFolder}`;
 
       const secActionMetas: EventComponentMeta[] = [];
       const usedSectionHandlerFiles = new Set<string>();
@@ -1477,6 +1514,46 @@ export function generatePageAndComponentFiles({
           hasTransformers = true;
         }
 
+        // Resolve any additional sequential api_call steps beyond the primary endpoint
+        const orderedApiSteps = (Array.isArray(evt.actionSteps) ? [...evt.actionSteps] : [])
+          .filter((s) => s.type === "api_call" && (Boolean(s.serviceNodeId) || Boolean(s.endpointId)))
+          .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        const primaryEndpointId = link?.endpoint?.id;
+        let primaryStepSkipped = false;
+        const secondaryApiCalls = orderedApiSteps
+          .filter((step) => {
+            if (!primaryStepSkipped) {
+              if (!primaryEndpointId || step.endpointId === primaryEndpointId) {
+                primaryStepSkipped = true;
+                return false;
+              }
+            }
+            return true;
+          })
+          .map((step) => {
+            const secLink = resolveActionStepEndpointLink([step], allNodes, endpoints);
+            const secUrl = secLink?.fullUrl || secLink?.path || "";
+            if (!secUrl) return null;
+            const secServiceName = secLink?.serviceName || secLink?.targetNodeName;
+            let responseTypeName: string | undefined;
+            if (secLink?.endpoint && secServiceName) {
+              const routeFileName = deriveRouteFileName(secLink.endpoint, 0, secServiceName);
+              const pascalServiceName = toPascalServiceName(secServiceName);
+              responseTypeName = `${pascalServiceName}${toPascalCase(routeFileName)}Response`;
+            }
+            return {
+              stepId: step.id,
+              stepName: step.name,
+              url: secUrl,
+              method: secLink?.method || step.method || "GET",
+              requireAuth: secLink?.requireAuth ?? requireAuth,
+              serviceName: secServiceName,
+              responseTypeName,
+              step,
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+
         // Action component file INSIDE section folder under _components
         const componentFilePath = `${sectionDir}/${compName}.tsx`;
         const actionComponentCode = generateEventComponent(
@@ -1495,6 +1572,7 @@ export function generatePageAndComponentFiles({
           link?.endpoint,
           link?.serviceName || link?.targetNodeName,
           storageConfig,
+          secondaryApiCalls.length > 0 ? secondaryApiCalls : undefined,
         );
         if (actionComponentCode.includes("@workspace/transformers")) {
           hasTransformers = true;
@@ -1551,7 +1629,7 @@ export function generatePageAndComponentFiles({
           evtName,
           baseHandlerName,
           sectionDir,
-          secFolder,
+          sectionImportFolder,
         );
         if (!compiledHandler) return;
 
@@ -1622,6 +1700,12 @@ export function generatePageAndComponentFiles({
             }
           });
         });
+        const unifiedCustomTypes = collectCustomHookTypeImports(secLocal);
+        if (unifiedCustomTypes.length > 0) {
+          unifiedHookImports.push(
+            `import type { ${unifiedCustomTypes.join(", ")} } from "@workspace/types";`,
+          );
+        }
         secLocal.forEach((h) => {
           const decl = generateHookDeclarationLines(h, endpoints, { indent: "  " });
           decl.reactImports.forEach((i) => unifiedHookReactImports.add(i));
@@ -1706,6 +1790,12 @@ export function generatePageAndComponentFiles({
       const localHookReactDomImports = new Set<string>();
       const localHookReturnNames: string[] = [];
 
+      const sectionCustomTypes = collectCustomHookTypeImports(sectionLocalHooks);
+      if (sectionCustomTypes.length > 0) {
+        hookImportStatements.push(
+          `import type { ${sectionCustomTypes.join(", ")} } from "@workspace/types";`,
+        );
+      }
       sectionLocalHooks.forEach((h) => {
         const decl = generateHookDeclarationLines(h, endpoints, { indent: "  " });
         decl.reactImports.forEach((i) => localHookReactImports.add(i));
@@ -2030,6 +2120,12 @@ export function generatePageAndComponentFiles({
         }
       });
 
+    const pageCustomTypes = collectCustomHookTypeImports(pageLocalHooks);
+    if (pageCustomTypes.length > 0) {
+      pageHookImports.push(
+        `import type { ${pageCustomTypes.join(", ")} } from "@workspace/types";`,
+      );
+    }
     pageLocalHooks.forEach((h) => {
       const decl = generateHookDeclarationLines(h, endpoints, { indent: "  " });
       pageHookReactImports.push(...decl.reactImports);

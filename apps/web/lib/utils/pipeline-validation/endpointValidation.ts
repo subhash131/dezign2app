@@ -17,6 +17,7 @@ import {
   getConnectedWebSocketsForEndpoint,
 } from "./connectedResources";
 import { buildMissingWebSocketEmitSteps } from "./webSocketEmitStepBuilder";
+import { hydrateEntityDbOperationsForSteps } from "./hydrateDbOperations";
 import type { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/types";
 
 function getMissingConnectedWebSocketSteps(
@@ -67,10 +68,14 @@ export function isEndpointPipelineUnconfigured(
   );
   const stepsToValidate =
     virtualWsSteps.length > 0 ? [...steps, ...virtualWsSteps] : steps;
+  const validationNodes = hydrateEntityDbOperationsForSteps(
+    allNodes,
+    stepsToValidate,
+  );
 
   // Check 1: Are there any existing or missing connected WebSocket steps with unconfigured inputs?
   const hasUnconfiguredStep = stepsToValidate.some((s) =>
-    isStepInputUnconfigured(s, allNodes, endpointOrConsumer),
+    isStepInputUnconfigured(s, validationNodes, endpointOrConsumer),
   );
 
   if (hasUnconfiguredStep) return true;
@@ -212,13 +217,21 @@ export function getEndpointPipelineValidationIssues(
   );
   const stepsToValidate =
     virtualWsSteps.length > 0 ? [...steps, ...virtualWsSteps] : steps;
+  const validationNodes = hydrateEntityDbOperationsForSteps(
+    allNodes,
+    stepsToValidate,
+  );
 
   for (const s of stepsToValidate) {
     if (s.enabled === false) continue;
-    const stepIssues = getStepValidationIssues(s, allNodes, endpointOrConsumer);
+    const stepIssues = getStepValidationIssues(
+      s,
+      validationNodes,
+      endpointOrConsumer,
+    );
     if (stepIssues.length > 0) {
       stepIssues.forEach(pushIssue);
-    } else if (isStepInputUnconfigured(s, allNodes, endpointOrConsumer)) {
+    } else if (isStepInputUnconfigured(s, validationNodes, endpointOrConsumer)) {
       pushIssue(`Step "${s.name || s.type}" has unconfigured inputs.`);
     }
   }

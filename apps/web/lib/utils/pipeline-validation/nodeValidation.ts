@@ -10,6 +10,7 @@ import { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_component
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { collectNestedSteps, isStepInputUnconfigured } from "./stepValidation";
 import { isEndpointPipelineUnconfigured } from "./endpointValidation";
+import { hydrateEntityDbOperationsForSteps } from "./hydrateDbOperations";
 import { toVarName } from "@/lib/compiler/utils";
 
 /**
@@ -137,8 +138,15 @@ export function isNodePipelineUnconfigured(
           s.databaseId === nodeId),
     );
 
+    const validationNodes = hydrateEntityDbOperationsForSteps(
+      allNodes,
+      relevantDbSteps,
+    );
+
     if (
-      relevantDbSteps.some((step) => isStepInputUnconfigured(step, allNodes))
+      relevantDbSteps.some((step) =>
+        isStepInputUnconfigured(step, validationNodes),
+      )
     ) {
       return true;
     }

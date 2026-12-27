@@ -3,6 +3,7 @@ import { collectNestedSteps } from "./bindingsAndTree";
 import { getStepEndpointSourceIssues } from "./endpointContract";
 import { getStepOutputSourceIssues } from "./stepOutputContract";
 import {
+  getDbOperationStepValidationIssues,
   isAuthVerifyStepUnconfigured,
   isDbOperationStepUnconfigured,
   isExternalCallStepUnconfigured,
@@ -59,6 +60,7 @@ export {
 } from "./bindingsAndTree";
 
 export {
+  AUTH_USER_FIELD_CONTRACTS,
   endpointReferencesHeader,
   getEndpointSourceFieldError,
   getMissingEndpointHeaderFields,
@@ -68,6 +70,8 @@ export {
   hasHttpEndpointContract,
   parseStepAccessorToSource,
 } from "./endpointContract";
+
+export { getDbOperationStepValidationIssues } from "./step-validators/dataAndInfraSteps";
 
 export {
   getEmailSendStepValidationIssues,
@@ -184,6 +188,12 @@ export function getStepValidationIssues(
       break;
     case "langgraph_invoke":
       baseIssues = getLangGraphStepValidationIssues(s, mutableNodes, endpoint);
+      break;
+    case "db_operation":
+      baseIssues = [
+        ...getDbOperationStepValidationIssues(s, mutableNodes),
+        ...getStepEndpointSourceIssues(s, endpoint),
+      ];
       break;
     case "websocket_emit":
       baseIssues = getWebSocketEmitStepValidationIssues(s, mutableNodes, endpoint);

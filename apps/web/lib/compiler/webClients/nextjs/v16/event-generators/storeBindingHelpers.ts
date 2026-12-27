@@ -1,4 +1,7 @@
 import { FrontendActionStepDraft, StoreActionBinding } from "@workspace/canvas/types";
+import { resolveBaseUrlInfo } from "./paramUtils";
+import { resolveApiRequestBindings } from "./transformerStepResolver";
+import type { SecondaryApiCallMeta } from "./types";
 import {
   isArrayTargetField,
   isBooleanTargetField,
@@ -18,7 +21,9 @@ export function inferStoreBindingsFromActionSteps(
   if (!Array.isArray(actionSteps)) return [];
 
   const bindings: StoreActionBinding[] = [];
-  const mutationSteps = actionSteps.filter((s) => s.type === "state_mutation");
+  const mutationSteps = actionSteps.filter(
+    (s) => s.type === "state_mutation" && s.stateTargetKind !== "local",
+  );
 
   for (const step of mutationSteps) {
     const targetFieldName = step.stateKey;
@@ -106,6 +111,15 @@ function buildDotAccessChain(path: string, rootVar: string): string {
   return `${rootVar}?.${chain}`;
 }
 
+function isSingleItemCollectionAction(storeActionName: string): boolean {
+  return (
+    /^(add|append|prepend|push|enqueue|insert)[A-Z_]/.test(storeActionName) ||
+    storeActionName === "append" ||
+    storeActionName === "prepend" ||
+    storeActionName === "push"
+  );
+}
+
 function formatTypedValueExpr(
   valueVar: string,
   targetFieldType: string | undefined,
@@ -119,6 +133,9 @@ function formatTypedValueExpr(
   const isObjectTarget = isObjectTargetField(targetFieldType, targetFieldName);
 
   if (isArrayTarget) {
+    if (extractedMode && isSingleItemCollectionAction(storeActionName)) {
+      return valueVar;
+    }
     return extractedMode
       ? `Array.isArray(${valueVar}) ? ${valueVar} : (${valueVar} !== null && ${valueVar} !== undefined ? [${valueVar}] : [])`
       : `Array.isArray(${valueVar}) ? ${valueVar} : []`;
@@ -133,6 +150,15 @@ function formatTypedValueExpr(
     return `typeof ${valueVar} === "object" && ${valueVar} !== null ? ${valueVar} : {}`;
   }
   if (extractedMode) {
+    if (
+      !isArrayTarget &&
+      !isNumberTarget &&
+      !isBooleanTarget &&
+      !isObjectTarget &&
+      targetFieldType?.toLowerCase().trim() === "string"
+    ) {
+      return `typeof ${valueVar} === "string" ? ${valueVar} : (typeof ${valueVar} === "object" && ${valueVar} !== null && "id" in ${valueVar} && typeof ${valueVar}.id === "string" ? ${valueVar}.id : (${valueVar} !== null && ${valueVar} !== undefined ? String(${valueVar}) : ""))`;
+    }
     return valueVar;
   }
   return `typeof ${valueVar} === "string" ? ${valueVar} : (${valueVar} !== null && ${valueVar} !== undefined ? String(${valueVar}) : "")`;
@@ -148,12 +174,16 @@ export function generateStoreUpdatesCode({
   lastTransformerOutputVar,
   payloadVar,
   hasPayload = false,
+  actionSteps,
+  stepResponseVarMap,
 }: {
   bindings: StoreActionBinding[];
   hasApiUrl: boolean;
   lastTransformerOutputVar?: string;
   payloadVar?: string;
   hasPayload?: boolean;
+  actionSteps?: FrontendActionStepDraft[];
+  stepResponseVarMap?: Map<string, string>;
 }): { preTrigger: string; postTrigger: string } {
   let preTrigger = "";
   let postTrigger = "";
@@ -244,12 +274,32 @@ export function generateStoreUpdatesCode({
     }
 
     if (src === "response_property" && vPath) {
+      let targetResponseVar = responseVar;
+      if (stepResponseVarMap && stepResponseVarMap.size > 0 && Array.isArray(actionSteps)) {
+        const matchedStep = actionSteps.find(
+          (s) =>
+            s.type === "state_mutation" &&
+            s.stateValueSource?.kind === "prev_response" &&
+            s.stateValueSource.stepId &&
+            stepResponseVarMap.has(s.stateValueSource.stepId) &&
+            ((b.targetFieldId && s.stateTargetFieldId === b.targetFieldId) ||
+              (b.targetFieldName && s.stateKey === b.targetFieldName) ||
+              s.id === b.actionId ||
+              (b.id && b.id.endsWith(`-${s.id}`))),
+        );
+        if (matchedStep?.stateValueSource?.kind === "prev_response" && matchedStep.stateValueSource.stepId) {
+          const mappedVar = stepResponseVarMap.get(matchedStep.stateValueSource.stepId);
+          if (mappedVar) {
+            targetResponseVar = mappedVar;
+          }
+        }
+      }
       const chain = vPath
         .split(".")
         .filter(Boolean)
         .map((k) => `?.[${JSON.stringify(k)}]`)
         .join("");
-      const extractionExpr = `${responseVar}${chain}`;
+      const extractionExpr = `${targetResponseVar}${chain}`;
       const passedExpr = formatTypedValueExpr(
         "extracted",
         b.targetFieldType,
@@ -258,7 +308,11 @@ export function generateStoreUpdatesCode({
         true,
       );
 
-      postTrigger += `  if (${responseVar}) {\n    const extracted = ${extractionExpr};\n    ${storeHookName}.getState().${storeActionName}(${passedExpr});\n  }\n`;
+      if (isArrayTargetField(b.targetFieldType, b.targetFieldName, storeActionName) && isSingleItemCollectionAction(storeActionName)) {
+        postTrigger += `  if (${targetResponseVar}) {\n    const extracted = ${extractionExpr};\n    if (extracted !== null && extracted !== undefined) {\n      ${storeHookName}.getState().${storeActionName}(extracted);\n    }\n  }\n`;
+      } else {
+        postTrigger += `  if (${targetResponseVar}) {\n    const extracted = ${extractionExpr};\n    ${storeHookName}.getState().${storeActionName}(${passedExpr});\n  }\n`;
+      }
       continue;
     }
 
@@ -299,6 +353,172 @@ export function generateStoreUpdatesCode({
   }
 
   return { preTrigger, postTrigger };
+}
+
+/**
+ * Emits sequential `executeApiAction` calls for additional `api_call` steps
+ * beyond the primary endpoint on an action, using each step's canonical
+ * `@workspace/types` response type and registering its output variable.
+ */
+export function renderSecondaryApiCallsCode({
+  secondaryApiCalls,
+  componentName,
+  eventName,
+  eventType,
+  stepOutputMap,
+  hasPrimaryApiUrl,
+  hasPrimaryPathParams = false,
+  payloadVar = "bodyFields",
+  indent = "  ",
+}: {
+  secondaryApiCalls?: SecondaryApiCallMeta[];
+  componentName: string;
+  eventName: string;
+  eventType: string;
+  stepOutputMap: Map<string, string>;
+  hasPrimaryApiUrl: boolean;
+  hasPrimaryPathParams?: boolean;
+  payloadVar?: string;
+  indent?: string;
+}): {
+  code: string;
+  typeImportLines: string[];
+  fallbackTypeDecls: string[];
+  storeNames: string[];
+  stepResponseVarMap: Map<string, string>;
+  needsUseParams: boolean;
+  needsUseSearchParams: boolean;
+} {
+  const stepResponseVarMap = new Map<string, string>();
+  const importedTypes = new Set<string>();
+  const fallbackTypeDecls: string[] = [];
+  const storeNames = new Set<string>();
+  let needsUseParams = false;
+  let needsUseSearchParams = false;
+
+  if (!secondaryApiCalls || secondaryApiCalls.length === 0) {
+    return {
+      code: "",
+      typeImportLines: [],
+      fallbackTypeDecls,
+      storeNames: [],
+      stepResponseVarMap,
+      needsUseParams,
+      needsUseSearchParams,
+    };
+  }
+
+  let code = "";
+  secondaryApiCalls.forEach((sec, idx) => {
+    const suffix = idx + 2;
+    const resultVar = `result${suffix}`;
+    const resDataVar = `resData${suffix}`;
+    const urlVar = `resolvedUrl${suffix}`;
+    const pathVar = `pathParams${suffix}`;
+    const queryVar = `queryParams${suffix}`;
+    const headersVar = `customHeaders${suffix}`;
+    const bodyVar = `payloadBody${suffix}`;
+
+    const secBindings = resolveApiRequestBindings(sec.step, stepOutputMap, {
+      hasTriggerResult: hasPrimaryApiUrl,
+      resDataVar: hasPrimaryApiUrl ? "resData" : undefined,
+      payloadVar,
+    });
+    secBindings.storeNames.forEach((s) => storeNames.add(s));
+    if (secBindings.needsUseParams) needsUseParams = true;
+    if (secBindings.needsUseSearchParams) needsUseSearchParams = true;
+
+    const urlInfo = resolveBaseUrlInfo(sec.url, sec.serviceName);
+    let responseType: string;
+    if (sec.responseTypeName) {
+      responseType = sec.responseTypeName;
+      importedTypes.add(sec.responseTypeName);
+    } else {
+      const fbName = `${componentName}Step${suffix}`;
+      fallbackTypeDecls.push(buildFallbackResponseTypeDecl(fbName));
+      responseType = `${fbName}FallbackResponse`;
+    }
+
+    const rewriteTarget = (line: string) =>
+      line
+        .replace(/pathParams\[/g, `${pathVar}[`)
+        .replace(/queryParams\[/g, `${queryVar}[`)
+        .replace(/customHeaders\[/g, `${headersVar}[`)
+        .replace(/payloadBody\[/g, `${bodyVar}[`);
+
+    if (secBindings.hasPathBindings) {
+      code += `${indent}const ${pathVar}: Record<string, string> = ${hasPrimaryPathParams ? "{ ...pathParams }" : "{}"};\n`;
+      secBindings.pathAssignments.forEach((a) => {
+        code += `${indent}${rewriteTarget(a)}\n`;
+      });
+    }
+    if (secBindings.hasQueryBindings) {
+      code += `${indent}const ${queryVar}: Record<string, string> = {};\n`;
+      secBindings.queryAssignments.forEach((a) => {
+        code += `${indent}${rewriteTarget(a)}\n`;
+      });
+    }
+    if (secBindings.hasHeaderBindings) {
+      code += `${indent}const ${headersVar}: Record<string, string> = {};\n`;
+      secBindings.headerAssignments.forEach((a) => {
+        code += `${indent}${rewriteTarget(a)}\n`;
+      });
+    }
+    if (secBindings.hasBodyBindings) {
+      code += `${indent}const ${bodyVar}: Record<string, string | number | boolean | null | undefined> = {};\n`;
+      secBindings.bodyAssignments.forEach((a) => {
+        code += `${indent}${rewriteTarget(a)}\n`;
+      });
+    }
+
+    const originExpr = urlInfo.hasBaseUrl
+      ? `(process.env.${urlInfo.publicEnvVarName} || process.env.${urlInfo.envVarName} || _matchOrigin${suffix}[1] || "").replace(/\\/$/, "")`
+      : `_matchOrigin${suffix}[1] || ""`;
+    code += `${indent}let ${urlVar} = ${JSON.stringify(sec.url)};\n`;
+    code += `${indent}const _matchOrigin${suffix} = ${urlVar}.match(/^([a-zA-Z]+:\\/\\/[^/]+)(.*)$/);\n`;
+    code += `${indent}if (_matchOrigin${suffix}) {\n`;
+    code += `${indent}  let _rest${suffix} = _matchOrigin${suffix}[2] || "";\n`;
+    if (secBindings.hasPathBindings) {
+      code += `${indent}  Object.entries(${pathVar}).forEach(([key, val]) => {\n`;
+      code += `${indent}    if (val !== undefined && val !== "") {\n`;
+      code += `${indent}      _rest${suffix} = _rest${suffix}.replace(new RegExp(":" + key + "\\\\b|\\\\{" + key + "\\\\}", "g"), encodeURIComponent(String(val)));\n`;
+      code += `${indent}    }\n`;
+      code += `${indent}  });\n`;
+    }
+    code += `${indent}  ${urlVar} = (${originExpr}) + _rest${suffix};\n`;
+    code += `${indent}}\n`;
+
+    code += `${indent}const ${resultVar} = await executeApiAction<${responseType}>({\n`;
+    code += `${indent}  eventName: ${JSON.stringify(eventName)},\n`;
+    code += `${indent}  eventType: ${JSON.stringify(eventType)},\n`;
+    code += `${indent}  url: ${urlVar},\n`;
+    code += `${indent}  method: ${JSON.stringify(sec.method.toUpperCase())},\n`;
+    code += `${indent}  requireAuth: ${Boolean(sec.requireAuth)},\n`;
+    code += `${indent}  customHeaders: ${secBindings.hasHeaderBindings ? `Object.keys(${headersVar}).length > 0 ? ${headersVar} : undefined` : "undefined"},\n`;
+    code += `${indent}  queryParams: ${secBindings.hasQueryBindings ? `Object.keys(${queryVar}).length > 0 ? ${queryVar} : undefined` : "undefined"},\n`;
+    code += `${indent}  requestBody: ${secBindings.hasBodyBindings ? bodyVar : "undefined"},\n`;
+    code += `${indent}});\n`;
+    code += `${indent}const ${resDataVar} = ${resultVar}.data;\n`;
+
+    stepOutputMap.set(sec.stepId, resDataVar);
+    if (sec.stepName) stepOutputMap.set(sec.stepName, resDataVar);
+    stepResponseVarMap.set(sec.stepId, resDataVar);
+  });
+
+  const typeImportLines =
+    importedTypes.size > 0
+      ? [`import type { ${Array.from(importedTypes).sort().join(", ")} } from "@workspace/types";`]
+      : [];
+
+  return {
+    code,
+    typeImportLines,
+    fallbackTypeDecls,
+    storeNames: Array.from(storeNames),
+    stepResponseVarMap,
+    needsUseParams,
+    needsUseSearchParams,
+  };
 }
 
 /**
