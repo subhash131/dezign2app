@@ -85,6 +85,7 @@ describe("Next.js v16 multi-api_call & scalar store extraction", () => {
                     endpointId: "ep-join",
                     requestBindings: [
                       {
+                        id: "bind-join-channel-id",
                         slot: "path_param",
                         targetField: "channelId",
                         source: {
@@ -104,6 +105,7 @@ describe("Next.js v16 multi-api_call & scalar store extraction", () => {
                     endpointId: "ep-messages",
                     requestBindings: [
                       {
+                        id: "bind-fetch-channel-id",
                         slot: "path_param",
                         targetField: "channelId",
                         source: {
@@ -145,6 +147,8 @@ describe("Next.js v16 multi-api_call & scalar store extraction", () => {
         target: "svc-conv",
         sourceHandle: "events-act-select",
         targetHandle: "endpoint-in-ep-join",
+        type: "connection",
+        fractionalIndex: "b0",
       },
       {
         id: "e-msgs",
@@ -152,6 +156,8 @@ describe("Next.js v16 multi-api_call & scalar store extraction", () => {
         target: "svc-conv",
         sourceHandle: "events-act-select",
         targetHandle: "endpoint-in-ep-messages",
+        type: "connection",
+        fractionalIndex: "b1",
       },
       {
         id: "e-store-msgs",
@@ -159,6 +165,8 @@ describe("Next.js v16 multi-api_call & scalar store extraction", () => {
         target: "page-conv",
         sourceHandle: "store-field-out-f-messages",
         targetHandle: "event-in-act-select",
+        type: "reference",
+        fractionalIndex: "b2",
         data: { targetFieldId: "f-messages" },
       },
     ];

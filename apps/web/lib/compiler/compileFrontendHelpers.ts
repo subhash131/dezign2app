@@ -174,6 +174,25 @@ export function detectReactHookImportsFromCode(code: string): {
   };
 }
 
+function inferTypeFromInitialValue(initialValue?: string): string {
+  const raw = (initialValue || "").trim();
+  if (!raw) return "string | number | boolean | null";
+  if (raw === "true" || raw === "false") return "boolean";
+  if (/^-?\d+(\.\d+)?$/.test(raw)) return "number";
+  if (
+    (raw.startsWith('"') && raw.endsWith('"')) ||
+    (raw.startsWith("'") && raw.endsWith("'")) ||
+    (raw.startsWith("`") && raw.endsWith("`"))
+  ) {
+    return "string";
+  }
+  if (raw.startsWith("[") && raw.endsWith("]")) return "string[]";
+  if (raw.startsWith("{") && raw.endsWith("}")) {
+    return "Record<string, string | number | boolean | null>";
+  }
+  return "string | number | boolean | null";
+}
+
 function mapTypeToTs(type?: string): string {
   const t = (type || "string").trim();
   const lower = t.toLowerCase();
@@ -420,9 +439,11 @@ export function generateHookDeclarationLines(
         rawSetter && (varName === rawVarName || rawSetter !== rawDerivedSetter)
           ? rawSetter
           : `set${pascal}`;
-      const stateType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
-      const typeArg = hook.valueType ? `<${stateType}>` : "<unknown>";
-      const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "undefined";
+      const stateType = hook.valueType
+        ? mapTypeToTs(hook.valueType)
+        : inferTypeFromInitialValue(hook.initialValue);
+      const typeArg = `<${stateType}>`;
+      const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "null";
       lines.push(`${indent}const [${varName}, ${setter}] = useState${typeArg}(${initExpr});`);
       return {
         lines,
@@ -852,9 +873,11 @@ export function generateHookDeclarationLines(
         const setter = hook.setterName?.trim()
           ? toVarName(hook.setterName.trim())
           : `set${pascal}`;
-        const stateType = hook.valueType ? mapTypeToTs(hook.valueType) : "unknown";
-        const typeArg = hook.valueType ? `<${stateType}>` : "<unknown>";
-        const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "undefined";
+        const stateType = hook.valueType
+          ? mapTypeToTs(hook.valueType)
+          : inferTypeFromInitialValue(hook.initialValue);
+        const typeArg = `<${stateType}>`;
+        const initExpr = hook.valueType ? initVal : hook.initialValue?.trim() || "null";
         lines.push(`${indent}const [${varName}, ${setter}] = useState${typeArg}(${initExpr});`);
         return {
           lines,

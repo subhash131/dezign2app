@@ -501,11 +501,11 @@ export function generateZustandStore(
         ? f.type.slice(0, -2)
         : f.type !== "array"
         ? mapFieldTypeToTs(f.type)
-        : "Record<string, unknown>";
-      return `  update${fPascal}: (patch?: Partial<${itemTs}> | Record<string, unknown> | null) => void;`;
+        : "Record<string, string | number | boolean | null>";
+      return `  update${fPascal}: (patch?: Partial<${itemTs}> | null) => void;`;
     }
     const baseTs = mapFieldTypeToTs(f.type);
-    return `  update${fPascal}: (patch?: Partial<${baseTs}> | Record<string, unknown> | null) => void;`;
+    return `  update${fPascal}: (patch?: Partial<${baseTs}> | null) => void;`;
   });
 
   const isMessageField = (f: { name: string; type?: string }) =>

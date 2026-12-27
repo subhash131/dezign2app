@@ -1545,7 +1545,7 @@ export function generatePageAndComponentFiles({
               stepId: step.id,
               stepName: step.name,
               url: secUrl,
-              method: secLink?.method || step.method || "GET",
+              method: secLink?.method || "GET",
               requireAuth: secLink?.requireAuth ?? requireAuth,
               serviceName: secServiceName,
               responseTypeName,

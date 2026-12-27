@@ -73,6 +73,35 @@ export function resolveHookCallCallbackKey(step: FrontendActionStepDraft): {
   return { key: hookName, mode: "call" };
 }
 
+function inferHookSetterValueType(step: FrontendActionStepDraft): string {
+  const src = step.hookValueSource;
+  if (!src) return "string | number | boolean | null | undefined";
+  if (src.kind === "literal") {
+    const raw = String(src.value ?? "").trim();
+    if (raw === "true" || raw === "false") return "boolean";
+    if (/^-?\d+(\.\d+)?$/.test(raw)) return "number";
+    return "string";
+  }
+  if (src.kind === "event_target") {
+    const prop = (src.propPath || "").trim();
+    if (prop === "checked") return "boolean | undefined";
+    if (
+      prop === "value" ||
+      prop === "id" ||
+      prop === "textContent" ||
+      prop === "key" ||
+      prop === "code" ||
+      prop.startsWith("dataset.") ||
+      prop.startsWith("aria-") ||
+      prop.startsWith("formData.") ||
+      /files\[\d+\]\.name/.test(prop)
+    ) {
+      return "string | undefined";
+    }
+  }
+  return "string | number | boolean | null | undefined";
+}
+
 export function collectHookCallCallbacks(
   actionSteps?: FrontendActionStepDraft[],
 ): HookCallCallbackDescriptor[] {
@@ -86,10 +115,10 @@ export function collectHookCallCallbacks(
 
     const tsType =
       mode === "setter"
-        ? "(value: any) => void"
+        ? `(value: ${inferHookSetterValueType(step)}) => void`
         : mode === "dispatch"
-          ? "(action: { type: string; payload?: unknown }) => void"
-          : "(...args: unknown[]) => unknown";
+          ? "(action: { type: string; payload?: string | number | boolean | null | object }) => void"
+          : "(...args: (string | number | boolean | null | undefined | object)[]) => string | number | boolean | null | undefined | object | void";
 
     result.push({ key, mode, tsType });
   }

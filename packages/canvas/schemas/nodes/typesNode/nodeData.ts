@@ -77,6 +77,12 @@ export const typesNodeDataSchema = baseNodeDataSchema
     sourceLangGraphName: z.string().optional(),
     isLangGraphPackage: z.boolean().optional(),
     langGraphUpdatedAt: z.number().optional(),
+
+    // WebSocket-derived type synchronization tracking
+    sourceWebSocketId: z.string().optional(),
+    sourceWebSocketName: z.string().optional(),
+    isWebSocketPackage: z.boolean().optional(),
+    webSocketUpdatedAt: z.number().optional(),
   })
   .passthrough();
 

@@ -47,7 +47,7 @@ export interface ${componentName}Props {
     customHeaders?: Record<string, string>,
     queryParams?: Record<string, string>,
     requestBody?: Record<string, string | number | boolean | null | undefined>,
-  ) => Promise<unknown> | void;
+  ) => Promise<object | string | number | boolean | null | void> | void;
 }
 
 export interface ${componentName}ActionContext {
@@ -189,7 +189,7 @@ ${propFields}
     customHeaders?: Record<string, string>,
     queryParams?: Record<string, string>,
     requestBody?: Record<string, string | number | boolean | null | undefined>,
-  ) => Promise<unknown> | void;
+  ) => Promise<object | string | number | boolean | null | void> | void;
 }
 
 export interface ${componentName}ActionContext {

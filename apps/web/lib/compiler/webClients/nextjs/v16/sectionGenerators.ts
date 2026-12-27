@@ -1052,7 +1052,7 @@ ${libraryImports}${storeImports ? `${storeImports}\n` : ""}${actionImports ? `${
     customHeaders?: Record<string, string>,
     queryParams?: Record<string, string>,
     requestBody?: Record<string, string | number | boolean | null | undefined>,
-  ) => Promise<unknown> | void;
+  ) => Promise<object | string | number | boolean | null | void> | void;
 }
 
 export function ${sectionCompName}({ onTrigger }: ${sectionCompName}Props) {
@@ -2519,7 +2519,7 @@ ${reactDomImportLine}${sectionNavImportLine}${injectedHookImportBlock}${extraCom
     customHeaders?: Record<string, string>,
     queryParams?: Record<string, string>,
     requestBody?: Record<string, string | number | boolean | null | undefined>,
-  ) => Promise<unknown> | void;
+  ) => Promise<object | string | number | boolean | null | void> | void;
 }
 
 export function ${sectionCompName}({ onTrigger }: ${sectionCompName}Props) {

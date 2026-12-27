@@ -350,7 +350,7 @@ ${fallbackResponseTypeDecl}${secondaryFallbackTypeDecls}export interface ${compo
   routeSearchParams?: Record<string, string | string[] | undefined> | URLSearchParams;
   payload?: Record<string, string | number | boolean | null | undefined>;
   bodyFields?: Record<string, string | number | boolean | null | undefined>;
-${eventTargetRefs.length > 0 ? `  eventTarget?: Record<string, unknown>;\n` : ""}${hooksContextField}}
+${eventTargetRefs.length > 0 ? `  eventTarget?: Record<string, string | number | boolean | null | undefined>;\n` : ""}${hooksContextField}}
 
 export async function handle${componentName}(ctx: ${componentName}ActionContext = {}) {
   const onTrigger = ctx.onTrigger;
