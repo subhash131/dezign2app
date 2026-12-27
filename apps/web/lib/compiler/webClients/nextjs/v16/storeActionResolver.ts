@@ -741,6 +741,10 @@ function resolveStoreBindingsFromActionSteps(
   const bindings: StoreActionBinding[] = [];
 
   for (const step of stateMutationSteps) {
+    if (step.stateTargetKind === "local") {
+      continue;
+    }
+
     let storeNode: BackendNode | undefined;
     if (step.stateStoreNodeId) {
       storeNode = stateStoreNodes.find((n) => n.id === step.stateStoreNodeId);
@@ -751,6 +755,11 @@ function resolveStoreBindingsFromActionSteps(
           (f: GlobalStoreField) => f.name === step.stateKey || f.id === step.stateTargetFieldId,
         ),
       );
+    }
+    if (!storeNode && !step.stateStoreNodeId && step.stateKey && stateStoreNodes.length > 0) {
+      // Do not fall back to an unrelated store when the targeted field does not exist in any store
+      // (e.g., a local useState hook like `loading` on `/login`).
+      continue;
     }
     if (!storeNode && stateStoreNodes.length === 1) {
       storeNode = stateStoreNodes[0];

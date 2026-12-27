@@ -337,7 +337,25 @@ export function generateZustandStore(
     return `  set${fPascal}: (value: ${tsType}) => void;`;
   });
 
-  const isStringField = (f: { type?: string }) => f.type === "string";
+  const resolveArrayItemTsType = (f: GlobalStoreField): string => {
+    if (f.type.endsWith("[]")) {
+      return f.type.slice(0, -2);
+    }
+    if (f.type === "array") {
+      if (
+        f.name === "navItems" ||
+        (typeof f.defaultValue === "string" && f.defaultValue.includes('"link"') && f.defaultValue.includes('"name"')) ||
+        (Array.isArray(f.defaultValue) && f.defaultValue.some((it) => typeof it === "object" && it !== null && ("name" in it || "link" in it)))
+      ) {
+        return "{ id?: string; name?: string; link?: string; icon?: string }";
+      }
+      return "unknown";
+    }
+    return mapFieldTypeToTs(f.type);
+  };
+
+  const isStringField = (f: { type?: string; isArray?: boolean }) =>
+    f.type === "string" && !isArrayField(f);
 
   const activeAppendFields = fields.filter((f) => {
     if (!isArrayField(f) && !isStringField(f) && !f.actions?.includes("append")) return false;
@@ -353,17 +371,7 @@ export function generateZustandStore(
     const fPascal = toPascalCase(f.name);
     let itemTsType = "string";
     if (isArrayField(f)) {
-      if (f.type.endsWith("[]")) {
-        itemTsType = f.type.slice(0, -2);
-      } else if (
-        f.name === "navItems" ||
-        (typeof f.defaultValue === "string" && f.defaultValue.includes('"link"') && f.defaultValue.includes('"name"')) ||
-        (Array.isArray(f.defaultValue) && f.defaultValue.some((it) => typeof it === "object" && it !== null && ("name" in it || "link" in it)))
-      ) {
-        itemTsType = "{ id?: string; name?: string; link?: string; icon?: string }";
-      } else {
-        itemTsType = "unknown";
-      }
+      itemTsType = resolveArrayItemTsType(f);
     } else if (f.type === "string") {
       itemTsType = "string";
     } else {
@@ -402,7 +410,8 @@ export function generateZustandStore(
     return `  remove${fPascal}: (indexOrId?: string | number) => void;`;
   });
 
-  const isBooleanField = (f: { type?: string }) => f.type === "boolean";
+  const isBooleanField = (f: { type?: string; isArray?: boolean }) =>
+    f.type === "boolean" && !isArrayField(f);
   const activeToggleFields = fields.filter((f) => {
     if (!isBooleanField(f) && !f.actions?.includes("toggle")) return false;
     const fPascal = toPascalCase(f.name);
@@ -418,7 +427,8 @@ export function generateZustandStore(
     return `  toggle${fPascal}: () => void;`;
   });
 
-  const isNumberField = (f: { type?: string }) => f.type === "number";
+  const isNumberField = (f: { type?: string; isArray?: boolean }) =>
+    f.type === "number" && !isArrayField(f);
   const activeIncrementFields = fields.filter((f) => {
     if (!isNumberField(f) && !f.actions?.includes("increment")) return false;
     const fPascal = toPascalCase(f.name);
@@ -464,13 +474,7 @@ export function generateZustandStore(
   const prependLines = activePrependFields.map((f) => {
     const fPascal = toPascalCase(f.name);
     const itemTsType = isArrayField(f)
-      ? (f.type.endsWith("[]")
-          ? f.type.slice(0, -2)
-          : (f.name === "navItems" ||
-             (typeof f.defaultValue === "string" && f.defaultValue.includes('"link"') && f.defaultValue.includes('"name"')) ||
-             (Array.isArray(f.defaultValue) && f.defaultValue.some((it) => typeof it === "object" && it !== null && ("name" in it || "link" in it))))
-            ? "{ id?: string; name?: string; link?: string; icon?: string }"
-            : "unknown")
+      ? resolveArrayItemTsType(f)
       : "string";
     return `  prepend${fPascal}: (item?: ${itemTsType}) => void;`;
   });
@@ -493,7 +497,11 @@ export function generateZustandStore(
   const updateLines = activeUpdateFields.map((f) => {
     const fPascal = toPascalCase(f.name);
     if (isArrayField(f)) {
-      const itemTs = f.type.endsWith("[]") ? f.type.slice(0, -2) : "Record<string, unknown>";
+      const itemTs = f.type.endsWith("[]")
+        ? f.type.slice(0, -2)
+        : f.type !== "array"
+        ? mapFieldTypeToTs(f.type)
+        : "Record<string, unknown>";
       return `  update${fPascal}: (patch?: Partial<${itemTs}> | Record<string, unknown> | null) => void;`;
     }
     const baseTs = mapFieldTypeToTs(f.type);
@@ -586,7 +594,7 @@ export function generateZustandStore(
 
     const targetField = fields.find((f) => f.id === act.targetFieldId) || fields[0]!;
     const targetName = toCamelCase(targetField.name);
-    const tsType = mapFieldTypeToTs(targetField.type);
+    const tsType = resolveFieldType(targetField);
 
     switch (act.actionType) {
       case "set": {
@@ -611,16 +619,8 @@ export function generateZustandStore(
         break;
       }
       case "append": {
-        const itemTsType = targetField.type === "string"
-          ? "string"
-          : targetField.type === "number"
-          ? "number"
-          : targetField.type === "boolean"
-          ? "boolean"
-          : targetField.type.endsWith("[]")
-          ? targetField.type.slice(0, -2)
-          : targetField.type === "array"
-          ? "unknown"
+        const itemTsType = isArrayField(targetField)
+          ? resolveArrayItemTsType(targetField)
           : mapFieldTypeToTs(targetField.type);
         const hasParams = Array.isArray(act.parameters) && act.parameters.length > 0;
         const paramSigs = hasParams
@@ -952,7 +952,7 @@ ${payloadPrep}
         ["streaming", "isstreaming"].includes(sf.name.toLowerCase()),
       );
 
-      const hasSender = Boolean(senderField) || (!roleField && cleanBase === "Message");
+      const hasSender = Boolean(senderField) || (!matchedCustom && !roleField && cleanBase === "Message");
       const hasRole = Boolean(roleField) || (!hasSender && (cleanBase === "ChatMessage" || !matchedCustom));
       const hasStreaming = Boolean(streamingField);
 
@@ -1008,7 +1008,19 @@ ${payloadPrep}
       );
 
       const extraPropsCode = extraFields
-        .map((sf) => `            ${sf.name}: ("${sf.name}" in src && src.${sf.name} !== undefined) ? src.${sf.name} : ${getDefaultValueForCustomField(sf)},`)
+        .map((sf) => {
+          const defVal = getDefaultValueForCustomField(sf);
+          const sfType = (sf.type || "string").toLowerCase().trim();
+          let guardExpr = defVal;
+          if (sfType === "string" || sfType === "text") {
+            guardExpr = `("${sf.name}" in src && typeof src.${sf.name} === "string") ? src.${sf.name} : ${defVal}`;
+          } else if (sfType === "boolean" || sfType === "bool") {
+            guardExpr = `("${sf.name}" in src && typeof src.${sf.name} === "boolean") ? src.${sf.name} : ${defVal}`;
+          } else if (sfType === "number" || sfType === "float" || sfType === "int" || sfType === "integer") {
+            guardExpr = `("${sf.name}" in src && typeof src.${sf.name} === "number") ? src.${sf.name} : ${defVal}`;
+          }
+          return `            ${sf.name}: ${guardExpr},`;
+        })
         .join("\n");
 
       const senderCode = hasSender

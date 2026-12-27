@@ -123,7 +123,13 @@ export function renderWebSocketEmitInvocation(
       step.websocketEmitterName || step.name || "message",
       "client",
     );
-  const outVar = step.outputVariable || `${fnName}Result`;
+  const rawOutVar = step.outputVariable || `${fnName}Result`;
+  const usedOutVars = new Set(stepOutputMap.values());
+  let outVar = rawOutVar;
+  let suffix = 2;
+  while (usedOutVars.has(outVar)) {
+    outVar = `${rawOutVar}${suffix++}`;
+  }
 
   if (step.id) stepOutputMap.set(step.id, outVar);
   if (step.name) stepOutputMap.set(step.name, outVar);

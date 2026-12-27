@@ -733,4 +733,60 @@ describe("websocket_emit step compilation & canvas sync", () => {
     expect(sectionFile?.content).toContain('import { handleSendchatAction } from "./SendchatAction";');
     expect(sectionFile?.content).toContain("await handleSendchatAction({ onTrigger, payload: { message: text } });");
   });
+
+  it("disambiguates output variable names when multiple websocket_emit steps call the same emitter in one handler", () => {
+    const pageNode: BackendNode = {
+      id: "page-conv-dup",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/conversation",
+        routeGroup: "private",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Content",
+            renderMode: "client",
+            actions: [
+              {
+                id: "act-leave-dup",
+                name: "handleChannelLeaveUnmount",
+                event: "unmount",
+                unmountConfig: { scope: "page", keepalive: true },
+                actionSteps: [
+                  {
+                    id: "step-leave-1",
+                    order: 1,
+                    type: "websocket_emit",
+                    name: "leaveChannel1",
+                    websocketEmitterName: "channelLeave",
+                    websocketBindings: [],
+                  },
+                  {
+                    id: "step-leave-2",
+                    order: 2,
+                    type: "websocket_emit",
+                    name: "leaveChannel2",
+                    websocketEmitterName: "channelLeave",
+                    websocketBindings: [],
+                  },
+                ],
+              },
+            ],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+
+    const result = compileWebPageNodes([pageNode], [], [], [pageNode], [], "Chat App");
+    const handlerFile = result.files.find((f) =>
+      f.filename.endsWith("HandlechannelleaveunmountAction.ts"),
+    );
+
+    expect(handlerFile).toBeDefined();
+    expect(handlerFile?.content).toContain("const emitChannelLeaveResult = await emitChannelLeave({});");
+    expect(handlerFile?.content).toContain("const emitChannelLeaveResult2 = await emitChannelLeave({});");
+  });
 });

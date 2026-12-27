@@ -318,4 +318,104 @@ describe("Next.js v16 Framer Studio Tree Compiler (Layouts & Pages)", () => {
     expect(pageViewTsx?.content).toContain('<Plus className="size-4 shrink-0" />');
     expect(pageViewTsx?.content).toContain('<CheckCircle2 className="size-3 shrink-0" />');
   });
+
+  it("imports page-scoped unmount actions from ./studio on Studio v2 pages (including nested SSR client views)", () => {
+    const webAppNode: BackendNode = {
+      id: "webapp-unmount",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "ChatApp",
+        appSlug: "chat-app",
+        zones: [
+          {
+            id: "zone-private",
+            name: "Private",
+            handleId: "private-in",
+            accessType: "protected",
+          },
+        ],
+      },
+    };
+
+    const pageRoot = buildDefaultPageStudioRoot("ConversationPage", false);
+
+    const pageNode: BackendNode = {
+      id: "page-conversation",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "/conversation",
+        routeGroup: "private",
+        zoneId: "zone-private",
+        studioEnabled: true,
+        studioSchemaVersion: 2,
+        studioRoot: pageRoot,
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main Content",
+            renderMode: "client",
+            componentBindings: [],
+            actions: [
+              {
+                id: "act-mount-ssr",
+                name: "loadChannels",
+                event: "onMount",
+                mountConfig: { strategy: "ssr", cacheMode: "no-store" },
+                url: "/api/channels",
+                method: "GET",
+              },
+              {
+                id: "act-unmount",
+                name: "handleChannelLeaveUnmount",
+                event: "unmount",
+                unmountConfig: { scope: "page", keepalive: true },
+                actionSteps: [
+                  {
+                    id: "step-cleanup",
+                    order: 1,
+                    type: "custom_code",
+                    code: 'console.info("leaving channel");',
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileWebPageNodes(
+      [pageNode],
+      [],
+      [],
+      [webAppNode, pageNode],
+      [],
+      "ChatApp",
+      [],
+      "chat-app",
+      webAppNode,
+    );
+
+    const handlerFile = result.files.find(
+      (f) =>
+        f.filename ===
+        "app/(private)/conversation/_components/studio/HandlechannelleaveunmountAction.ts",
+    );
+    expect(handlerFile).toBeDefined();
+
+    const clientFile = result.files.find(
+      (f) =>
+        f.filename ===
+        "app/(private)/conversation/_components/ConversationPageClient.tsx",
+    );
+    expect(clientFile).toBeDefined();
+    expect(clientFile!.content).toContain(
+      'import { handleHandlechannelleaveunmountAction } from "./studio/HandlechannelleaveunmountAction";',
+    );
+    expect(clientFile!.content).not.toContain("./main-content/HandlechannelleaveunmountAction");
+  });
 });
