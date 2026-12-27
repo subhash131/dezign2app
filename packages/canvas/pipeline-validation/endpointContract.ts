@@ -22,6 +22,21 @@ import type {
   ValidationStepLike,
 } from "./types";
 
+export const AUTH_USER_FIELD_CONTRACTS: Readonly<
+  Record<string, { tsType: string; isArray: boolean; isOptional: boolean }>
+> = {
+  id: { tsType: "string", isArray: false, isOptional: false },
+  userId: { tsType: "string", isArray: false, isOptional: false },
+  username: { tsType: "string", isArray: false, isOptional: false },
+  role: { tsType: "string", isArray: false, isOptional: false },
+  activeOrganizationId: { tsType: "string", isArray: false, isOptional: true },
+  orgRole: { tsType: "string", isArray: false, isOptional: true },
+  email: { tsType: "string", isArray: false, isOptional: true },
+  name: { tsType: "string", isArray: false, isOptional: true },
+  sessionToken: { tsType: "string", isArray: false, isOptional: true },
+  expiresAt: { tsType: "number", isArray: false, isOptional: true },
+};
+
 export function isHttpEndpointTarget(
   endpoint?: ValidationEndpointLike,
 ): endpoint is Endpoint {
@@ -384,6 +399,14 @@ export function getEndpointSourceFieldError(
     }
     if (declaredBody.length > 0 && !matchesDeclaredPath(field, declaredBody)) {
       return `Field "${field}" is not declared in ${label}.`;
+    }
+    return null;
+  }
+
+  if (src.kind === "auth") {
+    if (!field || !isHttpEndpointTarget(endpoint)) return null;
+    if (!Object.prototype.hasOwnProperty.call(AUTH_USER_FIELD_CONTRACTS, field)) {
+      return `AuthUser field "${field}" is not declared on AuthUser (typed as string | number | boolean | null | undefined).`;
     }
     return null;
   }

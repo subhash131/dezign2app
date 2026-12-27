@@ -425,6 +425,50 @@ export function getAvailableEntityDbOperations(
   return merged;
 }
 
+/**
+ * Shallow-clones non-Redis entity nodes so `data.dbOperations` includes
+ * auto-synthesized CRUD and index operations alongside all raw stored operations
+ * (preserving `enabled: false` entries).
+ */
+export function hydrateEntityDbOperationsForValidation<
+  T extends { id: string; type?: string; data?: Record<string, unknown> },
+>(nodes: readonly T[]): T[] {
+  return nodes.map((node) => {
+    if (node.type !== "entity" || node.data?.dbType === "redis") {
+      return node;
+    }
+    const rawStoredOps = Array.isArray(node.data?.dbOperations)
+      ? (node.data.dbOperations as CustomDbOpLike[])
+      : [];
+    const synthesizedOps = getAvailableEntityDbOperations(node as NodeLike);
+    const mergedOps = [...rawStoredOps];
+    for (const op of synthesizedOps) {
+      const existsInStored = rawStoredOps.some(
+        (s) =>
+          (s.id && s.id === op.id) ||
+          (s.name && normalizeIdentifier(s.name) === normalizeIdentifier(op.name)) ||
+          (s.kind && s.kind === op.kind && op.kind !== "fetchByIndex"),
+      );
+      if (!existsInStored) {
+        mergedOps.push({
+          id: op.id,
+          name: op.name,
+          kind: op.kind,
+          enabled: true,
+          params: op.args,
+        });
+      }
+    }
+    return {
+      ...node,
+      data: {
+        ...(node.data || {}),
+        dbOperations: mergedOps,
+      },
+    };
+  });
+}
+
 function inferKindFromName(opName: string): string {
   const lower = opName.toLowerCase();
   if (lower.includes("findall") && !lower.includes("by")) return "findAll";

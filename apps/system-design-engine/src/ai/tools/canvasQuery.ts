@@ -32,6 +32,7 @@ import {
   hydrateTargetedWebPagesInSnapshot,
   type WebPageToolSliceType,
 } from "./gateway-and-auth/web-page/webPageReadHelpers";
+import { hydrateEntityDbOperationsForValidation } from "./dbOperationBindings";
 
 function formatSourcePreview(src: unknown): string {
   if (src === null || src === undefined) return "?";
@@ -1542,12 +1543,14 @@ export const auditCanvasErrorsTool = tool(
           })
         : snapshot;
 
-    const validationNodes = hydratedSnapshot.rawNodes.map((n) => ({
-      id: n.nodeId,
-      type: n.type,
-      position: n.position,
-      data: n.data || {},
-    }));
+    const validationNodes = hydrateEntityDbOperationsForValidation(
+      hydratedSnapshot.rawNodes.map((n) => ({
+        id: n.nodeId,
+        type: n.type,
+        position: n.position,
+        data: n.data || {},
+      })),
+    );
     const validationEdges = hydratedSnapshot.rawEdges.map((e) => ({
       id: e.edgeId,
       edgeId: e.edgeId,
