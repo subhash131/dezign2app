@@ -20,6 +20,8 @@ import {
   MessageSquare,
   Radio,
   Settings,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import {
   PageSection,
@@ -42,6 +44,106 @@ export interface SectionComponentBindingsListProps {
   section: PageSection;
   typeMismatches?: SectionTypeMismatch[];
   isLastSubsection?: boolean;
+  onLayoutChange?: () => void;
+}
+
+function hasDirectItemMapping(
+  item: Pick<
+    SectionComponentBinding | ComponentElementBinding,
+    | "actionId"
+    | "actionName"
+    | "valueStateName"
+    | "valueStateId"
+    | "valueSourceType"
+    | "valueStoreName"
+    | "disabledStateName"
+    | "disabledStoreName"
+    | "loadingStateName"
+    | "loadingStoreName"
+    | "visibilityRule"
+    | "propMappings"
+  >,
+  componentType: string,
+  section: PageSection,
+): boolean {
+  if (item.actionId?.trim() || item.actionName?.trim()) return true;
+  if (item.valueStateName?.trim() || item.valueStateId?.trim() || item.valueStoreName?.trim()) {
+    return true;
+  }
+  if (extractComponentValueStoreRef(item, componentType, section)) return true;
+  if (item.disabledStateName?.trim() || item.disabledStoreName?.trim()) return true;
+  if (item.loadingStateName?.trim() || item.loadingStoreName?.trim()) return true;
+  if (formatVisibilityRuleBadge(item.visibilityRule)) return true;
+
+  const pm = item.propMappings;
+  if (!pm) return false;
+
+  if (pm.valueMode === "store_var" || pm.valueMode === "expression") return true;
+  if (pm.valueBinding?.trim() && pm.valueMode !== "inline") return true;
+  if (pm.checkedBinding?.trim() || pm.checkedStoreId) return true;
+  if (pm.progressValueBinding?.trim() || pm.progressValueStoreId) return true;
+  if (pm.cardValueBinding?.trim() || pm.cardValueStoreId) return true;
+  if (
+    pm.disabledBinding?.trim() ||
+    pm.disabledMode === "state_binding" ||
+    pm.disabledMode === "expression"
+  ) {
+    return true;
+  }
+  if (
+    pm.readOnlyBinding?.trim() ||
+    pm.readOnlyMode === "state_binding" ||
+    pm.readOnlyMode === "expression"
+  ) {
+    return true;
+  }
+  if (pm.labelMode === "store_var" || pm.labelMode === "expression") return true;
+  if (pm.placeholderMode === "store_var" || pm.placeholderMode === "expression") return true;
+  if (pm.titleMode === "store_var" || pm.titleMode === "expression") return true;
+  if (pm.descriptionMode === "store_var" || pm.descriptionMode === "expression") return true;
+  if (pm.alertTitleMode === "store_var" || pm.alertTitleMode === "expression") return true;
+  if (pm.avatarFallbackMode === "store_var" || pm.avatarFallbackMode === "expression") return true;
+  if (pm.avatarSrcMode === "store_var" || pm.avatarSrcMode === "expression") return true;
+  if (pm.onChangeActionId?.trim() || pm.onChangeMode === "action") return true;
+  if (pm.targetSetterName?.trim() || pm.customOnChange?.trim()) return true;
+  if (
+    pm.chatMessagesBinding?.trim() ||
+    pm.chatMessagesStoreId ||
+    pm.chatInputBinding?.trim() ||
+    pm.chatInputStoreId ||
+    pm.chatOnSendActionId?.trim() ||
+    pm.chatOnSendActionName?.trim() ||
+    pm.chatOnFetchActionId?.trim() ||
+    pm.chatOnFetchActionName?.trim() ||
+    pm.chatStreamConnectionId?.trim()
+  ) {
+    return true;
+  }
+  if (pm.sidebarNavMode === "dynamic" || pm.sidebarNavBinding?.trim() || pm.sidebarNavStoreId) {
+    return true;
+  }
+  if (
+    Array.isArray(pm.sidebarGroups) &&
+    pm.sidebarGroups.some(
+      (g) => g.mode === "dynamic" || Boolean(g.navBinding?.trim()) || Boolean(g.navStoreId),
+    )
+  ) {
+    return true;
+  }
+  if (pm.topbarNavMode === "dynamic" || pm.topbarNavBinding?.trim() || pm.topbarNavStoreId) {
+    return true;
+  }
+  if (
+    pm.extraProps &&
+    Object.values(pm.extraProps).some(
+      (ep) =>
+        (ep?.mode === "store_var" || ep?.mode === "expression") && Boolean(ep?.value?.trim()),
+    )
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 const COMPONENT_ICON_MAP: Record<string, React.ElementType> = {
@@ -62,36 +164,191 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
   section,
   typeMismatches = [],
   isLastSubsection,
+  onLayoutChange,
 }) => {
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
   const edges = useBackendCanvasStore((s) => s.edges);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [showUnmapped, setShowUnmapped] = useState(false);
 
   const componentBindings = section.componentBindings || [];
 
-  const visibleBindings = useMemo(() => {
-    if (!searchQuery.trim()) return componentBindings;
-    const q = searchQuery.toLowerCase().trim();
-    return componentBindings.filter((c) => {
-      const matchesSelf =
-        (c.label || "").toLowerCase().includes(q) ||
-        (c.name || "").toLowerCase().includes(q) ||
-        (c.componentType || "").toLowerCase().includes(q) ||
-        (c.valueStateName || "").toLowerCase().includes(q) ||
-        (c.actionName || "").toLowerCase().includes(q);
-      if (matchesSelf) return true;
-      return (c.elements || []).some(
-        (el) =>
-          (el.label || "").toLowerCase().includes(q) ||
-          (el.name || "").toLowerCase().includes(q) ||
-          (el.elementType || "").toLowerCase().includes(q) ||
-          (el.valueStateName || "").toLowerCase().includes(q) ||
-          (el.actionName || "").toLowerCase().includes(q),
+  const connectedTargetHandles = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of edges) {
+      if (e.target === nodeId && e.targetHandle) {
+        set.add(e.targetHandle);
+      }
+    }
+    return set;
+  }, [edges, nodeId]);
+
+  const analyzedBindings = useMemo(() => {
+    return componentBindings.map((comp) => {
+      const compHandleId = getSectionComponentInHandle(section.id, comp.id);
+      const isCompConnected = connectedTargetHandles.has(compHandleId);
+      const compErrors = typeMismatches.filter(
+        (m) =>
+          m.itemId === comp.id ||
+          (!m.itemId && m.itemName === (comp.name || comp.componentType)),
       );
+      const hasCompError = compErrors.length > 0;
+      const singleChildFallback =
+        !(comp.elements && comp.elements.length > 1) && comp.elements?.length === 1
+          ? comp.elements[0]
+          : undefined;
+      const compDirectMapped =
+        hasDirectItemMapping(comp, comp.componentType, section) ||
+        (singleChildFallback
+          ? hasDirectItemMapping(singleChildFallback, singleChildFallback.elementType, section)
+          : false) ||
+        hasCompError ||
+        isCompConnected;
+
+      const nestedElements = comp.elements && comp.elements.length > 1 ? comp.elements : null;
+      const analyzedElements = nestedElements
+        ? nestedElements.map((el) => {
+            const elHandleId = getSectionComponentInHandle(section.id, comp.id, el.id);
+            const isElConnected = connectedTargetHandles.has(elHandleId);
+            const elErrors = typeMismatches.filter(
+              (m) =>
+                m.itemId === el.id ||
+                (!m.itemId && m.itemName === (el.name || el.elementType)),
+            );
+            const hasElError = elErrors.length > 0;
+            const isMapped =
+              hasDirectItemMapping(el, el.elementType, section) || hasElError || isElConnected;
+            return {
+              el,
+              elHandleId,
+              isElConnected,
+              elErrors,
+              hasElError,
+              isMapped,
+            };
+          })
+        : null;
+
+      const mappedElementsCount = analyzedElements
+        ? analyzedElements.filter((item) => item.isMapped).length
+        : 0;
+      const hasAnyMapping = compDirectMapped || mappedElementsCount > 0;
+
+      return {
+        comp,
+        compHandleId,
+        isCompConnected,
+        compErrors,
+        hasCompError,
+        compDirectMapped,
+        nestedElements,
+        analyzedElements,
+        mappedElementsCount,
+        hasAnyMapping,
+      };
     });
-  }, [componentBindings, searchQuery]);
+  }, [componentBindings, section, connectedTargetHandles, typeMismatches]);
+
+  const {
+    visibleEntries,
+    mappedTopCount,
+    hiddenTopCount,
+    hiddenNestedCount,
+    hasUnmappedItems,
+  } = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    const mappedTop = analyzedBindings.filter((b) => b.hasAnyMapping);
+    const hiddenTop = analyzedBindings.length - mappedTop.length;
+    const hiddenNested = analyzedBindings.reduce((acc, entry) => {
+      if (!entry.analyzedElements || !entry.hasAnyMapping) return acc;
+      return acc + (entry.analyzedElements.length - entry.mappedElementsCount);
+    }, 0);
+
+    if (q) {
+      const entries = analyzedBindings
+        .map((entry) => {
+          const { comp, analyzedElements } = entry;
+          const matchesSelf =
+            (comp.label || "").toLowerCase().includes(q) ||
+            (comp.name || "").toLowerCase().includes(q) ||
+            (comp.componentType || "").toLowerCase().includes(q) ||
+            (comp.valueStateName || "").toLowerCase().includes(q) ||
+            (comp.actionName || "").toLowerCase().includes(q);
+
+          if (!analyzedElements) {
+            return matchesSelf ? { ...entry, visibleElements: null } : null;
+          }
+
+          const matchingEls = analyzedElements.filter(
+            ({ el }) =>
+              (el.label || "").toLowerCase().includes(q) ||
+              (el.name || "").toLowerCase().includes(q) ||
+              (el.elementType || "").toLowerCase().includes(q) ||
+              (el.valueStateName || "").toLowerCase().includes(q) ||
+              (el.actionName || "").toLowerCase().includes(q),
+          );
+
+          if (matchingEls.length > 0) {
+            return { ...entry, visibleElements: matchingEls };
+          }
+          if (matchesSelf) {
+            return {
+              ...entry,
+              visibleElements: showUnmapped
+                ? analyzedElements
+                : analyzedElements.filter((item) => item.isMapped),
+            };
+          }
+          return null;
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      return {
+        visibleEntries: entries,
+        mappedTopCount: mappedTop.length,
+        hiddenTopCount: hiddenTop,
+        hiddenNestedCount: hiddenNested,
+        hasUnmappedItems: hiddenTop > 0 || hiddenNested > 0,
+      };
+    }
+
+    const baseList = showUnmapped ? analyzedBindings : mappedTop;
+    const entries = baseList.map((entry) => ({
+      ...entry,
+      visibleElements: entry.analyzedElements
+        ? showUnmapped
+          ? entry.analyzedElements
+          : entry.analyzedElements.filter((item) => item.isMapped)
+        : null,
+    }));
+
+    return {
+      visibleEntries: entries,
+      mappedTopCount: mappedTop.length,
+      hiddenTopCount: hiddenTop,
+      hiddenNestedCount: hiddenNested,
+      hasUnmappedItems: hiddenTop > 0 || hiddenNested > 0,
+    };
+  }, [analyzedBindings, searchQuery, showUnmapped]);
+
+  const visibleHandleIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of visibleEntries) {
+      ids.add(entry.compHandleId);
+      if (entry.visibleElements) {
+        for (const elEntry of entry.visibleElements) {
+          ids.add(elEntry.elHandleId);
+        }
+      }
+    }
+    return ids;
+  }, [visibleEntries]);
+
+  React.useEffect(() => {
+    onLayoutChange?.();
+  }, [showUnmapped, searchQuery, visibleEntries.length, onLayoutChange]);
 
   const handleOpenSectionBindings = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -130,6 +387,7 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
       | "valueStoreName"
       | "propMappings"
       | "disabledStateName"
+      | "loadingStateName"
       | "visibilityRule"
     >,
     componentType: string,
@@ -145,7 +403,7 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
       componentType !== "sidebar" &&
       componentType !== "topbar";
 
-    if (!visBadge && !item.actionId && !hasValueState && !item.disabledStateName) {
+    if (!visBadge && !item.actionId && !hasValueState && !item.disabledStateName && !item.loadingStateName) {
       return null;
     }
 
@@ -193,6 +451,15 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
             <span className="font-semibold truncate">{item.disabledStateName}</span>
           </span>
         )}
+        {item.loadingStateName && (
+          <span
+            title={`Loading when: ${item.loadingStateName}`}
+            className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/30 max-w-[130px] truncate"
+          >
+            <span className="text-[7.5px] text-muted-foreground">load:</span>
+            <span className="font-semibold truncate">{item.loadingStateName}</span>
+          </span>
+        )}
       </div>
     );
   };
@@ -205,7 +472,45 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
       )}
     >
       {/* Subsection Header */}
-      <div className="px-2.5 py-1 bg-purple-500/[0.04] border-b border-border/30 flex items-center justify-between text-[9px] select-none">
+      <div className="relative px-2.5 py-1 bg-purple-500/[0.04] border-b border-border/30 flex items-center justify-between text-[9px] select-none">
+        {/* Keep React Flow target handles anchored for any collapsed/filtered component or element */}
+        {analyzedBindings.map((entry) => (
+          <React.Fragment key={`hidden-handles-${entry.comp.id}`}>
+            {!visibleHandleIds.has(entry.compHandleId) && (
+              <Handle
+                type="target"
+                position={Position.Left}
+                id={entry.compHandleId}
+                className={cn(
+                  CANVAS_ROW_HANDLE_CLASS,
+                  CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                  "!border-2 !border-background !bg-cyan-500",
+                  entry.isCompConnected && CANVAS_HANDLE_CONNECTED_CLASS,
+                )}
+                style={{ top: "50%" }}
+              />
+            )}
+            {entry.analyzedElements?.map(
+              (elEntry) =>
+                !visibleHandleIds.has(elEntry.elHandleId) && (
+                  <Handle
+                    key={`hidden-handle-${elEntry.el.id}`}
+                    type="target"
+                    position={Position.Left}
+                    id={elEntry.elHandleId}
+                    className={cn(
+                      CANVAS_ROW_HANDLE_CLASS,
+                      CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS,
+                      "!border-2 !border-background !bg-cyan-500",
+                      elEntry.isElConnected && CANVAS_HANDLE_CONNECTED_CLASS,
+                    )}
+                    style={{ top: "50%" }}
+                  />
+                ),
+            )}
+          </React.Fragment>
+        ))}
+
         <div className="flex items-center gap-1.5 font-semibold text-foreground/80">
           <Layers size={11} className="text-purple-500 shrink-0" />
           <span className="uppercase tracking-wider text-[8px] font-bold text-purple-600 dark:text-purple-400">
@@ -214,8 +519,8 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
           {Boolean(componentBindings.length) && (
             <span className="text-[8px] font-mono text-muted-foreground">
               (
-              {visibleBindings.length !== componentBindings.length
-                ? `${visibleBindings.length}/${componentBindings.length}`
+              {visibleEntries.length !== componentBindings.length
+                ? `${visibleEntries.length}/${componentBindings.length}`
                 : componentBindings.length}
               )
             </span>
@@ -223,6 +528,32 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
         </div>
 
         <div className="flex items-center gap-1 nodrag">
+          {hasUnmappedItems && !searchQuery.trim() && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowUnmapped((v) => !v);
+              }}
+              className={cn(
+                "flex items-center gap-0.5 px-1 py-0.5 rounded text-[8px] font-mono transition-colors cursor-pointer",
+                showUnmapped
+                  ? "text-purple-600 dark:text-purple-400 bg-purple-500/10"
+                  : "text-muted-foreground hover:text-foreground hover:bg-secondary",
+              )}
+              title={
+                showUnmapped
+                  ? "Hide unmapped components"
+                  : `Show all ${componentBindings.length} components (including unmapped)`
+              }
+              aria-label={showUnmapped ? "Hide unmapped components" : "Show unmapped components"}
+              aria-expanded={showUnmapped}
+            >
+              {showUnmapped ? <ChevronUp size={10} /> : <ChevronDown size={10} />}
+              <span>{showUnmapped ? "Mapped" : `+${hiddenTopCount > 0 ? hiddenTopCount : hiddenNestedCount}`}</span>
+            </button>
+          )}
           {componentBindings.length > 2 && (
             <button
               type="button"
@@ -282,7 +613,7 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
         <div className="py-2 px-2.5 flex items-center rounded bg-muted/10 border border-dashed border-border/40 text-[9px] text-muted-foreground/70 mx-2.5 my-1.5">
           <span>No UI components mapped in this section.</span>
         </div>
-      ) : visibleBindings.length === 0 ? (
+      ) : searchQuery.trim() && visibleEntries.length === 0 ? (
         <div className="py-2 px-2.5 text-center text-[9px] text-muted-foreground bg-muted/10 mx-2.5 my-1 rounded border border-border/20">
           <span>No components match &quot;{searchQuery}&quot;. </span>
           <button
@@ -295,17 +626,24 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
         </div>
       ) : (
         <div className="flex flex-col divide-y divide-border/20">
-          {visibleBindings.map((comp: SectionComponentBinding) => {
+          {visibleEntries.length === 0 && (
+            <div className="py-2 px-2.5 flex items-center justify-between gap-2 rounded bg-muted/10 border border-dashed border-border/40 text-[9px] text-muted-foreground/70 mx-2.5 mt-1.5 mb-1">
+              <span>No components with state, hook, or function mappings.</span>
+            </div>
+          )}
+          {visibleEntries.map((entry) => {
+            const {
+              comp,
+              compHandleId,
+              isCompConnected,
+              compErrors,
+              hasCompError,
+              nestedElements,
+              visibleElements,
+            } = entry;
             const Icon = COMPONENT_ICON_MAP[comp.componentType] || Layout;
             const boundAction = section.actions.find((a) => a.id === comp.actionId);
-            const compErrors = typeMismatches.filter(
-              (m) =>
-                m.itemId === comp.id ||
-                (!m.itemId && m.itemName === (comp.name || comp.componentType)),
-            );
-            const hasCompError = compErrors.length > 0;
             const compErrorTooltip = compErrors.map((m) => m.message).join("\n");
-            const nestedElements = comp.elements && comp.elements.length > 1 ? comp.elements : null;
             const singleChildFallback =
               !nestedElements && comp.elements?.length === 1 ? comp.elements[0] : undefined;
             const compStoreRef =
@@ -319,10 +657,6 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                 : null);
             const displayCompValState = compStoreRef?.fieldName || comp.valueStateName;
             const displayCompValStore = compStoreRef?.storeName || comp.valueStoreName;
-            const compHandleId = getSectionComponentInHandle(section.id, comp.id);
-            const isCompConnected = edges.some(
-              (e) => e.target === nodeId && e.targetHandle === compHandleId,
-            );
 
             return (
               <div
@@ -382,7 +716,9 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                           variant="outline"
                           className="text-[8px] px-1 py-0 h-3.5 font-mono text-purple-600 dark:text-purple-400 border-purple-500/30 shrink-0 font-semibold"
                         >
-                          {nestedElements.length} elements
+                          {visibleElements && visibleElements.length < nestedElements.length
+                            ? `${visibleElements.length}/${nestedElements.length} mapped`
+                            : `${nestedElements.length} elements`}
                         </Badge>
                       ) : (
                         <Badge
@@ -414,6 +750,7 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                         comp.componentType === "chat" ||
                         comp.valueStateName ||
                         comp.disabledStateName ||
+                        comp.loadingStateName ||
                         comp.propMappings?.sidebarNavBinding ||
                         comp.propMappings?.topbarNavBinding ||
                         comp.propMappings?.sidebarNavMode ||
@@ -566,6 +903,17 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                               </span>
                             </span>
                           )}
+                          {comp.loadingStateName && (
+                            <span
+                              title={`Loading when: ${comp.loadingStateName}`}
+                              className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/30 max-w-[130px] truncate"
+                            >
+                              <span className="text-[7.5px] text-muted-foreground">load:</span>
+                              <span className="font-semibold truncate">
+                                {comp.loadingStateName}
+                              </span>
+                            </span>
+                          )}
                         </div>
                       )}
                     </>
@@ -573,24 +921,15 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
                 </div>
 
                 {/* Nested Elements (stacked directly under the group row) */}
-                {nestedElements && (
+                {visibleElements && visibleElements.length > 0 && (
                   <div className="flex flex-col divide-y divide-border/15 bg-muted/10 border-t border-border/20">
-                    {nestedElements.map((el) => {
+                    {visibleElements.map((elEntry) => {
+                      const { el, elHandleId, isElConnected, elErrors, hasElError } = elEntry;
                       const ElIcon = COMPONENT_ICON_MAP[el.elementType] || Layout;
-                      const elErrors = typeMismatches.filter(
-                        (m) =>
-                          m.itemId === el.id ||
-                          (!m.itemId && m.itemName === (el.name || el.elementType)),
-                      );
-                      const hasElError = elErrors.length > 0;
                       const elErrorTooltip = elErrors.map((m) => m.message).join("\n");
                       const elStoreRef = extractComponentValueStoreRef(el, el.elementType, section);
                       const displayElValState = elStoreRef?.fieldName || el.valueStateName;
                       const displayElValStore = elStoreRef?.storeName || el.valueStoreName;
-                      const elHandleId = getSectionComponentInHandle(section.id, comp.id, el.id);
-                      const isElConnected = edges.some(
-                        (e) => e.target === nodeId && e.targetHandle === elHandleId,
-                      );
 
                       return (
                         <div
@@ -668,6 +1007,40 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
               </div>
             );
           })}
+
+          {hasUnmappedItems && !searchQuery.trim() && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowUnmapped((v) => !v);
+              }}
+              className={cn(
+                "flex items-center justify-center gap-1 py-1 text-[10px] text-muted-foreground hover:text-foreground hover:bg-secondary/30 transition-colors cursor-pointer nodrag",
+                isLastSubsection && "rounded-b-[10px]",
+              )}
+              aria-expanded={showUnmapped}
+            >
+              {showUnmapped ? (
+                <>
+                  <ChevronUp size={10} />
+                  <span>Hide unmapped ({mappedTopCount} mapped)</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown size={10} />
+                  <span>
+                    {hiddenTopCount > 0 && hiddenNestedCount > 0
+                      ? `Show ${hiddenTopCount} unmapped (+${hiddenNestedCount} nested)`
+                      : hiddenTopCount > 0
+                        ? `Show ${hiddenTopCount} unmapped`
+                        : `Show ${hiddenNestedCount} unmapped nested`}
+                  </span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       )}
     </div>
