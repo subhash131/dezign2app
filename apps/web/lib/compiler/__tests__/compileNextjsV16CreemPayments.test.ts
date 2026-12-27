@@ -173,11 +173,13 @@ describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
     expect(pkgJson.dependencies["creem_io"]).toBe("^1.0.0");
     expect(pkgJson.dependencies["@creem_io/better-auth"]).toBe("^1.0.0");
 
-    // 5. Verify .env and .env.example
+    // 5. Verify .env (keys only, no fake secrets) and .env.example (placeholders)
     const envFile = result.files.find((f) => f.filename === "apps/saas-app/.env");
     expect(envFile).toBeDefined();
-    expect(envFile?.content).toContain("CREEM_API_KEY=creem_test_your_api_key_here");
-    expect(envFile?.content).toContain("CREEM_WEBHOOK_SECRET=your_creem_webhook_secret_here");
+    expect(envFile?.content).toContain("CREEM_API_KEY=");
+    expect(envFile?.content).not.toContain("creem_test_your_api_key_here");
+    expect(envFile?.content).toContain("CREEM_WEBHOOK_SECRET=");
+    expect(envFile?.content).not.toContain("your_creem_webhook_secret_here");
     expect(envFile?.content).toContain("CREEM_TEST_MODE=true");
     expect(envFile?.content).toContain("CREEM_PRODUCT_ID_STARTER=prod_starter");
     expect(envFile?.content).toContain("CREEM_PRODUCT_ID_PRO=prod_pro");

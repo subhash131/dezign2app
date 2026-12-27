@@ -236,10 +236,9 @@ export function generatePaymentsFilesAndDependencies({
     }
   }
 
-  // 6. Update .env (preferring runtime-saved Creem credentials when configured) and .env.example (placeholders)
-  const resolvedApiKey = resolveRuntimeEnvValue(apiKeyEnv).trim() || "creem_test_your_api_key_here";
-  const resolvedWebhookSecret =
-    resolveRuntimeEnvValue(webhookSecretEnv).trim() || "your_creem_webhook_secret_here";
+  // 6. Update .env (real configured credentials or empty, never fake placeholders) and .env.example (placeholders)
+  const resolvedApiKey = resolveRuntimeEnvValue(apiKeyEnv).trim();
+  const resolvedWebhookSecret = resolveRuntimeEnvValue(webhookSecretEnv).trim();
   const resolvedTestMode = resolveRuntimeEnvValue(testModeEnv).trim() || "true";
   const resolvedAppUrl = resolveRuntimeEnvValue("NEXT_PUBLIC_APP_URL").trim() || "http://localhost:3000";
 

@@ -1,6 +1,6 @@
 import React from "react";
 import { NodeProps, Handle, Position } from "@xyflow/react";
-import { Mail, Settings, Inbox, PlugZap } from "lucide-react";
+import { Mail, Settings, Inbox, PlugZap, AlertTriangle } from "lucide-react";
 import { BackendNode } from "@/types/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -13,6 +13,8 @@ import {
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { NodeHeader, EmailTemplateList, EmailWebhookList, LocalTextarea } from "../../common";
+import { useLocalEnvValue } from "../../../../hooks/useLocalEnvValue";
+import { getEmailApiKeyError } from "@/lib/utils/localEnvSync";
 
 export const EmailNode = ({
   id,
@@ -81,12 +83,19 @@ export const EmailNode = ({
   ].filter(Boolean) as string[];
 
   const receivingDomain = mailboxConfig.receivingDomain || "inbox.resend.app";
+  const apiKeyEnv = data.apiKeyEnv || "RESEND_API_KEY";
+  const apiKeyVal = useLocalEnvValue(apiKeyEnv);
+  const missingApiKeyError = getEmailApiKeyError(apiKeyVal, apiKeyEnv);
 
   return (
     <div
       className={cn(
         "shadow-xl rounded-xl bg-card border-2 min-w-[295px] max-w-[365px] flex flex-col relative transition-all duration-200",
-        selected ? "border-sky-500" : "border-border",
+        selected
+          ? "border-sky-500"
+          : missingApiKeyError
+            ? "border-destructive/70"
+            : "border-border",
       )}
     >
       {/* Target input handle (Send/Reply triggers from Service endpoints, Queues, Workers, WebApp) */}
@@ -166,6 +175,30 @@ export const EmailNode = ({
           {templates.length} {templates.length === 1 ? "Template" : "Templates"}
         </span>
       </div>
+
+      {missingApiKeyError && (
+        <div
+          role="alert"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActiveConfigItem({
+              type: "email",
+              id,
+              nodeId: id,
+            });
+          }}
+          className="mx-3 mt-2 flex items-start gap-2 p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-[10.5px] leading-snug nodrag cursor-pointer hover:bg-red-500/15 transition-colors"
+          title={`Click to configure ${apiKeyEnv} in Email Config`}
+        >
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="font-semibold">{apiKeyEnv} required</span>
+            <span className="text-[10px] text-red-600/90 dark:text-red-400/90">
+              {missingApiKeyError}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Description */}
       <div className="px-3 py-2 bg-secondary/5 nodrag">

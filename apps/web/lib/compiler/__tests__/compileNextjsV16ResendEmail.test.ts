@@ -207,8 +207,11 @@ describe("Resend Email, Incoming Mails & Mailbox Compiler Integration", () => {
 
     const envFile = result.files.find((f) => f.filename === "apps/support-desk/.env");
     expect(envFile?.content).toContain("RESEND_API_KEY=");
+    expect(envFile?.content).not.toContain("your_api_key_here");
+    expect(envFile?.content).not.toContain("re_your_resend_api_key_here");
     expect(envFile?.content).toContain("EMAIL_FROM=Support <support@acme.dev>");
     expect(envFile?.content).toContain("RESEND_WEBHOOK_SECRET=");
+    expect(envFile?.content).not.toContain("whsec_your_resend_webhook_secret_here");
     expect(envFile?.content).toContain("RESEND_RECEIVING_DOMAIN=support.acme.dev");
   });
 

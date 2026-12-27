@@ -6,6 +6,7 @@ import {
   saveLocalEnvVariable,
   getLocalEnvVariable,
   getBetterAuthSecretError,
+  getEmailApiKeyError,
   LOCAL_ENV_CHANGED_EVENT,
 } from "../localEnvSync";
 
@@ -75,5 +76,13 @@ describe("localEnvSync utility", () => {
       key: "BETTER_AUTH_SECRET",
       value: "my-secret-value",
     });
+  });
+
+  it("reports an error when email API key is empty and clears it when configured", async () => {
+    expect(getEmailApiKeyError("")).toContain("RESEND_API_KEY is empty");
+    expect(getEmailApiKeyError("   ")).toContain("RESEND_API_KEY is empty");
+    expect(getEmailApiKeyError(null)).toContain("RESEND_API_KEY is empty");
+    expect(getEmailApiKeyError("", "CUSTOM_RESEND_KEY")).toContain("CUSTOM_RESEND_KEY is empty");
+    expect(getEmailApiKeyError("re_live_12345")).toBeNull();
   });
 });

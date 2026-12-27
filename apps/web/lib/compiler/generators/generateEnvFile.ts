@@ -428,10 +428,10 @@ export function inferExampleValue(name: string, nodeType?: string): string {
   if (n === "MONGODB_URI") return "mongodb://localhost:27017/mydb";
 
   // Storage
-  if (n === "AWS_ACCESS_KEY_ID") return "AKIAIOSFODNN7EXAMPLE";
-  if (n === "AWS_SECRET_ACCESS_KEY") return "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+  if (n === "AWS_ACCESS_KEY_ID") return "";
+  if (n === "AWS_SECRET_ACCESS_KEY") return "";
   if (n === "AWS_REGION") return "us-east-1";
-  if (n === "S3_ENDPOINT_URL") return "https://your-custom-endpoint.com";
+  if (n === "S3_ENDPOINT_URL") return "";
 
   // Auth
   if (n === "BETTER_AUTH_SECRET") return "";
@@ -439,24 +439,27 @@ export function inferExampleValue(name: string, nodeType?: string): string {
   if (n === "AUTH_BASE_URL") return "http://localhost:3001";
 
   // Payments
-  if (n.includes("CREEM") && n.includes("KEY")) return "creem_test_your_api_key_here";
-  if (n.includes("CREEM") && n.includes("SECRET")) return "your_creem_webhook_secret_here";
+  if (n.includes("CREEM") && n.includes("KEY")) return "";
+  if (n.includes("CREEM") && n.includes("SECRET")) return "";
   if (n === "CREEM_TEST_MODE" || (n.includes("CREEM") && n.includes("TEST"))) return "true";
-  if (n.includes("STRIPE") && n.includes("KEY")) return "sk_test_xxxxxxxxxxxx";
-  if (n.includes("STRIPE") && n.includes("SECRET")) return "whsec_xxxxxxxxxxxx";
+  if (n.includes("STRIPE") && n.includes("KEY")) return "";
+  if (n.includes("STRIPE") && n.includes("SECRET")) return "";
+
+  // Email (Resend)
+  if (n === "RESEND_API_KEY" || n === "RESEND_WEBHOOK_SECRET") return "";
 
   // Kafka
   if (n === "KAFKA_BROKERS") return "localhost:9092";
   if (n === "KAFKA_CLIENT_ID") return "my-service";
 
   // SQS
-  if (n === "SQS_QUEUE_URL") return "https://sqs.us-east-1.amazonaws.com/123456789012/my-queue";
+  if (n === "SQS_QUEUE_URL") return "";
 
   // LLM / AI Providers
-  if (n === "GROQ_API_KEY") return "gsk_your_groq_api_key_here";
-  if (n === "OPENAI_API_KEY") return "sk-proj-your_openai_api_key_here";
-  if (n === "ANTHROPIC_API_KEY") return "sk-ant-your_anthropic_api_key_here";
-  if (n === "GEMINI_API_KEY" || n === "GOOGLE_API_KEY") return "your_gemini_api_key_here";
+  if (n === "GROQ_API_KEY") return "";
+  if (n === "OPENAI_API_KEY") return "";
+  if (n === "ANTHROPIC_API_KEY") return "";
+  if (n === "GEMINI_API_KEY" || n === "GOOGLE_API_KEY") return "";
   if (n === "OLLAMA_BASE_URL") return "http://localhost:11434";
 
   // Common
@@ -469,7 +472,7 @@ export function inferExampleValue(name: string, nodeType?: string): string {
   if (n === "LOG_LEVEL") return "info";
   if (n.endsWith("_BASE_URL")) return "http://localhost:8080";
   if (n.endsWith("_GRPC_URL")) return "localhost:50051";
-  if (n.endsWith("_API_KEY")) return "your_api_key_here";
+  if (n.endsWith("_API_KEY") || n.endsWith("_WEBHOOK_SECRET") || n.endsWith("_SECRET_KEY")) return "";
 
   return "";
 }
@@ -1396,7 +1399,9 @@ export function renderEnvExampleFile(sections: EnvSection[], appLabel?: string):
       ) {
         exampleVal = `your_${v.name.toLowerCase()}_here`;
       }
-      lines.push(`${v.name}=${exampleVal ? `<${exampleVal}>` : "<your_value_here>"}`);
+      lines.push(
+        `${v.name}=${exampleVal ? `<${exampleVal}>` : `<your_${v.name.toLowerCase()}_here>`}`,
+      );
       seen.add(v.name);
     });
 

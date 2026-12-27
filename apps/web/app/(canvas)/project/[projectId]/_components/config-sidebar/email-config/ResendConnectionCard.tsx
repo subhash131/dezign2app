@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Activity,
+  AlertCircle,
   Check,
   CheckCircle2,
   Download,
@@ -18,9 +19,11 @@ import { Label } from "@workspace/ui/components/label";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   fetchLocalEnvVariable,
+  getEmailApiKeyError,
   getLocalEnvVariable,
   saveLocalEnvVariable,
 } from "@/lib/utils/localEnvSync";
+import { useLocalEnvValue } from "../../hooks/useLocalEnvValue";
 import {
   importResendDomains,
   testResendConnection,
@@ -56,6 +59,7 @@ export const ResendConnectionCard: React.FC<ResendConnectionCardProps> = ({
   onSyncEnvVarsToConnected,
   onApplyDomain,
 }) => {
+  const savedApiKeyVal = useLocalEnvValue(apiKeyEnv, projectId);
   const [apiKey, setApiKey] = useState(() => getLocalEnvVariable(apiKeyEnv));
   const [webhookSecret, setWebhookSecret] = useState(() =>
     getLocalEnvVariable(webhookSecretEnv),
@@ -66,6 +70,14 @@ export const ResendConnectionCard: React.FC<ResendConnectionCardProps> = ({
   const [testing, setTesting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [status, setStatus] = useState<ResendConnectionResult | null>(null);
+
+  useEffect(() => {
+    if (savedApiKeyVal) {
+      setApiKey((prev) => (prev ? prev : savedApiKeyVal));
+    }
+  }, [savedApiKeyVal]);
+
+  const missingApiKeyError = getEmailApiKeyError(savedApiKeyVal, apiKeyEnv);
 
   useEffect(() => {
     let cancelled = false;
@@ -172,7 +184,7 @@ export const ResendConnectionCard: React.FC<ResendConnectionCardProps> = ({
         "rounded-xl border p-3.5 transition-all space-y-3",
         isConnected
           ? "bg-sky-500/5 border-sky-500/30 dark:bg-sky-950/10"
-          : isFailed
+          : isFailed || missingApiKeyError
             ? "bg-destructive/5 border-destructive/30 dark:bg-destructive/10"
             : "bg-muted/20 border-border/40",
       )}
@@ -185,7 +197,7 @@ export const ResendConnectionCard: React.FC<ResendConnectionCardProps> = ({
               "p-1.5 rounded-lg border shrink-0",
               isConnected
                 ? "bg-sky-500/20 text-sky-500 border-sky-500/30"
-                : isFailed
+                : isFailed || missingApiKeyError
                   ? "bg-destructive/20 text-destructive border-destructive/30"
                   : "bg-muted text-muted-foreground border-border/50",
             )}
@@ -219,6 +231,14 @@ export const ResendConnectionCard: React.FC<ResendConnectionCardProps> = ({
               <XCircle size={11} />
               Failed
             </Badge>
+          ) : missingApiKeyError ? (
+            <Badge
+              variant="outline"
+              className="bg-destructive/15 border-destructive/40 text-destructive text-[10px] font-semibold gap-1 py-0.5 px-2"
+            >
+              <AlertCircle size={11} />
+              Missing Key
+            </Badge>
           ) : (
             <Badge
               variant="outline"
@@ -240,7 +260,11 @@ export const ResendConnectionCard: React.FC<ResendConnectionCardProps> = ({
             <div className="relative flex-1">
               <Input
                 type={showApiKey ? "text" : "password"}
-                className="h-8 text-xs font-mono pr-8"
+                className={cn(
+                  "h-8 text-xs font-mono pr-8",
+                  missingApiKeyError &&
+                    "border-destructive focus-visible:ring-destructive",
+                )}
                 placeholder="re_..."
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
@@ -268,6 +292,19 @@ export const ResendConnectionCard: React.FC<ResendConnectionCardProps> = ({
               )}
             </Button>
           </div>
+          {missingApiKeyError && (
+            <div
+              role="alert"
+              className="flex items-start gap-1.5 text-[11px] text-destructive leading-snug"
+            >
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>
+                {apiKey.trim()
+                  ? `${apiKeyEnv} is entered above but not saved to .env yet. Click Save or Test Connection.`
+                  : missingApiKeyError}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-col gap-1">
@@ -351,6 +388,19 @@ export const ResendConnectionCard: React.FC<ResendConnectionCardProps> = ({
               </button>
             ))}
           </div>
+          {missingApiKeyError && (
+            <div
+              role="alert"
+              className="flex items-start gap-1.5 text-[11px] text-destructive leading-snug"
+            >
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>
+                {apiKey.trim()
+                  ? `${apiKeyEnv} is entered above but not saved to .env yet. Click Save or Test Connection.`
+                  : missingApiKeyError}
+              </span>
+            </div>
+          )}
         </div>
       )}
 
