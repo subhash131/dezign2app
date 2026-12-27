@@ -75,5 +75,10 @@ export interface CanvasTypesNodeData {
   targetLangGraphId?: string;
   isLangGraphPackage?: boolean;
   langGraphUpdatedAt?: number;
+  // WebSocket-derived type synchronization tracking
+  sourceWebSocketId?: string;
+  sourceWebSocketName?: string;
+  isWebSocketPackage?: boolean;
+  webSocketUpdatedAt?: number;
 }
 

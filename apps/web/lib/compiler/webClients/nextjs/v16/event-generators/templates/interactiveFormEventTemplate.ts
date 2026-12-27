@@ -437,7 +437,7 @@ ${fallbackResponseTypeDecl}${secondaryFallbackTypeDecls}export interface ${compo
   headers?: Record<string, string>;
   bodyFields?: Record<string, string | number | boolean | null | undefined>;
   rawJsonBody?: string;
-  eventTarget?: Record<string, unknown>;
+  eventTarget?: Record<string, string | number | boolean | null | undefined>;
 ${hooksContextField}}
 
 export async function handle${componentName}(ctx: ${componentName}ActionContext = {}) {

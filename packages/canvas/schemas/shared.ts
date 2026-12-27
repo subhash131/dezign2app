@@ -417,6 +417,7 @@ export interface PipelineStep {
     isGlobal?: boolean;
     inputSchema?: z.infer<typeof stepSchemaFieldSchema>[];
     returnSchema?: z.infer<typeof stepSchemaFieldSchema>[];
+    returnType?: string;
     returnIsArray?: boolean;
   };
   /** Optional reference to the canvas transformer node ID */
@@ -917,6 +918,7 @@ export const pipelineStepSchema: z.ZodType<PipelineStep> = z.lazy(() =>
         isGlobal: z.boolean().optional(),
         inputSchema: z.array(stepSchemaFieldSchema).optional(),
         returnSchema: z.array(stepSchemaFieldSchema).optional(),
+        returnType: z.string().optional(),
         returnIsArray: z.boolean().optional(),
       })
       .optional(),

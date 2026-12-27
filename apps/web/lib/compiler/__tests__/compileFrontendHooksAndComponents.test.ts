@@ -726,7 +726,8 @@ describe("Frontend Hooks Compilation", () => {
     );
     expect(actionFile).toBeDefined();
     expect(actionFile!.content).toContain("hooks?: {");
-    expect(actionFile!.content).toContain("setDemo?: (value: any) => void;");
+    expect(actionFile!.content).toMatch(/setDemo\?:\s*\(value:\s*string\)\s*=>\s*void;/);
+    expect(actionFile!.content).not.toMatch(/:\s*any\b/);
   });
 
   it("compiles useEffect effectTrigger, actionSteps, and cleanup", () => {
