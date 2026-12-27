@@ -130,6 +130,11 @@ export const SectionBlock = ({
   }, [section.name, isEditingName]);
 
   const updateNodeInternals = useUpdateNodeInternals();
+  const handleBindingsLayoutChange = React.useCallback(() => {
+    if (typeof updateNodeInternals === "function") {
+      updateNodeInternals(nodeId);
+    }
+  }, [updateNodeInternals, nodeId]);
 
   useEffect(() => {
     if (typeof updateNodeInternals === "function") {
@@ -732,6 +737,7 @@ export const SectionBlock = ({
             section={section}
             typeMismatches={typeMismatches.filter((m) => m.kind === "component")}
             isLastSubsection={isLastSection}
+            onLayoutChange={handleBindingsLayoutChange}
           />
         </div>
       )}
