@@ -1,7 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { BackendNode, BackendEdge } from "@/types/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   buildServiceStepHandMap,
+  bringServiceStepCardToFront,
   sortServiceStepNodes,
   SERVICE_STEP_NODE_TYPES,
 } from "../useServiceStepHandLayout";
@@ -208,5 +210,91 @@ describe("buildServiceStepHandMap", () => {
       totalCards: 2,
       isStacked: true,
     });
+  });
+});
+
+describe("bringServiceStepCardToFront", () => {
+  beforeEach(() => {
+    useBackendCanvasStore.setState({
+      nodes: [],
+      edges: [],
+      endpoints: [],
+      events: [],
+    });
+  });
+
+  it("moves a stacked db_ref card to the top of its stack and selects it", () => {
+    const serviceNode: BackendNode = {
+      id: "svc-1",
+      type: "service",
+      position: { x: 500, y: 200 },
+      fractionalIndex: "a0",
+      data: { label: "Conversation", endpoints: [] },
+    };
+    const dbRef1: BackendNode = {
+      id: "dbref-channel",
+      type: "db_ref",
+      position: { x: 100, y: 200 },
+      fractionalIndex: "a1",
+      data: { label: "channel", stackOrder: 0 },
+    };
+    const dbRef2: BackendNode = {
+      id: "dbref-message",
+      type: "db_ref",
+      position: { x: 92, y: 244 },
+      fractionalIndex: "a2",
+      data: { label: "message", stackOrder: 1 },
+    };
+    const dbRef3: BackendNode = {
+      id: "dbref-member",
+      type: "db_ref",
+      position: { x: 84, y: 288 },
+      fractionalIndex: "a3",
+      data: { label: "channelMember", stackOrder: 2 },
+    };
+    const edges: BackendEdge[] = [
+      {
+        id: "e-1",
+        source: "dbref-channel",
+        target: "svc-1",
+        type: "connection",
+        fractionalIndex: "e0",
+      },
+      {
+        id: "e-2",
+        source: "dbref-message",
+        target: "svc-1",
+        type: "connection",
+        fractionalIndex: "e1",
+      },
+      {
+        id: "e-3",
+        source: "dbref-member",
+        target: "svc-1",
+        type: "connection",
+        fractionalIndex: "e2",
+      },
+    ];
+
+    useBackendCanvasStore.setState({
+      nodes: [serviceNode, dbRef1, dbRef2, dbRef3],
+      edges,
+    });
+
+    const handled = bringServiceStepCardToFront("dbref-channel");
+    expect(handled).toBe(true);
+
+    const updatedNodes = useBackendCanvasStore.getState().nodes;
+    const channelNode = updatedNodes.find((n) => n.id === "dbref-channel");
+    const messageNode = updatedNodes.find((n) => n.id === "dbref-message");
+    const memberNode = updatedNodes.find((n) => n.id === "dbref-member");
+    const svc = updatedNodes.find((n) => n.id === "svc-1");
+
+    expect(messageNode?.data?.stackOrder).toBe(0);
+    expect(memberNode?.data?.stackOrder).toBe(1);
+    expect(channelNode?.data?.stackOrder).toBe(2);
+    expect(channelNode?.selected).toBe(true);
+    expect(memberNode?.selected).toBe(false);
+    expect(svc?.selected).toBe(false);
   });
 });

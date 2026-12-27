@@ -114,6 +114,17 @@ const EdgeMarkers = () => (
       >
         <path d="M 0 0 L 10 5 L 0 10 z" fill="#06b6d4" />
       </marker>
+      <marker
+        id="arrow-orange"
+        viewBox="0 0 10 10"
+        refX="6"
+        refY="5"
+        markerWidth="6"
+        markerHeight="6"
+        orient="auto-start-reverse"
+      >
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#f97316" />
+      </marker>
     </defs>
   </svg>
 );
@@ -213,10 +224,57 @@ export const DatabaseRefEdge = React.memo((props: EdgeProps<BackendEdge>) => {
   );
 });
 
-// 1. HTTP/API Connection Edge (Blue/Teal)
+const DB_REF_EDGE_COLOR = "#f97316";
+
+// 1. HTTP/API Connection Edge (Blue/Teal, or Orange for db_ref nodes)
 export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => {
-  const targetType = useBackendCanvasStore((s) => s.nodes.find((n) => n.id === props.target)?.type);
-  const sourceType = useBackendCanvasStore((s) => s.nodes.find((n) => n.id === props.source)?.type);
+  const {
+    sourceType,
+    targetType,
+    isDbRefEdge,
+    isThisDbRefSelected,
+    hasOtherDbRefSelected,
+    isConnectedNodeSelected,
+  } = useBackendCanvasStore(
+    useShallow((s) => {
+      const src = s.nodes.find((n) => n.id === props.source);
+      const tgt = s.nodes.find((n) => n.id === props.target);
+      const sType = src?.type;
+      const tType = tgt?.type;
+      const activeId = s.activeConfigItem?.nodeId || s.activeConfigItem?.id;
+      const isNodeSelected =
+        Boolean(src?.selected) ||
+        Boolean(tgt?.selected) ||
+        activeId === props.source ||
+        activeId === props.target;
+      const isDbRef = sType === "db_ref" || tType === "db_ref";
+      if (!isDbRef) {
+        return {
+          sourceType: sType,
+          targetType: tType,
+          isDbRefEdge: false,
+          isThisDbRefSelected: false,
+          hasOtherDbRefSelected: false,
+          isConnectedNodeSelected: isNodeSelected,
+        };
+      }
+      const dbRefId = sType === "db_ref" ? props.source : props.target;
+      const dbRefNode = sType === "db_ref" ? src : tgt;
+      const isThisSelected = Boolean(dbRefNode?.selected) || activeId === dbRefId;
+      const anyDbRefSelected =
+        s.activeConfigItem?.type === "db_ref" ||
+        s.nodes.some((n) => n.type === "db_ref" && Boolean(n.selected));
+      return {
+        sourceType: sType,
+        targetType: tType,
+        isDbRefEdge: true,
+        isThisDbRefSelected: isThisSelected,
+        hasOtherDbRefSelected: anyDbRefSelected && !isThisSelected,
+        isConnectedNodeSelected: isNodeSelected,
+      };
+    }),
+  );
+  const [isHovered, setIsHovered] = React.useState(false);
   const simulation = useSimulationEdgeState(props.id);
 
   if (targetType === "database") {
@@ -251,27 +309,62 @@ export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => 
     targetPosition,
   });
 
-  const isStateSubscription = Boolean(
-    props.data?.isStateSubscription ||
-      sourceType === "state_store" ||
-      sourceType === "websocket" ||
-      targetType === "websocket" ||
-      props.sourceHandle?.startsWith("store-field-out-") ||
-      props.sourceHandle?.startsWith("ws-") ||
-      props.targetHandle?.startsWith("component-in:") ||
-      props.targetHandle?.startsWith("section-state-in-") ||
-      props.targetHandle?.startsWith("websocket-in-"),
-  );
+  const isStateSubscription =
+    !isDbRefEdge &&
+    Boolean(
+      props.data?.isStateSubscription ||
+        sourceType === "state_store" ||
+        sourceType === "websocket" ||
+        targetType === "websocket" ||
+        props.sourceHandle?.startsWith("store-field-out-") ||
+        props.sourceHandle?.startsWith("ws-") ||
+        props.targetHandle?.startsWith("component-in:") ||
+        props.targetHandle?.startsWith("section-state-in-") ||
+        props.targetHandle?.startsWith("websocket-in-"),
+    );
 
-  const edgeColor = isStateSubscription ? "#06b6d4" : "#0ea5e9";
-  const markerId = isStateSubscription ? "arrow-cyan" : "arrow-blue";
-  const flowColor = isStateSubscription ? "#cffafe" : "#e0f2fe";
-  const glowColor = isStateSubscription ? "rgba(6, 182, 212, 0.2)" : "rgba(14, 165, 233, 0.15)";
+  const isEdgeHighlighted = isDbRefEdge
+    ? Boolean(props.selected) || isHovered || isThisDbRefSelected
+    : Boolean(props.selected) || isHovered || isConnectedNodeSelected;
+  const isDbRefDimmed =
+    isDbRefEdge && hasOtherDbRefSelected && !props.selected && !isHovered;
+
+  const edgeColor = isDbRefEdge
+    ? DB_REF_EDGE_COLOR
+    : isStateSubscription
+      ? "#06b6d4"
+      : "#0ea5e9";
+  const markerId = isDbRefEdge
+    ? "arrow-orange"
+    : isStateSubscription
+      ? "arrow-cyan"
+      : "arrow-blue";
+  const flowColor = isDbRefEdge
+    ? "#ffedd5"
+    : isStateSubscription
+      ? "#cffafe"
+      : "#e0f2fe";
+  const glowColor = isDbRefEdge
+    ? isEdgeHighlighted
+      ? "rgba(249, 115, 22, 0.35)"
+      : "rgba(249, 115, 22, 0.18)"
+    : isStateSubscription
+      ? isEdgeHighlighted
+        ? "rgba(6, 182, 212, 0.35)"
+        : "rgba(6, 182, 212, 0.2)"
+      : isEdgeHighlighted
+        ? "rgba(14, 165, 233, 0.3)"
+        : "rgba(14, 165, 233, 0.15)";
 
   const isInactive = simulation.hasRun && !simulation.isVisited;
 
   return (
-    <g className={isInactive ? "pointer-events-none" : undefined} style={{ pointerEvents: isInactive ? "none" : undefined }}>
+    <g
+      className={isInactive ? "pointer-events-none" : undefined}
+      style={{ pointerEvents: isInactive ? "none" : undefined }}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
       <EdgeStyles />
       <EdgeMarkers />
 
@@ -281,9 +374,9 @@ export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => 
         interactionWidth={isInactive ? 0 : undefined}
         style={{
           ...style,
-          strokeWidth: 3,
+          strokeWidth: isEdgeHighlighted ? 5 : 3,
           stroke: glowColor,
-          opacity: isInactive ? 0.05 : 1,
+          opacity: isInactive ? 0.05 : isDbRefDimmed ? 0.18 : 1,
           pointerEvents: isInactive ? "none" : undefined,
         }}
       />
@@ -295,18 +388,20 @@ export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => 
         interactionWidth={isInactive ? 0 : undefined}
         style={{
           ...style,
-          strokeWidth: 1.5,
+          strokeWidth: isEdgeHighlighted ? 2.25 : isDbRefEdge ? 1.75 : 1.5,
           stroke: edgeColor,
-          opacity: isInactive ? 0.08 : 1,
+          opacity: isInactive ? 0.08 : isDbRefDimmed ? 0.24 : 1,
           pointerEvents: isInactive ? "none" : undefined,
-          filter: simulation.isCurrent
-            ? `drop-shadow(0 0 5px ${edgeColor})`
-            : undefined,
+          filter:
+            simulation.isCurrent || isEdgeHighlighted
+              ? `drop-shadow(0 0 5px ${edgeColor})`
+              : undefined,
         }}
       />
 
-      {/* Animated Flow dots */}
-      {(!simulation.hasRun || simulation.isVisited) && (
+      {/* Animated Flow dots (for db_ref edges only render during active simulation step so edge color stays crisp) */}
+      {((!isDbRefEdge && (!simulation.hasRun || simulation.isVisited)) ||
+        (isDbRefEdge && simulation.isCurrent)) && (
         <path
           d={edgePath}
           fill="none"
@@ -368,8 +463,17 @@ export const MessagingEdge = React.memo((props: EdgeProps<BackendEdge>) => {
     targetPosition,
     style,
   } = props;
+  const isConnectedNodeSelected = useBackendCanvasStore((s) => {
+    const activeId = s.activeConfigItem?.nodeId || s.activeConfigItem?.id;
+    if (activeId === props.source || activeId === props.target) return true;
+    return s.nodes.some(
+      (n) => (n.id === props.source || n.id === props.target) && Boolean(n.selected),
+    );
+  });
+  const [isHovered, setIsHovered] = React.useState(false);
   const simulation = useSimulationEdgeState(props.id);
   const isInactive = simulation.hasRun && !simulation.isVisited;
+  const isHighlighted = Boolean(props.selected) || isHovered || isConnectedNodeSelected;
 
   const [edgePath] = getBezierPath({
     sourceX,
@@ -381,7 +485,12 @@ export const MessagingEdge = React.memo((props: EdgeProps<BackendEdge>) => {
   });
 
   return (
-    <g className={isInactive ? "pointer-events-none" : undefined} style={{ pointerEvents: isInactive ? "none" : undefined }}>
+    <g
+      className={isInactive ? "pointer-events-none" : undefined}
+      style={{ pointerEvents: isInactive ? "none" : undefined }}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
       <EdgeStyles />
       <EdgeMarkers />
 
@@ -391,8 +500,8 @@ export const MessagingEdge = React.memo((props: EdgeProps<BackendEdge>) => {
         interactionWidth={isInactive ? 0 : undefined}
         style={{
           ...style,
-          strokeWidth: 3.5,
-          stroke: "rgba(168, 85, 247, 0.12)",
+          strokeWidth: isHighlighted ? 5 : 3.5,
+          stroke: isHighlighted ? "rgba(168, 85, 247, 0.3)" : "rgba(168, 85, 247, 0.12)",
           opacity: isInactive ? 0.05 : 1,
           pointerEvents: isInactive ? "none" : undefined,
         }}
@@ -405,13 +514,14 @@ export const MessagingEdge = React.memo((props: EdgeProps<BackendEdge>) => {
         interactionWidth={isInactive ? 0 : undefined}
         style={{
           ...style,
-          strokeWidth: 1.5,
+          strokeWidth: isHighlighted ? 2.25 : 1.5,
           stroke: "#a855f7", // purple-500
           opacity: isInactive ? 0.08 : 1,
           pointerEvents: isInactive ? "none" : undefined,
-          filter: simulation.isCurrent
-            ? "drop-shadow(0 0 5px #a855f7)"
-            : undefined,
+          filter:
+            simulation.isCurrent || isHighlighted
+              ? "drop-shadow(0 0 5px #a855f7)"
+              : undefined,
         }}
       />
 

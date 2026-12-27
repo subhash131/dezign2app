@@ -3,6 +3,7 @@ import {
   ReactFlow,
   MiniMap,
   Connection,
+  Edge,
   useReactFlow,
   useNodesInitialized,
   Node,
@@ -27,7 +28,11 @@ import { GraphControls } from "./GraphControls";
 import { useSmoothWheelZoom } from "./useSmoothWheelZoom";
 import { useSmoothPan } from "./useSmoothPan";
 import { buildPageHandMap, buildStateStoreHandMap, resolveGraphEdgeZIndex } from "./stackLayering";
-import { buildServiceStepHandMap } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common";
+import {
+  buildServiceStepHandMap,
+  bringServiceStepCardToFront,
+  SERVICE_STEP_NODE_TYPES,
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common";
 import { healDirectTransformerEdges, resolveWebPageActionInboundHandle } from "@/lib/stores/backendCanvas/edge/handlers/transformerConnect";
 import { healOrphanedWebPageEdges } from "@/lib/stores/backendCanvas/edge/handlers/healOrphanedWebPageEdges";
 
@@ -782,6 +787,7 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
   ]);
 
   const [lastActiveNodeId, setLastActiveNodeId] = useState<string | null>(null);
+  const edgeSelectedNodeIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (activeConfigItem) {
@@ -1010,22 +1016,62 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
         onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={(_event: React.MouseEvent, node: Node) => {
+          edgeSelectedNodeIdRef.current = null;
           setLastActiveNodeId(node.id);
         }}
+        onEdgeClick={(_event: React.MouseEvent, edge: Edge) => {
+          const store = useBackendCanvasStore.getState();
+          const srcNode = store.nodes.find((n) => n.id === edge.source);
+          const tgtNode = store.nodes.find((n) => n.id === edge.target);
+
+          const targetNode =
+            (srcNode && SERVICE_STEP_NODE_TYPES.has(srcNode.type || "") && srcNode) ||
+            (tgtNode && SERVICE_STEP_NODE_TYPES.has(tgtNode.type || "") && tgtNode) ||
+            (srcNode && (pageHandMap.has(srcNode.id) || stateStoreHandMap.has(srcNode.id)) && srcNode) ||
+            (tgtNode && (pageHandMap.has(tgtNode.id) || stateStoreHandMap.has(tgtNode.id)) && tgtNode) ||
+            srcNode ||
+            tgtNode;
+
+          if (!targetNode) return;
+
+          edgeSelectedNodeIdRef.current = targetNode.id;
+          setLastActiveNodeId(targetNode.id);
+
+          if (!bringServiceStepCardToFront(targetNode.id)) {
+            store.onNodesChange(
+              store.nodes.map((n) => ({
+                type: "select" as const,
+                id: n.id,
+                selected: n.id === targetNode.id,
+              })),
+            );
+          }
+        }}
+        onPaneClick={() => {
+          edgeSelectedNodeIdRef.current = null;
+        }}
         onNodeDragStart={(_event: React.MouseEvent, node: Node) => {
+          edgeSelectedNodeIdRef.current = null;
           handleNodeDragStart();
           if (node?.id) {
             setLastActiveNodeId(node.id);
           }
         }}
         onSelectionDragStart={(_event: React.MouseEvent, selectionNodes: Node[]) => {
+          edgeSelectedNodeIdRef.current = null;
           handleSelectionDragStart();
           if (selectionNodes && selectionNodes[0]?.id) {
             setLastActiveNodeId(selectionNodes[0].id);
           }
         }}
         deleteKeyCode={["Delete"]}
-        onBeforeDelete={async () => {
+        onBeforeDelete={async ({
+          nodes: delNodes,
+          edges: delEdges,
+        }: {
+          nodes: Node[];
+          edges: Edge[];
+        }) => {
           const activeEl = typeof document !== "undefined" ? document.activeElement : null;
           if (
             activeEl instanceof HTMLElement &&
@@ -1040,6 +1086,14 @@ export function GraphView({ projectId, projectName }: GraphViewProps) {
               ))
           ) {
             return false;
+          }
+          if (
+            edgeSelectedNodeIdRef.current &&
+            delEdges.length > 0 &&
+            delNodes.every((n) => n.id === edgeSelectedNodeIdRef.current)
+          ) {
+            edgeSelectedNodeIdRef.current = null;
+            return { nodes: [], edges: delEdges };
           }
           return true;
         }}
