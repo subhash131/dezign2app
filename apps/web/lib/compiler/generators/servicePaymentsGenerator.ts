@@ -79,12 +79,12 @@ function appendCreemEnvVars(
   testModeEnv: string,
 ) {
   const buildBlock = (includeSecrets: boolean) => {
-    const apiKeyVal =
-      (includeSecrets ? resolveRuntimeEnvValue(apiKeyEnv).trim() : "") ||
-      "creem_test_your_api_key_here";
-    const webhookSecretVal =
-      (includeSecrets ? resolveRuntimeEnvValue(webhookSecretEnv).trim() : "") ||
-      "your_creem_webhook_secret_here";
+    const apiKeyVal = includeSecrets
+      ? resolveRuntimeEnvValue(apiKeyEnv).trim()
+      : "creem_test_your_api_key_here";
+    const webhookSecretVal = includeSecrets
+      ? resolveRuntimeEnvValue(webhookSecretEnv).trim()
+      : "your_creem_webhook_secret_here";
     const testModeVal =
       (includeSecrets ? resolveRuntimeEnvValue(testModeEnv).trim() : "") || "true";
     return (

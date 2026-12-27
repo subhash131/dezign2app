@@ -28,7 +28,13 @@ export function generateEnvExample(
           const providerName = (p.provider || "google").toUpperCase();
           const idKey = p.clientIdEnv || `${providerName}_CLIENT_ID`;
           const secretKey = p.clientSecretEnv || `${providerName}_CLIENT_SECRET`;
-          return `# ${p.provider || "OAuth"} Social Provider Credentials\n${idKey}=your_${p.provider || "oauth"}_client_id_here\n${secretKey}=your_${p.provider || "oauth"}_client_secret_here`;
+          const idVal = options.includeSecrets
+            ? resolveRuntimeEnvValue(idKey).trim()
+            : `your_${p.provider || "oauth"}_client_id_here`;
+          const secretVal = options.includeSecrets
+            ? resolveRuntimeEnvValue(secretKey).trim()
+            : `your_${p.provider || "oauth"}_client_secret_here`;
+          return `# ${p.provider || "OAuth"} Social Provider Credentials\n${idKey}=${idVal}\n${secretKey}=${secretVal}`;
         })
         .join("\n\n");
   }
@@ -56,12 +62,12 @@ export function generateEnvExample(
   if (data.paymentsPlugin) {
     const apiKeyEnv = data.paymentsPlugin.apiKeyEnv || "CREEM_API_KEY";
     const webhookSecretEnv = data.paymentsPlugin.webhookSecretEnv || "CREEM_WEBHOOK_SECRET";
-    const resolvedApiKey =
-      (options.includeSecrets ? resolveRuntimeEnvValue(apiKeyEnv).trim() : "") ||
-      "creem_test_your_api_key_here";
-    const resolvedWebhookSecret =
-      (options.includeSecrets ? resolveRuntimeEnvValue(webhookSecretEnv).trim() : "") ||
-      "your_creem_webhook_secret_here";
+    const resolvedApiKey = options.includeSecrets
+      ? resolveRuntimeEnvValue(apiKeyEnv).trim()
+      : "creem_test_your_api_key_here";
+    const resolvedWebhookSecret = options.includeSecrets
+      ? resolveRuntimeEnvValue(webhookSecretEnv).trim()
+      : "your_creem_webhook_secret_here";
     const resolvedTestMode =
       (options.includeSecrets ? resolveRuntimeEnvValue("CREEM_TEST_MODE").trim() : "") ||
       "true";

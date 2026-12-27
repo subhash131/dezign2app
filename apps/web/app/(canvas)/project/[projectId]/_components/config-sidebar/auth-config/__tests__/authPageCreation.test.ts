@@ -1,8 +1,17 @@
+import React from "react";
 import { describe, it, expect, vi } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, render, screen } from "@testing-library/react";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { getConfiguredPages } from "../security/securityUtils";
+import {
+  getConfiguredPages,
+  getMissingAuthRedirectRoutes,
+} from "../security/securityUtils";
+import { RedirectRouteSelector } from "../security/RedirectRouteSelector";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}));
 import { buildAuthPageTemplate } from "../security/authPageTemplates";
 import { useAuthPageCreation } from "../security/useAuthPageCreation";
 import { webPageDataSchema } from "@workspace/canvas";
@@ -561,5 +570,86 @@ describe("AuthConfig On-Demand WebPage Creation & Route Linking", () => {
     );
     expect(loginStateEdges).toHaveLength(2);
     expect(registerStateEdges).toHaveLength(3);
+  });
+
+  it("getMissingAuthRedirectRoutes reports missing configured routes and ignores unset ones when onlyConfigured is true", () => {
+    const pages = getConfiguredPages([
+      {
+        id: "page-signup",
+        type: "webPage",
+        fractionalIndex: "a0",
+        position: { x: 0, y: 0 },
+        data: { label: "/signup", path: "/signup" },
+      },
+    ]);
+
+    const allMissing = getMissingAuthRedirectRoutes(
+      { signInPageUrl: "/signin", signUpPageUrl: "/signup" },
+      pages,
+    );
+    expect(allMissing.map((m) => m.urlKey)).toEqual([
+      "signInPageUrl",
+      "signInRedirectUrl",
+      "signUpRedirectUrl",
+      "signOutRedirectUrl",
+      "unauthorizedUrl",
+      "pricingUrl",
+    ]);
+
+    const configuredMissing = getMissingAuthRedirectRoutes(
+      { signInPageUrl: "/signin", signUpPageUrl: "/signup" },
+      pages,
+      { onlyConfigured: true },
+    );
+    expect(configuredMissing).toEqual([
+      { urlKey: "signInPageUrl", label: "Sign-In Page", route: "/signin" },
+    ]);
+  });
+
+  it("RedirectRouteSelector renders an error state with meaningful text when no canvas page matches and Canvas Node when matched", () => {
+    const pages = getConfiguredPages([
+      {
+        id: "page-signup",
+        type: "webPage",
+        fractionalIndex: "a0",
+        position: { x: 0, y: 0 },
+        data: { label: "/signup", path: "/signup" },
+      },
+    ]);
+
+    const { rerender } = render(
+      React.createElement(RedirectRouteSelector, {
+        label: "Sign-In / Login Page Path",
+        value: "/signin",
+        placeholder: "/login",
+        configuredPages: pages,
+        targetZoneType: "public",
+        projectId: "proj-1",
+        onChange: vi.fn(),
+        onCreatePageNode: vi.fn(),
+      }),
+    );
+
+    expect(screen.getByText("Page route not found")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain(
+      'Route "/signin" was not found on the canvas.',
+    );
+
+    rerender(
+      React.createElement(RedirectRouteSelector, {
+        label: "Sign-Up / Register Page Path",
+        value: "/signup",
+        nodeIdValue: "page-signup",
+        placeholder: "/register",
+        configuredPages: pages,
+        targetZoneType: "public",
+        projectId: "proj-1",
+        onChange: vi.fn(),
+        onCreatePageNode: vi.fn(),
+      }),
+    );
+
+    expect(screen.queryByText("Page route not found")).toBeNull();
+    expect(screen.getByText("Canvas Node")).toBeTruthy();
   });
 });

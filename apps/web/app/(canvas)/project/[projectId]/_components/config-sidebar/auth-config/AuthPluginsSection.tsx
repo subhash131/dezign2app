@@ -14,7 +14,11 @@ import {
   AccordionTrigger,
 } from "@workspace/ui/components/accordion";
 import { AlertTriangle, Lock, Mail } from "lucide-react";
-import { type EmailTemplateConfig } from "@workspace/canvas";
+import {
+  formatAuthEmailFeatureList,
+  hasAuthEmailNodeConnection,
+  type EmailTemplateConfig,
+} from "@workspace/canvas";
 import { AuthConfigSectionProps } from "./types";
 
 export const AuthPluginsSection: React.FC<AuthConfigSectionProps> = ({
@@ -52,8 +56,7 @@ export const AuthPluginsSection: React.FC<AuthConfigSectionProps> = ({
   const emailTemplates: EmailTemplateConfig[] =
     (connectedEmailNode?.data?.templates as EmailTemplateConfig[] | undefined) ||
     [];
-  const isEmailInjected =
-    Boolean(data.emailPlugin) || Boolean(connectedEmailEdge);
+  const isEmailInjected = hasAuthEmailNodeConnection(nodeId, allNodes, edges);
 
   const isPluginChecked = (pluginId: string) =>
     enabledPlugins.includes(pluginId) ||
@@ -180,7 +183,7 @@ export const AuthPluginsSection: React.FC<AuthConfigSectionProps> = ({
               <div className="flex flex-col gap-0.5">
                 <span className="font-semibold">Email provider required</span>
                 <span className="text-[11px] leading-relaxed text-red-600/90 dark:text-red-400/90">
-                  {missingEmailPlugins.join(" and ")}{" "}
+                  {formatAuthEmailFeatureList(missingEmailPlugins)}{" "}
                   {missingEmailPlugins.length === 1 ? "requires" : "require"} an email provider to send{" "}
                   {missingEmailPlugins.length === 1 ? "messages" : "links and codes"}. Connect an{" "}
                   <span className="font-semibold">Email (Resend)</span> node to this Auth node to configure it.

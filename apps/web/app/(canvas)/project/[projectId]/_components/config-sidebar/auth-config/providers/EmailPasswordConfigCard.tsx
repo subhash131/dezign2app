@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { ShieldCheck } from "lucide-react";
+import { AlertTriangle, ShieldCheck } from "lucide-react";
 import { EmailPasswordConfig } from "@workspace/canvas";
 import { BackendNodeData } from "@/types/canvas";
 
@@ -17,12 +17,14 @@ interface EmailPasswordConfigCardProps {
   emailPassword: EmailPasswordConfig;
   providers: NonNullable<BackendNodeData["providers"]>;
   updateData: (changes: Partial<BackendNodeData>) => void;
+  isEmailConnected?: boolean;
 }
 
 export const EmailPasswordConfigCard: React.FC<EmailPasswordConfigCardProps> = ({
   emailPassword,
   providers,
   updateData,
+  isEmailConnected = true,
 }) => {
   return (
     <div className="flex flex-col gap-3 p-3.5 bg-background/50 rounded-lg border border-border/40">
@@ -66,6 +68,21 @@ export const EmailPasswordConfigCard: React.FC<EmailPasswordConfigCardProps> = (
               Require Email Verification
             </Label>
           </div>
+
+          {Boolean(emailPassword?.requireVerification) && !isEmailConnected && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <div className="flex flex-col gap-0.5">
+                <span className="font-semibold">Email provider required</span>
+                <span className="text-[11px] leading-relaxed text-red-600/90 dark:text-red-400/90">
+                  Email Verification requires an <span className="font-semibold">Email (Resend)</span> node connected to this Auth node.
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Password Complexity Rules */}
           <div className="grid grid-cols-2 gap-3 pt-1">
