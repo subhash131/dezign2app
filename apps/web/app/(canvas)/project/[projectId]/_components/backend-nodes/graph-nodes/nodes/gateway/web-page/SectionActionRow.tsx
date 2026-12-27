@@ -420,17 +420,22 @@ export const SectionActionRow = ({
     );
   };
 
-  const isActionConnected = edges.some(
-    (e) =>
-      (e.target === nodeId &&
+  const isOutboundActionConnected = edges.some(
+    (e) => e.source === nodeId && e.sourceHandle === `events-${action.id}`,
+  );
+
+  const isActionConnected =
+    isOutboundActionConnected ||
+    edges.some(
+      (e) =>
+        e.target === nodeId &&
         (e.targetHandle === `event-in-${action.id}` ||
           e.targetHandle === `pageload-in-${action.id}` ||
           e.targetHandle === `sse-in-${action.id}` ||
           e.targetHandle === `websocket-in-${action.id}` ||
           e.targetHandle === `webrtc-in-${action.id}` ||
-          e.targetHandle?.endsWith(`-${action.id}`))) ||
-      (e.source === nodeId && e.sourceHandle === `events-${action.id}`),
-  );
+          e.targetHandle?.endsWith(`-${action.id}`)),
+    );
 
   const hasError = typeMismatches.length > 0;
   const errorTooltip = typeMismatches.map((m) => m.message).join("\n");
@@ -454,7 +459,9 @@ export const SectionActionRow = ({
           "!border-2 !border-background transition-all",
           action.storageOperationBinding
             ? "!bg-amber-500 !border-amber-500 ring-2 ring-amber-500/40"
-            : "!bg-muted-foreground/40 hover:!bg-primary",
+            : isOutboundActionConnected
+              ? "!bg-indigo-500 !border-indigo-500 ring-2 ring-indigo-500/30"
+              : "!bg-muted-foreground/40 hover:!bg-indigo-400",
         )}
         style={{ top: "50%" }}
         title="Outbound: Connect to Storage Bucket Ref operation or Endpoint"

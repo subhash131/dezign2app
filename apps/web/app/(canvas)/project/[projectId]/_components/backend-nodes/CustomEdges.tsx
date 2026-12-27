@@ -125,6 +125,17 @@ const EdgeMarkers = () => (
       >
         <path d="M 0 0 L 10 5 L 0 10 z" fill="#f97316" />
       </marker>
+      <marker
+        id="arrow-indigo"
+        viewBox="0 0 10 10"
+        refX="6"
+        refY="5"
+        markerWidth="6"
+        markerHeight="6"
+        orient="auto-start-reverse"
+      >
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#6366f1" />
+      </marker>
     </defs>
   </svg>
 );
@@ -225,9 +236,18 @@ export const DatabaseRefEdge = React.memo((props: EdgeProps<BackendEdge>) => {
 });
 
 const DB_REF_EDGE_COLOR = "#f97316";
+const WEBPAGE_ACTION_EDGE_COLOR = "#6366f1"; // indigo-500 (matches left action handle)
+const WEBPAGE_ACTION_TARGET_HANDLE_RE =
+  /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|action-in-)/;
 
-// 1. HTTP/API Connection Edge (Blue/Teal, or Orange for db_ref nodes)
-export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => {
+// 1. HTTP/API Connection Edge (Blue/Teal, Orange for db_ref nodes, Violet for WebPage actions)
+export const HTTPConnectionEdge = React.memo(
+  (
+    props: EdgeProps<BackendEdge> & {
+      sourceHandle?: string | null;
+      targetHandle?: string | null;
+    },
+  ) => {
   const {
     sourceType,
     targetType,
@@ -309,18 +329,33 @@ export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => 
     targetPosition,
   });
 
+  const sourceHandle = props.sourceHandle ?? props.sourceHandleId;
+  const targetHandle = props.targetHandle ?? props.targetHandleId;
+
+  const isWebPageActionEdge =
+    !isDbRefEdge &&
+    Boolean(
+      (sourceType === "webPage" && sourceHandle?.startsWith("events-")) ||
+        (targetType === "webPage" &&
+          targetHandle &&
+          WEBPAGE_ACTION_TARGET_HANDLE_RE.test(targetHandle) &&
+          sourceType !== "state_store" &&
+          sourceType !== "websocket"),
+    );
+
   const isStateSubscription =
     !isDbRefEdge &&
+    !isWebPageActionEdge &&
     Boolean(
       props.data?.isStateSubscription ||
         sourceType === "state_store" ||
         sourceType === "websocket" ||
         targetType === "websocket" ||
-        props.sourceHandle?.startsWith("store-field-out-") ||
-        props.sourceHandle?.startsWith("ws-") ||
-        props.targetHandle?.startsWith("component-in:") ||
-        props.targetHandle?.startsWith("section-state-in-") ||
-        props.targetHandle?.startsWith("websocket-in-"),
+        sourceHandle?.startsWith("store-field-out-") ||
+        sourceHandle?.startsWith("ws-") ||
+        targetHandle?.startsWith("component-in:") ||
+        targetHandle?.startsWith("section-state-in-") ||
+        targetHandle?.startsWith("websocket-in-"),
     );
 
   const isEdgeHighlighted = isDbRefEdge
@@ -328,33 +363,44 @@ export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => 
     : Boolean(props.selected) || isHovered || isConnectedNodeSelected;
   const isDbRefDimmed =
     isDbRefEdge && hasOtherDbRefSelected && !props.selected && !isHovered;
+  const hasVividSolidStroke = isDbRefEdge || isWebPageActionEdge;
 
   const edgeColor = isDbRefEdge
     ? DB_REF_EDGE_COLOR
-    : isStateSubscription
-      ? "#06b6d4"
-      : "#0ea5e9";
+    : isWebPageActionEdge
+      ? WEBPAGE_ACTION_EDGE_COLOR
+      : isStateSubscription
+        ? "#06b6d4"
+        : "#0ea5e9";
   const markerId = isDbRefEdge
     ? "arrow-orange"
-    : isStateSubscription
-      ? "arrow-cyan"
-      : "arrow-blue";
+    : isWebPageActionEdge
+      ? "arrow-indigo"
+      : isStateSubscription
+        ? "arrow-cyan"
+        : "arrow-blue";
   const flowColor = isDbRefEdge
     ? "#ffedd5"
-    : isStateSubscription
-      ? "#cffafe"
-      : "#e0f2fe";
+    : isWebPageActionEdge
+      ? "#e0e7ff"
+      : isStateSubscription
+        ? "#cffafe"
+        : "#e0f2fe";
   const glowColor = isDbRefEdge
     ? isEdgeHighlighted
       ? "rgba(249, 115, 22, 0.35)"
       : "rgba(249, 115, 22, 0.18)"
-    : isStateSubscription
+    : isWebPageActionEdge
       ? isEdgeHighlighted
-        ? "rgba(6, 182, 212, 0.35)"
-        : "rgba(6, 182, 212, 0.2)"
-      : isEdgeHighlighted
-        ? "rgba(14, 165, 233, 0.3)"
-        : "rgba(14, 165, 233, 0.15)";
+        ? "rgba(99, 102, 241, 0.35)"
+        : "rgba(99, 102, 241, 0.18)"
+      : isStateSubscription
+        ? isEdgeHighlighted
+          ? "rgba(6, 182, 212, 0.35)"
+          : "rgba(6, 182, 212, 0.2)"
+        : isEdgeHighlighted
+          ? "rgba(14, 165, 233, 0.3)"
+          : "rgba(14, 165, 233, 0.15)";
 
   const isInactive = simulation.hasRun && !simulation.isVisited;
 
@@ -388,7 +434,7 @@ export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => 
         interactionWidth={isInactive ? 0 : undefined}
         style={{
           ...style,
-          strokeWidth: isEdgeHighlighted ? 2.25 : isDbRefEdge ? 1.75 : 1.5,
+          strokeWidth: isEdgeHighlighted ? 2.25 : hasVividSolidStroke ? 1.75 : 1.5,
           stroke: edgeColor,
           opacity: isInactive ? 0.08 : isDbRefDimmed ? 0.24 : 1,
           pointerEvents: isInactive ? "none" : undefined,
@@ -399,9 +445,9 @@ export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => 
         }}
       />
 
-      {/* Animated Flow dots (for db_ref edges only render during active simulation step so edge color stays crisp) */}
-      {((!isDbRefEdge && (!simulation.hasRun || simulation.isVisited)) ||
-        (isDbRefEdge && simulation.isCurrent)) && (
+      {/* Animated Flow dots (vivid edges only render flow dots during active simulation step so edge color stays crisp) */}
+      {((!hasVividSolidStroke && (!simulation.hasRun || simulation.isVisited)) ||
+        (hasVividSolidStroke && simulation.isCurrent)) && (
         <path
           d={edgePath}
           fill="none"
@@ -420,12 +466,12 @@ export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => 
       {/* Edge label badge (never shown for state subscriptions, email edges, or payments edges) */}
       {props.data?.label &&
         !isStateSubscription &&
-        !props.sourceHandle?.startsWith("email-") &&
-        !props.targetHandle?.startsWith("email-") &&
+        !sourceHandle?.startsWith("email-") &&
+        !targetHandle?.startsWith("email-") &&
         !props.data?.emailTemplateId &&
         !props.data?.emailWebhookHandlerId &&
         !props.data?.emailWebhookEvent &&
-        !props.sourceHandle?.startsWith("payments-out-") &&
+        !sourceHandle?.startsWith("payments-out-") &&
         !props.data?.paymentsProductId &&
         !props.data?.paymentsDiscountId &&
         !props.data?.paymentsWebhookHandlerId &&
@@ -439,7 +485,7 @@ export const HTTPConnectionEdge = React.memo((props: EdgeProps<BackendEdge>) => 
               opacity: isInactive ? 0.1 : 1,
             }}
             className={
-              props.sourceHandle?.startsWith("events-")
+              sourceHandle?.startsWith("events-")
                 ? "w-4 h-4 rounded-full flex items-center justify-center bg-indigo-600 text-white border border-white/80 dark:border-indigo-300 text-[9px] font-bold shadow-md ring-2 ring-indigo-500/30 select-none cursor-default"
                 : "px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-background/95 border border-blue-500/40 text-blue-500 shadow-xs"
             }
@@ -778,21 +824,6 @@ export const TypeReferenceEdge = React.memo((props: TypeReferenceEdgeProps) => {
     <g className={!isExtensionEdge ? "pointer-events-none" : undefined} style={{ pointerEvents: !isExtensionEdge ? "none" : undefined }}>
       <EdgeStyles />
       <EdgeMarkers />
-      <svg style={{ position: "absolute", top: 0, left: 0, width: 0, height: 0 }}>
-        <defs>
-          <marker
-            id="arrow-indigo"
-            viewBox="0 0 10 10"
-            refX="6"
-            refY="5"
-            markerWidth="6"
-            markerHeight="6"
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 0 L 10 5 L 0 10 z" fill="#6366f1" />
-          </marker>
-        </defs>
-      </svg>
 
       {/* Glow path */}
       <BaseEdge
