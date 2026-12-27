@@ -695,14 +695,14 @@ export const upsertWebPageTool = tool(
           const wsWireRes = await applyConnectionWithEffects({
             convex,
             projectId,
-            sourceNodeId: nodeId,
-            targetNodeId: wsNodeId,
-            sourceHandle: `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wlId}`,
-            targetHandle: `${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}${wsListenerId}`,
+            sourceNodeId: wsNodeId,
+            targetNodeId: nodeId,
+            sourceHandle: `${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_OUT}${wsListenerId}`,
+            targetHandle: `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_IN}${wlId}`,
             extraEdgeData: evName ? { label: evName } : undefined,
           });
           if (wsWireRes.ok) {
-            wiringMessage += ` Wired WebSocket listener "${evName || wsListenerId}" -> ${wsNodeId}.`;
+            wiringMessage += ` Wired WebSocket listener "${evName || wsListenerId}" (${wsNodeId}) -> ${nodeId}.`;
           }
         }
       }
@@ -823,7 +823,7 @@ export const upsertWebPageTool = tool(
         )
         .optional()
         .describe(
-          "WebSocketNode client listeners subscribed by this WebPage (auto-wires ws-client-listen-out-<id> -> ws-client-listen-in-<websocketListenerId>)",
+          "WebSocketNode client listeners subscribed by this WebPage (auto-wires ws-client-listen-out-<websocketListenerId> -> ws-client-listen-in-<id>)",
         ),
       localHooks: z
         .array(

@@ -1015,13 +1015,14 @@ export function auditCanvasInvariants(
     if ((clientEmitters.length > 0 || clientListeners.length > 0) && clientConfig?.enabled !== false) {
       const hasWebPageClientEdge = edges.some(
         (e) =>
-          e.target === ws.id &&
-          (String(e.targetHandle || "").startsWith(WEBSOCKET_HANDLE_PREFIXES.CLIENT_EMIT_IN) ||
-            String(e.targetHandle || "").startsWith(WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN)),
+          (e.target === ws.id &&
+            String(e.targetHandle || "").startsWith(WEBSOCKET_HANDLE_PREFIXES.CLIENT_EMIT_IN)) ||
+          (e.source === ws.id &&
+            String(e.sourceHandle || "").startsWith(WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_OUT)),
       );
       if (!hasWebPageClientEdge) {
         warnings.push(
-          `WebSocketNode "${ws.id}" defines client emitters/listeners (\`clientEnabled: true\`) but has no edge connecting any WebPageNode (\`ws-client-emit-in-*\` / \`ws-client-listen-in-*\`).`,
+          `WebSocketNode "${ws.id}" defines client emitters/listeners (\`clientEnabled: true\`) but has no edge connecting any WebPageNode (\`ws-client-emit-in-*\` / \`ws-client-listen-out-*\`).`,
         );
       }
     }
@@ -1199,14 +1200,14 @@ export function auditCanvasInvariants(
         if (wlId && targetListenerId) {
           const hasEdge = edges.some(
             (e) =>
-              e.source === page.id &&
-              e.sourceHandle === `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wlId}` &&
-              e.target === wsId &&
-              e.targetHandle === `${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}${targetListenerId}`,
+              e.source === wsId &&
+              e.sourceHandle === `${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_OUT}${targetListenerId}` &&
+              e.target === page.id &&
+              e.targetHandle === `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_IN}${wlId}`,
           );
           if (!hasEdge) {
             warnings.push(
-              `WebPage "${page.id}" is missing edge \`${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wlId}\` -> WebSocketNode "${wsId}" (\`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}${targetListenerId}\`).`,
+              `WebPage "${page.id}" is missing edge from WebSocketNode "${wsId}" (\`${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_OUT}${targetListenerId}\`) -> \`${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_IN}${wlId}\`.`,
             );
           }
         }

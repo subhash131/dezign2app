@@ -39,12 +39,12 @@ export const websocketEdgeEntry = defineEdgeTool({
     sourceHandle: z
       .string()
       .describe(
-        "Exact source handle ID (e.g. 'events-<actId>', 'ws-client-listen-out-<wlId>', 'ws-client-emit-out-<ceId>', 'ws-emit-out-<emId>', 'ws-listen-out-<lsId>', 'endpoint-out-<epId>'). NEVER 'service-out'.",
+        "Exact source handle ID (e.g. 'events-<actId>', 'ws-client-listen-out-<clId>', 'ws-client-emit-out-<ceId>', 'ws-emit-out-<emId>', 'ws-listen-out-<lsId>', 'endpoint-out-<epId>'). NEVER 'service-out'.",
       ),
     targetHandle: z
       .string()
       .describe(
-        "Exact target handle ID (e.g. 'ws-client-emit-in-<ceId>', 'ws-client-listen-in-<clId>', 'ws-listen-in-<lsId>', 'ws-listen-in-wsl-<wsId>-<lsId>', 'ws-emit-in-<emId>', 'ws-node-in'). NEVER 'rtc-in-wsl-*'.",
+        "Exact target handle ID (e.g. 'ws-client-emit-in-<ceId>', 'ws-client-listen-in-<wlId>', 'ws-client-listen-in-<clId>', 'ws-listen-in-<lsId>', 'ws-listen-in-wsl-<wsId>-<lsId>', 'ws-emit-in-<emId>', 'ws-node-in'). NEVER 'rtc-in-wsl-*'.",
       ),
     ...websocketEdgeDataSchema.shape,
   }),
@@ -82,7 +82,7 @@ export const websocketEdgeEntry = defineEdgeTool({
         valid: false,
         error: "legacy_rtc_handle_forbidden",
         message:
-          "Legacy 'rtc-out-' / 'rtc-in-wsl-' handles are forbidden on WebSocket edges. Use 'ws-client-listen-out-<wlId>' / 'ws-listen-in-wsl-<wsId>-<lsId>' instead.",
+          "Legacy 'rtc-out-' / 'rtc-in-wsl-' handles are forbidden on WebSocket edges. Use 'ws-client-listen-out-<clId>' -> 'ws-client-listen-in-<wlId>' / 'ws-listen-in-wsl-<wsId>-<lsId>' instead.",
       };
     }
 
@@ -103,6 +103,11 @@ export const websocketEdgeEntry = defineEdgeTool({
         }
       } else if (handle.startsWith(WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN)) {
         const id = handle.slice(WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN.length);
+        if (!readWsIds(wsNodeData, "clientListeners").has(id)) {
+          return `Client listener "${id}" not found in WebSocketNode.clientListeners[]`;
+        }
+      } else if (handle.startsWith(WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_OUT)) {
+        const id = handle.slice(WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_OUT.length);
         if (!readWsIds(wsNodeData, "clientListeners").has(id)) {
           return `Client listener "${id}" not found in WebSocketNode.clientListeners[]`;
         }

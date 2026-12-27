@@ -5,7 +5,7 @@ import {
   AvailableSource,
   Parameter,
 } from "@workspace/canvas/types";
-import { toTableName, toVarName } from "@/lib/compiler/utils";
+import { normalizeDbEngine, toTableName, toVarName } from "@/lib/compiler/utils";
 import {
   getEntityDbOperations,
   deriveDbFunctionSignature,
@@ -144,9 +144,25 @@ export function handleDatabaseRefConnect({
 
   const targetDbId =
     dbRefNode.data?.databaseId || selectedTable?.data?.databaseId;
+  const targetDbNode = targetDbId
+    ? allNodes.find((n) => n.id === targetDbId)
+    : undefined;
+  const resolvedDbEngine = targetDbNode
+    ? normalizeDbEngine(
+        targetDbNode.data?.dbEngine ||
+          targetDbNode.data?.provider ||
+          targetDbNode.data?.dbType,
+      )
+    : "sqlite";
 
   // 3. Resolve operation
-  const operations = selectedTable ? getEntityDbOperations(selectedTable, allNodes) : [];
+  const operations = selectedTable
+    ? getEntityDbOperations(
+        { ...selectedTable, data: { ...selectedTable.data } },
+        allNodes,
+        resolvedDbEngine,
+      )
+    : [];
   const rawOpName = (dbRefHandle || "")
     .replace(/^func-out-/, "")
     .replace(/^func-in-/, "")
