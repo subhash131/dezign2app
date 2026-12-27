@@ -358,7 +358,17 @@ export function resolveConnectionSideEffects({
     const authData = readNodeData<CanvasAuthNodeData>(authNode);
     const webAppData = readNodeData<CanvasWebAppNodeData>(webAppNode);
     const existingEnvVars = webAppData.envVars || [];
+    const authFramework = authData.framework || "better_auth";
     const authAdditions: EnvVarTemplate[] = [
+      ...(authFramework === "better_auth"
+        ? [
+            {
+              id: generateCanvasId("env"),
+              name: "BETTER_AUTH_SECRET",
+              description: "Better Auth secret key for session signing",
+            },
+          ]
+        : []),
       { id: generateCanvasId("env"), name: "BETTER_AUTH_URL", description: "Better Auth base URL" },
       { id: generateCanvasId("env"), name: "AUTH_SERVICE_URL", description: "Auth backend service URL" },
     ];

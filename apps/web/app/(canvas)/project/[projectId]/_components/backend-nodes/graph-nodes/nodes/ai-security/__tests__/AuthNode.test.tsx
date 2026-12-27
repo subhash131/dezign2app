@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import React from "react";
-import { render, act } from "@testing-library/react";
+import { render, act, screen } from "@testing-library/react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { GraphView } from "../../../../../GraphView";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BackendNode, BackendEdge } from "@/types/canvas";
+import { saveLocalEnvVariable } from "@/lib/utils/localEnvSync";
 
 vi.mock("sonner", () => ({
   toast: { warning: vi.fn(), error: vi.fn(), success: vi.fn(), info: vi.fn() },
@@ -108,6 +109,7 @@ describe("GraphView + AuthNode", () => {
   };
 
   beforeEach(() => {
+    window.localStorage.clear();
     useBackendCanvasStore.setState({
       projectId: "proj-1",
       nodes: [authNode],
@@ -224,5 +226,42 @@ describe("GraphView + AuthNode", () => {
     const errors = consoleErrorSpy.mock.calls.map((c) => c.map(String).join(" "));
     consoleErrorSpy.mockRestore();
     expect(errors.filter((e) => e.includes("Maximum update depth"))).toEqual([]);
+  });
+
+  it("auto-adds BETTER_AUTH_SECRET on AuthNode and shows an error when empty until configured", async () => {
+    render(
+      <div style={{ width: 1200, height: 800 }}>
+        <ReactFlowProvider>
+          <GraphView projectId="proj-1" projectName="Demo" />
+        </ReactFlowProvider>
+      </div>,
+    );
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+    });
+
+    const updatedAuth = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "auth-1");
+    expect(
+      updatedAuth?.data?.envVars?.some((v) => v.name === "BETTER_AUTH_SECRET"),
+    ).toBe(true);
+    expect(
+      screen
+        .getAllByRole("alert", { hidden: true })
+        .some((el) => el.textContent?.includes("BETTER_AUTH_SECRET")),
+    ).toBe(true);
+
+    await act(async () => {
+      await saveLocalEnvVariable("BETTER_AUTH_SECRET", "super-secret-32-character-key-123456");
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    expect(
+      screen
+        .queryAllByRole("alert", { hidden: true })
+        .some((el) => el.textContent?.includes("BETTER_AUTH_SECRET")),
+    ).toBe(false);
   });
 });

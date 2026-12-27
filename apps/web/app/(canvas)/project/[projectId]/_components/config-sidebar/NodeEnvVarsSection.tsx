@@ -23,7 +23,10 @@ import {
   saveLocalEnvVariable,
   getLocalEnvVariable,
   fetchLocalEnvVariable,
+  getBetterAuthSecretError,
+  LOCAL_ENV_CHANGED_EVENT,
 } from "@/lib/utils/localEnvSync";
+import { AlertCircle } from "lucide-react";
 import { getFallbackEnvVarValue } from "../backend-nodes/graph-nodes/nodes/ai-security/ExternalEnvVarsDrawer";
 import { toast } from "sonner";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
@@ -113,6 +116,17 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
         }
       });
     }
+
+    if (!entry.name) return;
+    const clean = cleanEnvVarName(entry.name);
+    const onEnvChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ key?: string; value?: string }>).detail;
+      if (detail?.key === clean) {
+        setSecretValue(detail.value ?? "");
+      }
+    };
+    window.addEventListener(LOCAL_ENV_CHANGED_EVENT, onEnvChanged);
+    return () => window.removeEventListener(LOCAL_ENV_CHANGED_EVENT, onEnvChanged);
   }, [entry.name, projectId, fallbackValue]);
 
   const handleNameBlur = useCallback(() => {
@@ -176,7 +190,12 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
           <Lock size={10} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground/60" />
           <Input
             type={showSecret ? "text" : "password"}
-            className="h-6 text-[11px] bg-background font-mono pl-6 pr-7"
+            className={cn(
+              "h-6 text-[11px] bg-background font-mono pl-6 pr-7",
+              cleanEnvVarName(localName) === "BETTER_AUTH_SECRET" &&
+                getBetterAuthSecretError(secretValue) &&
+                "border-destructive focus-visible:ring-destructive",
+            )}
             placeholder="Secret value (local .env only)"
             value={secretValue}
             onChange={(e) => setSecretValue(e.target.value)}
@@ -196,6 +215,17 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
           </span>
         )}
       </div>
+
+      {cleanEnvVarName(localName) === "BETTER_AUTH_SECRET" &&
+        getBetterAuthSecretError(secretValue) && (
+          <p
+            role="alert"
+            className="text-[10px] text-destructive font-medium pl-[19px] flex items-center gap-1"
+          >
+            <AlertCircle size={10} className="shrink-0" />
+            <span>{getBetterAuthSecretError(secretValue)}</span>
+          </p>
+        )}
 
       {/* Env ref hint */}
       <p className="text-[10px] text-muted-foreground pl-[19px] font-mono">

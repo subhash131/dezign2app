@@ -1,7 +1,15 @@
-import React from "react";
-import { AUTH_FRAMEWORK_BETTER_AUTH, DEFAULT_AUTH_FRAMEWORK } from "@workspace/canvas";
+import React, { useEffect } from "react";
+import {
+  AUTH_FRAMEWORK_BETTER_AUTH,
+  DEFAULT_AUTH_FRAMEWORK,
+  getDefaultNodeEnvVars,
+} from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Accordion } from "@workspace/ui/components/accordion";
+import { AlertCircle, KeyRound } from "lucide-react";
+import { NodeEnvVarsSection } from "./NodeEnvVarsSection";
+import { useLocalEnvValue } from "../hooks/useLocalEnvValue";
+import { getBetterAuthSecretError } from "@/lib/utils/localEnvSync";
 import {
   AuthConfigHeader,
   AuthCoreEntitiesSection,
@@ -31,6 +39,36 @@ export const AuthConfig = ({
   const setActiveConfigItem = useBackendCanvasStore(
     (s) => s.setActiveConfigItem,
   );
+  const betterAuthSecretVal = useLocalEnvValue("BETTER_AUTH_SECRET", id);
+
+  useEffect(() => {
+    if (!node) return;
+    const isBetterAuthNode =
+      (node.data?.framework || DEFAULT_AUTH_FRAMEWORK) === AUTH_FRAMEWORK_BETTER_AUTH;
+    if (node.data.envVars === undefined) {
+      const defaults = getDefaultNodeEnvVars("auth", node.data);
+      if (defaults.length > 0) {
+        updateNode(nodeId, { data: { ...node.data, envVars: defaults } });
+      }
+    } else if (
+      isBetterAuthNode &&
+      !node.data.envVars.some((v) => v.name === "BETTER_AUTH_SECRET")
+    ) {
+      updateNode(nodeId, {
+        data: {
+          ...node.data,
+          envVars: [
+            ...node.data.envVars,
+            {
+              id: "auth-secret",
+              name: "BETTER_AUTH_SECRET",
+              description: "Better Auth secret key for session signing",
+            },
+          ],
+        },
+      });
+    }
+  }, [node, nodeId, updateNode]);
 
   if (!node) return null;
 
@@ -38,6 +76,9 @@ export const AuthConfig = ({
   // Gate Better Auth–specific configuration sections so switching to another IdP
   // cleanly hides Better Auth table mappings, plugins, and lifecycle hooks.
   const isBetterAuth = (data.framework || DEFAULT_AUTH_FRAMEWORK) === AUTH_FRAMEWORK_BETTER_AUTH;
+  const missingSecretError = isBetterAuth
+    ? getBetterAuthSecretError(betterAuthSecretVal)
+    : null;
 
   const updateData = (changes: Partial<typeof data>) => {
     updateNode(nodeId, { data: { ...data, ...changes } });
@@ -186,6 +227,46 @@ export const AuthConfig = ({
           nodeId={nodeId}
         />
       </Accordion>
+
+      {isBetterAuth && (
+        <div className="p-4 rounded-xl bg-card border border-border/60 shadow-sm flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+              <KeyRound className="w-3.5 h-3.5 text-amber-500" />
+              <span>Environment Variables (.env)</span>
+            </div>
+            {missingSecretError && (
+              <span
+                role="alert"
+                className="text-[10px] font-semibold px-2 py-0.5 rounded bg-destructive/15 text-destructive border border-destructive/30"
+              >
+                Secret empty
+              </span>
+            )}
+          </div>
+          {missingSecretError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 p-2.5 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-xs"
+            >
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>{missingSecretError}</span>
+            </div>
+          )}
+          <NodeEnvVarsSection
+            mode="package"
+            nodeKindLabel="auth"
+            nodeId={nodeId}
+            projectId={id}
+            envVars={data.envVars ?? []}
+            defaultEnvVars={getDefaultNodeEnvVars("auth", data)}
+            onLoadDefaults={() =>
+              updateData({ envVars: getDefaultNodeEnvVars("auth", data) })
+            }
+            onChange={(updated) => updateData({ envVars: updated })}
+          />
+        </div>
+      )}
     </div>
   );
 };

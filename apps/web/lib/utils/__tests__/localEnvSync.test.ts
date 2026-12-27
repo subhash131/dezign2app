@@ -5,6 +5,8 @@ import {
   updateEnvString,
   saveLocalEnvVariable,
   getLocalEnvVariable,
+  getBetterAuthSecretError,
+  LOCAL_ENV_CHANGED_EVENT,
 } from "../localEnvSync";
 
 describe("localEnvSync utility", () => {
@@ -54,5 +56,24 @@ describe("localEnvSync utility", () => {
 
     const retrieved = getLocalEnvVariable("MY_SECRET_KEY");
     expect(retrieved).toBe("sk_test_abc123");
+  });
+
+  it("reports an error when BETTER_AUTH_SECRET is empty and clears it when configured", async () => {
+    expect(getBetterAuthSecretError("")).toContain("BETTER_AUTH_SECRET is empty");
+    expect(getBetterAuthSecretError("   ")).toContain("BETTER_AUTH_SECRET is empty");
+    expect(getBetterAuthSecretError(null)).toContain("BETTER_AUTH_SECRET is empty");
+    expect(getBetterAuthSecretError("a-valid-32-character-secret-value-1234")).toBeNull();
+
+    const listener = vi.fn();
+    window.addEventListener(LOCAL_ENV_CHANGED_EVENT, listener);
+    await saveLocalEnvVariable("BETTER_AUTH_SECRET", "my-secret-value");
+    window.removeEventListener(LOCAL_ENV_CHANGED_EVENT, listener);
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    const eventDetail = (listener.mock.calls[0]?.[0] as CustomEvent)?.detail;
+    expect(eventDetail).toEqual({
+      key: "BETTER_AUTH_SECRET",
+      value: "my-secret-value",
+    });
   });
 });
