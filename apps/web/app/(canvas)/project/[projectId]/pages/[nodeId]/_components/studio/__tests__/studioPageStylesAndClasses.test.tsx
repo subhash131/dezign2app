@@ -3,7 +3,6 @@ import {
   buildDefaultPageStudioRoot,
   buildDefaultStudioNode,
   insertStudioNode,
-  type StudioComponentNode,
   type StudioFrameNode,
 } from "@workspace/canvas";
 import { compileStudioTreeToFiles } from "@/lib/compiler/webClients/nextjs/v16/studioTreeCompiler";
@@ -13,14 +12,13 @@ describe("Studio page generation styles and classes", () => {
   it("does not constrain StudioPageView inside auth max-w-md or centered wrappers", () => {
     const code = generatePageCode(
       {
-        id: "page-login",
-        name: "Login",
+        nodeId: "page-login",
+        label: "Login",
         slug: "login",
         componentName: "LoginPage",
         routePath: "/login",
         isRoot: false,
         isDynamic: false,
-        sections: [],
         realtimeConnections: [],
       },
       "",
@@ -39,7 +37,7 @@ describe("Studio page generation styles and classes", () => {
           hasAuthActions: true,
         },
       ],
-      { framework: "better-auth" },
+      { framework: "better_auth" },
     );
 
     expect(code).toContain(
@@ -78,7 +76,10 @@ describe("Studio page generation styles and classes", () => {
       id: "comp-input-1",
       name: "Email",
       componentType: "input",
-    }) as StudioComponentNode;
+    });
+    if (inputNode.nodeType !== "component") {
+      throw new Error("Expected input node to have nodeType 'component'");
+    }
     inputNode.style = { customClassName: "ring-1 ring-primary" };
     root = insertStudioNode(root, root.id, inputNode, 1);
 
