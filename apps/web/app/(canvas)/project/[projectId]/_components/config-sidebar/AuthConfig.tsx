@@ -2,11 +2,23 @@ import React, { useEffect } from "react";
 import {
   AUTH_FRAMEWORK_BETTER_AUTH,
   DEFAULT_AUTH_FRAMEWORK,
+  EMAIL_PLUGIN_IN_HANDLE,
+  EMAIL_PLUGIN_OUT_HANDLE,
+  formatAuthEmailFeatureList,
   getDefaultNodeEnvVars,
+  getEnabledAuthEmailFeatures,
+  hasAuthEmailNodeConnection,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Accordion } from "@workspace/ui/components/accordion";
-import { AlertCircle, KeyRound } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
+import { AlertCircle, AlertTriangle, KeyRound, Mail } from "lucide-react";
 import { NodeEnvVarsSection } from "./NodeEnvVarsSection";
 import { useLocalEnvValue } from "../hooks/useLocalEnvValue";
 import { getBetterAuthSecretError } from "@/lib/utils/localEnvSync";
@@ -39,6 +51,8 @@ export const AuthConfig = ({
   const setActiveConfigItem = useBackendCanvasStore(
     (s) => s.setActiveConfigItem,
   );
+  const onConnect = useBackendCanvasStore((s) => s.onConnect);
+  const deleteEdge = useBackendCanvasStore((s) => s.deleteEdge);
   const betterAuthSecretVal = useLocalEnvValue("BETTER_AUTH_SECRET", id);
 
   useEffect(() => {
@@ -94,6 +108,51 @@ export const AuthConfig = ({
     );
   });
 
+  const emailNodes = allNodes.filter((n) => n.type === "email");
+  const connectedEmailEdges = edges.filter(
+    (e) =>
+      (e.target === nodeId && e.targetHandle === EMAIL_PLUGIN_IN_HANDLE) ||
+      (e.source === nodeId && e.sourceHandle === EMAIL_PLUGIN_IN_HANDLE) ||
+      (e.target === nodeId &&
+        emailNodes.some((em) => em.id === e.source)) ||
+      (e.source === nodeId &&
+        emailNodes.some((em) => em.id === e.target)),
+  );
+  const connectedEmailEdge = connectedEmailEdges[0];
+  const connectedEmailNode = connectedEmailEdge
+    ? emailNodes.find(
+        (em) =>
+          em.id ===
+          (connectedEmailEdge.source === nodeId
+            ? connectedEmailEdge.target
+            : connectedEmailEdge.source),
+      )
+    : undefined;
+  const isEmailConnected = hasAuthEmailNodeConnection(nodeId, allNodes, edges);
+  const missingEmailFeatures = isBetterAuth
+    ? getEnabledAuthEmailFeatures(data)
+    : [];
+  const showMissingEmailAlert =
+    isBetterAuth && missingEmailFeatures.length > 0 && !isEmailConnected;
+
+  const handleSelectEmailNode = (selectedId: string) => {
+    for (const edge of connectedEmailEdges) {
+      deleteEdge(edge.id);
+    }
+    if (selectedId === "none") {
+      if (data.emailPlugin) {
+        updateData({ emailPlugin: undefined });
+      }
+      return;
+    }
+    onConnect({
+      source: selectedId,
+      sourceHandle: EMAIL_PLUGIN_OUT_HANDLE,
+      target: nodeId,
+      targetHandle: EMAIL_PLUGIN_IN_HANDLE,
+    });
+  };
+
   return (
     <div className="flex flex-col gap-6 mt-6 pb-12 text-foreground">
       {/* Header */}
@@ -148,6 +207,83 @@ export const AuthConfig = ({
           </div>
         )}
       </div>
+
+      {/* Connected Email Provider (Resend) Selector */}
+      {isBetterAuth && (
+        <div className="p-4 rounded-xl bg-card border border-border/60 shadow-sm flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+              <Mail className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+              <span>Email Provider (Resend)</span>
+            </div>
+            {showMissingEmailAlert ? (
+              <span
+                role="alert"
+                className="text-[10px] font-semibold px-2 py-0.5 rounded bg-destructive/15 text-destructive border border-destructive/30"
+              >
+                Required
+              </span>
+            ) : connectedEmailNode ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveConfigItem({
+                    type: "email",
+                    id: connectedEmailNode.id,
+                    nodeId: connectedEmailNode.id,
+                  })
+                }
+                className="text-[11px] text-sky-500 hover:text-sky-400 hover:underline cursor-pointer font-medium shrink-0"
+              >
+                Configure Email &rarr;
+              </button>
+            ) : null}
+          </div>
+
+          <Select
+            value={connectedEmailNode?.id || "none"}
+            onValueChange={handleSelectEmailNode}
+          >
+            <SelectTrigger
+              aria-label="Email Provider Node"
+              className="h-8 text-xs bg-background/80 border border-border"
+            >
+              <SelectValue placeholder="Select Email (Resend) node..." />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none" className="text-xs text-muted-foreground">
+                None (Disconnected)
+              </SelectItem>
+              {emailNodes.map((em) => (
+                <SelectItem key={em.id} value={em.id} className="text-xs">
+                  {em.data?.label || "Email"} (Resend)
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {showMissingEmailAlert && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 p-2.5 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-xs"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>
+                {formatAuthEmailFeatureList(
+                  missingEmailFeatures.map((f) => f.label),
+                )}{" "}
+                {missingEmailFeatures.length === 1 ? "requires" : "require"} an Email (Resend) node connected to this Auth node.
+              </span>
+            </div>
+          )}
+
+          {emailNodes.length === 0 && (
+            <p className="text-[11px] text-muted-foreground">
+              No Email (Resend) nodes found on the canvas. Add one from the palette to connect it here.
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Top to Bottom Collapsible Sections matching EndpointConfig card theme */}
       <Accordion

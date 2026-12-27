@@ -2,17 +2,23 @@ import {
   canUseHookInScope,
   flattenAllPipelineSteps,
   getActionStepTypeMismatches,
+  getConfiguredAuthRedirectPages,
+  getEnabledAuthEmailFeatures,
   getEndpointInHandle,
   getHookOutHandle,
+  getMissingAuthRedirectRoutes,
   getSectionHookInHandle,
   getStepValidationIssues,
   getWebPageActionOutHandle,
+  hasAuthEmailNodeConnection,
   isClientOnlyHook,
   WEBSOCKET_HANDLE_PREFIXES,
+  type AuthNodeData,
   type BackendNode,
   type Endpoint,
   type HookItem,
   type PipelineStepDraft,
+  type RedirectsConfig,
   type WebSocketEmitterItem,
   type WebSocketListenerItem,
 } from "@workspace/canvas";
@@ -449,55 +455,39 @@ export function auditCanvasInvariants(
     }
   }
 
-  // 6. Check AuthNode email-based auth (magicLink, emailOtp, email verification, org invitations) has Resend EmailNode + edge
+  // 6. Check AuthNode email-based auth (magicLink, emailOtp, email verification, org invitations)
+  // and missing AuthNode redirect routes (matching AuthNode.tsx alerts).
   const emailNodes = nodes.filter((n) => n.type === "email");
+  const configuredAuthPages = getConfiguredAuthRedirectPages(nodes);
   for (const authNode of nodes.filter((n) => n.type === "auth")) {
-    const authProviders = isObjectRecord(authNode.data?.providers)
-      ? authNode.data.providers
-      : undefined;
-    const authEmailPw = isObjectRecord(authProviders?.emailPassword)
-      ? authProviders.emailPassword
-      : undefined;
-    const authOrg = isObjectRecord(authNode.data?.organization)
-      ? authNode.data.organization
-      : undefined;
-    const authPlugins = Array.isArray(authNode.data?.plugins)
-      ? authNode.data.plugins.filter((p): p is string => typeof p === "string")
-      : [];
+    const authData = (authNode.data ?? {}) as Partial<AuthNodeData>;
+    const enabledEmailFeatures = getEnabledAuthEmailFeatures(authData);
 
-    const enabledEmailFeatures: string[] = [];
-    if (Boolean(authProviders?.magicLink) || authPlugins.includes("magicLink")) {
-      enabledEmailFeatures.push("magicLink");
-    }
-    if (authPlugins.includes("emailOtp")) {
-      enabledEmailFeatures.push("emailOtp");
-    }
-    if (Boolean(authEmailPw?.requireVerification)) {
-      enabledEmailFeatures.push("emailVerification");
-    }
-    if (Boolean(authOrg?.enabled) && Boolean(authOrg?.invitations)) {
-      enabledEmailFeatures.push("orgInvitations");
-    }
-
-    if (enabledEmailFeatures.length === 0) continue;
-
-    if (emailNodes.length === 0) {
-      warnings.push(
-        `AuthNode "${authNode.id}" enables email-based auth (${enabledEmailFeatures.join(", ")}), but no Resend \`email\` node exists on the canvas; call \`upsert_email_node\` with \`authNodeId: "${authNode.id}"\`.`,
-      );
-    } else {
-      const hasEmailAuthEdge = edges.some(
-        (e) =>
-          (e.target === authNode.id &&
-            nodes.find((n) => n.id === e.source)?.type === "email") ||
-          (e.source === authNode.id &&
-            nodes.find((n) => n.id === e.target)?.type === "email"),
-      );
-      if (!hasEmailAuthEdge) {
+    if (enabledEmailFeatures.length > 0) {
+      const featureLabels = enabledEmailFeatures.map((f) => f.key);
+      if (emailNodes.length === 0) {
         warnings.push(
-          `AuthNode "${authNode.id}" enables email-based auth (${enabledEmailFeatures.join(", ")}), but \`email\` node "${emailNodes[0]?.id}" is not wired to it (\`injects-plugin-out\` -> \`email-plugin-in\`); call \`connect_identity_edge\` or \`connect_email_edge\`.`,
+          `AuthNode "${authNode.id}" enables email-based auth (${featureLabels.join(", ")}), but no Resend \`email\` node exists on the canvas; call \`upsert_email_node\` with \`authNodeId: "${authNode.id}"\`.`,
+        );
+      } else if (!hasAuthEmailNodeConnection(authNode.id, nodes, edges)) {
+        warnings.push(
+          `AuthNode "${authNode.id}" enables email-based auth (${featureLabels.join(", ")}), but \`email\` node "${emailNodes[0]?.id}" is not wired to it (\`injects-plugin-out\` -> \`email-plugin-in\`); call \`connect_identity_edge\` or \`connect_email_edge\`.`,
         );
       }
+    }
+
+    const missingRedirects = getMissingAuthRedirectRoutes(
+      authData.redirects as RedirectsConfig | undefined,
+      configuredAuthPages,
+      { onlyConfigured: true },
+    );
+    if (missingRedirects.length > 0) {
+      const details = missingRedirects
+        .map((m) => `${m.label} (${m.route})`)
+        .join(", ");
+      warnings.push(
+        `AuthNode "${authNode.id}" has ${missingRedirects.length} missing redirect route(s) not found on canvas: ${details}.`,
+      );
     }
   }
 
@@ -1341,6 +1331,7 @@ export function filterAuditWarningsForDirectEdit(
       w.includes("not connected to any WebApp zone handle") ||
       w.includes("WebPage node(s) but no") ||
       w.includes("redirects to") ||
+      w.includes("missing redirect route(s)") ||
       w.includes("enables email-based auth")
     );
   });

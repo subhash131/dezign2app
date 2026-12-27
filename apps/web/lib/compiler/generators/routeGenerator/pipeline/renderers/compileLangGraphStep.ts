@@ -651,6 +651,9 @@ export function renderLangGraphInvokeStep(
 };`);
       }
     } else if (streamProtocol === "websocket") {
+      const wsEventName = JSON.stringify(
+        step.clientDeliveryEventName || "agent_stream",
+      );
       const roomExpr = step.langGraphStreamingRoom
         ? resolvePathAccessor(step.langGraphStreamingRoom, ctx)
         : (threadIdExpr || `"default"`);
@@ -665,7 +668,7 @@ export function renderLangGraphInvokeStep(
         `let ${outputVariable}Content = "";`,
       );
       rawLines.push(
-        `wsBroadcast("agent_stream", { type: "stream_start", threadId: ${threadIdExpr || "undefined"}, done: false }, ${roomExpr});`,
+        `wsBroadcast(${wsEventName}, { type: "stream_start", threadId: ${threadIdExpr || "undefined"}, done: false }, ${roomExpr});`,
       );
       rawLines.push(
         `const ${streamVar} = await ${graphVar}.stream(${stateVar}, ${streamConfigOptions});`,
@@ -771,7 +774,7 @@ export function renderLangGraphInvokeStep(
         rawLines.push(`      if (token !== undefined && token !== "") {`);
         rawLines.push(`        ${outputVariable}Content += typeof token === "string" ? token : JSON.stringify(token);`);
         rawLines.push(
-          `        wsBroadcast("agent_stream", { token, node: nodeName, done: false }, ${roomExpr});`,
+          `        wsBroadcast(${wsEventName}, { token, node: nodeName, done: false }, ${roomExpr});`,
         );
         rawLines.push(`      }`);
         rawLines.push(`    }`);
@@ -779,7 +782,7 @@ export function renderLangGraphInvokeStep(
         rawLines.push(`    if (token !== undefined && token !== "") {`);
         rawLines.push(`      ${outputVariable}Content += typeof token === "string" ? token : JSON.stringify(token);`);
         rawLines.push(
-          `      wsBroadcast("agent_stream", { token, node: nodeName, done: false }, ${roomExpr});`,
+          `      wsBroadcast(${wsEventName}, { token, node: nodeName, done: false }, ${roomExpr});`,
         );
         rawLines.push(`    }`);
       }
@@ -788,25 +791,25 @@ export function renderLangGraphInvokeStep(
         `      ? ("tool_calls" in messageChunk && Array.isArray(messageChunk.tool_calls) ? messageChunk.tool_calls : ("tool_call_chunks" in messageChunk && Array.isArray(messageChunk.tool_call_chunks) ? messageChunk.tool_call_chunks : undefined))`,
         `      : undefined;`,
         `    if (Array.isArray(_wsToolCalls) && _wsToolCalls.length > 0) {`,
-        `      wsBroadcast("agent_stream", { type: "tool_call", tool_calls: _wsToolCalls, node: nodeName, done: false }, ${roomExpr});`,
+        `      wsBroadcast(${wsEventName}, { type: "tool_call", tool_calls: _wsToolCalls, node: nodeName, done: false }, ${roomExpr});`,
         `    }`,
       );
       rawLines.push(`  } else if (mode === "updates") {`);
       rawLines.push(`    const nodeName = typeof payload === "object" && payload !== null ? Object.keys(payload)[0] : undefined;`);
-      rawLines.push(`    wsBroadcast("agent_stream", { type: "update", mode: "updates", node: nodeName, data: payload, done: false }, ${roomExpr});`);
+      rawLines.push(`    wsBroadcast(${wsEventName}, { type: "update", mode: "updates", node: nodeName, data: payload, done: false }, ${roomExpr});`);
       rawLines.push(`  } else if (mode === "custom" || mode === "values") {`);
-      rawLines.push(`    wsBroadcast("agent_stream", { type: mode, mode, data: payload, done: false }, ${roomExpr});`);
+      rawLines.push(`    wsBroadcast(${wsEventName}, { type: mode, mode, data: payload, done: false }, ${roomExpr});`);
       rawLines.push(`  }`);
       rawLines.push(`}`);
       if (langGraphTrackTokenUsage) {
         rawLines.push(
-          `wsBroadcast("agent_stream", { type: "usage", usage: ${tokenUsageVar}, done: false }, ${roomExpr});`,
+          `wsBroadcast(${wsEventName}, { type: "usage", usage: ${tokenUsageVar}, done: false }, ${roomExpr});`,
         );
       }
       rawLines.push(
-        `wsBroadcast("agent_stream", { type: "stream_end", done: true, content: ${outputVariable}Content, usage: ${tokenUsageVar}, threadId: ${threadIdExpr || "undefined"} }, ${roomExpr});`,
+        `wsBroadcast(${wsEventName}, { type: "stream_end", done: true, content: ${outputVariable}Content, usage: ${tokenUsageVar}, threadId: ${threadIdExpr || "undefined"} }, ${roomExpr});`,
       );
-      rawLines.push(`wsBroadcast("agent_stream", { done: true }, ${roomExpr});`);
+      rawLines.push(`wsBroadcast(${wsEventName}, { done: true }, ${roomExpr});`);
       if (outputVariable) {
         rawLines.push(`const ${outputVariable} = {
   streamed: true,

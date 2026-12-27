@@ -271,8 +271,7 @@ export function configureLangGraphStep(
       (n) =>
         n.type === "redis-streams" ||
         n.type === "redis-pubsub" ||
-        n.type === "redis-cache" ||
-        n.type === "redis_instance",
+        n.type === "redis-cache",
     );
     const redisNode =
       (resolvedRedisNodeId

@@ -554,7 +554,11 @@ export const upsertLangGraphInvokeStepTool = tool(
           | "kafka"
           | "redis_stream"
           | undefined) ??
-        (serviceNode.data?.enableWebSocket ? "websocket" : "sse")
+        (serviceNode.data?.enableSse
+          ? "sse"
+          : serviceNode.data?.enableWebSocket
+            ? "websocket"
+            : "sse")
       : undefined;
 
     // Resolve PageRef + target WebPage if SSE/WebSocket streaming is active
@@ -1084,7 +1088,11 @@ export const upsertLangGraphInvokeStepTool = tool(
           enableWebSocket: true,
         });
       }
-    } else if (!streamingEnabled && prevStep?.clientDeliveryTargetPageId) {
+    } else if (
+      (!streamingEnabled ||
+        (streamingProtocol !== "sse" && streamingProtocol !== "websocket")) &&
+      prevStep?.clientDeliveryTargetPageId
+    ) {
       const prevPageNode = nodes.find(
         (n) =>
           n.id === prevStep.clientDeliveryTargetPageId && n.type === "webPage",

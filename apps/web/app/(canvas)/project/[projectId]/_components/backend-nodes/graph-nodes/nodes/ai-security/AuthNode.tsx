@@ -321,7 +321,16 @@ export const AuthNode = React.memo(({
           {showMissingEmailBanner && (
             <div
               role="alert"
-              className="mx-3 mb-2 flex items-start gap-2 p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-[10.5px] leading-snug nodrag"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveConfigItem({
+                  type: "auth",
+                  id,
+                  nodeId: id,
+                });
+              }}
+              className="mx-3 mb-2 flex items-start gap-2 p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-[10.5px] leading-snug nodrag cursor-pointer hover:bg-red-500/15 transition-colors"
+              title="Click to select an Email (Resend) node in Auth Config"
             >
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <div className="flex flex-col gap-0.5 min-w-0">

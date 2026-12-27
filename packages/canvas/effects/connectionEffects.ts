@@ -1635,8 +1635,14 @@ export function resolveConnectionSideEffects({
           enabled: true,
           langGraphAction: "invoke",
           langGraphTargetNodeId: lgNode.id,
-          langGraphStreamingEnabled: Boolean(serviceData.enableSse),
-          langGraphStreamingProtocol: serviceData.enableSse ? "sse" : "sse",
+          langGraphStreamingEnabled: Boolean(
+            serviceData.enableSse || serviceData.enableWebSocket,
+          ),
+          langGraphStreamingProtocol: serviceData.enableSse
+            ? "sse"
+            : serviceData.enableWebSocket
+              ? "websocket"
+              : "sse",
           langGraphStateMapping: { messages: "body.message" },
           langGraphThreadIdSource: "body.thread_id",
           outputVariable: "agentResult",

@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { Label } from "@workspace/ui/components/label";
 import { Input } from "@workspace/ui/components/input";
-import { LocalInput } from "../backend-nodes/graph-nodes/common";
 import { Button } from "@workspace/ui/components/button";
 import { cn } from "@workspace/ui/lib/utils";
 import {
@@ -72,7 +71,6 @@ interface EnvVarRowProps {
   fallbackValue?: string;
   projectId?: string;
   onChangeName: (id: string, name: string) => void;
-  onChangeDescription: (id: string, desc: string) => void;
   onRemove: (id: string) => void;
   onSaveSecretValue?: (name: string, val: string) => void;
 }
@@ -82,7 +80,6 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
   fallbackValue,
   projectId,
   onChangeName,
-  onChangeDescription,
   onRemove,
   onSaveSecretValue,
 }) => {
@@ -155,25 +152,13 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
       {/* Row header */}
       <div className="flex items-center gap-2">
         <KeyRound size={11} className="text-primary shrink-0" />
-        <div className="flex-1 grid grid-cols-2 gap-1.5">
-          {/* Variable name */}
-          <Input
-            className="h-7 text-xs bg-background font-mono"
-            placeholder="VAR_NAME"
-            value={localName}
-            onChange={(e) => setLocalName(cleanEnvVarName(e.target.value))}
-            onBlur={handleNameBlur}
-          />
-          {/* Optional description */}
-          <LocalInput
-            className="h-7 text-xs bg-background text-muted-foreground"
-            placeholder="Description (optional)"
-            value={entry.description ?? ""}
-            onChange={(e) =>
-              onChangeDescription(entry.id, e.target.value)
-            }
-          />
-        </div>
+        <Input
+          className="h-7 flex-1 text-xs bg-background font-mono"
+          placeholder="VAR_NAME"
+          value={localName}
+          onChange={(e) => setLocalName(cleanEnvVarName(e.target.value))}
+          onBlur={handleNameBlur}
+        />
         <button
           type="button"
           onClick={() => onRemove(entry.id)}
@@ -314,13 +299,6 @@ export const NodeEnvVarsSection: React.FC<NodeEnvVarsSectionProps> = ({
   const handleChangeName = useCallback(
     (id: string, name: string) => {
       onChange(envVars.map((v) => (v.id === id ? { ...v, name } : v)));
-    },
-    [envVars, onChange],
-  );
-
-  const handleChangeDescription = useCallback(
-    (id: string, description: string) => {
-      onChange(envVars.map((v) => (v.id === id ? { ...v, description } : v)));
     },
     [envVars, onChange],
   );
@@ -525,7 +503,6 @@ export const NodeEnvVarsSection: React.FC<NodeEnvVarsSectionProps> = ({
               fallbackValue={getFallbackEnvVarValue(targetNode, entry.name)}
               projectId={projectId}
               onChangeName={handleChangeName}
-              onChangeDescription={handleChangeDescription}
               onRemove={handleRemove}
               onSaveSecretValue={onSaveSecretValue}
             />
