@@ -160,18 +160,4 @@ export function insertStepBeforeReturnResponse(
     : [...existingSteps, newStep];
 }
 
-export function nextUniqueOutputVariable(
-  baseName: string,
-  existingSteps: PipelineStep[],
-): string {
-  const used = new Set(
-    existingSteps
-      .map((s) => s.outputVariable)
-      .filter((v): v is string => Boolean(v)),
-  );
-  let idx = 1;
-  while (used.has(`${baseName}${idx}`)) {
-    idx += 1;
-  }
-  return `${baseName}${idx}`;
-}
+export { nextUniqueOutputVariable } from "@/lib/utils/pipeline-validation/webSocketEmitStepBuilder";

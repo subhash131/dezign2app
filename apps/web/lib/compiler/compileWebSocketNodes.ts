@@ -1,11 +1,15 @@
-import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
+import { getWebSocketEmitterFunctionName, toPascalCase } from "@workspace/canvas";
 import {
   BackendNode,
   CompiledFile,
   WebSocketEmitterItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
-import { generateLibFiles } from "./generators/configGenerator";
+import {
+  generateLibFiles,
+  REALTIME_TYPES_CODE,
+  buildRealtimeTypesImport,
+} from "./generators/configGenerator";
 import { toFolderName } from "./utils";
 
 export interface WebSocketPackageMeta {
@@ -37,27 +41,24 @@ function mapFieldTypeToTs(fieldType?: string): string {
     case "int":
     case "float":
     case "integer":
+    case "double":
       return "number";
     case "boolean":
     case "bool":
       return "boolean";
     case "object":
     case "json":
-      return "Record<string, unknown>";
+    case "jsonb":
+      return "JsonObject";
     case "array":
-      return "unknown[]";
+      return "JsonArray";
     default:
       return "string";
   }
 }
 
-function toPascal(str: string): string {
-  const cleaned = str
-    .replace(/[^a-zA-Z0-9]+(.)/g, (_, chr: string) => chr.toUpperCase())
-    .replace(/[^a-zA-Z0-9]/g, "");
-  return cleaned
-    ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
-    : "WsPayload";
+function formatTsPropKey(name: string): string {
+  return /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
 }
 
 function sanitizeEnvPrefix(raw: string, fallback = "WS_SERVER"): string {
@@ -607,13 +608,13 @@ function generatePayloadInterface(
   fields: Array<{ name: string; type?: string; required?: boolean }> = [],
 ): string {
   if (fields.length === 0) {
-    return `export type ${name} = Record<string, unknown>;`;
+    return `export type ${name} = JsonObject;`;
   }
   const lines = fields.map((f) => {
     const opt = f.required === false ? "?" : "";
-    return `  ${f.name}${opt}: ${mapFieldTypeToTs(f.type)};`;
+    return `  ${formatTsPropKey(f.name)}${opt}: ${mapFieldTypeToTs(f.type)};`;
   });
-  return `export interface ${name} {\n${lines.join("\n")}\n}`;
+  return `export type ${name} = {\n${lines.join("\n")}\n};`;
 }
 
 function generateServerPackageFiles(
@@ -706,9 +707,7 @@ function generateServerPackageFiles(
   files.push({
     filename: `${meta.serverFolder}/src/realtimeTypes.ts`,
     language: "typescript",
-    content:
-      realtimeTypesFile?.content ||
-      `export type JsonPrimitive = string | number | boolean | null;\nexport type JsonObject = { [key: string]: JsonValue };\nexport type JsonArray = JsonValue[];\nexport type JsonValue = JsonPrimitive | JsonObject | JsonArray;\n`,
+    content: realtimeTypesFile?.content || REALTIME_TYPES_CODE,
   });
 
   files.push({
@@ -732,7 +731,7 @@ function generateServerPackageFiles(
     }
     usedFnNames.add(fnName);
 
-    const payloadTypeName = `${toPascal(fnName)}Payload`;
+    const payloadTypeName = `${toPascalCase(fnName)}Payload`;
     const fields = em.payloadSchema?.fields || [];
     const iface = generatePayloadInterface(payloadTypeName, fields);
     const configuredRoomsRaw = (
@@ -743,25 +742,31 @@ function generateServerPackageFiles(
     const ns =
       em.namespace || wsNode.data?.serverConfig?.namespaces?.[0] || "/";
 
+    let usesPayloadRecord = false;
     const roomItemExprs = configuredRoomsRaw.map((r) => {
       if (r === "input") {
         return `...(Array.isArray(payload) ? payload.map(String) : payload != null ? [String(payload)] : [])`;
       }
       const inputMatch = /^input\.([a-zA-Z_$][a-zA-Z0-9_$]*)$/.exec(r);
       if (inputMatch?.[1]) {
+        usesPayloadRecord = true;
         const key = JSON.stringify(inputMatch[1]);
-        return `...((v => Array.isArray(v) ? v.map(String) : v != null && String(v) !== "" ? [String(v)] : [])((payload as Record<string, unknown>)[${key}]))`;
+        return `...((v => Array.isArray(v) ? v.map(String) : v != null && String(v) !== "" ? [String(v)] : [])(payloadRecord[${key}]))`;
       }
       if (/\$\{input\.([a-zA-Z_$][a-zA-Z0-9_$]*)\}/.test(r)) {
+        usesPayloadRecord = true;
         const tpl = r
           .replace(/\\/g, "\\\\")
           .replace(/`/g, "\\`")
-          .replace(/\$\{input\.([a-zA-Z_$][a-zA-Z0-9_$]*)\}/g, (_m, f) => `\${(payload as Record<string, unknown>)[${JSON.stringify(f)}] ?? ""}`);
+          .replace(/\$\{input\.([a-zA-Z_$][a-zA-Z0-9_$]*)\}/g, (_m, f) => `\${payloadRecord[${JSON.stringify(f)}] ?? ""}`);
         return `\`${tpl}\``;
       }
       return JSON.stringify(r);
     });
 
+    const payloadRecordLine = usesPayloadRecord
+      ? `  const payloadRecord: Record<string, JsonValue | undefined> = payload;\n`
+      : "";
     const configuredRoomsLine =
       roomItemExprs.length > 0
         ? `  const configuredRooms: string[] = [${roomItemExprs.join(", ")}].filter((r) => r.length > 0);`
@@ -770,13 +775,19 @@ function generateServerPackageFiles(
     const targetRoomsLine = `  const targetRooms = optionRooms.length > 0 ? optionRooms : configuredRooms;`;
 
     const broadcastCall = isSocketIo
-      ? `${configuredRoomsLine}\n${optionRoomsLine}\n${targetRoomsLine}\n  wsBroadcast(${JSON.stringify(eventName)}, payload as Record<string, JsonValue | undefined>, targetRooms[0], { namespace: options?.namespace ?? ${JSON.stringify(ns)}, ...(targetRooms.length > 0 ? { rooms: targetRooms } : {}) });`
-      : `${configuredRoomsLine}\n${optionRoomsLine}\n${targetRoomsLine}\n  wsBroadcast(${JSON.stringify(eventName)}, payload as Record<string, JsonValue | undefined>, targetRooms[0]);`;
+      ? `${payloadRecordLine}${configuredRoomsLine}\n${optionRoomsLine}\n${targetRoomsLine}\n  wsBroadcast(${JSON.stringify(eventName)}, payload, targetRooms[0], { namespace: options?.namespace ?? ${JSON.stringify(ns)}, ...(targetRooms.length > 0 ? { rooms: targetRooms } : {}) });`
+      : `${payloadRecordLine}${configuredRoomsLine}\n${optionRoomsLine}\n${targetRoomsLine}\n  wsBroadcast(${JSON.stringify(eventName)}, payload, targetRooms[0]);`;
+
+    const allOptional =
+      fields.length === 0 || fields.every((f) => f.required === false);
+    const payloadParam = allOptional
+      ? `payload: ${payloadTypeName} = {}`
+      : `payload: ${payloadTypeName}`;
 
     emitterBlocks.push(`${iface}
 
 export async function ${fnName}(
-  payload: ${payloadTypeName} = {} as ${payloadTypeName},
+  ${payloadParam},
   options?: { room?: string | string[]; namespace?: string },
 ): Promise<{ emitted: true; event: string }> {
 ${broadcastCall}
@@ -784,13 +795,18 @@ ${broadcastCall}
 }`);
   }
 
+  const emittersBody = emitterBlocks.join("\n\n");
+  const realtimeTypesImport = buildRealtimeTypesImport(emittersBody);
+  const realtimeTypesImportLine = realtimeTypesImport
+    ? `${realtimeTypesImport}\n`
+    : "";
+
   files.push({
     filename: `${meta.serverFolder}/src/emitters.ts`,
     language: "typescript",
     content: `import { wsBroadcast } from "./websocket";
-import type { JsonValue } from "./realtimeTypes";
-
-${emitterBlocks.join("\n\n")}
+${realtimeTypesImportLine}
+${emittersBody}
 `,
   });
 
@@ -889,12 +905,7 @@ function generateClientPackageFiles(
   const serverListeners: WebSocketListenerItem[] =
     wsNode.data?.listeners || [];
 
-  const typeDecls: string[] = [
-    `export type JsonPrimitive = string | number | boolean | null;
-export type JsonObject = { [key: string]: JsonValue };
-export type JsonArray = JsonValue[];
-export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
-  ];
+  const typeDecls: string[] = [REALTIME_TYPES_CODE.trim()];
 
   const seenTypeNames = new Set<string>();
   const registerType = (name: string, fields?: Array<{ name: string; type?: string; required?: boolean }>) => {
@@ -907,6 +918,7 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
     fnName: string;
     eventName: string;
     payloadType: string;
+    allOptional: boolean;
     action?: string;
     clientUrlOverride?: string;
     namespace?: string;
@@ -920,12 +932,14 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
     let idx = 2;
     while (seenFnNames.has(fnName)) fnName = `${fnName}${idx++}`;
     seenFnNames.add(fnName);
-    const payloadType = `${toPascal(fnName)}Payload`;
-    registerType(payloadType, em.payloadSchema?.fields);
+    const payloadType = `${toPascalCase(fnName)}Payload`;
+    const emFields = em.payloadSchema?.fields || [];
+    registerType(payloadType, emFields);
     emitterFns.push({
       fnName,
       eventName,
       payloadType,
+      allOptional: emFields.length === 0 || emFields.every((f) => f.required === false),
       action: em.action || em.socketIo?.action,
       clientUrlOverride: em.socketIo?.client?.urlOverride?.trim() || undefined,
       namespace: em.namespace,
@@ -939,12 +953,14 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
     let idx = 2;
     while (seenFnNames.has(fnName)) fnName = `${fnName}${idx++}`;
     seenFnNames.add(fnName);
-    const payloadType = `${toPascal(fnName)}Payload`;
-    registerType(payloadType, em.payloadSchema?.fields);
+    const payloadType = `${toPascalCase(fnName)}Payload`;
+    const emFields = em.payloadSchema?.fields || [];
+    registerType(payloadType, emFields);
     emitterFns.push({
       fnName,
       eventName,
       payloadType,
+      allOptional: emFields.length === 0 || emFields.every((f) => f.required === false),
       action: em.action || em.socketIo?.action,
       clientUrlOverride: em.socketIo?.client?.urlOverride?.trim() || undefined,
       namespace: em.namespace,
@@ -954,7 +970,7 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
 
   for (const ls of [...clientListeners, ...serverListeners]) {
     const eventName = (ls.eventName || ls.name || "message").trim();
-    const payloadType = `${toPascal(eventName)}EventPayload`;
+    const payloadType = `${toPascalCase(eventName)}EventPayload`;
     registerType(payloadType, ls.payloadSchema?.fields);
   }
 
@@ -1016,7 +1032,7 @@ export type JsonValue = JsonPrimitive | JsonObject | JsonArray;`,
   return client;
 }`
           : `export async function ${ef.fnName}(
-  payload: ${ef.payloadType} = {} as ${ef.payloadType},
+  payload: ${ef.payloadType}${ef.allOptional ? " = {}" : ""},
   options?: { room?: string; namespace?: string; url?: string },
 ): Promise<{ emitted: true; event: string }> {
   const client = getClient(options?.namespace ?? ${ef.namespace ? JSON.stringify(ef.namespace) : "undefined"}, options?.url);
@@ -1188,7 +1204,7 @@ ${emitterBlocks}
       const emitterBlocks = emitterFns
         .map(
           (ef) => `export async function ${ef.fnName}(
-  payload: ${ef.payloadType} = {} as ${ef.payloadType},
+  payload: ${ef.payloadType}${ef.allOptional ? " = {}" : ""},
   options?: { room?: string; url?: string },
 ): Promise<{ emitted: true; event: string }> {
   const ws = await ensureConnected(options?.url);

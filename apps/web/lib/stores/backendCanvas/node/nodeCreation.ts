@@ -20,6 +20,7 @@ import {
 } from "./nodeEntitySync";
 import { buildServiceTypesNodeAndEdge } from "./serviceEndpointTypesSync";
 import { buildLangGraphTypesNodeAndEdge } from "./langGraphTypesSync";
+import { buildWebSocketTypesNodeAndEdge } from "./webSocketTypesSync";
 import { createDefaultHealthEndpoint } from "@/lib/utils/healthCheckEndpoint";
 
 /**
@@ -465,6 +466,31 @@ export function prepareNodeForAddition(
     if (!nextEdges.some((e) => e.id === lgCompanionRes.typesEdge.id)) {
       nextEdges = [...nextEdges, lgCompanionRes.typesEdge];
       nextPendingEdges = [...nextPendingEdges, lgCompanionRes.typesEdge];
+    }
+  }
+
+  // 8.6 Auto-generate companion TypesNode for WebSocket if not skipped
+  if (node.type === "websocket" && !node.data?.skipTypesNode) {
+    const wsCompanionRes = buildWebSocketTypesNodeAndEdge(
+      node,
+      nextNodes,
+      nextEdges,
+    );
+    if (wsCompanionRes.isExistingNode) {
+      nextNodes = nextNodes.map((n) =>
+        n.id === wsCompanionRes.typesNode.id ? wsCompanionRes.typesNode : n,
+      );
+      nextPendingNodes = [
+        ...nextPendingNodes.filter((n) => n.id !== wsCompanionRes.typesNode.id),
+        wsCompanionRes.typesNode,
+      ];
+    } else {
+      nextNodes = [...nextNodes, wsCompanionRes.typesNode];
+      nextPendingNodes = [...nextPendingNodes, wsCompanionRes.typesNode];
+    }
+    if (!nextEdges.some((e) => e.id === wsCompanionRes.typesEdge.id)) {
+      nextEdges = [...nextEdges, wsCompanionRes.typesEdge];
+      nextPendingEdges = [...nextPendingEdges, wsCompanionRes.typesEdge];
     }
   }
 

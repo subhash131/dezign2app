@@ -11,6 +11,10 @@ import {
   isBindingSourceConfigured,
 } from "../bindingsAndTree";
 import { getStepEndpointSourceIssues } from "../endpointContract";
+import {
+  normalizeContractType,
+  resolveBindingSourceContract,
+} from "../stepOutputContract";
 import type {
   ValidationEndpointLike,
   ValidationNodeLike,
@@ -85,13 +89,58 @@ function getRealtimeEmitterValidationIssues(
   }
 
   if (matchedEmitter) {
-    const requiredFields = (matchedEmitter.payloadSchema?.fields || []).filter(
-      (f) => Boolean(f?.name?.trim()) && f.required !== false,
+    const emitterFields = (matchedEmitter.payloadSchema?.fields || []).filter(
+      (f) => Boolean(f?.name?.trim()),
     );
+    const requiredFields = emitterFields.filter((f) => f.required !== false);
     for (const field of requiredFields) {
       if (!hasConfiguredBinding(bindings, field.name)) {
         issues.push(
           `Required ${config.requiredFieldLabel} "${field.name.trim()}" is not configured.`,
+        );
+      }
+    }
+
+    // Type, array cardinality, and nullability compatibility checks
+    for (const binding of bindings) {
+      const argName = binding.argName?.trim();
+      if (!argName || !binding.source) continue;
+      const targetField = emitterFields.find(
+        (f) => f.name.trim() === argName,
+      );
+      if (!targetField) continue;
+
+      const sourceContract = resolveBindingSourceContract(
+        binding.source,
+        allNodes,
+        endpoint,
+      );
+      if (!sourceContract) continue;
+
+      const targetContract = normalizeContractType(targetField.type);
+      const isTargetRequired = targetField.required !== false;
+
+      if (isTargetRequired && sourceContract.isOptional) {
+        issues.push(
+          `${config.requiredFieldLabel} "${argName}" requires a non-optional ${targetContract.tsType || targetField.type || "value"}, but "${sourceContract.label}" may be undefined or null.`,
+        );
+      }
+      if (
+        sourceContract.isArray !== undefined &&
+        sourceContract.isArray !== targetContract.isArray
+      ) {
+        issues.push(
+          `${config.requiredFieldLabel} "${argName}" expects ${targetContract.isArray ? "an array" : "a single value"}, but "${sourceContract.label}" is ${sourceContract.isArray ? "an array" : "a single value"}.`,
+        );
+      } else if (
+        sourceContract.tsType &&
+        targetContract.tsType &&
+        sourceContract.tsType !== "object" &&
+        targetContract.tsType !== "object" &&
+        sourceContract.tsType !== targetContract.tsType
+      ) {
+        issues.push(
+          `${config.requiredFieldLabel} "${argName}" expects "${targetContract.tsType}", but "${sourceContract.label}" is "${sourceContract.tsType}".`,
         );
       }
     }

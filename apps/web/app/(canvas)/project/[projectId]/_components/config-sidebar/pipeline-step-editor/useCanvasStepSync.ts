@@ -1,7 +1,6 @@
 import { useMemo, useEffect } from "react";
 import {
   getWebRtcEmitterFunctionName,
-  getWebSocketEmitterFunctionName,
 } from "@workspace/canvas";
 import {
   Endpoint,
@@ -37,6 +36,7 @@ import {
   flattenAllPipelineSteps,
 } from "./utils";
 import {
+  buildMissingWebSocketEmitSteps,
   getConnectedTransformersForEndpoint,
   getConnectedKafkaForEndpoint,
   getConnectedLangGraphForEndpoint,
@@ -422,61 +422,12 @@ export function useCanvasStepSync({
   useEffect(() => {
     if (isNested || connectedWebSockets.length === 0) return;
 
-    const missingWs = connectedWebSockets.filter(
-      (cws) =>
-        !allFlatSteps.some(
-          (s) =>
-            s.type === "websocket_emit" &&
-            s.websocketNodeId === cws.wsNodeId &&
-            (!cws.emitterId || s.websocketResourceId === cws.emitterId),
-        ),
+    const newWsSteps: PipelineStepDraft[] = buildMissingWebSocketEmitSteps(
+      connectedWebSockets,
+      allFlatSteps,
     );
 
-    if (missingWs.length > 0) {
-      const newWsSteps: PipelineStepDraft[] = missingWs.map((cws, idx) => {
-        const stepNum = executableSteps.length + idx + 1;
-        const em = cws.emitter;
-        const evName = em?.name?.trim() || undefined;
-        const fnName = em
-          ? getWebSocketEmitterFunctionName(em.name, "server")
-          : undefined;
-        const fields = em?.payloadSchema?.fields || [];
-
-        return {
-          id: generateId(),
-          name: evName ? `Emit ${evName}` : `WebSocket Emit (${cws.wsNode.data?.label || "Socket"})`,
-          type: "websocket_emit",
-          enabled: true,
-          outputVariable: `wsEmitResult${stepNum > 1 ? stepNum : ""}`,
-          websocketNodeId: cws.wsNodeId,
-          websocketResourceId: em?.id,
-          functionRef: fnName
-            ? {
-                name: fnName,
-                importPath: "../lib/wsEmitters",
-                inputSchema: fields
-                  .filter((f) => Boolean(f.name?.trim()))
-                  .map((f) => ({
-                    name: f.name.trim(),
-                    type: f.type || "string",
-                    required: f.required !== false,
-                  })),
-                returnSchema: em?.ackSchema?.fields?.map((f) => ({
-                  name: f.name,
-                  type: f.type || "string",
-                  required: f.required !== false,
-                })),
-              }
-            : undefined,
-          inputBindings: fields
-            .filter((f) => Boolean(f.name?.trim()))
-            .map((f) => ({
-              argName: f.name.trim(),
-              source: { kind: "req_body", field: f.name.trim() },
-            })),
-        };
-      });
-
+    if (newWsSteps.length > 0) {
       if (isConsumer) {
         onChange([...executableSteps, ...newWsSteps]);
       } else {

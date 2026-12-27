@@ -1,4 +1,4 @@
-import { getWebSocketEmitterFunctionName } from "@workspace/canvas";
+import { getWebSocketEmitterFunctionName, toPascalCase } from "@workspace/canvas";
 import {
   AnyMessagingResource,
   BackendNode,
@@ -8,6 +8,10 @@ import {
   WebSocketEmitterItem,
 } from "@workspace/canvas/types";
 import type { WebSocketPackageMeta } from "../compileWebSocketNodes";
+import {
+  REALTIME_TYPES_CODE,
+  buildRealtimeTypesImport,
+} from "./configGenerator";
 
 function mapFieldTypeToTs(fieldType?: string): string {
   switch ((fieldType || "string").toLowerCase()) {
@@ -15,27 +19,24 @@ function mapFieldTypeToTs(fieldType?: string): string {
     case "int":
     case "float":
     case "integer":
+    case "double":
       return "number";
     case "boolean":
     case "bool":
       return "boolean";
     case "object":
     case "json":
-      return "Record<string, unknown>";
+    case "jsonb":
+      return "JsonObject";
     case "array":
-      return "unknown[]";
+      return "JsonArray";
     default:
       return "string";
   }
 }
 
-function toPascal(str: string): string {
-  const cleaned = str
-    .replace(/[^a-zA-Z0-9]+(.)/g, (_, chr: string) => chr.toUpperCase())
-    .replace(/[^a-zA-Z0-9]/g, "");
-  return cleaned
-    ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
-    : "Emitter";
+function formatTsPropKey(name: string): string {
+  return /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) ? name : JSON.stringify(name);
 }
 
 function sanitizeEnvPrefix(raw: string, fallback = "WS_SERVER"): string {
@@ -366,6 +367,8 @@ export function generateWsEmittersFile(
     imports.push(
       `import { ${hostedHelpers.join(", ")} } from "./websocket";`,
     );
+  } else if (entries.length > 0) {
+    imports.push(REALTIME_TYPES_CODE.trim());
   }
   if (remoteSocketIoNodes.size > 0) {
     imports.push(`import { io, Socket } from "socket.io-client";`);
@@ -378,7 +381,7 @@ export function generateWsEmittersFile(
   const remoteClientGetter = new Map<string, string>();
 
   remoteSocketIoNodes.forEach((wsNode, id) => {
-    const varSuffix = toPascal(wsNode.data?.label || id.slice(-4));
+    const varSuffix = toPascalCase(wsNode.data?.label || id.slice(-4));
     const getterName = `getRemoteSocketIoClient${varSuffix}`;
     const cacheName = `remoteSocketIoClient${varSuffix}`;
     const envName = `${sanitizeEnvPrefix(wsNode.data?.label || "REMOTE_WS")}_WS_URL`;
@@ -396,7 +399,7 @@ function ${getterName}(): Socket {
   });
 
   remoteRawWsNodes.forEach((wsNode, id) => {
-    const varSuffix = toPascal(wsNode.data?.label || id.slice(-4));
+    const varSuffix = toPascalCase(wsNode.data?.label || id.slice(-4));
     const getterName = `getRemoteRawWsClient${varSuffix}`;
     const cacheName = `remoteRawWsClient${varSuffix}`;
     const envName = `${sanitizeEnvPrefix(wsNode.data?.label || "REMOTE_WS")}_WS_URL`;
@@ -419,7 +422,7 @@ async function ${getterName}(): Promise<WebSocket> {
   });
 
   const functionBlocks = entries.map((entry) => {
-    const inputTypeName = `${toPascal(entry.fnName)}Input`;
+    const inputTypeName = `${toPascalCase(entry.fnName)}Input`;
     const returnTypeName =
       entry.ackFields.length > 0
         ? `{ emitted: boolean; event: string; ${entry.ackFields
@@ -436,13 +439,13 @@ async function ${getterName}(): Promise<WebSocket> {
 
     const fieldLines = entry.fields.map(
       (f) =>
-        `  ${f.name}${f.required ? "" : "?"}: ${mapFieldTypeToTs(f.type)};`,
+        `  ${formatTsPropKey(f.name)}${f.required ? "" : "?"}: ${mapFieldTypeToTs(f.type)};`,
     );
     const hasRequired = entry.fields.some((f) => f.required);
     const typeDecl =
       fieldLines.length > 0
-        ? `export interface ${inputTypeName} {\n${fieldLines.join("\n")}\n}\n\n`
-        : `export type ${inputTypeName} = Record<string, unknown>;\n\n`;
+        ? `export type ${inputTypeName} = {\n${fieldLines.join("\n")}\n};\n\n`
+        : `export type ${inputTypeName} = JsonObject;\n\n`;
 
     const paramSig =
       fieldLines.length > 0 && hasRequired
@@ -451,23 +454,25 @@ async function ${getterName}(): Promise<WebSocket> {
 
     let bodyLines: string[];
     const roomKey = entry.roomField?.trim() || "room";
+    const roomKeyLiteral = JSON.stringify(roomKey);
     const roomLookup = entry.defaultRoom
-      ? `typeof (input as Record<string, unknown>).${roomKey} === "string" ? String((input as Record<string, unknown>).${roomKey}) : ${JSON.stringify(entry.defaultRoom)}`
-      : `typeof (input as Record<string, unknown>).${roomKey} === "string" ? String((input as Record<string, unknown>).${roomKey}) : undefined`;
+      ? `typeof inputRecord[${roomKeyLiteral}] === "string" ? String(inputRecord[${roomKeyLiteral}]) : ${JSON.stringify(entry.defaultRoom)}`
+      : `typeof inputRecord[${roomKeyLiteral}] === "string" ? String(inputRecord[${roomKeyLiteral}]) : undefined`;
 
     if (entry.isHosted) {
       const isSocketIo =
         !entry.wsNode || entry.wsNode.data?.engine === "socket.io";
       if (isSocketIo && entry.mode === "emitWithAck") {
         bodyLines = [
+          `  const inputRecord: Record<string, JsonValue | undefined> = input;`,
           `  const targetRoom = ${roomLookup};`,
-          `  return await wsEmitWithAck(${JSON.stringify(entry.eventName)}, input as Record<string, unknown>, {`,
-          `    ...(targetRoom ? { room: targetRoom } : {}),`,
+          `  return await wsEmitWithAck(${JSON.stringify(entry.eventName)}, input, targetRoom, {`,
           ...(entry.namespace ? [`    namespace: ${JSON.stringify(entry.namespace)},`] : []),
           `  });`,
         ];
       } else if (isSocketIo && entry.mode === "fetchSockets") {
         bodyLines = [
+          `  const inputRecord: Record<string, JsonValue | undefined> = input;`,
           `  const targetRoom = ${roomLookup};`,
           `  return await wsFetchSockets(targetRoom);`,
         ];
@@ -478,17 +483,30 @@ async function ${getterName}(): Promise<WebSocket> {
           Boolean(entry.defaultRoom) ||
           Boolean(entry.roomField);
         bodyLines = [
+          `  const inputRecord: Record<string, JsonValue | undefined> = input;`,
           `  const targetRoom = ${roomLookup};`,
-          `  wsBroadcast(${JSON.stringify(entry.eventName)}, input as Record<string, unknown>, {`,
-          ...(useRoomArg ? [`    ...(targetRoom ? { room: targetRoom } : {}),`] : []),
-          ...(entry.namespace ? [`    namespace: ${JSON.stringify(entry.namespace)},`] : []),
-          `  });`,
+          ...(useRoomArg
+            ? [
+                `  wsBroadcast(${JSON.stringify(entry.eventName)}, input, targetRoom, {`,
+                `    ...(targetRoom ? { rooms: [targetRoom] } : {}),`,
+                ...(entry.namespace ? [`    namespace: ${JSON.stringify(entry.namespace)},`] : []),
+                `  });`,
+              ]
+            : [
+                `  wsBroadcast(${JSON.stringify(entry.eventName)}, input, undefined, {`,
+                ...(entry.namespace ? [`    namespace: ${JSON.stringify(entry.namespace)},`] : []),
+                `  });`,
+              ]),
           `  return { emitted: true, event: ${JSON.stringify(entry.eventName)} };`,
         ];
+        if (!useRoomArg) {
+          bodyLines.splice(0, 2);
+        }
       } else {
         bodyLines = [
+          `  const inputRecord: Record<string, JsonValue | undefined> = input;`,
           `  const targetRoom = ${roomLookup};`,
-          `  wsBroadcast(${JSON.stringify(entry.eventName)}, input as Record<string, unknown>, targetRoom);`,
+          `  wsBroadcast(${JSON.stringify(entry.eventName)}, input, targetRoom);`,
           `  return { emitted: true, event: ${JSON.stringify(entry.eventName)} };`,
         ];
       }
@@ -524,6 +542,15 @@ export async function ${entry.fnName}(${paramSig}): Promise<${returnTypeName}> {
 ${bodyLines.join("\n")}
 }`;
   });
+
+  if (hasHostedSocketIo || hasHostedRawWs) {
+    const realtimeTypesImport = buildRealtimeTypesImport(
+      [...remoteClientHelpers, ...functionBlocks].join("\n\n"),
+    );
+    if (realtimeTypesImport) {
+      imports.push(realtimeTypesImport);
+    }
+  }
 
   const sections = [
     imports.join("\n"),

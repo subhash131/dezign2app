@@ -5,8 +5,9 @@ import type {
   ReusableFunction,
 } from "@workspace/canvas/types";
 import { toTableName, toVarName, deduplicateEntityTableNodes } from "../../utils";
-import type { PostgresOptions } from "./types";
+import type { PostgresOptions, PgSchemaColumn } from "./types";
 import { getColumns } from "./utils";
+import { resolvePostgresColumnDefault } from "./defaults";
 import {
   buildTableDDL,
   BETTERAUTH_PG_DDL,
@@ -75,7 +76,7 @@ export function compilePostgresDatabase(
 
   const helperBarrel: string[] = [];
   const seenExportedSymbols = new Set<string>();
-  const tableSchemas: Record<string, Array<{ name: string; pgType: string }>> = {};
+  const tableSchemas: Record<string, PgSchemaColumn[]> = {};
 
   // ── 1. DDL generation from entity nodes ───────────────────────────────────
   const userDdlStatements: string[] = [];
@@ -91,6 +92,8 @@ export function compilePostgresDatabase(
       isNotNull?: boolean;
       isUnique?: boolean;
       isForeignKey?: boolean;
+      defaultExpr?: string;
+      isNowDefault?: boolean;
       references?: { table: string; column: string };
     }>;
     indexes: Array<{
@@ -132,15 +135,24 @@ export function compilePostgresDatabase(
     compiledTableDefs[tableName.toLowerCase()] = {
       tableName,
       schema: tableNode.data?.schema || "public",
-      columns: cols.map((c) => ({
-        name: c.name,
-        type: c.type || "string",
-        isPrimaryKey: Boolean(c.isPrimaryKey),
-        isNotNull: Boolean(c.isNotNull),
-        isUnique: Boolean(c.isUnique),
-        isForeignKey: Boolean(c.isForeignKey),
-        references: c.references ? { table: c.references.table, column: c.references.column } : undefined,
-      })),
+      columns: cols.map((c) => {
+        const resolvedDefault = resolvePostgresColumnDefault(c);
+        return {
+          name: c.name,
+          type: c.type || "string",
+          isPrimaryKey: Boolean(c.isPrimaryKey),
+          isNotNull: Boolean(c.isNotNull),
+          isUnique: Boolean(c.isUnique),
+          isForeignKey: Boolean(c.isForeignKey),
+          ...(resolvedDefault
+            ? {
+                defaultExpr: resolvedDefault.sqlExpr,
+                isNowDefault: !resolvedDefault.isBackfillSafe,
+              }
+            : {}),
+          references: c.references ? { table: c.references.table, column: c.references.column } : undefined,
+        };
+      }),
       indexes: validIndexes,
       foreignKeys: fks,
     };

@@ -1,7 +1,9 @@
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { getPaymentsActionDefinition } from "@workspace/canvas";
-import { Endpoint } from "@workspace/canvas/types";
-import { toPascalCase } from "../../utils";
+import { Endpoint, PipelineStep } from "@workspace/canvas/types";
+import { getEntityDbOperations } from "@/lib/utils/entityOperationsHelper";
+import { parseDbFunctionSignature } from "@/lib/utils/entity-operations/signatureHelper";
+import { toPascalCase, toTableName } from "../../utils";
 import {
   SchemaItem,
   schemaToTsInterface,
@@ -11,6 +13,130 @@ import {
   buildResponseInterfaceBody,
 } from "../routeGenerator/endpointTypeClassifier";
 import { ResponseFieldItem, ResponseInterfaceResult } from "./types";
+
+function resolveDbEngineForNode(
+  dbNode: BackendNode | undefined,
+  ep: Endpoint | undefined,
+  nodes: BackendNode[],
+): string {
+  const parentDbId = dbNode?.data?.databaseId || ep?.databaseNodeId;
+  const parentDb = parentDbId
+    ? nodes.find((n) => n.id === parentDbId)
+    : nodes.find((n) => n.type === "database");
+  const raw = String(
+    parentDb?.data?.dbEngine ||
+      parentDb?.data?.provider ||
+      parentDb?.data?.dbType ||
+      dbNode?.data?.dbType ||
+      "sqlite",
+  ).toLowerCase();
+  if (raw.includes("postgres") || raw.includes("pg")) return "postgres";
+  if (raw.includes("redis")) return "redis";
+  return "sqlite";
+}
+
+function unwrapPromiseType(rawType: string): string {
+  const trimmed = rawType.trim();
+  const match = /^Promise\s*<([\s\S]*)>$/.exec(trimmed);
+  return match?.[1]?.trim() || trimmed;
+}
+
+/**
+ * Resolves the concrete return type of a `db_operation` pipeline step from the
+ * entity's actual configured DB operations (signature / returnType / kind)
+ * rather than guessing from the function name prefix alone.
+ */
+function resolveDbOperationReturnType(
+  step: PipelineStep,
+  dbNode: BackendNode | undefined,
+  nodes: BackendNode[],
+  ep: Endpoint | undefined,
+  pascalEntity: string,
+): string {
+  if (step.functionRef?.returnIsArray === true) {
+    return `${pascalEntity}[]`;
+  }
+
+  const engine = resolveDbEngineForNode(dbNode, ep, nodes);
+  const ops = dbNode ? getEntityDbOperations(dbNode, nodes, engine) : [];
+  const targetOpId = step.operationId?.trim();
+  const targetFnName = (step.functionRef?.name || step.name || "").trim();
+  const matchedOp = ops.find(
+    (o) =>
+      (targetOpId && (o.id === targetOpId || o.name === targetOpId)) ||
+      (targetFnName && o.name.toLowerCase() === targetFnName.toLowerCase()),
+  );
+
+  const rawDeclaredReturn =
+    step.functionRef?.returnType ||
+    matchedOp?.returnType ||
+    parseDbFunctionSignature(matchedOp?.signature)?.returnType;
+
+  if (rawDeclaredReturn) {
+    const unwrapped = unwrapPromiseType(rawDeclaredReturn);
+    const lower = unwrapped.toLowerCase();
+    if (lower && lower !== "void" && lower !== "unknown" && lower !== "any") {
+      // Normalize legacy <Entity>Row references to the declared entity name
+      const tableName = toTableName(
+        dbNode?.data?.label || dbNode?.data?.tableRef || pascalEntity,
+      );
+      const tablePascal = toPascalCase(tableName);
+      const rowNames = Array.from(new Set([pascalEntity, tablePascal])).filter(
+        Boolean,
+      );
+      const normalized = rowNames.length
+        ? unwrapped.replace(
+            new RegExp(`\\b(?:${rowNames.join("|")})Row\\b`, "g"),
+            pascalEntity,
+          )
+        : unwrapped;
+      if (normalized.includes("[]") || /\bArray\s*</.test(normalized)) {
+        return `${pascalEntity}[]`;
+      }
+      if (/\|\s*null\b/.test(normalized)) {
+        return `${pascalEntity} | null`;
+      }
+      if (normalized.includes("{") && /\bsuccess\s*:\s*boolean\b/.test(normalized)) {
+        return "{ success: boolean }";
+      }
+      if (normalized === pascalEntity) {
+        return pascalEntity;
+      }
+      return normalized;
+    }
+  }
+
+  const opKind = (matchedOp?.kind || "").toLowerCase();
+  const op = ((step as { operation?: string }).operation || "").toLowerCase();
+  const fnName = (step.functionRef?.name || matchedOp?.name || "").toLowerCase();
+  if (
+    opKind === "findall" ||
+    opKind === "fetchbyindex" ||
+    op === "find_all" ||
+    op === "query" ||
+    fnName.startsWith("findall") ||
+    fnName.startsWith("getall") ||
+    fnName.startsWith("list")
+  ) {
+    return `${pascalEntity}[]`;
+  }
+  if (opKind === "delete" || op === "delete" || fnName.startsWith("delete")) {
+    return "{ success: boolean }";
+  }
+  if (
+    opKind === "findbyid" ||
+    op === "find_unique" ||
+    op === "find_first" ||
+    op === "find_by_id" ||
+    op === "find_one" ||
+    fnName.startsWith("findone") ||
+    fnName.startsWith("findbyid") ||
+    fnName.startsWith("getbyid")
+  ) {
+    return `${pascalEntity} | null`;
+  }
+  return pascalEntity;
+}
 
 export function inferBindingType(
   binding: {
@@ -46,8 +172,6 @@ export function inferBindingType(
         const pascalEntity = toPascalCase(rawTableName);
         if (pascalEntity) {
           entityImports.add(pascalEntity);
-          const op = ((step as { operation?: string }).operation || "").toLowerCase();
-          const fnName = (step.functionRef?.name || "").toLowerCase();
           if (source.field) {
             if (source.field === "message") {
               return "string | undefined";
@@ -76,24 +200,13 @@ export function inferBindingType(
             }
             return "string | undefined";
           }
-          if (op === "find_all" || op === "query" || fnName.startsWith("findall") || fnName.startsWith("list")) {
-            return `${pascalEntity}[]`;
-          }
-          if (op === "delete") {
-            return "{ success: boolean }";
-          }
-          if (
-            op === "find_unique" ||
-            op === "find_first" ||
-            op === "find_by_id" ||
-            op === "find_one" ||
-            fnName.startsWith("findone") ||
-            fnName.startsWith("findbyid") ||
-            fnName.startsWith("getbyid")
-          ) {
-            return `${pascalEntity} | null`;
-          }
-          return pascalEntity;
+          return resolveDbOperationReturnType(
+            step,
+            dbNode,
+            nodes,
+            ep,
+            pascalEntity,
+          );
         }
       }
       if (step.type === "external_call") {
@@ -753,8 +866,13 @@ export interface ${interfaceName}StreamChunk {
       const pascalEntity = toPascalCase(rawTableName);
       if (pascalEntity) {
         entityImports.add(pascalEntity);
-        const op = ((lastStep as { operation?: string }).operation || "").toLowerCase();
-        lastDataType = op === "find_all" || op === "query" ? `${pascalEntity}[]` : pascalEntity;
+        lastDataType = resolveDbOperationReturnType(
+          lastStep,
+          dbNode,
+          nodes,
+          ep,
+          pascalEntity,
+        );
       }
     } else if (lastStep?.type === "redis_operation") {
       const redisNodeId =

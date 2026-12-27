@@ -1,0 +1,643 @@
+import { describe, expect, it } from "vitest";
+import ts from "typescript";
+import type { BackendNode, Endpoint } from "@/types/canvas";
+import { parseDbFunctionSignature } from "@/lib/utils/entity-operations/signatureHelper";
+import { generatePostgresTableHelpers } from "../databases/postgres/helpers";
+import { compileWebSocketNodes } from "../compileWebSocketNodes";
+import { generateLibFiles } from "../generators/configGenerator";
+import { generateWsEmittersFile } from "../generators/wsEmittersGenerator";
+import { inferBindingType } from "../generators/typesGenerator/responseInference";
+import { getWebSocketEmitStepValidationIssues } from "@workspace/canvas";
+
+function typecheckVirtualFiles(
+  files: Record<string, string>,
+  extraOptions: ts.CompilerOptions = {},
+): string[] {
+  const options: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    strict: true,
+    noUnusedLocals: true,
+    noPropertyAccessFromIndexSignature: true,
+    exactOptionalPropertyTypes: true,
+    skipLibCheck: true,
+    noEmit: true,
+    ...extraOptions,
+  };
+
+  const defaultHost = ts.createCompilerHost(options, true);
+  const normalize = (p: string) => p.replace(/\\/g, "/");
+  const virtualMap = new Map<string, string>(
+    Object.entries(files).map(([k, v]) => [normalize(k), v]),
+  );
+
+  const moduleResolutionHost: ts.ModuleResolutionHost = {
+    fileExists: (fileName) => {
+      const n = normalize(fileName);
+      return virtualMap.has(n) || defaultHost.fileExists(fileName);
+    },
+    readFile: (fileName) => {
+      const n = normalize(fileName);
+      return virtualMap.get(n) ?? defaultHost.readFile(fileName);
+    },
+  };
+
+  const host: ts.CompilerHost = {
+    ...defaultHost,
+    ...moduleResolutionHost,
+    getSourceFile: (fileName, languageVersion) => {
+      const virtual = virtualMap.get(normalize(fileName));
+      if (virtual !== undefined) {
+        return ts.createSourceFile(fileName, virtual, languageVersion, true);
+      }
+      return defaultHost.getSourceFile(fileName, languageVersion);
+    },
+    resolveModuleNameLiterals: (moduleLiterals, containingFile) =>
+      moduleLiterals.map((lit) => {
+        const res = ts.resolveModuleName(
+          lit.text,
+          normalize(containingFile),
+          options,
+          moduleResolutionHost,
+        );
+        return res;
+      }),
+  };
+
+  const rootNames = Object.keys(files).filter(
+    (k) => k.endsWith(".ts") && !k.endsWith(".d.ts"),
+  );
+  const program = ts.createProgram(rootNames, options, host);
+  const diagnostics = ts.getPreEmitDiagnostics(program);
+  return diagnostics.map((d) => {
+    const msg = ts.flattenDiagnosticMessageText(d.messageText, "\n");
+    const loc =
+      d.file && d.start !== undefined
+        ? `${d.file.fileName}:${d.file.getLineAndCharacterOfPosition(d.start).line + 1}`
+        : "<global>";
+    return `${loc} TS${d.code}: ${msg}`;
+  });
+}
+
+describe("Validated codegen algorithms", () => {
+  it("parses complex TypeScript signatures with balanced parentheses and quotes", () => {
+    expect(
+      parseDbFunctionSignature(
+        "findCustom(cb: (x: number, y: string) => void, limit = 50): Promise<Channel[]>",
+      ),
+    ).toEqual({
+      name: "findCustom",
+      params: "cb: (x: number, y: string) => void, limit = 50",
+      returnType: "Promise<Channel[]>",
+    });
+
+    expect(
+      parseDbFunctionSignature(
+        'findByLabel(label = "a)b", filter: Record<string, string>): ChannelRow',
+      ),
+    ).toEqual({
+      name: "findByLabel",
+      params: 'label = "a)b", filter: Record<string, string>',
+      returnType: "ChannelRow",
+    });
+
+    expect(parseDbFunctionSignature("broken(a: string")).toBeNull();
+  });
+
+  it("seeds missing CRUD ops on Postgres entities that only had custom ops and normalizes only the table's own *Row type", () => {
+    const channelNode: BackendNode = {
+      id: "ent-channel",
+      type: "entity",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "channel",
+        columns: [
+          { name: "id", type: "UUID", isPrimaryKey: true },
+          { name: "organizationId", type: "UUID", isNotNull: true },
+          { name: "name", type: "TEXT", isNotNull: true },
+        ],
+        dbOperations: [
+          {
+            id: "custom-find-channels",
+            name: "findChannelsByOrganizationAndUser",
+            kind: "custom",
+            signature:
+              "findChannelsByOrganizationAndUser(organizationId: string, userId: string): Promise<ChannelRow[]>",
+            params: [
+              { name: "organizationId", type: "string", required: true },
+              { name: "userId", type: "string", required: true },
+            ],
+            returnType: "ChannelRow[]",
+            enabled: true,
+            isAutoGenerated: false,
+          },
+          {
+            id: "custom-other",
+            name: "findOtherRows",
+            kind: "custom",
+            signature: "findOtherRows(id: string): Promise<OtherEntityRow[]>",
+            enabled: true,
+            isAutoGenerated: false,
+          },
+        ],
+      },
+    };
+
+    const { code, valueExports } = generatePostgresTableHelpers(
+      channelNode,
+      [channelNode],
+      "@workspace/db",
+    );
+
+    expect(valueExports).toEqual(
+      expect.arrayContaining([
+        "findAllChannels",
+        "findChannelById",
+        "createChannel",
+        "updateChannel",
+        "upsertChannel",
+        "deleteChannelById",
+        "findChannelsByOrganizationAndUser",
+      ]),
+    );
+    expect(code).toContain(
+      "export async function findChannelsByOrganizationAndUser(organizationId: string, userId: string): Promise<Channel[]>",
+    );
+    expect(code).not.toContain("ChannelRow");
+    // Must not blindly rewrite unrelated table row types
+    expect(code).toContain("Promise<OtherEntityRow[]>");
+
+    // Verify disabled CRUD ops are preserved (not re-injected)
+    const disabledCreateNode: BackendNode = {
+      ...channelNode,
+      data: {
+        ...channelNode.data,
+        dbOperations: [
+          {
+            id: "auto-create-channel",
+            name: "createChannel",
+            kind: "create",
+            enabled: false,
+            isAutoGenerated: true,
+          },
+        ],
+      },
+    };
+    const disabledResult = generatePostgresTableHelpers(
+      disabledCreateNode,
+      [disabledCreateNode],
+      "@workspace/db",
+    );
+    expect(disabledResult.valueExports).not.toContain("createChannel");
+  });
+
+  it("typechecks generated WebSocket server package, realtime barrel, and wsEmitters under strict TS flags", () => {
+    const wsNode: BackendNode = {
+      id: "ws-slack",
+      type: "websocket",
+      position: { x: 200, y: 100 },
+      fractionalIndex: "a0",
+      data: {
+        label: "SlackRealtime",
+        engine: "socket.io",
+        attachMode: "attach",
+        hostServiceNodeId: "svc-conv",
+        serverConfig: {
+          enabled: true,
+          path: "/socket.io",
+          namespaces: ["/"],
+        },
+        emitters: [
+          {
+            id: "em-msg",
+            name: "message.new",
+            rooms: ["channel:${input.channelId}"],
+            payloadSchema: {
+              id: "ps-msg",
+              fields: [
+                { id: "f1", name: "id", type: "string", required: true },
+                { id: "f2", name: "channelId", type: "string", required: true },
+                { id: "f3", name: "parentMessageId", type: "string", required: false },
+                { id: "f4", name: "metadata", type: "object", required: false },
+                { id: "f5", name: "tags", type: "array", required: false },
+                { id: "f6", name: "user-id", type: "string", required: false },
+              ],
+            },
+          },
+          {
+            id: "em-ping",
+            name: "system.ping",
+            payloadSchema: {
+              id: "ps-ping",
+              fields: [{ id: "fp1", name: "ts", type: "number", required: true }],
+            },
+          },
+        ],
+      },
+    };
+
+    const svcNode: BackendNode = {
+      id: "svc-conv",
+      type: "service",
+      position: { x: 0, y: 100 },
+      fractionalIndex: "a1",
+      data: { label: "Conversation", port: "4001", techStack: "express" },
+    };
+
+    const endpoints: (Endpoint & { nodeId?: string })[] = [
+      {
+        id: "ep-post-msg",
+        nodeId: "svc-conv",
+        name: "/api/messages",
+        type: "POST",
+        pipelineSteps: [
+          {
+            id: "step-emit",
+            type: "websocket_emit",
+            label: "Emit message",
+            name: "message.new",
+            websocketNodeId: "ws-slack",
+            functionRef: {
+              nodeId: "ws-slack",
+              emitterId: "em-msg",
+              name: "emitMessageNew",
+            },
+          },
+          {
+            id: "step-emit-global",
+            type: "websocket_emit",
+            label: "Emit global ping",
+            name: "system.ping",
+            functionRef: {
+              name: "emitSystemPing",
+              inputSchema: [
+                { name: "ts", type: "number", required: true },
+              ],
+            },
+          },
+        ],
+      } as Endpoint & { nodeId?: string },
+    ];
+
+    const compiled = compileWebSocketNodes([wsNode, svcNode]);
+    const pkgMeta = compiled.packages[0]!;
+    const realtimeTypes = compiled.files.find((f) =>
+      f.filename.endsWith("/src/realtimeTypes.ts"),
+    )!;
+    const emitters = compiled.files.find((f) =>
+      f.filename.endsWith("/src/emitters.ts"),
+    )!;
+    const pkgIndex = compiled.files.find((f) =>
+      f.filename.endsWith("/src/index.ts"),
+    )!;
+
+    expect(emitters.content).not.toMatch(/\bas\s+/);
+    expect(emitters.content).not.toMatch(/\bany\b/);
+    expect(emitters.content).not.toMatch(/\bunknown\b/);
+    expect(emitters.content).toContain('"user-id"?: string;');
+    expect(emitters.content).toContain("export type EmitMessageNewPayload = {");
+
+    const libFiles = generateLibFiles(
+      false,
+      { sse: false, ws: true },
+      {
+        wsNode,
+        allNodes: [wsNode, svcNode],
+        wsServerPackageName: pkgMeta.serverPackageName,
+        wsEmittersFile: generateWsEmittersFile(
+          svcNode,
+          endpoints,
+          [],
+          [wsNode, svcNode],
+          compiled.packages,
+        ),
+      },
+    );
+    const realtimeBarrel = libFiles.find(
+      (f) => f.filename === "src/lib/realtime.ts",
+    )!;
+    const wsEmitters = libFiles.find(
+      (f) => f.filename === "src/lib/wsEmitters.ts",
+    )!;
+    const svcRealtimeTypes = libFiles.find(
+      (f) => f.filename === "src/lib/realtimeTypes.ts",
+    )!;
+
+    expect(realtimeBarrel.content).not.toContain('export * from "./realtimeTypes";');
+    expect(realtimeBarrel.content).toContain(
+      `export * from "${pkgMeta.serverPackageName}";`,
+    );
+
+    // Also test inline hosted wsEmitters generation (no workspace package re-export)
+    const inlineWsEmitters = generateWsEmittersFile(
+      svcNode,
+      endpoints,
+      [],
+      [wsNode, svcNode],
+      [],
+    )!;
+    expect(inlineWsEmitters.content).not.toMatch(/\bas\s+/);
+    expect(inlineWsEmitters.content).not.toMatch(/\bany\b/);
+    expect(inlineWsEmitters.content).not.toMatch(/\bunknown\b/);
+    const systemPingBlock = inlineWsEmitters.content.slice(
+      inlineWsEmitters.content.indexOf("export async function emitSystemPing"),
+    );
+    expect(inlineWsEmitters.content).toContain("export type EmitMessageNewInput = {");
+    expect(inlineWsEmitters.content).toContain('inputRecord["room"]');
+    expect(systemPingBlock).not.toContain("inputRecord");
+    expect(systemPingBlock).not.toContain("targetRoom");
+
+    const diagnostics = typecheckVirtualFiles({
+      "/v/pkg/realtimeTypes.ts": realtimeTypes.content,
+      "/v/pkg/websocket.ts": `import type { JsonValue } from "./realtimeTypes";
+export function wsBroadcast(
+  eventName: string,
+  data: Record<string, JsonValue | undefined>,
+  room?: string,
+  options?: { namespace?: string; rooms?: string[] },
+): void {
+  void eventName; void data; void room; void options;
+}
+export async function wsEmitWithAck(
+  eventName: string,
+  data: Record<string, JsonValue | undefined>,
+  room?: string,
+  options?: { namespace?: string; rooms?: string[] },
+): Promise<JsonValue> {
+  void eventName; void data; void room; void options;
+  return null;
+}
+export async function wsFetchSockets(room?: string): Promise<string[]> {
+  void room;
+  return [];
+}
+`,
+      "/v/pkg/emitters.ts": emitters.content,
+      "/v/pkg/index.ts": pkgIndex.content,
+      "/v/svc/realtimeTypes.ts": svcRealtimeTypes.content,
+      "/v/svc/websocket.ts": `import type { JsonValue } from "./realtimeTypes";
+export function wsBroadcast(
+  eventName: string,
+  data: Record<string, JsonValue | undefined>,
+  room?: string,
+  options?: { namespace?: string; rooms?: string[] },
+): void {
+  void eventName; void data; void room; void options;
+}
+export async function wsEmitWithAck(
+  eventName: string,
+  data: Record<string, JsonValue | undefined>,
+  room?: string,
+  options?: { namespace?: string; rooms?: string[] },
+): Promise<JsonValue> {
+  void eventName; void data; void room; void options;
+  return null;
+}
+export async function wsFetchSockets(room?: string): Promise<string[]> {
+  void room;
+  return [];
+}
+`,
+      "/v/svc/wsEmitters.ts": wsEmitters.content.replaceAll(
+        pkgMeta.serverPackageName,
+        "../pkg/index",
+      ),
+      "/v/svc/inlineWsEmitters.ts": inlineWsEmitters.content,
+      "/v/svc/realtime.ts": realtimeBarrel.content.replaceAll(
+        pkgMeta.serverPackageName,
+        "../pkg/index",
+      ),
+    });
+
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("infers array return types from actual DB operation signatures/returnTypes (fixing TS2740)", () => {
+    const channelNode: BackendNode = {
+      id: "ent-channel",
+      type: "entity",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "channel",
+        columns: [
+          { name: "id", type: "UUID", isPrimaryKey: true },
+          { name: "name", type: "TEXT", isNotNull: true },
+        ],
+        dbOperations: [
+          {
+            id: "op-find-channels",
+            name: "findChannelsByOrganizationAndUser",
+            kind: "custom",
+            signature:
+              "findChannelsByOrganizationAndUser(organizationId: string, userId: string): Promise<ChannelRow[]>",
+            returnType: "ChannelRow[]",
+            enabled: true,
+            isAutoGenerated: false,
+          },
+        ],
+      },
+    };
+    const dbNode: BackendNode = {
+      id: "db-pg",
+      type: "database",
+      position: { x: -200, y: 0 },
+      fractionalIndex: "a1",
+      data: { label: "Primary DB", dbEngine: "postgres" },
+    };
+    channelNode.data.databaseId = dbNode.id;
+
+    const ep: Endpoint = {
+      id: "ep-get-channels",
+      name: "/api/channels",
+      type: "GET",
+      pipelineSteps: [
+        {
+          id: "step-list-channels",
+          type: "db_operation",
+          label: "List Channels",
+          tableNodeId: "ent-channel",
+          operationId: "op-find-channels",
+          outputVariable: "channels",
+          functionRef: { name: "findChannelsByOrganizationAndUser" },
+        },
+      ],
+    } as Endpoint;
+
+    const entityImports = new Set<string>();
+    const inferred = inferBindingType(
+      {
+        argName: "channels",
+        source: { kind: "step_output", stepId: "step-list-channels" },
+      },
+      ep,
+      [dbNode, channelNode],
+      entityImports,
+    );
+    expect(inferred).toBe("Channel[]");
+    expect(entityImports.has("Channel")).toBe(true);
+  });
+
+  it("flags nullable, array, and primitive type mismatches on websocket_emit canvas bindings", () => {
+    const messageNode: BackendNode = {
+      id: "ent-msg",
+      type: "entity",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "message",
+        columns: [
+          { name: "id", type: "UUID", isPrimaryKey: true },
+          { name: "content", type: "TEXT", isNotNull: true },
+          { name: "createdAt", type: "TIMESTAMPTZ", isNotNull: false },
+          { name: "seq", type: "INTEGER", isNotNull: true },
+        ],
+        dbOperations: [
+          {
+            id: "op-create-msg",
+            name: "createMessage",
+            kind: "create",
+            returnType: "Message",
+            enabled: true,
+          },
+          {
+            id: "op-list-msgs",
+            name: "findMessagesByChannel",
+            kind: "custom",
+            signature:
+              "findMessagesByChannel(channelId: string): Promise<MessageRow[]>",
+            enabled: true,
+          },
+        ],
+      },
+    };
+    const wsNode: BackendNode = {
+      id: "ws-slack",
+      type: "websocket",
+      position: { x: 300, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "SlackRealtime",
+        emitters: [
+          {
+            id: "em-msg-new",
+            name: "message.new",
+            payloadSchema: {
+              id: "ps-1",
+              fields: [
+                { id: "f1", name: "id", type: "string", required: true },
+                { id: "f2", name: "content", type: "string", required: true },
+                { id: "f3", name: "createdAt", type: "string", required: true },
+              ],
+            },
+          },
+        ],
+      },
+    };
+
+    const epWithNullableAndTypeMismatch = {
+      id: "ep-post-msg",
+      name: "/api/channels/:channelId/messages",
+      type: "POST",
+      pipelineSteps: [
+        {
+          id: "step-create",
+          type: "db_operation",
+          tableNodeId: "ent-msg",
+          operationId: "op-create-msg",
+          outputVariable: "message",
+        },
+        {
+          id: "step-emit",
+          type: "websocket_emit",
+          websocketNodeId: "ws-slack",
+          websocketResourceId: "em-msg-new",
+          inputBindings: [
+            {
+              argName: "id",
+              source: { kind: "step_output", stepId: "step-create", field: "id" },
+            },
+            {
+              argName: "content",
+              source: { kind: "step_output", stepId: "step-create", field: "seq" },
+            },
+            {
+              argName: "createdAt",
+              source: {
+                kind: "step_output",
+                stepId: "step-create",
+                field: "createdAt",
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const issues = getWebSocketEmitStepValidationIssues(
+      epWithNullableAndTypeMismatch.pipelineSteps[1]!,
+      [messageNode, wsNode],
+      epWithNullableAndTypeMismatch,
+    );
+
+    // UUID -> string must NOT trigger a false positive
+    expect(issues.some((i) => i.includes('"id"'))).toBe(false);
+    // integer -> string MUST be flagged
+    expect(
+      issues.some((i) => i.includes('"content"') && i.includes('"number"')),
+    ).toBe(true);
+    // nullable TIMESTAMPTZ -> required string MUST be flagged
+    expect(
+      issues.some(
+        (i) => i.includes('"createdAt"') && i.includes("undefined or null"),
+      ),
+    ).toBe(true);
+
+    // Array vs single-value mismatch check
+    const epWithArrayMismatch = {
+      id: "ep-array-mismatch",
+      name: "/api/messages",
+      type: "POST",
+      pipelineSteps: [
+        {
+          id: "step-list",
+          type: "db_operation",
+          tableNodeId: "ent-msg",
+          operationId: "op-list-msgs",
+          outputVariable: "messages",
+        },
+        {
+          id: "step-emit-arr",
+          type: "websocket_emit",
+          websocketNodeId: "ws-slack",
+          websocketResourceId: "em-msg-new",
+          inputBindings: [
+            {
+              argName: "id",
+              source: { kind: "step_output", stepId: "step-list" },
+            },
+            {
+              argName: "content",
+              source: { kind: "step_output", stepId: "step-list", field: "[0].content" },
+            },
+            {
+              argName: "createdAt",
+              source: { kind: "inline", value: "2026-01-01T00:00:00Z" },
+            },
+          ],
+        },
+      ],
+    };
+    const arrIssues = getWebSocketEmitStepValidationIssues(
+      epWithArrayMismatch.pipelineSteps[1]!,
+      [messageNode, wsNode],
+      epWithArrayMismatch,
+    );
+    expect(arrIssues.some((i) => i.includes('"id"') && i.includes("array"))).toBe(
+      true,
+    );
+    expect(arrIssues.some((i) => i.includes('"content"'))).toBe(false);
+  });
+});
