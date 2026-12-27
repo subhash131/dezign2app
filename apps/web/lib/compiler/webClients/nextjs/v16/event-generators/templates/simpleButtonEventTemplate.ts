@@ -20,6 +20,7 @@ import {
   resolveApiRequestBindings,
   collectEventTargetRefs,
   buildEventTargetSnapshotCode,
+  buildEventTargetType,
 } from "../transformerStepResolver";
 import {
   partitionWebSocketEmitSteps,
@@ -44,10 +45,12 @@ import {
 import {
   partitionHookCallSteps,
   collectHookCallCallbacks,
+  collectHookCallbackTypeImports,
   buildHooksContextInterfaceField,
   buildHooksContextType,
   renderHookCallInvocationList,
   resolveHookCallRequirements,
+  type HookSetterValueTypeMap,
 } from "../hookCallStepResolver";
 
 function resolveActionLibImports(libraries?: string[]): string {
@@ -80,6 +83,7 @@ export function generateSimpleButtonEventTemplate({
   queryParamBindings,
   hasEndpointLink = false,
   secondaryApiCalls,
+  hookSetterTypes,
 }: {
   componentName: string;
   eventName: string;
@@ -98,6 +102,7 @@ export function generateSimpleButtonEventTemplate({
   queryParamBindings?: NavigationQueryParamBinding[];
   hasEndpointLink?: boolean;
   secondaryApiCalls?: SecondaryApiCallMeta[];
+  hookSetterTypes?: HookSetterValueTypeMap;
 }): string {
   const libImports = resolveActionLibImports(libraries);
   const hasApiUrl = Boolean(url && url.trim() && url !== "#");
@@ -134,7 +139,7 @@ export function generateSimpleButtonEventTemplate({
   const authReqs = resolveAuthStepRequirements(filterAuthSteps(actionSteps));
 
   const { preHookSteps, postHookSteps } = partitionHookCallSteps(actionSteps, hasApiUrl);
-  const hookCallbacks = collectHookCallCallbacks(actionSteps);
+  const hookCallbacks = collectHookCallCallbacks(actionSteps, hookSetterTypes);
   const hookReqs = resolveHookCallRequirements(actionSteps);
   const hooksContextField = buildHooksContextInterfaceField(hookCallbacks);
   const hooksPropType = buildHooksContextType(hookCallbacks);
@@ -158,11 +163,17 @@ export function generateSimpleButtonEventTemplate({
     hasTriggerResult: false,
     payloadVar: "bodyFields",
   });
-  const preHookCode = renderHookCallInvocationList(preHookSteps, stepOutputMap, {
+  const preHookCode = renderHookCallInvocationList(
+    preHookSteps,
     stepOutputMap,
-    hasTriggerResult: false,
-    payloadVar: "bodyFields",
-  });
+    {
+      stepOutputMap,
+      hasTriggerResult: false,
+      payloadVar: "bodyFields",
+    },
+    "  ",
+    hookSetterTypes,
+  );
   const postAuthCode = renderAuthStepList(postAuthSteps, stepOutputMap, {
     hasTriggerResult: hasApiUrl,
     resDataVar: hasApiUrl ? "resData" : undefined,
@@ -185,12 +196,18 @@ export function generateSimpleButtonEventTemplate({
     resDataVar: hasApiUrl ? "resData" : undefined,
     payloadVar: "bodyFields",
   });
-  const postHookCode = renderHookCallInvocationList(postHookSteps, stepOutputMap, {
+  const postHookCode = renderHookCallInvocationList(
+    postHookSteps,
     stepOutputMap,
-    hasTriggerResult: hasApiUrl,
-    resDataVar: hasApiUrl ? "resData" : undefined,
-    payloadVar: "bodyFields",
-  });
+    {
+      stepOutputMap,
+      hasTriggerResult: hasApiUrl,
+      resDataVar: hasApiUrl ? "resData" : undefined,
+      payloadVar: "bodyFields",
+    },
+    "  ",
+    hookSetterTypes,
+  );
   const needsBodyFields =
     preAuthSteps.length > 0 ||
     postAuthSteps.length > 0 ||
@@ -322,7 +339,12 @@ export function generateSimpleButtonEventTemplate({
     ? `${componentName}Response`
     : `${componentName}FallbackResponse`;
   const eventTargetRefs = collectEventTargetRefs(actionSteps);
+  const eventTargetType = buildEventTargetType(eventTargetRefs, "  ");
   const eventTargetSnapshotCode = buildEventTargetSnapshotCode(eventTargetRefs);
+  const hookTypeImports = collectHookCallbackTypeImports(
+    hookCallbacks,
+    `${secondaryTypeImports}${typeDefs.join("\n\n")}`,
+  );
 
   const apiExecutingCode = hasApiUrl
     ? renderApiCallExecutingSteps(apiStep, stepOutputMap, {
@@ -342,7 +364,7 @@ export function generateSimpleButtonEventTemplate({
 
 import React, { useState } from "react";
 ${navImportLines}${storeImports}${transformerImportLines}${authImports.importStatement}${apiToastImportLine}${libImports}${hasApiUrl ? `import { executeApiAction } from "@/lib/api-client";\n` : ""}import { Button } from "@workspace/ui/components/button";
-${secondaryTypeImports}${typeDefs.join("\n\n")}
+${secondaryTypeImports}${hookTypeImports}${typeDefs.join("\n\n")}
 ${fallbackResponseTypeDecl}${secondaryFallbackTypeDecls}export interface ${componentName}ActionContext {
   onTrigger?: ${componentName}Props["onTrigger"];
   router?: { push: (href: string) => void; replace?: (href: string) => void };
@@ -350,7 +372,7 @@ ${fallbackResponseTypeDecl}${secondaryFallbackTypeDecls}export interface ${compo
   routeSearchParams?: Record<string, string | string[] | undefined> | URLSearchParams;
   payload?: Record<string, string | number | boolean | null | undefined>;
   bodyFields?: Record<string, string | number | boolean | null | undefined>;
-${eventTargetRefs.length > 0 ? `  eventTarget?: Record<string, string | number | boolean | null | undefined>;\n` : ""}${hooksContextField}}
+${eventTargetRefs.length > 0 ? `  eventTarget?: ${eventTargetType};\n` : ""}${hooksContextField}}
 
 export async function handle${componentName}(ctx: ${componentName}ActionContext = {}) {
   const onTrigger = ctx.onTrigger;
