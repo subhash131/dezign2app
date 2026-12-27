@@ -1,6 +1,7 @@
 import { BackendNode } from "@/types/canvas";
 import { CompiledFile } from "@workspace/canvas/types";
 import { toTableName, toVarName, toPascalCase } from "../../../../utils";
+import { resolvePostgresColumnDefault } from "../../../../databases/postgres/defaults";
 
 function mapToDrizzlePgType(type?: string): { drizzleType: string; extraArgs?: string } {
   if (!type) return { drizzleType: "text" };
@@ -52,6 +53,11 @@ export function compilePostgres16TableSchema(
 
       if (col.isPrimaryKey) {
         colDef += `.primaryKey()`;
+      } else {
+        const resolvedDefault = resolvePostgresColumnDefault(col);
+        if (resolvedDefault) {
+          colDef += resolvedDefault.drizzleExpr;
+        }
       }
       if (col.isNotNull && !col.isPrimaryKey) {
         colDef += `.notNull()`;

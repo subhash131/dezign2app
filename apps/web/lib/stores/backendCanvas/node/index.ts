@@ -5,3 +5,4 @@ export * from "./nodeEdgeSync";
 export * from "./nodeEntitySync";
 export * from "./serviceEndpointTypesSync";
 export * from "./langGraphTypesSync";
+export * from "./webSocketTypesSync";

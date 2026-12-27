@@ -14,7 +14,29 @@ import {
   getConnectedTransformersForEndpoint,
   getConnectedKafkaForEndpoint,
   getConnectedLangGraphForEndpoint,
+  getConnectedWebSocketsForEndpoint,
 } from "./connectedResources";
+import { buildMissingWebSocketEmitSteps } from "./webSocketEmitStepBuilder";
+import type { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/types";
+
+function getMissingConnectedWebSocketSteps(
+  endpointOrConsumer: EndpointLike,
+  serviceNodeId: string,
+  allNodes: BackendNode[],
+  allEdges: BackendEdge[],
+  steps: PipelineStepDraft[],
+): PipelineStepDraft[] {
+  if (!endpointOrConsumer.id || !serviceNodeId) return [];
+  const connectedWebSockets = getConnectedWebSocketsForEndpoint(
+    endpointOrConsumer.id,
+    serviceNodeId,
+    allNodes,
+    allEdges,
+    steps.map((s) => s.id),
+  );
+  if (connectedWebSockets.length === 0) return [];
+  return buildMissingWebSocketEmitSteps(connectedWebSockets, steps);
+}
 
 /**
  * Checks if an endpoint or event consumer has an unconfigured or incomplete pipeline.
@@ -36,9 +58,18 @@ export function isEndpointPipelineUnconfigured(
 
   const rootSteps = endpointOrConsumer.pipelineSteps || [];
   const steps = flattenAllPipelineSteps(rootSteps);
+  const virtualWsSteps = getMissingConnectedWebSocketSteps(
+    endpointOrConsumer,
+    serviceNodeId,
+    allNodes,
+    allEdges,
+    steps,
+  );
+  const stepsToValidate =
+    virtualWsSteps.length > 0 ? [...steps, ...virtualWsSteps] : steps;
 
-  // Check 1: Are there any existing steps in the pipeline with unconfigured inputs?
-  const hasUnconfiguredStep = steps.some((s) =>
+  // Check 1: Are there any existing or missing connected WebSocket steps with unconfigured inputs?
+  const hasUnconfiguredStep = stepsToValidate.some((s) =>
     isStepInputUnconfigured(s, allNodes, endpointOrConsumer),
   );
 
@@ -172,8 +203,17 @@ export function getEndpointPipelineValidationIssues(
 
   const rootSteps = endpointOrConsumer.pipelineSteps || [];
   const steps = flattenAllPipelineSteps(rootSteps);
+  const virtualWsSteps = getMissingConnectedWebSocketSteps(
+    endpointOrConsumer,
+    serviceNodeId,
+    allNodes,
+    allEdges,
+    steps,
+  );
+  const stepsToValidate =
+    virtualWsSteps.length > 0 ? [...steps, ...virtualWsSteps] : steps;
 
-  for (const s of steps) {
+  for (const s of stepsToValidate) {
     if (s.enabled === false) continue;
     const stepIssues = getStepValidationIssues(s, allNodes, endpointOrConsumer);
     if (stepIssues.length > 0) {

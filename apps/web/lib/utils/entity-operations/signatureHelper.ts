@@ -114,17 +114,69 @@ export function extractDbOperationParams(
 }
 
 /**
+ * Parses a TypeScript function signature using balanced delimiter scanning so
+ * nested parentheses, generics, object types, and default values are preserved.
+ */
+export function parseDbFunctionSignature(
+  signature?: string,
+): { name: string; params: string; returnType?: string } | null {
+  if (!signature) return null;
+  const trimmed = signature.trim();
+  const openIdx = trimmed.indexOf("(");
+  if (openIdx <= 0) return null;
+
+  const rawName = trimmed
+    .slice(0, openIdx)
+    .replace(/^(?:export\s+)?(?:async\s+)?function\s+/, "")
+    .trim();
+  if (!/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(rawName)) return null;
+
+  let depth = 0;
+  let quote: string | null = null;
+  let closeIdx = -1;
+  for (let i = openIdx; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (quote) {
+      if (ch === "\\") {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+    } else if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth--;
+      if (depth === 0) {
+        closeIdx = i;
+        break;
+      }
+    }
+  }
+  if (closeIdx === -1) return null;
+
+  const params = trimmed.slice(openIdx + 1, closeIdx).trim();
+  const after = trimmed.slice(closeIdx + 1).trim();
+  const returnType = after.startsWith(":")
+    ? after.slice(1).trim() || undefined
+    : undefined;
+
+  return { name: rawName, params, ...(returnType ? { returnType } : {}) };
+}
+
+/**
  * Extracts function parameters from a TypeScript signature string, e.g.:
  * `findAllConversationsByUser(createdBy: string, limit?: number, offset?: number): Promise<Conversations[]>`
  */
 export function extractDbOperationParamsFromSignature(
   signature?: string,
 ): Array<{ name: string; type: string; required?: boolean }> {
-  if (!signature) return [];
-  const parenMatch = signature.match(/\((.*?)\)(?:\s*:\s*.+)?$/s);
-  if (!parenMatch || parenMatch[1] === undefined) return [];
-  const rawParams = parenMatch[1].trim();
-  if (!rawParams) return [];
+  const parsed = parseDbFunctionSignature(signature);
+  if (!parsed || !parsed.params) return [];
+  const rawParams = parsed.params;
 
   // Parse comma-separated params, handling nested generics/types
   const paramList: string[] = [];

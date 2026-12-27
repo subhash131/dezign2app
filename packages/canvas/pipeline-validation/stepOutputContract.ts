@@ -40,16 +40,90 @@ export interface DeclaredPriorStepOutputResult {
   isOpenEnded: boolean;
 }
 
+export interface ResolvedBindingSourceContract {
+  label: string;
+  tsType?: string;
+  isArray?: boolean;
+  isOptional?: boolean;
+}
+
+/**
+ * Normalizes SQL / schema / TS field types to a coarse comparable primitive
+ * category (`"string" | "number" | "boolean" | "object"`) plus array flag.
+ */
+export function normalizeContractType(rawType?: string): {
+  tsType?: string;
+  isArray: boolean;
+} {
+  if (!rawType) return { isArray: false };
+  let trimmed = rawType.trim();
+  let isArray = false;
+
+  if (trimmed.endsWith("[]")) {
+    isArray = true;
+    trimmed = trimmed.slice(0, -2).trim();
+  } else {
+    const arrayMatch = /^Array\s*<([\s\S]*)>$/.exec(trimmed);
+    if (arrayMatch?.[1]) {
+      isArray = true;
+      trimmed = arrayMatch[1].trim();
+    } else if (trimmed.toLowerCase() === "array") {
+      return { isArray: true };
+    }
+  }
+
+  trimmed = trimmed
+    .replace(/\|\s*(?:null|undefined)\b/g, "")
+    .replace(/\b(?:null|undefined)\s*\|/g, "")
+    .trim();
+
+  const lower = trimmed.toLowerCase();
+  if (
+    lower === "string" ||
+    lower === "text" ||
+    lower === "uuid" ||
+    lower === "date" ||
+    lower === "datetime" ||
+    lower === "timestamp" ||
+    lower === "timestamptz" ||
+    lower.startsWith("varchar") ||
+    lower.startsWith("char")
+  ) {
+    return { tsType: "string", isArray };
+  }
+  if (
+    lower === "number" ||
+    lower === "int" ||
+    lower === "integer" ||
+    lower === "bigint" ||
+    lower === "float" ||
+    lower === "double" ||
+    lower === "real" ||
+    lower === "numeric" ||
+    lower.startsWith("decimal")
+  ) {
+    return { tsType: "number", isArray };
+  }
+  if (lower === "boolean" || lower === "bool") {
+    return { tsType: "boolean", isArray };
+  }
+  if (lower === "object" || lower === "json" || lower === "jsonb") {
+    return { tsType: "object", isArray };
+  }
+  return { isArray };
+}
+
 function addDeclaredPath(
   paths: DeclaredSchemaPath[],
   seen: Set<string>,
   path: string | undefined,
   isObjectContainer = false,
+  meta?: Omit<DeclaredSchemaPath, "path" | "isObjectContainer">,
 ): void {
   const trimmed = path?.trim();
   if (!trimmed || seen.has(trimmed)) return;
   seen.add(trimmed);
-  paths.push({ path: trimmed, isObjectContainer });
+  paths.push({ path: trimmed, isObjectContainer, ...meta });
 }
 
 function normalizeCompactId(raw?: string): string {
@@ -158,7 +232,11 @@ export function getPriorStepDeclaredOutputPaths(
 ): DeclaredPriorStepOutputResult {
   const paths: DeclaredSchemaPath[] = [];
   const seen = new Set<string>();
-  const push = (p?: string, isObj = false) => addDeclaredPath(paths, seen, p, isObj);
+  const push = (
+    p?: string,
+    isObj = false,
+    meta?: Omit<DeclaredSchemaPath, "path" | "isObjectContainer">,
+  ) => addDeclaredPath(paths, seen, p, isObj, meta);
 
   if (Array.isArray(priorStep.outputSchema)) {
     for (const f of priorStep.outputSchema) {
@@ -177,9 +255,12 @@ export function getPriorStepDeclaredOutputPaths(
       if (!tableNode?.data) {
         return { paths, isOpenEnded: paths.length === 0 };
       }
-      const columns: Array<{ name?: string; type?: string }> = Array.isArray(
-        tableNode.data.columns,
-      )
+      const columns: Array<{
+        name?: string;
+        type?: string;
+        isPrimaryKey?: boolean;
+        isNotNull?: boolean;
+      }> = Array.isArray(tableNode.data.columns)
         ? tableNode.data.columns
         : [];
       const ops: Array<{
@@ -187,6 +268,7 @@ export function getPriorStepDeclaredOutputPaths(
         name?: string;
         kind?: string;
         returnType?: string;
+        signature?: string;
       }> = Array.isArray(tableNode.data.dbOperations)
         ? tableNode.data.dbOperations
         : [];
@@ -204,10 +286,12 @@ export function getPriorStepDeclaredOutputPaths(
         ""
       ).toLowerCase();
       const opKind = matchedOp?.kind;
-      const returnTypeStr = matchedOp?.returnType || "";
+      const returnTypeStr =
+        matchedOp?.returnType || matchedOp?.signature?.split("):").pop() || "";
       const isArrayReturn =
         priorStep.functionRef?.returnIsArray === true ||
         opKind === "findAll" ||
+        opKind === "fetchByIndex" ||
         fnLower.startsWith("findall") ||
         fnLower.startsWith("getall") ||
         fnLower.startsWith("list") ||
@@ -222,25 +306,40 @@ export function getPriorStepDeclaredOutputPaths(
         fnLower.startsWith("create") ||
         fnLower.startsWith("insert");
 
+      const colMeta = (c: {
+        type?: string;
+        isPrimaryKey?: boolean;
+        isNotNull?: boolean;
+      }) => {
+        const { tsType, isArray } = normalizeContractType(c.type);
+        return {
+          ...(tsType ? { tsType } : {}),
+          isArray,
+          isOptional: !c.isPrimaryKey && !c.isNotNull,
+        };
+      };
+
       if (isArrayReturn) {
-        push("length");
-        push("[0]", true);
+        push("length", false, { tsType: "number", isArray: false, isOptional: false });
+        push("[0]", true, { isArray: false, isOptional: true });
         for (const c of columns) {
           if (c?.name?.trim()) {
             const colName = c.name.trim();
-            push(`[0].${colName}`, isObjectContainerType(c.type));
+            push(`[0].${colName}`, isObjectContainerType(c.type), colMeta(c));
           }
         }
       } else if (isDeleteReturn) {
-        push("success");
-        push("message");
+        push("success", false, { tsType: "boolean", isArray: false, isOptional: false });
+        push("message", false, { tsType: "string", isArray: false, isOptional: false });
       } else {
         for (const c of columns) {
-          push(c?.name, isObjectContainerType(c?.type));
+          if (c?.name?.trim()) {
+            push(c.name, isObjectContainerType(c.type), colMeta(c));
+          }
         }
         if (isCreateReturn) {
-          push("message");
-          push("success");
+          push("message", false, { tsType: "string", isArray: false, isOptional: true });
+          push("success", false, { tsType: "boolean", isArray: false, isOptional: true });
         }
       }
       return { paths, isOpenEnded: paths.length === 0 };
@@ -751,4 +850,106 @@ export function getStepOutputSourceIssues(
   }
 
   return issues;
+}
+
+/**
+ * Resolves coarse type, array cardinality, and optionality metadata for a
+ * binding source so step validators (e.g. WebSocket/WebRTC emitters) can flag
+ * type/nullability mismatches directly on canvas nodes.
+ */
+export function resolveBindingSourceContract(
+  source: BindingCheckSource | undefined,
+  allNodes: readonly ValidationNodeLike[],
+  endpoint?: ValidationEndpointLike,
+): ResolvedBindingSourceContract | null {
+  if (!source) return null;
+
+  if (source.kind === "step_output") {
+    const stepId = (source.stepId || "").trim();
+    if (!stepId) return null;
+    const epSteps: PipelineStepDraft[] = Array.isArray(endpoint?.pipelineSteps)
+      ? (endpoint.pipelineSteps as PipelineStepDraft[])
+      : Array.isArray((endpoint as { steps?: PipelineStepDraft[] })?.steps)
+        ? ((endpoint as { steps?: PipelineStepDraft[] }).steps as PipelineStepDraft[])
+        : [];
+    const targetStep = epSteps.find((p) => p.id === stepId);
+    if (!targetStep) return null;
+    const stepLabel =
+      targetStep.outputVariable || targetStep.name || targetStep.id || stepId;
+    const field = (source.field || "").trim();
+
+    if (!field) {
+      if (targetStep.type === "db_operation") {
+        const declared = getPriorStepDeclaredOutputPaths(targetStep, allNodes);
+        const isArray = declared.paths.some((p) => p.path === "[0]");
+        return { label: stepLabel, isArray };
+      }
+      return null;
+    }
+
+    const declared = getPriorStepDeclaredOutputPaths(targetStep, allNodes);
+    const matched = declared.paths.find((p) => p.path === field);
+    if (!matched) return null;
+    return {
+      label: `${stepLabel}.${field}`,
+      ...(matched.tsType ? { tsType: matched.tsType } : {}),
+      ...(matched.isArray !== undefined ? { isArray: matched.isArray } : {}),
+      ...(matched.isOptional !== undefined
+        ? { isOptional: matched.isOptional }
+        : {}),
+    };
+  }
+
+  if (source.kind === "req_body") {
+    const field = (source.field || "").trim();
+    const requestBody =
+      endpoint && "requestBody" in endpoint
+        ? (endpoint.requestBody as { fields?: Array<{ name?: string; type?: string; required?: boolean }> } | undefined)
+        : undefined;
+    const fields = Array.isArray(requestBody?.fields) ? requestBody.fields : [];
+    const matched = field
+      ? fields.find((f) => f?.name?.trim() === field)
+      : undefined;
+    if (!matched) return null;
+    const { tsType, isArray } = normalizeContractType(matched.type);
+    return {
+      label: `body.${field}`,
+      ...(tsType ? { tsType } : {}),
+      isArray,
+      isOptional: matched.required === false,
+    };
+  }
+
+  if (source.kind === "req_query" || source.kind === "req_params") {
+    const field = (source.field || "").trim();
+    const queryParams =
+      endpoint && "queryParams" in endpoint
+        ? (endpoint.queryParams as Array<{ name?: string; type?: string; required?: boolean }> | undefined)
+        : undefined;
+    const pathParams =
+      endpoint && "pathParams" in endpoint
+        ? (endpoint.pathParams as Array<{ name?: string; type?: string; required?: boolean }> | undefined)
+        : undefined;
+    const list =
+      source.kind === "req_query"
+        ? Array.isArray(queryParams)
+          ? queryParams
+          : []
+        : Array.isArray(pathParams)
+          ? pathParams
+          : [];
+    const matched = field
+      ? list.find((f) => f?.name?.trim() === field)
+      : undefined;
+    if (!matched) return null;
+    const { tsType, isArray } = normalizeContractType(matched.type);
+    return {
+      label: `${source.kind === "req_query" ? "query" : "params"}.${field}`,
+      ...(tsType ? { tsType } : {}),
+      isArray,
+      isOptional: source.kind === "req_query" && matched.required === false,
+    };
+  }
+
+  return null;
 }

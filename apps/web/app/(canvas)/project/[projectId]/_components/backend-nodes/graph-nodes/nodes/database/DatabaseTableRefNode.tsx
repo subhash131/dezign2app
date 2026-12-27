@@ -24,7 +24,7 @@ import {
   inferDbOperationReturnType,
   computeDbOpBindings,
 } from "@/lib/utils/entityOperationsHelper";
-import { toTableName, toVarName } from "@/lib/compiler/utils";
+import { normalizeDbEngine, toTableName, toVarName } from "@/lib/compiler/utils";
 import { DbOperationFunction } from "@workspace/canvas/types";
 import {
   CANVAS_ROW_HANDLE_CLASS,
@@ -102,10 +102,23 @@ export const DatabaseTableRefNode = ({
     return directMatches.length > 0 ? directMatches : allEntities;
   }, [allEntities, selectedDatabaseId, edges]);
 
+  const resolvedDbEngine = useMemo(() => {
+    const dbNode = selectedDatabase || parentDatabase;
+    return dbNode
+      ? normalizeDbEngine(
+          dbNode.data?.dbEngine || dbNode.data?.provider || dbNode.data?.dbType,
+        )
+      : "sqlite";
+  }, [selectedDatabase, parentDatabase]);
+
   const operations: DbOperationFunction[] = useMemo(() => {
     if (!selectedTable) return [];
-    return getEntityDbOperations(selectedTable, nodes);
-  }, [selectedTable, nodes]);
+    return getEntityDbOperations(
+      { ...selectedTable, data: { ...selectedTable.data } },
+      nodes,
+      resolvedDbEngine,
+    );
+  }, [selectedTable, nodes, resolvedDbEngine]);
 
   const isOperationsCollapsed = useSectionCollapseStore((s) =>
     s.isSectionCollapsed(id, "operations"),

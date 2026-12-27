@@ -103,7 +103,7 @@ Inspect every created node and verify all required edges are connected via the s
   - \`websocket\` client emit -> server listen: \`websocket\` (\`ws-client-emit-out-<clientEmitterId>\`) -> \`websocket\` (\`ws-listen-in-<serverListenerId>\`).
   - \`service\` endpoint -> server emit: \`service\` (\`endpoint-out-<epId>\`) -> \`websocket\` (\`ws-emit-in-<emitterId>\` or \`ws-node-in\`).
   - \`websocket\` server emit -> client listen: \`websocket\` (\`ws-emit-out-<emitterId>\`) -> \`websocket\` (\`ws-client-listen-in-<clientListenerId>\`).
-  - \`webPage\` subscription -> client listen: \`webPage\` (\`ws-client-listen-out-<wlId>\`) -> \`websocket\` (\`ws-client-listen-in-<clientListenerId>\`) with \`websocketEnabled: true\` on \`webPage\`.`;
+  - \`websocket\` client listen -> \`webPage\` subscription: \`websocket\` (\`ws-client-listen-out-<clientListenerId>\`) -> \`webPage\` (\`ws-client-listen-in-<wlId>\`) with \`websocketEnabled: true\` on \`webPage\`.`;
   }
 
   const hasScopedDomains = Boolean(

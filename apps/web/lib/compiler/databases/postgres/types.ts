@@ -8,10 +8,21 @@ export interface PgColumnMeta {
   isUnique?: boolean;
   isForeignKey?: boolean;
   isNotNull?: boolean;
+  defaultValue?: string;
   references?: {
     table: string;
     column: string;
   };
+}
+
+export interface PgSchemaColumn {
+  name: string;
+  pgType: string;
+  isPrimaryKey?: boolean;
+  isNotNull?: boolean;
+  defaultExpr?: string;
+  /** True for non-deterministic clock defaults (e.g. `NOW()`); never auto-backfill NULLs. */
+  isNowDefault?: boolean;
 }
 
 import type { PersonaSeed } from "../../types/testPersona";

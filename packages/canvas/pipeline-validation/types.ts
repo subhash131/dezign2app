@@ -47,6 +47,9 @@ export type ValidationStepLike =
 export interface DeclaredSchemaPath {
   path: string;
   isObjectContainer?: boolean;
+  tsType?: string;
+  isArray?: boolean;
+  isOptional?: boolean;
 }
 
 export interface ValidationEdgeLike {

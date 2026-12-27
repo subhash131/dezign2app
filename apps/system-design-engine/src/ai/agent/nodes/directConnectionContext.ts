@@ -244,8 +244,8 @@ function collectNodeHandleCandidates(params: {
         nodeId: node.id,
         nodeType,
         nodeLabel,
-        handleId: `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${wl.id}`,
-        direction: "source",
+        handleId: `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_IN}${wl.id}`,
+        direction: "target",
         label: `${nodeLabel} wsListener "${wlName}"`,
         kindHint: "webPage websocket listener",
         matchScore: subBoost(wl.id, wlName),
@@ -545,9 +545,9 @@ function getSideEffectNote(source: HandleCandidate, target: HandleCandidate): st
     return "The edge tool automatically validates the handles, creates the edge, adds the `websocket_emit` action step to the WebPage action, and sets `websocketEnabled: true` on the WebPage. Do NOT call `patch_node_data` or `inspect_canvas_graph`.";
   }
   if (
-    source.nodeType === "webPage" &&
-    source.handleId.startsWith(WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT) &&
-    target.nodeType === "websocket"
+    source.nodeType === "websocket" &&
+    source.handleId.startsWith(WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_OUT) &&
+    target.nodeType === "webPage"
   ) {
     return "The edge tool automatically validates the handles and enables `websocketEnabled: true` on the WebPage. Do NOT call `patch_node_data` or `inspect_canvas_graph`.";
   }

@@ -31,6 +31,8 @@ export function getColumns(tableNode: BackendNode, allNodes: BackendNode[] = [])
     return cols.map((c) => ({
       ...c,
       name: toSqlIdentifier(c.name || "col", "col"),
+      defaultValue:
+        typeof c.defaultValue === "string" ? c.defaultValue : undefined,
       isPrimaryKey: Boolean(
         ("isPrimaryKey" in c && c.isPrimaryKey) ||
         ("isPrimary" in c && c.isPrimary) ||

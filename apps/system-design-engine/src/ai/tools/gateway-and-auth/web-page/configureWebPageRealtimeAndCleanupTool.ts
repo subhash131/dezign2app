@@ -159,8 +159,10 @@ export const configureWebPageRealtimeAndCleanupTool = tool(
     if (input.clearWebsocketListeners) {
       for (const e of edges) {
         if (
-          e.source === page.id &&
-          e.sourceHandle?.startsWith(WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT)
+          (e.target === page.id &&
+            e.targetHandle?.startsWith(WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_IN)) ||
+          (e.source === page.id &&
+            e.sourceHandle?.startsWith(WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT))
         ) {
           await convexRemoveEdge(convex, projectId, e.id);
         }
@@ -218,10 +220,10 @@ export const configureWebPageRealtimeAndCleanupTool = tool(
           const wireRes = await applyConnectionWithEffects({
             convex,
             projectId,
-            sourceNodeId: page.id,
-            targetNodeId: wsNode.id,
-            sourceHandle: `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_OUT}${entry.id}`,
-            targetHandle: `${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_IN}${resolvedListenerId}`,
+            sourceNodeId: wsNode.id,
+            targetNodeId: page.id,
+            sourceHandle: `${WEBSOCKET_HANDLE_PREFIXES.CLIENT_LISTEN_OUT}${resolvedListenerId}`,
+            targetHandle: `${WEBSOCKET_HANDLE_PREFIXES.PAGE_WS_LISTENER_IN}${entry.id}`,
             extraEdgeData: resolvedEventName ? { label: resolvedEventName } : undefined,
           });
           if (wireRes.ok) {

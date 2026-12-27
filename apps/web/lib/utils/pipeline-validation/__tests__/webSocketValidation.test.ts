@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { renderHook } from "@testing-library/react";
 import type {
+  BackendEdge,
   BackendNode,
+  Endpoint,
+  PipelineStepDraft,
   WebSocketEmitterItem,
   WebSocketListenerItem,
 } from "@workspace/canvas/types";
@@ -8,6 +12,11 @@ import {
   getWebSocketEmitterValidationIssues,
   getWebSocketListenerValidationIssues,
 } from "../webSocketValidation";
+import {
+  getEndpointPipelineValidationIssues,
+  isEndpointPipelineUnconfigured,
+} from "../endpointValidation";
+import { useCanvasStepSync } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/useCanvasStepSync";
 
 function makeWsNode(id = "ws-1"): BackendNode {
   return {
@@ -209,6 +218,194 @@ describe("webSocketValidation", () => {
       };
       expect(
         getWebSocketEmitterValidationIssues(emitter, { role: "server" }),
+      ).toEqual([]);
+    });
+  });
+
+  describe("connected WebSocket emitter validation parity", () => {
+    function makeScenario(requestBodyFields: Array<{ id: string; name: string; type: string; required: boolean }>) {
+      const serviceNode: BackendNode = {
+        id: "svc-1",
+        type: "service",
+        position: { x: 0, y: 0 },
+        fractionalIndex: "a0",
+        data: { label: "ChatService" },
+      };
+      const wsNode: BackendNode = {
+        id: "ws-1",
+        type: "websocket",
+        position: { x: 300, y: 0 },
+        fractionalIndex: "a1",
+        data: {
+          label: "ChatWS",
+          engine: "socket.io",
+          emitters: [
+            {
+              id: "em-msg-new",
+              name: "message.new",
+              action: "emit",
+              payloadSchema: {
+                id: "ps-msg-new",
+                fields: [
+                  { id: "f1", name: "id", type: "string", required: true },
+                  { id: "f2", name: "channelId", type: "string", required: true },
+                  { id: "f3", name: "senderId", type: "string", required: true },
+                  { id: "f4", name: "parentMessageId", type: "string", required: true },
+                  { id: "f5", name: "content", type: "string", required: true },
+                  { id: "f6", name: "createdAt", type: "string", required: true },
+                ],
+              },
+            },
+          ],
+          listeners: [],
+          clientEmitters: [],
+          clientListeners: [],
+        },
+      };
+      const endpoint: Endpoint = {
+        id: "ep-channels",
+        name: "/api/channels",
+        type: "POST",
+        requestBody: {
+          id: "rb-ep-channels",
+          fields: requestBodyFields,
+        },
+        pipelineSteps: [],
+      };
+      const edge: BackendEdge = {
+        id: "edge-ep-ws",
+        type: "connection",
+        fractionalIndex: "a0",
+        source: serviceNode.id,
+        sourceHandle: `endpoint-left-out-${endpoint.id}`,
+        target: wsNode.id,
+        targetHandle: "ws-emit-in-em-msg-new",
+      };
+      return {
+        serviceNode,
+        wsNode,
+        endpoint,
+        allNodes: [serviceNode, wsNode],
+        allEdges: [edge],
+      };
+    }
+
+    it("reports identical errors and count before and after sidebar sync when no websocket_emit step is saved", () => {
+      const { serviceNode, endpoint, allNodes, allEdges } = makeScenario([
+        { id: "rb-1", name: "name", type: "string", required: true },
+      ]);
+
+      // Before sidebar sync (no websocket_emit step exists on endpoint)
+      const unconfiguredBefore = isEndpointPipelineUnconfigured(
+        endpoint,
+        serviceNode.id,
+        allNodes,
+        allEdges,
+      );
+      const issuesBefore = getEndpointPipelineValidationIssues(
+        endpoint,
+        serviceNode.id,
+        allNodes,
+        allEdges,
+      );
+
+      // Validation must not mutate/save steps onto the endpoint
+      expect(endpoint.pipelineSteps).toEqual([]);
+      expect(unconfiguredBefore).toBe(true);
+      expect(issuesBefore).toHaveLength(6);
+      expect(issuesBefore).toEqual([
+        'id: Field "id" is not declared in Request Body.',
+        'channelId: Field "channelId" is not declared in Request Body.',
+        'senderId: Field "senderId" is not declared in Request Body.',
+        'parentMessageId: Field "parentMessageId" is not declared in Request Body.',
+        'content: Field "content" is not declared in Request Body.',
+        'createdAt: Field "createdAt" is not declared in Request Body.',
+      ]);
+
+      // Simulate sidebar opening and running useCanvasStepSync
+      let syncedSteps: PipelineStepDraft[] = [];
+      renderHook(() =>
+        useCanvasStepSync({
+          steps: endpoint.pipelineSteps || [],
+          executableSteps: endpoint.pipelineSteps || [],
+          onChange: (next) => {
+            syncedSteps = next;
+          },
+          targetId: endpoint.id,
+          serviceNodeId: serviceNode.id,
+          endpoint,
+          allNodes,
+          allEdges,
+          isConsumer: false,
+        }),
+      );
+
+      expect(syncedSteps.some((s) => s.type === "websocket_emit")).toBe(true);
+
+      const syncedEndpoint: Endpoint = {
+        ...endpoint,
+        pipelineSteps: syncedSteps,
+      };
+      const unconfiguredAfter = isEndpointPipelineUnconfigured(
+        syncedEndpoint,
+        serviceNode.id,
+        allNodes,
+        allEdges,
+      );
+      const issuesAfter = getEndpointPipelineValidationIssues(
+        syncedEndpoint,
+        serviceNode.id,
+        allNodes,
+        allEdges,
+      );
+
+      expect(unconfiguredAfter).toBe(unconfiguredBefore);
+      expect(issuesAfter).toEqual(issuesBefore);
+    });
+
+    it("reports no errors before or after sidebar sync when all emitter fields are declared in Request Body", () => {
+      const { serviceNode, endpoint, allNodes, allEdges } = makeScenario([
+        { id: "rb-1", name: "id", type: "string", required: true },
+        { id: "rb-2", name: "channelId", type: "string", required: true },
+        { id: "rb-3", name: "senderId", type: "string", required: true },
+        { id: "rb-4", name: "parentMessageId", type: "string", required: true },
+        { id: "rb-5", name: "content", type: "string", required: true },
+        { id: "rb-6", name: "createdAt", type: "string", required: true },
+      ]);
+
+      expect(
+        isEndpointPipelineUnconfigured(endpoint, serviceNode.id, allNodes, allEdges),
+      ).toBe(false);
+      expect(
+        getEndpointPipelineValidationIssues(endpoint, serviceNode.id, allNodes, allEdges),
+      ).toEqual([]);
+
+      let syncedSteps: PipelineStepDraft[] = [];
+      renderHook(() =>
+        useCanvasStepSync({
+          steps: endpoint.pipelineSteps || [],
+          executableSteps: endpoint.pipelineSteps || [],
+          onChange: (next) => {
+            syncedSteps = next;
+          },
+          targetId: endpoint.id,
+          serviceNodeId: serviceNode.id,
+          endpoint,
+          allNodes,
+          allEdges,
+          isConsumer: false,
+        }),
+      );
+
+      const syncedEndpoint: Endpoint = {
+        ...endpoint,
+        pipelineSteps: syncedSteps,
+      };
+      expect(
+        isEndpointPipelineUnconfigured(syncedEndpoint, serviceNode.id, allNodes, allEdges),
+      ).toBe(false);
+      expect(
+        getEndpointPipelineValidationIssues(syncedEndpoint, serviceNode.id, allNodes, allEdges),
       ).toEqual([]);
     });
   });
