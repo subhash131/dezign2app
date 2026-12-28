@@ -179,7 +179,15 @@ export interface EnvGraphNodeDataLike {
       type?: string;
       emailNodeId?: string;
       paymentsNodeId?: string;
+      langGraphTargetNodeId?: string;
       databaseId?: string;
+      enabled?: boolean;
+    }>;
+  }>;
+  webSocketListeners?: ReadonlyArray<{
+    pipelineSteps?: ReadonlyArray<{
+      type?: string;
+      langGraphTargetNodeId?: string;
       enabled?: boolean;
     }>;
   }>;
@@ -561,6 +569,79 @@ export function findPaymentsNodesForService<T extends EnvGraphNodeLike>(
   }
 
   return paymentsNodes.filter((pn) => matchedIds.has(pn.id));
+}
+
+/**
+ * Builds the full list of environment variable entries declared or implied by a LangGraph node
+ * (combining its explicit `envVars` with `getDefaultNodeEnvVars("langgraph", lgData)`).
+ */
+export function buildLangGraphEnvVarEntries(
+  lgData?: NodeEnvDataConfig & { envVars?: EnvVarTemplate[] },
+): EnvVarTemplate[] {
+  const customVars = Array.isArray(lgData?.envVars) ? lgData.envVars : [];
+  const defaultVars = getDefaultNodeEnvVars("langgraph", lgData);
+  return mergeEnvVarEntries(customVars, defaultVars).merged;
+}
+
+/**
+ * Finds all LangGraphNodes connected to a Service, Serverless, or Worker node
+ * via a canvas edge or a `langgraph_invoke` pipeline step (on endpoints or WebSocket listeners).
+ */
+export function findLangGraphNodesForService<T extends EnvGraphNodeLike>(
+  serviceNode: T | undefined | null,
+  allNodes: readonly T[],
+  allEdges: readonly EnvGraphEdgeLike[],
+  allEndpoints?: ReadonlyArray<{
+    nodeId?: string;
+    pipelineSteps?: ReadonlyArray<{
+      type?: string;
+      langGraphTargetNodeId?: string;
+      enabled?: boolean;
+    }>;
+  }>,
+): T[] {
+  if (!serviceNode) return [];
+  const lgNodes = allNodes.filter((n) => n.type === "langgraph");
+  if (lgNodes.length === 0) return [];
+
+  const matchedIds = new Set<string>();
+  for (const lg of lgNodes) {
+    if (hasEdgeBetween(serviceNode.id, lg.id, allEdges)) {
+      matchedIds.add(lg.id);
+    }
+  }
+
+  const checkSteps = (
+    steps?: ReadonlyArray<{
+      type?: string;
+      langGraphTargetNodeId?: string;
+      enabled?: boolean;
+    }>,
+  ) => {
+    for (const step of steps || []) {
+      if (step.type === "langgraph_invoke" && step.enabled !== false) {
+        const matched = step.langGraphTargetNodeId
+          ? lgNodes.find((lg) => lg.id === step.langGraphTargetNodeId)
+          : lgNodes.length === 1
+            ? lgNodes[0]
+            : undefined;
+        if (matched) matchedIds.add(matched.id);
+      }
+    }
+  };
+
+  const serviceEndpoints =
+    allEndpoints?.filter((ep) => ep.nodeId === serviceNode.id) ||
+    serviceNode.data?.endpoints ||
+    [];
+  for (const ep of serviceEndpoints) {
+    checkSteps(ep.pipelineSteps);
+  }
+  for (const listener of serviceNode.data?.webSocketListeners || []) {
+    checkSteps(listener.pipelineSteps);
+  }
+
+  return lgNodes.filter((lg) => matchedIds.has(lg.id));
 }
 
 /**

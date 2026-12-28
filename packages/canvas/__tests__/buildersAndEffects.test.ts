@@ -52,6 +52,7 @@ import {
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
+  findLangGraphNodesForService,
   getWebPageActionOutHandle,
   getWebAppZoneHandleId,
   WEB_PAGE_IN_HANDLE,
@@ -1599,5 +1600,61 @@ describe("@workspace/canvas builders & effects", () => {
         },
       },
     ]);
+  });
+
+  it("propagates LangGraph env vars to ServiceNode on connection and finds connected LangGraph nodes", () => {
+    const lgNode = {
+      id: "lg-1",
+      type: "langgraph",
+      data: {
+        label: "Channel Assistant",
+        envVars: [
+          { id: "v1", name: "GROQ_API_KEY", description: "Groq key" },
+          { id: "v2", name: "DATABASE_URL", description: "Checkpointer DB" },
+        ],
+      },
+    };
+    const svcNode = {
+      id: "svc-1",
+      type: "service",
+      data: {
+        label: "API Service",
+        envVars: [{ id: "s1", name: "PORT" }],
+      },
+    };
+    const ep = {
+      id: "ep-1",
+      nodeId: "svc-1",
+      name: "/api/channels/:channelId/ai",
+      type: "POST",
+      pipelineSteps: [],
+    };
+
+    const effect = resolveConnectionSideEffects({
+      nodes: [lgNode, svcNode],
+      edges: [],
+      endpoints: [ep],
+      sourceNode: lgNode,
+      targetNode: svcNode,
+      sourceHandle: "langgraph-out",
+      targetHandle: "endpoint-in-ep-1",
+    });
+
+    expect(effect.valid).toBe(true);
+    expect(effect.endpointPatches).toHaveLength(1);
+    const svcPatch = effect.nodePatches.find((p) => p.nodeId === "svc-1");
+    expect(svcPatch).toBeDefined();
+    const patchedEnvNames = (svcPatch?.dataPatch.envVars as Array<{ name: string }>).map(
+      (v) => v.name,
+    );
+    expect(patchedEnvNames).toEqual(["PORT", "GROQ_API_KEY", "DATABASE_URL"]);
+
+    const foundByStep = findLangGraphNodesForService(
+      svcNode,
+      [lgNode, svcNode],
+      [],
+      [{ nodeId: "svc-1", pipelineSteps: [{ type: "langgraph_invoke", langGraphTargetNodeId: "lg-1" }] }],
+    );
+    expect(foundByStep.map((n) => n.id)).toEqual(["lg-1"]);
   });
 });

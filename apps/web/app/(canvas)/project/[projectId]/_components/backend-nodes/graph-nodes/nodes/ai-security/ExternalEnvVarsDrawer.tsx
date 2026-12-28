@@ -22,9 +22,11 @@ import { generateId } from "../../common";
 import { toast } from "sonner";
 import {
   buildEmailEnvVarEntries,
+  buildLangGraphEnvVarEntries,
   buildPaymentsEnvVarEntries,
   findEmailNodesForService,
   findEmailNodesForWebApp,
+  findLangGraphNodesForService,
   findPaymentsNodesForService,
   findPaymentsNodesForWebApp,
   getDefaultNodeEnvVars,
@@ -689,6 +691,35 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
                   },
                 ];
                 existingNames.add(pv.name);
+                changed = true;
+              }
+            }
+          }
+        }
+
+        const connectedLangGraphNodes = findLangGraphNodesForService(
+          node,
+          allNodes,
+          allEdges,
+          allEndpoints,
+        );
+        if (connectedLangGraphNodes.length > 0) {
+          const existingNames = new Set(
+            nextVars.map((v: { name?: string }) => v.name || ""),
+          );
+          for (const lgNode of connectedLangGraphNodes) {
+            const lgVars = buildLangGraphEnvVarEntries(lgNode.data);
+            for (const lv of lgVars) {
+              if (!existingNames.has(lv.name) && !dismissedAutoVarsRef.current.has(lv.name)) {
+                nextVars = [
+                  ...nextVars,
+                  {
+                    id: `${lv.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                    name: lv.name,
+                    description: lv.description,
+                  },
+                ];
+                existingNames.add(lv.name);
                 changed = true;
               }
             }
