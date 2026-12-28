@@ -8,7 +8,11 @@ import {
 import { cn } from "@workspace/ui/lib/utils";
 import type { OutputNode, LangGraphCanvasNode } from "@workspace/canvas";
 import { LANGGRAPH_CANVAS_NODE_OUTPUT } from "../constants";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 
 const TRANSPORT_BADGES = {
   sse: {
@@ -43,6 +47,7 @@ export const LangGraphCanvasOutputNode = ({
   data,
   selected,
 }: NodeProps<OutputNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(
@@ -121,6 +126,8 @@ export const LangGraphCanvasOutputNode = ({
           setNameValue(data.name || data.label || "Output Channel");
           setIsEditingName(false);
         }}
+        onConfigure={() => openInspector(id)}
+        configureTitle="Configure Output Channel"
         onDelete={data.onDeleteOutput}
         deleteTitle="Delete Output Channel"
         editTitle="Click to rename output channel"

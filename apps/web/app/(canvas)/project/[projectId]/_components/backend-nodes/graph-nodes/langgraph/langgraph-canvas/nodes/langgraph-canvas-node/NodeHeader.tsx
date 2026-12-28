@@ -1,5 +1,5 @@
 import React from "react";
-import { Bot, Sparkles, Trash } from "lucide-react";
+import { Bot, Settings, Sparkles, Trash } from "lucide-react";
 import { LocalInput } from "../../../../common";
 
 interface NodeHeaderProps {
@@ -11,6 +11,7 @@ interface NodeHeaderProps {
   dataName?: string;
   isExpanded?: boolean;
   toggleExpand?: () => void;
+  onConfigure?: () => void;
   handleDelete: () => void;
 }
 
@@ -21,6 +22,7 @@ export const NodeHeader: React.FC<NodeHeaderProps> = ({
   setNameValue,
   handleNameSave,
   dataName,
+  onConfigure,
   handleDelete,
 }) => {
   return (
@@ -79,7 +81,20 @@ export const NodeHeader: React.FC<NodeHeaderProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-1 shrink-0 nodrag">
+        {onConfigure && (
+          <button
+            type="button"
+            className="p-1 rounded-md hover:bg-black/10 dark:hover:bg-white/10 text-muted-foreground/70 hover:text-foreground transition-all shrink-0 nodrag cursor-pointer"
+            onClick={(e: React.MouseEvent) => {
+              e.stopPropagation();
+              onConfigure();
+            }}
+            title="Configure Agent Node"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+        )}
         <button
           type="button"
           className="p-1 rounded-md hover:bg-destructive/10 text-muted-foreground/70 hover:text-destructive opacity-0 group-hover:opacity-100 transition-all shrink-0 nodrag"

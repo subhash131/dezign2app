@@ -30,13 +30,18 @@ import {
   provisionDatabaseAndCheckpointerTables,
 } from "../utils/checkpointerTables";
 import { toast } from "sonner";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasMemoryNode = ({
   id,
   data,
   selected,
 }: NodeProps<MemoryNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes } = useReactFlow<LangGraphCanvasNode>();
   const allCanvasNodes = useBackendCanvasStore((s) => s.nodes);
   const edges = useBackendCanvasStore((s) => s.edges);
@@ -167,10 +172,7 @@ export const LangGraphCanvasMemoryNode = ({
       accent="amber"
       selected={selected}
       hasError={hasTableError}
-      className="w-[300px] cursor-pointer"
-      onClick={() => {
-        data.onOpenMemoryTab?.();
-      }}
+      className="w-[300px]"
     >
       {/* Node Header */}
       <StudioNodeHeader
@@ -225,6 +227,14 @@ export const LangGraphCanvasMemoryNode = ({
             />
           </div>
         }
+        onConfigure={() => {
+          if (data.onOpenMemoryTab) {
+            data.onOpenMemoryTab();
+          } else {
+            openInspector(id, "memory");
+          }
+        }}
+        configureTitle="Configure Memory & Checkpointer"
       />
 
       {/* Disabled State Body */}

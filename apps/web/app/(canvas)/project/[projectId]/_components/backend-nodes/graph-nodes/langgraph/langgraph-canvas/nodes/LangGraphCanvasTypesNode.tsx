@@ -11,13 +11,18 @@ import {
   LANGGRAPH_CANVAS_NODE_TYPES,
   HANDLE_TYPES_OUT,
 } from "../constants";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasTypesNode = ({
   id,
   data,
   selected,
 }: NodeProps<LangGraphTypesNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.label || "Custom Types");
@@ -96,6 +101,8 @@ export const LangGraphCanvasTypesNode = ({
           setNameValue(data.label || "Custom Types");
           setIsEditingName(false);
         }}
+        onConfigure={() => openInspector(id)}
+        configureTitle="Configure Custom Types"
         onDelete={handleDelete}
         deleteTitle="Delete Types node"
         editTitle="Click to rename"
@@ -136,7 +143,7 @@ export const LangGraphCanvasTypesNode = ({
         <span className="text-[9px] font-mono text-cyan-600 dark:text-cyan-400">
           out: types_out
         </span>
-        <span className="text-[9px]">Click to inspect</span>
+        <span className="text-[9px]">Double-click or gear to inspect</span>
       </div>
     </StudioNodeCard>
   );

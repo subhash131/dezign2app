@@ -1,7 +1,27 @@
-import React from "react";
-import { Trash } from "lucide-react";
+import React, { createContext, useContext } from "react";
+import { Settings, Trash } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import { LocalInput } from "../../../../common";
+
+export type StudioInspectorTab =
+  | "inspector"
+  | "inputs"
+  | "state"
+  | "memory"
+  | "testing";
+
+export type OpenStudioInspectorFn = (
+  nodeId: string,
+  tab?: StudioInspectorTab,
+) => void;
+
+export const StudioInspectorContext = createContext<OpenStudioInspectorFn>(
+  () => {},
+);
+
+export function useStudioInspector(): OpenStudioInspectorFn {
+  return useContext(StudioInspectorContext);
+}
 
 export type StudioNodeAccent =
   | "primary"
@@ -151,6 +171,8 @@ export interface StudioNodeHeaderProps {
   onStartEdit?: () => void;
   onSaveEdit?: () => void;
   onCancelEdit?: () => void;
+  onConfigure?: () => void;
+  configureTitle?: string;
   onDelete?: () => void;
   deleteTitle?: string;
   alwaysShowDelete?: boolean;
@@ -176,6 +198,8 @@ export function StudioNodeHeader({
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
+  onConfigure,
+  configureTitle = "Configure Node",
   onDelete,
   deleteTitle = "Delete Node",
   alwaysShowDelete = false,
@@ -301,13 +325,26 @@ export function StudioNodeHeader({
         </div>
       </div>
 
-      {(rightElement || onDelete) && (
+      {(rightElement || onConfigure || onDelete) && (
         <div
           className="flex items-center gap-1 shrink-0 nodrag"
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
         >
           {rightElement}
+          {onConfigure && (
+            <button
+              type="button"
+              className="p-1 rounded-md text-muted-foreground/70 hover:text-foreground hover:bg-black/10 dark:hover:bg-white/10 transition-all cursor-pointer shrink-0 nodrag"
+              onClick={(e) => {
+                e.stopPropagation();
+                onConfigure();
+              }}
+              title={configureTitle}
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+          )}
           {onDelete && (
             <button
               type="button"

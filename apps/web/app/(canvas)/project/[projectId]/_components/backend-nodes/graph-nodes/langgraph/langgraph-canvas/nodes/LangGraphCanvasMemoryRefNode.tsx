@@ -12,7 +12,11 @@ import {
   CANVAS_HANDLE_BOTTOM_OFFSET_CLASS,
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 import {
   Select,
   SelectContent,
@@ -31,13 +35,12 @@ import {
   HANDLE_MEMORY_IN,
   HANDLE_MEMORY_OUT,
 } from "../constants";
-import { LocalInput } from "../../../common";
-
 export const LangGraphCanvasMemoryRefNode = ({
   id,
   data,
   selected,
 }: NodeProps<LangGraphMemoryRefNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes, getNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.label || "Memory Ref");
@@ -152,6 +155,12 @@ export const LangGraphCanvasMemoryRefNode = ({
           setNameValue(data.label || "Memory Ref");
           setIsEditingName(false);
         }}
+        onConfigure={
+          selectedMaster
+            ? () => openInspector(selectedMaster.id, "memory")
+            : undefined
+        }
+        configureTitle="Configure Master Memory"
         onDelete={handleDelete}
         deleteTitle="Delete Memory Ref"
         editTitle="Click to rename Memory Ref"

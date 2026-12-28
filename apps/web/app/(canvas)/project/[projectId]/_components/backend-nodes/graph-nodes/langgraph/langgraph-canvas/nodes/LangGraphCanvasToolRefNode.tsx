@@ -32,13 +32,14 @@ import {
   HANDLE_TOOL_IN,
   HANDLE_TOOL_OUT,
 } from "../constants";
-import { LocalInput } from "../../../common";
+import { useStudioInspector } from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasToolRefNode = ({
   id,
   data,
   selected,
 }: NodeProps<LangGraphToolRefNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes, getNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.label || "Tool Ref");
@@ -235,6 +236,12 @@ export const LangGraphCanvasToolRefNode = ({
           setNameValue(data.label || "Tool Ref");
           setIsEditingName(false);
         }}
+        onConfigure={
+          selectedMaster
+            ? () => openInspector(selectedMaster.id)
+            : undefined
+        }
+        configureTitle="Configure Master Tool"
         onDelete={handleDelete}
         deleteTitle="Delete Tool Ref"
         editTitle="Click to rename Tool Ref"

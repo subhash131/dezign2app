@@ -23,13 +23,18 @@ import {
   TOOL_SOURCE_MCP_SERVER,
   TOOL_SOURCE_API_ENDPOINT,
 } from "../constants";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasToolNode = ({
   id,
   data,
   selected,
 }: NodeProps<ToolNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.name || "my_tool");
@@ -137,6 +142,8 @@ export const LangGraphCanvasToolNode = ({
           setNameValue(data.name || "my_tool");
           setIsEditingName(false);
         }}
+        onConfigure={() => openInspector(id)}
+        configureTitle="Configure Tool"
         onDelete={data.onDeleteTool}
         deleteTitle="Delete Tool"
         editTitle="Click to rename tool"

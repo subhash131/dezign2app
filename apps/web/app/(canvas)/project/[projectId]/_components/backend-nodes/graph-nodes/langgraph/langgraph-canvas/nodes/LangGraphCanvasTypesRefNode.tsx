@@ -12,7 +12,6 @@ import {
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 import {
   Select,
   SelectContent,
@@ -20,7 +19,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { Button } from "@workspace/ui/components/button";
 import type {
   LangGraphTypesRefNode,
   LangGraphCanvasNode,
@@ -32,13 +30,18 @@ import {
   HANDLE_TYPES_IN,
   HANDLE_TYPES_OUT,
 } from "../constants";
-import { LocalInput } from "../../../common";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasTypesRefNode = ({
   id,
   data,
   selected,
 }: NodeProps<LangGraphTypesRefNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes, getNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.label || "Types Ref");
@@ -191,6 +194,8 @@ export const LangGraphCanvasTypesRefNode = ({
           setNameValue(data.label || "Types Ref");
           setIsEditingName(false);
         }}
+        onConfigure={() => openInspector(id)}
+        configureTitle="Configure Types Ref"
         onDelete={handleDelete}
         deleteTitle="Delete Types Ref"
         editTitle="Click to rename"

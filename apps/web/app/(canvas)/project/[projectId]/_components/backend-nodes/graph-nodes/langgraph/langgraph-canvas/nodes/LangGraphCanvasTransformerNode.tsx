@@ -19,13 +19,18 @@ import {
 } from "../constants";
 import { toVarName } from "@/lib/compiler/utils";
 import { toast } from "sonner";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasTransformerNode = ({
   id,
   data,
   selected,
 }: NodeProps<TransformerCanvasNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes, setEdges, getNodes } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(
@@ -132,6 +137,8 @@ export const LangGraphCanvasTransformerNode = ({
           setNameValue(data.label || "Transformer");
           setIsEditingName(false);
         }}
+        onConfigure={() => openInspector(id)}
+        configureTitle="Configure Transformer"
         onDelete={handleDelete}
         deleteTitle="Delete Transformer Node"
         editTitle="Click to rename transformer"

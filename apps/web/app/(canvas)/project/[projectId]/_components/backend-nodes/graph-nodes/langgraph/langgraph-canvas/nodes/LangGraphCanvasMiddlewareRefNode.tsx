@@ -31,13 +31,14 @@ import {
   HANDLE_MIDDLEWARE_IN,
   HANDLE_MIDDLEWARE_OUT,
 } from "../constants";
-import { LocalInput } from "../../../common";
+import { useStudioInspector } from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasMiddlewareRefNode = ({
   id,
   data,
   selected,
 }: NodeProps<LangGraphMiddlewareRefNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes, getNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.label || "Middleware Ref");
@@ -152,6 +153,12 @@ export const LangGraphCanvasMiddlewareRefNode = ({
           setNameValue(data.label || "Middleware Ref");
           setIsEditingName(false);
         }}
+        onConfigure={
+          selectedMaster
+            ? () => openInspector(selectedMaster.id)
+            : undefined
+        }
+        configureTitle="Configure Master Middleware"
         onDelete={handleDelete}
         deleteTitle="Delete Middleware Ref"
         editTitle="Click to rename Middleware Ref"

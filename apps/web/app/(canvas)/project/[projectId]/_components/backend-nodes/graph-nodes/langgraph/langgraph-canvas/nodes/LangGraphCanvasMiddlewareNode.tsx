@@ -26,7 +26,6 @@ import {
   CANVAS_HANDLE_BOTTOM_OFFSET_CLASS,
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 import type { MiddlewareNode, LangGraphCanvasNode } from "@workspace/canvas";
 import {
   LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
@@ -50,13 +49,18 @@ import {
   MIDDLEWARE_TYPE_SUBAGENT,
   MIDDLEWARE_TYPE_CUSTOM,
 } from "../constants";
-import { LocalInput } from "../../../common";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasMiddlewareNode = ({
   id,
   data,
   selected,
 }: NodeProps<MiddlewareNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.name || "Middleware");
@@ -210,6 +214,8 @@ export const LangGraphCanvasMiddlewareNode = ({
           setNameValue(data.name || "Middleware");
           setIsEditingName(false);
         }}
+        onConfigure={() => openInspector(id)}
+        configureTitle="Configure Middleware"
         onDelete={data.onDeleteMiddleware}
         deleteTitle="Delete Middleware"
         editTitle="Click to edit middleware name"

@@ -11,7 +11,6 @@ import {
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 import {
   Select,
   SelectContent,
@@ -29,13 +28,18 @@ import {
   LANGGRAPH_CANVAS_NODE_TRANSFORMER_REF,
   HANDLE_TRANSFORMER_OUT,
 } from "../constants";
-import { LocalInput } from "../../../common";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasTransformerRefNode = ({
   id,
   data,
   selected,
 }: NodeProps<TransformerRefCanvasNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes, getNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.label || "Transformer Ref");
@@ -128,6 +132,8 @@ export const LangGraphCanvasTransformerRefNode = ({
           setNameValue(data.label || "Transformer Ref");
           setIsEditingName(false);
         }}
+        onConfigure={() => openInspector(id)}
+        configureTitle="Configure Transformer Ref"
         onDelete={handleDelete}
         deleteTitle="Delete Reference"
         editTitle="Click to rename reference"

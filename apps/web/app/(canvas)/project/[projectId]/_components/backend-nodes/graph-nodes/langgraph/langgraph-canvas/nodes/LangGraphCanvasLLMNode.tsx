@@ -49,13 +49,18 @@ import {
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasLLMNode = ({
   id,
   data,
   selected,
 }: NodeProps<LangGraphLLMNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.label || "LLM");
@@ -280,6 +285,8 @@ export const LangGraphCanvasLLMNode = ({
           setNameValue(data.label || "LLM");
           setIsEditingName(false);
         }}
+        onConfigure={() => openInspector(id)}
+        configureTitle="Configure LLM"
         onDelete={() => {
           if (data.onDeleteLLM) {
             data.onDeleteLLM();

@@ -42,14 +42,15 @@ import {
   LLM_PROVIDERS,
   LLM_PROVIDER_PRESETS,
 } from "../constants";
-import { LocalInput } from "../../../common";
 import { toast } from "sonner";
+import { useStudioInspector } from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasLLMRefNode = ({
   id,
   data,
   selected,
 }: NodeProps<LangGraphLLMRefNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes, getNodes, getEdges, setEdges } =
     useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
@@ -357,6 +358,12 @@ export const LangGraphCanvasLLMRefNode = ({
           setNameValue(data.label || "LLM Ref");
           setIsEditingName(false);
         }}
+        onConfigure={
+          selectedMaster
+            ? () => openInspector(selectedMaster.id)
+            : undefined
+        }
+        configureTitle="Configure Master LLM"
         onDelete={handleDelete}
         deleteTitle="Delete LLM Ref"
         editTitle="Click to rename LLM Ref"

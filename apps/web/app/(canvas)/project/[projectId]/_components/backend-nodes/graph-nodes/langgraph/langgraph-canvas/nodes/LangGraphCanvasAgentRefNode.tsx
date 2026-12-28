@@ -31,13 +31,14 @@ import {
   LANGGRAPH_CANVAS_NODE_AGENT,
   LANGGRAPH_CANVAS_NODE_STEP,
 } from "../constants";
-import { LocalInput } from "../../../common";
+import { useStudioInspector } from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasAgentRefNode = ({
   id,
   data,
   selected,
 }: NodeProps<LangGraphAgentRefNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes, getNodes, setEdges, fitView } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.label || "Agent Ref");
@@ -245,6 +246,12 @@ export const LangGraphCanvasAgentRefNode = ({
           setIsEditingName(false);
           setNameValue(data.label || "Agent Ref");
         }}
+        onConfigure={
+          selectedMaster
+            ? () => openInspector(selectedMaster.id)
+            : undefined
+        }
+        configureTitle="Configure Target Node"
         onDelete={handleDelete}
         deleteTitle="Delete Ref Node"
         editTitle="Click to rename"

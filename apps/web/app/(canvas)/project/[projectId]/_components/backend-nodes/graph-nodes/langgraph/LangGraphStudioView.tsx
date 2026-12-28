@@ -31,6 +31,10 @@ import { GraphControls } from "../../../GraphView/GraphControls";
 import { useSmoothWheelZoom } from "../../../GraphView/useSmoothWheelZoom";
 import { useSmoothPan } from "../../../GraphView/useSmoothPan";
 import { langGraphCanvasNodeTypes } from "./langgraph-canvas/nodes";
+import {
+  StudioInspectorContext,
+  type OpenStudioInspectorFn,
+} from "./langgraph-canvas/nodes/shared/StudioNodePrimitives";
 import { useLangGraphCanvasState } from "./langgraph-canvas/hooks/useLangGraphCanvasState";
 import { LangGraphCanvasHeader } from "./langgraph-canvas/components/LangGraphCanvasHeader";
 import { ToolsSidebar } from "./langgraph-canvas/components/ToolsSidebar";
@@ -201,6 +205,40 @@ export function LangGraphStudioView({
 
   const [outputMode, setOutputMode] = useState<"app" | "package">("app");
 
+  const openNodeInspector = useCallback<OpenStudioInspectorFn>(
+    (nodeId, tab) => {
+      setSelectedNodeId(nodeId);
+      if (tab) {
+        setActiveSideTab(tab);
+      } else if (nodeId === "START") {
+        setActiveSideTab("inputs");
+      } else if (nodeId === "STATE_GLOBAL") {
+        setActiveSideTab("state");
+      } else if (nodeId === "CHECKPOINTER" || nodeId === "MEMORY") {
+        setActiveSideTab("memory");
+      } else {
+        setActiveSideTab("inspector");
+      }
+      setNodes((nds) =>
+        nds.map((n) =>
+          n.id === nodeId
+            ? n.selected
+              ? n
+              : { ...n, selected: true }
+            : n.selected
+              ? { ...n, selected: false }
+              : n,
+        ),
+      );
+      setEdges((eds) =>
+        eds.some((e) => e.selected)
+          ? eds.map((e) => (e.selected ? { ...e, selected: false } : e))
+          : eds,
+      );
+    },
+    [setSelectedNodeId, setActiveSideTab, setNodes, setEdges],
+  );
+
   const handleCloseInspector = useCallback(() => {
     setSelectedNodeId(null);
     setActiveSideTab("inspector");
@@ -212,24 +250,9 @@ export function LangGraphStudioView({
     );
   }, [setSelectedNodeId, setActiveSideTab, setNodes, setEdges]);
 
-  const handleSelectionChange = useCallback(
-    ({
-      nodes: selNodes,
-    }: {
-      nodes: LangGraphCanvasNode[];
-      edges: LangGraphCanvasEdge[];
-    }) => {
-      if (selNodes.length > 0) {
-        const activeNode = selNodes[0];
-        if (activeNode) {
-          setSelectedNodeId((prev) =>
-            prev === activeNode.id ? prev : activeNode.id,
-          );
-        }
-      }
-    },
-    [setSelectedNodeId],
-  );
+  const handleSelectionChange = useCallback(() => {
+    // Selection on canvas does not auto-open InspectorSidebar (matches GraphView).
+  }, []);
 
   const { zoomIn } = useReactFlow();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -752,16 +775,53 @@ export function LangGraphStudioView({
   );
 
   const handleNodeClick = useCallback(
-    (_: React.MouseEvent, n: LangGraphCanvasNode) => {
-      setSelectedNodeId(n.id);
+    (_: React.MouseEvent, _n: LangGraphCanvasNode) => {
       setEdges((eds) =>
-        eds.map((e) => (e.selected ? { ...e, selected: false } : e)),
+        eds.some((e) => e.selected)
+          ? eds.map((e) => (e.selected ? { ...e, selected: false } : e))
+          : eds,
       );
-      if (n.id === "START") setActiveSideTab("inputs");
-      else if (n.id === "STATE_GLOBAL") setActiveSideTab("state");
-      else setActiveSideTab("inspector");
     },
-    [setSelectedNodeId, setEdges, setActiveSideTab],
+    [setEdges],
+  );
+
+  const handleNodeDoubleClick = useCallback(
+    (_: React.MouseEvent, n: LangGraphCanvasNode) => {
+      if (
+        n.type === "langgraph_llm_ref" ||
+        n.type === "langgraph_tool_ref" ||
+        n.type === "langgraph_middleware_ref" ||
+        n.type === "langgraph_agent_ref" ||
+        n.type === "langgraph_node_ref"
+      ) {
+        const refData = n.data as {
+          llmRef?: string;
+          toolRef?: string;
+          middlewareRef?: string;
+          agentRef?: string;
+          nodeRef?: string;
+        };
+        const targetId =
+          refData.llmRef ||
+          refData.toolRef ||
+          refData.middlewareRef ||
+          refData.agentRef ||
+          refData.nodeRef;
+        if (targetId) {
+          openNodeInspector(targetId);
+        }
+        return;
+      }
+      if (n.type === "langgraph_state_reducer_ref") {
+        openNodeInspector("STATE_GLOBAL", "state");
+        return;
+      }
+      if (n.type === "end" || n.type === "port") {
+        return;
+      }
+      openNodeInspector(n.id);
+    },
+    [openNodeInspector],
   );
 
   const handlePaneClick = useCallback(() => {
@@ -1009,36 +1069,38 @@ export function LangGraphStudioView({
         />
 
         {/* Center Canvas */}
-        <div ref={containerRef} className="flex-1 min-w-0 relative bg-muted/20">
-          <ReactFlow
-            nodes={displayNodes}
-            edges={displayEdges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            isValidConnection={isValidConnection}
-            nodeTypes={langGraphCanvasNodeTypes}
-            edgeTypes={langGraphCanvasEdgeTypes}
-            deleteKeyCode={null}
-            onBeforeDelete={handleBeforeDelete}
-            edgesReconnectable={true}
-            edgesFocusable={true}
-            elementsSelectable={true}
-            minZoom={0.01}
-            maxZoom={3}
-            panOnDrag={false}
-            zoomOnScroll={false}
-            zoomOnPinch={false}
-            zoomOnDoubleClick={false}
-            onDoubleClick={handlePaneDoubleClick}
-            onEdgeClick={handleEdgeClick}
-            onNodeClick={handleNodeClick}
-            onPaneClick={handlePaneClick}
-            onSelectionChange={handleSelectionChange}
-            fitView
-            fitViewOptions={fitViewOptions}
-            defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
-          >
+        <StudioInspectorContext.Provider value={openNodeInspector}>
+          <div ref={containerRef} className="flex-1 min-w-0 relative bg-muted/20">
+            <ReactFlow
+              nodes={displayNodes}
+              edges={displayEdges}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              isValidConnection={isValidConnection}
+              nodeTypes={langGraphCanvasNodeTypes}
+              edgeTypes={langGraphCanvasEdgeTypes}
+              deleteKeyCode={null}
+              onBeforeDelete={handleBeforeDelete}
+              edgesReconnectable={true}
+              edgesFocusable={true}
+              elementsSelectable={true}
+              minZoom={0.01}
+              maxZoom={3}
+              panOnDrag={false}
+              zoomOnScroll={false}
+              zoomOnPinch={false}
+              zoomOnDoubleClick={false}
+              onDoubleClick={handlePaneDoubleClick}
+              onEdgeClick={handleEdgeClick}
+              onNodeClick={handleNodeClick}
+              onNodeDoubleClick={handleNodeDoubleClick}
+              onPaneClick={handlePaneClick}
+              onSelectionChange={handleSelectionChange}
+              fitView
+              fitViewOptions={fitViewOptions}
+              defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
+            >
             <GraphControls
               minZoom={0.01}
               maxZoom={3}
@@ -1075,6 +1137,7 @@ export function LangGraphStudioView({
             </Panel>
           </ReactFlow>
         </div>
+        </StudioInspectorContext.Provider>
 
         {/* Right AI Architect Panel */}
         {projectId && (

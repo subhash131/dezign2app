@@ -32,13 +32,14 @@ import {
   HANDLE_STATE_IN,
   HANDLE_STATE_OUT,
 } from "../constants";
-import { LocalInput } from "../../../common";
+import { useStudioInspector } from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasStateReducerRefNode = ({
   id,
   data,
   selected,
 }: NodeProps<LangGraphStateReducerRefNode>) => {
+  const openInspector = useStudioInspector();
   const { setNodes, getNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.label || "State Reducer Ref");
@@ -141,6 +142,8 @@ export const LangGraphCanvasStateReducerRefNode = ({
           setNameValue(data.label || "State Reducer Ref");
           setIsEditingName(false);
         }}
+        onConfigure={() => openInspector("STATE_GLOBAL", "state")}
+        configureTitle="Configure State Schema"
         onDelete={handleDelete}
         deleteTitle="Delete Reducer Ref Node"
         editTitle="Click to rename"

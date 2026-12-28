@@ -40,12 +40,18 @@ import {
   DropdownMenuTrigger,
 } from "@workspace/ui/components/dropdown-menu";
 import { getSuggestedReducerCodeForChannelType } from "../components/inspector/state-inspector/constants";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasStateNode = ({
+  id,
   data,
   selected,
 }: NodeProps<StateGlobalNode>) => {
+  const openInspector = useStudioInspector();
   const { getNodes } = useReactFlow<LangGraphCanvasNode>();
   const allNodes = getNodes();
   const availableCustomTypes = useMemo(() => {
@@ -132,9 +138,6 @@ export const LangGraphCanvasStateNode = ({
       accent="blue"
       selected={selected}
       className="w-[300px]"
-      onClick={() => {
-        data.onOpenStateTab?.();
-      }}
     >
       {/* Node Header */}
       <StudioNodeHeader
@@ -147,20 +150,14 @@ export const LangGraphCanvasStateNode = ({
             {channels.length} {channels.length === 1 ? "field" : "fields"}
           </span>
         }
-        rightElement={
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-6 px-2 text-[9px] uppercase font-mono font-bold bg-blue-500/10 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 border-blue-500/30 cursor-pointer"
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onOpenStateTab?.();
-            }}
-            title="Open State Schema in Inspector"
-          >
-            State Schema
-          </Button>
-        }
+        onConfigure={() => {
+          if (data.onOpenStateTab) {
+            data.onOpenStateTab();
+          } else {
+            openInspector(id, "state");
+          }
+        }}
+        configureTitle="Configure State Schema"
       />
 
       {/* State Fields List */}

@@ -9,12 +9,18 @@ import {
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
 import type { StepNode } from "@workspace/canvas";
-import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
+import {
+  StudioNodeCard,
+  StudioNodeHeader,
+  useStudioInspector,
+} from "./shared/StudioNodePrimitives";
 
 export function LangGraphCanvasRouterNode({
+  id,
   data,
   selected,
 }: NodeProps<StepNode>) {
+  const openInspector = useStudioInspector();
   const branches = data.routerConfig?.branches || [];
 
   return (
@@ -40,6 +46,8 @@ export function LangGraphCanvasRouterNode({
         icon={GitBranch}
         eyebrow="Conditional Router"
         label={data.label || "Conditional Router"}
+        onConfigure={() => openInspector(id)}
+        configureTitle="Configure Router"
         onDelete={data.onDeleteStep}
         deleteTitle="Delete router"
       />

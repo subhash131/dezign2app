@@ -3,8 +3,9 @@ import { NodeProps, Handle, Position } from "@xyflow/react";
 import {
   Zap, Plus, Trash2, ChevronDown, Sparkles,
   ArrowRight, Globe, Sliders, ChevronsRight, Play, Check,
-  Database, RefreshCw, Shuffle,
+  Database, RefreshCw, Shuffle, Settings,
 } from "lucide-react";
+import { useStudioInspector } from "./shared/StudioNodePrimitives";
 import {
   type StartNode,
   type LangGraphInputChannel,
@@ -586,9 +587,11 @@ function SectionHeader({
 
 // ─── Main component ───────────────────────────────────────────────────────────
 export const LangGraphCanvasStartNode = ({
+  id,
   data,
   selected,
 }: NodeProps<StartNode>) => {
+  const openInspector = useStudioInspector();
   const allChannels    = data.inputChannels || [];
   const stateChannels  = (data.stateChannels || []);
   const suggestedParams = data.suggestedParams;
@@ -761,7 +764,7 @@ export const LangGraphCanvasStartNode = ({
           "flex items-center gap-2 px-3 py-2 bg-primary/10 cursor-pointer nodrag select-none transition-colors duration-200",
           collapsed ? "rounded-[10px]" : "rounded-t-[10px] border-b border-border/60",
         )}
-        onClick={() => { setCollapsed(!collapsed); onOpenInputsTab?.(); }}
+        onClick={() => setCollapsed(!collapsed)}
       >
         <div className="p-1 rounded-md bg-primary/15 border border-primary/25 text-primary shrink-0">
           <Zap className="w-3.5 h-3.5" />
@@ -788,7 +791,7 @@ export const LangGraphCanvasStartNode = ({
             if (onOpenTestingTab) {
               onOpenTestingTab();
             } else {
-              onOpenInputsTab?.();
+              openInspector(id, "testing");
             }
           }}
           title="Open in-browser testing playground"
@@ -796,6 +799,22 @@ export const LangGraphCanvasStartNode = ({
           <Play className="w-2.5 h-2.5 fill-current" />
           <span>Test</span>
         </Button>
+
+        <button
+          type="button"
+          className="p-1 rounded-md text-muted-foreground/70 hover:text-foreground hover:bg-black/10 dark:hover:bg-white/10 transition-all cursor-pointer shrink-0 nodrag"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (onOpenInputsTab) {
+              onOpenInputsTab();
+            } else {
+              openInspector(id, "inputs");
+            }
+          }}
+          title="Configure Entry Inputs"
+        >
+          <Settings className="w-3.5 h-3.5" />
+        </button>
 
         <ChevronDown className={cn(
           "w-3.5 h-3.5 text-muted-foreground shrink-0 transition-transform duration-200",

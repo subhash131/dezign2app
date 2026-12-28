@@ -7,9 +7,11 @@ import {
   NodeHeader,
   NodeResourceBadges,
 } from "./langgraph-canvas-node";
+import { useStudioInspector } from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasNode = (props: NodeProps<CanvasNode>) => {
-  const { data, selected } = props;
+  const { id, data, selected } = props;
+  const openInspector = useStudioInspector();
   const {
     isEditingName,
     setIsEditingName,
@@ -42,6 +44,7 @@ export const LangGraphCanvasNode = (props: NodeProps<CanvasNode>) => {
         setNameValue={setNameValue}
         handleNameSave={handleNameSave}
         dataName={data.name}
+        onConfigure={() => openInspector(id)}
         handleDelete={handleDelete}
       />
 
