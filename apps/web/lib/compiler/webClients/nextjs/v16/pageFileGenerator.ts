@@ -809,7 +809,7 @@ export function generatePageAndComponentFiles({
         .filter(({ binding }) => Boolean(binding.storeName))
         .map(({ e, binding }) => {
           const clean = binding.storeName!.replace(/Store$/i, "");
-          const hookName = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
+          const hookName = `use${toStorePascalCase(clean)}Store`;
           const actionMethod = binding.actionName || "populate";
           const resKey = e.name || "pageLoad";
 

@@ -339,6 +339,88 @@ export function generateInlinePostgresOp(
   }
 }
 
+function ensureTypedPostgresQuery(
+  code: string,
+  opts: {
+    pascal: string;
+    declaredTypes: Set<string>;
+    hasTimestampCols: boolean;
+  },
+): string {
+  const fnMatch = code.match(
+    /export\s+async\s+function\s+[A-Za-z0-9_]+\s*\([\s\S]*?\)\s*:\s*Promise<\s*([A-Za-z0-9_]+)(\[\])?(?:\s*\|\s*(?:null|undefined))?\s*>\s*\{/,
+  );
+  if (!fnMatch) return code;
+
+  const returnBaseType = fnMatch[1]!;
+  if (!opts.declaredTypes.has(returnBaseType)) return code;
+
+  const isArrayReturn = Boolean(fnMatch[2]);
+  const queryRowType = opts.hasTimestampCols
+    ? `${opts.pascal}DbRow`
+    : returnBaseType;
+
+  let updated = code;
+
+  // Match untyped `const <var> = await query(` declarations (no `<T>` generic)
+  const declRe = /\bconst\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*await\s+query\s*\(/g;
+  const matches = Array.from(updated.matchAll(declRe));
+
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const m = matches[i]!;
+    const resVar = m[1]!;
+    const declStart = m.index!;
+    const declEnd = declStart + m[0].length;
+
+    if (isArrayReturn) {
+      const returnRowsRe = new RegExp(`\\breturn\\s+${resVar}\\.rows\\s*;`);
+      if (!returnRowsRe.test(updated)) continue;
+      updated =
+        updated.slice(0, declEnd - 1) +
+        `<${queryRowType}>(` +
+        updated.slice(declEnd);
+      if (opts.hasTimestampCols) {
+        updated = updated.replace(
+          returnRowsRe,
+          `return ${resVar}.rows.map(normalize${opts.pascal});`,
+        );
+      }
+    } else {
+      const returnNullableRe = new RegExp(
+        `\\breturn\\s+${resVar}\\.rows\\[0\\]\\s*(?:\\|\\||\\?\\?)\\s*null\\s*;`,
+      );
+      const returnDirectRe = new RegExp(
+        `\\breturn\\s+${resVar}\\.rows\\[0\\]\\s*;`,
+      );
+      if (returnNullableRe.test(updated)) {
+        updated =
+          updated.slice(0, declEnd - 1) +
+          `<${queryRowType}>(` +
+          updated.slice(declEnd);
+        if (opts.hasTimestampCols) {
+          updated = updated.replace(
+            returnNullableRe,
+            `return ${resVar}.rows[0] ? normalize${opts.pascal}(${resVar}.rows[0]) : null;`,
+          );
+        }
+      } else if (returnDirectRe.test(updated)) {
+        updated =
+          updated.slice(0, declEnd - 1) +
+          `<${queryRowType}>(` +
+          updated.slice(declEnd);
+        if (opts.hasTimestampCols) {
+          updated = updated.replace(
+            returnDirectRe,
+            `return ${resVar}.rows[0] ? normalize${opts.pascal}(${resVar}.rows[0]) : undefined;`,
+          );
+        }
+      }
+    }
+  }
+
+  return updated;
+}
+
 /**
  * Generates per-table typed CRUD helpers and interfaces for a single entity node.
  */
@@ -584,10 +666,15 @@ export function generatePostgresTableHelpers(
 
     if (effectiveCode && effectiveCode.trim()) {
       effectiveCode = effectiveCode
-        .replace(/\s+as\s+unknown\s+as\s+[A-Za-z0-9_]+(?:Row)?/g, "")
-        .replace(/\s+as\s+[A-Za-z0-9_]+(?:Row)?/g, "")
-        .replace(/\s+as\s+unknown\s+as\s+[A-Za-z0-9_]+/g, "")
-        .replace(/\s+as\s+any/g, "");
+        .replace(/\s+as\s+unknown\s+as\s+[A-Za-z0-9_]+(?:Row)?(?:\[\])?/g, "")
+        .replace(/\s+as\s+[A-Za-z0-9_]+(?:Row)?(?:\[\])?/g, "")
+        .replace(/\s+as\s+unknown\s+as\s+[A-Za-z0-9_]+(?:\[\])?/g, "")
+        .replace(/\s+as\s+any(?:\[\])?/g, "");
+      effectiveCode = ensureTypedPostgresQuery(effectiveCode, {
+        pascal,
+        declaredTypes,
+        hasTimestampCols: timestampCols.length > 0,
+      });
 
       seenFunctionNames.add(effectiveName);
       if (!exportedValueSymbols.includes(effectiveName)) {

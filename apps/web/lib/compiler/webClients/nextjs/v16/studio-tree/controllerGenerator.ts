@@ -9,6 +9,7 @@ import { EventComponentMeta } from "../eventGenerators";
 import { collectHookCallCallbacks } from "../event-generators/hookCallStepResolver";
 import { SectionUnmountOptions } from "../sectionGenerators";
 import { createEventTimingEmitter, resolveEventTiming } from "../eventTiming";
+import { toStoreHookName } from "../storeGenerators";
 import {
   buildVisibilityExpr,
   findMatchingEventComponent,
@@ -134,8 +135,7 @@ export function generateStudioController(
     }
     if (st.storeName && !isHookBackedStore(st.storeName, st.name)) {
       storeNames.add(st.storeName);
-      const cleanStore = st.storeName.replace(/Store$/i, "");
-      const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+      const hookName = toStoreHookName(st.storeName);
       if (!declaredVars.has(varName)) {
         declaredVars.add(varName);
         stateLines.push(`  const ${varName} = ${hookName}((s) => s.${st.name});`);
@@ -173,8 +173,7 @@ export function generateStudioController(
     const resolvedStore = storeName || findStoreNameForState(stateName, stateId);
     if (resolvedStore && !isHookBackedStore(resolvedStore, stateName)) {
       storeNames.add(resolvedStore);
-      const cleanStore = resolvedStore.replace(/Store$/i, "");
-      const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+      const hookName = toStoreHookName(resolvedStore);
       if (!declaredVars.has(varName)) {
         declaredVars.add(varName);
         stateLines.push(`  const ${varName} = ${hookName}((s) => s.${stateName});`);
@@ -470,8 +469,7 @@ export function generateStudioController(
 
   const controllerStoreImports = Array.from(storeNames)
     .map((sName) => {
-      const clean = sName.replace(/Store$/i, "");
-      const hookName = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
+      const hookName = toStoreHookName(sName);
       return `import { ${hookName} } from "@/lib/stores";`;
     })
     .join("\n");

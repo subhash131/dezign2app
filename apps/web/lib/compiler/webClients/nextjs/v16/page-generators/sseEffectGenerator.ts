@@ -1,5 +1,6 @@
 import type { LinkedRealtimeConnectionInfo } from "../types";
 import { resolveStoreActionMethodName } from "../storeActionResolver";
+import { toStoreHookName } from "../storeGenerators";
 
 export function generateRealtimeStoreSnippet(
   binding: {
@@ -16,8 +17,7 @@ export function generateRealtimeStoreSnippet(
   indent = "        ",
 ): string {
   if (!binding?.storeName) return "";
-  const cleanStore = binding.storeName.replace(/Store$/i, "");
-  const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+  const hookName = toStoreHookName(binding.storeName);
   const actionName = resolveStoreActionMethodName(binding);
 
   const src = binding.updateSource || "full_message";

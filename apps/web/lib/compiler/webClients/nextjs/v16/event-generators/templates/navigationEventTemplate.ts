@@ -1,4 +1,5 @@
 import type { NavigationPathParamBinding, NavigationQueryParamBinding } from "@workspace/canvas";
+import { toStoreHookName } from "../../storeGenerators";
 
 export function generateNavigationEventTemplate(
   componentName: string,
@@ -113,7 +114,7 @@ export default ${componentName};
       paramExpressions.set(param, `\${routeSearchParams?.get("${key}") ?? ""}`);
     } else if (src.kind === "state_var") {
       if (src.sourceType !== "local" && src.storeName) {
-        const storeHook = `use${src.storeName.charAt(0).toUpperCase() + src.storeName.slice(1).replace(/Store$/i, "")}Store`;
+        const storeHook = toStoreHookName(src.storeName);
         zustandStoreImports.add(storeHook);
         const storeField = src.stateKey || src.fieldPath || param;
         paramExpressions.set(

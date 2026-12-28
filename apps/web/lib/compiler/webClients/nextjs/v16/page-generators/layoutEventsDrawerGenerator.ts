@@ -2,6 +2,7 @@ import type { LinkedRealtimeConnectionInfo } from "../types";
 import type { UIEventItem } from "@workspace/canvas/types";
 import { generateSseEffects } from "./sseEffectGenerator";
 import { generateWebSocketEffects } from "./webSocketEffectGenerator";
+import { toStoreHookName } from "../storeGenerators";
 
 /**
  * Generates the LayoutEventsDrawer client component for a Next.js route group layout.
@@ -29,9 +30,7 @@ export function generateLayoutEventsDrawer(
       conn.storeActionBindings || (conn.storeActionBinding ? [conn.storeActionBinding] : []);
     bindings.forEach((b) => {
       if (b.storeName) {
-        const clean = b.storeName.replace(/Store$/i, "");
-        const hook = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
-        storeNames.add(hook);
+        storeNames.add(toStoreHookName(b.storeName));
       }
     });
   });
