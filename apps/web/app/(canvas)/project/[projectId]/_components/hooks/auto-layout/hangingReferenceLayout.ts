@@ -1,6 +1,9 @@
 import type { LayoutNode, LayoutEdge } from "./types";
 import { getNodeDimensions, getHandleYRatio } from "./nodeDimensions";
-import { getRefStackGroupKey } from "../../backend-nodes/graph-nodes/common/useServiceStepHandLayout";
+import {
+  getRefStackGroupKey,
+  sortServiceStepNodes,
+} from "../../backend-nodes/graph-nodes/common/useServiceStepHandLayout";
 
 export interface HangingReferenceLayoutParams {
   nodes: LayoutNode[];
@@ -173,7 +176,7 @@ export function layoutHangingReferenceNodes({
     if (isHorizontal) {
       // LR Layout: Reference nodes sit in a column to the LEFT of the service node (ingress side)
       const gapX = 80;
-      const minVerticalGap = 20;
+      const minVerticalGap = 40;
 
       const maxRefW = Math.max(
         ...refs.map((r) => getNodeDimensions(r).width),
@@ -287,16 +290,34 @@ export function layoutHangingReferenceNodes({
       const groupBlocks: GroupBlock[] = [];
       serviceTypeGroups.forEach((groupItems, key) => {
         const isStacked = groupItems.length > 1 && !expandedStacks.includes(key);
-        const leadItem = groupItems[0]!;
+        const orderedItems = isStacked
+          ? (() => {
+              const sortedNodes = sortServiceStepNodes(
+                groupItems.map((it) => it.node) as Parameters<typeof sortServiceStepNodes>[0],
+                serviceNode as Parameters<typeof sortServiceStepNodes>[1],
+                groupItems[0]?.endpointKey,
+              );
+              const itemById = new Map(groupItems.map((it) => [it.node.id, it]));
+              return sortedNodes
+                .map((n) => itemById.get(n.id))
+                .filter((it): it is RefItem => Boolean(it));
+            })()
+          : groupItems;
+        const leadItem = orderedItems[0]!;
+        const minIdealY = Math.min(...orderedItems.map((it) => it.idealY));
         const totalHeight = isStacked
-          ? leadItem.height + (groupItems.length - 1) * STEP_CARD_HEADER_OFFSET_Y
-          : groupItems.reduce((acc, it) => acc + it.height + minVerticalGap, 0) - minVerticalGap;
+          ? Math.max(
+              ...orderedItems.map(
+                (it, idx) => idx * STEP_CARD_HEADER_OFFSET_Y + it.height,
+              ),
+            )
+          : orderedItems.reduce((acc, it) => acc + it.height + minVerticalGap, 0) - minVerticalGap;
 
         groupBlocks.push({
           key,
-          items: groupItems,
+          items: orderedItems,
           isStacked,
-          baseY: leadItem.idealY,
+          baseY: isStacked ? minIdealY : leadItem.idealY,
           height: totalHeight,
         });
       });

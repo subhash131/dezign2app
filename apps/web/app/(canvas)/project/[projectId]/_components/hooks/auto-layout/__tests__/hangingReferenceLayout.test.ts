@@ -490,4 +490,111 @@ describe("hangingReferenceLayout - Auto-Layout for Hanging Reference Nodes (DB R
     expect(ref2.y).toBeGreaterThanOrEqual(servicePos.y + 500 + 80);
     expect(ref2.x).toBeGreaterThanOrEqual(ref1.x + 320 + 30);
   });
+
+  it("accounts for the tallest card in a stacked db_ref deck so hanging nodes below do not submerge under it", () => {
+    const serviceNode: LayoutNode = {
+      id: "service-chat",
+      type: "service",
+      position: { x: 0, y: 0 },
+      measured: { width: 340, height: 600 },
+      data: {
+        label: "chat",
+        endpoints: [
+          { id: "ep-react", name: "POST react", type: "rest" },
+          { id: "ep-msg", name: "POST message", type: "rest" },
+          { id: "ep-ai", name: "POST assistant", type: "rest" },
+        ],
+      },
+    };
+
+    const dbRefs: LayoutNode[] = [
+      {
+        id: "db-ref-reaction",
+        type: "db_ref",
+        position: { x: 0, y: 0 },
+        measured: { width: 280, height: 140 },
+        data: { label: "messageReaction" },
+      },
+      {
+        id: "db-ref-member",
+        type: "db_ref",
+        position: { x: 0, y: 0 },
+        measured: { width: 280, height: 180 },
+        data: { label: "channelMember" },
+      },
+      {
+        id: "db-ref-message",
+        type: "db_ref",
+        position: { x: 0, y: 0 },
+        measured: { width: 280, height: 520 },
+        data: { label: "message" },
+      },
+    ];
+
+    const langgraphNode: LayoutNode = {
+      id: "lg-assistant",
+      type: "langgraph_agent",
+      position: { x: 0, y: 0 },
+      measured: { width: 280, height: 260 },
+      data: { label: "Workspace Assistant LLM" },
+    };
+
+    const edges: LayoutEdge[] = [
+      {
+        id: "e-1",
+        source: "service-chat",
+        target: "db-ref-reaction",
+        sourceHandle: "endpoint-out-ep-react",
+        targetHandle: "database-target",
+        type: "connection",
+      },
+      {
+        id: "e-2",
+        source: "service-chat",
+        target: "db-ref-member",
+        sourceHandle: "endpoint-out-ep-react",
+        targetHandle: "database-target",
+        type: "connection",
+      },
+      {
+        id: "e-3",
+        source: "service-chat",
+        target: "db-ref-message",
+        sourceHandle: "endpoint-out-ep-msg",
+        targetHandle: "database-target",
+        type: "connection",
+      },
+      {
+        id: "e-4",
+        source: "service-chat",
+        target: "lg-assistant",
+        sourceHandle: "endpoint-out-ep-ai",
+        targetHandle: "input-start",
+        type: "connection",
+      },
+    ];
+
+    let appliedChanges: PositionNodeChange[] = [];
+    performGraphLayout({
+      nodes: [serviceNode, ...dbRefs, langgraphNode],
+      edges,
+      onNodesChange: (changes) => {
+        appliedChanges = changes;
+      },
+      fitView: vi.fn(),
+      direction: "LR",
+      storeEndpoints: [
+        { id: "ep-react", nodeId: "service-chat", name: "POST react", type: "POST" },
+        { id: "ep-msg", nodeId: "service-chat", name: "POST message", type: "POST" },
+        { id: "ep-ai", nodeId: "service-chat", name: "POST assistant", type: "POST" },
+      ],
+    });
+
+    const posMap = new Map(appliedChanges.map((c) => [c.id, c.position]));
+    const frontDbRefPos = posMap.get("db-ref-message")!;
+    const lgPos = posMap.get("lg-assistant")!;
+
+    // langgraph_agent must sit strictly below the bottom of the tallest/front db_ref card (520px tall)
+    expect(lgPos.y).toBeGreaterThanOrEqual(frontDbRefPos.y + 520 + 20);
+  });
 });

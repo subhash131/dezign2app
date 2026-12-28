@@ -175,15 +175,44 @@ export function useAiAutoLayoutListener({
 }
 
 /**
+ * Merges live React Flow `measured` dimensions into store nodes so auto-layout
+ * uses actual rendered node heights/widths (e.g. expanded db_ref operation lists)
+ * even when the Zustand store does not persist `measured`.
+ */
+function mergeMeasuredDimensions(
+  storeNodes: LayoutNode[],
+  rfNodes: LayoutNodeLike[],
+): LayoutNode[] {
+  if (rfNodes.length === 0) return storeNodes;
+  const measuredById = new Map<string, { width?: number; height?: number }>();
+  rfNodes.forEach((rfNode) => {
+    if (
+      rfNode.measured &&
+      typeof rfNode.measured.width === "number" &&
+      typeof rfNode.measured.height === "number" &&
+      rfNode.measured.width > 0 &&
+      rfNode.measured.height > 0
+    ) {
+      measuredById.set(rfNode.id, rfNode.measured);
+    }
+  });
+  if (measuredById.size === 0) return storeNodes;
+  return storeNodes.map((node) => {
+    const rfMeasured = measuredById.get(node.id);
+    return rfMeasured ? { ...node, measured: rfMeasured } : node;
+  });
+}
+
+/**
  * Dedicated Auto Layout Hook for Schema View (Database & Entity Tables)
  */
 export function useSchemaAutoLayout(options?: UseSchemaAutoLayoutOptions) {
-  const { fitView } = useReactFlow();
+  const { fitView, getNodes } = useReactFlow();
 
   const handleLayout = useCallback(
     (direction: string = "LR", layoutOptions?: HandleLayoutOptions) => {
       const currentStore = useBackendCanvasStore.getState();
-      const nodes: LayoutNode[] =
+      const rawNodes: LayoutNode[] =
         options?.nodes ??
         currentStore.nodes.filter(
           (n) =>
@@ -193,6 +222,7 @@ export function useSchemaAutoLayout(options?: UseSchemaAutoLayoutOptions) {
             n.type === "redis_schema" ||
             n.type === "group",
         );
+      const nodes = mergeMeasuredDimensions(rawNodes, getNodes());
       const edges: LayoutEdge[] =
         options?.edges && options.edges.length > 0
           ? options.edges
@@ -213,7 +243,7 @@ export function useSchemaAutoLayout(options?: UseSchemaAutoLayoutOptions) {
         focusNodeIds: layoutOptions?.focusNodeIds,
       });
     },
-    [options?.nodes, options?.edges, options?.onNodesChange, fitView],
+    [options?.nodes, options?.edges, options?.onNodesChange, fitView, getNodes],
   );
 
   const panToNodes = useCallback(
@@ -258,7 +288,7 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
   const handleLayout = useCallback(
     (direction: string = "LR", layoutOptions?: HandleLayoutOptions) => {
       const currentStore = useBackendCanvasStore.getState();
-      const nodes: LayoutNode[] =
+      const rawNodes: LayoutNode[] =
         options?.nodes ??
         currentStore.nodes.filter(
           (n) =>
@@ -268,6 +298,7 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
             n.type !== "redis_instance" &&
             n.type !== "redis_schema",
         );
+      const nodes = mergeMeasuredDimensions(rawNodes, getNodes());
       const edges: LayoutEdge[] =
         options?.edges ??
         currentStore.edges.filter(
@@ -299,7 +330,7 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
         focusNodeIds: layoutOptions?.focusNodeIds,
       });
     },
-    [options?.nodes, options?.edges, options?.onNodesChange, fitView],
+    [options?.nodes, options?.edges, options?.onNodesChange, fitView, getNodes],
   );
 
   const panToNodes = useCallback(
@@ -326,7 +357,7 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
   const panToFlow = useCallback(
     (fitOptions?: { duration?: number; padding?: number; maxZoom?: number }) => {
       const currentStore = useBackendCanvasStore.getState();
-      const nodes: LayoutNode[] =
+      const rawNodes: LayoutNode[] =
         options?.nodes ??
         currentStore.nodes.filter(
           (n) =>
@@ -336,6 +367,7 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
             n.type !== "redis_instance" &&
             n.type !== "redis_schema",
         );
+      const nodes = mergeMeasuredDimensions(rawNodes, getNodes());
       const edges: LayoutEdge[] =
         options?.edges ??
         currentStore.edges.filter(
@@ -473,12 +505,13 @@ export function useLangGraphAutoLayout<
  * Unified Auto Layout Hook with automatic view strategy dispatching
  */
 export function useAutoLayout(options?: UseAutoLayoutOptions) {
-  const { fitView } = useReactFlow();
+  const { fitView, getNodes } = useReactFlow();
 
   const handleLayout = useCallback(
     (direction: string = "LR", layoutOptions?: HandleLayoutOptions) => {
       const currentStore = useBackendCanvasStore.getState();
-      const nodes: LayoutNode[] = options?.nodes ?? currentStore.nodes;
+      const rawNodes: LayoutNode[] = options?.nodes ?? currentStore.nodes;
+      const nodes = mergeMeasuredDimensions(rawNodes, getNodes());
       const edges: LayoutEdge[] = options?.edges ?? currentStore.edges;
       const onNodesChange = options?.onNodesChange ?? currentStore.onNodesChange;
 
@@ -556,7 +589,7 @@ export function useAutoLayout(options?: UseAutoLayoutOptions) {
         });
       }
     },
-    [options?.nodes, options?.edges, options?.onNodesChange, options?.layoutType, fitView],
+    [options?.nodes, options?.edges, options?.onNodesChange, options?.layoutType, fitView, getNodes],
   );
 
   const panToNodes = useCallback(
