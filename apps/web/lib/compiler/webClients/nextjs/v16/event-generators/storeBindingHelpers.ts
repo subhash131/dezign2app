@@ -10,6 +10,7 @@ import {
   isValidStoreActionType,
   resolveStoreActionMethodName,
 } from "../storeActionResolver";
+import { toStoreHookName } from "../storeGenerators";
 
 /**
  * Infers Zustand store action bindings from `state_mutation` pipeline steps
@@ -190,9 +191,8 @@ export function generateStoreUpdatesCode({
   const responseVar = hasApiUrl ? "resData" : lastTransformerOutputVar;
 
   for (const b of bindings) {
-    const rawStoreName = b.storeName?.replace(/Store$/i, "");
-    if (!rawStoreName) continue;
-    const storeHookName = `use${rawStoreName.charAt(0).toUpperCase() + rawStoreName.slice(1)}Store`;
+    if (!b.storeName?.trim()) continue;
+    const storeHookName = toStoreHookName(b.storeName);
     const storeActionName = resolveStoreActionMethodName(b);
 
     const isResetWithoutSource =

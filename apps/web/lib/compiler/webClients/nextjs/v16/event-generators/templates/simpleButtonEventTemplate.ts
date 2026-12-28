@@ -12,6 +12,7 @@ import {
 } from "../storeBindingHelpers";
 import type { SecondaryApiCallMeta } from "../types";
 import { resolveBaseUrlInfo } from "../paramUtils";
+import { toStoreBaseName, toStoreHookName } from "../../storeGenerators";
 import {
   partitionTransformerSteps,
   resolveTransformerImports,
@@ -148,6 +149,7 @@ export function generateSimpleButtonEventTemplate({
   const preAuthCode = renderAuthStepList(preAuthSteps, stepOutputMap, {
     hasTriggerResult: false,
     payloadVar: "bodyFields",
+    hookSetterTypes,
   });
   const preStepsCode = renderTransformerInvocationList(preSteps, stepOutputMap, {
     hasTriggerResult: false,
@@ -178,6 +180,7 @@ export function generateSimpleButtonEventTemplate({
     hasTriggerResult: hasApiUrl,
     resDataVar: hasApiUrl ? "resData" : undefined,
     payloadVar: "bodyFields",
+    hookSetterTypes,
   });
   const postStepsCode = renderTransformerInvocationList(postSteps, stepOutputMap, {
     hasTriggerResult: hasApiUrl,
@@ -274,17 +277,17 @@ export function generateSimpleButtonEventTemplate({
   const uniqueStoreNames = Array.from(
     new Set([
       ...bindings
-        .map((b) => b.storeName?.replace(/Store$/i, ""))
+        .map((b) => (b.storeName ? toStoreBaseName(b.storeName) : undefined))
         .filter((n): n is string => Boolean(n)),
-      ...transImports.uniqueStoreNames,
-      ...wsEmitImports.uniqueStoreNames,
-      ...rtcEmitImports.uniqueStoreNames,
-      ...authReqs.storeNames,
-      ...apiBranchReqs.storeNames,
-      ...navResult.storeNames,
-      ...apiBindings.storeNames,
-      ...hookReqs.storeNames,
-      ...secondaryApiResult.storeNames,
+      ...transImports.uniqueStoreNames.map(toStoreBaseName),
+      ...wsEmitImports.uniqueStoreNames.map(toStoreBaseName),
+      ...rtcEmitImports.uniqueStoreNames.map(toStoreBaseName),
+      ...authReqs.storeNames.map(toStoreBaseName),
+      ...apiBranchReqs.storeNames.map(toStoreBaseName),
+      ...navResult.storeNames.map(toStoreBaseName),
+      ...apiBindings.storeNames.map(toStoreBaseName),
+      ...hookReqs.storeNames.map(toStoreBaseName),
+      ...secondaryApiResult.storeNames.map(toStoreBaseName),
     ]),
   );
 
@@ -292,7 +295,7 @@ export function generateSimpleButtonEventTemplate({
     uniqueStoreNames.length > 0
       ? uniqueStoreNames
           .map((raw) => {
-            const hook = `use${raw.charAt(0).toUpperCase() + raw.slice(1)}Store`;
+            const hook = toStoreHookName(raw);
             return `import { ${hook} } from "@/lib/stores";`;
           })
           .join("\n") + "\n"
@@ -350,6 +353,7 @@ export function generateSimpleButtonEventTemplate({
     ? renderApiCallExecutingSteps(apiStep, stepOutputMap, {
         hasTriggerResult: false,
         payloadVar: "bodyFields",
+        hookSetterTypes,
       }, "  ")
     : "";
   const apiOutcomeCode = hasApiUrl
@@ -357,6 +361,7 @@ export function generateSimpleButtonEventTemplate({
         hasTriggerResult: true,
         resDataVar: "resData",
         payloadVar: "bodyFields",
+        hookSetterTypes,
       }, "  ")
     : "";
 

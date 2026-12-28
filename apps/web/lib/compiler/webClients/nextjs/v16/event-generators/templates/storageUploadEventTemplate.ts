@@ -1,6 +1,7 @@
 import { StoreActionBinding } from "@workspace/canvas/types";
 import { resolveStoreActionMethodName } from "../../storeActionResolver";
 import { resolveBaseUrlInfo } from "../paramUtils";
+import { toStoreBaseName, toStoreHookName } from "../../storeGenerators";
 
 export interface StorageUploadConfig {
   /** Maximum file size in megabytes derived from the connected bucket config */
@@ -58,7 +59,7 @@ export function generateStorageUploadEventTemplate({
   const uniqueStoreNames = Array.from(
     new Set(
       bindings
-        .map((b) => b.storeName?.replace(/Store$/i, ""))
+        .map((b) => (b.storeName ? toStoreBaseName(b.storeName) : undefined))
         .filter((n): n is string => Boolean(n)),
     ),
   );
@@ -67,7 +68,7 @@ export function generateStorageUploadEventTemplate({
     uniqueStoreNames.length > 0
       ? uniqueStoreNames
           .map((raw) => {
-            const hook = `use${raw.charAt(0).toUpperCase() + raw.slice(1)}Store`;
+            const hook = toStoreHookName(raw);
             return `import { ${hook} } from "@/lib/stores";`;
           })
           .join("\n") + "\n"
@@ -76,9 +77,8 @@ export function generateStorageUploadEventTemplate({
   const generatePostStoreUpdates = (): string => {
     let postTrigger = "";
     bindings.forEach((b) => {
-      const rawStoreName = b.storeName?.replace(/Store$/i, "");
-      if (!rawStoreName) return;
-      const hookName = `use${rawStoreName.charAt(0).toUpperCase() + rawStoreName.slice(1)}Store`;
+      if (!b.storeName?.trim()) return;
+      const hookName = toStoreHookName(b.storeName);
       const actionName = resolveStoreActionMethodName(b);
       postTrigger += `      ${hookName}.getState().${actionName}({ signedUrl, key: objectKey });\n`;
     });
