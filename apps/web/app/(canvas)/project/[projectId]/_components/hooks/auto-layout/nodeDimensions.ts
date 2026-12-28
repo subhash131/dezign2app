@@ -188,8 +188,22 @@ export function getNodeDimensions(node: LayoutNodeLike): {
       return { width: 280, height: 110 };
     case "db_ref":
     case "vector_db_ref":
-    case "redis-cache":
-      return { width: 280, height: 80 };
+    case "redis-cache": {
+      const ops =
+        node.data &&
+        typeof node.data === "object" &&
+        "operations" in node.data &&
+        Array.isArray(node.data.operations)
+          ? node.data.operations
+          : node.data &&
+              typeof node.data === "object" &&
+              "dbOperations" in node.data &&
+              Array.isArray(node.data.dbOperations)
+            ? node.data.dbOperations
+            : [];
+      const estHeight = ops.length > 0 ? Math.max(240, 160 + ops.length * 40) : 240;
+      return { width: 280, height: estHeight };
+    }
     case "storage_operation_ref":
     case "storage_ref":
     case "bucket_ref":

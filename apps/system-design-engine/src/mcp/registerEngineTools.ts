@@ -172,7 +172,7 @@ export function registerEngineTools(
           });
 
           const text =
-            typeof result === "string" ? result : JSON.stringify(result, null, 2);
+            typeof result === "string" ? result : JSON.stringify(result);
           return mcpText(text);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
@@ -333,17 +333,13 @@ export function registerEngineTools(
                 : "";
 
           return mcpText(
-            JSON.stringify(
-              {
-                response: responseText,
-                toolCallCount: finalState.toolCallCount,
-                requirements: finalState.requirements,
-                implementationPlan: finalState.implementationPlan,
-                verificationResult: finalState.verificationResult,
-              },
-              null,
-              2,
-            ),
+            JSON.stringify({
+              response: responseText,
+              toolCallCount: finalState.toolCallCount,
+              requirements: finalState.requirements,
+              implementationPlan: finalState.implementationPlan,
+              verificationResult: finalState.verificationResult,
+            }),
           );
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
@@ -401,7 +397,7 @@ export function registerEngineTools(
             token: token || "",
             viewport: args.viewport,
           });
-          return mcpText(JSON.stringify(result, null, 2));
+          return mcpText(JSON.stringify(result));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return mcpText(`Error running Studio design pipeline: ${message}`, true);
@@ -460,16 +456,12 @@ export function registerEngineTools(
             canvasEndpoints: "",
           });
           return mcpText(
-            JSON.stringify(
-              {
-                plan: result.plan,
-                code: result.cleanCode || result.generatedCode,
-                validationStatus: result.validationStatus,
-                validationErrors: result.validationErrors,
-              },
-              null,
-              2,
-            ),
+            JSON.stringify({
+              plan: result.plan,
+              code: result.cleanCode || result.generatedCode,
+              validationStatus: result.validationStatus,
+              validationErrors: result.validationErrors,
+            }),
           );
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
@@ -590,7 +582,7 @@ export function registerEngineTools(
             projectId,
             nodeId: args.nodeId,
           });
-          return mcpText(JSON.stringify(config, null, 2));
+          return mcpText(JSON.stringify(config));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return mcpText(`Error generating cache config: ${message}`, true);
@@ -619,13 +611,13 @@ export function registerEngineTools(
         try {
           const status = getConfiguredModelStatus();
           if (!args.discover) {
-            return mcpText(JSON.stringify(status, null, 2));
+            return mcpText(JSON.stringify(status));
           }
           const discovered = await discoverModelsFromEndpoint({
             provider: args.provider,
             baseURL: args.baseURL,
           });
-          return mcpText(JSON.stringify({ status, discovered }, null, 2));
+          return mcpText(JSON.stringify({ status, discovered }));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return mcpText(`Error fetching model info: ${message}`, true);
@@ -653,7 +645,7 @@ export function registerEngineTools(
             { token, convexUrl },
             args.model?.trim() || undefined,
           );
-          return mcpText(JSON.stringify({ usageByModel }, null, 2));
+          return mcpText(JSON.stringify({ usageByModel }));
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return mcpText(`Error fetching AI usage: ${message}`, true);

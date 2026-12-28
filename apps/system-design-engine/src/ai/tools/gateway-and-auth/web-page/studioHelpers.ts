@@ -568,8 +568,8 @@ export interface SummarizedStudioNode {
   label?: string;
   componentType?: string;
   variant?: string;
-  frameLayout?: StudioFrameNode["frameLayout"];
-  layout: StudioNode["layout"];
+  frameLayout?: Partial<StudioFrameNode["frameLayout"]>;
+  layout?: Partial<StudioNode["layout"]>;
   responsive?: StudioNode["responsive"];
   style?: StudioNode["style"];
   actionName?: string;
@@ -583,9 +583,45 @@ export interface SummarizedStudioNode {
   sectionId?: string;
   htmlTag?: string;
   renderMode?: string;
-  slotKeys?: string[];
   slots?: Record<string, SummarizedStudioNode>;
   children?: SummarizedStudioNode[];
+}
+
+function compactStudioBoxLayout(
+  layout: StudioNode["layout"] | undefined,
+): Partial<StudioNode["layout"]> | undefined {
+  if (!layout) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(layout)) {
+    if (v === undefined || v === null) continue;
+    if (k === "position" && v === "relative") continue;
+    if (k === "overflow" && v === "visible") continue;
+    if ((k === "widthMode" || k === "heightMode") && v === "hug") continue;
+    if (k === "zIndex" && v === 0) continue;
+    if (typeof v === "object" && Object.keys(v as Record<string, unknown>).length === 0) {
+      continue;
+    }
+    out[k] = v;
+  }
+  return Object.keys(out).length > 0
+    ? (out as Partial<StudioNode["layout"]>)
+    : undefined;
+}
+
+function compactStudioFrameLayout(
+  frameLayout: StudioFrameNode["frameLayout"] | undefined,
+): Partial<StudioFrameNode["frameLayout"]> | undefined {
+  if (!frameLayout) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(frameLayout)) {
+    if (v === undefined || v === null) continue;
+    if (k === "wrap" && v === false) continue;
+    if (k === "gap" && v === 0) continue;
+    out[k] = v;
+  }
+  return Object.keys(out).length > 0
+    ? (out as Partial<StudioFrameNode["frameLayout"]>)
+    : undefined;
 }
 
 export function summarizeStudioTree(
@@ -593,21 +629,27 @@ export function summarizeStudioTree(
   maxDepth = 8,
   depth = 0,
 ): SummarizedStudioNode {
+  const compactLayout = compactStudioBoxLayout(node.layout);
+  const hasNonEmptyObj = (obj: unknown): boolean =>
+    Boolean(obj && typeof obj === "object" && Object.keys(obj as Record<string, unknown>).length > 0);
   const base: SummarizedStudioNode = {
     id: node.id,
     nodeType: node.nodeType,
     name: node.name,
-    ...(node.label !== undefined ? { label: node.label } : {}),
-    layout: node.layout,
-    ...(node.responsive ? { responsive: node.responsive } : {}),
-    ...(node.style ? { style: node.style } : {}),
+    ...(node.label !== undefined && node.label !== node.name
+      ? { label: node.label }
+      : {}),
+    ...(compactLayout ? { layout: compactLayout } : {}),
+    ...(hasNonEmptyObj(node.responsive) ? { responsive: node.responsive } : {}),
+    ...(hasNonEmptyObj(node.style) ? { style: node.style } : {}),
     ...(node.visibilityRule ? { visibilityRule: node.visibilityRule } : {}),
     ...(node.repeat ? { repeat: node.repeat } : {}),
     ...(node.motionPreset ? { motionPreset: node.motionPreset } : {}),
   };
 
   if (node.nodeType === "frame") {
-    base.frameLayout = node.frameLayout;
+    const compactFrame = compactStudioFrameLayout(node.frameLayout);
+    if (compactFrame) base.frameLayout = compactFrame;
     if (node.sectionId) base.sectionId = node.sectionId;
     if (node.htmlTag) base.htmlTag = node.htmlTag;
     if (node.renderMode) base.renderMode = node.renderMode;
@@ -624,15 +666,14 @@ export function summarizeStudioTree(
   }
 
   base.componentType = node.componentType;
-  if (node.variant) base.variant = node.variant;
+  if (node.variant && node.variant !== "default") base.variant = node.variant;
   if (node.actionName) base.actionName = node.actionName;
   if (node.actionId) base.actionId = node.actionId;
   if (node.valueStateName) base.valueStateName = node.valueStateName;
-  if (node.bindings) base.bindings = node.bindings;
-  if (node.eventBindings) base.eventBindings = node.eventBindings;
+  if (hasNonEmptyObj(node.bindings)) base.bindings = node.bindings;
+  if (hasNonEmptyObj(node.eventBindings)) base.eventBindings = node.eventBindings;
   if (node.slots) {
     const keys = Object.keys(node.slots);
-    base.slotKeys = keys;
     if (depth < maxDepth && keys.length > 0) {
       const summarizedSlots: Record<string, SummarizedStudioNode> = {};
       for (const [k, slotFrame] of Object.entries(node.slots)) {

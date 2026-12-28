@@ -8,10 +8,9 @@ import {
   buildGraph,
   traverse,
   findNodesByKeyword,
-  getNeighbours,
   serializeSubgraph,
   formatNodeDataLines,
-  formatEdgeLine,
+  formatGroupedGraphConnections,
   extractEndpointSummaries,
   extractTestCaseSummaries,
   generateSystemOverview,
@@ -223,16 +222,19 @@ function toNamedItems(
   }));
 }
 
-function toUiEvent(ev: {
-  id?: string;
-  name?: string;
-  description?: string;
-}): UIEventItem {
+function toUiEvent(
+  ev: Record<string, unknown> & {
+    id?: string;
+    name?: string;
+    description?: string;
+  },
+): UIEventItem {
   return {
+    ...ev,
     id: ev.id ?? ev.name ?? "event",
     name: ev.name ?? ev.id ?? "Event",
     description: ev.description,
-  };
+  } as UIEventItem;
 }
 
 function toSchemaModel(raw: {
@@ -265,26 +267,32 @@ function toSchemaModel(raw: {
   };
 }
 
-function toEndpoint(ep: {
-  id: string;
-  name: string;
-  type: string;
-  summary?: string;
-  businessLogic?: string;
-  route?: string;
-}): Endpoint {
+function toEndpoint(
+  ep: Record<string, unknown> & {
+    id: string;
+    name: string;
+    type: string;
+    summary?: string;
+    businessLogic?: string;
+    route?: string;
+  },
+): Endpoint {
   const parsed = endpointSchema.safeParse(ep);
   if (parsed.success) {
-    return parsed.data;
+    return {
+      ...ep,
+      ...parsed.data,
+    } as Endpoint;
   }
   return {
+    ...ep,
     id: ep.id,
     name: ep.name,
     type: ep.type,
     summary: ep.summary,
     businessLogic: ep.businessLogic,
     route: ep.route,
-  };
+  } as Endpoint;
 }
 
 export async function fetchMcpCanvasElements(
@@ -326,7 +334,9 @@ export async function fetchMcpCanvasElements(
 
   const nodes: RawNodeRecord[] = (raw.nodes ?? []).map((n) => {
     const rawData = n.data;
-    const nodeType = NODE_TYPE_LOOKUP.get(n.type);
+    const nodeType =
+      NODE_TYPE_LOOKUP.get(n.type) ??
+      (n.type ? (n.type as BackendNodeType) : undefined);
     if (!rawData) {
       return { nodeId: n.nodeId, type: nodeType, data: undefined };
     }
@@ -353,9 +363,12 @@ export async function fetchMcpCanvasElements(
     const sections: PageSection[] | undefined =
       "sections" in rawData && Array.isArray(rawData.sections)
         ? rawData.sections.map((sec): PageSection => {
-            const normalizedActions = Array.isArray(sec.actions) ? sec.actions.map(toUiEvent) : [];
+            const normalizedActions = Array.isArray(sec.actions)
+              ? sec.actions.map((a) => toUiEvent(a as Record<string, unknown>))
+              : [];
             const normalizedStateObjects = Array.isArray(sec.stateObjects)
               ? sec.stateObjects.map((so) => ({
+                  ...(so as Record<string, unknown>),
                   id: so.id,
                   name: so.name,
                   type: so.type,
@@ -371,7 +384,9 @@ export async function fetchMcpCanvasElements(
                 : undefined;
             const secLocalHooks: HookItem[] | undefined = parsedSecLocalHooks?.success
               ? parsedSecLocalHooks.data
-              : undefined;
+              : "localHooks" in sec && Array.isArray(sec.localHooks)
+                ? (sec.localHooks as unknown as HookItem[])
+                : undefined;
             const secHookRefs =
               "hookRefs" in sec && Array.isArray(sec.hookRefs) ? sec.hookRefs : undefined;
             const parsedSec = pageSectionSchema.safeParse({
@@ -383,13 +398,16 @@ export async function fetchMcpCanvasElements(
             });
             if (parsedSec.success) {
               return {
+                ...(sec as unknown as Record<string, unknown>),
                 ...parsedSec.data,
                 actions: normalizedActions,
                 stateObjects: normalizedStateObjects,
                 ...(secLocalHooks ? { localHooks: secLocalHooks } : {}),
-              };
+                ...(secHookRefs ? { hookRefs: secHookRefs } : {}),
+              } as PageSection;
             }
             return {
+              ...(sec as unknown as Record<string, unknown>),
               id: sec.id ?? "section",
               name: sec.name ?? "Section",
               renderMode: sec.renderMode ?? "client",
@@ -398,7 +416,8 @@ export async function fetchMcpCanvasElements(
               actions: normalizedActions,
               stateObjects: normalizedStateObjects,
               ...(secLocalHooks ? { localHooks: secLocalHooks } : {}),
-            };
+              ...(secHookRefs ? { hookRefs: secHookRefs } : {}),
+            } as PageSection;
           })
         : undefined;
     const queryParams: ExternalQueryParam[] | undefined =
@@ -420,6 +439,7 @@ export async function fetchMcpCanvasElements(
     const fields: GlobalStoreField[] | undefined =
       "fields" in rawData && Array.isArray(rawData.fields)
         ? rawData.fields.map((f): GlobalStoreField => ({
+            ...(f as unknown as Record<string, unknown>),
             id: f.id,
             name: f.name,
             type: f.type,
@@ -440,6 +460,7 @@ export async function fetchMcpCanvasElements(
             if (!("actionType" in a)) return [];
             return [
               {
+                ...(a as unknown as Record<string, unknown>),
                 id: a.id ?? a.name ?? "action",
                 name: a.name ?? a.id ?? "action",
                 actionType: a.actionType,
@@ -457,6 +478,7 @@ export async function fetchMcpCanvasElements(
     const keys: BrowserStorageKey[] | undefined =
       "keys" in rawData && Array.isArray(rawData.keys)
         ? rawData.keys.map((k): BrowserStorageKey => ({
+            ...(k as unknown as Record<string, unknown>),
             id: k.id,
             name: k.name,
             type: BROWSER_STORAGE_KEY_TYPE_LOOKUP.get(k.type) ?? "string",
@@ -532,6 +554,7 @@ export async function fetchMcpCanvasElements(
     const columns: CanvasEntityColumn[] | undefined =
       "columns" in rawData && Array.isArray(rawData.columns)
         ? rawData.columns.map((c): CanvasEntityColumn => ({
+            ...(c as unknown as Record<string, unknown>),
             name: c.name,
             type: c.type,
             isPrimaryKey: c.isPrimaryKey,
@@ -605,54 +628,55 @@ export async function fetchMcpCanvasElements(
         : undefined;
 
     const normalized: NonNullable<RawNodeRecord["data"]> = {
+      ...(rawData as Record<string, unknown>),
       label: rawData.label ?? n.nodeId,
-      description,
-      port,
-      dbType,
-      tableName,
-      tableRef,
-      databaseId,
-      columns,
-      indexes,
-      path,
-      route,
-      url,
-      method,
-      scope,
-      functionName,
-      targetServiceId,
-      serviceNodeId,
-      envVars,
-      topics,
-      techStack,
-      techVersion,
-      dbEngine,
-      dbEngineVersion,
-      events,
-      sections,
-      queryParams,
-      headers,
-      pathParams,
-      requestBody,
-      version,
-      fields,
-      actions,
-      keys,
-      endpoints: nodeEndpoints,
-      routeGroups,
-      inputs,
-      logic,
-      outputs,
-      publishedEvents,
-      consumedEvents,
-      customDependencies,
-      transformerHelpers,
-      framework,
+      ...(description !== undefined ? { description } : {}),
+      ...(port !== undefined ? { port } : {}),
+      ...(dbType !== undefined ? { dbType } : {}),
+      ...(tableName !== undefined ? { tableName } : {}),
+      ...(tableRef !== undefined ? { tableRef } : {}),
+      ...(databaseId !== undefined ? { databaseId } : {}),
+      ...(columns !== undefined ? { columns } : {}),
+      ...(indexes !== undefined ? { indexes } : {}),
+      ...(path !== undefined ? { path } : {}),
+      ...(route !== undefined ? { route } : {}),
+      ...(url !== undefined ? { url } : {}),
+      ...(method !== undefined ? { method } : {}),
+      ...(scope !== undefined ? { scope } : {}),
+      ...(functionName !== undefined ? { functionName } : {}),
+      ...(targetServiceId !== undefined ? { targetServiceId } : {}),
+      ...(serviceNodeId !== undefined ? { serviceNodeId } : {}),
+      ...(envVars !== undefined ? { envVars } : {}),
+      ...(topics !== undefined ? { topics } : {}),
+      ...(techStack !== undefined ? { techStack } : {}),
+      ...(techVersion !== undefined ? { techVersion } : {}),
+      ...(dbEngine !== undefined ? { dbEngine } : {}),
+      ...(dbEngineVersion !== undefined ? { dbEngineVersion } : {}),
+      ...(events !== undefined ? { events } : {}),
+      ...(sections !== undefined ? { sections } : {}),
+      ...(queryParams !== undefined ? { queryParams } : {}),
+      ...(headers !== undefined ? { headers } : {}),
+      ...(pathParams !== undefined ? { pathParams } : {}),
+      ...(requestBody !== undefined ? { requestBody } : {}),
+      ...(version !== undefined ? { version } : {}),
+      ...(fields !== undefined ? { fields } : {}),
+      ...(actions !== undefined ? { actions } : {}),
+      ...(keys !== undefined ? { keys } : {}),
+      ...(nodeEndpoints !== undefined ? { endpoints: nodeEndpoints } : {}),
+      ...(routeGroups !== undefined ? { routeGroups } : {}),
+      ...(inputs !== undefined ? { inputs } : {}),
+      ...(logic !== undefined ? { logic } : {}),
+      ...(outputs !== undefined ? { outputs } : {}),
+      ...(publishedEvents !== undefined ? { publishedEvents } : {}),
+      ...(consumedEvents !== undefined ? { consumedEvents } : {}),
+      ...(customDependencies !== undefined ? { customDependencies } : {}),
+      ...(transformerHelpers !== undefined ? { transformerHelpers } : {}),
+      ...(framework !== undefined ? { framework } : {}),
       ...(reactHooks ? { reactHooks } : {}),
       ...(localHooks ? { localHooks } : {}),
       ...(zoneId ? { zoneId } : {}),
       ...(targetWebAppId ? { targetWebAppId } : {}),
-    };
+    } as NonNullable<RawNodeRecord["data"]>;
 
     return {
       nodeId: n.nodeId,
@@ -665,7 +689,9 @@ export async function fetchMcpCanvasElements(
     edgeId: e.edgeId,
     source: e.source,
     target: e.target,
-    type: EDGE_TYPE_LOOKUP.get(e.type),
+    type:
+      EDGE_TYPE_LOOKUP.get(e.type) ??
+      (e.type ? (e.type as BackendEdgeType) : undefined),
     sourceHandle: e.sourceHandle,
     targetHandle: e.targetHandle,
     data: e.data,
@@ -859,6 +885,7 @@ export function registerMcpTools(server: McpServer, opts: RegisterMcpToolsOption
       }
 
       const shouldIncludeEdges = args.includeEdges !== false;
+      const displayedNodeIds = new Set(candidates.map((n) => n.nodeId));
       const lines: string[] = [
         `# Architecture Node Catalogue (${candidates.length} node${candidates.length === 1 ? "" : "s"})`,
         "",
@@ -866,13 +893,14 @@ export function registerMcpTools(server: McpServer, opts: RegisterMcpToolsOption
       for (const node of candidates) {
         lines.push(...formatNodeDataLines(node));
         if (shouldIncludeEdges) {
-          const hits = getNeighbours(graph, node.nodeId, "both");
-          if (hits.length > 0) {
-            lines.push("Connections:");
-            for (const { edge } of hits) {
-              lines.push(formatEdgeLine(edge, graph, elements));
-            }
-          }
+          lines.push(
+            ...formatGroupedGraphConnections({
+              node,
+              graph,
+              displayedNodeIds,
+              elements,
+            }),
+          );
         }
         lines.push("");
       }
