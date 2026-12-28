@@ -285,6 +285,7 @@ export function reconstructNodes(
         storeAccess: toolDef.storeAccess,
         streamWriter: toolDef.streamWriter,
         errorHandling: toolDef.errorHandling,
+        testCases: toolDef.testCases,
       },
     };
     reconstructedNodes.push(toolNode);

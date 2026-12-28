@@ -24,7 +24,6 @@ import {
 import { LocalInput } from "../../../../../common";
 import {
   buildToolReturnSources,
-  resolveEffectiveToolMode,
   resolveToolSchemaFields,
   serializeToolSchemaFields,
 } from "./toolStepTypes";
@@ -54,7 +53,6 @@ export function ToolReturnBehaviorSection({
   const showPipelineReturnPicker =
     (selectedToolData.source || "inline") === "inline" &&
     !selectedToolData.headless &&
-    resolveEffectiveToolMode(selectedToolData) === "pipeline" &&
     !isCommandReturn;
 
   const returnAvailableSources = useMemo(
@@ -88,7 +86,7 @@ export function ToolReturnBehaviorSection({
         <div className="flex items-center gap-2">
           <Check className="w-4 h-4 text-emerald-500" />
           <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-            Return Behavior
+            Output
           </h3>
         </div>
         <div

@@ -123,8 +123,6 @@ export function buildToolsFile(
     } else if (
       (d.source || "inline") === "inline" &&
       !d.headless &&
-      d.implementationMode !== "code" &&
-      d.implementationMode !== "natural_language" &&
       Array.isArray(d.pipelineSteps) &&
       d.pipelineSteps.length > 0
     ) {

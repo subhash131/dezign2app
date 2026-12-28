@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from "react";
 import type { ToolNodeData } from "@workspace/canvas";
 import type { LangGraphStateChannel } from "@/types/canvas";
-import { TOOL_SOURCE_INLINE } from "../../constants";
 import {
   ToolNodeHeader,
   ToolCoreConfigSection,
+  ToolInputSection,
   ToolPipelineSection,
   ToolReturnBehaviorSection,
+  ToolTestCasesSection,
   ToolHeadlessConfigSection,
   ToolAdvancedServerSection,
   ToolErrorHandlingSection,
@@ -28,17 +29,13 @@ export function ToolNodeInspector({
   const [schemaText, setSchemaText] = useState(
     selectedToolData.inputSchema || "",
   );
-  const [bodyText, setBodyText] = useState(selectedToolData.functionBody || "");
 
-  // Reset local editor drafts when selecting a different Tool node
+  // Reset local schema draft when selecting a different Tool node
   useEffect(() => {
     setSchemaText(selectedToolData.inputSchema || "");
-    setBodyText(selectedToolData.functionBody || "");
-  }, [selectedToolData.toolId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedToolData.toolId, selectedToolData.inputSchema]);
 
-  // Helpers
   const isHeadless = !!selectedToolData.headless;
-  const isInlineSource = (selectedToolData.source || TOOL_SOURCE_INLINE) === TOOL_SOURCE_INLINE;
 
   const handleUpdateCommandConfig = (
     updates: Partial<NonNullable<ToolNodeData["commandConfig"]>>,
@@ -52,23 +49,38 @@ export function ToolNodeInspector({
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* ─── Header ──────────────────────────────────────────────────────────── */}
+    <div className="flex flex-col gap-5">
+      {/* ─── Header & Core Identity ──────────────────────────────────────────── */}
       <ToolNodeHeader
         name={selectedToolData.name}
         toolId={selectedToolData.toolId}
         onDeleteTool={onDeleteTool}
       />
 
-      {/* ─── 1. Core Config ─────────────────────────────────────────────────── */}
       <ToolCoreConfigSection
+        selectedToolData={selectedToolData}
+        onUpdateTool={onUpdateTool}
+      />
+
+      {/* ─── 1. Input Section ────────────────────────────────────────────────── */}
+      <ToolInputSection
         selectedToolData={selectedToolData}
         onUpdateTool={onUpdateTool}
         schemaText={schemaText}
         setSchemaText={setSchemaText}
       />
 
-      {/* ─── 2. Return Behavior ─────────────────────────────────────────────── */}
+      {/* ─── 2. Pipeline Steps (Always Pipeline) ─────────────────────────────── */}
+      {!isHeadless && (
+        <ToolPipelineSection
+          key={selectedToolData.toolId}
+          selectedToolData={selectedToolData}
+          onUpdateTool={onUpdateTool}
+          stateChannels={stateChannels}
+        />
+      )}
+
+      {/* ─── 3. Output Section ───────────────────────────────────────────────── */}
       <ToolReturnBehaviorSection
         selectedToolData={selectedToolData}
         onUpdateTool={onUpdateTool}
@@ -76,34 +88,25 @@ export function ToolNodeInspector({
         handleUpdateCommandConfig={handleUpdateCommandConfig}
       />
 
-      {/* ─── 3. Headless Mode ──────────────────────────────────────────────── */}
+      {/* ─── 4. Test Cases Section ───────────────────────────────────────────── */}
+      <ToolTestCasesSection
+        selectedToolData={selectedToolData}
+        onUpdateTool={onUpdateTool}
+      />
+
+      {/* ─── Runtime & Error Handling Settings ──────────────────────────────── */}
       <ToolHeadlessConfigSection
         isHeadless={isHeadless}
         onUpdateTool={onUpdateTool}
       />
 
-      {/* ─── 4. Execution Pipeline & Advanced (Server Only) ────────────────── */}
       {!isHeadless && (
-        <>
-          {isInlineSource && (
-            <ToolPipelineSection
-              key={selectedToolData.toolId}
-              selectedToolData={selectedToolData}
-              onUpdateTool={onUpdateTool}
-              stateChannels={stateChannels}
-              bodyText={bodyText}
-              setBodyText={setBodyText}
-            />
-          )}
-
-          <ToolAdvancedServerSection
-            selectedToolData={selectedToolData}
-            onUpdateTool={onUpdateTool}
-          />
-        </>
+        <ToolAdvancedServerSection
+          selectedToolData={selectedToolData}
+          onUpdateTool={onUpdateTool}
+        />
       )}
 
-      {/* ─── 5. Error Handling ─────────────────────────────────────────────── */}
       <ToolErrorHandlingSection
         selectedToolData={selectedToolData}
         onUpdateTool={onUpdateTool}

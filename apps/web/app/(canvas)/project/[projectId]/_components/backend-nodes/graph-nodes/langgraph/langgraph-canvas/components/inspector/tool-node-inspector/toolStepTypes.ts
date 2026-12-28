@@ -48,7 +48,6 @@ export const ADDABLE_TOOL_STEP_TYPES: readonly LangGraphNodeStepType[] = [
   "switch",
   "loop",
   "parallel",
-  "custom_code",
 ];
 
 export const TOOL_STEP_ICON_FALLBACK = {

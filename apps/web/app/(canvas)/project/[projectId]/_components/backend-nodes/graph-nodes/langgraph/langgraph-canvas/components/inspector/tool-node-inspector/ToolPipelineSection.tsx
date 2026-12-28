@@ -1,19 +1,27 @@
 import React, { useMemo, useState, useCallback } from "react";
 import { DragDropContext, Droppable, type DropResult } from "@hello-pangea/dnd";
-import { Workflow, Code2, Sparkles, ChevronsUpDown } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
+  Globe,
+  Server,
+  Workflow,
+} from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import type {
   ToolNodeData,
-  ToolImplementationMode,
   LangGraphNodePipelineStep,
   LangGraphNodeStepType,
   LangGraphStateChannel,
 } from "@workspace/canvas";
-import { BusinessLogicBlock } from "../../../../../../../shared/BusinessLogicBlock";
+import {
+  TOOL_SOURCE_API_ENDPOINT,
+  TOOL_SOURCE_MCP_SERVER,
+} from "../../../constants";
 import {
   buildToolExtraSources,
   createDefaultToolStep,
-  resolveEffectiveToolMode,
 } from "./toolStepTypes";
 import { ToolStepCard } from "./ToolStepCard";
 import { ToolAddStepToolbar } from "./ToolAddStepToolbar";
@@ -22,30 +30,28 @@ interface ToolPipelineSectionProps {
   selectedToolData: ToolNodeData;
   onUpdateTool: (changes: Partial<ToolNodeData>) => void;
   stateChannels: LangGraphStateChannel[];
-  bodyText: string;
-  setBodyText: (val: string) => void;
 }
 
 export function ToolPipelineSection({
   selectedToolData,
   onUpdateTool,
   stateChannels,
-  bodyText,
-  setBodyText,
 }: ToolPipelineSectionProps) {
-  const effectiveMode = resolveEffectiveToolMode(selectedToolData);
+  const [pipelineExpanded, setPipelineExpanded] = useState(true);
   const steps = useMemo<LangGraphNodePipelineStep[]>(
     () => selectedToolData.pipelineSteps || [],
     [selectedToolData.pipelineSteps],
   );
 
-  const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>(() => {
-    const initial: Record<string, boolean> = {};
-    steps.forEach((s) => {
-      initial[s.id] = true;
-    });
-    return initial;
-  });
+  const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>(
+    () => {
+      const initial: Record<string, boolean> = {};
+      steps.forEach((s) => {
+        initial[s.id] = true;
+      });
+      return initial;
+    },
+  );
 
   const extraSources = useMemo(
     () =>
@@ -76,13 +82,10 @@ export function ToolPipelineSection({
     setExpandedSteps(next);
   };
 
-  const handleModeSelect = (mode: ToolImplementationMode) => {
-    onUpdateTool({ implementationMode: mode });
-  };
-
   const handleAddStep = (type: LangGraphNodeStepType) => {
     const nextStep = createDefaultToolStep(type, steps);
     const nextSteps = [...steps, nextStep];
+    setPipelineExpanded(true);
     setExpandedSteps((prev) => ({ ...prev, [nextStep.id]: true }));
     onUpdateTool({
       implementationMode: "pipeline",
@@ -90,16 +93,19 @@ export function ToolPipelineSection({
     });
   };
 
-  const handleUpdateStep = (index: number, updated: LangGraphNodePipelineStep) => {
+  const handleUpdateStep = (
+    index: number,
+    updated: LangGraphNodePipelineStep,
+  ) => {
     const nextSteps = [...steps];
     nextSteps[index] = updated;
-    onUpdateTool({ pipelineSteps: nextSteps });
+    onUpdateTool({ implementationMode: "pipeline", pipelineSteps: nextSteps });
   };
 
   const handleDeleteStep = (index: number) => {
     const nextSteps = [...steps];
     nextSteps.splice(index, 1);
-    onUpdateTool({ pipelineSteps: nextSteps });
+    onUpdateTool({ implementationMode: "pipeline", pipelineSteps: nextSteps });
   };
 
   const handleMoveStep = (fromIndex: number, toIndex: number) => {
@@ -108,7 +114,7 @@ export function ToolPipelineSection({
     const [moved] = nextSteps.splice(fromIndex, 1);
     if (!moved) return;
     nextSteps.splice(toIndex, 0, moved);
-    onUpdateTool({ pipelineSteps: nextSteps });
+    onUpdateTool({ implementationMode: "pipeline", pipelineSteps: nextSteps });
   };
 
   const handleDragEnd = (result: DropResult) => {
@@ -117,65 +123,83 @@ export function ToolPipelineSection({
     handleMoveStep(result.source.index, result.destination.index);
   };
 
-  return (
-    <div className="flex flex-col gap-3 p-3 bg-secondary/10 rounded-xl border border-border/50">
-      {/* Header + Mode Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Workflow className="w-4 h-4 text-emerald-500" />
-          <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-            Tool Execution
-          </h3>
-        </div>
-
-        <div className="flex items-center gap-1 rounded-md bg-muted/60 p-0.5 border border-border/50 text-[10px]">
-          <button
-            type="button"
-            onClick={() => handleModeSelect("pipeline")}
-            className={`flex items-center gap-1 px-2 py-1 rounded transition-colors ${
-              effectiveMode === "pipeline"
-                ? "bg-background text-emerald-400 font-semibold shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Workflow className="w-3 h-3" />
-            Pipeline
-          </button>
-          <button
-            type="button"
-            onClick={() => handleModeSelect("code")}
-            className={`flex items-center gap-1 px-2 py-1 rounded transition-colors ${
-              effectiveMode === "code"
-                ? "bg-background text-sky-400 font-semibold shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Code2 className="w-3 h-3" />
-            Code
-          </button>
-          <button
-            type="button"
-            onClick={() => handleModeSelect("natural_language")}
-            className={`flex items-center gap-1 px-2 py-1 rounded transition-colors ${
-              effectiveMode === "natural_language"
-                ? "bg-background text-purple-400 font-semibold shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Sparkles className="w-3 h-3" />
-            Prompt
-          </button>
-        </div>
+  // External HTTP / MCP Server tools delegate execution externally (matching EndpointConfig external contract view)
+  if (selectedToolData.source === TOOL_SOURCE_API_ENDPOINT) {
+    return (
+      <div className="p-4 rounded-xl border border-dashed border-border/80 bg-muted/20 text-xs text-muted-foreground flex flex-col gap-1.5">
+        <span className="font-semibold text-foreground text-xs flex items-center gap-1.5">
+          <Globe size={14} className="text-blue-400" />
+          External API Endpoint Tool
+        </span>
+        <span className="text-[11px] leading-relaxed">
+          Requests are sent directly to{" "}
+          <code className="font-mono text-foreground">
+            {selectedToolData.endpointUrl || "https://api.example.com"}
+          </code>{" "}
+          with the validated input payload. Switch source to{" "}
+          <strong>Inline Code</strong> to configure multi-step Pipeline Steps.
+        </span>
       </div>
+    );
+  }
 
-      {effectiveMode === "pipeline" ? (
-        <div className="flex flex-col gap-3">
+  if (selectedToolData.source === TOOL_SOURCE_MCP_SERVER) {
+    return (
+      <div className="p-4 rounded-xl border border-dashed border-border/80 bg-muted/20 text-xs text-muted-foreground flex flex-col gap-1.5">
+        <span className="font-semibold text-foreground text-xs flex items-center gap-1.5">
+          <Server size={14} className="text-orange-400" />
+          Remote MCP Server Tool
+        </span>
+        <span className="text-[11px] leading-relaxed">
+          Executed on MCP connection{" "}
+          <code className="font-mono text-foreground">
+            {selectedToolData.mcpConnectionId || "unassigned"}
+          </code>{" "}
+          via remote tool{" "}
+          <code className="font-mono text-foreground">
+            {selectedToolData.remoteToolName || "unnamed"}
+          </code>
+          .
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2 border border-border/50 rounded-xl overflow-hidden bg-secondary/10">
+      {/* Collapsible header matching EndpointConfig */}
+      <button
+        type="button"
+        className="flex items-center justify-between px-3 py-2.5 hover:bg-muted/20 transition-colors text-left"
+        onClick={() => setPipelineExpanded((v) => !v)}
+      >
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 flex-wrap">
+            <Workflow className="w-4 h-4 text-emerald-500" />
+            <span>Pipeline Steps</span>
+            {steps.length > 0 && (
+              <span className="text-[9px] text-emerald-400 font-mono bg-emerald-500/10 px-1.5 py-0.5 rounded-full lowercase">
+                {steps.length} step{steps.length !== 1 ? "s" : ""}
+              </span>
+            )}
+          </p>
+          <p className="text-[10px] text-muted-foreground/70 mt-0.5">
+            Explicit field-level bindings per step using{" "}
+            <code className="font-mono text-emerald-400">input.*</code> arguments.
+          </p>
+        </div>
+        {pipelineExpanded ? (
+          <ChevronDown size={14} className="text-muted-foreground/60 shrink-0" />
+        ) : (
+          <ChevronRight size={14} className="text-muted-foreground/60 shrink-0" />
+        )}
+      </button>
+
+      {pipelineExpanded && (
+        <div className="px-3 pb-3 flex flex-col gap-3">
           {steps.length > 0 ? (
             <>
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-muted-foreground">
-                  Steps bind <code className="font-mono text-emerald-400">input.*</code> arguments and chain outputs sequentially.
-                </span>
+              <div className="flex items-center justify-end">
                 <Button
                   type="button"
                   variant="ghost"
@@ -189,7 +213,9 @@ export function ToolPipelineSection({
               </div>
 
               <DragDropContext onDragEnd={handleDragEnd}>
-                <Droppable droppableId={`tool-pipeline-${selectedToolData.toolId}`}>
+                <Droppable
+                  droppableId={`tool-pipeline-${selectedToolData.toolId}`}
+                >
                   {(provided) => (
                     <div
                       ref={provided.innerRef}
@@ -212,7 +238,9 @@ export function ToolPipelineSection({
                           onMoveUp={() => handleMoveStep(idx, idx - 1)}
                           onMoveDown={() => handleMoveStep(idx, idx + 1)}
                           onDelete={() => handleDeleteStep(idx)}
-                          onUpdateStep={(updated) => handleUpdateStep(idx, updated)}
+                          onUpdateStep={(updated) =>
+                            handleUpdateStep(idx, updated)
+                          }
                         />
                       ))}
                       {provided.placeholder}
@@ -224,10 +252,10 @@ export function ToolPipelineSection({
           ) : (
             <div className="rounded-lg border border-dashed border-border/60 bg-background/40 px-3 py-4 text-center">
               <p className="text-xs font-medium text-foreground/90">
-                No execution steps yet
+                No pipeline steps configured
               </p>
               <p className="text-[11px] text-muted-foreground mt-1">
-                Add real capabilities below — query databases, read/write Redis or S3, call external APIs, branch with conditions, or write custom TypeScript.
+                Add DB operations, Redis, S3 storage, external API calls, conditionals, or transforms below.
               </p>
             </div>
           )}
@@ -238,32 +266,6 @@ export function ToolPipelineSection({
             onAddStep={handleAddStep}
           />
         </div>
-      ) : (
-        <BusinessLogicBlock
-          mode={effectiveMode}
-          onModeChange={(mode) => onUpdateTool({ implementationMode: mode })}
-          prompt={selectedToolData.prompt || ""}
-          onPromptChange={(prompt) => onUpdateTool({ prompt })}
-          code={bodyText}
-          onCodeChange={(val) => {
-            setBodyText(val);
-            onUpdateTool({ functionBody: val });
-          }}
-          title="Tool Business Logic"
-          description="Define tool behavior in natural language or write a custom function"
-          onGenerateCode={() => {
-            const specText =
-              selectedToolData.prompt || selectedToolData.description;
-            if (specText && !selectedToolData.functionBody) {
-              const generatedCode = `// Tool: ${selectedToolData.name}\n// Spec: ${specText.split("\n").join("\n// ")}\nreturn { success: true, result: "Tool executed successfully" };`;
-              setBodyText(generatedCode);
-              onUpdateTool({
-                functionBody: generatedCode,
-                implementationMode: "code",
-              });
-            }
-          }}
-        />
       )}
     </div>
   );

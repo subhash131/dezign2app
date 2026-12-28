@@ -13,6 +13,20 @@ export type McpServerConnection = {
 export type ToolSource = "inline" | "mcp_server" | "api_endpoint";
 export type ToolReturnType = "string" | "object" | "content_blocks" | "command";
 export type ToolImplementationMode = "pipeline" | "natural_language" | "code";
+
+export interface ToolTestCase {
+  id: string;
+  name: string;
+  kind?: "auto" | "manual";
+  description?: string;
+  rawInputJson?: string;
+  expectedOutput?: string;
+  expectError?: boolean;
+  lastStatus?: "passed" | "failed";
+  lastOutput?: string;
+  lastError?: string;
+  lastRunAt?: string;
+}
 export type StateUpdateMode = "set" | "append" | "expression";
 export type StateUpdateSource =
   | "structured_field"
@@ -82,6 +96,8 @@ export type LangGraphToolDefinition = {
     retryCount?: number;
     customErrorMessage?: string;
   };
+
+  testCases?: ToolTestCase[];
 
   position?: { x: number; y: number };
 };

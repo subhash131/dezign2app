@@ -12,6 +12,9 @@ describe("langgraph Convex validators", () => {
     expect(toolDefinitionConvexValidator).toBeDefined();
     expect(toolDefinitionConvexValidator.kind).toBe("object");
     expect(langgraphConvexDataValidator.fields.toolDefinitions).toBeDefined();
+    expect(JSON.stringify(toolDefinitionConvexValidator).length).toBeLessThan(
+      65_000,
+    );
   });
 
   it("validates pipeline-backed tool definitions via safeToolDefinitionSchema", () => {
@@ -45,11 +48,22 @@ describe("langgraph Convex validators", () => {
         argName: "returnValue",
         source: { kind: "step_output" as const, stepId: "step_db_1", field: "" },
       },
+      testCases: [
+        {
+          id: "tc_1",
+          name: "Happy Path",
+          kind: "auto" as const,
+          rawInputJson: '{"orderId":"ord_123"}',
+          expectedOutput: '{"ok":true}',
+          expectError: false,
+        },
+      ],
     };
 
     const parsed = safeToolDefinitionSchema.parse(sampleTool);
     expect(parsed.pipelineSteps).toHaveLength(1);
     expect(parsed.inputFields).toHaveLength(1);
     expect(parsed.returnBinding?.source.kind).toBe("step_output");
+    expect(parsed.testCases).toHaveLength(1);
   });
 });

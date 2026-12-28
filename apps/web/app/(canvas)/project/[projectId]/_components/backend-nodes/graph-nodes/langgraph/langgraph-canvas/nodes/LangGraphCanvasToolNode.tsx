@@ -113,8 +113,6 @@ export const LangGraphCanvasToolNode = ({
   const activeStepCount =
     (data.source || "inline") === "inline" &&
     !data.headless &&
-    data.implementationMode !== "code" &&
-    data.implementationMode !== "natural_language" &&
     Array.isArray(data.pipelineSteps)
       ? data.pipelineSteps.filter((s) => s.enabled !== false).length
       : 0;

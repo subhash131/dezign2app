@@ -260,6 +260,7 @@ export function buildInitialNodes(
         storeAccess: toolDef.storeAccess,
         streamWriter: toolDef.streamWriter,
         errorHandling: toolDef.errorHandling,
+        testCases: toolDef.testCases,
       },
     };
     result.push(toolNode);

@@ -1,91 +1,219 @@
 import { v } from "convex/values";
 import { zodToConvex } from "convex-helpers/server/zod";
 import { z } from "zod";
-import {
-  conditionClauseSchema,
-  langGraphExtraToolStepSchema,
-  toolDefinitionSchema,
-} from "@workspace/canvas/schemas";
-import { safePipelineStepSchema } from "./pipelineAndServices";
 import { envVarConvexValidator } from "./shared";
 
-const safeToolConditionExprLevel1Schema = z.union([
-  conditionClauseSchema,
-  z.object({ and: z.array(conditionClauseSchema) }),
-  z.object({ or: z.array(conditionClauseSchema) }),
-  z.object({ not: conditionClauseSchema }),
+const compactScalarSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null(),
 ]);
 
-const safeToolConditionExprSchema = z.union([
-  conditionClauseSchema,
-  z.object({ and: z.array(safeToolConditionExprLevel1Schema) }),
-  z.object({ or: z.array(safeToolConditionExprLevel1Schema) }),
-  z.object({ not: safeToolConditionExprLevel1Schema }),
-]);
-
-const safeToolPipelineLeafStepSchema = safePipelineStepSchema
-  .omit({
-    runIf: true,
-    conditionExpr: true,
-    loopConditionExpr: true,
-    thenSteps: true,
-    elseSteps: true,
-    trySteps: true,
-    catchSteps: true,
-    cacheMissSteps: true,
-    switchCases: true,
-    switchDefault: true,
-    parallelBranches: true,
-    loopBody: true,
-  })
-  .extend({
-    label: z.string().optional(),
-    pushProtocol: z.enum(["sse", "websocket"]).optional(),
-    transformerRef: z.string().optional(),
-    systemPrompt: z.string().optional(),
-    runIf: safeToolConditionExprSchema.optional(),
-    conditionExpr: safeToolConditionExprSchema.optional(),
-    loopConditionExpr: safeToolConditionExprSchema.optional(),
-  });
-
-const safeToolNestedStepSchema = z.union([
-  safeToolPipelineLeafStepSchema,
-  langGraphExtraToolStepSchema,
-]);
-
-const safeToolSwitchCaseSchema = z.object({
-  id: z.string().optional(),
-  value: z.union([z.string(), z.number(), z.boolean()]),
-  label: z.string().optional(),
-  steps: z.array(safeToolNestedStepSchema),
+const compactParameterSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.string(),
+  required: z.boolean(),
+  description: z.string().optional(),
+  defaultValue: z.string().optional(),
+  key: z.string().optional(),
+  value: z.string().optional(),
+  enabled: z.boolean().optional(),
+  enumValues: z.array(z.string()).optional(),
+  isArray: z.boolean().optional(),
 });
 
-const safeToolParallelBranchSchema = z.object({
-  id: z.string().optional(),
-  label: z.string().optional(),
-  steps: z.array(safeToolNestedStepSchema),
+const compactStepSourceSchema = z.object({
+  kind: z.string(),
+  field: z.string().optional(),
+  stepId: z.string().optional(),
+  value: compactScalarSchema.optional(),
 });
 
-const safeToolPipelineStepSchema = z.union([
-  safeToolPipelineLeafStepSchema.extend({
-    thenSteps: z.array(safeToolNestedStepSchema).optional(),
-    elseSteps: z.array(safeToolNestedStepSchema).optional(),
-    trySteps: z.array(safeToolNestedStepSchema).optional(),
-    catchSteps: z.array(safeToolNestedStepSchema).optional(),
-    cacheMissSteps: z.array(safeToolNestedStepSchema).optional(),
-    switchCases: z.array(safeToolSwitchCaseSchema).optional(),
-    switchDefault: z.array(safeToolNestedStepSchema).optional(),
-    parallelBranches: z.array(safeToolParallelBranchSchema).optional(),
-    loopBody: z.array(safeToolNestedStepSchema).optional(),
-  }),
-  langGraphExtraToolStepSchema,
-]);
+const compactStepBindingSchema = z.object({
+  argName: z.string(),
+  source: compactStepSourceSchema,
+});
 
-export const safeToolDefinitionSchema = toolDefinitionSchema
-  .omit({ pipelineSteps: true })
-  .extend({
-    pipelineSteps: z.array(safeToolPipelineStepSchema).optional(),
-  });
+const compactConditionExprSchema = z.object({
+  left: compactStepSourceSchema.optional(),
+  operator: z.string().optional(),
+  right: compactStepSourceSchema.optional(),
+  and: z.array(z.object({ operator: z.string().optional() })).optional(),
+  or: z.array(z.object({ operator: z.string().optional() })).optional(),
+});
+
+const compactToolNestedStepSchema = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  label: z.string().optional(),
+  description: z.string().optional(),
+  type: z.string(),
+  enabled: z.boolean().optional(),
+  databaseId: z.string().optional(),
+  tableNodeId: z.string().optional(),
+  dbRefNodeId: z.string().optional(),
+  externalNodeId: z.string().optional(),
+  externalEndpointId: z.string().optional(),
+  serviceId: z.string().optional(),
+  endpointId: z.string().optional(),
+  operationId: z.string().optional(),
+  storageNodeId: z.string().optional(),
+  bucketId: z.string().optional(),
+  brokerNodeId: z.string().optional(),
+  messagingResourceId: z.string().optional(),
+  transformerNodeId: z.string().optional(),
+  transformerRefNodeId: z.string().optional(),
+  transformerName: z.string().optional(),
+  inputBindings: z.array(compactStepBindingSchema).optional(),
+  outputVariable: z.string().optional(),
+  declarationKind: z.string().optional(),
+  variableOperation: z.string().optional(),
+  variableDataType: z.string().optional(),
+  variableSource: compactStepSourceSchema.optional(),
+  customCode: z.string().optional(),
+});
+
+const compactToolPipelineStepSchema = compactToolNestedStepSchema.extend({
+  runIf: compactConditionExprSchema.optional(),
+  functionRef: z
+    .object({
+      name: z.string(),
+      importPath: z.string().optional(),
+      path: z.string().optional(),
+      signature: z.string().optional(),
+      isGlobal: z.boolean().optional(),
+    })
+    .optional(),
+  outputSchema: z
+    .array(
+      z.object({
+        name: z.string(),
+        type: z.string(),
+        required: z.boolean().optional(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
+  transformerRef: z.string().optional(),
+  systemPrompt: z.string().optional(),
+  pushProtocol: z.string().optional(),
+  variableOperator: z.string().optional(),
+  variablePropertyPath: z.string().optional(),
+  variableMutationKind: z.string().optional(),
+  conditionExpr: compactConditionExprSchema.optional(),
+  thenSteps: z.array(compactToolNestedStepSchema).optional(),
+  elseSteps: z.array(compactToolNestedStepSchema).optional(),
+  trySteps: z.array(compactToolNestedStepSchema).optional(),
+  catchSteps: z.array(compactToolNestedStepSchema).optional(),
+  switchSource: compactStepSourceSchema.optional(),
+  switchCases: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        value: z.union([z.string(), z.number(), z.boolean()]),
+        label: z.string().optional(),
+        steps: z.array(compactToolNestedStepSchema),
+      }),
+    )
+    .optional(),
+  switchDefault: z.array(compactToolNestedStepSchema).optional(),
+  parallelBranches: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        label: z.string().optional(),
+        steps: z.array(compactToolNestedStepSchema),
+      }),
+    )
+    .optional(),
+  failureMode: z.string().optional(),
+  loopKind: z.string().optional(),
+  loopSource: compactStepSourceSchema.optional(),
+  iteratorVariable: z.string().optional(),
+  loopForStart: z.number().optional(),
+  loopForEnd: z.number().optional(),
+  loopForStep: z.number().optional(),
+  loopConditionExpr: compactConditionExprSchema.optional(),
+  loopMaxIterations: z.number().optional(),
+  loopBody: z.array(compactToolNestedStepSchema).optional(),
+});
+
+export const safeToolDefinitionSchema = z.object({
+  id: z.string().optional(),
+  toolId: z.string().optional(),
+  label: z.string().optional(),
+  name: z.string(),
+  description: z.string(),
+  source: z.string(),
+  inputSchema: z.string().optional(),
+  inputFields: z.array(compactParameterSchema).optional(),
+  endpointUrl: z.string().optional(),
+  mcpConnectionId: z.string().optional(),
+  remoteToolName: z.string().optional(),
+  returnDirect: z.boolean().optional(),
+  returnType: z.string().optional(),
+  outputSchema: z.string().optional(),
+  outputFields: z.array(compactParameterSchema).optional(),
+  returnBinding: compactStepBindingSchema.optional(),
+  commandConfig: z
+    .object({
+      stateUpdates: z.array(
+        z.object({
+          channelKey: z.string(),
+          mode: z.string().optional(),
+          value: z.string().optional(),
+        }),
+      ),
+    })
+    .optional(),
+  functionBody: z.string().optional(),
+  implementationMode: z.string().optional(),
+  prompt: z.string().optional(),
+  pipelineSteps: z.array(compactToolPipelineStepSchema).optional(),
+  executionMode: z.string().optional(),
+  headless: z.boolean().optional(),
+  contextAccess: z
+    .object({
+      enabled: z.boolean().optional(),
+      fields: z.array(z.string()).optional(),
+    })
+    .optional(),
+  storeAccess: z
+    .object({
+      enabled: z.boolean().optional(),
+      namespace: z.string().optional(),
+      operations: z.array(z.string()).optional(),
+    })
+    .optional(),
+  streamWriter: z.boolean().optional(),
+  errorHandling: z
+    .object({
+      enabled: z.boolean().optional(),
+      retryCount: z.number().optional(),
+      customErrorMessage: z.string().optional(),
+    })
+    .optional(),
+  testCases: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        kind: z.string().optional(),
+        description: z.string().optional(),
+        rawInputJson: z.string().optional(),
+        expectedOutput: z.string().optional(),
+        expectError: z.boolean().optional(),
+        lastStatus: z.string().optional(),
+        lastOutput: z.string().optional(),
+        lastError: z.string().optional(),
+        lastRunAt: z.string().optional(),
+      }),
+    )
+    .optional(),
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
+});
 
 export const toolDefinitionConvexValidator = zodToConvex(safeToolDefinitionSchema);
 

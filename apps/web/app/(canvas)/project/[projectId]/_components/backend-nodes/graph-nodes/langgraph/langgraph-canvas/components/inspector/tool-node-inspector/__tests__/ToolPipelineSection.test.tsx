@@ -1,17 +1,14 @@
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import type {
-  BackendEdge,
-  BackendNode,
-  ToolNodeData,
-} from "@workspace/canvas";
+import type { BackendEdge, BackendNode, ToolNodeData } from "@workspace/canvas";
 import { ToolAddStepToolbar } from "../ToolAddStepToolbar";
 import { ToolPipelineSection } from "../ToolPipelineSection";
+import { ToolTestCasesSection } from "../ToolTestCasesSection";
+import { ToolNodeInspector } from "../../ToolNodeInspector";
 import {
   ADDABLE_TOOL_STEP_TYPES,
   buildToolExtraSources,
-  resolveEffectiveToolMode,
 } from "../toolStepTypes";
 
 interface MockBackendCanvasSlice {
@@ -19,14 +16,24 @@ interface MockBackendCanvasSlice {
   edges: BackendEdge[];
 }
 
-// Mock heavy pipeline-step-editor / canvas store dependencies for isolated UI unit tests
+// Mock heavy store / sub-hooks not under test in unit isolation
 vi.mock("@/lib/stores/backendCanvasStore", () => ({
   useBackendCanvasStore: <TResult,>(
     selector: (state: MockBackendCanvasSlice) => TResult,
   ): TResult => selector({ nodes: [], edges: [] }),
 }));
 
-describe("toolStepTypes & ToolPipelineSection", () => {
+// StepCombobox pulls @base-ui/react which hits dual-React useContext mismatch under Vitest
+vi.mock(
+  "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/StepCombobox",
+  () => ({
+    StepCombobox: ({ placeholder }: { placeholder?: string }) => (
+      <div data-testid="step-combobox">{placeholder || "Select"}</div>
+    ),
+  }),
+);
+
+describe("toolStepTypes, ToolPipelineSection, ToolTestCasesSection & ToolNodeInspector", () => {
   it("builds Tool Input (input) as req_body extraSource from inputFields or inputSchema", () => {
     const sourcesFromFields = buildToolExtraSources(
       [{ id: "f1", name: "customer_id", type: "string", required: true }],
@@ -54,25 +61,7 @@ describe("toolStepTypes & ToolPipelineSection", () => {
     expect(sourcesFromJson[0]?.paths[0]?.path).toBe("searchQuery");
   });
 
-  it("defaults new inline tools to pipeline mode while preserving legacy code/prompt tools", () => {
-    const base: ToolNodeData = {
-      label: "Tool",
-      toolId: "tool_1",
-      name: "my_tool",
-      description: "",
-      source: "inline",
-    };
-
-    expect(resolveEffectiveToolMode(base)).toBe("pipeline");
-    expect(
-      resolveEffectiveToolMode({ ...base, functionBody: "return 42;" }),
-    ).toBe("code");
-    expect(
-      resolveEffectiveToolMode({ ...base, prompt: "Look up user" }),
-    ).toBe("natural_language");
-  });
-
-  it("renders ToolAddStepToolbar without Agent-only LLM or State Updates buttons", () => {
+  it("renders ToolAddStepToolbar with pipeline steps only (no Prompt/Code/Agent-only steps)", () => {
     const onAddStep = vi.fn();
     render(
       <ToolAddStepToolbar stepCount={0} steps={[]} onAddStep={onAddStep} />,
@@ -85,7 +74,7 @@ describe("toolStepTypes & ToolPipelineSection", () => {
     expect(screen.getByText("Service Call")).toBeDefined();
     expect(screen.getByText("Transformer")).toBeDefined();
     expect(screen.getByText("If / Else")).toBeDefined();
-    expect(screen.getByText("Custom Code")).toBeDefined();
+    expect(screen.queryByText("Custom Code")).toBeNull();
     expect(screen.queryByText("LLM Agent")).toBeNull();
     expect(screen.queryByText("State Updates")).toBeNull();
     expect(ADDABLE_TOOL_STEP_TYPES).toContain("db_operation");
@@ -94,16 +83,14 @@ describe("toolStepTypes & ToolPipelineSection", () => {
     expect(onAddStep).toHaveBeenCalledWith("db_operation");
   });
 
-  it("adds a pipeline step when clicking a step button inside ToolPipelineSection", () => {
+  it("always renders Pipeline Steps (no Code/Prompt toggle) and adds steps", () => {
     const onUpdateTool = vi.fn<(changes: Partial<ToolNodeData>) => void>();
-    const setBodyText = vi.fn<(val: string) => void>();
     const toolData: ToolNodeData = {
       label: "Order Tool",
       toolId: "tool_order",
       name: "order_tool",
       description: "Orders",
       source: "inline",
-      implementationMode: "pipeline",
       pipelineSteps: [],
     };
 
@@ -112,10 +99,11 @@ describe("toolStepTypes & ToolPipelineSection", () => {
         selectedToolData={toolData}
         onUpdateTool={onUpdateTool}
         stateChannels={[]}
-        bodyText=""
-        setBodyText={setBodyText}
       />,
     );
+
+    expect(screen.queryByText("Prompt")).toBeNull();
+    expect(screen.queryByText("Code")).toBeNull();
 
     fireEvent.click(screen.getByText("External API Call"));
 
@@ -124,5 +112,67 @@ describe("toolStepTypes & ToolPipelineSection", () => {
     expect(updateArg?.implementationMode).toBe("pipeline");
     expect(updateArg?.pipelineSteps).toHaveLength(1);
     expect(updateArg?.pipelineSteps?.[0]?.type).toBe("external_call");
+  });
+
+  it("renders sequential flow: Input Schema -> Pipeline Steps -> Output -> Test Cases", () => {
+    const onUpdateTool = vi.fn<(changes: Partial<ToolNodeData>) => void>();
+    const onDeleteTool = vi.fn<() => void>();
+    const toolData: ToolNodeData = {
+      label: "Order Tool",
+      toolId: "tool_order",
+      name: "order_tool",
+      description: "Orders",
+      source: "inline",
+      pipelineSteps: [],
+    };
+
+    const { container } = render(
+      <ToolNodeInspector
+        selectedToolData={toolData}
+        onDeleteTool={onDeleteTool}
+        onUpdateTool={onUpdateTool}
+        stateChannels={[]}
+      />,
+    );
+
+    const text = container.textContent || "";
+    const inputIdx = text.indexOf("Input Schema");
+    const pipelineIdx = text.indexOf("Pipeline Steps");
+    const outputIdx = text.indexOf("Output");
+    const testIdx = text.indexOf("Test Cases");
+
+    expect(inputIdx).toBeGreaterThan(-1);
+    expect(pipelineIdx).toBeGreaterThan(inputIdx);
+    expect(outputIdx).toBeGreaterThan(pipelineIdx);
+    expect(testIdx).toBeGreaterThan(outputIdx);
+  });
+
+  it("auto-generates and validates Tool test cases from inputFields", () => {
+    const onUpdateTool = vi.fn<(changes: Partial<ToolNodeData>) => void>();
+    const toolData: ToolNodeData = {
+      label: "Order Tool",
+      toolId: "tool_order",
+      name: "order_tool",
+      description: "Orders",
+      source: "inline",
+      inputFields: [
+        { id: "f1", name: "orderId", type: "string", required: true },
+      ],
+      pipelineSteps: [],
+    };
+
+    render(
+      <ToolTestCasesSection
+        selectedToolData={toolData}
+        onUpdateTool={onUpdateTool}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Auto-Generate"));
+    expect(onUpdateTool).toHaveBeenCalledTimes(1);
+    const updated = onUpdateTool.mock.calls[0]?.[0];
+    expect(updated?.testCases).toHaveLength(2);
+    expect(updated?.testCases?.[0]?.name).toContain("Happy Path");
+    expect(updated?.testCases?.[1]?.expectError).toBe(true);
   });
 });

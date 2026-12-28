@@ -10,6 +10,7 @@ import type {
   StateUpdateMode,
   LangGraphStateUpdateItem,
   ToolImplementationMode,
+  ToolTestCase,
 } from "./tools";
 import type { Parameter } from "../simulation";
 import type { PipelineStepInputBinding } from "../pipeline";
@@ -296,6 +297,8 @@ export interface ToolNodeData extends Record<string, unknown> {
     retryCount?: number;
     customErrorMessage?: string;
   };
+
+  testCases?: ToolTestCase[];
 
   onDeleteTool?: () => void;
   onOpenInspector?: () => void;

@@ -54,6 +54,20 @@ export const toolPipelineStepSchema = z.union([
   langGraphExtraToolStepSchema,
 ]);
 
+export const toolTestCaseSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: z.enum(["auto", "manual"]).optional(),
+  description: z.string().optional(),
+  rawInputJson: z.string().optional(),
+  expectedOutput: z.string().optional(),
+  expectError: z.boolean().optional(),
+  lastStatus: z.enum(["passed", "failed"]).optional(),
+  lastOutput: z.string().optional(),
+  lastError: z.string().optional(),
+  lastRunAt: z.string().optional(),
+});
+
 export const toolDefinitionSchema = z.object({
   id: z.string().optional(),
   toolId: z.string().optional(),
@@ -111,6 +125,7 @@ export const toolDefinitionSchema = z.object({
       customErrorMessage: z.string().optional(),
     })
     .optional(),
+  testCases: z.array(toolTestCaseSchema).optional(),
   position: z.object({ x: z.number(), y: z.number() }).optional(),
 });
 export type ToolDefinition = z.infer<typeof toolDefinitionSchema>;

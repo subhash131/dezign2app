@@ -261,6 +261,7 @@ export function buildGraphData({
       storeAccess: n.data.storeAccess,
       streamWriter: n.data.streamWriter,
       errorHandling: n.data.errorHandling,
+      testCases: n.data.testCases,
       position: n.position,
     }));
 
