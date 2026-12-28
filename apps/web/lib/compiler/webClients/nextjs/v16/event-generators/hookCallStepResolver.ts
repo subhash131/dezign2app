@@ -109,6 +109,34 @@ function inferHookSetterValueType(
   return "string | number | boolean | null | undefined";
 }
 
+function collectAllHookCallStepsRecursive(
+  actionSteps?: FrontendActionStepDraft[],
+): FrontendActionStepDraft[] {
+  if (!Array.isArray(actionSteps)) return [];
+  const collected: FrontendActionStepDraft[] = [];
+  const visit = (steps?: FrontendActionStepDraft[]) => {
+    if (!Array.isArray(steps)) return;
+    for (const step of steps) {
+      if (step.type === "hook_call") {
+        collected.push(step);
+      }
+      if (step.enableOnExecuting) visit(step.onExecutingSteps);
+      if (step.enableOnSuccess) visit(step.onSuccessSteps);
+      if (step.enableOnError) visit(step.onErrorSteps);
+      visit(step.thenSteps);
+      visit(step.elseSteps);
+      visit(step.trySteps);
+      visit(step.catchSteps);
+      visit(step.loopSteps);
+      for (const branch of step.parallelBranches || []) {
+        visit(branch.steps);
+      }
+    }
+  };
+  visit(actionSteps);
+  return collected;
+}
+
 export function collectHookCallCallbacks(
   actionSteps?: FrontendActionStepDraft[],
   setterValueTypes?: HookSetterValueTypeMap,
@@ -116,7 +144,7 @@ export function collectHookCallCallbacks(
   const seen = new Set<string>();
   const result: HookCallCallbackDescriptor[] = [];
 
-  for (const step of filterHookCallSteps(actionSteps)) {
+  for (const step of collectAllHookCallStepsRecursive(actionSteps)) {
     const { key, mode } = resolveHookCallCallbackKey(step);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -388,7 +416,7 @@ export function resolveHookCallRequirements(
     }
   };
 
-  for (const step of filterHookCallSteps(actionSteps)) {
+  for (const step of collectAllHookCallStepsRecursive(actionSteps)) {
     inspect(step.hookValueSource);
     for (const b of step.hookBindings || []) {
       inspect(b.source);

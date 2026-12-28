@@ -1,6 +1,7 @@
 import type { PageInfo } from "../types";
 import type { UIEventItem } from "@workspace/canvas/types";
 import { resolveEventTiming, toTimingRefKey } from "../eventTiming";
+import { toStoreBaseName, toStoreHookName } from "../storeGenerators";
 
 export interface LifecycleActionMeta {
   action: UIEventItem;
@@ -88,9 +89,9 @@ export function generateStateWatcherEffects(effectActions: LifecycleActionMeta[]
       if (mappings && mappings.length > 0) {
         mappings.forEach((m) => {
           if (m.source === "store" && m.storeName) {
-            const clean = m.storeName.replace(/Store$/i, "");
-            const hookName = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
-            const varIdentifier = `${clean.toLowerCase()}${m.variableName.charAt(0).toUpperCase() + m.variableName.slice(1)}`;
+            const clean = toStoreBaseName(m.storeName);
+            const hookName = toStoreHookName(m.storeName);
+            const varIdentifier = `${clean.charAt(0).toLowerCase()}${clean.slice(1)}${m.variableName.charAt(0).toUpperCase() + m.variableName.slice(1)}`;
             storeSelectors.push(`  const ${varIdentifier} = ${hookName}((s) => s.${m.variableName});`);
             deps.push(varIdentifier);
           } else if (m.source === "param") {

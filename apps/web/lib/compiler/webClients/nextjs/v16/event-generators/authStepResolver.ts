@@ -6,6 +6,11 @@ import {
 } from "./transformerStepResolver";
 import { renderWebSocketEmitInvocation } from "./webSocketEmitStepResolver";
 import { renderWebRtcEmitInvocation } from "./webRtcEmitStepResolver";
+import {
+  renderHookCallInvocation,
+  type HookSetterValueTypeMap,
+} from "./hookCallStepResolver";
+import { toStoreBaseName } from "../storeGenerators";
 
 export interface PartitionedAuthSteps {
   preAuthSteps: FrontendActionStepDraft[];
@@ -119,7 +124,7 @@ export function resolveAuthStepRequirements(steps: FrontendActionStepDraft[]): {
   const collectSourceReqs = (src?: FrontendActionStepDraft["authEmailSource"]) => {
     if (!src) return;
     if (src.kind === "state_var" && src.storeName) {
-      storeNames.add(src.storeName.replace(/Store$/i, ""));
+      storeNames.add(toStoreBaseName(src.storeName));
     } else if (src.kind === "route_param") {
       needsUseParams = true;
     } else if (src.kind === "query_param") {
@@ -172,6 +177,7 @@ export interface AuthStepRenderContext {
   payloadVar?: string;
   resDataVar?: string;
   indent?: string;
+  hookSetterTypes?: HookSetterValueTypeMap;
 }
 
 export function renderChildActionStep(
@@ -181,6 +187,7 @@ export function renderChildActionStep(
   indent: string,
   parentOutputVar: string,
   isErrorBranch: boolean,
+  hookSetterTypes?: HookSetterValueTypeMap,
 ): string {
   switch (child.type) {
     case "navigation": {
@@ -274,42 +281,13 @@ export function renderChildActionStep(
     }
 
     case "hook_call": {
-      const hookName = toVarName(child.hookName?.trim() || "hook");
-      const mode = child.hookCallMode || "call";
-      if (mode === "setter") {
-        const setter = toVarName(
-          child.hookSetterName?.trim() ||
-          `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`,
-        );
-        const valExpr = child.hookValueSource
-          ? resolveFieldSourceExpression(child.hookValueSource, ctx)
-          : "undefined";
-        return `${indent}${setter}(${valExpr});\n`;
-      }
-      if (mode === "dispatch") {
-        const actionType = JSON.stringify(child.hookActionName?.trim() || "ACTION");
-        const payloadExpr = child.hookValueSource
-          ? resolveFieldSourceExpression(child.hookValueSource, ctx)
-          : "";
-        return payloadExpr && payloadExpr !== '""'
-          ? `${indent}dispatch({ type: ${actionType}, payload: ${payloadExpr} });\n`
-          : `${indent}dispatch({ type: ${actionType} });\n`;
-      }
-      const args = (child.hookBindings || [])
-        .map((b) =>
-          b.source
-            ? resolveFieldSourceExpression(b.source, ctx)
-            : "undefined",
-        )
-        .join(", ");
-      const outVar = child.outputVariable?.trim()
-        ? toVarName(child.outputVariable.trim())
-        : "";
-      if (outVar) {
-        stepOutputMap.set(child.id, outVar);
-        return `${indent}const ${outVar} = ${hookName}(${args});\n`;
-      }
-      return `${indent}${hookName}(${args});\n`;
+      return renderHookCallInvocation(
+        child,
+        stepOutputMap,
+        ctx,
+        indent,
+        hookSetterTypes,
+      );
     }
 
     default:
@@ -324,9 +302,20 @@ export function renderChildActionStepList(
   indent: string,
   parentOutputVar: string,
   isErrorBranch: boolean,
+  hookSetterTypes?: HookSetterValueTypeMap,
 ): string {
   return steps
-    .map((s) => renderChildActionStep(s, stepOutputMap, ctx, indent, parentOutputVar, isErrorBranch))
+    .map((s) =>
+      renderChildActionStep(
+        s,
+        stepOutputMap,
+        ctx,
+        indent,
+        parentOutputVar,
+        isErrorBranch,
+        hookSetterTypes,
+      ),
+    )
     .join("");
 }
 
@@ -449,6 +438,7 @@ export function renderAuthStep(
         indent,
         outputVar,
         false,
+        ctx.hookSetterTypes,
       )
     : "";
 
@@ -465,6 +455,7 @@ export function renderAuthStep(
         `${indent}  `,
         outputVar,
         true,
+        ctx.hookSetterTypes,
       );
       branchCode += `${indent}if (${outputVar}?.error) {\n${errorChildCode}${indent}  return;\n${indent}}\n`;
     }
@@ -477,6 +468,7 @@ export function renderAuthStep(
         `${indent}  `,
         outputVar,
         false,
+        ctx.hookSetterTypes,
       );
       if (hasErrorBranch) {
         branchCode += `${indent}else {\n${successChildCode}${indent}}\n`;
@@ -513,6 +505,7 @@ export function renderApiCallExecutingSteps(
     indent,
     "result",
     false,
+    ctx.hookSetterTypes,
   );
 }
 
@@ -545,6 +538,7 @@ export function renderApiCallOutcomeBranches(
       `${indent}  `,
       "result",
       true,
+      ctx.hookSetterTypes,
     );
     branchCode += `${indent}if (${errorCond}) {\n${errorChildCode}${indent}  return resData;\n${indent}}\n`;
   }
@@ -557,6 +551,7 @@ export function renderApiCallOutcomeBranches(
       `${indent}  `,
       "result",
       false,
+      ctx.hookSetterTypes,
     );
     if (hasErrorBranch) {
       branchCode += `${indent}else {\n${successChildCode}${indent}}\n`;

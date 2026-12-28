@@ -6,6 +6,7 @@ import {
   EventHandlerConfig,
 } from "@workspace/canvas/types";
 import { ResolvedEventParameters, type SecondaryApiCallMeta } from "../types";
+import { toStoreBaseName, toStoreHookName } from "../../storeGenerators";
 import {
   buildFallbackResponseTypeDecl,
   generateStoreUpdatesCode,
@@ -221,6 +222,7 @@ export function generateInteractiveFormEventTemplate({
   const preAuthCode = renderAuthStepList(preAuthSteps, stepOutputMap, {
     hasTriggerResult: false,
     payloadVar: "bodyFields",
+    hookSetterTypes,
   });
   const preStepsCode = renderTransformerInvocationList(preSteps, stepOutputMap, {
     hasTriggerResult: false,
@@ -251,6 +253,7 @@ export function generateInteractiveFormEventTemplate({
     hasTriggerResult: hasApiUrl,
     resDataVar: hasApiUrl ? "resData" : undefined,
     payloadVar: "bodyFields",
+    hookSetterTypes,
   });
   const postStepsCode = renderTransformerInvocationList(postSteps, stepOutputMap, {
     hasTriggerResult: hasApiUrl,
@@ -349,17 +352,17 @@ export function generateInteractiveFormEventTemplate({
   const uniqueStoreNames = Array.from(
     new Set([
       ...bindings
-        .map((b) => b.storeName?.replace(/Store$/i, ""))
+        .map((b) => (b.storeName ? toStoreBaseName(b.storeName) : undefined))
         .filter((n): n is string => Boolean(n)),
-      ...transImports.uniqueStoreNames,
-      ...wsEmitImports.uniqueStoreNames,
-      ...rtcEmitImports.uniqueStoreNames,
-      ...authReqs.storeNames,
-      ...apiBranchReqs.storeNames,
-      ...navResult.storeNames,
-      ...apiBindings.storeNames,
-      ...hookReqs.storeNames,
-      ...secondaryApiResult.storeNames,
+      ...transImports.uniqueStoreNames.map(toStoreBaseName),
+      ...wsEmitImports.uniqueStoreNames.map(toStoreBaseName),
+      ...rtcEmitImports.uniqueStoreNames.map(toStoreBaseName),
+      ...authReqs.storeNames.map(toStoreBaseName),
+      ...apiBranchReqs.storeNames.map(toStoreBaseName),
+      ...navResult.storeNames.map(toStoreBaseName),
+      ...apiBindings.storeNames.map(toStoreBaseName),
+      ...hookReqs.storeNames.map(toStoreBaseName),
+      ...secondaryApiResult.storeNames.map(toStoreBaseName),
     ]),
   );
 
@@ -367,7 +370,7 @@ export function generateInteractiveFormEventTemplate({
     uniqueStoreNames.length > 0
       ? uniqueStoreNames
           .map((raw) => {
-            const hook = `use${raw.charAt(0).toUpperCase() + raw.slice(1)}Store`;
+            const hook = toStoreHookName(raw);
             return `import { ${hook} } from "@/lib/stores";`;
           })
           .join("\n") + "\n"
@@ -429,6 +432,7 @@ export function generateInteractiveFormEventTemplate({
     ? renderApiCallExecutingSteps(apiStep, stepOutputMap, {
         hasTriggerResult: false,
         payloadVar: "bodyFields",
+        hookSetterTypes,
       }, "  ")
     : "";
   const apiOutcomeCode = hasApiUrl
@@ -436,6 +440,7 @@ export function generateInteractiveFormEventTemplate({
         hasTriggerResult: true,
         resDataVar: "resData",
         payloadVar: "bodyFields",
+        hookSetterTypes,
       }, "  ")
     : "";
 

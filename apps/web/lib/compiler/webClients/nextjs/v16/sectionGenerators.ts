@@ -11,6 +11,7 @@ import {
   injectExtraPropsIntoSubTag,
 } from "./extraPropsHelper";
 import { createEventTimingEmitter, resolveEventTiming } from "./eventTiming";
+import { toStoreBaseName, toStoreHookName } from "./storeGenerators";
 
 const getHookCtxProp = (actionSteps?: Parameters<typeof collectHookCallCallbacks>[0]): string => {
   const keys = collectHookCallCallbacks(actionSteps).map((c) => c.key);
@@ -531,15 +532,14 @@ export function generateSectionComponent(
 
   const storeImports = uniqueStoreNames
     .map((sName) => {
-      const clean = sName.replace(/Store$/i, "");
-      const hookName = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
+      const hookName = toStoreHookName(sName);
       return `import { ${hookName} } from "@/lib/stores";`;
     })
     .join("\n");
 
   const actionStoreHookCalls = Array.from(new Set(actionStoreNames)).map((sName) => {
-    const clean = sName.replace(/Store$/i, "");
-    const hookName = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
+    const clean = toStoreBaseName(sName);
+    const hookName = toStoreHookName(sName);
     return `  const ${toCamelCase(clean)}Store = ${hookName}();`;
   });
 
@@ -558,8 +558,7 @@ export function generateSectionComponent(
         !declaredVars.has(cleanVar)
       ) {
         declaredVars.add(cleanVar);
-        const cleanStore = props.disabledStoreName.replace(/Store$/i, "");
-        const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+        const hookName = toStoreHookName(props.disabledStoreName);
         guardHookCalls.push(`  const ${cleanVar} = ${hookName}((s) => s.${cleanVar});`);
       }
     }
@@ -571,8 +570,7 @@ export function generateSectionComponent(
         !declaredVars.has(cleanVar)
       ) {
         declaredVars.add(cleanVar);
-        const cleanStore = props.readOnlyStoreName.replace(/Store$/i, "");
-        const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+        const hookName = toStoreHookName(props.readOnlyStoreName);
         guardHookCalls.push(`  const ${cleanVar} = ${hookName}((s) => s.${cleanVar});`);
       }
     }
@@ -586,8 +584,7 @@ export function generateSectionComponent(
       const storeName = cfg.copyStoreName || st.storeName;
       if (storeName && !declaredVars.has(cleanVar)) {
         declaredVars.add(cleanVar);
-        const cleanStore = storeName.replace(/Store$/i, "");
-        const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+        const hookName = toStoreHookName(storeName);
         guardHookCalls.push(`  const ${cleanVar} = ${hookName}((s) => s.${cfg.copyStoreVar});`);
       }
     }
@@ -599,8 +596,7 @@ export function generateSectionComponent(
       const storeName = cfg.labelStoreName || st.storeName;
       if (storeName && !declaredVars.has(cleanVar)) {
         declaredVars.add(cleanVar);
-        const cleanStore = storeName.replace(/Store$/i, "");
-        const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+        const hookName = toStoreHookName(storeName);
         guardHookCalls.push(`  const ${cleanVar} = ${hookName}((s) => s.${cfg.labelStoreVar});`);
       }
     }
@@ -652,8 +648,7 @@ export function generateSectionComponent(
     }
 
     if (st.storeName) {
-      const clean = st.storeName.replace(/Store$/i, "");
-      const hookName = `use${clean.charAt(0).toUpperCase() + clean.slice(1)}Store`;
+      const hookName = toStoreHookName(st.storeName);
       const lines: string[] = [];
 
       if (!declaredVars.has(varName)) {
@@ -791,8 +786,7 @@ export function generateSectionComponent(
         declaredVars.add(cleanVar);
         if (isInteractive) declaredSetters.add(setterName);
       } else if (storeName) {
-        const cleanStore = storeName.replace(/Store$/i, "");
-        const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+        const hookName = toStoreHookName(storeName);
         if (!declaredVars.has(cleanVar)) {
           declaredVars.add(cleanVar);
           componentHookCalls.push(`  const ${cleanVar} = ${hookName}((s) => s.${item.valueStateName});`);
@@ -834,8 +828,7 @@ export function generateSectionComponent(
       } else if (!declaredVars.has(cleanVar)) {
         declaredVars.add(cleanVar);
         if (storeName) {
-          const cleanStore = storeName.replace(/Store$/i, "");
-          const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+          const hookName = toStoreHookName(storeName);
           componentHookCalls.push(`  const ${cleanVar} = ${hookName}((s) => s.${item.disabledStateName});`);
         } else {
           needsExtraUseState = true;
@@ -859,8 +852,7 @@ export function generateSectionComponent(
       } else if (!declaredVars.has(cleanVar)) {
         declaredVars.add(cleanVar);
         if (storeName) {
-          const cleanStore = storeName.replace(/Store$/i, "");
-          const hookName = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+          const hookName = toStoreHookName(storeName);
           componentHookCalls.push(`  const ${cleanVar} = ${hookName}((s) => s.${item.loadingStateName});`);
         } else {
           needsExtraUseState = true;

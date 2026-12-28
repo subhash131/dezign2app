@@ -257,7 +257,7 @@ export function buildComponentSharedAttrs(
   );
   const clickAttr =
     hasAction && ctx.needsController
-      ? ` onClick={(e) => void ctrl.actions.on_${safeId}(e)}`
+      ? ` onClick={() => void ctrl.actions.on_${safeId}()}`
       : "";
 
   const extraProps = item.propMappings?.extraProps || {};

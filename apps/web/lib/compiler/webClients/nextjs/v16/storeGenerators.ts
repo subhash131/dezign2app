@@ -20,6 +20,15 @@ export function toPascalCase(str: string): string {
   return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
 
+export function toStoreBaseName(raw: string): string {
+  const cleaned = raw.trim().replace(/\s*Store$/i, "");
+  return toPascalCase(cleaned || "App");
+}
+
+export function toStoreHookName(raw: string): string {
+  return `use${toStoreBaseName(raw)}Store`;
+}
+
 function toCamelCase(str: string): string {
   const clean = str.trim();
   if (!clean) return "app";
@@ -1272,19 +1281,27 @@ export function generateZustandStores(
         // Also export singular & plural alias variations so UI actions/components referencing
         // either singular or plural (e.g. useConversationStore vs useConversationsStore) resolve cleanly
         const rawBase = baseName.replace(/Store$/i, "");
-        const singularRaw = toPascalCase(toSingular(rawBase));
-        const pluralRaw = toPascalCase(toPlural(rawBase));
-
-        const singularHook = `use${singularRaw}Store`;
-        const pluralHook = `use${pluralRaw}Store`;
-
-        if (singularHook !== hookName && !seenExportedHookNames.has(singularHook)) {
-          seenExportedHookNames.add(singularHook);
-          globalExportStatements.push(`export { ${hookName} as ${singularHook} } from "./${hookName}";`);
+        const candidateBases = [rawBase];
+        const strippedUseBase = rawBase.replace(/^Use(?=[A-Z])/, "");
+        if (strippedUseBase && strippedUseBase !== rawBase) {
+          candidateBases.push(strippedUseBase);
         }
-        if (pluralHook !== hookName && pluralHook !== singularHook && !seenExportedHookNames.has(pluralHook)) {
-          seenExportedHookNames.add(pluralHook);
-          globalExportStatements.push(`export { ${hookName} as ${pluralHook} } from "./${hookName}";`);
+
+        for (const base of candidateBases) {
+          const singularRaw = toPascalCase(toSingular(base));
+          const pluralRaw = toPascalCase(toPlural(base));
+
+          const singularHook = `use${singularRaw}Store`;
+          const pluralHook = `use${pluralRaw}Store`;
+
+          if (singularHook !== hookName && !seenExportedHookNames.has(singularHook)) {
+            seenExportedHookNames.add(singularHook);
+            globalExportStatements.push(`export { ${hookName} as ${singularHook} } from "./${hookName}";`);
+          }
+          if (pluralHook !== hookName && pluralHook !== singularHook && !seenExportedHookNames.has(pluralHook)) {
+            seenExportedHookNames.add(pluralHook);
+            globalExportStatements.push(`export { ${hookName} as ${pluralHook} } from "./${hookName}";`);
+          }
         }
       }
     }

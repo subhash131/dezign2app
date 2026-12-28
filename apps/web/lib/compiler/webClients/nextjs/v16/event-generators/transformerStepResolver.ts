@@ -5,6 +5,7 @@ import type {
   NavigationQueryParamBinding,
 } from "@workspace/canvas";
 import { toVarName } from "../../../../utils";
+import { toStoreBaseName, toStoreHookName } from "../storeGenerators";
 
 export interface TransformerResolvedImports {
   importStatements: string[];
@@ -274,7 +275,7 @@ export function resolveTransformerImports(
   const collectSourceDeps = (src?: FrontendFieldSource) => {
     if (!src) return;
     if (src.kind === "state_var" && src.storeName) {
-      storeNames.add(src.storeName.replace(/Store$/i, ""));
+      storeNames.add(toStoreBaseName(src.storeName));
     } else if (src.kind === "route_param") {
       needsUseParams = true;
     } else if (src.kind === "query_param") {
@@ -364,8 +365,7 @@ export function resolveFieldSourceExpression(
       return JSON.stringify(source.value ?? "");
     case "state_var": {
       if (source.storeName) {
-        const cleanStore = source.storeName.replace(/Store$/i, "");
-        const hook = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+        const hook = toStoreHookName(source.storeName);
         const key = source.stateKey || source.fieldPath || "";
         return `${hook}.getState().${key}`;
       }
@@ -810,8 +810,8 @@ export function renderActionStepNavigation(
       expr = resolvePrevResponseNavExpr(src, param, stepOutputMap, ctx);
     } else if (src.kind === "state_var") {
       if (src.storeName) {
-        const cleanStore = src.storeName.replace(/Store$/i, "");
-        const hook = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+        const cleanStore = toStoreBaseName(src.storeName);
+        const hook = toStoreHookName(src.storeName);
         storeNames.add(cleanStore);
         const field = src.stateKey || src.fieldPath || param;
         expr = `String(${hook}.getState().${field} ?? "")`;
@@ -849,8 +849,8 @@ export function renderActionStepNavigation(
     } else if (src.kind === "prev_response") {
       valExpr = resolvePrevResponseNavExpr(src, q.key, stepOutputMap, ctx);
     } else if (src.kind === "state_var" && src.storeName) {
-      const cleanStore = src.storeName.replace(/Store$/i, "");
-      const hook = `use${cleanStore.charAt(0).toUpperCase() + cleanStore.slice(1)}Store`;
+      const cleanStore = toStoreBaseName(src.storeName);
+      const hook = toStoreHookName(src.storeName);
       storeNames.add(cleanStore);
       valExpr = `String(${hook}.getState().${src.stateKey || q.key} ?? "")`;
     } else if (src.kind === "route_param") {
@@ -976,7 +976,7 @@ export function resolveApiRequestBindings(
 
     if (src.kind === "state_var") {
       if (src.storeName) {
-        storeNames.add(src.storeName.replace(/Store$/i, ""));
+        storeNames.add(toStoreBaseName(src.storeName));
       } else {
         needsBodyFields = true;
       }
