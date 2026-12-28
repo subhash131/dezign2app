@@ -40,6 +40,7 @@ import {
   DropdownMenuTrigger,
 } from "@workspace/ui/components/dropdown-menu";
 import { getSuggestedReducerCodeForChannelType } from "../components/inspector/state-inspector/constants";
+import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasStateNode = ({
   data,
@@ -127,48 +128,44 @@ export const LangGraphCanvasStateNode = ({
   };
 
   return (
-    <div
-      className={`rounded-xl bg-card/95 backdrop-blur-md border-2 border-[#006ddd]/60 w-[300px] p-3 flex flex-col gap-2 transition-all duration-200 shadow-xl relative ${
-        selected
-          ? "ring-4 ring-[#006ddd]/20 shadow-[#006ddd]/10 scale-105 border-[#006ddd]"
-          : "hover:border-[#006ddd]/90"
-      }`}
+    <StudioNodeCard
+      accent="blue"
+      selected={selected}
+      className="w-[300px]"
       onClick={() => {
         data.onOpenStateTab?.();
       }}
     >
       {/* Node Header */}
-      <div className="flex items-center justify-between border-b border-border/50 pb-2">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-[#006ddd]/10 text-[#006ddd] border border-[#006ddd]/20">
-            <Database className="w-4 h-4" />
-          </div>
-          <div className="flex flex-col">
-            <span className="font-bold text-xs text-foreground tracking-wide">
-              {data.label || "Global Graph State"}
-            </span>
-            <span className="text-[9px] font-mono text-muted-foreground">
-              {channels.length} state fields
-            </span>
-          </div>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-5 px-1.5 text-[9px] uppercase font-mono font-extrabold bg-[#006ddd]/10 hover:bg-[#006ddd]/20 text-[#006ddd] border-[#006ddd]/20 cursor-pointer"
-          onClick={(e) => {
-            e.stopPropagation();
-            data.onOpenStateTab?.();
-          }}
-          title="Open State Schema in Inspector"
-        >
-          State Schema
-        </Button>
-      </div>
+      <StudioNodeHeader
+        accent="blue"
+        icon={Database}
+        eyebrow="Global State"
+        label={data.label || "Global Graph State"}
+        badges={
+          <span className="text-[8px] font-mono px-1.5 py-0.2 rounded font-semibold uppercase bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/25">
+            {channels.length} {channels.length === 1 ? "field" : "fields"}
+          </span>
+        }
+        rightElement={
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-6 px-2 text-[9px] uppercase font-mono font-bold bg-blue-500/10 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400 border-blue-500/30 cursor-pointer"
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onOpenStateTab?.();
+            }}
+            title="Open State Schema in Inspector"
+          >
+            State Schema
+          </Button>
+        }
+      />
 
       {/* State Fields List */}
-      <div className="flex flex-col gap-1.5 nodrag">
-        <div className="flex items-center justify-between text-[10px] font-bold text-muted-foreground uppercase tracking-wider px-1.5 py-0.5 bg-secondary/30 rounded border border-border/30 group">
+      <div className="flex flex-col nodrag">
+        <div className="flex items-center justify-between text-[10px] font-bold text-muted-foreground uppercase tracking-wider px-3 py-1.5 bg-secondary/20 border-b border-border/40 group">
           <span>State Fields</span>
           <Button
             variant="ghost"
@@ -181,7 +178,7 @@ export const LangGraphCanvasStateNode = ({
           </Button>
         </div>
 
-        <div className="max-h-[260px] overflow-y-auto pr-0.5 flex flex-col gap-1.5">
+        <div className="max-h-[260px] overflow-y-auto p-2.5 flex flex-col gap-1.5">
           {channels.length === 0 ? (
             <div className="text-[10px] text-muted-foreground italic text-center py-2">
               No state fields. Click + to add.
@@ -194,7 +191,7 @@ export const LangGraphCanvasStateNode = ({
                 return (
                   <div
                     key={idx}
-                    className="flex flex-col gap-2 p-2.5 rounded-lg bg-secondary/80 border border-[#006ddd]/50 shadow-md nodrag"
+                    className="flex flex-col gap-2 p-2.5 rounded-lg bg-secondary/60 border border-blue-500/40 shadow-sm nodrag"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <div className="flex items-center gap-1.5">
@@ -215,7 +212,7 @@ export const LangGraphCanvasStateNode = ({
                       <Button
                         size="icon"
                         variant="default"
-                        className="h-7 w-7 bg-[#006ddd] hover:bg-[#006ddd]/90 text-white shrink-0"
+                        className="h-7 w-7 bg-blue-600 hover:bg-blue-700 text-white shrink-0"
                         onClick={() => setEditingIdx(null)}
                         title="Done editing"
                       >
@@ -308,14 +305,14 @@ export const LangGraphCanvasStateNode = ({
                           <SelectItem value="object">object (generic)</SelectItem>
                           {availableCustomTypes.length > 0 && (
                             <>
-                              <div className="px-2 py-1 text-[10px] uppercase font-bold text-cyan-400 bg-cyan-500/10 rounded-sm my-1 flex items-center gap-1 font-mono">
+                              <div className="px-2 py-1 text-[10px] uppercase font-bold text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 rounded-sm my-1 flex items-center gap-1 font-mono">
                                 <Braces className="w-3 h-3" /> Custom Types
                               </div>
                               {availableCustomTypes.map((t) => (
                                 <SelectItem
                                   key={t.id}
                                   value={`custom:${t.id}`}
-                                  className="text-xs font-mono text-cyan-300"
+                                  className="text-xs font-mono text-cyan-600 dark:text-cyan-300"
                                 >
                                   {t.name} ({t.kind})
                                 </SelectItem>
@@ -355,14 +352,14 @@ export const LangGraphCanvasStateNode = ({
                     }
                   >
                     {isBuiltin && (
-                      <Lock className="w-2.5 h-2.5 text-blue-400 shrink-0" />
+                      <Lock className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
                     )}
                     <span
                       className={`font-bold truncate ${
                         isBuiltin
-                          ? "text-blue-300"
+                          ? "text-blue-600 dark:text-blue-300"
                           : !ch.key
-                            ? "text-amber-500 italic max-w-[95px]"
+                            ? "text-amber-600 dark:text-amber-500 italic max-w-[95px]"
                             : "text-foreground max-w-[95px]"
                       }`}
                     >
@@ -371,7 +368,7 @@ export const LangGraphCanvasStateNode = ({
                     {ch.customTypeName ? (
                       <Badge
                         variant="outline"
-                        className="text-[9px] px-1 py-0 h-4 border-cyan-500/40 bg-cyan-500/10 text-cyan-400 font-mono font-normal shrink-0 flex items-center gap-1"
+                        className="text-[9px] px-1 py-0 h-4 border-cyan-500/40 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 font-mono font-normal shrink-0 flex items-center gap-1"
                       >
                         <Braces className="w-2.5 h-2.5" />
                         {ch.customTypeName}
@@ -387,7 +384,7 @@ export const LangGraphCanvasStateNode = ({
                     {isBuiltin && (
                       <Badge
                         variant="outline"
-                        className="text-[8px] px-1 py-0 h-3.5 border-blue-500/30 text-blue-400 font-mono font-normal shrink-0"
+                        className="text-[8px] px-1 py-0 h-3.5 border-blue-500/30 text-blue-600 dark:text-blue-400 font-mono font-normal shrink-0"
                       >
                         chat history
                       </Badge>
@@ -395,7 +392,7 @@ export const LangGraphCanvasStateNode = ({
                     {ch.key === "message" && (
                       <Badge
                         variant="outline"
-                        className="text-[8px] px-1 py-0 h-3.5 border-amber-500/30 text-amber-400 font-mono font-normal shrink-0"
+                        className="text-[8px] px-1 py-0 h-3.5 border-amber-500/30 text-amber-600 dark:text-amber-400 font-mono font-normal shrink-0"
                         title="Current turn prompt only (replace reducer)"
                       >
                         prompt turn
@@ -494,6 +491,6 @@ export const LangGraphCanvasStateNode = ({
       </div>
 
 
-    </div>
+    </StudioNodeCard>
   );
 };

@@ -5,7 +5,13 @@ import {
   Position,
   useReactFlow,
 } from "@xyflow/react";
-import { Trash, Link2, Shuffle, AlertCircle } from "lucide-react";
+import { Link2, Shuffle, AlertCircle } from "lucide-react";
+import {
+  CANVAS_HANDLE_CLASS,
+  CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+} from "@workspace/canvas/constants";
+import { cn } from "@workspace/ui/lib/utils";
+import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 import {
   Select,
   SelectContent,
@@ -80,88 +86,52 @@ export const LangGraphCanvasTransformerRefNode = ({
   };
 
   return (
-    <div
-      className={`rounded-xl bg-card border-2 min-w-[240px] max-w-[320px] flex flex-col transition-all duration-200 shadow-md relative group ${
-        selected
-          ? "border-purple-500 ring-2 ring-purple-500/20 shadow-purple-500/10"
-          : "border-border hover:border-purple-500/40 hover:shadow-purple-500/5"
-      }`}
+    <StudioNodeCard
+      accent="purple"
+      selected={selected}
+      className="min-w-[240px] max-w-[320px]"
     >
       <Handle
         type="source"
         position={Position.Right}
         id={HANDLE_TRANSFORMER_OUT}
-        className="!bg-purple-500 !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-right-[7px] z-10"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+          "!bg-purple-500 !border-2 !border-background hover:!scale-125 transition-transform z-10",
+        )}
         title="Connect to Agent Node or Step (transformer_in)"
       />
 
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 p-3 border-b border-border/50 bg-purple-500/10 text-purple-700 dark:text-purple-400 rounded-t-xl">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <div className="p-1 rounded-md border border-purple-500/30 bg-purple-500/15 text-purple-400 shrink-0">
-            <Shuffle className="w-3.5 h-3.5" />
-          </div>
-          <div className="flex flex-col min-w-0 flex-1">
-            {isEditingName ? (
-              <div
-                className="nodrag"
-                onClick={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-              >
-                <LocalInput
-                  autoFocus
-                  className="h-6 text-xs bg-background p-1 font-bold font-mono text-purple-400 flex-1 nodrag"
-                  value={nameValue}
-                  onChange={(e) => setNameValue(e.target.value)}
-                  onBlur={handleNameSave}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Enter") handleNameSave();
-                    if (e.key === "Escape") {
-                      setNameValue(data.label || "Transformer Ref");
-                      setIsEditingName(false);
-                    }
-                  }}
-                />
-              </div>
-            ) : (
-              <span
-                className="font-bold text-sm text-foreground truncate max-w-[130px] font-mono cursor-pointer hover:text-purple-400 transition-colors nodrag flex items-center gap-1 group/title"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsEditingName(true);
-                }}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  setIsEditingName(true);
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-                title="Click to rename reference"
-              >
-                <span className="truncate">{data.label || "Transformer Ref"}</span>
-              </span>
-            )}
-            <span className="text-[9px] font-mono text-muted-foreground truncate opacity-70 flex items-center gap-1">
-              <Link2 className="w-2.5 h-2.5" /> Reusable Reference
-            </span>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-all opacity-0 group-hover:opacity-100 nodrag cursor-pointer"
-          onClick={(e) => {
-            e.stopPropagation();
-            handleDelete();
-          }}
-          title="Delete Reference"
-        >
-          <Trash className="w-3.5 h-3.5" />
-        </button>
-      </div>
+      <StudioNodeHeader
+        accent="purple"
+        icon={Shuffle}
+        eyebrow="Transformer Ref"
+        label={data.label || "Transformer Ref"}
+        subtitle={
+          <span className="flex items-center gap-1">
+            <Link2 className="w-2.5 h-2.5" /> Reusable Reference
+          </span>
+        }
+        badges={
+          <span className="px-1.5 py-0.2 rounded bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/25 text-[8px] font-mono uppercase font-semibold">
+            REF
+          </span>
+        }
+        monoLabel
+        isEditing={isEditingName}
+        editValue={nameValue}
+        onEditValueChange={setNameValue}
+        onStartEdit={() => setIsEditingName(true)}
+        onSaveEdit={handleNameSave}
+        onCancelEdit={() => {
+          setNameValue(data.label || "Transformer Ref");
+          setIsEditingName(false);
+        }}
+        onDelete={handleDelete}
+        deleteTitle="Delete Reference"
+        editTitle="Click to rename reference"
+      />
 
       {/* Body / Selector */}
       <div className="p-3 flex flex-col gap-2 nodrag">
@@ -193,7 +163,7 @@ export const LangGraphCanvasTransformerRefNode = ({
               availableMasterTransformers.map((m) => (
                 <SelectItem key={m.id} value={m.id} className="text-xs">
                   <div className="flex items-center gap-2">
-                    <Shuffle className="w-3 h-3 text-purple-400" />
+                    <Shuffle className="w-3 h-3 text-purple-600 dark:text-purple-400" />
                     <span>{m.data.label || m.data.functionName || m.id}</span>
                   </div>
                 </SelectItem>
@@ -204,10 +174,10 @@ export const LangGraphCanvasTransformerRefNode = ({
 
         {selectedMaster && (
           <span className="text-[10px] font-mono text-muted-foreground/80 truncate">
-            Bound to: <span className="text-purple-400 font-medium">{selectedMaster.data.label || selectedMaster.data.functionName}</span>
+            Bound to: <span className="text-purple-600 dark:text-purple-400 font-medium">{selectedMaster.data.label || selectedMaster.data.functionName}</span>
           </span>
         )}
       </div>
-    </div>
+    </StudioNodeCard>
   );
 };

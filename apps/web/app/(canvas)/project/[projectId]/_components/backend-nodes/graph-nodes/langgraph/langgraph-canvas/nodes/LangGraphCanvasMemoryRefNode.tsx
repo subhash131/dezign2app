@@ -6,7 +6,13 @@ import {
   useReactFlow,
   Connection,
 } from "@xyflow/react";
-import { Trash, Link2, AlertCircle, Database } from "lucide-react";
+import { Link2, AlertCircle, Database } from "lucide-react";
+import {
+  CANVAS_HANDLE_CLASS,
+  CANVAS_HANDLE_BOTTOM_OFFSET_CLASS,
+} from "@workspace/canvas/constants";
+import { cn } from "@workspace/ui/lib/utils";
+import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 import {
   Select,
   SelectContent,
@@ -93,12 +99,10 @@ export const LangGraphCanvasMemoryRefNode = ({
   const activeCheckpointer = selectedMaster?.data?.checkpointer || "unconfigured";
 
   return (
-    <div
-      className={`rounded-xl bg-card border-2 min-w-[280px] max-w-[340px] p-3 flex flex-col gap-2.5 transition-all duration-200 shadow-md relative group ${
-        selected
-          ? "border-amber-500 ring-2 ring-amber-500/20 shadow-amber-500/10"
-          : "border-border hover:border-amber-500/40 hover:shadow-amber-500/5"
-      }`}
+    <StudioNodeCard
+      accent="amber"
+      selected={selected}
+      className="min-w-[280px] max-w-[340px]"
     >
       {/* Output Handle to connect to agent nodes */}
       <Handle
@@ -109,92 +113,56 @@ export const LangGraphCanvasMemoryRefNode = ({
         isValidConnection={(connection: Connection) =>
           connection.targetHandle === HANDLE_MEMORY_IN
         }
-        className="!bg-amber-500 !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-bottom-[7px]"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_BOTTOM_OFFSET_CLASS,
+          "!bg-amber-500 !border-2 !border-background hover:!scale-125 transition-transform z-10",
+        )}
         title="Connect to Agent Memory"
       />
 
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 p-3 -mx-3 -mt-3 border-b border-border/50 bg-amber-500/10 text-amber-700 dark:text-amber-400 rounded-t-xl">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <div className="p-1 rounded-md border border-amber-500/30 bg-amber-500/15 text-amber-500 shrink-0">
-            <Link2 className="w-4 h-4" />
-          </div>
-          <div className="flex flex-col min-w-0 flex-1">
-            {isEditingName ? (
-              <div
-                className="nodrag"
-                onClick={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-              >
-                <LocalInput
-                  autoFocus
-                  className="h-6 text-xs bg-background p-1 font-bold flex-1 nodrag"
-                  value={nameValue}
-                  onChange={(e) => setNameValue(e.target.value)}
-                  onBlur={handleNameSave}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Enter") handleNameSave();
-                    if (e.key === "Escape") {
-                      setNameValue(data.label || "Memory Ref");
-                      setIsEditingName(false);
-                    }
-                  }}
-                />
-              </div>
-            ) : (
-              <span
-                className="font-bold text-xs text-foreground truncate max-w-[140px] cursor-pointer hover:text-amber-400 transition-colors nodrag"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsEditingName(true);
-                }}
-                title="Click to rename Memory Ref"
-              >
-                {data.label || "Memory Ref"}
+      <StudioNodeHeader
+        accent="amber"
+        icon={Link2}
+        eyebrow="Memory Ref"
+        label={data.label || "Memory Ref"}
+        subtitle={
+          selectedMaster?.data?.label ||
+          selectedMaster?.data?.checkpointer ||
+          "Unbound Reference"
+        }
+        badges={
+          <>
+            <span className="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/25 text-[8px] font-mono uppercase font-semibold">
+              REF
+            </span>
+            {selectedMaster && (
+              <span className="text-[8px] uppercase font-semibold px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-mono border border-amber-500/20">
+                {activeCheckpointer.toUpperCase()}
               </span>
             )}
-            <span className="text-[9px] font-mono text-muted-foreground flex items-center gap-1">
-              <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-400 text-[8px] uppercase font-bold">
-                REF
-              </span>
-              <span>
-                {selectedMaster?.data?.label ||
-                  selectedMaster?.data?.checkpointer ||
-                  "Unbound Reference"}
-              </span>
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {selectedMaster && (
-            <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 font-mono border border-amber-500/20">
-              {activeCheckpointer.toUpperCase()}
-            </span>
-          )}
-          <button
-            type="button"
-            className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-all opacity-0 group-hover:opacity-100 nodrag"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleDelete();
-            }}
-            title="Delete Memory Ref"
-          >
-            <Trash className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
+          </>
+        }
+        isEditing={isEditingName}
+        editValue={nameValue}
+        onEditValueChange={setNameValue}
+        onStartEdit={() => setIsEditingName(true)}
+        onSaveEdit={handleNameSave}
+        onCancelEdit={() => {
+          setNameValue(data.label || "Memory Ref");
+          setIsEditingName(false);
+        }}
+        onDelete={handleDelete}
+        deleteTitle="Delete Memory Ref"
+        editTitle="Click to rename Memory Ref"
+      />
 
       {/* Master Memory Picker */}
-      <div className="flex flex-col gap-1 nodrag">
+      <div className="p-3 flex flex-col gap-1.5 nodrag">
         <label className="text-[9px] font-medium text-muted-foreground flex items-center justify-between">
           <span>Referenced Memory / DB</span>
           {selectedMaster && (
-            <span className="text-amber-400 font-mono text-[9px]">
+            <span className="text-amber-600 dark:text-amber-400 font-mono text-[9px]">
               {selectedMaster.data?.label || selectedMaster.data?.checkpointer || "Configured"}
             </span>
           )}
@@ -212,7 +180,7 @@ export const LangGraphCanvasMemoryRefNode = ({
               {availableMasterMemories.map((master) => (
                 <SelectItem key={master.id} value={master.id}>
                   <div className="flex items-center gap-2">
-                    <Database className="w-3 h-3 text-amber-400 shrink-0" />
+                    <Database className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
                     <span className="font-semibold text-foreground">
                       {master.data?.name || master.data?.label || master.id}
                     </span>
@@ -225,7 +193,7 @@ export const LangGraphCanvasMemoryRefNode = ({
             </SelectContent>
           </Select>
         ) : (
-          <div className="flex items-start gap-1.5 p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-500 text-[10px]">
+          <div className="flex items-start gap-1.5 p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-500 text-[10px]">
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             <span>
               No master Memory on canvas. Add a <strong>Memory config</strong> node first.
@@ -233,6 +201,6 @@ export const LangGraphCanvasMemoryRefNode = ({
           </div>
         )}
       </div>
-    </div>
+    </StudioNodeCard>
   );
 };

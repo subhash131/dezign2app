@@ -5,7 +5,14 @@ import {
   Position,
   useReactFlow,
 } from "@xyflow/react";
-import { Trash, Link2, AlertCircle, Braces } from "lucide-react";
+import { Link2, AlertCircle } from "lucide-react";
+import {
+  CANVAS_HANDLE_CLASS,
+  CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+  CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+} from "@workspace/canvas/constants";
+import { cn } from "@workspace/ui/lib/utils";
+import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 import {
   Select,
   SelectContent,
@@ -137,73 +144,57 @@ export const LangGraphCanvasTypesRefNode = ({
   const masterTypesCount = selectedMaster?.data?.types?.length ?? 0;
 
   return (
-    <div
-      className={`rounded-xl bg-card border-2 min-w-[240px] max-w-[300px] flex flex-col transition-all duration-200 shadow-md relative group ${
-        selected
-          ? "border-cyan-500 ring-2 ring-cyan-500/20 shadow-cyan-500/10"
-          : "border-border hover:border-cyan-500/40 hover:shadow-cyan-500/5"
-      }`}
+    <StudioNodeCard
+      accent="cyan"
+      selected={selected}
+      className="min-w-[240px] max-w-[300px]"
     >
       <Handle
         type="target"
         position={Position.Left}
         id={HANDLE_TYPES_IN}
-        className="!bg-cyan-500 !w-3 !h-3 !border-2 !border-background hover:!scale-125 transition-transform !-left-[6px] z-10"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+          "!bg-cyan-500 !border-2 !border-background hover:!scale-125 transition-transform z-10",
+        )}
         title="Connect from master Types node"
       />
       <Handle
         type="source"
         position={Position.Right}
         id={HANDLE_TYPES_OUT}
-        className="!bg-cyan-500 !w-3 !h-3 !border-2 !border-background hover:!scale-125 transition-transform !-right-[6px] z-10"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+          "!bg-cyan-500 !border-2 !border-background hover:!scale-125 transition-transform z-10",
+        )}
         title="Connect to Agent or State node"
       />
 
-      {/* Header */}
-      <div className="flex items-center justify-between p-3 border-b border-border/40 gap-2 bg-muted/20">
-        <div className="flex items-center gap-2 flex-1 min-w-0">
-          <div className="w-6 h-6 rounded-md bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center shrink-0">
-            <Link2 className="w-3.5 h-3.5 text-cyan-400" />
-          </div>
-          <div className="flex flex-col min-w-0 flex-1">
-            {isEditingName ? (
-              <LocalInput
-                value={nameValue}
-                onChange={(e) => setNameValue(e.target.value)}
-                onBlur={handleNameSave}
-                onKeyDown={(e) => e.key === "Enter" && handleNameSave()}
-                className="h-6 text-xs px-1.5 py-0 font-medium"
-                autoFocus
-              />
-            ) : (
-              <span
-                className="text-xs font-semibold truncate cursor-pointer hover:underline text-foreground"
-                onDoubleClick={() => setIsEditingName(true)}
-                title="Double click to rename"
-              >
-                {data.label || "Types Ref"}
-              </span>
-            )}
-            <span className="text-[10px] text-muted-foreground flex items-center gap-1 font-mono">
-              <Braces className="w-2.5 h-2.5 text-cyan-400" />
-              Types Reference
-            </span>
-          </div>
-        </div>
-
-        <Button
-          size="icon"
-          variant="ghost"
-          className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-          onClick={(e: React.MouseEvent) => {
-            e.stopPropagation();
-            handleDelete();
-          }}
-          title="Delete Types Ref"
-        >
-          <Trash className="w-3 h-3" />
-        </Button>
-      </div>
+      <StudioNodeHeader
+        accent="cyan"
+        icon={Link2}
+        eyebrow="Types Ref"
+        label={data.label || "Types Ref"}
+        badges={
+          <span className="px-1.5 py-0.2 rounded bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border border-cyan-500/25 text-[8px] font-mono uppercase font-semibold">
+            REF
+          </span>
+        }
+        isEditing={isEditingName}
+        editValue={nameValue}
+        onEditValueChange={setNameValue}
+        onStartEdit={() => setIsEditingName(true)}
+        onSaveEdit={handleNameSave}
+        onCancelEdit={() => {
+          setNameValue(data.label || "Types Ref");
+          setIsEditingName(false);
+        }}
+        onDelete={handleDelete}
+        deleteTitle="Delete Types Ref"
+        editTitle="Click to rename"
+      />
 
       {/* Master Node Selector */}
       <div className="p-3 flex flex-col gap-2">
@@ -248,17 +239,17 @@ export const LangGraphCanvasTypesRefNode = ({
             <span className="truncate max-w-[170px] text-foreground">
               {selectedMaster.data.label || selectedMaster.id}
             </span>
-            <span className="text-cyan-400 font-bold">
+            <span className="text-cyan-600 dark:text-cyan-400 font-bold">
               {masterTypesCount} {masterTypesCount === 1 ? "type" : "types"}
             </span>
           </div>
         ) : (
-          <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-400">
+          <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-600 dark:text-amber-400">
             <AlertCircle className="w-3 h-3 shrink-0" />
             <span>Unlinked reference. Select a master Types node above.</span>
           </div>
         )}
       </div>
-    </div>
+    </StudioNodeCard>
   );
 };

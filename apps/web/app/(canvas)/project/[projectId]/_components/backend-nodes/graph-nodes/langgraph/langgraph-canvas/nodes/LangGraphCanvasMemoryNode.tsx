@@ -30,6 +30,7 @@ import {
   provisionDatabaseAndCheckpointerTables,
 } from "../utils/checkpointerTables";
 import { toast } from "sonner";
+import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasMemoryNode = ({
   id,
@@ -162,98 +163,88 @@ export const LangGraphCanvasMemoryNode = ({
   };
 
   return (
-    <div
-      className={`rounded-xl bg-card/95 backdrop-blur-md border-2 w-[300px] p-3 flex flex-col gap-2.5 transition-all duration-200 shadow-xl relative cursor-pointer ${
-        hasTableError
-          ? selected
-            ? "ring-4 ring-destructive/25 shadow-destructive/15 scale-105 border-destructive"
-            : "border-destructive/80 hover:border-destructive shadow-destructive/10"
-          : selected
-            ? "ring-4 ring-amber-500/20 shadow-amber-500/10 scale-105 border-amber-500"
-            : "border-amber-500/60 hover:border-amber-500/90"
-      }`}
+    <StudioNodeCard
+      accent="amber"
+      selected={selected}
+      hasError={hasTableError}
+      className="w-[300px] cursor-pointer"
       onClick={() => {
         data.onOpenMemoryTab?.();
       }}
     >
       {/* Node Header */}
-      <div className="flex items-center justify-between border-b border-border/50 pb-2">
-        <div className="flex items-center gap-2">
+      <StudioNodeHeader
+        accent="amber"
+        hasError={hasTableError}
+        icon={Database}
+        eyebrow="Memory & Persistence"
+        label="Checkpointer"
+        subtitle={
+          isEnabled
+            ? checkpointerType === "postgres"
+              ? "PostgresSaver (persisted)"
+              : checkpointerType === "redis"
+                ? "RedisSaver (persisted)"
+                : "MemorySaver (in-memory)"
+            : "Disabled (no checkpoint)"
+        }
+        badges={
+          <>
+            {isEnabled && (
+              <span
+                className={`text-[8px] px-1.5 py-0.2 rounded font-mono font-semibold uppercase border ${
+                  hasTableError
+                    ? "bg-destructive/15 text-destructive border-destructive/30"
+                    : "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/25"
+                }`}
+              >
+                {checkpointerType}
+              </span>
+            )}
+            {hasTableError && (
+              <span className="text-[8px] font-mono px-1.5 py-0.2 rounded font-semibold bg-destructive/20 text-destructive border border-destructive/30 flex items-center gap-0.5 shrink-0">
+                <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                SCHEMA ERROR
+              </span>
+            )}
+          </>
+        }
+        rightElement={
           <div
-            className={`p-1.5 rounded-lg shrink-0 border ${
-              hasTableError
-                ? "bg-destructive/15 text-destructive border-destructive/30"
-                : "bg-amber-500/10 text-amber-500 border-amber-500/20"
-            }`}
+            className="flex items-center gap-1.5 nodrag shrink-0 ml-1"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
           >
-            <Database className="w-4 h-4" />
-          </div>
-          <div className="flex flex-col min-w-0">
-            <span className="font-bold text-xs text-foreground tracking-wide flex items-center gap-1.5 flex-wrap">
-              Checkpointer
-              {isEnabled && (
-                <span
-                  className={`text-[9px] px-1 py-0.2 rounded font-mono font-bold uppercase ${
-                    hasTableError
-                      ? "bg-destructive/15 text-destructive"
-                      : "bg-amber-500/15 text-amber-500"
-                  }`}
-                >
-                  {checkpointerType}
-                </span>
-              )}
-              {hasTableError && (
-                <span className="text-[8px] font-mono px-1 py-0.2 rounded font-semibold bg-destructive/20 text-destructive flex items-center gap-0.5 shrink-0">
-                  <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                  SCHEMA ERROR
-                </span>
-              )}
+            <span className="text-[9px] font-mono font-bold text-muted-foreground">
+              {isEnabled ? "ON" : "OFF"}
             </span>
-            <span className="text-[9px] font-mono text-muted-foreground truncate">
-              {isEnabled
-                ? checkpointerType === "postgres"
-                  ? "PostgresSaver (persisted)"
-                  : checkpointerType === "redis"
-                    ? "RedisSaver (persisted)"
-                    : "MemorySaver (in-memory)"
-                : "Disabled (no checkpoint)"}
-            </span>
+            <Switch
+              checked={isEnabled}
+              onCheckedChange={handleToggle}
+              className="scale-75"
+            />
           </div>
-        </div>
-
-        {/* Toggle Button to Enable or Disable Checkpointing */}
-        <div
-          className="flex items-center gap-1.5 nodrag shrink-0 ml-1"
-          onClick={(e) => e.stopPropagation()}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <span className="text-[9px] font-mono font-bold text-muted-foreground">
-            {isEnabled ? "ON" : "OFF"}
-          </span>
-          <Switch
-            checked={isEnabled}
-            onCheckedChange={handleToggle}
-            className="scale-75"
-          />
-        </div>
-      </div>
+        }
+      />
 
       {/* Disabled State Body */}
       {!isEnabled && (
-        <div className="p-2.5 rounded-lg bg-secondary/20 border border-border/40 flex flex-col items-center justify-center gap-1 text-center py-2.5">
-          <span className="text-xs font-semibold text-muted-foreground">
-            Checkpointing Disabled
-          </span>
-          <span className="text-[9px] text-muted-foreground/70 leading-tight">
-            Graph state is temporary for the current turn. Toggle ON to persist snapshots across turns.
-          </span>
+        <div className="p-3">
+          <div className="p-2.5 rounded-lg bg-secondary/20 border border-border/40 flex flex-col items-center justify-center gap-1 text-center">
+            <span className="text-xs font-semibold text-muted-foreground">
+              Checkpointing Disabled
+            </span>
+            <span className="text-[9px] text-muted-foreground/70 leading-tight">
+              Graph state is temporary for the current turn. Toggle ON to persist snapshots across turns.
+            </span>
+          </div>
         </div>
       )}
 
       {/* Enabled State Body */}
       {isEnabled && (
         <div
-          className="flex flex-col gap-2.5 nodrag"
+          className="p-3 flex flex-col gap-2.5 nodrag"
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -261,12 +252,12 @@ export const LangGraphCanvasMemoryNode = ({
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between text-[9px] font-semibold text-muted-foreground uppercase">
               <span className="flex items-center gap-1">
-                <Layers className="w-3 h-3 text-amber-500" />
+                <Layers className="w-3 h-3 text-amber-600 dark:text-amber-400" />
                 Saver Engine
               </span>
               <button
                 type="button"
-                className="text-[9px] text-amber-500 hover:underline cursor-pointer lowercase"
+                className="text-[9px] text-amber-600 dark:text-amber-400 hover:underline cursor-pointer lowercase"
                 onClick={() => data.onOpenMemoryTab?.()}
               >
                 memory tab ↗
@@ -541,7 +532,7 @@ export const LangGraphCanvasMemoryNode = ({
           </div>
         </div>
       )}
-    </div>
+    </StudioNodeCard>
   );
 };
 

@@ -1,8 +1,14 @@
 import React, { useState, useEffect } from "react";
 import { NodeProps, Handle, Position, useReactFlow } from "@xyflow/react";
-import { Radio, Zap, Plug, Globe, Trash } from "lucide-react";
+import { Radio, Zap, Plug, Globe } from "lucide-react";
+import {
+  CANVAS_HANDLE_CLASS,
+  CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+} from "@workspace/canvas/constants";
+import { cn } from "@workspace/ui/lib/utils";
 import type { OutputNode, LangGraphCanvasNode } from "@workspace/canvas";
 import { LANGGRAPH_CANVAS_NODE_OUTPUT } from "../constants";
+import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 
 const TRANSPORT_BADGES = {
   sse: {
@@ -72,75 +78,53 @@ export const LangGraphCanvasOutputNode = ({
   const TransportIcon = badgeInfo.icon;
 
   return (
-    <div
-      className={`rounded-xl bg-card border-2 min-w-[260px] max-w-[340px] flex flex-col transition-all duration-200 shadow-md relative group ${
-        selected
-          ? "border-primary ring-2 ring-primary/20 shadow-primary/10"
-          : "border-border hover:border-primary/40 hover:shadow-primary/5"
-      }`}
+    <StudioNodeCard
+      accent="primary"
+      selected={selected}
+      className="min-w-[260px] max-w-[340px]"
     >
       {/* Target handle from step nodes */}
       <Handle
         type="target"
         position={Position.Left}
         id="in"
-        className="!bg-primary !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-left-[7px]"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+          "!bg-primary !border-2 !border-background hover:!scale-125 transition-transform z-10",
+        )}
         title="Connect execution step output to this channel"
       />
 
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 p-3 border-b border-border/50 bg-secondary/30 rounded-t-xl">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div className="p-1 rounded-md border border-primary/30 bg-primary/10 text-primary shrink-0">
-            <TransportIcon className="w-4 h-4" />
-          </div>
-
-          <div className="flex flex-col min-w-0 flex-1">
-            {isEditingName ? (
-              <input
-                type="text"
-                value={nameValue}
-                onChange={(e) => setNameValue(e.target.value)}
-                onBlur={handleNameSave}
-                onKeyDown={(e) => {
-                  if (e.key === "Backspace" || e.key === "Delete") {
-                    e.stopPropagation();
-                    e.nativeEvent?.stopImmediatePropagation?.();
-                  }
-                  if (e.key === "Enter") handleNameSave();
-                }}
-                autoFocus
-                className="bg-background text-foreground text-xs font-bold px-1 py-0.5 rounded border border-primary outline-none w-full nodrag nokey nowheel nopan"
-              />
-            ) : (
-              <span
-                onDoubleClick={() => setIsEditingName(true)}
-                className="text-xs font-bold text-foreground truncate cursor-pointer hover:text-primary transition-colors"
-                title="Double click to rename"
-              >
-                {data.name || data.label || "Output Channel"}
-              </span>
+      <StudioNodeHeader
+        accent="primary"
+        icon={TransportIcon}
+        eyebrow="Output Channel"
+        label={data.name || data.label || "Output Channel"}
+        subtitle="Yields to Invoking Route"
+        badges={
+          <span
+            className={cn(
+              "text-[8px] font-mono px-1.5 py-0.2 rounded font-semibold uppercase border",
+              badgeInfo.color,
             )}
-            <span className="text-[10px] text-muted-foreground font-mono truncate">
-              Yields to Invoking Route
-            </span>
-          </div>
-        </div>
-
-        {/* Delete Button */}
-        {data.onDeleteOutput && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onDeleteOutput?.();
-            }}
-            className="p-1 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 opacity-0 group-hover:opacity-100 transition-all"
-            title="Delete Output Channel"
           >
-            <Trash className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </div>
+            {badgeInfo.label}
+          </span>
+        }
+        isEditing={isEditingName}
+        editValue={nameValue}
+        onEditValueChange={setNameValue}
+        onStartEdit={() => setIsEditingName(true)}
+        onSaveEdit={handleNameSave}
+        onCancelEdit={() => {
+          setNameValue(data.name || data.label || "Output Channel");
+          setIsEditingName(false);
+        }}
+        onDelete={data.onDeleteOutput}
+        deleteTitle="Delete Output Channel"
+        editTitle="Click to rename output channel"
+      />
 
       {/* Content */}
       <div className="p-3 flex flex-col gap-2 nodrag text-xs">
@@ -148,7 +132,7 @@ export const LangGraphCanvasOutputNode = ({
           <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
             Stream Exit
           </span>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded border font-semibold bg-emerald-500/15 text-emerald-400 border-emerald-500/30 flex items-center gap-1">
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded border font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 flex items-center gap-1">
             <Radio className="w-2.5 h-2.5" /> Yields to Endpoint
           </span>
         </div>
@@ -156,6 +140,6 @@ export const LangGraphCanvasOutputNode = ({
           Yields event stream directly back to the invoking API route in PipelineStepEditor.
         </p>
       </div>
-    </div>
+    </StudioNodeCard>
   );
 };

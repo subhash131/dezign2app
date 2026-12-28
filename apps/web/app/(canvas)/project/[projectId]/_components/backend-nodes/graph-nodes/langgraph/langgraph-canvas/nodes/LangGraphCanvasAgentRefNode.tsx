@@ -5,7 +5,13 @@ import {
   Position,
   useReactFlow,
 } from "@xyflow/react";
-import { Trash, Link2, RotateCcw, Crosshair, Bot, AlertTriangle } from "lucide-react";
+import { Link2, RotateCcw, Crosshair, Bot, AlertTriangle } from "lucide-react";
+import {
+  CANVAS_HANDLE_CLASS,
+  CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+} from "@workspace/canvas/constants";
+import { cn } from "@workspace/ui/lib/utils";
+import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 import {
   Select,
   SelectContent,
@@ -179,16 +185,10 @@ export const LangGraphCanvasAgentRefNode = ({
   const loopWarning = data.loopWarning;
 
   return (
-    <div
-      className={`rounded-xl bg-card border-2 min-w-[280px] max-w-[340px] p-3 flex flex-col gap-2.5 transition-all duration-200 shadow-md relative group ${
-        loopWarning
-          ? selected
-            ? "border-amber-500 ring-2 ring-amber-500/40 shadow-amber-500/20"
-            : "border-amber-500/70 hover:border-amber-500 ring-1 ring-amber-500/30 shadow-amber-500/10"
-          : selected
-            ? "border-indigo-500 ring-2 ring-indigo-500/20 shadow-indigo-500/10"
-            : "border-border hover:border-indigo-500/40 hover:shadow-indigo-500/5"
-      }`}
+    <StudioNodeCard
+      accent={loopWarning ? "amber" : "indigo"}
+      selected={selected}
+      className="min-w-[280px] max-w-[340px]"
     >
       {/* Inbound Handle on Left to receive incoming flow loops */}
       <Handle
@@ -196,11 +196,14 @@ export const LangGraphCanvasAgentRefNode = ({
         position={Position.Left}
         id="target"
         style={{ top: "50%" }}
-        className={`!w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-left-[7px] z-10 ${
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+          "!border-2 !border-background hover:!scale-125 transition-transform z-10",
           loopWarning
             ? "!bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.6)]"
-            : "!bg-indigo-500"
-        }`}
+            : "!bg-indigo-500",
+        )}
         title={
           loopWarning
             ? `Loop Target: ${loopWarning.message}`
@@ -208,197 +211,159 @@ export const LangGraphCanvasAgentRefNode = ({
         }
       />
 
-      {/* Header */}
-      <div
-        className={`flex items-center justify-between gap-2 p-3 -mx-3 -mt-3 border-b rounded-t-xl transition-colors ${
-          loopWarning
-            ? "border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-            : "border-border/50 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
-        }`}
-      >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <div
-            className={`p-1 rounded-md border shrink-0 ${
-              loopWarning
-                ? "border-amber-500/40 bg-amber-500/20 text-amber-600 dark:text-amber-400"
-                : "border-indigo-500/30 bg-indigo-500/15 text-indigo-500"
-            }`}
-          >
-            {loopWarning ? (
-              <AlertTriangle className="w-4 h-4 text-amber-500 animate-pulse" />
-            ) : (
-              <RotateCcw className="w-4 h-4" />
-            )}
-          </div>
-          {isEditingName ? (
-            <LocalInput
-              value={nameValue}
-              onChange={(e) => setNameValue(e.target.value)}
-              onBlur={handleNameSave}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleNameSave();
-                if (e.key === "Escape") {
-                  setIsEditingName(false);
-                  setNameValue(data.label || "Agent Ref");
-                }
-              }}
-              className="h-6 text-xs font-semibold px-1 py-0 bg-background/80"
-              autoFocus
-            />
-          ) : (
+      <StudioNodeHeader
+        accent={loopWarning ? "amber" : "indigo"}
+        icon={loopWarning ? AlertTriangle : RotateCcw}
+        eyebrow="Agent Ref"
+        label={nameValue}
+        badges={
+          loopWarning ? (
             <span
-              onDoubleClick={() => setIsEditingName(true)}
-              className="font-semibold text-xs tracking-tight truncate cursor-pointer hover:underline"
-              title="Double click to rename"
-            >
-              {nameValue}
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {loopWarning ? (
-            <span
-              className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-800 dark:text-amber-200 font-semibold flex items-center gap-1 border border-amber-500/40 shadow-sm"
+              className="text-[8px] font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold flex items-center gap-0.5 border border-amber-500/35"
               title={loopWarning.message}
             >
-              <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />
               <span>
                 {loopWarning.type === "dead_end_cycle"
                   ? "Infinite Loop"
                   : loopWarning.type === "unconditional_cycle"
-                  ? "Unconditional Loop"
-                  : "Loop Warning"}
+                    ? "Unconditional Loop"
+                    : "Loop Warning"}
               </span>
             </span>
           ) : (
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 font-medium">
+            <span className="text-[8px] font-mono px-1.5 py-0.2 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/25 font-semibold uppercase">
               Loop Ref
             </span>
-          )}
-          <button
-            type="button"
-            onClick={handleDelete}
-            className="p-1 text-muted-foreground hover:text-destructive rounded-md hover:bg-destructive/10 transition-colors"
-            title="Delete Ref Node"
-          >
-            <Trash className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
+          )
+        }
+        isEditing={isEditingName}
+        editValue={nameValue}
+        onEditValueChange={setNameValue}
+        onStartEdit={() => setIsEditingName(true)}
+        onSaveEdit={handleNameSave}
+        onCancelEdit={() => {
+          setIsEditingName(false);
+          setNameValue(data.label || "Agent Ref");
+        }}
+        onDelete={handleDelete}
+        deleteTitle="Delete Ref Node"
+        editTitle="Click to rename"
+      />
 
-      {/* Master Node Binding Selector */}
-      <div className="flex flex-col gap-1.5 pt-0.5">
-        <div className="flex items-center justify-between text-[11px] text-muted-foreground font-medium">
-          <span className="flex items-center gap-1">
-            <Link2 className={`w-3 h-3 ${loopWarning ? "text-amber-500" : "text-indigo-500"}`} />
-            <span>Target Node:</span>
-          </span>
-          {selectedMaster && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleFocusMaster}
-              className={`h-5 px-1.5 text-[10px] gap-1 font-mono ${
+      <div className="p-3 flex flex-col gap-2.5">
+        {/* Master Node Binding Selector */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground font-medium">
+            <span className="flex items-center gap-1">
+              <Link2 className={`w-3 h-3 ${loopWarning ? "text-amber-600 dark:text-amber-400" : "text-indigo-600 dark:text-indigo-400"}`} />
+              <span>Target Node:</span>
+            </span>
+            {selectedMaster && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleFocusMaster}
+                className={`h-5 px-1.5 text-[10px] gap-1 font-mono ${
+                  loopWarning
+                    ? "text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
+                    : "text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10"
+                }`}
+                title="Jump to target master node"
+              >
+                <Crosshair className="w-3 h-3" />
+                <span>Jump to Node</span>
+              </Button>
+            )}
+          </div>
+
+          <Select
+            value={activeRefId || ""}
+            onValueChange={handleSelectMaster}
+          >
+            <SelectTrigger
+              className={`h-8 text-xs bg-muted/30 border-border/60 ${
                 loopWarning
-                  ? "text-amber-600 dark:text-amber-400 hover:text-amber-500 hover:bg-amber-500/10"
-                  : "text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10"
+                  ? "border-amber-500/50 hover:border-amber-500 focus:ring-amber-500/30"
+                  : "hover:border-indigo-500/40"
               }`}
-              title="Jump to target master node"
             >
-              <Crosshair className="w-3 h-3" />
-              <span>Jump to Node</span>
-            </Button>
-          )}
+              <SelectValue placeholder="Select target node to loop back to..." />
+            </SelectTrigger>
+            <SelectContent className="max-h-56">
+              {availableMasterAgents.map((master) => {
+                const label =
+                  (master.data as { name?: string; label?: string })?.name ||
+                  (master.data as { label?: string })?.label ||
+                  master.id;
+                const typeLabel =
+                  master.type === LANGGRAPH_CANVAS_NODE_STEP
+                    ? "Step"
+                    : master.type === LANGGRAPH_CANVAS_NODE_AGENT ||
+                      master.type === LANGGRAPH_CANVAS_NODE_NODE
+                    ? "Agent"
+                    : "Node";
+                return (
+                  <SelectItem key={master.id} value={master.id} className="text-xs">
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="font-medium truncate">{label}</span>
+                      <span className="text-[10px] font-mono text-muted-foreground opacity-70">
+                        [{typeLabel}]
+                      </span>
+                    </div>
+                  </SelectItem>
+                );
+              })}
+              {availableMasterAgents.length === 0 && (
+                <div className="p-2 text-xs text-muted-foreground text-center">
+                  No agent or step nodes available
+                </div>
+              )}
+            </SelectContent>
+          </Select>
         </div>
 
-        <Select
-          value={activeRefId || ""}
-          onValueChange={handleSelectMaster}
-        >
-          <SelectTrigger
-            className={`h-8 text-xs bg-muted/30 border-border/60 ${
-              loopWarning
-                ? "border-amber-500/50 hover:border-amber-500 focus:ring-amber-500/30"
-                : "hover:border-indigo-500/40"
-            }`}
-          >
-            <SelectValue placeholder="Select target node to loop back to..." />
-          </SelectTrigger>
-          <SelectContent className="max-h-56">
-            {availableMasterAgents.map((master) => {
-              const label =
-                (master.data as { name?: string; label?: string })?.name ||
-                (master.data as { label?: string })?.label ||
-                master.id;
-              const typeLabel =
-                master.type === LANGGRAPH_CANVAS_NODE_STEP
-                  ? "Step"
-                  : master.type === LANGGRAPH_CANVAS_NODE_AGENT ||
-                    master.type === LANGGRAPH_CANVAS_NODE_NODE
-                  ? "Agent"
-                  : "Node";
-              return (
-                <SelectItem key={master.id} value={master.id} className="text-xs">
-                  <div className="flex items-center justify-between gap-2 w-full">
-                    <span className="font-medium truncate">{label}</span>
-                    <span className="text-[10px] font-mono text-muted-foreground opacity-70">
-                      [{typeLabel}]
-                    </span>
-                  </div>
-                </SelectItem>
-              );
-            })}
-            {availableMasterAgents.length === 0 && (
-              <div className="p-2 text-xs text-muted-foreground text-center">
-                No agent or step nodes available
+        {/* Loop Warning Alert Callout */}
+        {loopWarning && (
+          <div className="flex flex-col gap-1 p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs">
+            <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              <span className="text-[11px] tracking-tight">
+                {loopWarning.type === "dead_end_cycle"
+                  ? "Infinite Loop (No Path to END)"
+                  : loopWarning.type === "unconditional_cycle"
+                  ? "Unconditional Loop"
+                  : "Self-Loop Detected"}
+              </span>
+            </div>
+            <p className="text-[10px] text-amber-800/90 dark:text-amber-200/90 leading-relaxed font-sans break-words">
+              {loopWarning.message}
+            </p>
+            {selectedMaster && (
+              <div className="mt-0.5 pt-1 border-t border-amber-500/20 flex items-center justify-between text-[10px] text-amber-700 dark:text-amber-300/80">
+                <span>Exit condition needed</span>
+                <button
+                  type="button"
+                  onClick={handleFocusMaster}
+                  className="underline hover:text-amber-600 dark:hover:text-amber-200 font-medium flex items-center gap-0.5"
+                >
+                  <span>Inspect target</span>
+                  <Crosshair className="w-2.5 h-2.5" />
+                </button>
               </div>
             )}
-          </SelectContent>
-        </Select>
-      </div>
-
-      {/* Loop Warning Alert Callout */}
-      {loopWarning && (
-        <div className="flex flex-col gap-1 p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs">
-          <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-            <span className="text-[11px] tracking-tight">
-              {loopWarning.type === "dead_end_cycle"
-                ? "Infinite Loop (No Path to END)"
-                : loopWarning.type === "unconditional_cycle"
-                ? "Unconditional Loop"
-                : "Self-Loop Detected"}
-            </span>
           </div>
-          <p className="text-[10px] text-amber-800/90 dark:text-amber-200/90 leading-relaxed font-sans break-words">
-            {loopWarning.message}
-          </p>
-          {selectedMaster && (
-            <div className="mt-0.5 pt-1 border-t border-amber-500/20 flex items-center justify-between text-[10px] text-amber-700 dark:text-amber-300/80">
-              <span>Exit condition needed</span>
-              <button
-                type="button"
-                onClick={handleFocusMaster}
-                className="underline hover:text-amber-600 dark:hover:text-amber-200 font-medium flex items-center gap-0.5"
-              >
-                <span>Inspect target</span>
-                <Crosshair className="w-2.5 h-2.5" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+        )}
 
-      {/* Helper Footer */}
-      <div className="flex items-center gap-1.5 pt-1 text-[10px] text-muted-foreground/80 border-t border-border/40 font-mono">
-        <Bot className={`w-3 h-3 shrink-0 ${loopWarning ? "text-amber-500" : "text-indigo-400"}`} />
-        <span className="truncate">
-          {selectedMaster
-            ? `Loops back to "${(selectedMaster.data as { name?: string; label?: string })?.name || (selectedMaster.data as { label?: string })?.label || selectedMaster.id}"`
-            : "Connect loop return without crossing lines"}
-        </span>
+        {/* Helper Footer */}
+        <div className="flex items-center gap-1.5 pt-1.5 text-[10px] text-muted-foreground/80 border-t border-border/40 font-mono">
+          <Bot className={`w-3 h-3 shrink-0 ${loopWarning ? "text-amber-500" : "text-indigo-600 dark:text-indigo-400"}`} />
+          <span className="truncate">
+            {selectedMaster
+              ? `Loops back to "${(selectedMaster.data as { name?: string; label?: string })?.name || (selectedMaster.data as { label?: string })?.label || selectedMaster.id}"`
+              : "Connect loop return without crossing lines"}
+          </span>
+        </div>
       </div>
-    </div>
+    </StudioNodeCard>
   );
 };

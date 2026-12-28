@@ -1,14 +1,20 @@
 import React from "react";
 import { Handle, Position, Connection } from "@xyflow/react";
 import {
+  CANVAS_HANDLE_CLASS,
+  CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+  CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+  CANVAS_HANDLE_TOP_OFFSET_CLASS,
+  CANVAS_HANDLE_BOTTOM_OFFSET_CLASS,
+} from "@workspace/canvas/constants";
+import { cn } from "@workspace/ui/lib/utils";
+import {
   HANDLE_LLM_IN,
   HANDLE_LLM_OUT,
   HANDLE_TOOL_IN,
   HANDLE_TOOL_OUT,
   HANDLE_MIDDLEWARE_IN,
   HANDLE_MIDDLEWARE_OUT,
-  HANDLE_MEMORY_IN,
-  HANDLE_MEMORY_OUT,
   HANDLE_STATE_IN,
   HANDLE_STATE_OUT,
   HANDLE_TRANSFORMER_IN,
@@ -28,7 +34,11 @@ export const NodeHandles: React.FC = () => {
           connection.sourceHandle === HANDLE_LLM_OUT ||
           Boolean(connection.source?.startsWith("llm_"))
         }
-        className="!bg-sky-400 !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-top-[7px]"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_TOP_OFFSET_CLASS,
+          "!bg-sky-500 !border-2 !border-background hover:!scale-125 transition-transform",
+        )}
         title="Connect LLM (llm_out)"
       />
       <Handle
@@ -40,7 +50,11 @@ export const NodeHandles: React.FC = () => {
           connection.sourceHandle === HANDLE_TOOL_OUT ||
           Boolean(connection.source?.startsWith("tool_"))
         }
-        className="!bg-emerald-500 !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-top-[7px]"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_TOP_OFFSET_CLASS,
+          "!bg-emerald-500 !border-2 !border-background hover:!scale-125 transition-transform",
+        )}
         title="Connect Tool Node (tool_out)"
       />
       <Handle
@@ -52,7 +66,11 @@ export const NodeHandles: React.FC = () => {
           connection.sourceHandle === HANDLE_MIDDLEWARE_OUT ||
           Boolean(connection.source?.startsWith("mw_"))
         }
-        className="!bg-purple-500 !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-top-[7px]"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_TOP_OFFSET_CLASS,
+          "!bg-purple-500 !border-2 !border-background hover:!scale-125 transition-transform",
+        )}
         title="Connect Middleware (middleware_out)"
       />
 
@@ -67,7 +85,11 @@ export const NodeHandles: React.FC = () => {
           Boolean(connection.source?.startsWith("transformer_")) ||
           Boolean(connection.source?.startsWith("transformer_ref_"))
         }
-        className="!bg-purple-500 !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-bottom-[7px]"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_BOTTOM_OFFSET_CLASS,
+          "!bg-purple-500 !border-2 !border-background hover:!scale-125 transition-transform",
+        )}
         title="Connect Transformer Node (transformer_in)"
       />
 
@@ -82,7 +104,11 @@ export const NodeHandles: React.FC = () => {
           Boolean(connection.source?.startsWith("state_ref_")) ||
           Boolean(connection.source?.startsWith("reducer_ref_"))
         }
-        className="!bg-amber-400 !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-bottom-[7px]"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_BOTTOM_OFFSET_CLASS,
+          "!bg-amber-500 !border-2 !border-background hover:!scale-125 transition-transform",
+        )}
         title="Connect State Reducer Ref (state_in)"
       />
 
@@ -91,14 +117,22 @@ export const NodeHandles: React.FC = () => {
         type="target"
         position={Position.Left}
         id="in"
-        className="!bg-foreground !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-left-[7px]"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+          "!bg-foreground !border-2 !border-background hover:!scale-125 transition-transform",
+        )}
         title="Input Flow"
       />
       <Handle
         type="source"
         position={Position.Right}
         id="out"
-        className="!bg-foreground !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-right-[7px]"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+          "!bg-foreground !border-2 !border-background hover:!scale-125 transition-transform",
+        )}
         title="Output Flow"
       />
     </>

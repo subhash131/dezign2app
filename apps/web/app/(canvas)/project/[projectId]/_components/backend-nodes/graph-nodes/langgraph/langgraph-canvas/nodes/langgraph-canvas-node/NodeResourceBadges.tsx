@@ -23,9 +23,9 @@ export const NodeResourceBadges: React.FC<NodeResourceBadgesProps> = ({
   middlewareConfig,
 }) => {
   return (
-    <div className="grid grid-cols-4 gap-1.5 pb-1">
-      <div className="flex flex-col items-center justify-center p-1.5 rounded-lg bg-secondary/20 border border-border/50 text-center">
-        <Cpu className="w-3.5 h-3.5 text-sky-400 mb-0.5" />
+    <div className="grid grid-cols-4 gap-1.5">
+      <div className="flex flex-col items-center justify-center p-1.5 rounded-lg bg-secondary/30 border border-border/50 text-center">
+        <Cpu className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 mb-0.5" />
         <span className="text-[8px] font-semibold text-muted-foreground uppercase">
           Model
         </span>
@@ -38,8 +38,8 @@ export const NodeResourceBadges: React.FC<NodeResourceBadgesProps> = ({
         </span>
       </div>
 
-      <div className="flex flex-col items-center justify-center p-1.5 rounded-lg bg-secondary/20 border border-border/50 text-center">
-        <Wrench className="w-3.5 h-3.5 text-emerald-400 mb-0.5" />
+      <div className="flex flex-col items-center justify-center p-1.5 rounded-lg bg-secondary/30 border border-border/50 text-center">
+        <Wrench className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 mb-0.5" />
         <span className="text-[8px] font-semibold text-muted-foreground uppercase">
           Tools
         </span>
@@ -48,8 +48,8 @@ export const NodeResourceBadges: React.FC<NodeResourceBadgesProps> = ({
         </span>
       </div>
 
-      <div className="flex flex-col items-center justify-center p-1.5 rounded-lg bg-secondary/20 border border-border/50 text-center">
-        <Shield className="w-3.5 h-3.5 text-purple-400 mb-0.5" />
+      <div className="flex flex-col items-center justify-center p-1.5 rounded-lg bg-secondary/30 border border-border/50 text-center">
+        <Shield className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 mb-0.5" />
         <span className="text-[8px] font-semibold text-muted-foreground uppercase">
           Middleware
         </span>
@@ -62,8 +62,8 @@ export const NodeResourceBadges: React.FC<NodeResourceBadgesProps> = ({
         </span>
       </div>
 
-      <div className="flex flex-col items-center justify-center p-1.5 rounded-lg bg-secondary/20 border border-border/50 text-center">
-        <GitMerge className="w-3.5 h-3.5 text-amber-400 mb-0.5" />
+      <div className="flex flex-col items-center justify-center p-1.5 rounded-lg bg-secondary/30 border border-border/50 text-center">
+        <GitMerge className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 mb-0.5" />
         <span className="text-[8px] font-semibold text-muted-foreground uppercase">
           State
         </span>

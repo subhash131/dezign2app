@@ -44,6 +44,12 @@ import { LocalInput, LocalTextarea } from "../../../common";
 import { saveLocalEnvVariable } from "@/lib/utils/localEnvSync";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { toast } from "sonner";
+import {
+  CANVAS_HANDLE_CLASS,
+  CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+} from "@workspace/canvas/constants";
+import { cn } from "@workspace/ui/lib/utils";
+import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasLLMNode = ({
   id,
@@ -231,12 +237,10 @@ export const LangGraphCanvasLLMNode = ({
   );
 
   return (
-    <div
-      className={`rounded-xl bg-card border-2 min-w-[300px] max-w-[360px] p-3 flex flex-col gap-2.5 transition-all duration-200 shadow-md relative group ${
-        selected
-          ? "border-blue-500 ring-2 ring-blue-500/20 shadow-blue-500/10"
-          : "border-border hover:border-blue-500/40 hover:shadow-blue-500/5"
-      }`}
+    <StudioNodeCard
+      accent="blue"
+      selected={selected}
+      className="min-w-[300px] max-w-[360px]"
     >
       {/* Output Handle on right side to connect to ref or step nodes */}
       <Handle
@@ -247,85 +251,76 @@ export const LangGraphCanvasLLMNode = ({
         isValidConnection={(connection: Connection) =>
           connection.targetHandle === HANDLE_LLM_IN
         }
-        className="!bg-sky-400 !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-right-[7px] z-10"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+          "!bg-sky-500 !border-2 !border-background hover:!scale-125 transition-transform z-10",
+        )}
         title="Connect to LLM Ref or Step Node LLM Config"
       />
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 p-3 -mx-3 -mt-3 border-b border-border/50 bg-blue-500/10 text-blue-700 dark:text-blue-400 rounded-t-xl">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <div className="p-1 rounded-md border border-blue-500/30 bg-blue-500/10 text-blue-500 shrink-0">
-            <Brain className="w-4 h-4" />
-          </div>
-          <div className="flex flex-col min-w-0 flex-1">
-            {isEditingName ? (
-              <div
-                className="nodrag"
-                onClick={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-              >
-                <LocalInput
-                  autoFocus
-                  className="h-6 text-xs bg-background p-1 font-bold flex-1 nodrag"
-                  value={nameValue}
-                  onChange={(e) => setNameValue(e.target.value)}
-                  onBlur={handleNameSave}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Enter") handleNameSave();
-                    if (e.key === "Escape") {
-                      setNameValue(data.label || "LLM");
-                      setIsEditingName(false);
-                    }
-                  }}
-                />
-              </div>
-            ) : (
-              <span
-                className="font-bold text-xs text-foreground truncate max-w-[140px] cursor-pointer hover:text-sky-400 transition-colors nodrag"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsEditingName(true);
-                }}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  setIsEditingName(true);
-                }}
-                title="Click to rename LLM"
-              >
-                {data.label || "LLM"}
-              </span>
-            )}
-            <span className="text-[9px] font-mono text-muted-foreground">
-              {data.model || activePreset?.defaultModel || "Model Config"}
-            </span>
-          </div>
-        </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 font-mono border border-sky-500/20">
+      {/* Header */}
+      <StudioNodeHeader
+        accent="blue"
+        icon={Brain}
+        eyebrow="LLM Config"
+        label={data.label || "LLM"}
+        subtitle={data.model || activePreset?.defaultModel || "Model Config"}
+        badges={
+          <span className="text-[8px] uppercase font-semibold px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 font-mono border border-sky-500/25">
             {activeProviderKey.toUpperCase()}
           </span>
-          <button
-            type="button"
-            className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-all opacity-0 group-hover:opacity-100 nodrag cursor-pointer"
-            onClick={handleDelete}
-            title="Delete LLM"
-          >
-            <Trash className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
+        }
+        isEditing={isEditingName}
+        editValue={nameValue}
+        onEditValueChange={setNameValue}
+        onStartEdit={() => setIsEditingName(true)}
+        onSaveEdit={handleNameSave}
+        onCancelEdit={() => {
+          setNameValue(data.label || "LLM");
+          setIsEditingName(false);
+        }}
+        onDelete={() => {
+          if (data.onDeleteLLM) {
+            data.onDeleteLLM();
+          }
+          setNodes((nds) =>
+            nds
+              .filter((n) => n.id !== id)
+              .map((n) => {
+                if (
+                  n.type === LANGGRAPH_CANVAS_NODE_LLM_REF &&
+                  (n.data as any)?.llmRef === id
+                ) {
+                  return {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      llmRef: undefined,
+                      label: "LLM Ref",
+                    },
+                  };
+                }
+                return n;
+              }),
+          );
+          setEdges((eds) =>
+            eds.filter((e) => e.source !== id && e.target !== id),
+          );
+        }}
+        deleteTitle="Delete LLM"
+        editTitle="Click to rename LLM"
+      />
 
-      {/* Provider Selector Row */}
-      <div className="flex flex-col gap-1 nodrag">
-        <label className="text-[9px] font-medium text-muted-foreground flex items-center justify-between">
-          <span>Provider Preset</span>
-          <span className="text-sky-400 font-mono text-[9px]">
-            {activePreset?.label}
-          </span>
-        </label>
+      <div className="p-3 flex flex-col gap-2.5">
+        {/* Provider Selector Row */}
+        <div className="flex flex-col gap-1 nodrag">
+          <label className="text-[9px] font-medium text-muted-foreground flex items-center justify-between">
+            <span>Provider Preset</span>
+            <span className="text-sky-600 dark:text-sky-400 font-mono text-[9px]">
+              {activePreset?.label}
+            </span>
+          </label>
         <Select
           value={activeProviderKey}
           onValueChange={(val: string) => {
@@ -525,11 +520,11 @@ export const LangGraphCanvasLLMNode = ({
                   )
                 )}
                 {isCustomModel ? (
-                  <span className="text-[8px] font-mono text-amber-400 bg-amber-500/10 px-1 rounded border border-amber-500/20">
+                  <span className="text-[8px] font-mono text-amber-600 dark:text-amber-400 bg-amber-500/10 px-1 rounded border border-amber-500/20">
                     Custom
                   </span>
                 ) : (
-                  <span className="font-mono text-[8.5px] text-sky-400">
+                  <span className="font-mono text-[8.5px] text-sky-600 dark:text-sky-400">
                     {data.model || activePreset?.defaultModel}
                   </span>
                 )}
@@ -630,6 +625,7 @@ export const LangGraphCanvasLLMNode = ({
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </StudioNodeCard>
   );
 };

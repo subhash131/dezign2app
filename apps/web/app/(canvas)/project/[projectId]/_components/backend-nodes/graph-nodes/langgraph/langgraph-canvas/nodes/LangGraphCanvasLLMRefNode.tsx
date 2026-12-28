@@ -7,12 +7,18 @@ import {
   Connection,
 } from "@xyflow/react";
 import {
-  Trash,
   Link2,
   AlertCircle,
   Cpu,
   Plus,
 } from "lucide-react";
+import {
+  CANVAS_HANDLE_CLASS,
+  CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+  CANVAS_HANDLE_BOTTOM_OFFSET_CLASS,
+} from "@workspace/canvas/constants";
+import { cn } from "@workspace/ui/lib/utils";
+import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 import {
   Select,
   SelectContent,
@@ -277,12 +283,10 @@ export const LangGraphCanvasLLMRefNode = ({
   const activeProvider = selectedMaster?.data?.provider || "unconfigured";
 
   return (
-    <div
-      className={`rounded-xl bg-card border-2 min-w-[280px] max-w-[340px] p-3 flex flex-col gap-2.5 transition-all duration-200 shadow-md relative group ${
-        selected
-          ? "border-sky-500 ring-2 ring-sky-500/20 shadow-sky-500/10"
-          : "border-border hover:border-sky-500/40 hover:shadow-sky-500/5"
-      }`}
+    <StudioNodeCard
+      accent="sky"
+      selected={selected}
+      className="min-w-[280px] max-w-[340px]"
     >
       {/* Inbound Handle on header (left) for reference from master LLM */}
       <Handle
@@ -294,11 +298,14 @@ export const LangGraphCanvasLLMRefNode = ({
           connection.sourceHandle === HANDLE_LLM_OUT ||
           Boolean(connection.source?.startsWith("llm_"))
         }
-        className={`!w-3.5 !h-3.5 !border-2 transition-all hover:!scale-125 !-left-[7px] z-10 ${
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_LEFT_OFFSET_CLASS,
+          "!border-2 transition-all hover:!scale-125 z-10",
           selectedMaster?.id
-            ? "!bg-sky-400 !border-background ring-2 ring-sky-400/30"
-            : "!bg-background !border-sky-400/60 hover:!bg-sky-400"
-        }`}
+            ? "!bg-sky-500 !border-background ring-2 ring-sky-500/30"
+            : "!bg-background !border-sky-500/60 hover:!bg-sky-500",
+        )}
         title="Inbound LLM Reference: Connect from Master LLM"
       />
 
@@ -311,92 +318,56 @@ export const LangGraphCanvasLLMRefNode = ({
         isValidConnection={(connection: Connection) =>
           connection.targetHandle === HANDLE_LLM_IN
         }
-        className="!bg-sky-400 !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-bottom-[7px]"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_BOTTOM_OFFSET_CLASS,
+          "!bg-sky-500 !border-2 !border-background hover:!scale-125 transition-transform z-10",
+        )}
         title="Connect to LangGraph Node LLM Config"
       />
 
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 p-3 -mx-3 -mt-3 border-b border-border/50 bg-sky-500/10 text-sky-700 dark:text-sky-300 rounded-t-xl">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <div className="p-1 rounded-md border border-sky-500/30 bg-sky-500/15 text-sky-500 shrink-0">
-            <Link2 className="w-4 h-4" />
-          </div>
-          <div className="flex flex-col min-w-0 flex-1">
-            {isEditingName ? (
-              <div
-                className="nodrag"
-                onClick={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-              >
-                <LocalInput
-                  autoFocus
-                  className="h-6 text-xs bg-background p-1 font-bold flex-1 nodrag"
-                  value={nameValue}
-                  onChange={(e) => setNameValue(e.target.value)}
-                  onBlur={handleNameSave}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Enter") handleNameSave();
-                    if (e.key === "Escape") {
-                      setNameValue(data.label || "LLM Ref");
-                      setIsEditingName(false);
-                    }
-                  }}
-                />
-              </div>
-            ) : (
-              <span
-                className="font-bold text-xs text-foreground truncate max-w-[140px] cursor-pointer hover:text-sky-400 transition-colors nodrag"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsEditingName(true);
-                }}
-                title="Click to rename LLM Ref"
-              >
-                {data.label || "LLM Ref"}
+      <StudioNodeHeader
+        accent="sky"
+        icon={Link2}
+        eyebrow="LLM Ref"
+        label={data.label || "LLM Ref"}
+        subtitle={
+          selectedMaster?.data?.model ||
+          selectedMaster?.data?.label ||
+          "Unbound Reference"
+        }
+        badges={
+          <>
+            <span className="px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/25 text-[8px] font-mono uppercase font-semibold">
+              REF
+            </span>
+            {selectedMaster && (
+              <span className="text-[8px] uppercase font-semibold px-1.5 py-0.2 rounded bg-sky-500/10 text-sky-600 dark:text-sky-400 font-mono border border-sky-500/20">
+                {activeProvider.toUpperCase()}
               </span>
             )}
-            <span className="text-[9px] font-mono text-muted-foreground flex items-center gap-1">
-              <span className="px-1 py-0.2 rounded bg-sky-500/20 text-sky-400 text-[8px] uppercase font-bold">
-                REF
-              </span>
-              <span>
-                {selectedMaster?.data?.model ||
-                  selectedMaster?.data?.label ||
-                  "Unbound Reference"}
-              </span>
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {selectedMaster && (
-            <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 font-mono border border-sky-500/20">
-              {activeProvider.toUpperCase()}
-            </span>
-          )}
-          <button
-            type="button"
-            className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-all opacity-0 group-hover:opacity-100 nodrag"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleDelete();
-            }}
-            title="Delete LLM Ref"
-          >
-            <Trash className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
+          </>
+        }
+        isEditing={isEditingName}
+        editValue={nameValue}
+        onEditValueChange={setNameValue}
+        onStartEdit={() => setIsEditingName(true)}
+        onSaveEdit={handleNameSave}
+        onCancelEdit={() => {
+          setNameValue(data.label || "LLM Ref");
+          setIsEditingName(false);
+        }}
+        onDelete={handleDelete}
+        deleteTitle="Delete LLM Ref"
+        editTitle="Click to rename LLM Ref"
+      />
 
       {/* Master LLM Picker */}
-      <div className="flex flex-col gap-1 nodrag">
+      <div className="p-3 flex flex-col gap-1.5 nodrag">
         <label className="text-[9px] font-medium text-muted-foreground flex items-center justify-between">
           <span>Referenced LLM Config</span>
           {selectedMaster && (
-            <span className="text-sky-400 font-mono text-[9px]">
+            <span className="text-sky-600 dark:text-sky-400 font-mono text-[9px]">
               {selectedMaster.data?.label || selectedMaster.data?.model || "Configured"}
             </span>
           )}
@@ -414,7 +385,7 @@ export const LangGraphCanvasLLMRefNode = ({
               {availableMasterLLMs.map((master) => (
                 <SelectItem key={master.id} value={master.id}>
                   <div className="flex items-center gap-2">
-                    <Cpu className="w-3 h-3 text-sky-400 shrink-0" />
+                    <Cpu className="w-3 h-3 text-sky-600 dark:text-sky-400 shrink-0" />
                     <span className="font-semibold text-foreground">
                       {master.data?.label || master.data?.model || "LLM Config"}
                     </span>
@@ -427,7 +398,7 @@ export const LangGraphCanvasLLMRefNode = ({
             </SelectContent>
           </Select>
         ) : (
-          <div className="flex flex-col gap-2 p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-500 text-[10px]">
+          <div className="flex flex-col gap-2 p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-500 text-[10px]">
             <div className="flex items-start gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <span>
@@ -437,7 +408,7 @@ export const LangGraphCanvasLLMRefNode = ({
             <button
               type="button"
               onClick={handleAddMasterLLM}
-              className="nodrag flex items-center justify-center gap-1.5 w-full py-1 px-2 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 hover:text-amber-300 border border-amber-500/30 hover:border-amber-500/50 text-[10px] font-semibold transition-all cursor-pointer shadow-sm active:scale-[0.98]"
+              className="nodrag flex items-center justify-center gap-1.5 w-full py-1 px-2 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-400 border border-amber-500/30 hover:border-amber-500/50 text-[10px] font-semibold transition-all cursor-pointer shadow-sm active:scale-[0.98]"
             >
               <Plus className="w-3 h-3" />
               <span>Add LLM Node</span>
@@ -446,6 +417,6 @@ export const LangGraphCanvasLLMRefNode = ({
         )}
       </div>
 
-    </div>
+    </StudioNodeCard>
   );
 };

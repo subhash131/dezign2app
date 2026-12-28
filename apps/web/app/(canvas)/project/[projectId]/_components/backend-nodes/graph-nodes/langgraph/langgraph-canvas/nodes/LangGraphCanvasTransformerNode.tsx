@@ -2,10 +2,13 @@ import React, { useState, useEffect } from "react";
 import { NodeProps, Handle, Position, useReactFlow } from "@xyflow/react";
 import {
   Shuffle,
-  Trash,
   Code2,
-  Package,
 } from "lucide-react";
+import {
+  CANVAS_HANDLE_CLASS,
+  CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+} from "@workspace/canvas/constants";
+import { cn } from "@workspace/ui/lib/utils";
 import type {
   TransformerCanvasNode,
   LangGraphCanvasNode,
@@ -14,9 +17,9 @@ import {
   LANGGRAPH_CANVAS_NODE_TRANSFORMER,
   HANDLE_TRANSFORMER_OUT,
 } from "../constants";
-import { LocalInput } from "../../../common";
 import { toVarName } from "@/lib/compiler/utils";
 import { toast } from "sonner";
+import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasTransformerNode = ({
   id,
@@ -85,108 +88,60 @@ export const LangGraphCanvasTransformerNode = ({
   const codeBody = data.code || "";
 
   return (
-    <div
-      className={`rounded-xl bg-card border-2 min-w-[240px] max-w-[320px] flex flex-col transition-all duration-200 shadow-md relative group ${
-        selected
-          ? "border-purple-500 ring-2 ring-purple-500/20 shadow-purple-500/10"
-          : "border-border hover:border-purple-500/40 hover:shadow-purple-500/5"
-      }`}
+    <StudioNodeCard
+      accent="purple"
+      selected={selected}
+      className="min-w-[240px] max-w-[320px]"
     >
       <Handle
         type="source"
         position={Position.Right}
         id={HANDLE_TRANSFORMER_OUT}
-        className="!bg-purple-500 !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-right-[7px] z-10"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+          "!bg-purple-500 !border-2 !border-background hover:!scale-125 transition-transform z-10",
+        )}
         title="Connect to Agent Node or Step (transformer_in)"
       />
 
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 p-3 border-b border-border/50 bg-purple-500/10 text-purple-700 dark:text-purple-400 rounded-t-xl">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <div className="p-1.5 rounded-lg border border-purple-500/30 bg-purple-500/15 text-purple-500 shrink-0">
-            <Shuffle className="w-3.5 h-3.5" />
-          </div>
-          <div className="flex flex-col min-w-0 flex-1">
-            {isEditingName ? (
-              <div
-                className="nodrag nokey nowheel nopan"
-                onClick={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-              >
-                <LocalInput
-                  autoFocus
-                  className="h-6 text-xs bg-background p-1 font-bold font-mono text-purple-400 flex-1 nodrag nokey nowheel nopan"
-                  value={nameValue}
-                  onChange={(e) => setNameValue(e.target.value)}
-                  onBlur={handleNameSave}
-                  onKeyDown={(e) => {
-                    if (e.key === "Backspace" || e.key === "Delete") {
-                      e.stopPropagation();
-                      e.nativeEvent?.stopImmediatePropagation?.();
-                    }
-                    if (e.key === "Enter") handleNameSave();
-                    if (e.key === "Escape") {
-                      setNameValue(data.label || "Transformer");
-                      setIsEditingName(false);
-                    }
-                  }}
-                />
-              </div>
-            ) : (
-              <span
-                className="font-bold text-sm text-foreground truncate max-w-[130px] font-mono cursor-pointer hover:text-purple-400 transition-colors nodrag flex items-center gap-1 group/title"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsEditingName(true);
-                }}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  setIsEditingName(true);
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-                title="Click to rename transformer"
-              >
-                <span className="truncate">{data.label || data.functionName || "Transformer"}</span>
-              </span>
-            )}
-            <span className="text-[9px] font-mono text-muted-foreground truncate opacity-70">
-              Transformer Node
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
+      <StudioNodeHeader
+        accent="purple"
+        icon={Shuffle}
+        eyebrow="Transformer"
+        label={data.label || data.functionName || "Transformer"}
+        monoLabel
+        badges={
           <span
-            className={`text-[8px] font-mono uppercase px-1.5 py-0.5 rounded font-semibold ${
+            className={cn(
+              "text-[8px] font-mono uppercase px-1.5 py-0.2 rounded font-semibold border",
               scope === "global"
-                ? "bg-amber-500/15 text-amber-400 border border-amber-500/25"
-                : "bg-sky-500/15 text-sky-400 border border-sky-500/25"
-            }`}
+                ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/25"
+                : "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/25",
+            )}
           >
             {scope}
           </span>
-          <button
-            type="button"
-            className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-all opacity-0 group-hover:opacity-100 nodrag cursor-pointer"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleDelete();
-            }}
-            title="Delete Transformer Node"
-          >
-            <Trash className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
+        }
+        isEditing={isEditingName}
+        editValue={nameValue}
+        onEditValueChange={setNameValue}
+        onStartEdit={() => setIsEditingName(true)}
+        onSaveEdit={handleNameSave}
+        onCancelEdit={() => {
+          setNameValue(data.label || "Transformer");
+          setIsEditingName(false);
+        }}
+        onDelete={handleDelete}
+        deleteTitle="Delete Transformer Node"
+        editTitle="Click to rename transformer"
+      />
 
       {/* Body preview */}
       <div className="p-3 flex flex-col gap-2">
         <div className="flex items-center justify-between text-[10px] text-muted-foreground">
           <span className="flex items-center gap-1 font-mono">
-            <Code2 className="w-3 h-3 text-purple-400" />
+            <Code2 className="w-3 h-3 text-purple-600 dark:text-purple-400" />
             TypeScript Logic
           </span>
           {data.inputSchema && data.inputSchema.length > 0 && (
@@ -203,6 +158,6 @@ export const LangGraphCanvasTransformerNode = ({
           )}
         </div>
       </div>
-    </div>
+    </StudioNodeCard>
   );
 };

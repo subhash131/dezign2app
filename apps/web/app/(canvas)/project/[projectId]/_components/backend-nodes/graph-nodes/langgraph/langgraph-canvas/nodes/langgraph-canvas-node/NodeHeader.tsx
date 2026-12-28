@@ -24,15 +24,19 @@ export const NodeHeader: React.FC<NodeHeaderProps> = ({
   handleDelete,
 }) => {
   return (
-    <div className="flex items-center justify-between gap-2 p-3 border-b border-border/50 bg-sky-500/10 text-sky-700 dark:text-sky-400 rounded-t-xl">
-      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-        <div className="p-1 rounded-md border border-sky-500/30 bg-sky-500/10 text-sky-500 shrink-0">
-          <Bot className="w-4 h-4" />
+    <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border/60 bg-sky-500/10 text-sky-700 dark:text-sky-400 rounded-t-[10px] transition-colors duration-200">
+      <div className="flex items-center gap-2 min-w-0 flex-1">
+        <div className="p-1 rounded-md border border-sky-500/25 bg-sky-500/15 text-sky-600 dark:text-sky-400 shrink-0">
+          <Bot className="w-3.5 h-3.5" />
         </div>
         <div className="flex flex-col min-w-0 flex-1">
+          <span className="text-[9px] text-sky-600 dark:text-sky-400 uppercase font-bold tracking-wider flex items-center gap-1">
+            <Sparkles className="w-2.5 h-2.5" />
+            LangGraph Node
+          </span>
           {isEditingName ? (
             <div
-              className="nodrag nokey nowheel nopan"
+              className="nodrag nokey nowheel nopan mt-0.5"
               onClick={(e: React.MouseEvent) => e.stopPropagation()}
               onDoubleClick={(e: React.MouseEvent) => e.stopPropagation()}
               onPointerDown={(e: React.PointerEvent) => e.stopPropagation()}
@@ -40,7 +44,7 @@ export const NodeHeader: React.FC<NodeHeaderProps> = ({
             >
               <LocalInput
                 autoFocus
-                className="h-6 text-xs bg-background p-1 font-bold font-mono text-sky-500 flex-1 nodrag nokey nowheel nopan"
+                className="h-5 text-xs bg-background/80 px-1.5 py-0 font-semibold font-mono text-foreground flex-1 nodrag nokey nowheel nopan"
                 value={nameValue}
                 debounceMs={0}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
@@ -62,7 +66,7 @@ export const NodeHeader: React.FC<NodeHeaderProps> = ({
             </div>
           ) : (
             <span
-              className="font-bold text-base text-foreground truncate max-w-[170px] font-mono cursor-pointer hover:text-sky-500 transition-colors nodrag flex items-center gap-1 group/title"
+              className="font-semibold text-xs text-foreground truncate max-w-[200px] font-mono cursor-pointer hover:text-sky-600 dark:hover:text-sky-400 transition-colors nodrag flex items-center gap-1 group/title"
               onClick={(e: React.MouseEvent) => {
                 e.stopPropagation();
                 setIsEditingName(true);
@@ -72,24 +76,20 @@ export const NodeHeader: React.FC<NodeHeaderProps> = ({
               {dataName || "Node"}
             </span>
           )}
-          <span className="text-[10px] text-sky-500 font-mono font-medium flex items-center gap-1">
-            <Sparkles className="w-3 h-3" />
-            LangGraph Node
-          </span>
         </div>
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
         <button
           type="button"
-          className="p-1.5 rounded-lg hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors shrink-0 nodrag"
+          className="p-1 rounded-md hover:bg-destructive/10 text-muted-foreground/70 hover:text-destructive opacity-0 group-hover:opacity-100 transition-all shrink-0 nodrag"
           onClick={(e: React.MouseEvent) => {
             e.stopPropagation();
             handleDelete();
           }}
           title="Delete Node"
         >
-          <Trash className="w-4 h-4" />
+          <Trash className="w-3.5 h-3.5" />
         </button>
       </div>
     </div>

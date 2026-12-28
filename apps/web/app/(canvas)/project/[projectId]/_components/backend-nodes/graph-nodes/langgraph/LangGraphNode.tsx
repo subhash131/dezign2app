@@ -266,14 +266,14 @@ export const LangGraphNode = React.memo(({
             : undefined,
       }}
       className={cn(
-        "rounded-2xl bg-card/95 backdrop-blur-xl border-2 w-[280px] min-w-[280px] max-w-[340px] flex flex-col transition-all duration-300 relative shadow-2xl group",
+        "rounded-xl bg-card border-2 w-[280px] min-w-[280px] max-w-[340px] flex flex-col transition-all duration-200 relative shadow-md group",
         isStacked && "shadow-lg backdrop-blur-sm",
-        isStacked && (selected || isHovered) && "ring-2 ring-primary/50 shadow-2xl scale-[1.01] border-primary",
+        isStacked && (selected || isHovered) && "ring-2 ring-sky-500/40 shadow-2xl border-sky-500",
         selected
-          ? "border-primary ring-4 ring-primary/20 shadow-primary/10"
-          : "border-border hover:border-border/80",
+          ? "border-sky-500 ring-2 ring-sky-500/20 shadow-sky-500/10"
+          : "border-border hover:border-sky-500/50 hover:shadow-lg",
         (hasPipelineError || Boolean(checkpointerError)) &&
-          "border-destructive/80 ring-4 ring-destructive/20 shadow-destructive/10",
+          "border-destructive/80 ring-1 ring-destructive/30 shadow-destructive/5",
       )}
       onDoubleClick={handleOpenEditor}
     >
@@ -284,6 +284,7 @@ export const LangGraphNode = React.memo(({
         nodeType="langgraph"
         icon={Network}
         title="LangGraph Agent"
+        colorClass="bg-sky-500/10 text-sky-700 dark:text-sky-400"
         placeholder="Enter agent name..."
         selected={selected}
         badges={
@@ -483,8 +484,8 @@ export const LangGraphNode = React.memo(({
       {/* ── Summary Preview ────────────────────────────────────────────── */}
       <div className="p-3 flex flex-col gap-2 nodrag">
         {/* State schema preview */}
-        <div className="flex flex-col gap-1 bg-[#006ddd]/10 p-2 rounded-xl border border-[#006ddd]/30">
-          <div className="flex items-center justify-between text-[10px] font-bold text-[#006ddd]">
+        <div className="flex flex-col gap-1 bg-blue-500/10 p-2 rounded-lg border border-blue-500/25">
+          <div className="flex items-center justify-between text-[10px] font-bold text-blue-600 dark:text-blue-400">
             <span>GRAPH STATE SCHEMA</span>
             <span className="font-mono">{stateChannels.length} fields</span>
           </div>
@@ -494,7 +495,7 @@ export const LangGraphNode = React.memo(({
               return (
                 <span
                   key={channelKey}
-                  className="text-[9px] px-1.5 py-0.5 rounded bg-[#006ddd]/15 text-[#006ddd] font-mono border border-[#006ddd]/30 font-semibold"
+                  className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 font-mono border border-blue-500/25 font-semibold"
                 >
                   {ch.key || `field_${idx + 1}`}
                 </span>

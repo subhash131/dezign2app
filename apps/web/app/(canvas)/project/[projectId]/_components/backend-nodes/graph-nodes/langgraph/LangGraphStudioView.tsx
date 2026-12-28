@@ -8,7 +8,7 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Layout, AlertTriangle, ExternalLink, Plus } from "lucide-react";
+import { LayoutTemplate, AlertTriangle, ExternalLink, Plus } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { toast } from "sonner";
 import type { BackendCanvasView, BackendNode } from "@/types/canvas";
@@ -570,9 +570,7 @@ export function LangGraphStudioView({
       }
 
       const isLoopNode = Boolean(loopWarning);
-      const isPill =
-        n.id === "START" || n.type === "end" || n.id.startsWith("end_");
-      const baseRounded = isPill ? "rounded-full" : "rounded-2xl";
+      const baseRounded = "rounded-xl";
 
       const existingLoopWarning = (n.data as Record<string, unknown> | undefined)?.loopWarning;
       const nextData =
@@ -599,8 +597,8 @@ export function LangGraphStudioView({
           selected: isSelected,
           data: nextData,
           className: `${existingClass} ${baseRounded} ${isCurrent
-            ? "ring-4 ring-sky-400 ring-offset-2 ring-offset-background transition-all duration-300"
-            : "ring-2 ring-sky-500/60 transition-all duration-300"
+            ? "ring-2 ring-sky-500 ring-offset-2 ring-offset-background shadow-lg shadow-sky-500/40 transition-all duration-200"
+            : "ring-2 ring-emerald-500/60 transition-all duration-200"
             }`,
         }) as LangGraphCanvasNode;
 
@@ -1011,19 +1009,7 @@ export function LangGraphStudioView({
         />
 
         {/* Center Canvas */}
-        <div ref={containerRef} className="flex-1 min-w-0 relative">
-          <style>{`
-            .react-flow__node {
-              border-radius: 1rem !important;
-            }
-            .react-flow__node.type-start,
-            .react-flow__node.type-end {
-              border-radius: 9999px !important;
-            }
-            .react-flow__node.selected {
-              border-radius: 1rem !important;
-            }
-          `}</style>
+        <div ref={containerRef} className="flex-1 min-w-0 relative bg-muted/20">
           <ReactFlow
             nodes={displayNodes}
             edges={displayEdges}
@@ -1060,8 +1046,7 @@ export function LangGraphStudioView({
               style={controlsAndMinimapStyle}
             />
             <MiniMap
-              className="!bg-background/90 !border-border"
-              nodeColor="#71717a"
+              position="bottom-right"
               style={controlsAndMinimapStyle}
             />
             <Panel
@@ -1072,18 +1057,18 @@ export function LangGraphStudioView({
                     ? "100px"
                     : undefined,
               }}
-              className="flex items-center gap-1.5 bg-background/95 backdrop-blur border border-border p-1 rounded-xl shadow-md transition-[left] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+              className="flex items-center gap-1 p-1 rounded-xl bg-sidebar/95 backdrop-blur-md border border-sidebar-border shadow-lg transition-[left] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
             >
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 text-xs gap-1.5 font-semibold hover:bg-accent text-foreground"
+                className="h-7 px-2.5 text-xs text-sidebar-foreground hover:bg-sidebar-accent gap-1.5"
                 onClick={() => handleLayout("LR")}
                 title="Auto Layout Left to Right (Shift + A)"
               >
-                <Layout className="w-3.5 h-3.5 text-primary" />
-                <span>Auto Layout</span>
-                <kbd className="hidden sm:inline-flex items-center text-[10px] font-mono font-medium text-muted-foreground/80 bg-accent/80 border border-border px-1 py-0.5 rounded leading-none ml-0.5">
+                <LayoutTemplate className="w-3.5 h-3.5 text-primary" />
+                <span>Auto layout</span>
+                <kbd className="hidden sm:inline-flex items-center text-[10px] font-mono font-medium text-muted-foreground/80 bg-sidebar-accent/80 border border-sidebar-border px-1 py-0.5 rounded leading-none ml-0.5">
                   ⇧A
                 </kbd>
               </Button>

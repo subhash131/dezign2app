@@ -1,14 +1,17 @@
 import React, { useState, useEffect } from "react";
 import { NodeProps, Handle, Position, useReactFlow } from "@xyflow/react";
-import { Braces, Trash, Plus, FileCode, Check } from "lucide-react";
-import { Badge } from "@workspace/ui/components/badge";
-import { Button } from "@workspace/ui/components/button";
+import { Braces } from "lucide-react";
+import {
+  CANVAS_HANDLE_CLASS,
+  CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+} from "@workspace/canvas/constants";
+import { cn } from "@workspace/ui/lib/utils";
 import type { LangGraphTypesNode, LangGraphCanvasNode, CustomTypeItem } from "@workspace/canvas";
 import {
   LANGGRAPH_CANVAS_NODE_TYPES,
   HANDLE_TYPES_OUT,
 } from "../constants";
-import { LocalInput } from "../../../common";
+import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 
 export const LangGraphCanvasTypesNode = ({
   id,
@@ -57,95 +60,46 @@ export const LangGraphCanvasTypesNode = ({
   const typeCount = typesList.length;
 
   return (
-    <div
-      className={`rounded-xl bg-card border-2 min-w-[240px] max-w-[320px] flex flex-col transition-all duration-200 shadow-md relative group ${
-        selected
-          ? "border-cyan-500 ring-2 ring-cyan-500/20 shadow-cyan-500/10"
-          : "border-border hover:border-cyan-500/40 hover:shadow-cyan-500/5"
-      }`}
+    <StudioNodeCard
+      accent="cyan"
+      selected={selected}
+      className="min-w-[240px] max-w-[320px]"
     >
       <Handle
         type="source"
         position={Position.Right}
         id={HANDLE_TYPES_OUT}
-        className="!bg-cyan-500 !w-3.5 !h-3.5 !border-2 !border-background hover:!scale-125 transition-transform !-right-[7px] z-10"
+        className={cn(
+          CANVAS_HANDLE_CLASS,
+          CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
+          "!bg-cyan-500 !border-2 !border-background hover:!scale-125 transition-transform z-10",
+        )}
         title="Connect to Agent, State, or Types Ref node"
       />
 
-      {/* Header */}
-      <div className="flex items-center justify-between p-3 border-b border-border/40 gap-2 bg-muted/20">
-        <div className="flex items-center gap-2 flex-1 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center shrink-0">
-            <Braces className="w-4 h-4 text-cyan-400" />
-          </div>
-          <div className="flex flex-col min-w-0 flex-1">
-            {isEditingName ? (
-              <div
-                className="flex items-center gap-1 nodrag nokey nowheel nopan"
-                onClick={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-              >
-                <LocalInput
-                  value={nameValue}
-                  onChange={(e) => setNameValue(e.target.value)}
-                  onBlur={handleNameSave}
-                  onKeyDown={(e) => {
-                    if (e.key === "Backspace" || e.key === "Delete") {
-                      e.stopPropagation();
-                      e.nativeEvent?.stopImmediatePropagation?.();
-                    }
-                    if (e.key === "Enter") handleNameSave();
-                    if (e.key === "Escape") setIsEditingName(false);
-                  }}
-                  className="h-6 text-xs px-1.5 py-0 font-medium nodrag nokey nowheel nopan"
-                  autoFocus
-                />
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="h-6 w-6 text-emerald-400 hover:text-emerald-300"
-                  onClick={handleNameSave}
-                >
-                  <Check className="w-3.5 h-3.5" />
-                </Button>
-              </div>
-            ) : (
-              <span
-                className="text-xs font-semibold truncate cursor-pointer hover:underline text-foreground"
-                onDoubleClick={() => setIsEditingName(true)}
-                title="Double click to rename"
-              >
-                {data.label || "Custom Types"}
-              </span>
-            )}
-            <span className="text-[10px] text-muted-foreground flex items-center gap-1 font-mono">
-              <FileCode className="w-3 h-3 text-cyan-400/70" />
-              TypeScript Schemas
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          <Badge
-            variant="outline"
-            className="text-[10px] h-5 px-1.5 font-mono border-cyan-500/30 text-cyan-400 bg-cyan-500/10"
-          >
+      <StudioNodeHeader
+        accent="cyan"
+        icon={Braces}
+        eyebrow="Custom Types"
+        label={data.label || "Custom Types"}
+        badges={
+          <span className="text-[8px] font-mono px-1.5 py-0.2 rounded font-semibold uppercase border border-cyan-500/25 text-cyan-600 dark:text-cyan-400 bg-cyan-500/15">
             {typeCount} {typeCount === 1 ? "type" : "types"}
-          </Badge>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleDelete();
-            }}
-            title="Delete Types node"
-          >
-            <Trash className="w-3 h-3" />
-          </Button>
-        </div>
-      </div>
+          </span>
+        }
+        isEditing={isEditingName}
+        editValue={nameValue}
+        onEditValueChange={setNameValue}
+        onStartEdit={() => setIsEditingName(true)}
+        onSaveEdit={handleNameSave}
+        onCancelEdit={() => {
+          setNameValue(data.label || "Custom Types");
+          setIsEditingName(false);
+        }}
+        onDelete={handleDelete}
+        deleteTitle="Delete Types node"
+        editTitle="Click to rename"
+      />
 
       {/* Types list preview */}
       <div className="p-3 flex flex-col gap-1.5 max-h-[180px] overflow-y-auto hide-scrollbar">
@@ -163,7 +117,7 @@ export const LangGraphCanvasTypesNode = ({
                 {t.name}
               </span>
               <div className="flex items-center gap-1 shrink-0">
-                <span className="text-[9px] uppercase px-1.5 py-0.5 rounded text-cyan-400 bg-cyan-500/10 font-bold border border-cyan-500/20">
+                <span className="text-[9px] uppercase px-1.5 py-0.5 rounded text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 font-bold border border-cyan-500/20">
                   {t.kind}
                 </span>
                 {t.fields && t.fields.length > 0 && (
@@ -178,12 +132,12 @@ export const LangGraphCanvasTypesNode = ({
       </div>
 
       {/* Footer hint */}
-      <div className="px-3 py-1.5 bg-muted/10 border-t border-border/30 flex items-center justify-between text-[10px] text-muted-foreground">
-        <span className="text-[9px] font-mono text-cyan-400/80">
+      <div className="px-3 py-1.5 bg-secondary/20 border-t border-border/40 rounded-b-[10px] flex items-center justify-between text-[10px] text-muted-foreground">
+        <span className="text-[9px] font-mono text-cyan-600 dark:text-cyan-400">
           out: types_out
         </span>
         <span className="text-[9px]">Click to inspect</span>
       </div>
-    </div>
+    </StudioNodeCard>
   );
 };

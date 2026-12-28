@@ -142,12 +142,14 @@ export const LangGraphStepNode = ({
   return (
     <div
       className={cn(
-        "rounded-xl bg-card/95 backdrop-blur-md border-2 min-w-[200px] max-w-[260px] p-3 flex flex-col gap-2 transition-all duration-200 shadow-lg relative group",
+        "rounded-xl bg-card border-2 min-w-[220px] max-w-[280px] flex flex-col transition-all duration-200 shadow-md relative group",
         selected
-          ? "border-emerald-400 ring-2 ring-emerald-400/20 shadow-emerald-500/10"
+          ? stepType === STEP_TYPE_ROUTER
+            ? "border-sky-500 ring-2 ring-sky-500/20 shadow-sky-500/10"
+            : "border-emerald-500 ring-2 ring-emerald-500/20 shadow-emerald-500/10"
           : stepType === STEP_TYPE_ROUTER
-            ? "border-sky-500/40 shadow-sky-500/10"
-            : "border-emerald-500/30 hover:border-emerald-400/70",
+            ? "border-border hover:border-sky-500/50 hover:shadow-lg"
+            : "border-border hover:border-emerald-500/50 hover:shadow-lg",
       )}
     >
       <LangGraphStepHeader
@@ -162,67 +164,69 @@ export const LangGraphStepNode = ({
         onDelete={handleDelete}
       />
 
-      <LangGraphStepTypeSelector
-        stepType={stepType}
-        onTypeChange={handleTypeChange}
-      />
-
-      {stepType !== STEP_TYPE_ROUTER && (
-        <LangGraphStepLLMConfig
-          id={id}
-          data={data}
-          isLLMEnabled={isLLMEnabled}
-          onToggleLLMConfig={handleToggleLLMConfig}
-          onUpdateSystemPrompt={handleUpdateSystemPrompt}
+      <div className="p-3 flex flex-col gap-2">
+        <LangGraphStepTypeSelector
+          stepType={stepType}
+          onTypeChange={handleTypeChange}
         />
-      )}
 
-      {stepType === STEP_TYPE_ROUTER && (
-        <LangGraphConditionalRoutes
-          data={data}
-          onAddRoute={handleAddRoute}
-          onDeleteRoute={handleDeleteRoute}
-        />
-      )}
+        {stepType !== STEP_TYPE_ROUTER && (
+          <LangGraphStepLLMConfig
+            id={id}
+            data={data}
+            isLLMEnabled={isLLMEnabled}
+            onToggleLLMConfig={handleToggleLLMConfig}
+            onUpdateSystemPrompt={handleUpdateSystemPrompt}
+          />
+        )}
 
-      {stepType !== STEP_TYPE_ROUTER && <LangGraphStepToolsBadge data={data} />}
+        {stepType === STEP_TYPE_ROUTER && (
+          <LangGraphConditionalRoutes
+            data={data}
+            onAddRoute={handleAddRoute}
+            onDeleteRoute={handleDeleteRoute}
+          />
+        )}
 
-      {/* Simulation status & logs indicator */}
-      {(isSimulating || isVisited || simTraceEntry) && (
-        <div className="flex items-center justify-between px-2 py-1 rounded bg-black/40 border border-border/40 text-[9px] font-mono mt-0.5">
-          <div className="flex items-center gap-1.5">
-            <span
-              className={cn(
-                "w-1.5 h-1.5 rounded-full shrink-0",
-                isSimulating
-                  ? "bg-amber-400 animate-ping"
-                  : simTraceEntry?.status === "failed"
-                    ? "bg-red-400"
-                    : "bg-emerald-400 shadow-xs shadow-emerald-400"
-              )}
-            />
-            <span
-              className={cn(
-                "font-medium",
-                isSimulating
-                  ? "text-amber-300"
-                  : simTraceEntry?.status === "failed"
-                    ? "text-red-300"
-                    : "text-emerald-300"
-              )}
-            >
-              {isSimulating ? "Running..." : simTraceEntry?.status === "failed" ? "Failed" : "Simulated"}
-            </span>
+        {stepType !== STEP_TYPE_ROUTER && <LangGraphStepToolsBadge data={data} />}
+
+        {/* Simulation status & logs indicator */}
+        {(isSimulating || isVisited || simTraceEntry) && (
+          <div className="flex items-center justify-between px-2 py-1 rounded bg-secondary/40 border border-border/50 text-[9px] font-mono mt-0.5">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={cn(
+                  "w-1.5 h-1.5 rounded-full shrink-0",
+                  isSimulating
+                    ? "bg-amber-500 animate-ping"
+                    : simTraceEntry?.status === "failed"
+                      ? "bg-destructive"
+                      : "bg-emerald-500 shadow-xs shadow-emerald-500"
+                )}
+              />
+              <span
+                className={cn(
+                  "font-medium",
+                  isSimulating
+                    ? "text-amber-600 dark:text-amber-300"
+                    : simTraceEntry?.status === "failed"
+                      ? "text-destructive"
+                      : "text-emerald-600 dark:text-emerald-300"
+                )}
+              >
+                {isSimulating ? "Running..." : simTraceEntry?.status === "failed" ? "Failed" : "Simulated"}
+              </span>
+            </div>
+
+            {simTraceEntry?.logs && simTraceEntry.logs.length > 0 && (
+              <span className="text-[8px] text-muted-foreground flex items-center gap-0.5">
+                <Terminal className="w-2.5 h-2.5 text-blue-500 dark:text-blue-400" />
+                {simTraceEntry.logs.length} logs
+              </span>
+            )}
           </div>
-
-          {simTraceEntry?.logs && simTraceEntry.logs.length > 0 && (
-            <span className="text-[8px] text-muted-foreground flex items-center gap-0.5">
-              <Terminal className="w-2.5 h-2.5 text-blue-400" />
-              {simTraceEntry.logs.length} logs
-            </span>
-          )}
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };
