@@ -293,20 +293,213 @@ export function formatEdgeLine(
   return `  ${srcLabel}${srcDetail} --[${edge.type}${edgeLabel}]--> ${tgtLabel}${tgtDetail}`;
 }
 
+function isRedundantGraphHandlePair(
+  edgeType: string,
+  srcHandle: string | null,
+  tgtHandle: string | null,
+): boolean {
+  if (
+    edgeType === "database-connection" &&
+    (!srcHandle || srcHandle === "database-source") &&
+    (!tgtHandle || tgtHandle === "database-entity-target")
+  ) {
+    return true;
+  }
+  if (edgeType === "type-reference" && !srcHandle && (!tgtHandle || tgtHandle === "types-in")) {
+    return true;
+  }
+  return !srcHandle && !tgtHandle;
+}
+
+export function formatGroupedGraphConnections(params: {
+  node: GraphNode;
+  graph: CanvasGraph;
+  displayedNodeIds: ReadonlySet<string>;
+  elements?: CanvasElements;
+  direction?: "in" | "out" | "both";
+}): string[] {
+  const {
+    node,
+    graph,
+    displayedNodeIds,
+    elements,
+    direction = "both",
+  } = params;
+  const isTargeted = displayedNodeIds.size <= 2;
+
+  const labelCounts = new Map<string, number>();
+  for (const nid of displayedNodeIds) {
+    const n = graph.nodes.get(nid);
+    if (!n) continue;
+    const k = `${n.type}||${n.label}`;
+    labelCounts.set(k, (labelCounts.get(k) ?? 0) + 1);
+  }
+
+  const formatPeer = (peerId: string, omitTypeTag: boolean): string => {
+    const peer = graph.nodes.get(peerId);
+    const label = peer?.label ?? peerId;
+    const type = peer?.type ?? "node";
+    const inSet = displayedNodeIds.has(peerId);
+    const isUnique = (labelCounts.get(`${type}||${label}`) ?? 0) === 1;
+    const needsId = !inSet || isTargeted || !isUnique;
+    const prefix = omitTypeTag ? "" : `[${type}] `;
+    return `${prefix}"${label}"${needsId ? ` (\`${peerId}\`)` : ""}`;
+  };
+
+  const lines: string[] = [];
+  const emitDir = (dirLabel: "in" | "out", edges: readonly EngineGraphEdge[]) => {
+    if (edges.length === 0) return;
+    const groups = new Map<
+      string,
+      {
+        edgeType: string;
+        handleSummary: string;
+        peers: Array<{ peerId: string; peerType: string }>;
+      }
+    >();
+    for (const edge of edges) {
+      const peerId = dirLabel === "out" ? edge.target : edge.source;
+      const peerType = graph.nodes.get(peerId)?.type ?? "node";
+      const srcNode = graph.nodes.get(edge.source);
+      const tgtNode = graph.nodes.get(edge.target);
+      const srcH = resolveHandleLabel(srcNode, edge.sourceHandle, elements);
+      const tgtH = resolveHandleLabel(tgtNode, edge.targetHandle, elements);
+      const edgeType = edge.label ? `${edge.type} "${edge.label}"` : String(edge.type);
+      const handleSummary = isRedundantGraphHandlePair(String(edge.type), srcH, tgtH)
+        ? ""
+        : `${srcH || "default"} -> ${tgtH || "default"}`;
+      const key = `${edgeType}||${handleSummary}`;
+      let g = groups.get(key);
+      if (!g) {
+        g = { edgeType, handleSummary, peers: [] };
+        groups.set(key, g);
+      }
+      g.peers.push({ peerId, peerType });
+    }
+    for (const g of groups.values()) {
+      const omitType =
+        g.peers.length > 2 &&
+        g.peers.every((p) => p.peerType === g.peers[0]!.peerType) &&
+        (g.edgeType.startsWith("database-connection") ||
+          g.edgeType.startsWith("type-reference"));
+      const peerStr = g.peers.map((p) => formatPeer(p.peerId, omitType)).join(", ");
+      const countTag = g.peers.length > 3 ? ` (${g.peers.length})` : "";
+      const handleTag = g.handleSummary ? ` (${g.handleSummary})` : "";
+      lines.push(`  ${dirLabel}[${g.edgeType}]${handleTag}${countTag}: ${peerStr}`);
+    }
+  };
+
+  if (direction === "in" || direction === "both") {
+    const incoming = (graph.incoming.get(node.nodeId) ?? []).filter(
+      (e) => direction === "in" || isTargeted || !displayedNodeIds.has(e.source),
+    );
+    emitDir("in", incoming);
+  }
+  if (direction === "out" || direction === "both") {
+    emitDir("out", graph.outgoing.get(node.nodeId) ?? []);
+  }
+  return lines;
+}
+
 const STRIPPED_KEYS = new Set<string>([
   "id",
-  "nodeId",
-  "targetNodeId",
-  "brokerNodeId",
-  "messagingResourceId",
-  "sourceResourceId",
-  "targetResourceId",
-  "parentId",
-  "tableRef",
   "position",
   "graphPosition",
   "fractionalIndex",
+  "selected",
+  "dragging",
+  "measured",
 ]);
+
+function formatCompactGraphValue(value: unknown): string {
+  if (value === null || value === undefined) return "null";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((v) => formatCompactGraphValue(v)).join(", ")}]`;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).filter(
+      ([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0),
+    );
+    return `{${entries.map(([k, v]) => `${k}:${formatCompactGraphValue(v)}`).join(", ")}}`;
+  }
+  return String(value);
+}
+
+const ARCH_SECTION_HANDLED_KEYS = new Set([
+  "id",
+  "name",
+  "renderMode",
+  "loadStrategy",
+  "title",
+  "description",
+  "uiPrompt",
+  "libraries",
+  "separateUiAndCode",
+  "stateObjects",
+  "hookRefs",
+  "localHooks",
+  "actions",
+  "componentBindings",
+]);
+
+function summarizeWebPageSectionsLines(sections: unknown[]): string[] {
+  const out: string[] = [];
+  for (const raw of sections) {
+    if (!raw || typeof raw !== "object") continue;
+    const sec = raw as Record<string, unknown>;
+    const name = String(sec.name || sec.id || "Section");
+    const id = String(sec.id || "");
+    const render = String(sec.renderMode || "client");
+    const secMeta = [
+      `id=${id}`,
+      `render=${render}`,
+      sec.loadStrategy ? `load=${String(sec.loadStrategy)}` : "",
+      sec.title && sec.title !== name ? `title=${JSON.stringify(sec.title)}` : "",
+      sec.description ? `desc=${JSON.stringify(sec.description)}` : "",
+      sec.uiPrompt ? `uiPrompt=${JSON.stringify(sec.uiPrompt)}` : "",
+      Array.isArray(sec.libraries) && sec.libraries.length > 0
+        ? `libraries=${formatCompactGraphValue(sec.libraries)}`
+        : "",
+      sec.separateUiAndCode !== undefined
+        ? `separateUiAndCode=${Boolean(sec.separateUiAndCode)}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    out.push(`  section "${name}" (${secMeta})`);
+
+    if (Array.isArray(sec.stateObjects) && sec.stateObjects.length > 0) {
+      out.push(`    stateObjects: ${formatCompactGraphValue(sec.stateObjects)}`);
+    }
+    if (Array.isArray(sec.hookRefs) && sec.hookRefs.length > 0) {
+      out.push(`    hookRefs: ${formatCompactGraphValue(sec.hookRefs)}`);
+    }
+    if (Array.isArray(sec.localHooks) && sec.localHooks.length > 0) {
+      out.push(`    localHooks: ${formatCompactGraphValue(sec.localHooks)}`);
+    }
+    if (Array.isArray(sec.actions) && sec.actions.length > 0) {
+      out.push(`    actions: ${formatCompactGraphValue(sec.actions)}`);
+    }
+    if (Array.isArray(sec.componentBindings) && sec.componentBindings.length > 0) {
+      out.push(`    componentBindings: ${formatCompactGraphValue(sec.componentBindings)}`);
+    }
+    const extraSecEntries = Object.entries(sec).filter(
+      ([k, v]) =>
+        !ARCH_SECTION_HANDLED_KEYS.has(k) &&
+        v !== undefined &&
+        v !== null &&
+        !(Array.isArray(v) && v.length === 0) &&
+        !(typeof v === "object" && !Array.isArray(v) && Object.keys(v as object).length === 0),
+    );
+    if (extraSecEntries.length > 0) {
+      out.push(`    extras: ${formatCompactGraphValue(Object.fromEntries(extraSecEntries))}`);
+    }
+  }
+  return out;
+}
 
 export function cleanNodeData(
   data: BackendNodeData | Record<string, unknown> | undefined,
@@ -326,15 +519,41 @@ export function cleanNodeData(
 }
 
 export function formatNodeDataLines(node: GraphNode): string[] {
-  const lines: string[] = [`## [${node.type}] ${node.label}`];
-  if (node.description) lines.push(`Description: ${node.description}`);
+  const lines: string[] = [`## [${node.type}] ${node.label} [id: \`${node.nodeId}\`]`];
+  if (node.description) lines.push(`  desc: ${node.description}`);
 
   const dataClean = cleanNodeData(node.data);
   if (dataClean) {
-    lines.push("Data:");
-    lines.push("```json");
-    lines.push(JSON.stringify(dataClean, null, 2));
-    lines.push("```");
+    for (const [key, value] of Object.entries(dataClean)) {
+      if (key === "envVars" && Array.isArray(value)) {
+        const items = value
+          .map((ev) => {
+            if (!ev || typeof ev !== "object") return String(ev);
+            const rec = ev as Record<string, unknown>;
+            const name = String(rec.name || rec.id || "");
+            if (!name) return "";
+            const extraMeta = Object.entries(rec)
+              .filter(([k, v]) => k !== "id" && k !== "name" && k !== "description" && v !== undefined && v !== null)
+              .map(([k, v]) => `${k}=${formatCompactGraphValue(v)}`);
+            const meta = [
+              rec.description ? String(rec.description) : "",
+              rec.id ? `id=${String(rec.id)}` : "",
+              ...extraMeta,
+            ]
+              .filter(Boolean)
+              .join(", ");
+            return meta ? `${name} (${meta})` : name;
+          })
+          .filter(Boolean);
+        if (items.length > 0) lines.push(`  envVars: [${items.join("; ")}]`);
+        continue;
+      }
+      if (key === "sections" && Array.isArray(value)) {
+        lines.push(...summarizeWebPageSectionsLines(value));
+        continue;
+      }
+      lines.push(`  ${key}: ${formatCompactGraphValue(value)}`);
+    }
   }
   return lines;
 }

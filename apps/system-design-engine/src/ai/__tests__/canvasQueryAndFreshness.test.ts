@@ -331,9 +331,19 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       { startNodeId: "auth-1", direction: "downstream", maxDepth: 2 },
       cfg,
     );
-    expect(traversed).toContain("Hop 0: `auth-1`");
-    expect(traversed).toContain("Hop 1: `webapp-1`");
-    expect(traversed).toContain("Hop 2: `page-chat`");
+    expect(traversed).toContain("direction: downstream");
+    expect(traversed).toContain("Depth 0 (start): `auth-1`");
+    expect(traversed).toContain("Depth 1: `webapp-1`");
+    expect(traversed).toContain("Depth 2: `page-chat` (webPage: \"/chat\"; Chat WebApp → /chat)");
+
+    const traversedBoth = await traverseCanvasGraphTool.invoke(
+      { startNodeId: "webapp-1", direction: "both", maxDepth: 1 },
+      cfg,
+    );
+    expect(traversedBoth).toContain("direction: both");
+    expect(traversedBoth).toContain("Depth 0 (start): `webapp-1`");
+    expect(traversedBoth).toContain("BetterAuth → Chat WebApp");
+    expect(traversedBoth).toContain("Chat WebApp → /chat");
     expect(traversed).toContain("### WEBPAGE SECTION TRAVERSAL");
     expect(traversed).toContain('Section "Message Composer"');
     expect(traversed).toContain("states: messages:ChatMessage[]");
@@ -806,10 +816,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     );
     expect(queriedPages).toContain("connectedWebAppId=webapp-1");
     expect(queriedPages).not.toContain("DISCONNECTED");
-    expect(queriedPages).toContain("### ASSOCIATED CONNECTED NODES");
-    expect(queriedPages).toContain("Chat WebApp");
-    expect(queriedPages).toContain('Next.js chat application frontend');
-    expect(queriedPages).toContain('section "Message Composer" / action "sendMessage"');
+    expect(queriedPages).not.toContain("### ASSOCIATED CONNECTED NODES");
+    expect(queriedPages).not.toContain("### EXISTING CONNECTIONS");
+    expect(queriedPages).toContain('in[connection] (zone: Private -> page-in): [webApp] "Chat WebApp" (`webapp-1`)');
+    expect(queriedPages).toContain('out[connection] (section "Message Composer" / action "sendMessage" -> endpoint-in-ep-send): [service] "Messaging Service" (`svc-msg`)');
 
     const pageDetails = await getNodeDetailsTool.invoke(
       { nodeIds: ["page-chat"] },
@@ -817,7 +827,8 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     );
     expect(pageDetails).toContain("connectedWebAppId=webapp-1");
     expect(pageDetails).not.toContain("DISCONNECTED");
-    expect(pageDetails).toContain("### ASSOCIATED CONNECTED NODES (2)");
+    expect(pageDetails).not.toContain("### ASSOCIATED CONNECTED NODES");
+    expect(pageDetails).not.toContain("### EXISTING CONNECTIONS");
     expect(pageDetails).toContain("Chat WebApp");
     expect(pageDetails).toContain("Messaging Service");
   });
@@ -884,8 +895,9 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       { nodeIds: ["page-chat"] },
       cfg,
     );
-    expect(pageDetails).toContain("webApp integration: `auth` \"BetterAuth Server\"");
-    expect(pageDetails).toContain("auth-out --> `Main WebApp` auth-in");
+    expect(pageDetails).toContain('webAppIntegration: [auth] "BetterAuth Server" (`auth-1`)');
+    expect(pageDetails).toContain("`BetterAuth Server` auth-out -> `Main WebApp` auth-in");
+    expect(pageDetails.match(/webAppIntegration:/g)).toHaveLength(1);
 
     const { formatWebPageSectionTraversal } = await import("../tools/canvasQuery");
     const traversal = formatWebPageSectionTraversal(
@@ -1497,5 +1509,1294 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(authErrors.some((e) => e.includes("Sign-In Page (/signin)"))).toBe(true);
     expect(authErrors.some((e) => e.includes("Unauthorized Redirect (/unauthorized)"))).toBe(true);
     expect(authErrors.some((e) => e.includes("/signup"))).toBe(false);
+    // Compact single-line JSON output (no pretty-printed multi-line indentation)
+    const rawAuditOut = String(await auditCanvasErrorsTool.invoke({ nodeIds: ["auth-a1"] }, cfg));
+    expect(rawAuditOut).not.toContain("\n  ");
+  });
+
+  it("scopes inspect_canvas_graph to 2 requested nodes with grouped 1-hop in/out adjacency and achieves >=65% context reduction", async () => {
+    const { inspectCanvasGraphTool } = await import("../tools/nodes");
+
+    const dbId = "db-9857ed89-5928-4c37-8b8b-2d076cf377c8";
+    const authId = "auth-a1d3e9d0-4a8b-4a7b-8b74-d552bdc6c998";
+    const webAppId = "webapp-910bb553-9dcc-4e85-8656-26fdcd10df27";
+    const emailId = "email-eb90e892-912c-4f8d-aef4-9820b52fb6a2";
+    const typesId = "types-entity-schemas";
+    const entityDefs = [
+      "user",
+      "session",
+      "account",
+      "verification",
+      "organization",
+      "member",
+      "invitation",
+      "jwks",
+      "rateLimit",
+    ].map((tbl, idx) => ({
+      nodeId: `entity-${idx + 1}-0000-4000-8000-00000000000${idx + 1}`,
+      type: "entity",
+      position: { x: 560, y: 100 + idx * 200 },
+      data: {
+        label: tbl,
+        tableName: tbl,
+        databaseId: dbId,
+        dbType: "relational",
+        columns: [
+          { name: "id", type: "UUID", isPrimaryKey: true },
+          { name: "name", type: "TEXT" },
+          { name: "email", type: "TEXT", isUnique: true },
+          { name: "status", type: "TEXT" },
+          { name: "createdAt", type: "TIMESTAMPTZ" },
+        ],
+        indexes: [{ name: `idx_${tbl}_id`, columns: "id", isUnique: true }],
+      },
+    }));
+
+    const denseNodes = [
+      {
+        nodeId: webAppId,
+        type: "webApp",
+        position: { x: 1614, y: 60 },
+        data: {
+          label: "My Web App",
+          port: "3000",
+          appSlug: "my-web-app",
+          authNodeId: authId,
+          authMode: "better_auth",
+          envVars: [
+            { id: "v1", name: "PORT", description: "Web app port" },
+            { id: "v2", name: "NEXT_PUBLIC_APP_URL", description: "Canonical URL" },
+            { id: "v3", name: "BETTER_AUTH_URL", description: "Auth URL" },
+          ],
+          zones: [
+            { id: "public", handleId: "public-in", name: "Public", accessType: "public", protectionMode: "middleware" },
+            { id: "private", handleId: "private-in", name: "Private", accessType: "protected", protectionMode: "middleware" },
+          ],
+        },
+      },
+      {
+        nodeId: dbId,
+        type: "database",
+        position: { x: 120, y: 100 },
+        data: { label: "Primary PostgreSQL DB", dbEngine: "postgres", dbType: "relational" },
+      },
+      {
+        nodeId: authId,
+        type: "auth",
+        position: { x: 1044, y: 60 },
+        data: {
+          label: "Auth",
+          framework: "better_auth",
+          version: "v1.4",
+          databaseId: dbId,
+          plugins: ["bearer", "jwt", "organization"],
+          tableMappings: Object.fromEntries(
+            entityDefs.map((e) => [`${e.data.tableName}EntityId`, e.nodeId]),
+          ),
+          redirects: {
+            signInPageUrl: "/signin",
+            signUpPageUrl: "/signup",
+            signUpPageNodeId: "page-signup-0001",
+          },
+        },
+      },
+      {
+        nodeId: emailId,
+        type: "email",
+        position: { x: 610, y: 60 },
+        data: { label: "Email", provider: "resend", templates: [{ id: "tpl-welcome", name: "welcome" }] },
+      },
+      {
+        nodeId: "page-login-0001",
+        type: "webPage",
+        position: { x: 2124, y: 215 },
+        data: {
+          label: "/login",
+          route: "/login",
+          zoneId: "public",
+          accessType: "public",
+          sections: [
+            {
+              id: "sec-login",
+              name: "Login Form",
+              actions: [
+                { id: "act-1", name: "onChangeEmail", event: "change", actionSteps: [] },
+                { id: "act-2", name: "onChangePassword", event: "change", actionSteps: [] },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        nodeId: "page-signup-0001",
+        type: "webPage",
+        position: { x: 2132, y: 171 },
+        data: { label: "/signup", route: "/signup", zoneId: "public", accessType: "public", sections: [] },
+      },
+      {
+        nodeId: typesId,
+        type: "types",
+        position: { x: 60, y: 60 },
+        data: { scope: "global", label: "Entity Types", types: [] },
+      },
+      ...entityDefs,
+    ];
+
+    const denseEdges = [
+      ...entityDefs.map((e, i) => ({
+        edgeId: `edge-db-ent-${i}`,
+        source: dbId,
+        target: e.nodeId,
+        type: "database-connection",
+        sourceHandle: "database-source",
+        targetHandle: "database-entity-target",
+      })),
+      ...entityDefs.map((e) => ({
+        edgeId: `edge-entity-types-${e.nodeId}-${typesId}`,
+        source: e.nodeId,
+        target: typesId,
+        type: "type-reference",
+        sourceHandle: "default",
+        targetHandle: "types-in",
+      })),
+      {
+        edgeId: "edge-auth-webapp",
+        source: authId,
+        target: webAppId,
+        type: "identity-connection",
+        sourceHandle: "auth-out",
+        targetHandle: "auth-in",
+      },
+      {
+        edgeId: "edge-email-auth",
+        source: emailId,
+        target: authId,
+        type: "identity-connection",
+        sourceHandle: "injects-plugin-out",
+        targetHandle: "email-plugin-in",
+      },
+      {
+        edgeId: "edge-webapp-login",
+        source: webAppId,
+        target: "page-login-0001",
+        type: "connection",
+        sourceHandle: "public-in",
+        targetHandle: "page-in",
+      },
+      {
+        edgeId: "edge-webapp-signup",
+        source: webAppId,
+        target: "page-signup-0001",
+        type: "connection",
+        sourceHandle: "public-in",
+        targetHandle: "page-in",
+      },
+    ];
+
+    mockConvexQuery.mockReset();
+    mockConvexQuery.mockImplementation(async (_ref: unknown, args: Record<string, unknown>) => {
+      if ("nodeIds" in args) {
+        const reqIds = new Set(args.nodeIds as string[]);
+        const directEdges = denseEdges.filter(
+          (e) => reqIds.has(e.source) || reqIds.has(e.target),
+        );
+        const keepNodes = new Set(reqIds);
+        for (const e of directEdges) {
+          keepNodes.add(e.source);
+          keepNodes.add(e.target);
+        }
+        return {
+          nodes: denseNodes.filter((n) => keepNodes.has(n.nodeId)),
+          edges: directEdges,
+          endpoints: [],
+          events: [],
+          identityProviders: [],
+          testCases: [],
+        };
+      }
+      return {
+        nodes: denseNodes,
+        edges: denseEdges,
+        endpoints: [],
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      };
+    });
+
+    const mcpCfg = {
+      configurable: {
+        state: {
+          projectId: "proj-dense",
+          convexUrl: "https://mock.convex.cloud",
+        },
+      },
+    };
+
+    // 1. Targeted 2-node inspect: returns ONLY those 2 nodes + direct in/out neighbors inline, WITHOUT stripping details
+    const twoNodeInspect = String(
+      await inspectCanvasGraphTool.invoke({ nodeIds: [authId, webAppId] }, mcpCfg),
+    );
+    expect(twoNodeInspect).toContain("### EXISTING CANVAS NODES (2)");
+    expect(twoNodeInspect).toContain('in[identity-connection] (injects-plugin-out -> email-plugin-in): [email] "Email"');
+    expect(twoNodeInspect).toContain('out[identity-connection] (auth-out -> auth-in): [webApp] "My Web App"');
+    expect(twoNodeInspect).toContain('out[connection] (zone: Public -> page-in): [webPage] "/login" (`page-login-0001`), [webPage] "/signup" (`page-signup-0001`)');
+    expect(twoNodeInspect).toContain("tableMappings=");
+    expect(twoNodeInspect).toContain("signUpPageNodeId:");
+    expect(twoNodeInspect).not.toContain("### EXISTING CONNECTIONS");
+    expect(twoNodeInspect).not.toContain("edge-auth-webapp");
+    expect(twoNodeInspect).not.toContain("**Email** [id:");
+
+    // 2. Opt-in includeEdgeIds & edgeDirection="out"
+    const twoNodeOutWithEdgeIds = String(
+      await inspectCanvasGraphTool.invoke(
+        { nodeIds: [authId, webAppId], edgeDirection: "out", includeEdgeIds: true },
+        mcpCfg,
+      ),
+    );
+    expect(twoNodeOutWithEdgeIds).toContain("{edge:edge-auth-webapp}");
+    expect(twoNodeOutWithEdgeIds).not.toContain("in[identity-connection]");
+
+    // 3. Unfiltered inspect_canvas_graph + full compact grouped vs legacy flat format savings (lossless)
+    const legacyFlat = formatCanvasState(
+      {
+        nodes: denseNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: denseEdges.map((e) => ({
+          id: e.edgeId,
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        })),
+        endpoints: [],
+        events: [],
+        testCases: [],
+      },
+      { includeToon: false },
+    );
+    const compactGroupedFull = formatCanvasState(
+      {
+        nodes: denseNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          data: n.data,
+          position: n.position,
+        })),
+        edges: denseEdges.map((e) => ({
+          id: e.edgeId,
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        })),
+        endpoints: [],
+        events: [],
+        testCases: [],
+      },
+      {
+        includeToon: false,
+        connectionFormat: "grouped",
+        includePositions: false,
+        includeDeterministicHandles: false,
+        includeInternalMappings: false,
+        collapseCrudOps: false,
+        collapseBulkEdges: true,
+      },
+    );
+    expect(twoNodeInspect.length).toBeLessThan(legacyFlat.length * 0.25);
+
+    expect(compactGroupedFull).toContain("out[database-connection] (9):");
+    expect(compactGroupedFull).not.toContain("### EXISTING CONNECTIONS");
+    expect(compactGroupedFull).not.toContain("outHandle=");
+    expect(compactGroupedFull.length).toBeLessThan(legacyFlat.length * 0.75);
+
+    const unfilteredInspect = String(await inspectCanvasGraphTool.invoke({}, mcpCfg));
+    expect(unfilteredInspect).toContain("tableMappings=");
+    expect(unfilteredInspect).toContain("cols=[id:UUID(PK)");
+    expect(unfilteredInspect.length).toBeLessThan(legacyFlat.length * 0.75);
+
+    // 4. System overview preserves all details in compact form & filters by query
+    const { generateSystemOverview } = await import("../../graph/engine");
+    const fullOverview = generateSystemOverview({
+      nodes: denseNodes.map((n) => ({ nodeId: n.nodeId, type: n.type as never, data: n.data as never })),
+      edges: denseEdges.map((e) => ({ ...e, type: e.type as never })),
+      endpoints: [],
+      events: [],
+      testCases: [],
+    });
+    expect(fullOverview).not.toContain("```json");
+    expect(fullOverview).toContain("envVars: [PORT (Web app port, id=v1)");
+    expect(fullOverview).toContain(`[id: \`${webAppId}\`]`);
+
+    const scopedOverview = generateSystemOverview(
+      {
+        nodes: denseNodes.map((n) => ({ nodeId: n.nodeId, type: n.type as never, data: n.data as never })),
+        edges: denseEdges.map((e) => ({ ...e, type: e.type as never })),
+        endpoints: [],
+        events: [],
+        testCases: [],
+      },
+      "session",
+    );
+    expect(scopedOverview).toContain("### Table: `session`");
+    expect(scopedOverview).not.toContain("### Table: `jwks`");
+    expect(scopedOverview.length).toBeLessThan(fullOverview.length * 0.75);
+
+    // 5. Subgraph serialization (traverse_architecture_graph / search_architecture_nodes) groups connections & preserves full details
+    const { buildGraph, serializeSubgraph } = await import("../../graph/engine");
+    const rawElements = {
+      nodes: denseNodes.map((n) => ({
+        nodeId: n.nodeId,
+        type: n.type as never,
+        data: n.data as never,
+      })),
+      edges: denseEdges.map((e) => ({ ...e, type: e.type as never })),
+      endpoints: [],
+      events: [],
+      testCases: [],
+    };
+    const graph = buildGraph(rawElements);
+    const subgraphNodes = [graph.nodes.get(dbId)!, graph.nodes.get(authId)!, graph.nodes.get(webAppId)!];
+    const subgraphOut = serializeSubgraph(graph, subgraphNodes, [], [], rawElements);
+    expect(subgraphOut).toContain("# Architecture Subgraph (3 nodes)");
+    expect(subgraphOut).toContain(`[id: \`${authId}\`]`);
+    expect(subgraphOut).toContain(`[id: \`${webAppId}\`]`);
+    expect(subgraphOut).toContain("envVars: [PORT (Web app port, id=v1)");
+    expect(subgraphOut).toContain("out[database-connection]");
+    expect(subgraphOut).toContain("in[identity-connection]");
+    expect(subgraphOut).toContain("out[connection]");
+    expect(subgraphOut).toContain("tableMappings:");
+    expect(subgraphOut).not.toContain("```json");
+  });
+
+  it("validates subset queries (get_node_details, query_canvas_nodes, traverse_canvas_graph, inspect_canvas_graph) against full canvas without flushing extra nodes into context", async () => {
+    const { inspectCanvasGraphTool } = await import("../tools/nodes");
+    const entityNode = {
+      id: "ent-messages",
+      nodeId: "ent-messages",
+      type: "entity",
+      position: { x: 0, y: 300 },
+      data: {
+        label: "message",
+        tableName: "message",
+        databaseId: "db-1",
+        columns: [
+          { name: "id", type: "uuid", isPrimaryKey: true },
+          { name: "content", type: "text", nullable: false },
+        ],
+      },
+    };
+    const dbRefNode = {
+      id: "dbref-messages",
+      nodeId: "dbref-messages",
+      type: "db_ref",
+      position: { x: 200, y: 200 },
+      data: { label: "message", tableRef: "ent-messages", databaseId: "db-1" },
+    };
+    const wsNode = {
+      id: "ws-chat",
+      nodeId: "ws-chat",
+      type: "websocket",
+      position: { x: 600, y: 200 },
+      data: {
+        label: "Chat Socket",
+        emitters: [{ id: "emit-msg", name: "Emit Message", eventName: "message.new", payloadSchema: { fields: [] } }],
+      },
+    };
+    const lgNode = {
+      id: "lg-assist",
+      nodeId: "lg-assist",
+      type: "langgraph",
+      position: { x: 600, y: 400 },
+      data: { label: "Assistant", memoryConfig: { enabled: true, checkpointer: "memory" }, stateChannels: [] },
+    };
+    const serviceNode = {
+      id: "svc-conv",
+      nodeId: "svc-conv",
+      type: "service",
+      position: { x: 400, y: 200 },
+      data: { label: "conversation", port: 3001, techStack: "express" },
+    };
+    const webAppNode = {
+      id: "webapp-conv",
+      nodeId: "webapp-conv",
+      type: "webApp",
+      position: { x: 400, y: -150 },
+      data: { label: "WebApp", port: 3000 },
+    };
+    const pageNode = {
+      id: "page-conv",
+      nodeId: "page-conv",
+      type: "webPage",
+      position: { x: 400, y: 0 },
+      data: { label: "/conversation", route: "/conversation", accessType: "public", zoneId: "public" },
+    };
+
+    const fullSnapshot: FetchedCanvasElements = {
+      rawNodes: [webAppNode, pageNode, serviceNode, dbRefNode, wsNode, lgNode, entityNode] as FetchedCanvasElements["rawNodes"],
+      rawEdges: [
+        { edgeId: "e-webapp-page", source: "webapp-conv", target: "page-conv", type: "connection", sourceHandle: "public-in", targetHandle: "page-in" },
+        { edgeId: "e-page-svc", source: "page-conv", target: "svc-conv", type: "connection", sourceHandle: "act-1", targetHandle: "endpoint-in-ep-post" },
+        { edgeId: "e-dbref-svc", source: "dbref-messages", target: "svc-conv", type: "connection", sourceHandle: "op-create", targetHandle: "endpoint-in-ep-post" },
+        { edgeId: "e-svc-ws", source: "svc-conv", target: "ws-chat", type: "connection", sourceHandle: "ws-out-step-ws", targetHandle: "ws-emit-emit-msg" },
+        { edgeId: "e-lg-svc", source: "lg-assist", target: "svc-conv", type: "connection", sourceHandle: "lg-out", targetHandle: "endpoint-in-ep-ai" },
+      ],
+      endpoints: [
+        {
+          id: "ep-post",
+          nodeId: "svc-conv",
+          name: "/api/messages",
+          type: "POST",
+          requestBody: {
+            id: "req-post",
+            fields: [{ id: "f-content", name: "content", type: "string", required: true }],
+          },
+          pipelineSteps: [
+            {
+              id: "step-db",
+              name: "Save Message",
+              type: "db_operation",
+              enabled: true,
+              tableNodeId: "ent-messages",
+              operationId: "createMessage",
+              inputBindings: [{ argName: "content", source: { kind: "req_body", field: "content" } }],
+            },
+            {
+              id: "step-ws",
+              name: "Emit message.new",
+              type: "websocket_emit",
+              enabled: true,
+              websocketNodeId: "ws-chat",
+              websocketResourceId: "emit-msg",
+            },
+          ],
+        },
+        {
+          id: "ep-ai",
+          nodeId: "svc-conv",
+          name: "/api/ai",
+          type: "POST",
+          requestBody: {
+            id: "req-ai",
+            fields: [
+              { id: "f-thread", name: "threadId", type: "string", required: true },
+              { id: "f-msg", name: "message", type: "string", required: true },
+            ],
+          },
+          pipelineSteps: [
+            {
+              id: "step-lg",
+              name: "Invoke Assistant",
+              type: "langgraph_invoke",
+              enabled: true,
+              langGraphTargetNodeId: "lg-assist",
+              langGraphThreadIdSource: "body.threadId",
+              langGraphMessagesConfig: { mode: "single", userMessageSource: "body.message" },
+            },
+          ],
+        },
+      ],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: fullSnapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    // 1. query_canvas_nodes on service only: no false errors, entity not flushed into node list
+    const queryOut = String(await queryCanvasNodesTool.invoke({ types: ["service"] }, cfg));
+    expect(queryOut).toContain("### EXISTING CANVAS NODES (1)");
+    expect(queryOut).not.toContain("DETECTED PIPELINE / STEP ERRORS");
+    expect(queryOut).not.toContain("unmappedDbSteps");
+    expect(queryOut).not.toContain("stepErrors");
+    expect(queryOut).not.toContain("ent-messages");
+
+    // 2. get_node_details on service only: full contracts shown cleanly with 0 false errors & no entity node flush
+    const detailsOut = String(await getNodeDetailsTool.invoke({ nodeIds: ["svc-conv"] }, cfg));
+    expect(detailsOut).toContain("### EXISTING CANVAS NODES (1)");
+    expect(detailsOut).not.toContain("DETECTED PIPELINE / STEP ERRORS");
+    expect(detailsOut).not.toContain("unmappedDbSteps");
+    expect(detailsOut).not.toContain("stepErrors");
+    expect(detailsOut).not.toContain("- **message** [id: `ent-messages`");
+
+    // 3. traverse_canvas_graph maxDepth=1 from page-conv: stays scoped to 2 nodes, 0 false errors
+    const traverseOut = String(
+      await traverseCanvasGraphTool.invoke(
+        { startNodeId: "page-conv", direction: "downstream", maxDepth: 1 },
+        cfg,
+      ),
+    );
+    expect(traverseOut).toContain("### EXISTING CANVAS NODES (2)");
+    expect(traverseOut).not.toContain("DETECTED PIPELINE / STEP ERRORS");
+    expect(traverseOut).not.toContain("ent-messages");
+
+    // 4. inspect_canvas_graph targeted fetch without entities initially: fetches missing validation target without expanding node list
+    mockConvexQuery.mockReset();
+    mockConvexQuery
+      .mockResolvedValueOnce({
+        nodes: [serviceNode, dbRefNode, wsNode, lgNode],
+        edges: fullSnapshot.rawEdges.slice(1).map((e) => ({
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        })),
+        endpoints: fullSnapshot.endpoints,
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      })
+      .mockResolvedValueOnce({
+        nodes: [entityNode],
+        edges: [],
+        endpoints: [],
+        events: [],
+        identityProviders: [],
+        testCases: [],
+      });
+
+    const inspectOut = String(
+      await inspectCanvasGraphTool.invoke(
+        { nodeIds: ["svc-conv"] },
+        {
+          configurable: {
+            state: { projectId: "proj_val", convexUrl: "https://example.convex.cloud", token: "tok" },
+          },
+        },
+      ),
+    );
+    expect(inspectOut).toContain("### EXISTING CANVAS NODES (1)");
+    expect(inspectOut).not.toContain("DETECTED PIPELINE / STEP ERRORS");
+    expect(inspectOut).not.toContain("unmappedDbSteps");
+    expect(inspectOut).not.toContain("stepErrors");
+    expect(inspectOut).not.toContain("- **message** [id: `ent-messages`");
+
+    // 5. Real missing entity STILL triggers validation errors accurately
+    const brokenSnapshot: FetchedCanvasElements = {
+      ...fullSnapshot,
+      rawNodes: fullSnapshot.rawNodes.filter(
+        (n) => n.nodeId !== "ent-messages" && n.nodeId !== "dbref-messages",
+      ),
+    };
+    const brokenOut = String(
+      await getNodeDetailsTool.invoke(
+        { nodeIds: ["svc-conv"] },
+        {
+          configurable: {
+            state: {
+              projectId: "",
+              convexUrl: "",
+              canvasSnapshot: brokenSnapshot,
+              canvasRevision: 2,
+            } as unknown as typeof GraphAnnotation.State,
+          },
+        },
+      ),
+    );
+    expect(brokenOut).toContain("DETECTED PIPELINE / STEP ERRORS");
+    expect(brokenOut).toContain("Referenced database table no longer exists on canvas.");
+  });
+
+  it("preserves arbitrary future nodeTypes, unknown node/endpoint/step/column/page fields across detail, inspect, WebPage slices, and architecture serializers", async () => {
+    const {
+      getWebPageComponentsTool,
+      getWebPageSectionsTool,
+    } = await import("../tools/canvasQuery");
+    const { inspectCanvasGraphTool } = await import("../tools/nodes");
+    const { buildGraph, serializeSubgraph, extractEndpointSummaries } = await import("../../graph/engine");
+
+    const futureSnapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          nodeId: "svc-future",
+          type: "service",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Future Service",
+            port: "4000",
+            techStack: "fastify" as never,
+            customRateLimit: { max: 100, windowMs: 60000 },
+            futureFlag: true,
+          },
+        },
+        {
+          nodeId: "ent-future",
+          type: "entity",
+          position: { x: 200, y: 0 },
+          data: {
+            label: "auditLogs",
+            tableName: "audit_logs",
+            databaseId: "db-future",
+            retentionDays: 90,
+            columns: [
+              {
+                name: "email",
+                type: "text",
+                piiClassification: "high",
+              } as never,
+            ],
+          },
+        },
+        {
+          nodeId: "page-future",
+          type: "webPage",
+          position: { x: 400, y: 0 },
+          data: {
+            label: "/future",
+            route: "/future",
+            zoneId: "public",
+            accessType: "public",
+            seoMeta: { noIndex: true },
+            sections: [
+              {
+                id: "sec-future",
+                name: "Hero",
+                customLayoutHint: "split",
+                actions: [
+                  {
+                    id: "act-future",
+                    name: "submitFuture",
+                    event: "submit",
+                    analyticsTag: "checkout_submit",
+                    actionSteps: [
+                      {
+                        id: "step-track",
+                        order: 1,
+                        type: "track_metric" as never,
+                        metricName: "orders_created",
+                      } as never,
+                    ],
+                  } as never,
+                ],
+                componentBindings: [
+                  {
+                    id: "comp-future",
+                    name: "SubmitBtn",
+                    componentType: "button",
+                    actionId: "act-future",
+                    testId: "submit-btn",
+                  } as never,
+                ],
+              } as never,
+            ],
+          },
+        },
+        {
+          nodeId: "wf-future",
+          type: "workflow_engine" as never,
+          position: { x: 600, y: 0 },
+          data: {
+            label: "Order Workflow",
+            engine: "temporal",
+            taskQueue: "orders-q",
+            retries: { maxAttempts: 5 },
+          } as never,
+        },
+      ],
+      rawEdges: [],
+      endpoints: [
+        {
+          id: "ep-future",
+          nodeId: "svc-future",
+          name: "/api/future",
+          type: "POST",
+          requiredRoles: ["admin"],
+          cachePolicy: { ttlSeconds: 300 },
+          pipelineSteps: [
+            {
+              id: "step-custom-pipe",
+              name: "Custom Step",
+              type: "return_response",
+              retryBudget: 3,
+            } as never,
+          ],
+        } as never,
+      ],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: futureSnapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    // 1. get_node_details emits all custom future fields & unknown nodeType
+    const detailsOut = String(
+      await getNodeDetailsTool.invoke(
+        { nodeIds: ["svc-future", "ent-future", "page-future", "wf-future"] },
+        cfg,
+      ),
+    );
+    expect(detailsOut).toContain("customRateLimit: {max:100,windowMs:60000}");
+    expect(detailsOut).toContain("futureFlag: true");
+    expect(detailsOut).toContain("cachePolicy={ttlSeconds:300}");
+    expect(detailsOut).toContain("requiredRoles=[admin]");
+    expect(detailsOut).toContain("retryBudget=3");
+    expect(detailsOut).toContain("retentionDays: 90");
+    expect(detailsOut).toContain("piiClassification=high");
+    expect(detailsOut).toContain("seoMeta: {noIndex:true}");
+    expect(detailsOut).toContain("customLayoutHint=split");
+    expect(detailsOut).toContain("analyticsTag=checkout_submit");
+    expect(detailsOut).toContain("track_metric(metricName=orders_created)");
+    expect(detailsOut).toContain("testId=submit-btn");
+    expect(detailsOut).toContain("[Node:workflow_engine]");
+    expect(detailsOut).toContain("engine: temporal");
+    expect(detailsOut).toContain("taskQueue: orders-q");
+    expect(detailsOut).toContain("retries: {maxAttempts:5}");
+
+    // 2. query_canvas_nodes still surfaces unrecognized nodeTypes cleanly
+    const queryUnknown = String(
+      await queryCanvasNodesTool.invoke({ search: "Order Workflow" }, cfg),
+    );
+    expect(queryUnknown).toContain("[Node:workflow_engine]");
+    expect(queryUnknown).toContain("engine: temporal");
+
+    // 3. inspect_canvas_graph compact mode preserves future fields too
+    mockConvexQuery.mockReset();
+    mockConvexQuery.mockResolvedValue({
+      nodes: futureSnapshot.rawNodes.map((n) => ({
+        nodeId: n.nodeId,
+        type: n.type,
+        position: n.position,
+        data: n.data,
+      })),
+      edges: [],
+      endpoints: futureSnapshot.endpoints,
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    const inspectOut = String(
+      await inspectCanvasGraphTool.invoke(
+        {},
+        {
+          configurable: {
+            state: { projectId: "proj-future", convexUrl: "https://example.convex.cloud" },
+          },
+        },
+      ),
+    );
+    expect(inspectOut).toContain("customRateLimit: {max:100,windowMs:60000}");
+    expect(inspectOut).toContain("taskQueue: orders-q");
+
+    // 4. WebPage slice tools preserve custom fields on section, action, and component
+    const secSlice = String(
+      await getWebPageSectionsTool.invoke({ webPageNodeId: "page-future", names: ["Hero"] }, cfg),
+    );
+    expect(secSlice).toContain("customLayoutHint=split");
+    const actSlice = String(
+      await getWebPageActionsTool.invoke({ webPageNodeId: "page-future", names: ["submitFuture"] }, cfg),
+    );
+    expect(actSlice).toContain("analyticsTag=checkout_submit");
+    expect(actSlice).toContain("track_metric#step-track(metricName=orders_created)");
+    const compSlice = String(
+      await getWebPageComponentsTool.invoke({ webPageNodeId: "page-future", names: ["SubmitBtn"] }, cfg),
+    );
+    expect(compSlice).toContain("testId=submit-btn");
+
+    // 5. Architecture serializer preserves custom section & endpoint metadata + unknown nodeTypes
+    const rawElements = {
+      nodes: futureSnapshot.rawNodes.map((n) => ({
+        nodeId: n.nodeId,
+        type: n.type as never,
+        data: n.data as never,
+      })),
+      edges: [],
+      endpoints: futureSnapshot.endpoints as never,
+      events: [],
+      testCases: [],
+    };
+    const graph = buildGraph(rawElements);
+    const subOut = serializeSubgraph(
+      graph,
+      Array.from(graph.nodes.values()),
+      extractEndpointSummaries(rawElements.endpoints, new Set(graph.nodes.keys())),
+      [],
+      rawElements,
+    );
+    expect(subOut).toContain("customLayoutHint:split");
+    expect(subOut).toContain('cachePolicy={"ttlSeconds":300}');
+    expect(subOut).toContain("taskQueue: orders-q");
+  });
+
+  it("never drops nested domain fields on types, langgraph, websocket, state_store, entity, service, email, and webPage slices/details", async () => {
+    const {
+      getWebPageSectionsTool,
+      getWebPageActionsTool,
+      getWebPageComponentsTool,
+      getWebPageRealtimeTool,
+    } = await import("../tools/canvasQuery");
+    const { inspectCanvasGraphTool } = await import("../tools/nodes");
+
+    const richDetailSnapshot: FetchedCanvasElements = {
+      rawNodes: [
+        {
+          nodeId: "types-rich",
+          type: "types",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Entity Types",
+            scope: "global",
+            types: [
+              {
+                id: "type-entity-user",
+                name: "User",
+                kind: "interface",
+                description: "Core user interface",
+                isExtendable: true,
+                fields: [
+                  { id: "f1", name: "id", type: "string", required: true, isArray: false },
+                  { id: "f2", name: "email", type: "string", required: true, isArray: false },
+                  { id: "f3", name: "name", type: "string", required: true, isArray: false },
+                  { id: "f4", name: "emailVerified", type: "boolean", required: true, isArray: false },
+                  { id: "f5", name: "roles", type: "string", required: false, isArray: true, description: "Assigned roles" },
+                  { id: "f6", name: "createdAt", type: "Date", required: false, isArray: false },
+                ],
+              },
+              {
+                id: "type-role-enum",
+                name: "RoleKind",
+                kind: "enum",
+                enumValues: ["owner", "admin", "editor", "viewer", "guest"],
+              },
+            ],
+          },
+        },
+        {
+          nodeId: "lg-rich",
+          type: "langgraph",
+          position: { x: 200, y: 0 },
+          data: {
+            label: "Channel Assistant",
+            memoryConfig: {
+              enabled: true,
+              checkpointer: "postgres",
+              checkpointerEnvVar: "DATABASE_URL",
+              autoSummarize: true,
+              maxWindowMessages: 12,
+              threadScope: "session",
+            },
+            stateChannels: [
+              { key: "messages", type: "messages", reducer: "messagesStateReducer" },
+            ],
+            inputChannels: [
+              { key: "message", type: "string", required: true, stateChannelKey: "messages" },
+            ],
+            graphSteps: [
+              {
+                id: "agent_node",
+                name: "Workspace Assistant LLM",
+                type: "llm_call",
+                modelConfig: {
+                  provider: "groq",
+                  model: "openai/gpt-oss-120b",
+                  systemPrompt: "Be concise and cite channel facts.",
+                },
+              },
+            ],
+            graphEdges: [
+              { id: "lgedge-1", source: "START", targets: [{ id: "agent_node", kind: "step" }] },
+            ],
+          },
+        },
+        {
+          nodeId: "ws-rich",
+          type: "websocket",
+          position: { x: 400, y: 0 },
+          data: {
+            label: "Slack Socket",
+            attachMode: "attach",
+            serverConfig: {
+              enabled: true,
+              path: "/socket.io",
+              adapter: "redis",
+              corsOrigin: "*",
+              connectionStateRecovery: true,
+            },
+            clientConfig: {
+              enabled: true,
+              autoConnect: true,
+              events: ["connect", "disconnect"],
+            },
+            emitters: [
+              {
+                id: "wse-msg",
+                name: "message.new",
+                action: "emit",
+                description: "Broadcast newly saved message",
+                namespace: "/",
+                rooms: ["channel:${channelId}"],
+                socketIo: { scope: "io", action: "emit", roomsSource: "payload.channelId" },
+                payloadSchema: {
+                  id: "ps-msg",
+                  fields: [
+                    { id: "pf-1", name: "channelId", type: "string", required: true },
+                    { id: "pf-2", name: "content", type: "string", required: true },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        {
+          nodeId: "store-rich",
+          type: "state_store",
+          position: { x: 600, y: 0 },
+          data: {
+            label: "Conv Store",
+            storeName: "useConversationStore",
+            fields: [
+              {
+                id: "sf-typing",
+                name: "typingUsers",
+                type: "string",
+                isArray: true,
+                actions: ["set", "append", "reset"],
+                reducer: "typingUsers_reducer",
+                customReducerCode: "// custom reducer body",
+              },
+            ],
+          },
+        },
+        {
+          nodeId: "email-rich",
+          type: "email",
+          position: { x: 800, y: 0 },
+          data: {
+            label: "Email",
+            provider: "resend",
+            templates: [
+              {
+                id: "tpl-welcome",
+                name: "welcome",
+                subject: "Welcome to {{appName}}",
+                to: "{{email}}",
+                text: "Hello {{name}}",
+              },
+            ],
+          },
+        },
+        {
+          nodeId: "ent-rich",
+          type: "entity",
+          position: { x: 1000, y: 0 },
+          data: {
+            label: "message",
+            tableName: "message",
+            databaseId: "db-1",
+            columns: [
+              { name: "id", type: "UUID", isPrimaryKey: true },
+              { name: "channelId", type: "UUID", isNotNull: true },
+            ],
+            dbOperations: [
+              {
+                id: "dbop-custom-feed",
+                name: "findMessagesByChannel",
+                kind: "custom",
+                isAutoGenerated: false,
+                description: "Cursor paginated channel feed",
+                prompt: "Return top-level messages ordered DESC",
+                pagination: { enabled: true, mode: "cursor", maxLimit: 100 },
+                params: [
+                  { name: "channelId", type: "string", required: true },
+                  { name: "limit", type: "number", required: false, defaultValue: "50" },
+                ],
+                returnType: "Message[]",
+                code: "SELECT * FROM message WHERE channelId = $1",
+              },
+            ],
+          },
+        },
+        {
+          nodeId: "svc-rich",
+          type: "service",
+          position: { x: 1200, y: 0 },
+          data: {
+            label: "conversation",
+            port: 3001,
+            techStack: "express",
+          },
+        },
+        {
+          nodeId: "page-rich",
+          type: "webPage",
+          position: { x: 1400, y: 0 },
+          data: {
+            label: "/conversation",
+            route: "/conversation",
+            websocketEnabled: true,
+            websocketListeners: [
+              {
+                id: "wscl-1",
+                eventName: "message.new",
+                websocketNodeId: "ws-rich",
+                websocketListenerId: "wscl-target-1",
+                description: "Listen for live messages",
+              },
+            ],
+            realtimeConnections: [
+              {
+                id: "rtc-1",
+                protocol: "SSE",
+                eventName: "ai.token",
+                description: "Stream assistant tokens",
+                isLangGraph: true,
+                langGraphTargetNodeId: "lg-rich",
+                langGraphStreamModes: ["messages", "updates"],
+                sourceServiceNodeId: "svc-rich",
+              },
+            ],
+            unmountCleanup: {
+              enabled: true,
+              resetStoreNames: ["useConversationStore"],
+              keepalive: true,
+              abortInflightRequests: true,
+            } as unknown as NonNullable<FetchedCanvasElements["rawNodes"][number]["data"]>["unmountCleanup"],
+            sections: [
+              {
+                id: "sec-rich",
+                name: "Login Form",
+                description: "Main authentication card",
+                actions: [
+                  {
+                    id: "act-login",
+                    name: "handleSubmit",
+                    event: "submit",
+                    description: "Authenticate user credentials",
+                    actionSteps: [
+                      {
+                        id: "step-auth",
+                        order: 1,
+                        type: "auth",
+                        authOperation: "signInWithEmail",
+                        authNodeId: "auth-main",
+                        authEmailSource: { kind: "state_var", stateKey: "email" },
+                        authPasswordSource: { kind: "state_var", stateKey: "password" },
+                        authCallbackUrl: "/conversation",
+                        description: "Run BetterAuth login",
+                        onSuccessSteps: [
+                          { id: "step-nav", order: 1, type: "navigation", targetRoute: "/conversation" },
+                        ],
+                        onErrorSteps: [
+                          { id: "step-err", order: 1, type: "notification", notifyLevel: "error", notifyMessage: "Login failed" },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+                componentBindings: [
+                  {
+                    id: "comp-brand",
+                    name: "App Name",
+                    componentType: "text",
+                    label: "My Web App",
+                    description: "Sidebar workspace heading",
+                  },
+                ],
+              },
+            ] as unknown as NonNullable<FetchedCanvasElements["rawNodes"][number]["data"]>["sections"],
+          },
+        },
+      ],
+      rawEdges: [],
+      endpoints: [
+        {
+          id: "ep-rich",
+          nodeId: "svc-rich",
+          type: "POST",
+          name: "/api/channels/:channelId/messages",
+          pathParams: [{ id: "p-1", name: "channelId", type: "string", required: true }],
+          requestBody: {
+            id: "rb-1",
+            fields: [
+              { id: "b-1", name: "content", type: "string", required: true },
+              { id: "b-2", name: "parentMessageId", type: "string", required: false },
+            ],
+          },
+          pipelineSteps: [
+            {
+              id: "s-db",
+              name: "Insert Msg",
+              type: "db_operation",
+              enabled: true,
+              tableNodeId: "ent-rich",
+              dbRefNodeId: "dbref-rich",
+              operationId: "createMessage",
+              outputVariable: "createdMsg",
+            },
+            {
+              id: "s-ws",
+              name: "Emit Msg",
+              type: "websocket_emit",
+              enabled: true,
+              websocketNodeId: "ws-rich",
+              websocketResourceId: "wse-msg",
+            },
+          ],
+        },
+      ],
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    };
+
+    const cfg = {
+      configurable: {
+        state: {
+          projectId: "",
+          convexUrl: "",
+          canvasSnapshot: richDetailSnapshot,
+          canvasRevision: 1,
+        } as unknown as typeof GraphAnnotation.State,
+      },
+    };
+
+    const detailsOut = String(
+      await getNodeDetailsTool.invoke(
+        {
+          nodeIds: [
+            "types-rich",
+            "lg-rich",
+            "ws-rich",
+            "store-rich",
+            "email-rich",
+            "ent-rich",
+            "svc-rich",
+            "page-rich",
+          ],
+        },
+        cfg,
+      ),
+    );
+
+    // types: all 6 fields + 5 enum values preserved without slice(0, 4)
+    expect(detailsOut).toContain("createdAt?:Date");
+    expect(detailsOut).toContain("roles?:string[]");
+    expect(detailsOut).toContain("Assigned roles");
+    expect(detailsOut).toContain("enum[owner|admin|editor|viewer|guest]");
+    expect(detailsOut).not.toContain(", ...}");
+
+    // langgraph: memoryConfig, reducer, input type, step modelConfig + systemPrompt
+    expect(detailsOut).toContain("autoSummarize:true");
+    expect(detailsOut).toContain("maxWindowMessages:12");
+    expect(detailsOut).toContain("reducer=messagesStateReducer");
+    expect(detailsOut).toContain("stateChannelKey=messages");
+    expect(detailsOut).toContain("Be concise and cite channel facts.");
+
+    // websocket: serverConfig, clientConfig, payloadSchema, socketIo, description
+    expect(detailsOut).toContain("adapter:redis");
+    expect(detailsOut).toContain("connectionStateRecovery:true");
+    expect(detailsOut).toContain("autoConnect:true");
+    expect(detailsOut).toContain("description=Broadcast newly saved message");
+    expect(detailsOut).toContain("payloadSchema={fields=[channelId!:string,content!:string]}");
+
+    // state_store: isArray, actions, reducer, customReducerCode
+    expect(detailsOut).toContain("isArray=true");
+    expect(detailsOut).toContain("reducer=typingUsers_reducer");
+    expect(detailsOut).toContain("// custom reducer body");
+
+    // email & entity dbOpDetails & service stepDetails + fieldSchemas
+    expect(detailsOut).toContain("subject=Welcome to {{appName}}");
+    expect(detailsOut).toContain("Return top-level messages ordered DESC");
+    expect(detailsOut).toContain("operationId=createMessage");
+    expect(detailsOut).toContain("websocketResourceId=wse-msg");
+    expect(detailsOut).toContain("body=[content!:string, parentMessageId?:string]");
+
+    // webPage: listener metadata, realtimeConnection metadata, component label & description
+    expect(detailsOut).toContain("websocketListenerId=wscl-target-1");
+    expect(detailsOut).toContain("description=Listen for live messages");
+    expect(detailsOut).toContain("langGraphTargetNodeId=lg-rich");
+    expect(detailsOut).toContain("label=My Web App");
+    expect(detailsOut).toContain("description=Sidebar workspace heading");
+
+    // WebPage slice tools preserve section/action/component/realtime metadata in full
+    const secSlice = String(
+      await getWebPageSectionsTool.invoke({ webPageNodeId: "page-rich", includeAll: true }, cfg),
+    );
+    expect(secSlice).toContain("description=Main authentication card");
+
+    const compSlice = String(
+      await getWebPageComponentsTool.invoke({ webPageNodeId: "page-rich", includeAll: true }, cfg),
+    );
+    expect(compSlice).toContain("label=My Web App");
+    expect(compSlice).toContain("description=Sidebar workspace heading");
+
+    const actSlice = String(
+      await getWebPageActionsTool.invoke({ webPageNodeId: "page-rich", includeAll: true }, cfg),
+    );
+    expect(actSlice).toContain("description=Authenticate user credentials");
+    expect(actSlice).toContain("callbackUrl=/conversation");
+    expect(actSlice).toContain("authNodeId=auth-main");
+    expect(actSlice).toContain("onSuccess=[navigation(/conversation)]");
+    expect(actSlice).toContain("onError=[notification(error");
+
+    const rtSlice = String(
+      await getWebPageRealtimeTool.invoke({ webPageNodeId: "page-rich", includeAll: true }, cfg),
+    );
+    expect(rtSlice).toContain("langGraphTargetNodeId=lg-rich");
+    expect(rtSlice).toContain("description=Stream assistant tokens");
+    expect(rtSlice).toContain("websocketListenerId=wscl-target-1");
+    expect(rtSlice).toContain("abortInflightRequests=true");
+
+    // inspect_canvas_graph compact mode preserves non-boilerplate domain details too
+    mockConvexQuery.mockReset();
+    mockConvexQuery.mockResolvedValue({
+      nodes: richDetailSnapshot.rawNodes.map((n) => ({
+        nodeId: n.nodeId,
+        type: n.type,
+        position: n.position,
+        data: n.data,
+      })),
+      edges: [],
+      endpoints: richDetailSnapshot.endpoints,
+      events: [],
+      identityProviders: [],
+      testCases: [],
+    });
+    const compactOut = String(
+      await inspectCanvasGraphTool.invoke(
+        {},
+        {
+          configurable: {
+            state: { projectId: "proj-rich", convexUrl: "https://example.convex.cloud" },
+          },
+        },
+      ),
+    );
+    expect(compactOut).toContain("createdAt?:Date");
+    expect(compactOut).toContain("Be concise and cite channel facts.");
+    expect(compactOut).toContain("payloadSchema={fields=[channelId!:string,content!:string]}");
+    expect(compactOut).toContain("operationId=createMessage");
+    expect(compactOut).toContain("langGraphTargetNodeId=lg-rich");
   });
 });

@@ -856,7 +856,26 @@ export function createSpecialistSwarmNodes(
         ),
         testCases: [],
       },
-      { detail: "full", includeToon: false },
+      {
+        detail: "full",
+        includeToon: false,
+        validationNodes: snapshot.rawNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          position: n.position,
+          data: n.data,
+        })),
+        validationEdges: snapshot.rawEdges.map((e) => ({
+          id: e.edgeId,
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        })),
+      },
     );
     return formatted.length > maxChars
       ? `${formatted.slice(0, maxChars)}\n... [use get_node_details for full payload]`
@@ -1071,7 +1090,26 @@ export function createSpecialistSwarmNodes(
           : [],
         testCases: [],
       },
-      { detail: "topology", includeToon: false },
+      {
+        detail: "topology",
+        includeToon: false,
+        validationNodes: snapshot.rawNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          position: n.position,
+          data: n.data,
+        })),
+        validationEdges: snapshot.rawEdges.map((e) => ({
+          id: e.edgeId,
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        })),
+      },
     );
   }
 
