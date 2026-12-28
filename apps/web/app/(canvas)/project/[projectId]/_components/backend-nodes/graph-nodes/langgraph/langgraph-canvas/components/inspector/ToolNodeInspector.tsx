@@ -1,10 +1,11 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import type { ToolNodeData } from "@workspace/canvas";
 import type { LangGraphStateChannel } from "@/types/canvas";
-import { BusinessLogicBlock } from "../../../../../../shared/BusinessLogicBlock";
+import { TOOL_SOURCE_INLINE } from "../../constants";
 import {
   ToolNodeHeader,
   ToolCoreConfigSection,
+  ToolPipelineSection,
   ToolReturnBehaviorSection,
   ToolHeadlessConfigSection,
   ToolAdvancedServerSection,
@@ -29,8 +30,15 @@ export function ToolNodeInspector({
   );
   const [bodyText, setBodyText] = useState(selectedToolData.functionBody || "");
 
+  // Reset local editor drafts when selecting a different Tool node
+  useEffect(() => {
+    setSchemaText(selectedToolData.inputSchema || "");
+    setBodyText(selectedToolData.functionBody || "");
+  }, [selectedToolData.toolId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Helpers
   const isHeadless = !!selectedToolData.headless;
+  const isInlineSource = (selectedToolData.source || TOOL_SOURCE_INLINE) === TOOL_SOURCE_INLINE;
 
   const handleUpdateCommandConfig = (
     updates: Partial<NonNullable<ToolNodeData["commandConfig"]>>,
@@ -74,36 +82,19 @@ export function ToolNodeInspector({
         onUpdateTool={onUpdateTool}
       />
 
-      {/* ─── 4. Implementation & Advanced (Server Only) ────────────────────── */}
+      {/* ─── 4. Execution Pipeline & Advanced (Server Only) ────────────────── */}
       {!isHeadless && (
         <>
-          <BusinessLogicBlock
-            mode={selectedToolData.implementationMode || "natural_language"}
-            onModeChange={(implementationMode) =>
-              onUpdateTool({ implementationMode })
-            }
-            prompt={selectedToolData.prompt || ""}
-            onPromptChange={(prompt) => onUpdateTool({ prompt })}
-            code={bodyText}
-            onCodeChange={(val) => {
-              setBodyText(val);
-              onUpdateTool({ functionBody: val });
-            }}
-            title="Tool Business Logic"
-            description="Define tool behavior in natural language or write a custom function"
-            onGenerateCode={() => {
-              const specText =
-                selectedToolData.prompt || selectedToolData.description;
-              if (specText && !selectedToolData.functionBody) {
-                const generatedCode = `// Tool: ${selectedToolData.name}\n// Spec: ${specText.split("\n").join("\n// ")}\nreturn { success: true, result: "Tool executed successfully" };`;
-                setBodyText(generatedCode);
-                onUpdateTool({
-                  functionBody: generatedCode,
-                  implementationMode: "code",
-                });
-              }
-            }}
-          />
+          {isInlineSource && (
+            <ToolPipelineSection
+              key={selectedToolData.toolId}
+              selectedToolData={selectedToolData}
+              onUpdateTool={onUpdateTool}
+              stateChannels={stateChannels}
+              bodyText={bodyText}
+              setBodyText={setBodyText}
+            />
+          )}
 
           <ToolAdvancedServerSection
             selectedToolData={selectedToolData}

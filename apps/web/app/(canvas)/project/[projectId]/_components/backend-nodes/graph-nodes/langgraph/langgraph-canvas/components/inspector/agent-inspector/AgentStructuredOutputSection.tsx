@@ -23,7 +23,7 @@ import type { LangGraphAgentResponseFormatConfig } from "../../../types";
 import type { Schema, Parameter } from "@/types/canvas";
 import { RESPONSE_FORMAT_PRESETS } from "../../../constants";
 
-function schemaFieldsToJsonSchema(fields: Parameter[]): string {
+export function schemaFieldsToJsonSchema(fields: Parameter[]): string {
   const properties: Record<string, unknown> = {};
   const required: string[] = [];
 

@@ -37,12 +37,17 @@ export interface RenderedAgentPipeline {
   llmOutputVar: string;
 }
 
+export interface ResolveBindingOptions {
+  reqBodyRootVar?: string;
+}
+
 /**
- * Resolves an input binding into a TypeScript expression inside a LangGraph node.
+ * Resolves an input binding into a TypeScript expression inside a LangGraph node or tool.
  */
 export function resolveLangGraphBinding(
   binding: PipelineStepInputBinding | undefined,
   stepOutputVars: Map<string, string>,
+  options?: ResolveBindingOptions,
 ): string {
   if (!binding || !binding.source) return "undefined";
   const source = binding.source;
@@ -57,9 +62,11 @@ export function resolveLangGraphBinding(
     case "req_params":
     case "req_query":
     case "req_headers": {
-      // In LangGraph, request fields map to state channels
+      // In LangGraph Agent nodes request fields map to state channels;
+      // inside Tool functions `reqBodyRootVar` maps to `input`.
+      const rootVar = options?.reqBodyRootVar || "state";
       const field = source.field ? source.field.trim() : "";
-      return field ? `state.${toCamelCase(field)}` : "state";
+      return field ? `${rootVar}.${toCamelCase(field)}` : rootVar;
     }
 
     case "env": {
@@ -117,7 +124,8 @@ function renderSinglePipelineStep(
   stepOutputVars: Map<string, string>,
   bodyLines: string[],
   imports: StepImportItem[],
-  agentData: CanvasNodeData,
+  agentData?: CanvasNodeData,
+  bindingOptions?: ResolveBindingOptions,
 ): { isLLM: boolean; outVar: string } {
   const stepLabel = step.label || step.name || `Step ${index + 1}`;
   const outVar =
@@ -147,11 +155,11 @@ function renderSinglePipelineStep(
         ) || [];
 
       const topicExpr = topicBinding
-        ? resolveLangGraphBinding(topicBinding, stepOutputVars)
+        ? resolveLangGraphBinding(topicBinding, stepOutputVars, bindingOptions)
         : JSON.stringify(step.name || `${ctx.graphId}-events`);
 
       const keyExpr = keyBinding
-        ? resolveLangGraphBinding(keyBinding, stepOutputVars)
+        ? resolveLangGraphBinding(keyBinding, stepOutputVars, bindingOptions)
         : null;
 
       let payloadExpr = "{}";
@@ -161,12 +169,12 @@ function renderSinglePipelineStep(
           payloadBindings[0]?.argName === "data" ||
           payloadBindings[0]?.argName === "message")
       ) {
-        payloadExpr = resolveLangGraphBinding(payloadBindings[0], stepOutputVars);
+        payloadExpr = resolveLangGraphBinding(payloadBindings[0], stepOutputVars, bindingOptions);
       } else if (payloadBindings.length > 0) {
         const fields = payloadBindings
           .map(
             (b) =>
-              `    ${b.argName}: ${resolveLangGraphBinding(b, stepOutputVars)},`,
+              `    ${b.argName}: ${resolveLangGraphBinding(b, stepOutputVars, bindingOptions)},`,
           )
           .join("\n");
         payloadExpr = `{\n${fields}\n  }`;
@@ -230,7 +238,7 @@ function renderSinglePipelineStep(
               );
               if (bound && bound.source) {
                 resolvedList.push(
-                  resolveLangGraphBinding(bound, stepOutputVars),
+                  resolveLangGraphBinding(bound, stepOutputVars, bindingOptions),
                 );
               } else {
                 resolvedList.push("undefined");
@@ -247,13 +255,13 @@ function renderSinglePipelineStep(
             const argsList = bindings
               .map(
                 (b) =>
-                  `    ${b.argName}: ${resolveLangGraphBinding(b, stepOutputVars)},`,
+                  `    ${b.argName}: ${resolveLangGraphBinding(b, stepOutputVars, bindingOptions)},`,
               )
               .join("\n");
             argsExpr = argsList ? `{\n${argsList}\n  }` : "{}";
           } else {
             argsExpr = bindings
-              .map((b) => resolveLangGraphBinding(b, stepOutputVars))
+              .map((b) => resolveLangGraphBinding(b, stepOutputVars, bindingOptions))
               .join(", ");
           }
         }
@@ -263,7 +271,7 @@ function renderSinglePipelineStep(
         const table = toCamelCase(step.tableNodeId || step.name || "entity");
         const op = step.operationId || "findMany";
         const argsList = (step.inputBindings || [])
-          .map((b) => `    ${b.argName}: ${resolveLangGraphBinding(b, stepOutputVars)},`)
+          .map((b) => `    ${b.argName}: ${resolveLangGraphBinding(b, stepOutputVars, bindingOptions)},`)
           .join("\n");
         const argsExpr = argsList ? `{\n${argsList}\n  }` : "";
 
@@ -282,7 +290,7 @@ function renderSinglePipelineStep(
       const command = (step.operationId || step.functionRef?.name || "get").toLowerCase();
       const bindings = step.inputBindings || [];
       const args = bindings
-        .map((b) => resolveLangGraphBinding(b, stepOutputVars))
+        .map((b) => resolveLangGraphBinding(b, stepOutputVars, bindingOptions))
         .join(", ");
 
       const redisImportSource = ctx.input.redisPackageName || "../lib/redis";
@@ -302,7 +310,7 @@ function renderSinglePipelineStep(
       const op = step.operationId || step.functionRef?.name || "uploadObject";
       const bindings = step.inputBindings || [];
       const args = bindings
-        .map((b) => resolveLangGraphBinding(b, stepOutputVars))
+        .map((b) => resolveLangGraphBinding(b, stepOutputVars, bindingOptions))
         .join(", ");
 
       imports.push({
@@ -320,15 +328,15 @@ function renderSinglePipelineStep(
       const bodyBinding = step.inputBindings?.find((b) => b.argName === "body");
 
       const urlExpr = urlBinding
-        ? resolveLangGraphBinding(urlBinding, stepOutputVars)
+        ? resolveLangGraphBinding(urlBinding, stepOutputVars, bindingOptions)
         : JSON.stringify(step.functionRef?.name || "https://api.example.com");
 
       const method = methodBinding
-        ? resolveLangGraphBinding(methodBinding, stepOutputVars)
+        ? resolveLangGraphBinding(methodBinding, stepOutputVars, bindingOptions)
         : JSON.stringify("GET");
 
       const bodyExpr = bodyBinding
-        ? `JSON.stringify(${resolveLangGraphBinding(bodyBinding, stepOutputVars)})`
+        ? `JSON.stringify(${resolveLangGraphBinding(bodyBinding, stepOutputVars, bindingOptions)})`
         : "undefined";
 
       bodyLines.push(`  const ${outVar}Response = await fetch(${urlExpr}, {`);
@@ -346,7 +354,7 @@ function renderSinglePipelineStep(
       const targetService = toCamelCase(step.functionRef?.name || "service");
       const bindings = step.inputBindings || [];
       const argsList = bindings
-        .map((b) => `    ${b.argName}: ${resolveLangGraphBinding(b, stepOutputVars)},`)
+        .map((b) => `    ${b.argName}: ${resolveLangGraphBinding(b, stepOutputVars, bindingOptions)},`)
         .join("\n");
       const argsExpr = argsList ? `{\n${argsList}\n  }` : "{}";
 
@@ -386,12 +394,17 @@ function renderSinglePipelineStep(
         }
         valExpr = isJsonLiteral
           ? trimmed
-          : resolveLangGraphBinding({ argName: "val", source: normalizedSource }, stepOutputVars);
+          : resolveLangGraphBinding(
+              { argName: "val", source: normalizedSource },
+              stepOutputVars,
+              bindingOptions,
+            );
       } else {
         valExpr = normalizedSource
           ? resolveLangGraphBinding(
               valBinding ? { ...valBinding, source: normalizedSource } : { argName: "val", source: normalizedSource },
               stepOutputVars,
+              bindingOptions,
             )
           : '""';
       }
@@ -411,7 +424,7 @@ function renderSinglePipelineStep(
         const fields = bindings
           .map(
             (b) =>
-              `    ${b.argName}: ${resolveLangGraphBinding(b, stepOutputVars)},`,
+              `    ${b.argName}: ${resolveLangGraphBinding(b, stepOutputVars, bindingOptions)},`,
           )
           .join("\n");
         bodyLines.push(
@@ -432,7 +445,7 @@ function renderSinglePipelineStep(
     case "llm_call": {
       isLLM = true;
       if (llmVar) {
-        const sysPrompt = (agentData.systemPrompt || "").trim();
+        const sysPrompt = (agentData?.systemPrompt || "").trim();
         if (sysPrompt) {
           imports.push({
             source: "@langchain/core/messages",
@@ -451,7 +464,7 @@ function renderSinglePipelineStep(
           );
         }
 
-        const isStructured = Boolean(agentData.responseFormat?.enabled);
+        const isStructured = Boolean(agentData?.responseFormat?.enabled);
         if (isStructured) {
           bodyLines.push(`  let ${outVar}Parsed: Record<string, string | number | boolean | object | null> = {};`);
           bodyLines.push(`  try {`);
@@ -477,7 +490,7 @@ function renderSinglePipelineStep(
     case "webhook_push": {
       const payloadBinding = step.inputBindings?.[0];
       const payloadExpr = payloadBinding
-        ? resolveLangGraphBinding(payloadBinding, stepOutputVars)
+        ? resolveLangGraphBinding(payloadBinding, stepOutputVars, bindingOptions)
         : `{ event: "${stepLabel}", state }`;
       bodyLines.push(`  // Push event to connected client`);
       bodyLines.push(`  // broadcastClientEvent(${payloadExpr});`);
@@ -487,7 +500,7 @@ function renderSinglePipelineStep(
     case "condition": {
       const condBinding = step.inputBindings?.find((b) => b.argName === "condition");
       const condExpr = condBinding
-        ? resolveLangGraphBinding(condBinding, stepOutputVars)
+        ? resolveLangGraphBinding(condBinding, stepOutputVars, bindingOptions)
         : "true";
       bodyLines.push(`  if (${condExpr}) {`);
       if (step.thenSteps && step.thenSteps.length > 0) {
@@ -501,6 +514,7 @@ function renderSinglePipelineStep(
             bodyLines,
             imports,
             agentData,
+            bindingOptions,
           );
         }
       }
@@ -516,6 +530,7 @@ function renderSinglePipelineStep(
             bodyLines,
             imports,
             agentData,
+            bindingOptions,
           );
         }
       }
@@ -536,6 +551,7 @@ function renderSinglePipelineStep(
             bodyLines,
             imports,
             agentData,
+            bindingOptions,
           );
         }
       }
@@ -551,6 +567,7 @@ function renderSinglePipelineStep(
             bodyLines,
             imports,
             agentData,
+            bindingOptions,
           );
         }
       }
@@ -568,13 +585,14 @@ function renderSinglePipelineStep(
 }
 
 /**
- * Compiles all pipeline steps for a LangGraph Agent node.
+ * Compiles all pipeline steps for a LangGraph Agent node or Tool.
  */
 export function renderAgentPipelineSteps(
   pipelineSteps: LangGraphNodePipelineStep[],
-  agentData: CanvasNodeData,
+  agentData: CanvasNodeData | undefined,
   ctx: CompileContext,
   llmVar: string | null,
+  bindingOptions?: ResolveBindingOptions,
 ): RenderedAgentPipeline {
   const bodyLines: string[] = [];
   const imports: StepImportItem[] = [];
@@ -595,6 +613,7 @@ export function renderAgentPipelineSteps(
       bodyLines,
       imports,
       agentData,
+      bindingOptions,
     );
 
     if (res.isLLM) {

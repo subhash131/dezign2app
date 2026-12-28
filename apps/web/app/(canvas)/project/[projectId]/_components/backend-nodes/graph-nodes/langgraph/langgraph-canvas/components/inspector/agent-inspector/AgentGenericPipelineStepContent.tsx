@@ -51,6 +51,7 @@ interface AgentGenericPipelineStepContentProps {
   priorSteps: PipelineStepDraft[];
   allSteps?: PipelineStepDraft[];
   stateChannels?: LangGraphStateChannel[];
+  extraSources?: AvailableSource[];
   onUpdateStep: (updatedStep: PipelineStepDraft) => void;
 }
 
@@ -60,6 +61,7 @@ export function AgentGenericPipelineStepContent({
   priorSteps,
   allSteps,
   stateChannels = [],
+  extraSources: propExtraSources,
   onUpdateStep,
 }: AgentGenericPipelineStepContentProps) {
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
@@ -67,8 +69,11 @@ export function AgentGenericPipelineStepContent({
   const allNodes = useBackendCanvasStore((s) => s.nodes) || [];
   const allEdges = useBackendCanvasStore((s) => s.edges) || [];
 
-  // Build state extra source representing the LangGraph graph state
+  // Build default Graph State extra source when caller does not supply custom sources
   const extraSources = useMemo<AvailableSource[]>(() => {
+    if (propExtraSources && propExtraSources.length > 0) {
+      return propExtraSources;
+    }
     return [
       {
         id: "state",
@@ -82,7 +87,7 @@ export function AgentGenericPipelineStepContent({
         })),
       },
     ];
-  }, [stateChannels]);
+  }, [propExtraSources, stateChannels]);
 
   const {
     availableSources,

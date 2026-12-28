@@ -6,7 +6,13 @@ import type {
   OutputChannelConfig,
   LangGraphCustomReducer,
 } from "./channels";
-import type { StateUpdateMode, LangGraphStateUpdateItem } from "./tools";
+import type {
+  StateUpdateMode,
+  LangGraphStateUpdateItem,
+  ToolImplementationMode,
+} from "./tools";
+import type { Parameter } from "../simulation";
+import type { PipelineStepInputBinding } from "../pipeline";
 import type { LangGraphStepConfig } from "./steps";
 import type {
   LangGraphMemoryConfig,
@@ -18,6 +24,7 @@ import type {
   LangGraphAgentStreamConfig,
   LangGraphAgentResponseFormatConfig,
   LangGraphAgentMemoryConfig,
+  LangGraphNodePipelineStep,
 } from "./agent";
 
 /** AI / LLM / MCP Server node fields (canvas type). */
@@ -249,6 +256,7 @@ export interface ToolNodeData extends Record<string, unknown> {
   name: string;
   description: string;
   inputSchema?: string;
+  inputFields?: Parameter[];
 
   source: "inline" | "mcp_server" | "api_endpoint";
   endpointUrl?: string;
@@ -258,6 +266,8 @@ export interface ToolNodeData extends Record<string, unknown> {
   returnDirect?: boolean;
   returnType?: "string" | "object" | "content_blocks" | "command";
   outputSchema?: string;
+  outputFields?: Parameter[];
+  returnBinding?: PipelineStepInputBinding;
   commandConfig?: {
     stateUpdates: {
       channelKey: string;
@@ -267,8 +277,9 @@ export interface ToolNodeData extends Record<string, unknown> {
   };
 
   functionBody?: string;
-  implementationMode?: "natural_language" | "code";
+  implementationMode?: ToolImplementationMode;
   prompt?: string;
+  pipelineSteps?: LangGraphNodePipelineStep[];
   executionMode?: "sandboxed_vm" | "disabled";
   headless?: boolean;
 

@@ -1,7 +1,8 @@
-import React from "react";
-import { Check, AlertCircle, Trash } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { Check, AlertCircle, Trash, RotateCcw } from "lucide-react";
 import { Switch } from "@workspace/ui/components/switch";
 import { Label } from "@workspace/ui/components/label";
+import { Button } from "@workspace/ui/components/button";
 import {
   Select,
   SelectContent,
@@ -14,8 +15,19 @@ import type {
   ToolReturnType,
   StateUpdateMode,
 } from "@workspace/canvas";
-import { LocalInput, LocalTextarea } from "../../../../../common";
-import type { LangGraphStateChannel } from "@/types/canvas";
+import type { LangGraphStateChannel, Schema } from "@/types/canvas";
+import { BindingSourceEditor } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor";
+import {
+  RequestBodyEditor,
+  RequestBodyMode,
+} from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/RequestBodyEditor";
+import { LocalInput } from "../../../../../common";
+import {
+  buildToolReturnSources,
+  resolveEffectiveToolMode,
+  resolveToolSchemaFields,
+  serializeToolSchemaFields,
+} from "./toolStepTypes";
 
 interface ToolReturnBehaviorSectionProps {
   selectedToolData: ToolNodeData;
@@ -32,10 +44,43 @@ export function ToolReturnBehaviorSection({
   stateChannels,
   handleUpdateCommandConfig,
 }: ToolReturnBehaviorSectionProps) {
+  const [outputMode, setOutputMode] = useState<RequestBodyMode>("field_builder");
+
   const isObjectReturn = selectedToolData.returnType === "object";
   const isCommandReturn = selectedToolData.returnType === "command";
   const isContentBlocksReturn =
     selectedToolData.returnType === "content_blocks";
+
+  const showPipelineReturnPicker =
+    (selectedToolData.source || "inline") === "inline" &&
+    !selectedToolData.headless &&
+    resolveEffectiveToolMode(selectedToolData) === "pipeline" &&
+    !isCommandReturn;
+
+  const returnAvailableSources = useMemo(
+    () =>
+      buildToolReturnSources(
+        selectedToolData.pipelineSteps || [],
+        selectedToolData.inputFields,
+        selectedToolData.inputSchema,
+        stateChannels,
+      ),
+    [
+      selectedToolData.pipelineSteps,
+      selectedToolData.inputFields,
+      selectedToolData.inputSchema,
+      stateChannels,
+    ],
+  );
+
+  const resolvedOutputFields = useMemo(
+    () =>
+      resolveToolSchemaFields(
+        selectedToolData.outputFields,
+        selectedToolData.outputSchema,
+      ),
+    [selectedToolData.outputFields, selectedToolData.outputSchema],
+  );
 
   return (
     <div className="flex flex-col gap-4 p-3 bg-secondary/10 rounded-xl border border-border/50">
@@ -113,18 +158,72 @@ export function ToolReturnBehaviorSection({
         </div>
       )}
 
-      {isObjectReturn && (
-        <div className="flex flex-col gap-2 mt-2">
-          <Label className="text-xs font-semibold text-foreground">
-            Output Schema (JSON Schema)
-          </Label>
-          <LocalTextarea
-            value={selectedToolData.outputSchema || ""}
-            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-              onUpdateTool({ outputSchema: e.target.value })
+      {showPipelineReturnPicker && (
+        <div className="flex flex-col gap-2 p-2.5 rounded-lg border border-border/50 bg-background/60">
+          <div className="flex items-center justify-between gap-2">
+            <Label className="text-xs font-semibold text-foreground">
+              Return Value Source
+            </Label>
+            {selectedToolData.returnBinding && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
+                onClick={() => onUpdateTool({ returnBinding: undefined })}
+                title="Reset to default (last step output)"
+              >
+                <RotateCcw className="w-2.5 h-2.5 mr-1" />
+                Auto
+              </Button>
+            )}
+          </div>
+          <BindingSourceEditor
+            binding={
+              selectedToolData.returnBinding || {
+                argName: "returnValue",
+                source: { kind: "inline", value: "" },
+              }
             }
-            className="text-[11px] min-h-[80px] resize-y bg-background font-mono"
-            placeholder={'{\n  "type": "object",\n  "properties": {}\n}'}
+            availableSources={returnAvailableSources}
+            placeholder="Auto (returns last step output if unconfigured)"
+            onChange={(updated) => onUpdateTool({ returnBinding: updated })}
+          />
+          <p className="text-[10px] text-muted-foreground leading-tight">
+            Select a prior step variable, <code className="font-mono">input.*</code> field, or expression to return from this tool. Leave empty to return the last step&apos;s output automatically.
+          </p>
+        </div>
+      )}
+
+      {isObjectReturn && (
+        <div className="mt-1">
+          <RequestBodyEditor
+            title="Output Schema"
+            subtitle="Expected structured object shape returned by this tool"
+            mode={outputMode}
+            onModeChange={setOutputMode}
+            schema={{
+              id: `tool-out-${selectedToolData.toolId}`,
+              fields: resolvedOutputFields,
+              rawJson: selectedToolData.outputSchema || "",
+            }}
+            onSchemaChange={(next: Schema) => {
+              if (outputMode === "raw_json") {
+                const raw = next.rawJson || "";
+                const parsedFields = resolveToolSchemaFields(undefined, raw);
+                onUpdateTool({
+                  outputSchema: raw,
+                  outputFields: parsedFields.length > 0 ? parsedFields : next.fields,
+                });
+              } else {
+                const fields = next.fields || [];
+                const serialized = serializeToolSchemaFields(fields);
+                onUpdateTool({
+                  outputFields: fields,
+                  outputSchema: serialized,
+                });
+              }
+            }}
           />
         </div>
       )}

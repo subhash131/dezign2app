@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState, useMemo } from "react";
 import { BoxSelect, Box, Server, Globe } from "lucide-react";
 import { Label } from "@workspace/ui/components/label";
 import {
@@ -9,12 +9,21 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import type { ToolNodeData, ToolSource } from "@workspace/canvas";
+import type { Schema } from "@/types/canvas";
+import {
+  RequestBodyEditor,
+  RequestBodyMode,
+} from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/RequestBodyEditor";
 import { LocalInput, LocalTextarea } from "../../../../../common";
 import {
   TOOL_SOURCE_INLINE,
   TOOL_SOURCE_MCP_SERVER,
   TOOL_SOURCE_API_ENDPOINT,
 } from "../../../constants";
+import {
+  resolveToolSchemaFields,
+  serializeToolSchemaFields,
+} from "./toolStepTypes";
 
 interface ToolCoreConfigSectionProps {
   selectedToolData: ToolNodeData;
@@ -29,6 +38,17 @@ export function ToolCoreConfigSection({
   schemaText,
   setSchemaText,
 }: ToolCoreConfigSectionProps) {
+  const [inputMode, setInputMode] = useState<RequestBodyMode>("field_builder");
+
+  const resolvedFields = useMemo(
+    () =>
+      resolveToolSchemaFields(
+        selectedToolData.inputFields,
+        selectedToolData.inputSchema ?? schemaText,
+      ),
+    [selectedToolData.inputFields, selectedToolData.inputSchema, schemaText],
+  );
+
   const handleNameChange = (val: string) => {
     const snake = val
       .trim()
@@ -148,23 +168,36 @@ export function ToolCoreConfigSection({
         </div>
       )}
 
-      <div className="flex flex-col gap-2 mt-2">
-        <Label className="text-xs font-semibold text-foreground flex justify-between items-center">
-          <span>Input Schema (JSON Schema)</span>
-          <span className="text-[9px] font-normal text-muted-foreground">
-            Zod compatible
-          </span>
-        </Label>
-        <LocalTextarea
-          value={schemaText}
-          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => {
-            setSchemaText(e.target.value);
-            onUpdateTool({ inputSchema: e.target.value });
+      <div className="mt-1">
+        <RequestBodyEditor
+          title="Input Schema (Zod)"
+          subtitle="Parameters exposed to the LLM and bound as input.* inside steps"
+          mode={inputMode}
+          onModeChange={setInputMode}
+          schema={{
+            id: `tool-in-${selectedToolData.toolId}`,
+            fields: resolvedFields,
+            rawJson: selectedToolData.inputSchema ?? schemaText ?? "",
           }}
-          className="text-[11px] min-h-[100px] resize-y bg-background font-mono leading-relaxed"
-          placeholder={
-            '{\n  "type": "object",\n  "properties": {\n    "query": { "type": "string" }\n  }\n}'
-          }
+          onSchemaChange={(next: Schema) => {
+            if (inputMode === "raw_json") {
+              const raw = next.rawJson || "";
+              setSchemaText(raw);
+              const parsedFields = resolveToolSchemaFields(undefined, raw);
+              onUpdateTool({
+                inputSchema: raw,
+                inputFields: parsedFields.length > 0 ? parsedFields : next.fields,
+              });
+            } else {
+              const fields = next.fields || [];
+              const serialized = serializeToolSchemaFields(fields);
+              setSchemaText(serialized);
+              onUpdateTool({
+                inputFields: fields,
+                inputSchema: serialized,
+              });
+            }
+          }}
         />
       </div>
     </div>

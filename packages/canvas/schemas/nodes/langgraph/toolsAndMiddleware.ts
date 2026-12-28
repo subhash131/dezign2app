@@ -1,4 +1,58 @@
 import { z } from "zod";
+import {
+  parameterSchema,
+  pipelineStepInputBindingSchema,
+  pipelineStepOutputSchemaFieldSchema,
+  pipelineStepSchema,
+} from "../../shared";
+
+export const langGraphExtraToolStepSchema = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  label: z.string().optional(),
+  description: z.string().optional(),
+  type: z.enum([
+    "state_updates",
+    "llm_call",
+    "transformer",
+    "tools",
+    "structured_output",
+    "middleware",
+    "streaming",
+  ]),
+  enabled: z.boolean().optional(),
+  outputVariable: z.string().optional(),
+  declarationKind: z.enum(["const", "let", "reassign"]).optional(),
+  inputBindings: z.array(pipelineStepInputBindingSchema).optional(),
+  outputSchema: z.array(pipelineStepOutputSchemaFieldSchema).optional(),
+  customCode: z.string().optional(),
+  transformerRef: z.string().optional(),
+  transformerNodeId: z.string().optional(),
+  transformerRefNodeId: z.string().optional(),
+  transformerName: z.string().optional(),
+  systemPrompt: z.string().optional(),
+  pushProtocol: z.enum(["sse", "websocket"]).optional(),
+  llmConfig: z
+    .object({
+      enabled: z.boolean().optional(),
+      provider: z.string().optional(),
+      model: z.string().optional(),
+      temperature: z.number().optional(),
+    })
+    .optional(),
+});
+
+export const toolPipelineStepSchema = z.union([
+  pipelineStepSchema.and(
+    z.object({
+      label: z.string().optional(),
+      pushProtocol: z.enum(["sse", "websocket"]).optional(),
+      transformerRef: z.string().optional(),
+      systemPrompt: z.string().optional(),
+    }),
+  ),
+  langGraphExtraToolStepSchema,
+]);
 
 export const toolDefinitionSchema = z.object({
   id: z.string().optional(),
@@ -8,6 +62,7 @@ export const toolDefinitionSchema = z.object({
   description: z.string(),
   source: z.enum(["inline", "mcp_server", "canvas_edge", "api_endpoint"]),
   inputSchema: z.string().optional(),
+  inputFields: z.array(parameterSchema).optional(),
   endpointUrl: z.string().optional(),
   mcpConnectionId: z.string().optional(),
   remoteToolName: z.string().optional(),
@@ -16,6 +71,8 @@ export const toolDefinitionSchema = z.object({
     .enum(["string", "object", "content_blocks", "command"])
     .optional(),
   outputSchema: z.string().optional(),
+  outputFields: z.array(parameterSchema).optional(),
+  returnBinding: pipelineStepInputBindingSchema.optional(),
   commandConfig: z
     .object({
       stateUpdates: z.array(
@@ -28,6 +85,9 @@ export const toolDefinitionSchema = z.object({
     })
     .optional(),
   functionBody: z.string().optional(),
+  implementationMode: z.enum(["pipeline", "natural_language", "code"]).optional(),
+  prompt: z.string().optional(),
+  pipelineSteps: z.array(toolPipelineStepSchema).optional(),
   executionMode: z.enum(["sandboxed_vm", "disabled"]).optional(),
   headless: z.boolean().optional(),
   contextAccess: z

@@ -1,0 +1,207 @@
+import { describe, it, expect } from "vitest";
+import { buildToolsFile } from "../tools";
+import type { CompileContext, ToolMeta } from "../../types";
+import type { ToolNodeData } from "@workspace/canvas";
+
+function makeContext(toolNodes: Array<{ id: string; data: ToolNodeData }>): CompileContext {
+  return {
+    input: {
+      graphLabel: "TestGraph",
+      stateChannels: [],
+      inputChannels: [],
+      nodes: [],
+      edges: [],
+      dbPackageName: "@workspace/db",
+    },
+    llmNodes: [],
+    toolNodes,
+    agentNodes: [],
+    stepNodes: [],
+    memoryNodes: [],
+    middlewareNodes: [],
+    hasMemory: false,
+    hasTools: toolNodes.length > 0,
+    hasHumanInLoop: false,
+    usesMessages: true,
+    agentLLMMap: new Map(),
+    agentToolsMap: new Map(),
+    agentMiddlewareMap: new Map(),
+    agentMemoryMap: new Map(),
+    routerStepIds: new Set(),
+    graphId: "test_graph",
+  };
+}
+
+describe("buildToolsFile", () => {
+  it("compiles an inline pipeline tool binding input.* into step operations and returning returnBinding", () => {
+    const toolData: ToolNodeData = {
+      label: "Lookup Order",
+      toolId: "tool_lookup_order",
+      name: "lookup_order",
+      description: "Fetch order details from DB and enrich with API status",
+      source: "inline",
+      implementationMode: "pipeline",
+      inputSchema: JSON.stringify({
+        type: "object",
+        properties: {
+          orderId: { type: "string", description: "Order ID to fetch" },
+        },
+        required: ["orderId"],
+      }),
+      pipelineSteps: [
+        {
+          id: "step_db_1",
+          type: "db_operation",
+          label: "fetchOrder",
+          name: "fetchOrder",
+          outputVariable: "orderRow",
+          declarationKind: "const",
+          tableNodeId: "orders",
+          operationId: "findUnique",
+          inputBindings: [
+            {
+              argName: "id",
+              source: { kind: "req_body", field: "orderId" },
+            },
+          ],
+        },
+        {
+          id: "step_api_2",
+          type: "external_call",
+          label: "fetchCarrierStatus",
+          name: "fetchCarrierStatus",
+          outputVariable: "carrierStatus",
+          declarationKind: "const",
+          inputBindings: [
+            {
+              argName: "url",
+              source: { kind: "inline", value: "https://carrier.example.com/track" },
+            },
+            {
+              argName: "method",
+              source: { kind: "inline", value: "POST" },
+            },
+            {
+              argName: "body",
+              source: { kind: "step_output", stepId: "step_db_1", field: "trackingNumber" },
+            },
+          ],
+        },
+      ],
+      returnBinding: {
+        argName: "returnValue",
+        source: { kind: "step_output", stepId: "step_api_2", field: "" },
+      },
+    };
+
+    const metaMap = new Map<string, ToolMeta>([
+      ["tool_lookup_order", { varName: "lookupOrderTool" }],
+    ]);
+
+    const code = buildToolsFile(
+      makeContext([{ id: "tool_lookup_order", data: toolData }]),
+      metaMap,
+    );
+
+    expect(code).toContain(`import { tool } from "@langchain/core/tools";`);
+    expect(code).toContain(`import { z } from "zod";`);
+    expect(code).toContain(`import { db } from "@workspace/db";`);
+    expect(code).toContain(`export const lookupOrderTool = tool(`);
+    expect(code).toContain(`id: input.orderId`);
+    expect(code).toContain(`await db.orders.findUnique`);
+    expect(code).toContain(`https://carrier.example.com/track`);
+    expect(code).toContain(`JSON.stringify(orderRow?.trackingNumber)`);
+    expect(code).toContain(`return carrierStatus;`);
+    expect(code).toContain(`orderId: z.string()`);
+  });
+
+  it("compiles returnType command and errorHandling retries around pipeline tools", () => {
+    const toolData: ToolNodeData = {
+      label: "Update Status",
+      toolId: "tool_update_status",
+      name: "update_status",
+      description: "Update state via Command",
+      source: "inline",
+      implementationMode: "pipeline",
+      returnType: "command",
+      commandConfig: {
+        stateUpdates: [{ channelKey: "status", mode: "set" }],
+      },
+      errorHandling: {
+        enabled: true,
+        retryCount: 2,
+        customErrorMessage: "Failed to update status",
+      },
+      pipelineSteps: [
+        {
+          id: "step_var_1",
+          type: "variable",
+          label: "computeStatus",
+          name: "computeStatus",
+          outputVariable: "nextStatus",
+          variableOperation: "declare",
+          declarationKind: "const",
+          variableDataType: "string",
+          inputBindings: [
+            {
+              argName: "value",
+              source: { kind: "inline", value: "approved" },
+            },
+          ],
+        },
+      ],
+    };
+
+    const metaMap = new Map<string, ToolMeta>([
+      ["tool_update_status", { varName: "updateStatusTool" }],
+    ]);
+
+    const code = buildToolsFile(
+      makeContext([{ id: "tool_update_status", data: toolData }]),
+      metaMap,
+    );
+
+    expect(code).toContain(`import { Command } from "@langchain/langgraph";`);
+    expect(code).toContain(`const maxAttempts = 3;`);
+    expect(code).toContain(`throw new Error("Failed to update status");`);
+    expect(code).toContain(`return new Command({`);
+    expect(code).toContain(`status: toolResult,`);
+  });
+
+  it("preserves api_endpoint and legacy functionBody compilation paths", () => {
+    const apiTool: ToolNodeData = {
+      label: "Webhook Tool",
+      toolId: "tool_api",
+      name: "webhook_tool",
+      description: "Calls API",
+      source: "api_endpoint",
+      endpointUrl: "https://api.example.com/run",
+    };
+
+    const codeTool: ToolNodeData = {
+      label: "Legacy Code Tool",
+      toolId: "tool_code",
+      name: "legacy_code",
+      description: "Runs custom function body",
+      source: "inline",
+      implementationMode: "code",
+      functionBody: `return { echoed: input };`,
+    };
+
+    const metaMap = new Map<string, ToolMeta>([
+      ["tool_api", { varName: "webhookTool" }],
+      ["tool_code", { varName: "legacyCodeTool" }],
+    ]);
+
+    const code = buildToolsFile(
+      makeContext([
+        { id: "tool_api", data: apiTool },
+        { id: "tool_code", data: codeTool },
+      ]),
+      metaMap,
+    );
+
+    expect(code).toContain(`fetch("https://api.example.com/run"`);
+    expect(code).toContain(`return { echoed: input };`);
+  });
+});
