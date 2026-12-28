@@ -6,8 +6,28 @@ import type {
   EndpointSummary,
   TestCaseSummary,
 } from "@workspace/canvas";
-import { getAdjacentEdges } from "./adjacencyAndTraversal";
-import { formatEdgeLine, formatNodeDataLines } from "./formatters";
+import {
+  formatGroupedGraphConnections,
+  formatNodeDataLines,
+} from "./formatters";
+
+const ARCH_ENDPOINT_HANDLED_KEYS = new Set([
+  "id",
+  "nodeId",
+  "name",
+  "type",
+  "summary",
+  "businessLogic",
+  "requiredRoles",
+  "pathParams",
+  "queryParams",
+  "headers",
+  "requestBody",
+  "responseBody",
+  "responseFields",
+  "pipelineSteps",
+  "steps",
+]);
 
 /**
  * Serialises a subgraph (relevant nodes + associated endpoints/test cases)
@@ -24,11 +44,17 @@ export function serializeSubgraph(
     return "No matching nodes found in the architecture graph.";
   }
 
+  const displayedNodeIds = new Set(relevantNodes.map((n) => n.nodeId));
   const endpointsByNodeId = new Map<string, EndpointSummary[]>();
   for (const ep of endpoints) {
     let list = endpointsByNodeId.get(ep.nodeId);
     if (!list) endpointsByNodeId.set(ep.nodeId, (list = []));
     list.push(ep);
+  }
+  const rawEndpointByKey = new Map<string, Record<string, unknown>>();
+  for (const rawEp of elements?.endpoints ?? []) {
+    const rec = rawEp as unknown as Record<string, unknown>;
+    rawEndpointByKey.set(`${String(rec.nodeId || "")}:${String(rec.id || "")}`, rec);
   }
   const testCasesByNodeId = new Map<string, TestCaseSummary[]>();
   for (const tc of testCases) {
@@ -45,13 +71,13 @@ export function serializeSubgraph(
   for (const node of relevantNodes) {
     lines.push(...formatNodeDataLines(node));
 
-    const allEdges = getAdjacentEdges(graph, node.nodeId, "both");
-    if (allEdges.length > 0) {
-      lines.push("Connections:");
-      for (const edge of allEdges) {
-        lines.push(formatEdgeLine(edge, graph, elements));
-      }
-    }
+    const connLines = formatGroupedGraphConnections({
+      node,
+      graph,
+      displayedNodeIds,
+      elements,
+    });
+    lines.push(...connLines);
 
     const nodeEndpoints = endpointsByNodeId.get(node.nodeId) ?? [];
     if (nodeEndpoints.length > 0) {
@@ -64,6 +90,26 @@ export function serializeSubgraph(
         lines.push(`  ${ep.type} ${ep.name}${roleStr}`);
         if (ep.summary) lines.push(`    Summary: ${ep.summary}`);
         if (ep.businessLogic) lines.push(`    Logic: ${ep.businessLogic}`);
+        const rawEp = rawEndpointByKey.get(`${ep.nodeId}:${ep.id}`);
+        if (rawEp) {
+          const extraEpPairs = Object.entries(rawEp).filter(
+            ([k, v]) =>
+              !ARCH_ENDPOINT_HANDLED_KEYS.has(k) &&
+              v !== undefined &&
+              v !== null &&
+              !(Array.isArray(v) && v.length === 0) &&
+              !(
+                typeof v === "object" &&
+                !Array.isArray(v) &&
+                Object.keys(v as object).length === 0
+              ),
+          );
+          if (extraEpPairs.length > 0) {
+            lines.push(
+              `    Meta: ${extraEpPairs.map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ")}`,
+            );
+          }
+        }
       }
     }
 

@@ -431,8 +431,8 @@ export function useServiceStepHandLayout(
       Math.abs(deltaX - STEP_CARD_HEADER_OFFSET_X) > 2;
 
     if (needsAlignment) {
-      const baseX = firstCard.position.x;
-      const baseY = firstCard.position.y;
+      const baseX = Math.max(...siblingSteps.map((s) => s.position?.x ?? firstCard.position.x));
+      const baseY = Math.min(...siblingSteps.map((s) => s.position?.y ?? firstCard.position.y));
       siblingSteps.forEach((step, idx) => {
         updateNode(step.id, {
           position: {

@@ -12,6 +12,11 @@ import {
 import type { CanvasContextReference } from "@workspace/types";
 import type { CachedWebPageSlices } from "../../../state";
 import type { FetchedCanvasElements, FetchedCanvasNode } from "../../../utils";
+import {
+  collectUnrenderedEntries,
+  formatActionStepSummary,
+  formatCompactRecord,
+} from "../../../utils/canvasNodeFormatting";
 import { collectActionStepMappingWarnings } from "./sectionInputNormalization";
 
 export type WebPageSliceKind =
@@ -464,25 +469,22 @@ function summarizeActionSteps(steps: unknown, includeBindings = false): string {
       if (!raw || typeof raw !== "object") return "step";
       const st = raw as Record<string, unknown>;
       const t = typeof st.type === "string" ? st.type : "step";
-      const idTag =
-        includeBindings && typeof st.id === "string" && st.id
-          ? `#${st.id}`
-          : "";
-      const outTag =
-        includeBindings && typeof st.outputVariable === "string" && st.outputVariable
-          ? `=>${st.outputVariable}`
-          : "";
+      if (includeBindings) {
+        const summary = formatActionStepSummary(st);
+        const idVal = typeof st.id === "string" && st.id ? st.id : "";
+        if (!idVal) return summary;
+        if (summary.startsWith(t)) {
+          return `${t}#${idVal}${summary.slice(t.length)}`;
+        }
+        return `${summary}#${idVal}`;
+      }
       if (t === "hook_call") {
         const target =
           (typeof st.hookSetterName === "string" && st.hookSetterName) ||
           (typeof st.hookName === "string" && st.hookName) ||
           "hook";
         const mode = typeof st.hookCallMode === "string" ? `(${st.hookCallMode})` : "";
-        const valTag =
-          includeBindings && st.hookValueSource
-            ? `=${formatSliceFieldSource(st.hookValueSource)}`
-            : "";
-        return `hook_call${idTag} ${target}${mode}${valTag}${outTag}`;
+        return `hook_call ${target}${mode}`;
       }
       if (t === "state_mutation") {
         const key = typeof st.stateKey === "string" ? st.stateKey : "state";
@@ -490,15 +492,11 @@ function summarizeActionSteps(steps: unknown, includeBindings = false): string {
           (typeof st.stateActionName === "string" && st.stateActionName) ||
           (typeof st.stateUpdateType === "string" && st.stateUpdateType) ||
           "set";
-        const valTag =
-          includeBindings && st.stateValueSource
-            ? `=${formatSliceFieldSource(st.stateValueSource)}`
-            : "";
-        return `state_mutation${idTag}(${key}.${op}${valTag})`;
+        return `state_mutation(${key}.${op})`;
       }
       if (t === "auth") {
         const op = typeof st.authOperation === "string" ? st.authOperation : "auth";
-        return `auth${idTag}(${op})${outTag}`;
+        return `auth(${op})`;
       }
       if (t === "api_call") {
         const m = typeof st.method === "string" ? st.method.toUpperCase() : "";
@@ -506,23 +504,12 @@ function summarizeActionSteps(steps: unknown, includeBindings = false): string {
           (typeof st.route === "string" && st.route) ||
           (typeof st.url === "string" && st.url) ||
           "";
-        const epId =
-          includeBindings && typeof st.endpointId === "string" && st.endpointId
-            ? ` ep=${st.endpointId}`
-            : "";
-        const reqB =
-          includeBindings && Array.isArray(st.requestBindings) && st.requestBindings.length > 0
-            ? ` req={${(st.requestBindings as Array<{ slot?: string; targetField?: string; source?: unknown }>)
-                .slice(0, 6)
-                .map((b) => `${b.slot || "body"}.${b.targetField || "?"}=${formatSliceFieldSource(b.source)}`)
-                .join(", ")}}`
-            : "";
-        return `${[t + idTag, m, r].filter(Boolean).join(" ")}${epId}${reqB}${outTag}`;
+        return [t, m, r].filter(Boolean).join(" ");
       }
       if (t === "navigation" && typeof st.targetRoute === "string") {
-        return `navigation${idTag} ${st.targetRoute}`;
+        return `navigation ${st.targetRoute}`;
       }
-      return `${t}${idTag}${outTag}`;
+      return t;
     })
     .join(" -> ");
 }
@@ -840,12 +827,29 @@ export async function fetchAndFormatWebPageSlice(params: {
       pageLabel,
       formatFull: (sec) => {
         const states = (sec.stateObjects ?? [])
-          .map((s) => `${s.name}:${s.type || "any"}(id="${s.id}"${s.storeId ? `, storeId="${s.storeId}"` : ""})`)
+          .map((s) => {
+            const sExtras = collectUnrenderedEntries(
+              s as unknown as Record<string, unknown>,
+              new Set(["id", "name", "type"]),
+            ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
+            return `${s.name}:${s.type || "any"}(${[`id="${s.id}"`, ...sExtras].join(", ")})`;
+          })
           .join(", ");
         const refs = (sec.hookRefs ?? [])
-          .map((r) => `${r.hookName || r.hookId}(hookNodeId="${r.hookNodeId}", hookId="${r.hookId}")`)
+          .map((r) => {
+            const rExtras = collectUnrenderedEntries(
+              r as unknown as Record<string, unknown>,
+              new Set(["hookNodeId", "hookId", "hookName"]),
+            ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
+            return `${r.hookName || r.hookId}(${[`hookNodeId="${r.hookNodeId}"`, `hookId="${r.hookId}"`, ...rExtras].join(", ")})`;
+          })
           .join(", ");
-        return `- section "${sec.name}" [sectionId="${sec.id}", renderMode=${sec.renderMode ?? "client"}, loadStrategy=${sec.loadStrategy ?? "eager"}]${states ? `\n  stateObjects: ${states}` : ""}${refs ? `\n  hookRefs: ${refs}` : ""}`;
+        const secExtraPairs = collectUnrenderedEntries(
+          sec as unknown as Record<string, unknown>,
+          new Set(["id", "name", "renderMode", "loadStrategy", "stateObjects", "hookRefs", "localHooks", "actions", "componentBindings"]),
+        ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
+        const extraLine = secExtraPairs.length > 0 ? `\n  extras: ${secExtraPairs.join(", ")}` : "";
+        return `- section "${sec.name}" [sectionId="${sec.id}", renderMode=${sec.renderMode ?? "client"}, loadStrategy=${sec.loadStrategy ?? "eager"}]${states ? `\n  stateObjects: ${states}` : ""}${refs ? `\n  hookRefs: ${refs}` : ""}${extraLine}`;
       },
       formatCompact: (sec) =>
         `- "${sec.name}" [sectionId="${sec.id}", renderMode=${sec.renderMode ?? "client"}]`,
@@ -872,6 +876,7 @@ export async function fetchAndFormatWebPageSlice(params: {
       : [];
     for (const h of pageHooks) {
       allHooks.push({
+        ...(h as Record<string, unknown>),
         id: String(h.id ?? ""),
         name: String(h.name ?? ""),
         hookType: String(h.hookType || "useState"),
@@ -888,6 +893,7 @@ export async function fetchAndFormatWebPageSlice(params: {
         : [];
       for (const h of secHooks) {
         allHooks.push({
+          ...(h as Record<string, unknown>),
           id: String(h.id ?? ""),
           name: String(h.name ?? ""),
           hookType: String(h.hookType || "useState"),
@@ -902,6 +908,7 @@ export async function fetchAndFormatWebPageSlice(params: {
       }
       for (const ref of sec.hookRefs ?? []) {
         allHooks.push({
+          ...(ref as unknown as Record<string, unknown>),
           id: ref.hookId,
           name: ref.hookName || ref.hookId,
           hookType: ref.hookType || "custom",
@@ -955,6 +962,10 @@ export async function fetchAndFormatWebPageSlice(params: {
             : "",
           h.effectTrigger ? `trigger=${h.effectTrigger}` : "",
           h.hookNodeId ? `hookNodeId="${h.hookNodeId}"` : "",
+          ...collectUnrenderedEntries(
+            h as unknown as Record<string, unknown>,
+            new Set(["id", "name", "hookType", "setterName", "valueType", "defaultValue", "effectTrigger", "scope", "sectionId", "sectionName", "hookNodeId", "hookScope"]),
+          ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`),
         ]
           .filter(Boolean)
           .join(", ");
@@ -981,6 +992,7 @@ export async function fetchAndFormatWebPageSlice(params: {
     for (const sec of sections) {
       for (const act of sec.actions ?? []) {
         allActions.push({
+          ...(act as unknown as Record<string, unknown>),
           id: act.id,
           name: act.name,
           event: act.event || "click",
@@ -998,6 +1010,7 @@ export async function fetchAndFormatWebPageSlice(params: {
       : [];
     for (const ev of pageEvents) {
       allActions.push({
+        ...ev,
         id: String(ev.id ?? ""),
         name: String(ev.name ?? ""),
         event: String(ev.event || "onMount"),
@@ -1075,7 +1088,13 @@ export async function fetchAndFormatWebPageSlice(params: {
           actionErrors.length > 0
             ? ` [errors: ${actionErrors.join(" | ")}]`
             : "";
-        return `- ${a.name} [id="${a.id}", event=${a.event}, ${where}${timing}] steps=${stepsCount} (${flow})${errSuffix}`;
+        const actionExtraPairs = collectUnrenderedEntries(
+          a as unknown as Record<string, unknown>,
+          new Set(["id", "name", "event", "sectionId", "sectionName", "actionSteps", "timingConfig"]),
+        ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
+        const actionExtraSuffix =
+          actionExtraPairs.length > 0 ? `, ${actionExtraPairs.join(", ")}` : "";
+        return `- ${a.name} [id="${a.id}", event=${a.event}, ${where}${timing}${actionExtraSuffix}] steps=${stepsCount} (${flow})${errSuffix}`;
       },
       formatCompact: (a) => {
         const actionErrorCount =
@@ -1111,6 +1130,7 @@ export async function fetchAndFormatWebPageSlice(params: {
     for (const sec of sections) {
       for (const comp of sec.componentBindings ?? []) {
         allBindings.push({
+          ...(comp as unknown as Record<string, unknown>),
           id: comp.id,
           name: comp.name || comp.componentType || "component",
           componentType: comp.componentType || comp.name || "component",
@@ -1153,6 +1173,21 @@ export async function fetchAndFormatWebPageSlice(params: {
       sliceLabel: "componentBindings",
       pageLabel,
       formatFull: (b) => {
+        const bRec = b as unknown as Record<string, unknown>;
+        const rawLabel = typeof bRec.label === "string" ? bRec.label.trim() : "";
+        const skipKeys = new Set([
+          "id",
+          "name",
+          "componentType",
+          "sectionId",
+          "sectionName",
+          "valueStateName",
+          "valueSourceType",
+          "actionName",
+          "actionId",
+          "triggerEvent",
+          ...(rawLabel === b.name.trim() ? ["label"] : []),
+        ]);
         const extras = [
           `id="${b.id}"`,
           `section="${b.sectionName}" (sectionId="${b.sectionId}")`,
@@ -1162,6 +1197,9 @@ export async function fetchAndFormatWebPageSlice(params: {
           b.actionName || b.actionId
             ? `action=${b.actionName || b.actionId}${b.triggerEvent ? `@${b.triggerEvent}` : ""}`
             : "",
+          ...collectUnrenderedEntries(bRec, skipKeys).map(
+            ([k, v]) => `${k}=${formatCompactRecord(v)}`,
+          ),
         ]
           .filter(Boolean)
           .join(", ");
@@ -1195,27 +1233,62 @@ export async function fetchAndFormatWebPageSlice(params: {
     searchable: Array<unknown>;
   };
   const allRealtime: RealtimeEntry[] = [
-    ...rtcs.map((r) => ({
-      id: String(r.id ?? ""),
-      kind: `realtime(${String(r.protocol || "SSE")})`,
-      summary: `${String(r.protocol || "SSE")}:${String(r.eventName || r.id || "")} [id="${String(r.id ?? "")}"${r.streamUrl ? `, url="${String(r.streamUrl)}"` : ""}]`,
-      names: [typeof r.eventName === "string" ? r.eventName : undefined],
-      searchable: [r.id, r.protocol, r.eventName, r.streamUrl, r.room],
-    })),
-    ...wsListeners.map((w) => ({
-      id: String(w.id ?? w.websocketListenerId ?? ""),
-      kind: "wsListener",
-      summary: `wsListener:${String(w.eventName || w.id || "")} [id="${String(w.id ?? "")}", wsNodeId="${String(w.websocketNodeId ?? "")}"]`,
-      names: [typeof w.eventName === "string" ? w.eventName : undefined],
-      searchable: [w.id, w.eventName, w.websocketNodeId, w.websocketListenerId],
-    })),
-    ...rtcListeners.map((w) => ({
-      id: String(w.id ?? w.webrtcListenerId ?? ""),
-      kind: "rtcListener",
-      summary: `rtcListener:${String(w.eventName || w.id || "")} [id="${String(w.id ?? "")}", rtcNodeId="${String(w.webrtcNodeId ?? "")}"]`,
-      names: [typeof w.eventName === "string" ? w.eventName : undefined],
-      searchable: [w.id, w.eventName, w.webrtcNodeId, w.webrtcListenerId],
-    })),
+    ...rtcs.map((r) => {
+      const rtcExtras = collectUnrenderedEntries(
+        r,
+        new Set(["id", "protocol", "eventName", "streamUrl"]),
+      ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
+      const attrs = [
+        `id="${String(r.id ?? "")}"`,
+        r.streamUrl ? `url="${String(r.streamUrl)}"` : "",
+        ...rtcExtras,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      return {
+        id: String(r.id ?? ""),
+        kind: `realtime(${String(r.protocol || "SSE")})`,
+        summary: `${String(r.protocol || "SSE")}:${String(r.eventName || r.id || "")} [${attrs}]`,
+        names: [typeof r.eventName === "string" ? r.eventName : undefined],
+        searchable: [r.id, r.protocol, r.eventName, r.streamUrl, r.room, r.description, r.sourceItemName],
+      };
+    }),
+    ...wsListeners.map((w) => {
+      const wsExtras = collectUnrenderedEntries(
+        w,
+        new Set(["id", "eventName", "websocketNodeId"]),
+      ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
+      const attrs = [
+        `id="${String(w.id ?? "")}"`,
+        `wsNodeId="${String(w.websocketNodeId ?? "")}"`,
+        ...wsExtras,
+      ].join(", ");
+      return {
+        id: String(w.id ?? w.websocketListenerId ?? ""),
+        kind: "wsListener",
+        summary: `wsListener:${String(w.eventName || w.id || "")} [${attrs}]`,
+        names: [typeof w.eventName === "string" ? w.eventName : undefined],
+        searchable: [w.id, w.eventName, w.websocketNodeId, w.websocketListenerId, w.description],
+      };
+    }),
+    ...rtcListeners.map((w) => {
+      const rtcExtras = collectUnrenderedEntries(
+        w,
+        new Set(["id", "eventName", "webrtcNodeId"]),
+      ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
+      const attrs = [
+        `id="${String(w.id ?? "")}"`,
+        `rtcNodeId="${String(w.webrtcNodeId ?? "")}"`,
+        ...rtcExtras,
+      ].join(", ");
+      return {
+        id: String(w.id ?? w.webrtcListenerId ?? ""),
+        kind: "rtcListener",
+        summary: `rtcListener:${String(w.eventName || w.id || "")} [${attrs}]`,
+        names: [typeof w.eventName === "string" ? w.eventName : undefined],
+        searchable: [w.id, w.eventName, w.webrtcNodeId, w.webrtcListenerId, w.description],
+      };
+    }),
   ];
 
   const matched = allRealtime.filter((item) =>
@@ -1247,8 +1320,12 @@ export async function fetchAndFormatWebPageSlice(params: {
     statusNotes.push("- webrtcEnabled: true (no webrtcListeners[] mapped)");
   }
   if (unmountCleanup && unmountCleanup.enabled) {
+    const cleanupExtras = collectUnrenderedEntries(
+      unmountCleanup,
+      new Set(["enabled", "resetStoreNames", "resetStoreIds", "keepalive"]),
+    ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
     statusNotes.push(
-      `- unmountCleanup: enabled=true, resetStores=${JSON.stringify(unmountCleanup.resetStoreNames ?? unmountCleanup.resetStoreIds ?? [])}, keepalive=${Boolean(unmountCleanup.keepalive)}`,
+      `- unmountCleanup: enabled=true, resetStores=${JSON.stringify(unmountCleanup.resetStoreNames ?? unmountCleanup.resetStoreIds ?? [])}, keepalive=${Boolean(unmountCleanup.keepalive)}${cleanupExtras.length > 0 ? `, ${cleanupExtras.join(", ")}` : ""}`,
     );
   }
   return statusNotes.length > 0 ? `${listText}\n${statusNotes.join("\n")}` : listText;

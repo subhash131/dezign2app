@@ -11,6 +11,7 @@ import {
 } from "../naming";
 import {
   buildEmailEnvVarEntries,
+  buildLangGraphEnvVarEntries,
   buildPaymentsEnvVarEntries,
   findEmailNodesForWebApp,
   findPaymentsNodesForWebApp,
@@ -1620,12 +1621,12 @@ export function resolveConnectionSideEffects({
   ) {
     const lgNode = sType === "langgraph" ? sourceNode : targetNode;
     const serviceNode = sType === "service" ? sourceNode : targetNode;
+    const lgData = readNodeData<CanvasLangGraphNodeData>(lgNode);
+    const serviceData = readNodeData<CanvasServiceNodeData>(serviceNode);
     const srvHandle = sType === "service" ? effSourceHandle : effTargetHandle;
     const epId = srvHandle?.replace(/^(?:endpoint-in-|endpoint-out-)/, "");
     const endpoint = endpoints.find((e) => e.id === epId && e.nodeId === serviceNode.id);
     if (endpoint) {
-      const lgData = readNodeData<CanvasLangGraphNodeData>(lgNode);
-      const serviceData = readNodeData<CanvasServiceNodeData>(serviceNode);
       const existingSteps = readPipelineSteps(endpoint);
       if (!existingSteps.some((s) => s.type === "langgraph_invoke" && s.langGraphTargetNodeId === lgNode.id)) {
         const lgStep: PipelineStepLike = {
@@ -1654,6 +1655,19 @@ export function resolveConnectionSideEffects({
           patch: {
             pipelineSteps: [...existingSteps, lgStep],
           },
+        });
+      }
+    }
+
+    // Propagate LangGraph env vars (e.g. GROQ_API_KEY, DATABASE_URL) to the connected ServiceNode
+    const lgVars = buildLangGraphEnvVarEntries(lgData);
+    if (lgVars.length > 0) {
+      const existingSrvVars = serviceData.envVars || [];
+      const { merged, added } = mergeEnvVarEntries(existingSrvVars, lgVars);
+      if (added.length > 0) {
+        nodePatches.push({
+          nodeId: serviceNode.id,
+          dataPatch: { envVars: merged },
         });
       }
     }

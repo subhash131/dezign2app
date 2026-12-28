@@ -3,6 +3,7 @@ import type { CanvasContextReference } from "@workspace/types";
 import { z } from "zod";
 import {
   computeWebPageRenameEffects,
+  flattenAllPipelineSteps,
   getWebAppZoneHandleId,
   isCanonicalBetterAuthEntityName,
   isCanonicalLangGraphEntityName,
@@ -10,6 +11,7 @@ import {
   parseRouteWithQueryParams,
   validateUniqueTransformerName,
   WEB_PAGE_IN_HANDLE,
+  type PipelineStepDraft,
 } from "@workspace/canvas";
 import { targetedCanvasElementsInputSchema } from "@workspace/canvas/schemas";
 import {
@@ -21,11 +23,91 @@ import {
   formatCanvasState,
   formatToolErrorSummary,
 } from "../utils";
+import { hydrateTargetedWebPagesInSnapshot } from "./gateway-and-auth/web-page/webPageReadHelpers";
 import { applyConnectionWithEffects, deepMergePlainObjects, resolveToolContext } from "./shared";
 import {
   getAllowedNodePatchKeys,
   validateNodePatchAgainstSchema,
 } from "./nodeSchemaContext";
+
+export const inspectCanvasGraphInputSchema = targetedCanvasElementsInputSchema.extend({
+  detail: z
+    .enum(["topology", "compact", "full"])
+    .optional()
+    .describe(
+      "Detail level: 'compact' (all domain fields, grouped 1-hop connections, no handle/coord/edge-UUID noise — default), 'topology' (minimal overview), or 'full' (raw handles, internal JSON, and coordinates).",
+    ),
+  edgeDirection: z
+    .enum(["in", "out", "both"])
+    .optional()
+    .describe("Filter returned connections by direction relative to requested nodes (default 'both')."),
+  includeEdgeIds: z
+    .boolean()
+    .optional()
+    .describe("Include raw edge IDs (`{edge:...}`) on connection lines (default false)."),
+  includeNeighborDetails: z
+    .boolean()
+    .optional()
+    .describe("Expand 1-hop neighbor nodes into full node blocks instead of inline 1-hop references (default false)."),
+});
+
+function collectMissingValidationTargetNodeIds(
+  snapshot: Awaited<ReturnType<typeof fetchCanvasElements>>,
+): string[] {
+  const knownIds = new Set(snapshot.rawNodes.map((n) => n.nodeId));
+  const missing = new Set<string>();
+  const addIfMissing = (candidate: unknown) => {
+    if (typeof candidate !== "string") return;
+    const trimmed = candidate.trim();
+    if (trimmed && !knownIds.has(trimmed)) {
+      missing.add(trimmed);
+    }
+  };
+
+  for (const n of snapshot.rawNodes) {
+    const data = n.data as Record<string, unknown> | undefined;
+    if (!data) continue;
+    if (n.type === "db_ref") {
+      addIfMissing(data.tableRef);
+    } else if (n.type === "redis-cache") {
+      addIfMissing(data.schemaRef);
+    } else if (n.type === "transformer_ref" && typeof data.transformerRef === "string") {
+      const ref = data.transformerRef.trim();
+      if (ref && !knownIds.has(ref)) {
+        const matchedByName = snapshot.rawNodes.some(
+          (other) =>
+            other.type === "transformer" &&
+            (other.data?.functionName === ref || other.data?.label === ref),
+        );
+        if (!matchedByName) missing.add(ref);
+      }
+    }
+  }
+
+  for (const item of [...snapshot.endpoints, ...snapshot.events]) {
+    const rootSteps = Array.isArray(item.pipelineSteps)
+      ? (item.pipelineSteps as PipelineStepDraft[])
+      : [];
+    for (const s of flattenAllPipelineSteps(rootSteps)) {
+      if (s.enabled === false) continue;
+      addIfMissing(s.tableNodeId);
+      addIfMissing(s.databaseId);
+      addIfMissing(s.dbRefNodeId);
+      addIfMissing(s.transformerNodeId);
+      addIfMissing(s.langGraphTargetNodeId);
+      addIfMissing(s.websocketNodeId);
+      addIfMissing(s.webrtcNodeId);
+      addIfMissing(s.externalNodeId);
+      addIfMissing(s.serviceId);
+      addIfMissing(s.emailNodeId);
+      addIfMissing(s.paymentsNodeId);
+      addIfMissing(s.brokerNodeId);
+      addIfMissing(s.storageNodeId);
+    }
+  }
+
+  return Array.from(missing);
+}
 
 export const inspectCanvasGraphTool = tool(
   async (input, config) => {
@@ -37,19 +119,112 @@ export const inspectCanvasGraphTool = tool(
         input.testCaseIds?.length ||
         input.identityProviderRefs?.length,
     );
+    const filterPayload = {
+      ...(input.nodeIds ? { nodeIds: input.nodeIds } : {}),
+      ...(input.endpointRefs ? { endpointRefs: input.endpointRefs } : {}),
+      ...(input.eventRefs ? { eventRefs: input.eventRefs } : {}),
+      ...(input.testCaseIds ? { testCaseIds: input.testCaseIds } : {}),
+      ...(input.identityProviderRefs
+        ? { identityProviderRefs: input.identityProviderRefs }
+        : {}),
+      ...(input.includeConnectedEdges !== undefined
+        ? { includeConnectedEdges: input.includeConnectedEdges }
+        : {}),
+    };
     const snapshot = hasFilters
-      ? await fetchTargetedCanvasElements(convex, projectId, input)
+      ? await fetchTargetedCanvasElements(convex, projectId, filterPayload)
       : await fetchCanvasElements(convex, projectId);
-    return formatCanvasState(
+
+    const requestedPrimaryIds = new Set<string>();
+    for (const id of input.nodeIds ?? []) {
+      if (id.trim()) requestedPrimaryIds.add(id.trim());
+    }
+    for (const ref of input.endpointRefs ?? []) {
+      if (ref.nodeId.trim()) requestedPrimaryIds.add(ref.nodeId.trim());
+    }
+    for (const ref of input.eventRefs ?? []) {
+      if (ref.nodeId.trim()) requestedPrimaryIds.add(ref.nodeId.trim());
+    }
+    for (const ref of input.identityProviderRefs ?? []) {
+      if (ref.nodeId.trim()) requestedPrimaryIds.add(ref.nodeId.trim());
+    }
+    if (input.testCaseIds?.length) {
+      const tcSet = new Set(input.testCaseIds.map((id) => id.trim()).filter(Boolean));
+      for (const tc of snapshot.testCases) {
+        if (tcSet.has(tc.id) && tc.targetNodeId) {
+          requestedPrimaryIds.add(tc.targetNodeId);
+        }
+      }
+    }
+
+    const scopeToPrimaryOnly =
+      hasFilters && requestedPrimaryIds.size > 0 && !input.includeNeighborDetails;
+    const rawPrimaryNodes = scopeToPrimaryOnly
+      ? snapshot.rawNodes.filter((n) => requestedPrimaryIds.has(n.nodeId))
+      : snapshot.rawNodes;
+    const hydrationTargets = scopeToPrimaryOnly
+      ? requestedPrimaryIds
+      : new Set(rawPrimaryNodes.map((n) => n.nodeId));
+    const primaryNodes =
+      hasFilters && rawPrimaryNodes.some((n) => n.type === "webPage")
+        ? await hydrateTargetedWebPagesInSnapshot({
+            convex,
+            projectId,
+            nodes: rawPrimaryNodes,
+            targetNodeIds: hydrationTargets,
+          })
+        : rawPrimaryNodes;
+    const neighborNodes = scopeToPrimaryOnly
+      ? snapshot.rawNodes.filter((n) => !requestedPrimaryIds.has(n.nodeId))
+      : [];
+    const primaryEdges = scopeToPrimaryOnly
+      ? snapshot.rawEdges.filter(
+          (e) =>
+            requestedPrimaryIds.has(e.source) || requestedPrimaryIds.has(e.target),
+        )
+      : snapshot.rawEdges;
+    const extraConnectedEdges = scopeToPrimaryOnly
+      ? snapshot.rawEdges.filter(
+          (e) =>
+            !requestedPrimaryIds.has(e.source) && !requestedPrimaryIds.has(e.target),
+        )
+      : [];
+
+    let validationNodes = snapshot.rawNodes;
+    if (hasFilters) {
+      const missingTargetIds = collectMissingValidationTargetNodeIds(snapshot);
+      if (missingTargetIds.length > 0) {
+        try {
+          const extraSnapshot = await fetchTargetedCanvasElements(convex, projectId, {
+            nodeIds: missingTargetIds,
+            includeConnectedEdges: false,
+          });
+          if (extraSnapshot.rawNodes.length > 0) {
+            const merged = new Map(snapshot.rawNodes.map((n) => [n.nodeId, n]));
+            for (const extraNode of extraSnapshot.rawNodes) {
+              merged.set(extraNode.nodeId, extraNode);
+            }
+            validationNodes = Array.from(merged.values());
+          }
+        } catch {
+          // Non-fatal: continue with existing snapshot nodes
+        }
+      }
+    }
+
+    const effectiveDetail = input.detail ?? "compact";
+    const isTopology = effectiveDetail === "topology";
+    const isFull = effectiveDetail === "full";
+    const formatted = formatCanvasState(
       {
-        nodes: snapshot.rawNodes.map((n) => ({
+        nodes: primaryNodes.map((n) => ({
           id: n.nodeId,
           nodeId: n.nodeId,
           type: n.type,
           data: n.data,
           position: n.position,
         })),
-        edges: snapshot.rawEdges.map((e) => ({
+        edges: primaryEdges.map((e) => ({
           id: e.edgeId,
           edgeId: e.edgeId,
           source: e.source,
@@ -59,24 +234,77 @@ export const inspectCanvasGraphTool = tool(
           targetHandle: e.targetHandle,
           label: (e.data?.label as string | undefined) || undefined,
         })),
-        endpoints: snapshot.endpoints,
-        events: snapshot.events,
-        identityProviders: snapshot.identityProviders,
-        testCases: snapshot.testCases,
+        endpoints: scopeToPrimaryOnly
+          ? snapshot.endpoints.filter((ep) => requestedPrimaryIds.has(ep.nodeId))
+          : snapshot.endpoints,
+        events: scopeToPrimaryOnly
+          ? snapshot.events.filter((ev) => requestedPrimaryIds.has(ev.nodeId))
+          : snapshot.events,
+        identityProviders: scopeToPrimaryOnly
+          ? snapshot.identityProviders.filter((p) =>
+              requestedPrimaryIds.has(p.nodeId),
+            )
+          : snapshot.identityProviders,
+        testCases: scopeToPrimaryOnly
+          ? snapshot.testCases.filter(
+              (tc) => !tc.targetNodeId || requestedPrimaryIds.has(tc.targetNodeId),
+            )
+          : snapshot.testCases,
       },
       {
+        detail: isTopology ? "topology" : isFull ? "full" : undefined,
         includeToon: false,
+        connectionFormat: "grouped",
+        ...(scopeToPrimaryOnly ? { primaryNodeIds: requestedPrimaryIds } : {}),
+        ...(input.edgeDirection ? { edgeDirection: input.edgeDirection } : {}),
+        includeEdgeIds: Boolean(input.includeEdgeIds),
+        includePositions: isFull,
+        includeDeterministicHandles: isFull,
+        includeInternalMappings: isFull,
+        collapseCrudOps: isTopology,
+        collapseBulkEdges: !isFull,
+        ...(neighborNodes.length > 0
+          ? {
+              connectedNodes: neighborNodes.map((n) => ({
+                id: n.nodeId,
+                nodeId: n.nodeId,
+                type: n.type,
+                data: n.data,
+              })),
+            }
+          : {}),
+        ...(extraConnectedEdges.length > 0
+          ? { connectedEdges: extraConnectedEdges }
+          : {}),
+        validationNodes: validationNodes.map((n) => ({
+          id: n.nodeId,
+          nodeId: n.nodeId,
+          type: n.type,
+          position: n.position,
+          data: n.data,
+        })),
+        validationEdges: snapshot.rawEdges.map((e) => ({
+          id: e.edgeId,
+          edgeId: e.edgeId,
+          source: e.source,
+          target: e.target,
+          type: e.type,
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+        })),
         ...(hasFilters && input.includeConnectedEdges === false
           ? { omitDisconnectedDiagnostics: true }
           : {}),
       },
     );
+
+    return formatted;
   },
   {
     name: "inspect_canvas_graph",
     description:
-      "Fetch live canvas state (nodes, handles, sections, stores, endpoints, events, test cases, and connections). Pass nodeIds/endpointRefs/eventRefs/testCaseIds to fetch only targeted items, or omit filters to inspect the full canvas.",
-    schema: targetedCanvasElementsInputSchema,
+      "Fetch live canvas state with compact node-scoped incoming/outgoing connections. Pass nodeIds/endpointRefs/eventRefs/testCaseIds to inspect specific targets and their 1-hop neighbors, or omit filters for a compact full-canvas topology overview.",
+    schema: inspectCanvasGraphInputSchema,
   },
 );
 

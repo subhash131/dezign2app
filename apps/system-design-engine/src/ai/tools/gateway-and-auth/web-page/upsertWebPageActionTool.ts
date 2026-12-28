@@ -1,7 +1,5 @@
 import { tool } from "@langchain/core/tools";
 import {
-  getWebPageActionInHandle,
-  getWebPageActionOutHandle,
   generateCanvasId,
   hookItemSchema,
   type HookItem,
@@ -239,9 +237,23 @@ export const upsertWebPageActionTool = tool(
       sectionId,
       sectionName,
       action: {
-        ...builtAction,
-        outHandle: getWebPageActionOutHandle(builtAction.id),
-        inHandle: getWebPageActionInHandle(builtAction.id, builtAction.event),
+        id: builtAction.id,
+        name: builtAction.name,
+        event: builtAction.event,
+        stepsCount: builtAction.actionSteps.length,
+        ...(builtAction.mountConfig ? { mountConfig: builtAction.mountConfig } : {}),
+        ...(builtAction.effectConfig ? { effectConfig: builtAction.effectConfig } : {}),
+        ...(builtAction.intervalConfig
+          ? { intervalConfig: builtAction.intervalConfig }
+          : {}),
+        ...(builtAction.paramChangeConfig
+          ? { paramChangeConfig: builtAction.paramChangeConfig }
+          : {}),
+        ...(builtAction.unmountConfig ? { unmountConfig: builtAction.unmountConfig } : {}),
+        ...(builtAction.timingConfig ? { timingConfig: builtAction.timingConfig } : {}),
+        ...(builtAction.eventHandlerConfig
+          ? { eventHandlerConfig: builtAction.eventHandlerConfig }
+          : {}),
       },
       wiredEndpoints,
       ...(unmatchedApiCalls.length > 0 ? { unmatchedApiCalls } : {}),

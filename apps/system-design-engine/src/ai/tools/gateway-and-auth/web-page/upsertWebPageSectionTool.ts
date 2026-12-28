@@ -10,7 +10,6 @@ import {
   getSectionStateInHandle,
   getStateStoreFieldInHandle,
   getStateStoreFieldOutHandle,
-  getWebPageActionInHandle,
   getWebPageActionOutHandle,
   hookItemSchema,
   isClientOnlyHook,
@@ -1717,8 +1716,6 @@ export const upsertWebPageSectionTool = tool(
         id: a.id,
         name: a.name,
         event: a.event,
-        outHandle: getWebPageActionOutHandle(a.id),
-        inHandle: getWebPageActionInHandle(a.id, a.event),
       })),
       stateObjects: builtStates.map((st) => ({
         id: st.id,
@@ -1726,7 +1723,6 @@ export const upsertWebPageSectionTool = tool(
         type: st.type,
         ...(st.customTypeId ? { customTypeId: st.customTypeId } : {}),
         ...(st.storeId ? { storeId: st.storeId, fieldId: st.fieldId } : {}),
-        inHandle: getSectionStateInHandle(sectionId, st.id),
       })),
       ...(mergedHookRefs.length > 0
         ? {
