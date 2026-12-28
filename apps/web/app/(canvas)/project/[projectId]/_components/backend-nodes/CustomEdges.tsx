@@ -136,6 +136,17 @@ const EdgeMarkers = () => (
       >
         <path d="M 0 0 L 10 5 L 0 10 z" fill="#6366f1" />
       </marker>
+      <marker
+        id="arrow-langgraph"
+        viewBox="0 0 10 10"
+        refX="6"
+        refY="5"
+        markerWidth="6"
+        markerHeight="6"
+        orient="auto-start-reverse"
+      >
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#006ddd" />
+      </marker>
     </defs>
   </svg>
 );
@@ -237,6 +248,7 @@ export const DatabaseRefEdge = React.memo((props: EdgeProps<BackendEdge>) => {
 
 const DB_REF_EDGE_COLOR = "#f97316";
 const WEBPAGE_ACTION_EDGE_COLOR = "#6366f1"; // indigo-500 (matches left action handle)
+const LANGGRAPH_EDGE_COLOR = "#006ddd"; // matches LangGraphNode GRAPH STATE SCHEMA banner
 const WEBPAGE_ACTION_TARGET_HANDLE_RE =
   /^(?:event-in-|pageload-in-|mount-in-|onmount-in-|unmount-in-|interval-in-|effect-in-|action-in-)/;
 
@@ -355,9 +367,15 @@ export const HTTPConnectionEdge = React.memo(
           sourceType !== "websocket"),
     );
 
+  const isLangGraphEdge =
+    !isDbRefEdge &&
+    !isWebPageActionEdge &&
+    (sourceType === "langgraph" || targetType === "langgraph");
+
   const isStateSubscription =
     !isDbRefEdge &&
     !isWebPageActionEdge &&
+    !isLangGraphEdge &&
     Boolean(
       props.data?.isStateSubscription ||
         sourceType === "state_store" ||
@@ -375,29 +393,36 @@ export const HTTPConnectionEdge = React.memo(
     : Boolean(props.selected) || isHovered || isConnectedNodeSelected;
   const isDbRefDimmed =
     isDbRefEdge && hasOtherDbRefSelected && !props.selected && !isHovered;
-  const hasVividSolidStroke = isDbRefEdge || isWebPageActionEdge;
+  const hasVividSolidStroke =
+    isDbRefEdge || isWebPageActionEdge || isLangGraphEdge;
 
   const edgeColor = isDbRefEdge
     ? DB_REF_EDGE_COLOR
     : isWebPageActionEdge
       ? WEBPAGE_ACTION_EDGE_COLOR
-      : isStateSubscription
-        ? "#06b6d4"
-        : "#0ea5e9";
+      : isLangGraphEdge
+        ? LANGGRAPH_EDGE_COLOR
+        : isStateSubscription
+          ? "#06b6d4"
+          : "#0ea5e9";
   const markerId = isDbRefEdge
     ? "arrow-orange"
     : isWebPageActionEdge
       ? "arrow-indigo"
-      : isStateSubscription
-        ? "arrow-cyan"
-        : "arrow-blue";
+      : isLangGraphEdge
+        ? "arrow-langgraph"
+        : isStateSubscription
+          ? "arrow-cyan"
+          : "arrow-blue";
   const flowColor = isDbRefEdge
     ? "#ffedd5"
     : isWebPageActionEdge
       ? "#e0e7ff"
-      : isStateSubscription
-        ? "#cffafe"
-        : "#e0f2fe";
+      : isLangGraphEdge
+        ? "#dbeafe"
+        : isStateSubscription
+          ? "#cffafe"
+          : "#e0f2fe";
   const glowColor = isDbRefEdge
     ? isEdgeHighlighted
       ? "rgba(249, 115, 22, 0.35)"
@@ -406,13 +431,17 @@ export const HTTPConnectionEdge = React.memo(
       ? isEdgeHighlighted
         ? "rgba(99, 102, 241, 0.35)"
         : "rgba(99, 102, 241, 0.18)"
-      : isStateSubscription
+      : isLangGraphEdge
         ? isEdgeHighlighted
-          ? "rgba(6, 182, 212, 0.35)"
-          : "rgba(6, 182, 212, 0.2)"
-        : isEdgeHighlighted
-          ? "rgba(14, 165, 233, 0.3)"
-          : "rgba(14, 165, 233, 0.15)";
+          ? "rgba(0, 109, 221, 0.4)"
+          : "rgba(0, 109, 221, 0.2)"
+        : isStateSubscription
+          ? isEdgeHighlighted
+            ? "rgba(6, 182, 212, 0.35)"
+            : "rgba(6, 182, 212, 0.2)"
+          : isEdgeHighlighted
+            ? "rgba(14, 165, 233, 0.3)"
+            : "rgba(14, 165, 233, 0.15)";
 
   const isInactive = simulation.hasRun && !simulation.isVisited;
 
@@ -500,7 +529,9 @@ export const HTTPConnectionEdge = React.memo(
             className={
               sourceHandle?.startsWith("events-")
                 ? "w-4 h-4 rounded-full flex items-center justify-center bg-indigo-600 text-white border border-white/80 dark:border-indigo-300 text-[9px] font-bold shadow-md ring-2 ring-indigo-500/30 select-none cursor-default"
-                : "px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-background/95 border border-blue-500/40 text-blue-500 shadow-xs"
+                : isLangGraphEdge
+                  ? "px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-background/95 border border-[#006ddd]/40 text-[#006ddd] shadow-xs"
+                  : "px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-background/95 border border-blue-500/40 text-blue-500 shadow-xs"
             }
           >
             {props.data.label}
