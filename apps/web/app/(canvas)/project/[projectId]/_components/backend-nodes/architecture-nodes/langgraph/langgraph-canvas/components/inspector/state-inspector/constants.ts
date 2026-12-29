@@ -101,11 +101,46 @@ export const REDUCER_CODE_PRESETS = {
     }
   }
 
-  const toItems = (v) =>
-    v == null ? [] :
-    Array.isArray(v) ? v :
-    isObj(v) && Object.keys(v).length === 0 ? [] :
-    [v];
+  const toMessage = (m) => {
+    if (m == null) return m;
+    if (typeof BaseMessage === "function" && m instanceof BaseMessage) return m;
+    if (typeof m === "string") {
+      return typeof HumanMessage === "function"
+        ? new HumanMessage(m)
+        : { role: "user", content: m };
+    }
+    if (isObj(m)) {
+      if (typeof m.getType === "function" || typeof m._getType === "function") return m;
+      const role = typeof m.role === "string"
+        ? m.role.toLowerCase()
+        : (typeof m.sender === "string" ? m.sender.toLowerCase() : "user");
+      const content = m.content ?? m.text ?? "";
+      const msgInit = m.id !== undefined ? { id: String(m.id), content } : content;
+      if (role === "system") {
+        return typeof SystemMessage === "function"
+          ? new SystemMessage(msgInit)
+          : { ...m, role: "system", content };
+      }
+      if (role === "assistant" || role === "ai" || role === "bot" || role === "model") {
+        return typeof AIMessage === "function"
+          ? new AIMessage(msgInit)
+          : { ...m, role: "assistant", content };
+      }
+      return typeof HumanMessage === "function"
+        ? new HumanMessage(msgInit)
+        : { ...m, role: "user", content };
+    }
+    return m;
+  };
+
+  const toItems = (v) => {
+    const raw =
+      v == null ? [] :
+      Array.isArray(v) ? v :
+      isObj(v) && Object.keys(v).length === 0 ? [] :
+      [v];
+    return raw.map(toMessage);
+  };
 
   const sameItems = (a, b) =>
     a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
@@ -195,19 +230,35 @@ export const REDUCER_CODE_PRESETS = {
     if (typeof delta !== "string" || delta === "") return list;
 
     if (i === -1) {
-      return [
-        ...list,
-        {
-          id: src.id ?? ("msg_" + list.length + "_" + Date.now()),
-          role,
-          content: delta,
-          streaming: true,
-        },
-      ];
+      const msgId = src.id ?? ("msg_" + list.length + "_" + Date.now());
+      const normRole = typeof role === "string" ? role.toLowerCase() : "assistant";
+      const msg =
+        normRole === "system" && typeof SystemMessage === "function"
+          ? new SystemMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } })
+          : (normRole === "user" || normRole === "human") && typeof HumanMessage === "function"
+            ? new HumanMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } })
+            : typeof AIMessage === "function"
+              ? new AIMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } })
+              : { id: msgId, role, content: delta, streaming: true };
+      return [...list, msg];
     }
 
     const target = list[i];
     const prevContent = typeof target.content === "string" ? target.content : "";
+    if (typeof BaseMessage === "function" && target instanceof BaseMessage) {
+      const nextContent = prevContent + delta;
+      const msgId = target.id ?? src.id;
+      const normRole = typeof role === "string" ? role.toLowerCase() : "assistant";
+      const updated =
+        target instanceof SystemMessage || (normRole === "system" && typeof SystemMessage === "function")
+          ? new SystemMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
+          : target instanceof HumanMessage || ((normRole === "user" || normRole === "human") && typeof HumanMessage === "function")
+            ? new HumanMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
+            : typeof AIMessage === "function"
+              ? new AIMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
+              : { ...target, content: nextContent, streaming: true };
+      return list.map((m, j) => (j === i ? updated : m));
+    }
     return list.map((m, j) =>
       j === i ? { ...m, content: prevContent + delta, streaming: true } : m
     );
@@ -238,6 +289,7 @@ export const REDUCER_CODE_PRESETS = {
     }
   }
 
+  // 2. Action: reset / clear - empties array
   const toItems = (v) =>
     v == null ? [] :
     Array.isArray(v) ? v :
@@ -856,6 +908,9 @@ export function generateSchemaAwareArrayReducerCode(
 
   // Only message/chat types should have a streaming action block
   const isMsg = isNamedMessage || (hasContentField && hasSenderOrRoleField);
+  const isLangChainMsg = ["basemessage", "humanmessage", "systemmessage", "aimessage"].includes(
+    typeNameLower,
+  );
 
   const hasSender = fields.some((f) => f.name === "sender") || customType.name === "Message";
   const hasRole = fields.some((f) => f.name === "role") || (!hasSender && customType.name === "ChatMessage");
@@ -982,11 +1037,50 @@ ${streamingCode}        },
     }
   }
 
-  const toItems = (v) =>
+  ${isLangChainMsg ? `const toMessage = (m) => {
+    if (m == null) return m;
+    if (typeof BaseMessage === "function" && m instanceof BaseMessage) return m;
+    if (typeof m === "string") {
+      return typeof HumanMessage === "function"
+        ? new HumanMessage(m)
+        : { role: "user", content: m };
+    }
+    if (isObj(m)) {
+      if (typeof m.getType === "function" || typeof m._getType === "function") return m;
+      const role = typeof m.role === "string"
+        ? m.role.toLowerCase()
+        : (typeof m.sender === "string" ? m.sender.toLowerCase() : "user");
+      const content = m.content ?? m.text ?? "";
+      const msgInit = m.id !== undefined ? { id: String(m.id), content } : content;
+      if (role === "system") {
+        return typeof SystemMessage === "function"
+          ? new SystemMessage(msgInit)
+          : { ...m, role: "system", content };
+      }
+      if (role === "assistant" || role === "ai" || role === "bot" || role === "model") {
+        return typeof AIMessage === "function"
+          ? new AIMessage(msgInit)
+          : { ...m, role: "assistant", content };
+      }
+      return typeof HumanMessage === "function"
+        ? new HumanMessage(msgInit)
+        : { ...m, role: "user", content };
+    }
+    return m;
+  };
+
+  const toItems = (v) => {
+    const raw =
+      v == null ? [] :
+      Array.isArray(v) ? v :
+      isObj(v) && Object.keys(v).length === 0 ? [] :
+      [v];
+    return raw.map(toMessage);
+  };` : `const toItems = (v) =>
     v == null ? [] :
     Array.isArray(v) ? v :
     isObj(v) && Object.keys(v).length === 0 ? [] :
-    [v];
+    [v];`}
 
   const sameItems = (a, b) =>
     a.length === b.length && a.every((x, i) => Object.is(x, b[i]));

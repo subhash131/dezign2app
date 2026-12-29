@@ -22,6 +22,49 @@ function buildReducerPackageImportLines(
   return lines;
 }
 
+function buildLangChainMessageImports(
+  code: string,
+  packageImports: TransformerPackageImport[] | undefined,
+  includeBaseMessageType: boolean,
+): string[] {
+  const pkgLines = buildReducerPackageImportLines(packageImports, []);
+  const importedFromMessages = new Set<string>();
+  for (const imp of packageImports || []) {
+    if (imp.packageName === "@langchain/core/messages") {
+      for (const name of imp.namedImports || []) {
+        importedFromMessages.add(name);
+      }
+    }
+  }
+
+  const neededValues = ["HumanMessage", "SystemMessage", "AIMessage"].filter(
+    (sym) => code.includes(sym) && !importedFromMessages.has(sym),
+  );
+  if (
+    (code.includes("instanceof BaseMessage") ||
+      code.includes("typeof BaseMessage")) &&
+    !importedFromMessages.has("BaseMessage")
+  ) {
+    neededValues.push("BaseMessage");
+  }
+
+  const result: string[] = [];
+  if (neededValues.length > 0) {
+    result.push(
+      `import { ${neededValues.join(", ")} } from "@langchain/core/messages";`,
+    );
+  }
+  if (
+    includeBaseMessageType &&
+    !importedFromMessages.has("BaseMessage") &&
+    !neededValues.includes("BaseMessage")
+  ) {
+    result.push(`import type { BaseMessage } from "@langchain/core/messages";`);
+  }
+  result.push(...pkgLines);
+  return result;
+}
+
 function normalizeReducerCode(
   code: string,
   prevType: string,
@@ -161,17 +204,17 @@ export function buildReducerFiles(ctx: CompileContext): CompiledFile[] {
         );
         const stateImport =
           updateType === "MessagesChannelUpdate"
-            ? `import type { MessagesChannelUpdate } from "../state";\n`
+            ? `import type { MessagesChannelUpdate } from "../state";`
             : "";
-        const baseImports = [
-          `import type { BaseMessage } from "@langchain/core/messages";`,
-          ...(stateImport ? [stateImport.trimEnd()] : []),
-        ];
-        const pkgImportLines = buildReducerPackageImportLines(
+        const msgImports = buildLangChainMessageImports(
+          customFn,
           ch.packageImports,
-          baseImports,
+          true,
         );
-        const allImports = [...baseImports, ...pkgImportLines].join("\n");
+        const allImports = [
+          ...msgImports,
+          ...(stateImport ? [stateImport] : []),
+        ].join("\n");
         content = `${allImports}
 
 /**
@@ -239,14 +282,16 @@ export const ${reducerName} = addMessages;
       if (isCustomType && customTypeMatch) {
         imports.push(`import type { ${customTypeMatch}, ${updateType} } from "../state";`);
       }
-      if (customFn.includes("BaseMessage")) {
-        imports.push(`import type { BaseMessage } from "@langchain/core/messages";`);
-      }
-      const pkgImportLines = buildReducerPackageImportLines(
+      const msgImports = buildLangChainMessageImports(
+        customFn,
         ch.packageImports,
-        imports,
+        customFn.includes("BaseMessage"),
       );
-      imports.push(...pkgImportLines);
+      for (const line of msgImports) {
+        if (!imports.includes(line)) {
+          imports.push(line);
+        }
+      }
 
       content = `${imports.length > 0 ? imports.join("\n") + "\n\n" : ""}/**
  * Reducer for "${ch.key}" state variable

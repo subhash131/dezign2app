@@ -1,5 +1,11 @@
 import { Annotation, addMessages } from "@langchain/langgraph";
-import type { BaseMessage } from "@langchain/core/messages";
+import {
+  BaseMessage,
+  HumanMessage,
+  AIMessage,
+  SystemMessage,
+} from "@langchain/core/messages";
+import type { BaseMessage as BaseMessageType } from "@langchain/core/messages";
 import type {
   LangGraphCanvasNode,
   LangGraphStateChannel,
@@ -32,10 +38,15 @@ export function buildGraphAnnotationSchema(
         const fn = new Function(
           "prev",
           "next",
+          "HumanMessage",
+          "SystemMessage",
+          "AIMessage",
+          "BaseMessage",
           `return (${ch.customReducerCode})(prev, next);`,
         );
         schemaSpec[ch.key] = Annotation<unknown>({
-          reducer: (x, y) => fn(x, y),
+          reducer: (x, y) =>
+            fn(x, y, HumanMessage, SystemMessage, AIMessage, BaseMessage),
           default: () => ch.defaultValue,
         });
         continue;

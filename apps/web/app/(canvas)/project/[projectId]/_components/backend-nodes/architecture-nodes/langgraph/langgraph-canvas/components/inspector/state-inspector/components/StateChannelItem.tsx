@@ -21,6 +21,7 @@ import {
 } from "../constants";
 import {
   isLangGraphChannelType,
+  DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
   type LangGraphCanvasNode,
   type NodeDependencyItem,
 } from "@workspace/canvas";
@@ -315,6 +316,9 @@ export function StateChannelItem({
               if (isLangGraphChannelType(v)) {
                 const suggestedCode = getSuggestedReducerCodeForChannelType(v);
                 const reducerName = `${ch.key || v}_reducer`;
+                const hasMessageImports = ch.packageImports?.some(
+                  (p) => p.packageName === "@langchain/core/messages",
+                );
                 onUpdateField(idx, {
                   type: v,
                   reducer: reducerName,
@@ -322,6 +326,14 @@ export function StateChannelItem({
                   customTypeId: undefined,
                   customTypeName: undefined,
                   customTypeSchema: undefined,
+                  ...(v === "messages" && !hasMessageImports
+                    ? {
+                        packageImports: [
+                          ...(ch.packageImports || []),
+                          ...DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+                        ],
+                      }
+                    : {}),
                 });
                 if (matchedCustom && onUpdateCustomReducer) {
                   onUpdateCustomReducer(matchedCustom.id, {

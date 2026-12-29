@@ -1,4 +1,10 @@
 import {
+  BaseMessage,
+  HumanMessage,
+  AIMessage,
+  SystemMessage,
+} from "@langchain/core/messages";
+import {
   LANGGRAPH_CANVAS_NODE_LLM,
   type LangGraphCanvasNode,
   type LangGraphLLMNode,
@@ -374,6 +380,10 @@ export function applyAgentStateUpdates(params: {
           "prev",
           "next",
           "state",
+          "HumanMessage",
+          "SystemMessage",
+          "AIMessage",
+          "BaseMessage",
           `"use strict";
           const customFn = (${targetChannel.customReducerCode});
           if (typeof customFn === "function") {
@@ -381,7 +391,15 @@ export function applyAgentStateUpdates(params: {
           }
           return customFn;`,
         );
-        state[update.channelKey] = fn(prevVal, actionPayload, state);
+        state[update.channelKey] = fn(
+          prevVal,
+          actionPayload,
+          state,
+          HumanMessage,
+          SystemMessage,
+          AIMessage,
+          BaseMessage,
+        );
       } catch {
         state[update.channelKey] = executeBrowserBuiltInAction(
           update.action,

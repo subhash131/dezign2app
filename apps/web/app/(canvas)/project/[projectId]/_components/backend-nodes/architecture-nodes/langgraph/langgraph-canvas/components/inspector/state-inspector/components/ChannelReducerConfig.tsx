@@ -23,10 +23,11 @@ import {
   getActionMetadata,
   getChannelReducerName,
 } from "../constants";
-import type {
-  CustomTypeItem,
-  NodeDependencyItem,
-  TransformerPackageImport,
+import {
+  DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+  type CustomTypeItem,
+  type NodeDependencyItem,
+  type TransformerPackageImport,
 } from "@workspace/canvas";
 import type { LangGraphStateChannel, LangGraphCustomReducer } from "@/types/canvas";
 import { TransformerPackageImportsSection } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/transformer-config/TransformerPackageImportsSection";
@@ -223,9 +224,22 @@ export function ChannelReducerConfig({
       const suggested = getSuggestedReducerCodeForChannelType(ch.type, activeSchema);
       setCustomCode(suggested);
       const newName = reducerName;
+      const needsMsgImports =
+        (ch.type === "messages" || ch.key === "messages") &&
+        !ch.packageImports?.some(
+          (p) => p.packageName === "@langchain/core/messages",
+        );
       onUpdateField(idx, {
         reducer: newName,
         customReducerCode: suggested,
+        ...(needsMsgImports
+          ? {
+              packageImports: [
+                ...(ch.packageImports || []),
+                ...DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+              ],
+            }
+          : {}),
       });
       if (matchedCustom && onUpdateCustomReducer) {
         onUpdateCustomReducer(matchedCustom.id, {
@@ -263,9 +277,22 @@ export function ChannelReducerConfig({
       isExplicitPresetOrEditRef.current = true;
       setCustomCode(presetCode);
       const targetName = reducerName;
+      const needsMsgImports =
+        (ch.type === "messages" || ch.key === "messages") &&
+        !ch.packageImports?.some(
+          (p) => p.packageName === "@langchain/core/messages",
+        );
       onUpdateField(idx, {
         reducer: targetName,
         customReducerCode: presetCode,
+        ...(needsMsgImports
+          ? {
+              packageImports: [
+                ...(ch.packageImports || []),
+                ...DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+              ],
+            }
+          : {}),
       });
 
       if (matchedCustom && onUpdateCustomReducer) {

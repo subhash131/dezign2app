@@ -18,6 +18,7 @@ import {
   type LangGraphStateChannel,
   type LangGraphCanvasNode,
   isLangGraphChannelType,
+  DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Button } from "@workspace/ui/components/button";
@@ -72,6 +73,7 @@ export const LangGraphCanvasStateNode = ({
             type: "messages",
             reducer: "add_messages",
             defaultValue: [],
+            packageImports: DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
           },
         ];
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
@@ -253,6 +255,9 @@ export const LangGraphCanvasStateNode = ({
                               val === "messages"
                                 ? "add_messages"
                                 : `${ch.key || val}_reducer`;
+                            const hasMessageImports = ch.packageImports?.some(
+                              (p) => p.packageName === "@langchain/core/messages",
+                            );
                             handleUpdate(idx, {
                               type: val,
                               reducer: reducerName,
@@ -260,6 +265,14 @@ export const LangGraphCanvasStateNode = ({
                               customTypeId: undefined,
                               customTypeName: undefined,
                               customTypeSchema: undefined,
+                              ...(val === "messages" && !hasMessageImports
+                                ? {
+                                    packageImports: [
+                                      ...(ch.packageImports || []),
+                                      ...DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+                                    ],
+                                  }
+                                : {}),
                             });
                             if (matchedCustom && data.onUpdateCustomReducer) {
                               data.onUpdateCustomReducer(matchedCustom.id, {

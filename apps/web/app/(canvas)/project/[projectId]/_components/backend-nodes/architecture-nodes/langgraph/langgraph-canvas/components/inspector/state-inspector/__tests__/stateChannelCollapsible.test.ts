@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
+import {
+  HumanMessage,
+  SystemMessage,
+  AIMessage,
+} from "@langchain/core/messages";
 import { getBuiltInReducerCode } from "../components/ChannelReducerConfig";
+import { executeReducer } from "../utils/reducerSimulationEngine";
 import {
   BUILT_IN_REDUCERS,
   REDUCER_CODE_PRESETS,
@@ -319,6 +325,36 @@ describe("State Channel Reducer Configuration", () => {
         value: { role: "user", content: "hi" },
       });
       expect(nextList).toEqual([{ role: "user", content: "hi" }]);
+    });
+
+    it("coerces user, system, and assistant messages into HumanMessage, SystemMessage, and AIMessage instances via executeReducer", () => {
+      const exec1 = executeReducer(
+        "custom",
+        REDUCER_CODE_PRESETS.chat,
+        [],
+        [
+          { role: "system", content: "You are helpful." },
+          { role: "user", content: "Hello!" },
+          { role: "assistant", content: "Hi there!" },
+        ],
+      );
+      expect(exec1.success).toBe(true);
+      const msgs = exec1.result as unknown[];
+      expect(msgs).toHaveLength(3);
+      expect(msgs[0]).toBeInstanceOf(SystemMessage);
+      expect(msgs[1]).toBeInstanceOf(HumanMessage);
+      expect(msgs[2]).toBeInstanceOf(AIMessage);
+
+      const exec2 = executeReducer(
+        "custom",
+        REDUCER_CODE_PRESETS.chat,
+        msgs,
+        { action: "append", value: "Follow-up question" },
+      );
+      expect(exec2.success).toBe(true);
+      const msgs2 = exec2.result as unknown[];
+      expect(msgs2).toHaveLength(4);
+      expect(msgs2[3]).toBeInstanceOf(HumanMessage);
     });
   });
 });

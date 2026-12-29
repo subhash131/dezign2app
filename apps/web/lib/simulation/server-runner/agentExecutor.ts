@@ -1,4 +1,9 @@
-import { AIMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  BaseMessage,
+  HumanMessage,
+  SystemMessage,
+} from "@langchain/core/messages";
 import type {
   LangGraphCanvasNode,
   LangGraphCanvasEdge,
@@ -853,6 +858,10 @@ export async function executeAgentNode(
             "prev",
             "next",
             "state",
+            "HumanMessage",
+            "SystemMessage",
+            "AIMessage",
+            "BaseMessage",
             `"use strict";
             const customFn = (${targetChannel.customReducerCode});
             if (typeof customFn === "function") {
@@ -860,7 +869,15 @@ export async function executeAgentNode(
             }
             return customFn;`,
           );
-          state[update.channelKey] = fn(prevVal, actionPayload, state);
+          state[update.channelKey] = fn(
+            prevVal,
+            actionPayload,
+            state,
+            HumanMessage,
+            SystemMessage,
+            AIMessage,
+            BaseMessage,
+          );
         } catch {
           state[update.channelKey] = executeBuiltInAction(
             update.action,
