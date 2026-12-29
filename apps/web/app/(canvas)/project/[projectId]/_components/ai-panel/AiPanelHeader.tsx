@@ -47,7 +47,7 @@ export function AiPanelHeader({
   hasMessages,
   isLoading,
   nodeCount = 0,
-  canvasView = "graph",
+  canvasView = "architecture",
   latestActiveCheckpoint,
   nextRedoCheckpoint,
   revertingCheckpointId,
@@ -60,7 +60,7 @@ export function AiPanelHeader({
   onClearHistory,
   onClose,
 }: AiPanelHeaderProps) {
-  const viewLabel = canvasView === "schema" ? "Schema" : "Graph";
+  const viewLabel = canvasView === "schema" ? "Schema" : "Architecture";
 
   return (
     <div className="h-11 px-3 border-b border-sidebar-border/80 flex items-center justify-between gap-2 shrink-0 bg-sidebar/95 backdrop-blur-xs select-none">

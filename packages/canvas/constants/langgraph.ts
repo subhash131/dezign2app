@@ -98,6 +98,34 @@ export const TOOL_SOURCE_INLINE = "inline" as const;
 export const TOOL_SOURCE_MCP_SERVER = "mcp_server" as const;
 export const TOOL_SOURCE_API_ENDPOINT = "api_endpoint" as const;
 
+/**
+ * Extracts deduplicated master ToolNode IDs from a `langgraph_tool_ref` node's data,
+ * supporting both the multi-tool `toolRefs` list and the legacy single `toolRef` field.
+ */
+export function getToolRefIds(
+  data?: { toolRefs?: readonly string[]; toolRef?: string } | null,
+): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(data?.toolRefs)) {
+    for (const id of data.toolRefs) {
+      if (typeof id === "string" && id.trim() && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+  }
+  if (
+    typeof data?.toolRef === "string" &&
+    data.toolRef.trim() &&
+    !seen.has(data.toolRef)
+  ) {
+    seen.add(data.toolRef);
+    ids.push(data.toolRef);
+  }
+  return ids;
+}
+
 export interface LangGraphDataInput {
   graphSteps?: LangGraphStepConfig[];
   graphEdges?: LangGraphEdgeConfig[];

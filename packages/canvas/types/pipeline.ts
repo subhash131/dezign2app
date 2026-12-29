@@ -65,7 +65,18 @@ export interface StepSchemaField {
   description?: string;
 }
 
-export type PipelineStepDraft = PipelineStep & {
+export type PipelineStepDraft = Omit<
+  PipelineStep,
+  | "thenSteps"
+  | "elseSteps"
+  | "trySteps"
+  | "catchSteps"
+  | "cacheMissSteps"
+  | "switchDefault"
+  | "loopBody"
+  | "switchCases"
+  | "parallelBranches"
+> & {
   label?: string;
   pushProtocol?: "sse" | "websocket";
   transformerRef?: string;
@@ -76,6 +87,15 @@ export type PipelineStepDraft = PipelineStep & {
     model?: string;
     temperature?: number;
   };
+  thenSteps?: PipelineStepDraft[];
+  elseSteps?: PipelineStepDraft[];
+  trySteps?: PipelineStepDraft[];
+  catchSteps?: PipelineStepDraft[];
+  cacheMissSteps?: PipelineStepDraft[];
+  switchDefault?: PipelineStepDraft[];
+  loopBody?: PipelineStepDraft[];
+  switchCases?: Array<Omit<SwitchCase, "steps"> & { steps: PipelineStepDraft[] }>;
+  parallelBranches?: Array<Omit<ParallelBranch, "steps"> & { steps: PipelineStepDraft[] }>;
 };
 
 
@@ -235,6 +255,7 @@ export interface BindingCheckItem {
 export interface EndpointLike {
   id: string;
   nodeId?: string;
+  variant?: "publish" | "consume" | (string & {});
   pipelineSteps?: PipelineStepDraft[];
   steps?: PipelineStepDraft[];
   publishedEvents?: PublishedEventItem[];

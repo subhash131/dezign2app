@@ -8,6 +8,8 @@ import {
   stateStoreConvexDataValidator,
   webPageConvexDataValidator,
 } from "@workspace/backend/schema/canvasValidators";
+import type { api } from "@workspace/backend/_generated/api";
+import type { FunctionArgs } from "convex/server";
 import { validateLangGraphTopology } from "@workspace/canvas";
 import {
   consumedEventSchema,
@@ -379,4 +381,36 @@ export function getAuthoritativeEventSchema(): z.ZodTypeAny {
     cachedEventSchema = consumedEventSchema;
   }
   return cachedEventSchema;
+}
+
+export type ConvexBackendNodeDataPayload = FunctionArgs<
+  typeof api.canvas.upsertBackendNode
+>["data"];
+
+/**
+ * Validates `data` against the authoritative Convex + `@workspace/canvas/schemas`
+ * schema for `type` and narrows the parsed result to Convex's `upsertBackendNode` payload type.
+ */
+export function validateBackendNodeDataForConvex(
+  nodeId: string,
+  type: string,
+  data: Record<string, unknown>,
+): ConvexBackendNodeDataPayload {
+  const rawSchema = getAuthoritativeNodeSchema(type);
+  if (rawSchema) {
+    const typedSchema =
+      rawSchema as z.ZodType<ConvexBackendNodeDataPayload>;
+    const parsed = typedSchema.safeParse(data);
+    if (!parsed.success) {
+      const details = parsed.error.issues
+        .slice(0, 4)
+        .map((iss) => `${iss.path.join(".") || "data"}: ${iss.message}`)
+        .join("; ");
+      throw new Error(`Invalid ${type} node data for "${nodeId}": ${details}`);
+    }
+    return parsed.data;
+  }
+  return {
+    label: typeof data.label === "string" && data.label ? data.label : type,
+  };
 }

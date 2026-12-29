@@ -146,8 +146,8 @@ describe("Convex canvasValidators exact schema", () => {
     const parsedHistory = safePipelineStepSchema.safeParse(lgHistoryStep);
     expect(parsedHistory.success).toBe(true);
     if (parsedHistory.success) {
-      expect((parsedHistory.data as any).langGraphAction).toBe("history");
-      expect((parsedHistory.data as any).langGraphHistoryFormat).toBe("chat_messages");
+      expect(parsedHistory.data.langGraphAction).toBe("history");
+      expect(parsedHistory.data.langGraphHistoryFormat).toBe("chat_messages");
     }
     const parsed = parsedHistory;
     expect(parsed.success).toBe(true);
@@ -173,10 +173,10 @@ describe("Convex canvasValidators exact schema", () => {
     const parsed = safePipelineStepSchema.safeParse(lgHistoryStep);
     expect(parsed.success).toBe(true);
     if (parsed.success) {
-      expect((parsed.data as any).langGraphHistoryPaginationEnabled).toBe(true);
-      expect((parsed.data as any).langGraphHistoryLimitSource).toBe("query.limit");
-      expect((parsed.data as any).langGraphHistoryLimitDefault).toBe(10);
-      expect((parsed.data as any).langGraphHistoryBeforeSource).toBe("query.before");
+      expect(parsed.data.langGraphHistoryPaginationEnabled).toBe(true);
+      expect(parsed.data.langGraphHistoryLimitSource).toBe("query.limit");
+      expect(parsed.data.langGraphHistoryLimitDefault).toBe(10);
+      expect(parsed.data.langGraphHistoryBeforeSource).toBe("query.before");
     }
   });
 
@@ -199,15 +199,15 @@ describe("Convex canvasValidators exact schema", () => {
     const parsedSafe = safePipelineStepSchema.safeParse(sseStep);
     expect(parsedSafe.success).toBe(true);
     if (parsedSafe.success) {
-      expect((parsedSafe.data as any).clientDeliveryPathParamBindings).toEqual({ id: "params.chatId" });
-      expect((parsedSafe.data as any).clientDeliveryQueryParamBindings).toEqual({ tab: "query.tab" });
+      expect(parsedSafe.data.clientDeliveryPathParamBindings).toEqual({ id: "params.chatId" });
+      expect(parsedSafe.data.clientDeliveryQueryParamBindings).toEqual({ tab: "query.tab" });
     }
 
     const parsedCanvas = pipelineStepSchema.safeParse(sseStep);
     expect(parsedCanvas.success).toBe(true);
     if (parsedCanvas.success) {
-      expect((parsedCanvas.data as any).clientDeliveryPathParamBindings).toEqual({ id: "params.chatId" });
-      expect((parsedCanvas.data as any).clientDeliveryQueryParamBindings).toEqual({ tab: "query.tab" });
+      expect(parsedCanvas.data.clientDeliveryPathParamBindings).toEqual({ id: "params.chatId" });
+      expect(parsedCanvas.data.clientDeliveryQueryParamBindings).toEqual({ tab: "query.tab" });
     }
 
     // Legacy catch-all push_to_client step type must be rejected by both Convex & Canvas schemas

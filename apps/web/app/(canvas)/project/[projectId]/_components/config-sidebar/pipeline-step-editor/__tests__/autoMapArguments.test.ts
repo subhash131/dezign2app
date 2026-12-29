@@ -3,7 +3,12 @@ import { isPathMatch } from "../utils";
 import { renderHook, act } from "@testing-library/react";
 import { useStepRowState } from "../useStepRowState";
 import { PipelineStepDraft } from "../types";
-import { Endpoint, BackendNode } from "@workspace/canvas/types";
+import {
+  Endpoint,
+  BackendNode,
+  DbOperationFunction,
+  EventWithNode,
+} from "@workspace/canvas/types";
 import { computeDbOpBindings } from "@/lib/utils/entityOperationsHelper";
 
 describe("pipeline-step-editor: isPathMatch", () => {
@@ -285,15 +290,17 @@ describe("pipeline-step-editor: useStepRowState handleAutoMapArguments", () => {
   });
 
   it("unpacks consumedEvent schema fields into expectedArgs and auto-maps them for sse", () => {
-    const mockConsumedEvent: any = {
+    const mockConsumedEvent: EventWithNode = {
       id: "ev-kafka-message-sent",
+      nodeId: "kafka-1",
       name: "message.sent",
       variant: "consume",
       payloadSchema: {
+        id: "ps-msg-sent",
         fields: [
-          { name: "message", type: "string", required: true },
-          { name: "sender", type: "string", required: true },
-          { name: "conversation_id", type: "string", required: true },
+          { id: "f-msg", name: "message", type: "string", required: true },
+          { id: "f-sender", name: "sender", type: "string", required: true },
+          { id: "f-conv", name: "conversation_id", type: "string", required: true },
         ],
       },
     };
@@ -557,7 +564,7 @@ describe("pipeline-step-editor: useStepRowState handleAutoMapArguments", () => {
     ];
 
     const createBindings = computeDbOpBindings(
-      { id: "op-create", name: "createItem", kind: "create" } as any,
+      { id: "op-create", name: "createItem", kind: "create" } satisfies DbOperationFunction,
       entityNode,
       [],
       availableSources,
@@ -567,7 +574,7 @@ describe("pipeline-step-editor: useStepRowState handleAutoMapArguments", () => {
     ]);
 
     const updateBindings = computeDbOpBindings(
-      { id: "op-update", name: "updateItem", kind: "update" } as any,
+      { id: "op-update", name: "updateItem", kind: "update" } satisfies DbOperationFunction,
       entityNode,
       [],
       availableSources,
@@ -599,7 +606,7 @@ describe("pipeline-step-editor: useStepRowState handleAutoMapArguments", () => {
           { name: "limit", type: "number", required: false },
           { name: "offset", type: "number", required: false },
         ],
-      } as any,
+      } satisfies DbOperationFunction,
       entityNode,
       [],
       [],

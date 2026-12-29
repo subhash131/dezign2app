@@ -715,11 +715,22 @@ export async function checkDbConnection(
 //  Table Sync & DDL (PostgreSQL & SQLite)
 // ─────────────────────────────────────────────
 
-function getSqliteDb(config?: CheckDbTableSyncPayload["connection"]): any {
-  let DatabaseSyncClass: any = null;
+interface SqliteSyncDatabase {
+  prepare(sql: string): {
+    get(...params: unknown[]): unknown;
+    all(...params: unknown[]): unknown[];
+  };
+  exec(sql: string): void;
+  close(): void;
+}
+
+type SqliteSyncConstructor = new (filePath: string) => SqliteSyncDatabase;
+
+function getSqliteDb(config?: CheckDbTableSyncPayload["connection"]): SqliteSyncDatabase | null {
+  let DatabaseSyncClass: SqliteSyncConstructor | null = null;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    DatabaseSyncClass = require("node:sqlite").DatabaseSync;
+    DatabaseSyncClass = (require("node:sqlite") as { DatabaseSync?: SqliteSyncConstructor }).DatabaseSync ?? null;
   } catch {}
 
   let file = config?.dbFilePath || "dev.db";
@@ -791,7 +802,7 @@ export async function checkDbTableSync(payload: CheckDbTableSyncPayload): Promis
       const colRows = db.prepare(`PRAGMA table_info("${safeTable}")`).all() as Array<{ name: string; type: string }>;
       db.close();
 
-      const dbColMap = new Map(colRows.map((r: any) => [r.name.toLowerCase(), r.type]));
+      const dbColMap = new Map(colRows.map((r) => [r.name.toLowerCase(), r.type]));
       const missingColumns: Array<{ name: string; type: string }> = [];
       const existingColumns: Array<{ name: string; type: string }> = [];
 
@@ -805,8 +816,8 @@ export async function checkDbTableSync(payload: CheckDbTableSyncPayload): Promis
 
       const canvasColSet = new Set((payload.columns || []).map((c) => c.name.toLowerCase()));
       const extraColumns = colRows
-        .filter((r: any) => !canvasColSet.has(r.name.toLowerCase()))
-        .map((r: any) => ({ name: r.name, type: r.type }));
+        .filter((r) => !canvasColSet.has(r.name.toLowerCase()))
+        .map((r) => ({ name: r.name, type: r.type }));
 
       const inSync = missingColumns.length === 0;
       return {
@@ -886,7 +897,7 @@ export async function applyDbTableSync(payload: ApplyDbTableSyncPayload): Promis
         createdTable = true;
       } else {
         const colRows = db.prepare(`PRAGMA table_info("${safeTable}")`).all() as Array<{ name: string; type: string }>;
-        const existingNames = new Set(colRows.map((r: any) => r.name.toLowerCase()));
+        const existingNames = new Set(colRows.map((r) => r.name.toLowerCase()));
         for (const col of payload.columns || []) {
           if (!existingNames.has(col.name.toLowerCase())) {
             db.exec(`ALTER TABLE "${safeTable}" ADD COLUMN "${col.name}" ${col.type.toUpperCase() === "INTEGER" ? "INTEGER" : "TEXT"};`);

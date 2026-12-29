@@ -1,5 +1,6 @@
 import type {
   BindingCheckItem,
+  EmailTemplateConfig,
   PipelineStepDraft,
   StepBinding,
 } from "../../types";
@@ -14,10 +15,11 @@ import {
   isBindingSourceConfigured,
 } from "../bindingsAndTree";
 import { getEndpointSourceFieldError } from "../endpointContract";
-import type {
-  ValidationEndpointLike,
-  ValidationNodeLike,
-  ValidationStepLike,
+import {
+  readValidationNodeData,
+  type ValidationEndpointLike,
+  type ValidationNodeLike,
+  type ValidationStepLike,
 } from "../types";
 
 const EMAIL_ENVELOPE_OVERRIDE_ARGS = new Set([
@@ -66,9 +68,12 @@ export function getEmailSendStepValidationIssues(
     return issues;
   }
 
+  const emailData = readValidationNodeData(emailNode);
+  const templates = Array.isArray(emailData?.templates)
+    ? (emailData.templates as EmailTemplateConfig[])
+    : [];
   const matchedTpl = s.emailTemplateId
-    ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      emailNode.data?.templates?.find((t: any) => t.id === s.emailTemplateId)
+    ? templates.find((t) => t.id === s.emailTemplateId)
     : undefined;
 
   if (s.emailTemplateId && !matchedTpl) {

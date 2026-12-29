@@ -5,6 +5,8 @@ import { getFunctionName } from "convex/server";
 import {
   findAndRemoveOrphanedGraphEdges,
   getConsumedEventInHandle,
+  isBackendEdgeType,
+  isBackendNode,
   getEndpointInHandle,
   getMessagingResourceInHandle,
   getMessagingResourceOutHandle,
@@ -14,29 +16,118 @@ import {
   getWebAppZoneHandleId,
   getWebPageActionOutHandle,
   LANGGRAPH_OUT_HANDLE,
+  mergeLangGraphBundleIntoData,
   WEB_APP_AUTH_IN_HANDLE,
   WEB_PAGE_IN_HANDLE,
   AUTH_OUT_HANDLE,
+  type BackendEdgeType,
+  type BackendNodeData,
+  type BackendNodeType,
+  type EdgeData,
+  type LangGraphBundleRecord,
+  type RawEventRecord,
 } from "@workspace/canvas";
 import { sectionComponentBindingSchema } from "@workspace/canvas/schemas";
+import type {
+  CanvasNodeDataRecord,
+  CanvasSnapshotEndpointRecord,
+  FetchedCanvasEdge,
+  FetchedCanvasNode,
+} from "../utils";
+
+function asBackendNodeType(raw: unknown): BackendNodeType {
+  if (typeof raw === "string" && isBackendNode(raw)) {
+    return raw;
+  }
+  return "webPage";
+}
+
+function asBackendEdgeType(raw: unknown): BackendEdgeType {
+  if (typeof raw === "string" && isBackendEdgeType(raw)) {
+    return raw;
+  }
+  return "connection";
+}
+
+function toNodeDataRecord(raw: unknown, fallbackLabel: string): CanvasNodeDataRecord {
+  const data: CanvasNodeDataRecord = { label: fallbackLabel };
+  if (raw && typeof raw === "object") {
+    Object.assign(data, raw);
+  }
+  if (typeof data.label !== "string" || !data.label) {
+    data.label = fallbackLabel;
+  }
+  return data;
+}
+
+function toPosition(raw: unknown): { x: number; y: number } {
+  if (raw && typeof raw === "object") {
+    const pos = raw as { x?: unknown; y?: unknown };
+    if (typeof pos.x === "number" && typeof pos.y === "number") {
+      return { x: pos.x, y: pos.y };
+    }
+  }
+  return { x: 0, y: 0 };
+}
+
+function toEdgeDataRecord(raw: unknown): (EdgeData & Record<string, unknown>) | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: EdgeData & Record<string, unknown> = {};
+  Object.assign(out, raw);
+  return out;
+}
 
 // In-memory Convex canvas store for integration testing AI tools end-to-end
 const mockStore = {
-  nodes: new Map<string, Record<string, unknown>>(),
-  edges: new Map<string, Record<string, unknown>>(),
-  endpoints: new Map<string, Record<string, unknown>>(),
-  events: new Map<string, Record<string, unknown>>(),
+  nodes: new Map<string, FetchedCanvasNode>(),
+  edges: new Map<string, FetchedCanvasEdge>(),
+  endpoints: new Map<string, CanvasSnapshotEndpointRecord & Record<string, unknown>>(),
+  events: new Map<string, RawEventRecord & Record<string, unknown>>(),
   identityProviders: new Map<string, Record<string, unknown>>(),
+  langgraphBundles: new Map<string, LangGraphBundleRecord>(),
 };
+
+function hydrateMockNode(node: FetchedCanvasNode): FetchedCanvasNode {
+  if (node.type !== "langgraph") return node;
+  const nodeId = node.nodeId;
+  const bundle = mockStore.langgraphBundles.get(nodeId);
+  if (!bundle) return node;
+  const merged = mergeLangGraphBundleIntoData(
+    (node.data as BackendNodeData) || { label: nodeId },
+    bundle,
+  );
+  const nextData: CanvasNodeDataRecord = { label: nodeId };
+  Object.assign(nextData, merged);
+  return {
+    ...node,
+    data: nextData,
+  };
+}
 
 vi.mock("convex/browser", () => {
   class MockConvexHttpClient {
     setAuth(_token: string) { }
-    async query(ref: unknown) {
+    async query(ref: unknown, args?: Record<string, unknown>) {
       const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
       if (name === "canvas:getBackendElements") {
         return {
-          nodes: Array.from(mockStore.nodes.values()),
+          nodes: Array.from(mockStore.nodes.values()).map(hydrateMockNode),
+          edges: Array.from(mockStore.edges.values()),
+          endpoints: Array.from(mockStore.endpoints.values()),
+          events: Array.from(mockStore.events.values()),
+          identityProviders: Array.from(mockStore.identityProviders.values()),
+          testCases: [],
+        };
+      }
+      if (name === "canvas:getTargetedBackendElements") {
+        const requestedIds = new Set(
+          Array.isArray(args?.nodeIds) ? args.nodeIds.map(String) : [],
+        );
+        const nodes = Array.from(mockStore.nodes.values())
+          .filter((n) => requestedIds.size === 0 || requestedIds.has(String(n.nodeId)))
+          .map(hydrateMockNode);
+        return {
+          nodes,
           edges: Array.from(mockStore.edges.values()),
           endpoints: Array.from(mockStore.endpoints.values()),
           events: Array.from(mockStore.events.values()),
@@ -50,21 +141,21 @@ vi.mock("convex/browser", () => {
       const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
       switch (name) {
         case "canvas:upsertBackendNode": {
-          mockStore.nodes.set(String(args.nodeId), {
-            nodeId: args.nodeId,
-            type: args.type,
-            position: args.position,
-            data: args.data,
+          const nodeId = String(args.nodeId);
+          mockStore.nodes.set(nodeId, {
+            nodeId,
+            type: asBackendNodeType(args.type),
+            position: toPosition(args.position),
+            data: toNodeDataRecord(args.data, nodeId),
           });
           return null;
         }
         case "canvas:patchNodeData": {
           const existing = mockStore.nodes.get(String(args.nodeId));
           if (existing) {
-            existing.data = {
-              ...((existing.data as Record<string, unknown>) || {}),
-              ...((args.patch as Record<string, unknown>) || {}),
-            };
+            const nextData: CanvasNodeDataRecord = { label: existing.nodeId };
+            Object.assign(nextData, existing.data ?? {}, args.patch && typeof args.patch === "object" ? args.patch : {});
+            existing.data = nextData;
           }
           return null;
         }
@@ -73,14 +164,15 @@ vi.mock("convex/browser", () => {
           return null;
         }
         case "canvas:upsertBackendEdge": {
-          mockStore.edges.set(String(args.edgeId), {
-            edgeId: args.edgeId,
-            source: args.source,
-            target: args.target,
-            type: args.type,
-            sourceHandle: args.sourceHandle,
-            targetHandle: args.targetHandle,
-            data: args.data,
+          const edgeId = String(args.edgeId);
+          mockStore.edges.set(edgeId, {
+            edgeId,
+            source: String(args.source),
+            target: String(args.target),
+            type: asBackendEdgeType(args.type),
+            sourceHandle: typeof args.sourceHandle === "string" ? args.sourceHandle : undefined,
+            targetHandle: typeof args.targetHandle === "string" ? args.targetHandle : undefined,
+            data: toEdgeDataRecord(args.data),
           });
           return null;
         }
@@ -89,23 +181,82 @@ vi.mock("convex/browser", () => {
           return null;
         }
         case "canvas:upsertBackendEndpoint": {
-          const key = `${args.nodeId}::${args.endpointId}`;
-          const epData = (args.data as Record<string, unknown>) || {};
-          mockStore.endpoints.set(key, {
-            ...epData,
-            id: args.endpointId,
-            nodeId: args.nodeId,
-          });
+          const nodeId = String(args.nodeId);
+          const endpointId = String(args.endpointId);
+          const key = `${nodeId}::${endpointId}`;
+          const epData = (args.data && typeof args.data === "object" ? args.data : {}) as Record<string, unknown>;
+          const epRecord: CanvasSnapshotEndpointRecord & Record<string, unknown> = {
+            id: endpointId,
+            nodeId,
+            name: typeof epData.name === "string" ? epData.name : "/",
+            type: typeof epData.type === "string" ? epData.type : "GET",
+          };
+          Object.assign(epRecord, epData, { id: endpointId, nodeId });
+          mockStore.endpoints.set(key, epRecord);
           return null;
         }
         case "canvas:upsertBackendEvent": {
-          const key = `${args.nodeId}::${args.variant}::${args.eventId}`;
-          const evData = (args.data as Record<string, unknown>) || {};
-          mockStore.events.set(key, {
-            ...evData,
-            id: args.eventId,
-            nodeId: args.nodeId,
-            variant: args.variant,
+          const nodeId = String(args.nodeId);
+          const variant = args.variant === "consume" ? "consume" : "publish";
+          const eventId = String(args.eventId);
+          const key = `${nodeId}::${variant}::${eventId}`;
+          const evData = (args.data && typeof args.data === "object" ? args.data : {}) as Record<string, unknown>;
+          const evRecord: RawEventRecord & Record<string, unknown> = {
+            id: eventId,
+            nodeId,
+            variant,
+            name: typeof evData.name === "string" ? evData.name : eventId,
+          };
+          Object.assign(evRecord, evData, { id: eventId, nodeId, variant });
+          mockStore.events.set(key, evRecord);
+          return null;
+        }
+        case "langgraph:syncLangGraphStudioState": {
+          const nodeId = String(args.nodeId);
+          const graphArg = args.graph as Record<string, unknown> | undefined;
+          const toolsArg = (args.tools as Array<Record<string, unknown>>) || [];
+          const agentsArg = (args.agents as Array<Record<string, unknown>>) || [];
+          const resourcesArg = (args.resources as Array<Record<string, unknown>>) || [];
+          const stepsArg = (args.steps as Array<Record<string, unknown>>) || [];
+          const edgesArg = (args.edges as Array<Record<string, unknown>>) || [];
+          mockStore.langgraphBundles.set(nodeId, {
+            nodeId,
+            ...(graphArg
+              ? {
+                  graph: {
+                    ...graphArg,
+                    nodeId,
+                  } as LangGraphBundleRecord["graph"],
+                }
+              : {}),
+            tools: toolsArg.map((t) => ({
+              ...t,
+              id: String(t.toolId),
+              toolId: String(t.toolId),
+              nodeId,
+            })) as LangGraphBundleRecord["tools"],
+            agents: agentsArg.map((a) => ({
+              ...a,
+              id: String(a.agentId),
+              agentId: String(a.agentId),
+              nodeId,
+            })) as LangGraphBundleRecord["agents"],
+            resources: resourcesArg.map((r) => ({
+              ...r,
+              nodeId,
+            })) as LangGraphBundleRecord["resources"],
+            steps: stepsArg.map((s) => ({
+              ...s,
+              id: String(s.stepId),
+              stepId: String(s.stepId),
+              nodeId,
+            })) as LangGraphBundleRecord["steps"],
+            edges: edgesArg.map((e) => ({
+              ...e,
+              id: String(e.edgeId),
+              edgeId: String(e.edgeId),
+              nodeId,
+            })) as LangGraphBundleRecord["edges"],
           });
           return null;
         }
@@ -184,6 +335,7 @@ describe("system-design-engine modern canvas AI tools", () => {
     mockStore.endpoints.clear();
     mockStore.events.clear();
     mockStore.identityProviders.clear();
+    mockStore.langgraphBundles.clear();
   });
 
   it("registers unique tools and scopes stage-specific toolsets", () => {
@@ -1339,21 +1491,24 @@ describe("system-design-engine modern canvas AI tools", () => {
 
     // 3. Index-based and custom entity dbOperations are checked, resolved, and mapped
     const entityRecord = mockStore.nodes.get(convEntityId)!;
-    entityRecord.data = {
-      ...(entityRecord.data || {}),
-      indexes: [{ name: "idx_conversations_user_id", columns: "user_id" }],
-      dbOperations: [
-        {
-          id: "custom-archive-conv",
-          name: "archiveConversation",
-          kind: "custom",
-          params: [
-            { name: "conversationId", type: "string", required: true },
-            { name: "archivedBy", type: "string", required: true },
-          ],
-        },
-      ],
-    };
+    entityRecord.data = toNodeDataRecord(
+      {
+        ...(entityRecord.data || {}),
+        indexes: [{ name: "idx_conversations_user_id", columns: "user_id" }],
+        dbOperations: [
+          {
+            id: "custom-archive-conv",
+            name: "archiveConversation",
+            kind: "custom",
+            params: [
+              { name: "conversationId", type: "string", required: true },
+              { name: "archivedBy", type: "string", required: true },
+            ],
+          },
+        ],
+      },
+      convEntityId,
+    );
 
     const byUserEpRes = parseToolResult(
       await upsertServiceEndpointTool.invoke(
@@ -1952,10 +2107,10 @@ describe("system-design-engine modern canvas AI tools", () => {
       position: { x: 0, y: 0 },
       data: {
         label: "Web App",
-        authNodeId: authRes.nodeId,
+        authNodeId: String(authRes.nodeId),
         zones: [
-          { id: "zone-public", handleId: "public-in", accessType: "public" },
-          { id: "zone-private", handleId: "private-in", accessType: "protected" },
+          { id: "zone-public", name: "Public", handleId: "public-in", accessType: "public" },
+          { id: "zone-private", name: "Private", handleId: "private-in", accessType: "protected" },
         ],
       },
     });
@@ -2358,12 +2513,11 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(studioRes.middlewareDefinitionCount).toBe(1);
 
     const lgNode = mockStore.nodes.get(lgNodeId)!;
-    const lgData = lgNode.data as {
-      graphSteps?: Array<{ id: string; type: string }>;
-      graphEdges?: Array<{ source: string }>;
-    };
-    expect(lgData.graphSteps?.map((s) => s.type)).toEqual(["router", "tool_node", "llm_call"]);
-    expect(lgData.graphEdges?.length).toBe(4);
+    expect((lgNode.data as { studioNormalized?: boolean }).studioNormalized).toBe(true);
+    const lgBundle = mockStore.langgraphBundles.get(lgNodeId)!;
+    expect(lgBundle.steps.map((s) => s.type)).toEqual(["router", "tool_node", "llm_call"]);
+    expect(lgBundle.edges.length).toBe(4);
+    expect(lgBundle.tools.map((t) => t.name)).toEqual(["lookupTicket"]);
 
     // Create a service with an invoke endpoint (streaming) and a history endpoint
     const svcRes = parseToolResult(
@@ -2670,7 +2824,7 @@ describe("system-design-engine modern canvas AI tools", () => {
       data: { label: "useAppStore", storeName: "useAppStore", fields: [], actions: [] },
     });
     const auditWarnings = auditCanvasInvariants({
-      rawNodes: Array.from(mockStore.nodes.values()) as never,
+      rawNodes: Array.from(mockStore.nodes.values()),
       rawEdges: [],
       endpoints: [],
       events: [],
@@ -2833,8 +2987,8 @@ describe("system-design-engine modern canvas AI tools", () => {
     );
     expect(untypedStoreRes.ok).toBe(true);
     const brokenWarnings = auditCanvasInvariants({
-      rawNodes: Array.from(mockStore.nodes.values()) as never,
-      rawEdges: Array.from(mockStore.edges.values()) as never,
+      rawNodes: Array.from(mockStore.nodes.values()),
+      rawEdges: Array.from(mockStore.edges.values()),
       endpoints: [],
       events: [],
       identityProviders: [],
@@ -2944,8 +3098,8 @@ describe("system-design-engine modern canvas AI tools", () => {
 
     // 3. formatCanvasState includes parentId and condition rule summaries
     const formatted = formatCanvasState({
-      nodes: Array.from(mockStore.nodes.values()) as never,
-      edges: Array.from(mockStore.edges.values()) as never,
+      nodes: Array.from(mockStore.nodes.values()),
+      edges: Array.from(mockStore.edges.values()),
       endpoints: [],
       events: [],
     });
@@ -2959,14 +3113,17 @@ describe("system-design-engine modern canvas AI tools", () => {
     const origZones = (appData.zones as Array<Record<string, unknown>>) || [];
     mockStore.nodes.set(webAppId, {
       ...appNode,
-      data: {
-        ...appData,
-        zones: [...origZones, { id: "orphan-sub", name: "Orphan", parentId: "missing-zone", handleId: "orphan-sub-in", accessType: "protected" }],
-      },
+      data: toNodeDataRecord(
+        {
+          ...appData,
+          zones: [...origZones, { id: "orphan-sub", name: "Orphan", parentId: "missing-zone", handleId: "orphan-sub-in", accessType: "protected" }],
+        },
+        webAppId,
+      ),
     });
     const auditWarnings = auditCanvasInvariants({
-      rawNodes: Array.from(mockStore.nodes.values()) as never,
-      rawEdges: Array.from(mockStore.edges.values()) as never,
+      rawNodes: Array.from(mockStore.nodes.values()),
+      rawEdges: Array.from(mockStore.edges.values()),
       endpoints: [],
       events: [],
       identityProviders: [],
@@ -3065,7 +3222,7 @@ describe("system-design-engine modern canvas AI tools", () => {
     // omitted type (inferred from method/route), and stepType alias ("toast")
     const secRes = parseToolResult(
       await upsertWebPageSectionTool.invoke(
-        {
+        upsertWebPageSectionTool.schema.parse({
           webPageNodeId: "Demo Page",
           name: "Check Service Health",
           actions: [
@@ -3086,15 +3243,15 @@ describe("system-design-engine modern canvas AI tools", () => {
                 },
               ],
             },
-          ] as never,
+          ],
           componentBindings: [
             {
               type: "button",
               label: "Check Health",
               actionName: "checkHealth",
             },
-          ] as never,
-        },
+          ],
+        }),
         RUN_CONFIG,
       ),
     );
@@ -3511,12 +3668,12 @@ describe("system-design-engine modern canvas AI tools", () => {
     // 1. upsert_langgraph_agent accepts `name` alias when `label` is omitted
     const lgRes = parseToolResult(
       await upsertLangGraphAgentTool.invoke(
-        {
+        upsertLangGraphAgentTool.schema.parse({
           name: "AIConsultantAgent",
           provider: "openai",
           model: "gpt-4o-mini",
           autoProvisionCheckpointerTables: false,
-        } as unknown as Parameters<typeof upsertLangGraphAgentTool.invoke>[0],
+        }),
         RUN_CONFIG,
       ),
     );
@@ -3526,7 +3683,7 @@ describe("system-design-engine modern canvas AI tools", () => {
     // 2. upsert_service_endpoint infers pipelineSteps[0].type when omitted (e.g. from langGraphTargetNodeId)
     const epRes = parseToolResult(
       await upsertServiceEndpointTool.invoke(
-        {
+        upsertServiceEndpointTool.schema.parse({
           serviceNodeId: serviceId,
           method: "POST",
           route: "/conversations/ai",
@@ -3543,7 +3700,7 @@ describe("system-design-engine modern canvas AI tools", () => {
               inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "Invoke Consultant" } }],
             },
           ],
-        } as unknown as Parameters<typeof upsertServiceEndpointTool.invoke>[0],
+        }),
         RUN_CONFIG,
       ),
     );
@@ -3554,7 +3711,7 @@ describe("system-design-engine modern canvas AI tools", () => {
     // 3. upsert_endpoint_pipeline_steps appends a variable step before return_response while preserving requestBodyFields
     const appendRes = parseToolResult(
       await upsertEndpointPipelineStepsTool.invoke(
-        {
+        upsertEndpointPipelineStepsTool.schema.parse({
           serviceNodeId: serviceId,
           endpointId,
           mode: "append",
@@ -3565,7 +3722,7 @@ describe("system-design-engine modern canvas AI tools", () => {
               outputVariable: "usageTracked",
             },
           ],
-        } as unknown as Parameters<typeof upsertEndpointPipelineStepsTool.invoke>[0],
+        }),
         RUN_CONFIG,
       ),
     );
@@ -3732,10 +3889,10 @@ describe("system-design-engine modern canvas AI tools", () => {
 
     // formatCanvasState displays langgraph_invoke config even with 0 errors
     const canvasSummary = formatCanvasState({
-      nodes: Array.from(mockStore.nodes.values()) as never,
-      edges: Array.from(mockStore.edges.values()) as never,
-      endpoints: Array.from(mockStore.endpoints.values()) as never,
-      events: Array.from(mockStore.events.values()) as never,
+      nodes: Array.from(mockStore.nodes.values()),
+      edges: Array.from(mockStore.edges.values()),
+      endpoints: Array.from(mockStore.endpoints.values()),
+      events: Array.from(mockStore.events.values()),
     });
     expect(canvasSummary).toContain("stream=sse[messages+updates]");
     expect(canvasSummary).toContain(`targetPage=${chatPageId}`);
@@ -3827,10 +3984,14 @@ describe("system-design-engine modern canvas AI tools", () => {
           actions: [
             {
               name: "checkHealth",
-              actionSteps: [{ type: "invalid_step_kind" }],
+              actionSteps: [
+                {
+                  type: "invalid_step_kind",
+                },
+              ],
             },
           ],
-        } as never,
+        },
         RUN_CONFIG,
       );
     } catch (err) {
@@ -5805,8 +5966,8 @@ describe("system-design-engine modern canvas AI tools", () => {
 
     // 3. auditCanvasInvariants passes for the wired layout, and flags an unbound stateObject
     const cleanWarnings = auditCanvasInvariants({
-      rawNodes: Array.from(mockStore.nodes.values()) as never,
-      rawEdges: Array.from(mockStore.edges.values()) as never,
+      rawNodes: Array.from(mockStore.nodes.values()),
+      rawEdges: Array.from(mockStore.edges.values()),
       endpoints: [],
       events: [],
       identityProviders: [],
@@ -5821,6 +5982,7 @@ describe("system-design-engine modern canvas AI tools", () => {
         {
           nodeId: "page_orphan",
           type: "webPage",
+          position: { x: 0, y: 0 },
           data: {
             route: "/orphan",
             label: "/orphan",
@@ -5828,12 +5990,13 @@ describe("system-design-engine modern canvas AI tools", () => {
               {
                 id: "sec_1",
                 name: "Main",
+                actions: [],
                 stateObjects: [{ id: "st_1", name: "sidebarCollapsed", type: "boolean" }],
               },
             ],
           },
         },
-      ] as never,
+      ],
       rawEdges: [],
       endpoints: [],
       events: [],
@@ -5996,6 +6159,7 @@ describe("system-design-engine modern canvas AI tools", () => {
         {
           nodeId: "app_no_auth",
           type: "webApp",
+          position: { x: 0, y: 0 },
           data: {
             label: "Portal",
             authMode: "better_auth",
@@ -6005,6 +6169,7 @@ describe("system-design-engine modern canvas AI tools", () => {
         {
           nodeId: "page_priv",
           type: "webPage",
+          position: { x: 250, y: 0 },
           data: {
             label: "/settings",
             route: "/settings",
@@ -6015,9 +6180,10 @@ describe("system-design-engine modern canvas AI tools", () => {
         {
           nodeId: "svc_auth",
           type: "service",
+          position: { x: 250, y: 200 },
           data: { label: "API" },
         },
-      ] as never,
+      ],
       rawEdges: [
         {
           edgeId: "e_app_page",
@@ -6037,7 +6203,7 @@ describe("system-design-engine modern canvas AI tools", () => {
           requireAuth: true,
           pipelineSteps: [{ id: "s1", name: "Verify Auth", type: "auth_verify" }],
         },
-      ] as never,
+      ],
       events: [],
       identityProviders: [],
       testCases: [],
@@ -6145,7 +6311,7 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(savedData.trustedOrigins).toEqual(["https://app.example.com", "https://admin.example.com"]);
 
     const formatted = formatCanvasState({
-      nodes: [saved as never],
+      nodes: [saved],
       edges: [],
       endpoints: [],
       events: [],

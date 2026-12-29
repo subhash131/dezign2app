@@ -4,6 +4,7 @@ import React, { useMemo } from "react";
 import {
   BackendNode,
   BackendEdge,
+  ConfigItemType,
   DbOperationFunction,
   EntityColumn,
   Endpoint,
@@ -379,8 +380,18 @@ export const DbOperationStepSection = ({
 
   const handleOpenEntityConfig = () => {
     if (!selectedTableNode?.id) return;
+    const configType: ConfigItemType =
+      selectedTableNode.type === "redis_schema"
+        ? "redisSchema"
+        : selectedTableNode.type === "redis-cache"
+          ? "redis_cache"
+          : selectedTableNode.type === "db_ref"
+            ? "db_ref"
+            : selectedTableNode.type === "entity"
+              ? "entityFunctions"
+              : "database";
     useBackendCanvasStore.getState().setActiveConfigItem({
-      type: selectedTableNode.type as any,
+      type: configType,
       id: selectedTableNode.id,
       nodeId: selectedTableNode.id,
     });
@@ -455,7 +466,7 @@ export const DbOperationStepSection = ({
           { name: "success", type: "boolean", required: true },
           { name: "message", type: "string", required: true },
         ]
-      : (targetNode.data?.columns || []).map((c: any) => ({
+      : (targetNode.data?.columns || []).map((c) => ({
           name: c.name,
           type: c.type || "string",
           required: Boolean(c.isPrimaryKey || c.isNotNull),
@@ -538,7 +549,7 @@ export const DbOperationStepSection = ({
           { name: "success", type: "boolean", required: true },
           { name: "message", type: "string", required: true },
         ]
-      : (selectedTableNode.data?.columns || []).map((c: any) => ({
+      : (selectedTableNode.data?.columns || []).map((c) => ({
           name: c.name,
           type: c.type || "string",
           required: Boolean(c.isPrimaryKey || c.isNotNull),

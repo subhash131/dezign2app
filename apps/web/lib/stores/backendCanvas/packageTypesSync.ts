@@ -1,4 +1,8 @@
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+  selectCanvasNodeById,
+} from "@/lib/stores/backendCanvasStore";
 import type { CustomTypeItem, BackendNode } from "@/types/canvas";
 import { toast } from "sonner";
 import { getActiveProjectOutputDir } from "@/lib/utils/localEnvSync";
@@ -598,9 +602,10 @@ export function createTypesNodeFromEntity(
   options?: { silent?: boolean; openConfig?: boolean },
 ): void {
   const store = useBackendCanvasStore.getState();
-  const entityNode = store.nodes.find(
-    (n) => n.id === entityNodeId && n.type === "entity",
-  );
+  const combinedNodes = getCombinedCanvasNodes(store);
+  const candidateEntity = selectCanvasNodeById(store, entityNodeId);
+  const entityNode =
+    candidateEntity?.type === "entity" ? candidateEntity : undefined;
   if (!entityNode) {
     if (!options?.silent) {
       toast.error("Entity node not found.");
@@ -650,7 +655,7 @@ export function createTypesNodeFromEntity(
 
   if (existing) {
     const { updatedTypesNodes } = syncEntityDerivedTypes(
-      store.nodes,
+      combinedNodes,
       entityNodeId,
       entityNode,
       store.edges,

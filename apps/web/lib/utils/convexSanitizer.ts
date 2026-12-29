@@ -35,45 +35,56 @@ function isPlainObject(val: object): val is Record<string, ConvexValue> {
  * - Recursively processes arrays and nested objects.
  */
 export function sanitizeForConvex<T>(value: T): T;
-export function sanitizeForConvex(value: ConvexValue): ConvexValue {
+export function sanitizeForConvex(value: unknown): ConvexValue {
+  return sanitizeConvexValue(value);
+}
+
+function sanitizeConvexValue(value: unknown): ConvexValue {
   if (value === null || value === undefined) {
     return value;
   }
 
   if (value instanceof Date) {
-    return (Number.isNaN(value.getTime()) ? null : value.toISOString()) as unknown as ConvexValue;
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
   }
 
   if (typeof value === "bigint") {
-    return Number(value) as unknown as ConvexValue;
+    return Number(value);
   }
 
   if (typeof value === "number") {
-    return (Number.isNaN(value) || !Number.isFinite(value) ? null : value) as unknown as ConvexValue;
+    return Number.isNaN(value) || !Number.isFinite(value) ? null : value;
+  }
+
+  if (
+    typeof value === "string" ||
+    typeof value === "boolean"
+  ) {
+    return value;
   }
 
   if (typeof value !== "object") {
-    return value;
+    return undefined;
   }
 
   if (Array.isArray(value)) {
     const list: ConvexValue[] = [];
     for (const item of value) {
-      const sanitized = sanitizeForConvex(item);
+      const sanitized = sanitizeConvexValue(item);
       list.push(sanitized === undefined ? null : sanitized);
     }
     return list;
   }
 
   if (value instanceof RegExp) {
-    return value.toString() as unknown as ConvexValue;
+    return value.toString();
   }
 
   if (!isPlainObject(value)) {
     if (typeof (value as { toJSON?: () => unknown }).toJSON === "function") {
-      return sanitizeForConvex((value as { toJSON: () => unknown }).toJSON() as ConvexValue);
+      return sanitizeConvexValue((value as { toJSON: () => unknown }).toJSON());
     }
-    return value;
+    return undefined;
   }
 
   const keys = Object.keys(value);
@@ -81,7 +92,7 @@ export function sanitizeForConvex(value: ConvexValue): ConvexValue {
   if (keys.length === 1 && firstKey && firstKey.startsWith("$")) {
     const inner = value[firstKey];
     if (inner !== undefined) {
-      return sanitizeForConvex(inner);
+      return sanitizeConvexValue(inner);
     }
   }
 
@@ -99,7 +110,7 @@ export function sanitizeForConvex(value: ConvexValue): ConvexValue {
       safeKey = safeKey.replace(/^([$_]+)/, "val_$1");
     }
 
-    cleanObj[safeKey] = sanitizeForConvex(val);
+    cleanObj[safeKey] = sanitizeConvexValue(val);
   }
 
   return cleanObj;

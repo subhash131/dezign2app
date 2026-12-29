@@ -32,7 +32,7 @@ import {
   getStorageKindBadge,
   StorageOperationFunction,
 } from "@/lib/utils/storageOperationsHelper";
-import { StorageOperationDialog } from "../backend-nodes/graph-nodes/nodes/database/StorageOperationDialog";
+import { StorageOperationDialog } from "../backend-nodes/architecture-nodes/nodes/database/StorageOperationDialog";
 
 export interface StorageOperationRefConfigProps {
   id: string;
@@ -317,7 +317,7 @@ function StorageOperationRefConfigContent({
                 const sNode = nodes.find((n) => n.id === edge.source);
                 const epId = edge.sourceHandle?.replace("endpoint-out-", "");
                 const ep = (sNode?.data?.endpoints || []).find(
-                  (p: any) => p.id === epId,
+                  (p) => p.id === epId,
                 );
                 const fnName = edge.targetHandle?.replace("func-", "");
 

@@ -6,7 +6,7 @@ declare module "@xyflow/react" {
     y: number;
   }
 
-  export interface Node<TData = any, TType extends string = string> {
+  export interface Node<TData = Record<string, unknown>, TType extends string = string> {
     id: string;
     type?: TType;
     position: XYPosition;
@@ -15,7 +15,7 @@ declare module "@xyflow/react" {
     selected?: boolean;
   }
 
-  export interface Edge<TData = any> {
+  export interface Edge<TData = Record<string, unknown>> {
     id: string;
     source: string;
     target: string;

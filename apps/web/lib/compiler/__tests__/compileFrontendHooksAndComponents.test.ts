@@ -639,7 +639,10 @@ describe("Frontend Hooks Compilation", () => {
       true,
       ts.ScriptKind.TSX,
     );
-    const parseDiagnostics = (sf as unknown as { parseDiagnostics?: ts.Diagnostic[] }).parseDiagnostics ?? [];
+    const rawParseDiagnostics = Reflect.get(sf, "parseDiagnostics");
+    const parseDiagnostics = Array.isArray(rawParseDiagnostics)
+      ? rawParseDiagnostics
+      : [];
     expect(parseDiagnostics).toEqual([]);
   });
 

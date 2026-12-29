@@ -1,4 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
+import { AIMessageChunk, type BaseMessage } from "@langchain/core/messages";
+import {
+  BaseChatModel,
+  type BaseChatModelCallOptions,
+  type BindToolsInput,
+} from "@langchain/core/language_models/chat_models";
+import type { BaseLanguageModelInput } from "@langchain/core/language_models/base";
+import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
+import type { ChatResult } from "@langchain/core/outputs";
+import type { Runnable } from "@langchain/core/runnables";
 import {
   formatActionStepSummary,
   formatWebPageActionConfigSummary,
@@ -13,8 +23,91 @@ import {
   runVerificationSubagents,
 } from "../agent/nodes/verifySubagents";
 import { routeAfterVerify } from "../agent/router";
-import type { GraphAnnotation } from "../state";
+import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, type GraphAnnotation } from "../state";
 import type { FetchedCanvasElements } from "../utils";
+
+class MockVerifyChatModel extends BaseChatModel {
+  private lastBoundToolName = "extract";
+
+  constructor(private readonly structuredResult: Record<string, unknown>) {
+    super({});
+  }
+
+  _llmType(): string {
+    return "mock-verify";
+  }
+
+  bindTools(
+    tools: BindToolsInput[],
+  ): Runnable<BaseLanguageModelInput, AIMessageChunk, BaseChatModelCallOptions> {
+    const first = tools[0];
+    if (first && typeof first === "object" && "function" in first && first.function && typeof first.function === "object" && "name" in first.function) {
+      this.lastBoundToolName = String(first.function.name || "extract");
+    }
+    return this;
+  }
+
+  async _generate(
+    _messages: BaseMessage[],
+    _options: this["ParsedCallOptions"],
+    _runManager?: CallbackManagerForLLMRun,
+  ): Promise<ChatResult> {
+    const msg = new AIMessageChunk({
+      content: JSON.stringify(this.structuredResult),
+      tool_calls: [
+        {
+          id: "mock_tc",
+          name: this.lastBoundToolName,
+          args: this.structuredResult,
+        },
+      ],
+    });
+    return { generations: [{ text: "", message: msg }] };
+  }
+}
+
+function makeTestState(
+  overrides: Partial<typeof GraphAnnotation.State>,
+): typeof GraphAnnotation.State {
+  return {
+    messages: [],
+    projectId: "proj_1",
+    convexUrl: "https://mock.convex.cloud",
+    token: "tok_test",
+    viewportCenter: { x: 0, y: 0 },
+    intent: "CHAT",
+    canvasStateContext: "",
+    canvasSnapshot: null,
+    canvasRevision: undefined,
+    webPageSliceCache: {},
+    referencedEntities: [],
+    phase: 1,
+    priorPhasesContext: "",
+    toolCallCount: 0,
+    requirements: DEFAULT_REQUIREMENTS,
+    implementationPlan: DEFAULT_PLAN,
+    planDecision: "not_applicable",
+    directCanvasEdit: false,
+    directEditDomains: [],
+    directEditPlan: [],
+    activeBuilder: "",
+    specialistQueue: [],
+    activeSpecialistTask: null,
+    architectAction: "idle",
+    architectDispatchCount: 0,
+    completedSpecialistSteps: [],
+    verifyRetries: 0,
+    lastVerifyToolCallCount: 0,
+    verificationResult: {
+      passed: false,
+      canRetry: false,
+      missingItems: [],
+      auditWarnings: [],
+      summary: "",
+    },
+    ...overrides,
+  };
+}
 
 function makeSnapshot(): FetchedCanvasElements {
   return {
@@ -22,6 +115,7 @@ function makeSnapshot(): FetchedCanvasElements {
       {
         nodeId: "page-login",
         type: "webPage",
+        position: { x: 0, y: 0 },
         data: {
           label: "/login",
           route: "/login",
@@ -68,20 +162,24 @@ function makeSnapshot(): FetchedCanvasElements {
                     defaultTargetRef: "target",
                   },
                   actionSteps: [
-                    {
-                      id: "step-hook-email",
-                      type: "hook_call",
-                      hookId: "hook-email",
-                      hookName: "email",
-                      hookScope: "section",
-                      hookCallMode: "setter",
-                      hookSetterName: "setEmail",
-                      hookValueSource: {
-                        kind: "event_target",
-                        targetRef: "target",
-                        propPath: "value",
-                      },
-                    },
+                    (() => {
+                      const step = {
+                        id: "step-hook-email",
+                        order: 1,
+                        type: "hook_call" as const,
+                        hookId: "hook-email",
+                        hookName: "email",
+                        hookCallMode: "setter" as const,
+                        hookSetterName: "setEmail",
+                        hookValueSource: {
+                          kind: "event_target" as const,
+                          targetRef: "target" as const,
+                          propPath: "value",
+                        },
+                      };
+                      Object.assign(step, { hookScope: "section" });
+                      return step;
+                    })(),
                   ],
                 },
                 {
@@ -89,19 +187,41 @@ function makeSnapshot(): FetchedCanvasElements {
                   name: "signInAction",
                   event: "click",
                   actionSteps: [
-                    {
-                      id: "step-auth-signin",
-                      type: "auth",
-                      authOperation: "signInWithEmail",
-                      authEmailSource: { kind: "local_hook", hookName: "email" },
-                      authPasswordSource: { kind: "local_hook", hookName: "password" },
-                      onSuccessSteps: [
-                        { type: "navigation", targetRoute: "/chat", navigationType: "router" },
-                      ],
-                      onErrorSteps: [
-                        { type: "hook_call", hookName: "error", hookCallMode: "setter", hookSetterName: "setError", hookValueSource: { kind: "literal", value: "Invalid credentials" } },
-                      ],
-                    },
+                    (() => {
+                      const navStep = {
+                        id: "step-nav-chat",
+                        order: 1,
+                        type: "navigation" as const,
+                        targetRoute: "/chat",
+                      };
+                      Object.assign(navStep, { navigationType: "router" });
+                      const step = {
+                        id: "step-auth-signin",
+                        order: 2,
+                        type: "auth" as const,
+                        authOperation: "signInWithEmail" as const,
+                        onSuccessSteps: [navStep],
+                        onErrorSteps: [
+                          {
+                            id: "step-err-hook",
+                            order: 1,
+                            type: "hook_call" as const,
+                            hookName: "error",
+                            hookCallMode: "setter" as const,
+                            hookSetterName: "setError",
+                            hookValueSource: {
+                              kind: "literal" as const,
+                              value: "Invalid credentials",
+                            },
+                          },
+                        ],
+                      };
+                      Object.assign(step, {
+                        authEmailSource: { kind: "local_hook", hookName: "email" },
+                        authPasswordSource: { kind: "local_hook", hookName: "password" },
+                      });
+                      return step;
+                    })(),
                   ],
                 },
               ],
@@ -112,19 +232,22 @@ function makeSnapshot(): FetchedCanvasElements {
       {
         nodeId: "svc-api",
         type: "service",
+        position: { x: 0, y: 0 },
         data: { label: "ChatService", port: 3001 },
       },
       {
         nodeId: "auth-main",
         type: "auth",
+        position: { x: 0, y: 0 },
         data: { label: "BetterAuth", framework: "better-auth", plugins: ["organization"] },
       },
       {
         nodeId: "db-main",
         type: "database",
+        position: { x: 0, y: 0 },
         data: {
           label: "MainDB",
-          dbType: "postgresql",
+          dbType: "relational",
           entities: [{ id: "ent-user", name: "user", columns: [{ name: "id" }] }],
         },
       },
@@ -132,6 +255,7 @@ function makeSnapshot(): FetchedCanvasElements {
     rawEdges: [
       {
         edgeId: "e1",
+        type: "connection",
         source: "auth-main",
         target: "svc-api",
         sourceHandle: "auth-out",
@@ -145,13 +269,17 @@ function makeSnapshot(): FetchedCanvasElements {
         name: "/api/chats",
         type: "GET",
         requireAuth: true,
-        pipelineSteps: [{ type: "auth_verify" }, { type: "db_operation" }, { type: "return_response" }],
+        pipelineSteps: [
+          { id: "s1", name: "Verify Auth", type: "auth_verify" },
+          { id: "s2", name: "Query DB", type: "db_operation" },
+          { id: "s3", name: "Return", type: "return_response" },
+        ],
       },
     ],
     events: [],
     identityProviders: [],
     testCases: [],
-  } as unknown as FetchedCanvasElements;
+  };
 }
 
 describe("WebPageEventConfig extraction & verification subagents", () => {
@@ -233,19 +361,14 @@ describe("WebPageEventConfig extraction & verification subagents", () => {
       "dataAndRealtimeTraversal",
     ]);
 
-    const mockLlm = {
-      withStructuredOutput: vi.fn(() => ({
-        invoke: vi.fn(async () => ({
-          extractedFacts: [
-            "LoginSection has localHook email with setter setEmail",
-            "Action setEmail[change] executes hook_call[section](setEmail(e.target.value))",
-          ],
-          gaps: [],
-          summary: "setEmail is properly wired to LoginSection local email hook.",
-        })),
-      })),
-      invoke: vi.fn(),
-    } as unknown as Parameters<typeof runVerificationSubagents>[0]["llm"];
+    const mockLlm = new MockVerifyChatModel({
+      extractedFacts: [
+        "LoginSection has localHook email with setter setEmail",
+        "Action setEmail[change] executes hook_call[section](setEmail(e.target.value))",
+      ],
+      gaps: [],
+      summary: "setEmail is properly wired to LoginSection local email hook.",
+    });
 
     const result = await runVerificationSubagents({
       llm: mockLlm,
@@ -265,7 +388,7 @@ describe("WebPageEventConfig extraction & verification subagents", () => {
   });
 
   it("routes failed verification results back to architectOrchestrator (and never mutates)", () => {
-    const failedPlanState = {
+    const failedPlanState = makeTestState({
       directCanvasEdit: false,
       verificationResult: {
         passed: false,
@@ -274,11 +397,11 @@ describe("WebPageEventConfig extraction & verification subagents", () => {
         auditWarnings: [],
         summary: "Found 1 gap",
       },
-    } as unknown as typeof GraphAnnotation.State;
+    });
 
     expect(routeAfterVerify(failedPlanState)).toBe("architectOrchestrator");
 
-    const passedPlanState = {
+    const passedPlanState = makeTestState({
       directCanvasEdit: false,
       verificationResult: {
         passed: true,
@@ -287,7 +410,7 @@ describe("WebPageEventConfig extraction & verification subagents", () => {
         auditWarnings: [],
         summary: "All verified",
       },
-    } as unknown as typeof GraphAnnotation.State;
+    });
 
     expect(routeAfterVerify(passedPlanState)).toBe("summarizeAgent");
   });

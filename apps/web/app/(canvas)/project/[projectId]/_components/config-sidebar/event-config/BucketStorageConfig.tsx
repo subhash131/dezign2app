@@ -23,7 +23,7 @@ import {
   StoragePreviewSection,
   BucketTestingTab,
 } from "./bucket-storage";
-import { SchemaEditor } from "../../backend-nodes/graph-nodes/Editors";
+import { SchemaEditor } from "../../backend-nodes/architecture-nodes/Editors";
 
 export interface BucketStorageConfigProps {
   item: ConfigItemData;

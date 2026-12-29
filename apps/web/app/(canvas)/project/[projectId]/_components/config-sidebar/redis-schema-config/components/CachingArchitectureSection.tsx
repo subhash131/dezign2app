@@ -24,7 +24,7 @@ interface CachingArchitectureSectionProps {
   ttl: RedisDuration;
   serialization?: string;
   compression?: string;
-  updateData: (changes: Record<string, any>) => void;
+  updateData: (changes: Record<string, string | number | boolean | RedisDuration | undefined>) => void;
 }
 
 export const CachingArchitectureSection: React.FC<CachingArchitectureSectionProps> = ({

@@ -310,6 +310,7 @@ describe("pipeline-step-editor: Redis Cache Node and Edge Synchronization", () =
       const edges = [
         {
           id: "edge-rc-1",
+          type: "connection" as const,
           source: serviceNodeId,
           target: cacheNodeId,
           sourceHandle: `endpoint-out-${endpointId}`,
@@ -323,7 +324,7 @@ describe("pipeline-step-editor: Redis Cache Node and Edge Synchronization", () =
         endpointId,
         serviceNodeId,
         state.nodes,
-        edges as any,
+        edges,
       );
 
       expect(connected).toHaveLength(1);

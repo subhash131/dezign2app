@@ -150,3 +150,25 @@ export const BACKEND_EDGE_TYPES = {
   PAGE_REFERENCE: BACKEND_EDGE_PAGE_REFERENCE,
   HOOK_REFERENCE: BACKEND_EDGE_HOOK_REFERENCE,
 } as const;
+
+// ─── Canvas View Ownership (SchemaView vs ArchitectureView) ──────────────────
+export const SCHEMA_CANVAS_NODE_TYPES: ReadonlySet<string> = new Set([
+  BACKEND_NODE_ENTITY,
+  BACKEND_NODE_DATABASE,
+  BACKEND_NODE_REDIS_INSTANCE,
+  BACKEND_NODE_REDIS_SCHEMA,
+  BACKEND_NODE_GROUP,
+]);
+
+export const SCHEMA_CANVAS_EDGE_TYPES: ReadonlySet<string> = new Set([
+  BACKEND_EDGE_FOREIGN_KEY,
+  BACKEND_EDGE_DATABASE_CONNECTION,
+]);
+
+export function isSchemaCanvasNodeType(type: string | undefined): boolean {
+  return typeof type === "string" && SCHEMA_CANVAS_NODE_TYPES.has(type);
+}
+
+export function isSchemaCanvasEdgeType(type: string | undefined): boolean {
+  return typeof type === "string" && SCHEMA_CANVAS_EDGE_TYPES.has(type);
+}

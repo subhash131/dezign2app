@@ -7,11 +7,11 @@ import {
 import type {
   StepNodeData,
   AgentNodeData,
-  ToolNodeData,
   MiddlewareNodeData,
 } from "@workspace/canvas";
 import {
   evaluateRouterBranch,
+  resolveConnectedToolsForNode,
   resolveRouterFieldValue,
 } from "../langgraph";
 import type {
@@ -81,40 +81,12 @@ export async function executeServerLangGraph(
   const GraphState = buildGraphAnnotationSchema(nodes, stateChannels);
 
   // 2. Initialize StateGraph Builder
-  const rawBuilder = new StateGraph(GraphState);
-  const builder = rawBuilder as unknown as {
-    addNode: (
-      node: string,
-      action: (state: Record<string, unknown>) => Promise<Record<string, unknown>>,
-    ) => void;
-    addEdge: (from: string | typeof START, to: string | typeof END) => void;
-    addConditionalEdges: (
-      from: string,
-      condition: (state: Record<string, unknown>) => string,
-      pathMap: Record<string, string | typeof END>,
-    ) => void;
-    compile: (options?: { checkpointer?: BaseCheckpointSaver }) => {
-      stream: (
-        input: Record<string, unknown>,
-        options?: { configurable?: { thread_id: string }; streamMode?: string },
-      ) => Promise<AsyncIterable<Record<string, Record<string, unknown>>>>;
-      invoke: (
-        input: Record<string, unknown>,
-        options?: { configurable?: { thread_id: string } },
-      ) => Promise<Record<string, unknown>>;
-      getState: (options?: {
-        configurable?: { thread_id: string };
-      }) => Promise<{ values?: Record<string, unknown> }>;
-      getStateHistory: (options?: {
-        configurable?: { thread_id: string };
-      }) => AsyncIterable<{
-        values?: Record<string, unknown>;
-        config?: { configurable?: { checkpoint_id?: string; thread_id?: string } };
-        metadata?: { step?: number };
-        createdAt?: string;
-      }>;
-    };
-  };
+  const builder = new StateGraph<
+    typeof GraphState,
+    Record<string, unknown>,
+    Record<string, unknown>,
+    string
+  >(GraphState);
 
   // Step Node Labels map
   const nodeLabelMap = new Map<string, string>();
@@ -396,17 +368,15 @@ export async function executeServerLangGraph(
         }
 
         // Attach generic connected tools and middleware
-        const connectedTools = edges
-          .filter((e) => e.target === nodeId && e.targetHandle === "tool_in")
-          .map((e) => {
-            const tn = nodes.find((n) => n.id === e.source);
-            const tnData = tn?.data as ToolNodeData | undefined;
-            return {
-              id: tn?.id || e.source,
-              name: tnData?.name || tnData?.label || "Tool",
-              source: tnData?.source,
-            };
-          });
+        const connectedTools = resolveConnectedToolsForNode(
+          nodeId,
+          nodes,
+          edges,
+        ).map(({ id, name, source }) => ({
+          id,
+          name,
+          ...(source !== undefined ? { source } : {}),
+        }));
 
         const connectedMiddleware = edges
           .filter((e) => e.target === nodeId && e.targetHandle === "middleware_in")

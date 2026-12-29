@@ -2245,7 +2245,7 @@ const STORE_ACTION_BINDING_KEYS = [
  * stray LLM/enricher fields cause opaque Convex `Server Error`s.
  */
 export function sanitizeWebPageActionForConvex(
-  raw: Record<string, unknown>,
+  raw: object,
 ): Record<string, unknown> {
   const cleaned = stripNullishFields(raw);
   const out = pickAllowedFields(cleaned, WEB_PAGE_EVENT_SCALAR_KEYS);
@@ -2404,7 +2404,7 @@ export function sanitizeWebPageActionForConvex(
 }
 
 export function sanitizeWebPageHookForConvex(
-  raw: Record<string, unknown>,
+  raw: object,
 ): Record<string, unknown> {
   const cleaned = stripNullishFields(raw);
   const actionUsedIds = new Set<string>();
@@ -2429,7 +2429,7 @@ export function sanitizeWebPageHookForConvex(
 }
 
 export function sanitizeWebPageSectionForConvex(
-  raw: Record<string, unknown>,
+  raw: object,
 ): Record<string, unknown> {
   const cleaned = stripNullishFields(raw);
   return {

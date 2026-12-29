@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "../backend-nodes/architecture-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { cn } from "@workspace/ui/lib/utils";
 import {

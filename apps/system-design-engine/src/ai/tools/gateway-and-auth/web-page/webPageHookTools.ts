@@ -1,6 +1,7 @@
 import { tool } from "@langchain/core/tools";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
+import { toConvexHookItem } from "@workspace/backend/canvas/webPageSyncPayload";
 import {
   generateCanvasId,
   hookItemSchema,
@@ -195,7 +196,7 @@ export const upsertWebPageHookTool = tool(
         nodeId: page.id,
         hookId: built.hook.id,
         scope: "page",
-        data: built.hook as never,
+        data: toConvexHookItem(built.hook),
       });
 
       return JSON.stringify({

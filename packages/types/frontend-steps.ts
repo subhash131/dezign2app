@@ -300,6 +300,7 @@ export type FrontendActionStepLike = Omit<
   | "loopSteps"
   | "trySteps"
   | "catchSteps"
+  | "parallelBranches"
   | "requestBindings"
   | "stateValueSource"
   | "functionRef"
@@ -323,6 +324,11 @@ export type FrontendActionStepLike = Omit<
   loopSteps?: FrontendActionStepLike[];
   trySteps?: FrontendActionStepLike[];
   catchSteps?: FrontendActionStepLike[];
+  parallelBranches?: Array<{
+    id: string;
+    label: string;
+    steps: FrontendActionStepLike[];
+  }>;
   [key: string]: unknown;
 };
 

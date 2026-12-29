@@ -313,10 +313,13 @@ describe("Frontend Action Flow: deriveStepsFromEdges", () => {
         targetNode: {
           id: "ws-node-1",
           type: "websocket",
+          position: { x: 0, y: 0 },
+          fractionalIndex: "a0",
           data: {
+            label: "WebSocket",
             clientEmitters: [{ id: "em-1", name: "sendMessage" }],
           },
-        } as unknown as BackendNode,
+        },
         edge: {
           id: "edge-ws-1",
           source: "page-1",

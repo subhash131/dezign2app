@@ -8,10 +8,23 @@ import {
   resolveEffectiveShareMode,
   type AnyHookScope,
   type EdgeLike,
+  type FrontendActionStepDraft,
   type HookItem,
   type HookScope,
   type NodeLike,
 } from "@workspace/canvas";
+import type {
+  BindingSlot,
+  FrontendActionStepLike,
+  FrontendActionStepType,
+  FrontendFieldSource,
+  FrontendRequestFieldBinding,
+  FrontendTransformBinding,
+  NavigationMethod,
+  NavigationPathParamBinding,
+  NavigationQueryParamBinding,
+  QueryParamUpdateItem,
+} from "@workspace/types";
 import type { ConvexHttpClient } from "convex/browser";
 import { convexPatchNodeData } from "../utils";
 import {
@@ -56,14 +69,558 @@ export interface HookItemDraftInput {
   logicMode?: HookItem["logicMode"];
   prompt?: string;
   code?: string;
-  actionSteps?: HookItem["actionSteps"];
+  actionSteps?:
+    | HookItem["actionSteps"]
+    | ReadonlyArray<FrontendActionStepLike>;
   hasCleanup?: boolean;
   cleanupMode?: HookItem["cleanupMode"];
   cleanupPrompt?: string;
   cleanupCode?: string;
-  cleanupSteps?: HookItem["cleanupSteps"];
+  cleanupSteps?:
+    | HookItem["cleanupSteps"]
+    | ReadonlyArray<FrontendActionStepLike>;
   targetEndpointId?: string;
   targetEventId?: string;
+}
+
+const VALID_FRONTEND_STEP_TYPES = new Set<FrontendActionStepType>([
+  "api_call",
+  "storage_put",
+  "state_mutation",
+  "hook_call",
+  "define_hook",
+  "navigation",
+  "custom_code",
+  "condition",
+  "notification",
+  "reset_form",
+  "update_query_params",
+  "transform",
+  "browser_storage",
+  "auth",
+  "websocket_emit",
+  "webrtc_emit",
+  "variable",
+  "loop",
+  "try_catch",
+  "parallel",
+  "early_return",
+]);
+
+function isValidFrontendStepType(val: string): val is FrontendActionStepType {
+  return (VALID_FRONTEND_STEP_TYPES as ReadonlySet<string>).has(val);
+}
+
+function asObj(val: unknown): object | undefined {
+  return val && typeof val === "object" && !Array.isArray(val) ? val : undefined;
+}
+
+function readStrProp(obj: object, key: string): string | undefined {
+  const val = Reflect.get(obj, key);
+  return typeof val === "string" ? val : undefined;
+}
+
+function readBoolProp(obj: object, key: string): boolean | undefined {
+  const val = Reflect.get(obj, key);
+  return typeof val === "boolean" ? val : undefined;
+}
+
+function toBindingSlot(val: unknown): BindingSlot {
+  if (val === "header" || val === "path_param" || val === "query_param" || val === "body") {
+    return val;
+  }
+  return "body";
+}
+
+function toFrontendFieldSource(
+  raw: { kind: string } | FrontendFieldSource | undefined,
+): FrontendFieldSource | undefined {
+  if (!raw || typeof raw !== "object" || typeof raw.kind !== "string") return undefined;
+  switch (raw.kind) {
+    case "literal":
+      return { kind: "literal", value: readStrProp(raw, "value") ?? "" };
+    case "state_var": {
+      const stType = readStrProp(raw, "sourceType");
+      const storeNodeId = readStrProp(raw, "storeNodeId");
+      const storeName = readStrProp(raw, "storeName");
+      const fieldPath = readStrProp(raw, "fieldPath");
+      return {
+        kind: "state_var",
+        stateKey: readStrProp(raw, "stateKey") ?? "",
+        ...(stType === "store" || stType === "local" ? { sourceType: stType } : {}),
+        ...(storeNodeId !== undefined ? { storeNodeId } : {}),
+        ...(storeName !== undefined ? { storeName } : {}),
+        ...(fieldPath !== undefined ? { fieldPath } : {}),
+      };
+    }
+    case "prev_response":
+      return {
+        kind: "prev_response",
+        stepId: readStrProp(raw, "stepId") ?? "",
+        fieldPath: readStrProp(raw, "fieldPath") ?? "",
+      };
+    case "user_input":
+      return { kind: "user_input", fieldName: readStrProp(raw, "fieldName") ?? "" };
+    case "route_param":
+      return { kind: "route_param", paramName: readStrProp(raw, "paramName") ?? "" };
+    case "query_param":
+      return { kind: "query_param", paramName: readStrProp(raw, "paramName") ?? "" };
+    case "session_storage":
+      return { kind: "session_storage", key: readStrProp(raw, "key") ?? "" };
+    case "event_target": {
+      const targetRef = readStrProp(raw, "targetRef");
+      return {
+        kind: "event_target",
+        ...(targetRef === "currentTarget" || targetRef === "target" || targetRef === "event"
+          ? { targetRef }
+          : {}),
+        propPath: readStrProp(raw, "propPath") ?? "value",
+      };
+    }
+    case "local_storage":
+      return { kind: "local_storage", key: readStrProp(raw, "key") ?? "" };
+    case "cookie":
+      return { kind: "cookie", cookieName: readStrProp(raw, "cookieName") ?? "" };
+    case "auth_token": {
+      const tokenType = readStrProp(raw, "tokenType");
+      return {
+        kind: "auth_token",
+        ...(tokenType === "session" || tokenType === "cookie" || tokenType === "local_storage"
+          ? { tokenType }
+          : {}),
+      };
+    }
+    case "realtime_payload": {
+      const fieldPath = readStrProp(raw, "fieldPath");
+      return {
+        kind: "realtime_payload",
+        ...(fieldPath !== undefined ? { fieldPath } : {}),
+      };
+    }
+    default:
+      return undefined;
+  }
+}
+
+function toTransformBindings(rawList: unknown): FrontendTransformBinding[] | undefined {
+  if (!Array.isArray(rawList)) return undefined;
+  const out: FrontendTransformBinding[] = [];
+  for (const item of rawList) {
+    const obj = asObj(item);
+    if (!obj) continue;
+    const rawSrc = asObj(Reflect.get(obj, "source"));
+    const srcKind = rawSrc ? readStrProp(rawSrc, "kind") : undefined;
+    const src = srcKind !== undefined && rawSrc
+      ? toFrontendFieldSource(Object.assign({}, rawSrc, { kind: srcKind }))
+      : undefined;
+    if (!src) continue;
+    out.push({
+      argName: readStrProp(obj, "argName") ?? "",
+      source: src,
+    });
+  }
+  return out;
+}
+
+function toRequestBindings(
+  rawList: FrontendActionStepLike["requestBindings"],
+): FrontendRequestFieldBinding[] | undefined {
+  if (!Array.isArray(rawList)) return undefined;
+  const out: FrontendRequestFieldBinding[] = [];
+  for (let idx = 0; idx < rawList.length; idx++) {
+    const item = rawList[idx];
+    if (!item || typeof item !== "object") continue;
+    const src = toFrontendFieldSource(item.source);
+    if (!src) continue;
+    out.push({
+      id: typeof item.id === "string" && item.id ? item.id : `reqb-${idx + 1}`,
+      slot: toBindingSlot(item.slot),
+      targetField: item.targetField,
+      source: src,
+    });
+  }
+  return out;
+}
+
+function toNavigationMethod(val: unknown): NavigationMethod | undefined {
+  if (
+    val === "router_push" ||
+    val === "router_replace" ||
+    val === "history_push" ||
+    val === "history_replace"
+  ) {
+    return val;
+  }
+  return undefined;
+}
+
+function toNavPathBindings(rawList: unknown): NavigationPathParamBinding[] | undefined {
+  if (!Array.isArray(rawList)) return undefined;
+  const out: NavigationPathParamBinding[] = [];
+  for (const item of rawList) {
+    const obj = asObj(item);
+    if (!obj) continue;
+    const rawSrc = asObj(Reflect.get(obj, "source"));
+    const srcKind = rawSrc ? readStrProp(rawSrc, "kind") : undefined;
+    const src = srcKind !== undefined && rawSrc
+      ? toFrontendFieldSource(Object.assign({}, rawSrc, { kind: srcKind }))
+      : undefined;
+    if (!src) continue;
+    out.push({ paramName: readStrProp(obj, "paramName") ?? "", source: src });
+  }
+  return out;
+}
+
+function toNavQueryBindings(rawList: unknown): NavigationQueryParamBinding[] | undefined {
+  if (!Array.isArray(rawList)) return undefined;
+  const out: NavigationQueryParamBinding[] = [];
+  for (const item of rawList) {
+    const obj = asObj(item);
+    if (!obj) continue;
+    const rawSrc = asObj(Reflect.get(obj, "source"));
+    const srcKind = rawSrc ? readStrProp(rawSrc, "kind") : undefined;
+    const src = srcKind !== undefined && rawSrc
+      ? toFrontendFieldSource(Object.assign({}, rawSrc, { kind: srcKind }))
+      : undefined;
+    if (!src) continue;
+    out.push({ key: readStrProp(obj, "key") ?? "", source: src });
+  }
+  return out;
+}
+
+function toQueryParamUpdates(rawList: unknown): QueryParamUpdateItem[] | undefined {
+  if (!Array.isArray(rawList)) return undefined;
+  const out: QueryParamUpdateItem[] = [];
+  for (const item of rawList) {
+    const obj = asObj(item);
+    if (!obj) continue;
+    const rawMode = readStrProp(obj, "mode");
+    const mode = rawMode === "remove" || rawMode === "toggle" ? rawMode : "set";
+    const rawSrc = asObj(Reflect.get(obj, "valueSource"));
+    const srcKind = rawSrc ? readStrProp(rawSrc, "kind") : undefined;
+    const valueSource = srcKind !== undefined && rawSrc
+      ? toFrontendFieldSource(Object.assign({}, rawSrc, { kind: srcKind }))
+      : undefined;
+    out.push({
+      key: readStrProp(obj, "key") ?? "",
+      mode,
+      ...(valueSource ? { valueSource } : {}),
+    });
+  }
+  return out;
+}
+
+function toSchemaFieldList(
+  rawList: unknown,
+): Array<{ name: string; type: string; required?: boolean }> | undefined {
+  if (!Array.isArray(rawList)) return undefined;
+  const out: Array<{ name: string; type: string; required?: boolean }> = [];
+  for (const item of rawList) {
+    const obj = asObj(item);
+    if (!obj) continue;
+    const name = readStrProp(obj, "name");
+    const type = readStrProp(obj, "type") ?? "string";
+    if (!name) continue;
+    const required = readBoolProp(obj, "required");
+    out.push({ name, type, ...(required !== undefined ? { required } : {}) });
+  }
+  return out;
+}
+
+function toFrontendActionStepDraftList(
+  steps:
+    | HookItem["actionSteps"]
+    | ReadonlyArray<FrontendActionStepLike>
+    | undefined,
+): FrontendActionStepDraft[] | undefined {
+  if (!Array.isArray(steps)) return undefined;
+  return steps.map((raw, idx): FrontendActionStepDraft => {
+    const fnRef = raw.functionRef;
+    const fnName = fnRef && typeof fnRef.name === "string" ? fnRef.name : undefined;
+    const fnImportPath =
+      fnRef && typeof fnRef.importPath === "string" ? fnRef.importPath : "";
+    const reqBindings = toRequestBindings(raw.requestBindings);
+    const stateValSrc = toFrontendFieldSource(raw.stateValueSource);
+    const queryParamValSrc = toFrontendFieldSource(raw.queryParamValueSource);
+    const storageValSrc = toFrontendFieldSource(raw.storageValueSource);
+    const authEmailSrc = toFrontendFieldSource(raw.authEmailSource);
+    const authPasswordSrc = toFrontendFieldSource(raw.authPasswordSource);
+    const authNameSrc = toFrontendFieldSource(raw.authNameSource);
+    const authOrgIdSrc = toFrontendFieldSource(raw.authOrgIdSource);
+    const varSrc = toFrontendFieldSource(raw.variableSource);
+    const loopSrc = toFrontendFieldSource(raw.loopSource);
+    const hookValSrc = toFrontendFieldSource(raw.hookValueSource);
+    const retValSrc = toFrontendFieldSource(raw.returnValueSource);
+    const navMethod = toNavigationMethod(raw.navMethod);
+
+    const step: FrontendActionStepDraft = {
+      id: typeof raw.id === "string" && raw.id ? raw.id : generateCanvasId("astep"),
+      order: typeof raw.order === "number" ? raw.order : idx + 1,
+      type: isValidFrontendStepType(raw.type) ? raw.type : "custom_code",
+      ...(typeof raw.name === "string" ? { name: raw.name } : {}),
+      ...(typeof raw.description === "string" ? { description: raw.description } : {}),
+      ...(typeof raw.edgeId === "string" ? { edgeId: raw.edgeId } : {}),
+      ...(typeof raw.serviceNodeId === "string" ? { serviceNodeId: raw.serviceNodeId } : {}),
+      ...(typeof raw.endpointId === "string" ? { endpointId: raw.endpointId } : {}),
+      ...(reqBindings ? { requestBindings: reqBindings } : {}),
+      ...(typeof raw.storageNodeId === "string" ? { storageNodeId: raw.storageNodeId } : {}),
+      ...(typeof raw.storageRefNodeId === "string" ? { storageRefNodeId: raw.storageRefNodeId } : {}),
+      ...(typeof raw.storageServiceNodeId === "string" ? { storageServiceNodeId: raw.storageServiceNodeId } : {}),
+      ...(typeof raw.bucketId === "string" ? { bucketId: raw.bucketId } : {}),
+      ...(typeof raw.bucketName === "string" ? { bucketName: raw.bucketName } : {}),
+      ...(raw.presignedUrlSource ? { presignedUrlSource: raw.presignedUrlSource } : {}),
+      ...(raw.fileSource ? { fileSource: raw.fileSource } : {}),
+      ...(typeof raw.contentType === "string" ? { contentType: raw.contentType } : {}),
+      ...(raw.stateTargetKind === "local" || raw.stateTargetKind === "store"
+        ? { stateTargetKind: raw.stateTargetKind }
+        : {}),
+      ...(typeof raw.stateStoreNodeId === "string" ? { stateStoreNodeId: raw.stateStoreNodeId } : {}),
+      ...(typeof raw.stateKey === "string" ? { stateKey: raw.stateKey } : {}),
+      ...(typeof raw.stateUpdateType === "string" ? { stateUpdateType: raw.stateUpdateType } : {}),
+      ...(typeof raw.stateReducerName === "string" ? { stateReducerName: raw.stateReducerName } : {}),
+      ...(typeof raw.stateActionName === "string" ? { stateActionName: raw.stateActionName } : {}),
+      ...(typeof raw.stateTargetFieldId === "string" ? { stateTargetFieldId: raw.stateTargetFieldId } : {}),
+      ...(stateValSrc ? { stateValueSource: stateValSrc } : {}),
+      ...(raw.navType === "route" || raw.navType === "page" ? { navType: raw.navType } : {}),
+      ...(typeof raw.targetRoute === "string" ? { targetRoute: raw.targetRoute } : {}),
+      ...(typeof raw.targetPageId === "string" ? { targetPageId: raw.targetPageId } : {}),
+      ...(raw.navCondition === "direct" ||
+      raw.navCondition === "on_success" ||
+      raw.navCondition === "on_error"
+        ? { navCondition: raw.navCondition }
+        : {}),
+      ...(navMethod ? { navMethod } : {}),
+      ...(toNavPathBindings(raw.pathParamBindings)
+        ? { pathParamBindings: toNavPathBindings(raw.pathParamBindings) }
+        : {}),
+      ...(toNavQueryBindings(raw.queryParamBindings)
+        ? { queryParamBindings: toNavQueryBindings(raw.queryParamBindings) }
+        : {}),
+      ...(typeof raw.code === "string" ? { code: raw.code } : {}),
+      ...(typeof raw.conditionExpr === "string" ? { conditionExpr: raw.conditionExpr } : {}),
+      ...(Array.isArray(raw.thenSteps)
+        ? { thenSteps: toFrontendActionStepDraftList(raw.thenSteps) }
+        : {}),
+      ...(Array.isArray(raw.elseSteps)
+        ? { elseSteps: toFrontendActionStepDraftList(raw.elseSteps) }
+        : {}),
+      ...(raw.notifyType === "toast" || raw.notifyType === "alert"
+        ? { notifyType: raw.notifyType }
+        : {}),
+      ...(typeof raw.notifyMessage === "string" ? { notifyMessage: raw.notifyMessage } : {}),
+      ...(raw.notifyLevel === "success" ||
+      raw.notifyLevel === "error" ||
+      raw.notifyLevel === "info" ||
+      raw.notifyLevel === "warning"
+        ? { notifyLevel: raw.notifyLevel }
+        : {}),
+      ...(typeof raw.formTarget === "string" ? { formTarget: raw.formTarget } : {}),
+      ...(typeof raw.queryParamKey === "string" ? { queryParamKey: raw.queryParamKey } : {}),
+      ...(raw.queryParamMode === "set" ||
+      raw.queryParamMode === "remove" ||
+      raw.queryParamMode === "toggle"
+        ? { queryParamMode: raw.queryParamMode }
+        : {}),
+      ...(queryParamValSrc ? { queryParamValueSource: queryParamValSrc } : {}),
+      ...(raw.queryParamNavMode === "replace" || raw.queryParamNavMode === "push"
+        ? { queryParamNavMode: raw.queryParamNavMode }
+        : {}),
+      ...(typeof raw.queryParamScroll === "boolean"
+        ? { queryParamScroll: raw.queryParamScroll }
+        : {}),
+      ...(toQueryParamUpdates(raw.queryParamsUpdates)
+        ? { queryParamsUpdates: toQueryParamUpdates(raw.queryParamsUpdates) }
+        : {}),
+      ...(typeof raw.transformerNodeId === "string" ? { transformerNodeId: raw.transformerNodeId } : {}),
+      ...(typeof raw.transformerRefNodeId === "string"
+        ? { transformerRefNodeId: raw.transformerRefNodeId }
+        : {}),
+      ...(typeof raw.transformerName === "string" ? { transformerName: raw.transformerName } : {}),
+      ...(typeof raw.outputVariable === "string" ? { outputVariable: raw.outputVariable } : {}),
+      ...(fnRef && fnName
+        ? {
+            functionRef: {
+              name: fnName,
+              importPath: fnImportPath,
+              ...(readStrProp(fnRef, "signature") !== undefined
+                ? { signature: readStrProp(fnRef, "signature") }
+                : {}),
+              ...(readBoolProp(fnRef, "isGlobal") !== undefined
+                ? { isGlobal: readBoolProp(fnRef, "isGlobal") }
+                : {}),
+              ...(toSchemaFieldList(Reflect.get(fnRef, "inputSchema"))
+                ? { inputSchema: toSchemaFieldList(Reflect.get(fnRef, "inputSchema")) }
+                : {}),
+              ...(toSchemaFieldList(Reflect.get(fnRef, "returnSchema"))
+                ? { returnSchema: toSchemaFieldList(Reflect.get(fnRef, "returnSchema")) }
+                : {}),
+            },
+          }
+        : {}),
+      ...(toTransformBindings(raw.transformBindings)
+        ? { transformBindings: toTransformBindings(raw.transformBindings) }
+        : {}),
+      ...(raw.responseSource ? { responseSource: raw.responseSource } : {}),
+      ...(typeof raw.browserStorageNodeId === "string"
+        ? { browserStorageNodeId: raw.browserStorageNodeId }
+        : {}),
+      ...(raw.storageEngine === "localStorage" || raw.storageEngine === "sessionStorage"
+        ? { storageEngine: raw.storageEngine }
+        : {}),
+      ...(raw.storageOperation === "set" ||
+      raw.storageOperation === "remove" ||
+      raw.storageOperation === "clear" ||
+      raw.storageOperation === "toggle" ||
+      raw.storageOperation === "append"
+        ? { storageOperation: raw.storageOperation }
+        : {}),
+      ...(typeof raw.storageKey === "string" ? { storageKey: raw.storageKey } : {}),
+      ...(storageValSrc ? { storageValueSource: storageValSrc } : {}),
+      ...(raw.authOperation ? { authOperation: raw.authOperation } : {}),
+      ...(typeof raw.authProvider === "string" ? { authProvider: raw.authProvider } : {}),
+      ...(authEmailSrc ? { authEmailSource: authEmailSrc } : {}),
+      ...(authPasswordSrc ? { authPasswordSource: authPasswordSrc } : {}),
+      ...(authNameSrc ? { authNameSource: authNameSrc } : {}),
+      ...(authOrgIdSrc ? { authOrgIdSource: authOrgIdSrc } : {}),
+      ...(typeof raw.authCallbackUrl === "string" ? { authCallbackUrl: raw.authCallbackUrl } : {}),
+      ...(typeof raw.authOutputVariable === "string"
+        ? { authOutputVariable: raw.authOutputVariable }
+        : {}),
+      ...(typeof raw.enableOnExecuting === "boolean"
+        ? { enableOnExecuting: raw.enableOnExecuting }
+        : {}),
+      ...(Array.isArray(raw.onExecutingSteps)
+        ? { onExecutingSteps: toFrontendActionStepDraftList(raw.onExecutingSteps) }
+        : {}),
+      ...(typeof raw.enableOnSuccess === "boolean"
+        ? { enableOnSuccess: raw.enableOnSuccess }
+        : {}),
+      ...(Array.isArray(raw.onSuccessSteps)
+        ? { onSuccessSteps: toFrontendActionStepDraftList(raw.onSuccessSteps) }
+        : {}),
+      ...(typeof raw.enableOnError === "boolean" ? { enableOnError: raw.enableOnError } : {}),
+      ...(Array.isArray(raw.onErrorSteps)
+        ? { onErrorSteps: toFrontendActionStepDraftList(raw.onErrorSteps) }
+        : {}),
+      ...(typeof raw.websocketNodeId === "string" ? { websocketNodeId: raw.websocketNodeId } : {}),
+      ...(typeof raw.websocketEmitterId === "string"
+        ? { websocketEmitterId: raw.websocketEmitterId }
+        : {}),
+      ...(typeof raw.websocketEmitterName === "string"
+        ? { websocketEmitterName: raw.websocketEmitterName }
+        : {}),
+      ...(toTransformBindings(raw.websocketBindings)
+        ? { websocketBindings: toTransformBindings(raw.websocketBindings) }
+        : {}),
+      ...(typeof raw.webrtcNodeId === "string" ? { webrtcNodeId: raw.webrtcNodeId } : {}),
+      ...(typeof raw.webrtcEmitterId === "string" ? { webrtcEmitterId: raw.webrtcEmitterId } : {}),
+      ...(typeof raw.webrtcEmitterName === "string"
+        ? { webrtcEmitterName: raw.webrtcEmitterName }
+        : {}),
+      ...(toTransformBindings(raw.webrtcBindings)
+        ? { webrtcBindings: toTransformBindings(raw.webrtcBindings) }
+        : {}),
+      ...(raw.variableOperation === "declare" || raw.variableOperation === "mutate"
+        ? { variableOperation: raw.variableOperation }
+        : {}),
+      ...(raw.declarationKind === "const" || raw.declarationKind === "let"
+        ? { declarationKind: raw.declarationKind }
+        : {}),
+      ...(raw.variableOperator === "=" ||
+      raw.variableOperator === "+=" ||
+      raw.variableOperator === "-=" ||
+      raw.variableOperator === "push"
+        ? { variableOperator: raw.variableOperator }
+        : {}),
+      ...(typeof raw.variableDataType === "string"
+        ? { variableDataType: raw.variableDataType }
+        : {}),
+      ...(raw.variableMutationKind === "variable" ||
+      raw.variableMutationKind === "property" ||
+      raw.variableMutationKind === "array_push"
+        ? { variableMutationKind: raw.variableMutationKind }
+        : {}),
+      ...(typeof raw.variablePropertyPath === "string"
+        ? { variablePropertyPath: raw.variablePropertyPath }
+        : {}),
+      ...(varSrc ? { variableSource: varSrc } : {}),
+      ...(raw.loopKind === "for_each" || raw.loopKind === "while" || raw.loopKind === "for"
+        ? { loopKind: raw.loopKind }
+        : {}),
+      ...(loopSrc ? { loopSource: loopSrc } : {}),
+      ...(typeof raw.iteratorVariable === "string"
+        ? { iteratorVariable: raw.iteratorVariable }
+        : {}),
+      ...(typeof raw.loopConditionExpr === "string"
+        ? { loopConditionExpr: raw.loopConditionExpr }
+        : {}),
+      ...(typeof raw.loopForStart === "number" ? { loopForStart: raw.loopForStart } : {}),
+      ...(typeof raw.loopForEnd === "number" ? { loopForEnd: raw.loopForEnd } : {}),
+      ...(typeof raw.loopForStep === "number" ? { loopForStep: raw.loopForStep } : {}),
+      ...(typeof raw.loopMaxIterations === "number"
+        ? { loopMaxIterations: raw.loopMaxIterations }
+        : {}),
+      ...(Array.isArray(raw.loopSteps)
+        ? { loopSteps: toFrontendActionStepDraftList(raw.loopSteps) }
+        : {}),
+      ...(Array.isArray(raw.trySteps)
+        ? { trySteps: toFrontendActionStepDraftList(raw.trySteps) }
+        : {}),
+      ...(Array.isArray(raw.catchSteps)
+        ? { catchSteps: toFrontendActionStepDraftList(raw.catchSteps) }
+        : {}),
+      ...(typeof raw.catchErrorVariable === "string"
+        ? { catchErrorVariable: raw.catchErrorVariable }
+        : {}),
+      ...(raw.failureMode === "all" || raw.failureMode === "allSettled"
+        ? { failureMode: raw.failureMode }
+        : {}),
+      ...(Array.isArray(raw.parallelBranches)
+        ? {
+            parallelBranches: raw.parallelBranches.map((b) => ({
+              id: b.id,
+              label: b.label,
+              steps: toFrontendActionStepDraftList(b.steps) ?? [],
+            })),
+          }
+        : {}),
+      ...(typeof raw.hookNodeId === "string" ? { hookNodeId: raw.hookNodeId } : {}),
+      ...(typeof raw.hookId === "string" ? { hookId: raw.hookId } : {}),
+      ...(typeof raw.hookName === "string" ? { hookName: raw.hookName } : {}),
+      ...(raw.hookScope === "app" || raw.hookScope === "zone"
+        ? { hookScope: raw.hookScope }
+        : {}),
+      ...(typeof raw.hookType === "string" ? { hookType: raw.hookType } : {}),
+      ...(raw.hookCallMode === "setter" ||
+      raw.hookCallMode === "dispatch" ||
+      raw.hookCallMode === "call"
+        ? { hookCallMode: raw.hookCallMode }
+        : {}),
+      ...(typeof raw.hookSetterName === "string" ? { hookSetterName: raw.hookSetterName } : {}),
+      ...(typeof raw.hookActionName === "string" ? { hookActionName: raw.hookActionName } : {}),
+      ...(hookValSrc ? { hookValueSource: hookValSrc } : {}),
+      ...(toTransformBindings(raw.hookBindings)
+        ? { hookBindings: toTransformBindings(raw.hookBindings) }
+        : {}),
+      ...(typeof raw.defineHookType === "string" ? { defineHookType: raw.defineHookType } : {}),
+      ...(typeof raw.defineHookVarName === "string"
+        ? { defineHookVarName: raw.defineHookVarName }
+        : {}),
+      ...(typeof raw.defineHookSetterName === "string"
+        ? { defineHookSetterName: raw.defineHookSetterName }
+        : {}),
+      ...(typeof raw.defineHookValueType === "string"
+        ? { defineHookValueType: raw.defineHookValueType }
+        : {}),
+      ...(typeof raw.defineHookInitialValue === "string"
+        ? { defineHookInitialValue: raw.defineHookInitialValue }
+        : {}),
+      ...(Array.isArray(raw.defineHookDeps) ? { defineHookDeps: raw.defineHookDeps } : {}),
+      ...(typeof raw.defineHookCode === "string" ? { defineHookCode: raw.defineHookCode } : {}),
+      ...(retValSrc ? { returnValueSource: retValSrc } : {}),
+    };
+    return step;
+  });
 }
 
 /**
@@ -167,7 +724,10 @@ export function buildNormalizedHookItem(
   });
 
   const effectTrigger = input.effectTrigger ?? existingHook?.effectTrigger;
-  const actionSteps = input.actionSteps ?? existingHook?.actionSteps;
+  const actionSteps =
+    input.actionSteps !== undefined
+      ? toFrontendActionStepDraftList(input.actionSteps)
+      : existingHook?.actionSteps;
   const effectiveLogicMode =
     rawLogicMode ??
     (Array.isArray(actionSteps) && actionSteps.length > 0 && !input.code && !input.prompt
@@ -177,7 +737,10 @@ export function buildNormalizedHookItem(
   const cleanupMode = input.cleanupMode ?? existingHook?.cleanupMode;
   const cleanupPrompt = input.cleanupPrompt ?? existingHook?.cleanupPrompt;
   const cleanupCode = input.cleanupCode ?? existingHook?.cleanupCode;
-  const cleanupSteps = input.cleanupSteps ?? existingHook?.cleanupSteps;
+  const cleanupSteps =
+    input.cleanupSteps !== undefined
+      ? toFrontendActionStepDraftList(input.cleanupSteps)
+      : existingHook?.cleanupSteps;
 
   if (Array.isArray(actionSteps)) {
     const stepValidation = validateHookActionSteps(hookType, actionSteps);

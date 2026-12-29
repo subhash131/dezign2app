@@ -258,10 +258,7 @@ export function getPriorStepOutputFields(
   priorStep: PipelineStepLike,
   nodes: readonly NodeLike[],
 ): string[] {
-  const declared = getPriorStepDeclaredOutputPaths(
-    priorStep as unknown as PipelineStepDraft,
-    nodes,
-  );
+  const declared = getPriorStepDeclaredOutputPaths(priorStep, nodes);
   return declared.paths.map((p) => p.path);
 }
 

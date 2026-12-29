@@ -17,6 +17,7 @@ export {
   convexPatchNodeData,
   convexRemoveEdge,
   convexRemoveNode,
+  convexSyncLangGraphStudio,
   convexUpsertEdge,
   convexUpsertEndpoint,
   convexUpsertEvent,

@@ -542,7 +542,7 @@ export async function executePostgresLiveOperation(
     // 2. Plan and execute query
     const { rawSql, params } = planPostgresQuery(opts.operation, opts.args, tableName);
 
-    const queryRes = await client.query(rawSql, params as any[]);
+    const queryRes = await client.query(rawSql, params);
     const durationMs = Math.round((performance.now() - start) * 10) / 10;
 
     const kind = opts.operation.kind || "";

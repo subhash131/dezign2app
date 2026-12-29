@@ -17,8 +17,8 @@ import {
 } from "@workspace/canvas/constants";
 import { Badge } from "@workspace/ui/components/badge";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { NodeHeader } from "../graph-nodes/common";
-import { NodeEnvVarsSection } from "../graph-nodes/nodes/ai-security/ExternalEnvVarsDrawer";
+import { NodeHeader } from "../architecture-nodes/common";
+import { NodeEnvVarsSection } from "../architecture-nodes/nodes/ai-security/ExternalEnvVarsDrawer";
 
 export const REDIS_COLOR_PRESETS = [
   { name: "Crimson", hex: "#ef4444" },

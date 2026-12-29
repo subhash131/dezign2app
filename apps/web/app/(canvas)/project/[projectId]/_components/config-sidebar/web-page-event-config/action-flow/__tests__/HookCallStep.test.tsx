@@ -8,7 +8,15 @@ import type { BackendNode } from "@workspace/canvas";
 import type { FrontendActionStepDraft } from "../types";
 
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children, value, onValueChange }: any) => (
+  Select: ({
+    children,
+    value,
+    onValueChange,
+  }: {
+    children?: React.ReactNode;
+    value?: string;
+    onValueChange?: (val: string) => void;
+  }) => (
     <select
       data-testid="mock-select"
       value={value}
@@ -17,10 +25,14 @@ vi.mock("@workspace/ui/components/select", () => ({
       {children}
     </select>
   ),
-  SelectTrigger: ({ children }: any) => <>{children}</>,
-  SelectValue: ({ placeholder }: any) => <option value="">{placeholder}</option>,
-  SelectContent: ({ children }: any) => <>{children}</>,
-  SelectItem: ({ children, value }: any) => <option value={value}>{children}</option>,
+  SelectTrigger: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  SelectValue: ({ placeholder }: { placeholder?: string }) => (
+    <option value="">{placeholder}</option>
+  ),
+  SelectContent: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  SelectItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
+    <option value={value}>{children}</option>
+  ),
 }));
 
 describe("HookCallStep", () => {
@@ -198,7 +210,8 @@ describe("HookCallStep", () => {
           hookName: "email",
           hookCallMode: "setter",
           hookSetterName: "setEmail",
-          hookValueSource: { kind: "user_input", fieldName: undefined as unknown as string },
+          // @ts-expect-error -- intentionally testing runtime fallback when fieldName is undefined
+          hookValueSource: { kind: "user_input", fieldName: undefined },
         },
         nodes,
         [],

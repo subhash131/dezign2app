@@ -73,7 +73,13 @@ function extractKafkaTopicSchemaArgs(
 
   if (endpoint?.publishedEvents) {
     endpoint.publishedEvents.forEach((pe) => {
-      if (pe) allResources.push(pe as any);
+      if (pe) {
+        allResources.push({
+          id: pe.id,
+          name: pe.name,
+          payloadSchema: pe.payloadSchema,
+        });
+      }
     });
   }
 

@@ -79,11 +79,11 @@ export interface WebRtcSectionDescriptor<
   _itemType?: TItem;
 }
 
-export interface NodeLike {
+export interface NodeLike<TData = Record<string, unknown>> {
   id: string;
   type?: string;
   position?: { x: number; y: number };
-  data?: Record<string, unknown>;
+  data?: TData;
 }
 
 export interface EdgeLike {

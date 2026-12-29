@@ -136,7 +136,7 @@ export type ValidationResult =
       rulesVersion: number;
     };
 
-export type BackendCanvasView = "graph" | "sequence" | "schema";
+export type BackendCanvasView = "architecture" | "sequence" | "schema";
 
 export type ArchitectureMetadata = {
   createdAt?: number;

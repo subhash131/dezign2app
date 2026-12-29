@@ -3,27 +3,51 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { LangGraphInvokeStepSection } from "../LangGraphInvokeStepSection";
 import { PipelineStepDraft, AvailableSource, AvailablePath } from "../types";
-import { BackendNode, PipelineStep } from "@workspace/canvas/types";
+import {
+  BackendNode,
+  CanvasNode,
+  EndpointWithNode,
+  PipelineStep,
+  PipelineStepInputBinding,
+  RealtimeConnection,
+} from "@workspace/canvas/types";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { resolveLangGraphStepPaths } from "../source-paths/step-resolvers/resolveLangGraphStep";
 import { resolveRealtimePayloadPaths } from "../../web-page-realtime-config/resolveRealtimePayloadPaths";
 
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children, value, onValueChange }: any) => (
+  Select: ({
+    children,
+    value,
+  }: {
+    children?: React.ReactNode;
+    value?: string;
+    onValueChange?: (val: string) => void;
+  }) => (
     <div data-testid="mock-select" data-value={value}>
       {children}
     </div>
   ),
-  SelectTrigger: ({ children, className }: any) => (
+  SelectTrigger: ({
+    children,
+    className,
+  }: {
+    children?: React.ReactNode;
+    className?: string;
+  }) => (
     <button role="combobox" className={className}>
       {children}
     </button>
   ),
-  SelectValue: ({ placeholder, children }: any) => (
-    <span>{children || placeholder}</span>
-  ),
-  SelectContent: ({ children }: any) => <div>{children}</div>,
-  SelectItem: ({ children, value }: any) => (
+  SelectValue: ({
+    placeholder,
+    children,
+  }: {
+    placeholder?: string;
+    children?: React.ReactNode;
+  }) => <span>{children || placeholder}</span>,
+  SelectContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
     <div data-testid="mock-select-item" data-value={value}>
       {children}
     </div>
@@ -31,7 +55,13 @@ vi.mock("@workspace/ui/components/select", () => ({
 }));
 
 vi.mock("@workspace/ui/components/switch", () => ({
-  Switch: ({ checked, onCheckedChange }: any) => (
+  Switch: ({
+    checked,
+    onCheckedChange,
+  }: {
+    checked?: boolean;
+    onCheckedChange?: (checked: boolean) => void;
+  }) => (
     <input
       type="checkbox"
       data-testid="switch"
@@ -42,7 +72,13 @@ vi.mock("@workspace/ui/components/switch", () => ({
 }));
 
 vi.mock("../BindingSourceEditor", () => ({
-  BindingSourceEditor: ({ binding, onChange }: any) => (
+  BindingSourceEditor: ({
+    binding,
+    onChange,
+  }: {
+    binding: PipelineStepInputBinding;
+    onChange: (next: PipelineStepInputBinding) => void;
+  }) => (
     <div data-testid={`mock-binding-editor-${binding.argName}`}>
       <button
         onClick={() =>
@@ -173,7 +209,7 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
     expect(handleChange).toHaveBeenCalledTimes(1);
     const updatedStep = handleChange.mock.calls[0]![0]!;
     expect(updatedStep.langGraphStateMapping.current_message).toBeDefined();
-    expect(updatedStep.inputBindings.some((b: any) => b.argName === "current_message")).toBe(true);
+    expect(updatedStep.inputBindings.some((b: PipelineStepInputBinding) => b.argName === "current_message")).toBe(true);
   });
 
   it("shows empty state when no channels are mapped and allows auto-mapping", () => {
@@ -283,7 +319,7 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
       },
     };
 
-    const endpointWithoutThreadId = {
+    const endpointWithoutThreadId: EndpointWithNode = {
       id: "ep-1",
       name: "/api/chat",
       type: "POST",
@@ -294,7 +330,7 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
           { id: "f1", name: "message", key: "message", type: "string", required: true },
         ],
       },
-    } as any;
+    };
 
     const step: PipelineStep = {
       id: "step-agent-mem-2",
@@ -418,7 +454,7 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
     expect(handleChange).toHaveBeenCalled();
     const updated = handleChange.mock.calls[0]![0]!;
     expect(updated.langGraphStateMapping.thread_id).toBeUndefined();
-    expect(updated.inputBindings.some((b: any) => b.argName === "thread_id")).toBe(false);
+    expect(updated.inputBindings.some((b: PipelineStepInputBinding) => b.argName === "thread_id")).toBe(false);
     expect(updated.langGraphThreadIdSource).toBe("params.id");
   });
 
@@ -471,7 +507,7 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
 
     const updatedStep = handleChange.mock.calls[handleChange.mock.calls.length - 1]![0]!;
     expect(updatedStep.langGraphStateMapping.thread_id).toBeUndefined();
-    expect(updatedStep.inputBindings.some((b: any) => b.argName === "thread_id")).toBe(false);
+    expect(updatedStep.inputBindings.some((b: PipelineStepInputBinding) => b.argName === "thread_id")).toBe(false);
   });
 
   it("toggles track token usage switch and updates step draft", () => {
@@ -568,7 +604,7 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
   });
 
   it("resolves realtime stream event paths including stream lifecycle, tool calls, and usage", () => {
-    const lgStep: any = {
+    const lgStep: PipelineStepDraft = {
       id: "step-lg-stream",
       type: "langgraph_invoke",
       name: "Invoke Stream Agent",
@@ -580,7 +616,7 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
       langGraphTrackTokenUsage: true,
     };
 
-    const conn: any = {
+    const conn: RealtimeConnection = {
       id: "conn-lg",
       protocol: "SSE",
       eventName: "message",
@@ -641,6 +677,7 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
           {
             id: "child-agent-1",
             type: "langgraph_agent",
+            position: { x: 0, y: 0 },
             data: {
               name: "classifierAgent",
               label: "Classifier Agent",
@@ -657,7 +694,7 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
                 }),
               },
             },
-          } as any,
+          } satisfies CanvasNode,
         ],
       },
     };
@@ -753,8 +790,9 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
     };
 
     // Endpoint has body.thread_id, but step maps thread_id to params.threadId (missing) and message to body.message (missing)
-    const mismatchedEndpoint = {
+    const mismatchedEndpoint: EndpointWithNode = {
       id: "ep-mismatch",
+      nodeId: "srv-1",
       name: "/api/consult",
       type: "POST",
       pathParams: [],
@@ -764,7 +802,7 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
           { id: "f1", name: "thread_id", key: "thread_id", type: "string", required: false },
         ],
       },
-    } as any;
+    };
 
     const step: PipelineStepDraft = {
       id: "step-mismatch",

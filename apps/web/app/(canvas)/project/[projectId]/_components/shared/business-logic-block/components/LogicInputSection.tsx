@@ -2,7 +2,7 @@ import React, { useState, useMemo } from "react";
 import { Info, Code2, FileCode, Copy, Check, RotateCcw } from "lucide-react";
 import { Label } from "@workspace/ui/components/label";
 import { Button } from "@workspace/ui/components/button";
-import { LocalTextarea } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalTextarea } from "../../../backend-nodes/architecture-nodes/shared";
 import { LogicMode, ConnectedDbItem } from "../types";
 import { toPascalCase, toVarName } from "../utils";
 import { formatPackageImportStatement } from "@/lib/utils/packageExportsRegistry";

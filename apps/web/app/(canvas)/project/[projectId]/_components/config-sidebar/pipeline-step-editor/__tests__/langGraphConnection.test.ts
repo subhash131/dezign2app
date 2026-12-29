@@ -131,6 +131,7 @@ describe("pipeline-step-editor: LangGraph Node and Edge Synchronization", () => 
     const edges = [
       {
         id: "edge-1",
+        type: "connection" as const,
         source: serviceNodeId,
         target: langGraphNodeId,
         sourceHandle: `endpoint-out-${endpointId}`,
@@ -143,7 +144,7 @@ describe("pipeline-step-editor: LangGraph Node and Edge Synchronization", () => 
       endpointId,
       serviceNodeId,
       [serviceNode, langGraphNode],
-      edges as any,
+      edges,
     );
 
     expect(connected).toHaveLength(1);

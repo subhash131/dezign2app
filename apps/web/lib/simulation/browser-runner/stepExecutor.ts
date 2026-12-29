@@ -1,8 +1,11 @@
 import type {
   StepNodeData,
-  ToolNodeData,
 } from "@workspace/canvas";
-import { evaluateRouterBranch, resolveRouterFieldValue } from "../langgraph";
+import {
+  evaluateRouterBranch,
+  resolveConnectedToolsForNode,
+  resolveRouterFieldValue,
+} from "../langgraph";
 import { formatStreamingBatch, type StreamBatchItem } from "../streamFormatter";
 import { callBrowserLLM } from "./llm";
 import {
@@ -176,11 +179,9 @@ export async function executeBrowserStepNode(
 
   // ─── B2: Tool Node Step ───────────────────────────────────────────────────
   else if (stepData.stepType === "tool_node") {
-    const toolEdge = edges.find(
-      (e) => e.target === node.id && e.targetHandle === "tool_in",
-    );
-    const toolNode = toolEdge ? nodes.find((n) => n.id === toolEdge.source) : null;
-    const toolData = toolNode?.data as ToolNodeData | undefined;
+    const resolvedTools = resolveConnectedToolsForNode(node.id, nodes, edges);
+    const toolNode = resolvedTools.find((t) => t.node)?.node || null;
+    const toolData = toolNode?.data;
 
     if (!toolData) {
       throw new Error(

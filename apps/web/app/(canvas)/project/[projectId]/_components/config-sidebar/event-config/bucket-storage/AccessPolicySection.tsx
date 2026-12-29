@@ -10,7 +10,7 @@ import { Switch } from "@workspace/ui/components/switch";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import { Shield, Check, Clock, RefreshCw, Loader2, CheckCircle2, XCircle } from "lucide-react";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import { BucketStorageSectionProps } from "./types";
 import { ACCESS_POLICIES, OPERATIONS, PRESET_EXPIRATIONS } from "./constants";
 import {

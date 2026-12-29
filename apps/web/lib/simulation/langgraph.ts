@@ -1,6 +1,94 @@
-import type { BackendNode, SimulationTestCase } from "@/types/canvas";
+import type {
+  BackendNode,
+  LangGraphCanvasEdge,
+  LangGraphCanvasNode,
+  SimulationTestCase,
+  ToolNode,
+} from "@workspace/canvas";
+import { getToolRefIds } from "@workspace/canvas/constants";
 import type { SimulationTestCaseResult, SimulationTraceEntry } from "./types";
 import { clone, getPath } from "./utils";
+
+/**
+ * Resolves connected tools for a LangGraph node, expanding any `langgraph_tool_ref`
+ * nodes into all master `langgraph_tool` definitions referenced in their tool list.
+ */
+export function resolveConnectedToolsForNode(
+  nodeId: string,
+  nodes: readonly (LangGraphCanvasNode | BackendNode)[],
+  edges: readonly LangGraphCanvasEdge[],
+  fallbackTools?: unknown[],
+): Array<{ id: string; name: string; source?: string; node?: ToolNode }> {
+  const result: Array<{ id: string; name: string; source?: string; node?: ToolNode }> = [];
+  const seenIds = new Set<string>();
+
+  const pushToolId = (rawId: string, fallbackName?: string) => {
+    const candidate = nodes.find((n) => n.id === rawId);
+    if (candidate?.type === "langgraph_tool_ref") {
+      const refData = candidate.data as { toolRefs?: string[]; toolRef?: string };
+      for (const masterId of getToolRefIds(refData)) {
+        if (seenIds.has(masterId)) continue;
+        seenIds.add(masterId);
+        const master = nodes.find(
+          (n): n is ToolNode => n.id === masterId && n.type === "langgraph_tool",
+        );
+        result.push({
+          id: masterId,
+          name: master?.data?.name || master?.data?.label || masterId,
+          source: master?.data?.source,
+          node: master,
+        });
+      }
+      return;
+    }
+
+    if (seenIds.has(rawId)) return;
+    seenIds.add(rawId);
+    if (candidate?.type === "langgraph_tool") {
+      result.push({
+        id: candidate.id,
+        name: candidate.data?.name || candidate.data?.label || "Tool",
+        source: candidate.data?.source,
+        node: candidate,
+      });
+    } else {
+      result.push({
+        id: rawId,
+        name: fallbackName || "Tool",
+      });
+    }
+  };
+
+  const toolEdges = edges.filter(
+    (e) =>
+      e.target === nodeId &&
+      (e.targetHandle === "tool_in" ||
+        e.targetHandle === "tools_in" ||
+        e.targetHandle?.includes("tool")),
+  );
+  for (const edge of toolEdges) {
+    pushToolId(edge.source);
+  }
+
+  if (Array.isArray(fallbackTools)) {
+    for (const item of fallbackTools) {
+      const tName =
+        typeof item === "string"
+          ? item
+          : (item as { name?: string; id?: string })?.name ||
+            (item as { name?: string; id?: string })?.id;
+      const tId =
+        typeof item === "string"
+          ? item
+          : (item as { name?: string; id?: string })?.id || tName;
+      if (tId) {
+        pushToolId(tId, tName);
+      }
+    }
+  }
+
+  return result;
+}
 
 export function resolveRouterFieldValue(
   field: string,

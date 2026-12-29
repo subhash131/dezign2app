@@ -51,7 +51,7 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { TypeCombobox } from "../TypeCombobox";
-import { LocalInput, LocalTextarea } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput, LocalTextarea } from "../../backend-nodes/architecture-nodes/shared";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   getSuggestedReducerCodeForChannelType,
@@ -64,8 +64,8 @@ import {
   getAvailableCustomTypes,
   resolveCustomType,
   extractFieldsFromCustomType,
-} from "../../backend-nodes/graph-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
-import { getSupportedActionsForType } from "../../backend-nodes/graph-nodes/nodes/frontend/StateStoreNode";
+} from "../../backend-nodes/architecture-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
+import { getSupportedActionsForType } from "../../backend-nodes/architecture-nodes/nodes/frontend/StateStoreNode";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 
 export const STRING_REDUCER_PRESETS = {

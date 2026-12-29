@@ -17,13 +17,22 @@ import type {
 } from "./services/dbRunner";
 import type { UpdaterState } from "./services/updater";
 import type { EngineUpdateState } from "./services/engineUpdater";
+import type { CompiledFile } from "./services/fileWriter";
 
 // ─────────────────────────────────────────────
 //  Types
 // ─────────────────────────────────────────────
-export interface CompiledFile {
-  filename: string;
-  content: string;
+export interface FileTreeNode {
+  name: string;
+  path: string;
+  isFolder: boolean;
+  children?: FileTreeNode[];
+}
+
+export interface SeedTestUsersPayload {
+  engine?: string;
+  connection?: object;
+  personas?: ReadonlyArray<object>;
 }
 
 export interface ElectronAPI {
@@ -56,7 +65,7 @@ export interface ElectronAPI {
       outputDir: string
     ): Promise<{
       success: boolean;
-      tree: Array<{ name: string; path: string; isFolder: boolean; children?: Array<any> }>;
+      tree: FileTreeNode[];
       totalFiles: number;
       path: string;
     }>;
@@ -135,7 +144,7 @@ export interface ElectronAPI {
     dropTable(payload: DropDbTablePayload): Promise<DropDbTableResult>;
     renameTable(payload: RenameDbTablePayload): Promise<RenameDbTableResult>;
     renameColumn(payload: RenameDbColumnPayload): Promise<RenameDbColumnResult>;
-    seedTestUsers(payload: any): Promise<{ success: boolean; insertedRecords: number; statements: string[]; error?: string }>;
+    seedTestUsers(payload: SeedTestUsersPayload): Promise<{ success: boolean; insertedRecords: number; statements: string[]; error?: string }>;
   };
 
   /** Background auto-updater service */
@@ -284,7 +293,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.invoke("db:rename-table", payload),
     renameColumn: (payload: RenameDbColumnPayload) =>
       ipcRenderer.invoke("db:rename-column", payload),
-    seedTestUsers: (payload: any) =>
+    seedTestUsers: (payload: SeedTestUsersPayload) =>
       ipcRenderer.invoke("db:seed-test-users", payload),
   },
 

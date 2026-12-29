@@ -9,7 +9,7 @@ import {
   HANDLE_LLM_IN,
   NODE_ID_START,
   NODE_ID_END,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/constants";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 import type { LangGraphNodePipelineStep } from "@workspace/canvas";
 
 describe("compileLangGraph Agent Pipeline Steps", () => {

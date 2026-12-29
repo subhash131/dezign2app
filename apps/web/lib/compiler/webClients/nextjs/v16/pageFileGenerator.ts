@@ -1451,20 +1451,29 @@ export function generatePageAndComponentFiles({
               : undefined) ||
             rawBuckets[0];
 
+          const storageExtra = storageNode.data as
+            | (typeof storageNode.data & {
+                maxFileSizeMb?: number | string;
+                maxFileSize?: number | string;
+                uploadMaxFileSizeMb?: number | string;
+                acceptedMimeTypes?: string | string[];
+                uploadAcceptedMimeTypes?: string | string[];
+              })
+            | undefined;
           const rawSize =
             matchedBucket?.maxFileSizeMb ??
             matchedBucket?.maxFileSize ??
-            (storageNode.data as any)?.maxFileSizeMb ??
-            (storageNode.data as any)?.maxFileSize ??
-            (storageNode.data as any)?.uploadMaxFileSizeMb ??
+            storageExtra?.maxFileSizeMb ??
+            storageExtra?.maxFileSize ??
+            storageExtra?.uploadMaxFileSizeMb ??
             10;
           const maxSizeMb = parseSizeMb(rawSize);
 
           const rawMimes =
             matchedBucket?.acceptedMimeTypes ??
             matchedBucket?.allowedExtensions ??
-            (storageNode.data as any)?.acceptedMimeTypes ??
-            (storageNode.data as any)?.uploadAcceptedMimeTypes ??
+            storageExtra?.acceptedMimeTypes ??
+            storageExtra?.uploadAcceptedMimeTypes ??
             [];
 
           const acceptedMimeTypes = Array.isArray(rawMimes)
@@ -1519,7 +1528,7 @@ export function generatePageAndComponentFiles({
         }
 
         // 2. Action storageOperationBinding (e.g. from canvas connection)
-        const storageBinding = (evt as any)?.storageOperationBinding;
+        const storageBinding = evt?.storageOperationBinding;
         if (!storageConfig && storageBinding) {
           const sNodeId = storageBinding.storageNodeId || storageBinding.refNodeId;
           const sNode = allNodes.find((n) => n.id === sNodeId);

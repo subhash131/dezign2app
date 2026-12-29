@@ -22,6 +22,7 @@ import { buildFileTree, getParentPaths } from "../_components/compiler";
 import { useTestUsersStore } from "../_components/test-users/useTestUsersStore";
 import { useBackendSync } from "../_components/hooks/useBackendSync";
 import { useStudioMergedNodes } from "../_components/hooks/useStudioMergedNodes";
+import { useLangGraphMergedNodes } from "../_components/hooks/useLangGraphMergedNodes";
 import { useTerminalWorkspace } from "../_components/terminal/hooks/useTerminalWorkspace";
 import { useStoreHydration } from "./_lib/useStoreHydration";
 import { useMonacoEditor } from "./_lib/useMonacoEditor";
@@ -45,7 +46,7 @@ export default function CompilerPage({
   const { projectId } = React.use(params);
 
   // Flush canvas store changes to DB
-  useBackendSync(projectId, "graph");
+  useBackendSync(projectId, "all");
 
   // Output directory workspace persistence (for desktop PTY / local sync)
   const { outputDir } = useTerminalWorkspace(projectId);
@@ -66,6 +67,7 @@ export default function CompilerPage({
   });
   const canvasElements = useQuery(api.canvas.getBackendElements, {
     projectId: projectId as Id<"projects">,
+    view: "all",
   });
 
   // Hydrate Zustand store from Convex on direct URL open / hard refresh
@@ -78,7 +80,8 @@ export default function CompilerPage({
     return raw.toLowerCase().endsWith("monorepo") ? raw : `${raw} Monorepo`;
   }, [projectName]);
 
-  const mergedNodes = useStudioMergedNodes(projectId, nodes);
+  const studioMergedNodes = useStudioMergedNodes(projectId, nodes);
+  const mergedNodes = useLangGraphMergedNodes(projectId, studioMergedNodes);
 
   const monorepoResult: CompiledMonorepoResult = useMemo(
     () => compileMonorepo(mergedNodes, endpoints, events, edges, testCases, formattedProjectName, personas),

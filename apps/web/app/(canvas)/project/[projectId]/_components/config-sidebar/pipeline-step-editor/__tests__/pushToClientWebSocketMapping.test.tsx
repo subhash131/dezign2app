@@ -16,8 +16,8 @@ vi.mock("@workspace/ui/components/popover", () => {
     },
     PopoverTrigger: ({ children }: { children?: React.ReactNode }) => {
       const { open, setOpen } = React.useContext(Ctx);
-      if (React.isValidElement(children)) {
-        return React.cloneElement(children as React.ReactElement<any>, {
+      if (React.isValidElement<{ onClick?: () => void }>(children)) {
+        return React.cloneElement(children, {
           onClick: () => setOpen(!open),
         });
       }
@@ -31,14 +31,40 @@ vi.mock("@workspace/ui/components/popover", () => {
 });
 
 vi.mock("@workspace/ui/components/combobox", () => {
-  const Ctx = React.createContext<any>(null);
+  interface MockComboboxItem {
+    label?: string;
+    value?: string;
+    items?: MockComboboxItem[];
+  }
+  interface MockComboboxCtx {
+    items: MockComboboxItem[];
+    value?: MockComboboxItem | null;
+    onValueChange?: (val: MockComboboxItem) => void;
+  }
+  const Ctx = React.createContext<MockComboboxCtx>({ items: [] });
   return {
-    Combobox: ({ items = [], value, onValueChange, children }: any) => (
+    Combobox: ({
+      items = [],
+      value,
+      onValueChange,
+      children,
+    }: {
+      items?: MockComboboxItem[];
+      value?: MockComboboxItem | null;
+      onValueChange?: (val: MockComboboxItem) => void;
+      children?: React.ReactNode;
+    }) => (
       <Ctx.Provider value={{ items, value, onValueChange }}>
         <div>{children}</div>
       </Ctx.Provider>
     ),
-    ComboboxInput: ({ placeholder, disabled }: any) => {
+    ComboboxInput: ({
+      placeholder,
+      disabled,
+    }: {
+      placeholder?: string;
+      disabled?: boolean;
+    }) => {
       const ctx = React.useContext(Ctx);
       return (
         <input
@@ -49,29 +75,61 @@ vi.mock("@workspace/ui/components/combobox", () => {
         />
       );
     },
-    ComboboxContent: ({ children }: any) => <div>{children}</div>,
+    ComboboxContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
     ComboboxEmpty: () => null,
-    ComboboxList: ({ children }: any) => {
+    ComboboxList: ({
+      children,
+    }: {
+      children?: React.ReactNode | ((item: MockComboboxItem) => React.ReactNode);
+    }) => {
       const ctx = React.useContext(Ctx);
       const items = ctx.items || [];
       if (typeof children !== "function") return <div>{children}</div>;
       if (items.length > 0 && Array.isArray(items[0]?.items)) {
-        return <div>{items.map((g: any) => <React.Fragment key={g.value || "u"}>{children(g)}</React.Fragment>)}</div>;
+        return (
+          <div>
+            {items.map((g) => (
+              <React.Fragment key={g.value || "u"}>{children(g)}</React.Fragment>
+            ))}
+          </div>
+        );
       }
-      return <div>{items.map((it: any) => children(it))}</div>;
+      return <div>{items.map((it) => children(it))}</div>;
     },
-    ComboboxGroup: ({ items = [], children }: any) => (
+    ComboboxGroup: ({
+      items = [],
+      children,
+    }: {
+      items?: MockComboboxItem[];
+      children?: React.ReactNode;
+    }) => (
       <div>
-        {React.Children.map(children, (child: any) =>
-          child?.type?.name === "ComboboxCollection" ? React.cloneElement(child, { items }) : child,
+        {React.Children.map(children, (child) =>
+          React.isValidElement<{ items?: MockComboboxItem[] }>(child) &&
+          typeof child.type === "function" &&
+          child.type.name === "ComboboxCollection"
+            ? React.cloneElement(child, { items })
+            : child,
         )}
       </div>
     ),
-    ComboboxLabel: ({ children }: any) => <div>{children}</div>,
-    ComboboxCollection: function ComboboxCollection({ items = [], children }: any) {
-      return <>{items.map((it: any) => children(it))}</>;
+    ComboboxLabel: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    ComboboxCollection: function ComboboxCollection({
+      items = [],
+      children,
+    }: {
+      items?: MockComboboxItem[];
+      children: (item: MockComboboxItem) => React.ReactNode;
+    }) {
+      return <>{items.map((it) => children(it))}</>;
     },
-    ComboboxItem: ({ value, children }: any) => {
+    ComboboxItem: ({
+      value,
+      children,
+    }: {
+      value: MockComboboxItem;
+      children?: React.ReactNode;
+    }) => {
       const ctx = React.useContext(Ctx);
       return (
         <button type="button" onClick={() => ctx.onValueChange?.(value)}>

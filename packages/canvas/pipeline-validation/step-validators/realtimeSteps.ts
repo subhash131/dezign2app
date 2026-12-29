@@ -15,10 +15,11 @@ import {
   normalizeContractType,
   resolveBindingSourceContract,
 } from "../stepOutputContract";
-import type {
-  ValidationEndpointLike,
-  ValidationNodeLike,
-  ValidationStepLike,
+import {
+  readValidationNodeData,
+  type ValidationEndpointLike,
+  type ValidationNodeLike,
+  type ValidationStepLike,
 } from "../types";
 
 interface EmitterSpec {
@@ -161,10 +162,13 @@ const WEBSOCKET_EMITTER_VALIDATION_CONFIG: RealtimeEmitterValidationConfig = {
   requiredFieldLabel: "emitter field",
   getNodeId: (s) => s.websocketNodeId || s.databaseId,
   getResourceId: (s) => s.websocketResourceId,
-  readEmitters: (node): WebSocketEmitterItem[] => [
-    ...(node.data?.emitters || []),
-    ...(node.data?.clientEmitters || []),
-  ],
+  readEmitters: (node): WebSocketEmitterItem[] => {
+    const data = readValidationNodeData(node);
+    return [
+      ...(data?.emitters || []),
+      ...(data?.clientEmitters || []),
+    ];
+  },
 };
 
 const WEBRTC_EMITTER_VALIDATION_CONFIG: RealtimeEmitterValidationConfig = {
@@ -180,13 +184,14 @@ const WEBRTC_EMITTER_VALIDATION_CONFIG: RealtimeEmitterValidationConfig = {
   getNodeId: (s) => s.webrtcNodeId || s.databaseId,
   getResourceId: (s) => s.webrtcResourceId,
   readEmitters: (node): WebRtcEmitterItem[] => {
-    const rtcEmitters: WebRtcEmitterItem[] = Array.isArray(node.data?.rtcEmitters)
-      ? node.data.rtcEmitters
+    const data = readValidationNodeData(node);
+    const rtcEmitters: WebRtcEmitterItem[] = Array.isArray(data?.rtcEmitters)
+      ? data.rtcEmitters
       : [];
     const rtcClientEmitters: WebRtcEmitterItem[] = Array.isArray(
-      node.data?.rtcClientEmitters,
+      data?.rtcClientEmitters,
     )
-      ? node.data.rtcClientEmitters
+      ? data.rtcClientEmitters
       : [];
     return [...rtcEmitters, ...rtcClientEmitters];
   },

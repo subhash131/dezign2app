@@ -9,16 +9,55 @@ import React, {
 } from "react";
 import { ConvexProviderWithAuth, ConvexReactClient } from "convex/react";
 
+export interface BetterAuthClientLike {
+  useSession: () => {
+    data?: {
+      session?: {
+        activeOrganizationId?: string | null;
+        token?: string;
+        userId?: string;
+        [key: string]: unknown;
+      } | null;
+      user?: { id?: string; [key: string]: unknown } | null;
+    } | null;
+    isPending: boolean;
+  };
+  useActiveOrganization?: () => { data?: { id?: string } | null };
+  useListOrganizations?: () => { data?: Array<{ id: string }> | null };
+  organization?: {
+    setActive?: (opts: { organizationId: string }) => Promise<unknown>;
+  };
+  convex: {
+    token: (opts: {
+      fetchOptions: { throw: boolean };
+    }) => Promise<{ data?: { token?: string | null } | null }>;
+  };
+  getSession: (opts?: {
+    fetchOptions?: { headers?: Record<string, string> };
+  }) => Promise<unknown>;
+  crossDomain?: {
+    oneTimeToken?: {
+      verify?: (opts: {
+        token: string;
+      }) => Promise<{ data?: { session?: { token: string } | null } | null }>;
+    };
+  };
+  updateSession?: () => void;
+}
+
 interface ConvexBetterAuthProviderProps {
   children: React.ReactNode;
   client: ConvexReactClient;
-  authClient: any;
+  authClient: BetterAuthClientLike;
   initialToken?: string | null;
 }
 
 let initialTokenUsed = false;
 
-function useAuthFromBetterAuthWithOrg(authClient: any, initialToken?: string | null) {
+function useAuthFromBetterAuthWithOrg(
+  authClient: BetterAuthClientLike,
+  initialToken?: string | null,
+) {
   const [cachedToken, setCachedToken] = useState<string | null>(
     initialTokenUsed ? null : (initialToken ?? null),
   );
@@ -129,7 +168,7 @@ function useAuthFromBetterAuthWithOrg(authClient: any, initialToken?: string | n
 
       pendingTokenRef.current = authClient.convex
         .token({ fetchOptions: { throw: false } })
-        .then(({ data }: { data?: { token?: string } }) => {
+        .then(({ data }: { data?: { token?: string | null } | null }) => {
           const token = data?.token || null;
           setCachedToken(token);
           cachedKeyRef.current = authKey;

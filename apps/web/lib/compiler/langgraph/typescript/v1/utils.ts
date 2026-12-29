@@ -1,4 +1,4 @@
-import type { LangGraphLLMNodeData, CanvasNodeData, StepNodeData } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/types";
+import type { LangGraphLLMNodeData, CanvasNodeData, StepNodeData } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/types";
 import {
   NODE_ID_START,
   NODE_ID_END,
@@ -9,7 +9,7 @@ import {
   LANGGRAPH_CANVAS_NODE_STEP,
   LANGGRAPH_CANVAS_NODE_END,
   LANGGRAPH_CANVAS_NODE_START,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/constants";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 import type { CompileContext, NodeMeta } from "./types";
 
 export function getProviderPackage(provider?: string): string {

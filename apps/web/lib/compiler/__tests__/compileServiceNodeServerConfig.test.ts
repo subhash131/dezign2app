@@ -37,15 +37,19 @@ describe("compileServiceNode: server config section & ports handling", () => {
       type: "service",
       position: { x: 0, y: 0 },
       fractionalIndex: "a0",
-      data: {
-        label: "NestedService",
-        techStack: "express",
-        server: {
-          port: "9001",
-          cors: false,
-          rateLimit: "60/s",
+      data: Object.assign(
+        {
+          label: "NestedService",
+          techStack: "express" as const,
         },
-      } as any,
+        {
+          server: {
+            port: "9001",
+            cors: false,
+            rateLimit: "60/s",
+          },
+        },
+      ),
     };
 
     const result = compileServiceNode(serviceNodeWithServer);

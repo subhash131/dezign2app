@@ -8,7 +8,7 @@ import {
 } from "@workspace/ui/components/select";
 import { Switch } from "@workspace/ui/components/switch";
 import { Globe } from "lucide-react";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BucketStorageSectionProps } from "./types";
 import { EnvVarCombobox } from "../../EnvVarCombobox";

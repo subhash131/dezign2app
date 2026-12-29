@@ -16,7 +16,7 @@ import { generateServiceRouteTypes } from "../generators/typesGenerator/serviceR
 import { generateConfigFiles } from "../generators/configGenerator";
 import { BackendNode, BackendEdge, Endpoint } from "@workspace/canvas/types";
 import { compilePostgresDatabase } from "../databases/postgres";
-import { LANGGRAPH_POSTGRES_TABLE_DEFINITIONS } from "../../../app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/utils/checkpointerTables";
+import { LANGGRAPH_POSTGRES_TABLE_DEFINITIONS } from "../../../app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/utils/checkpointerTables";
 import { generateEventComponent } from "../webClients/nextjs/v16/eventGenerators";
 import { compileLangGraphNode } from "../compileLangGraphNode";
 

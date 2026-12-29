@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
+import {
+  BaseChatModel,
+  type BaseChatModelCallOptions,
+  type BindToolsInput,
+} from "@langchain/core/language_models/chat_models";
+import type { BaseLanguageModelInput } from "@langchain/core/language_models/base";
+import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
+import type { ChatResult } from "@langchain/core/outputs";
+import { RunnableLambda, type Runnable } from "@langchain/core/runnables";
 import { ChatOpenAICompletions } from "@langchain/openai";
+import type { FetchedCanvasElements } from "../utils";
 import { createAgentNodes } from "../agent/nodes";
 import {
   buildConfirmedProposalInstruction,
@@ -43,6 +53,48 @@ function createStubChatModel(): ChatOpenAICompletions {
     model: "test-model",
     configuration: { baseURL: "https://example.invalid/v1" },
   });
+}
+
+function createMockBuilderChatModel(opts: {
+  onStructured: (input: BaseLanguageModelInput) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  onToolsInvoke: () => AIMessageChunk | Promise<AIMessageChunk>;
+}): BaseChatModel {
+  class MockBuilderChatModel extends BaseChatModel {
+    constructor() {
+      super({});
+    }
+    _llmType(): string {
+      return "mock-builder";
+    }
+    async _generate(): Promise<ChatResult> {
+      return { generations: [{ text: "", message: await opts.onToolsInvoke() }] };
+    }
+    bindTools(
+      tools: BindToolsInput[],
+    ): Runnable<BaseLanguageModelInput, AIMessageChunk, BaseChatModelCallOptions> {
+      const first = tools[0];
+      if (
+        tools.length === 1 &&
+        first &&
+        typeof first === "object" &&
+        "function" in first &&
+        first.function &&
+        typeof first.function === "object" &&
+        "name" in first.function
+      ) {
+        const fnName = String(first.function.name || "extract");
+        return RunnableLambda.from(async (input: BaseLanguageModelInput) => {
+          const parsed = await opts.onStructured(input);
+          return new AIMessageChunk({
+            content: JSON.stringify(parsed),
+            tool_calls: [{ id: "tc_struct", name: fnName, args: parsed }],
+          });
+        });
+      }
+      return RunnableLambda.from(async () => opts.onToolsInvoke());
+    }
+  }
+  return new MockBuilderChatModel();
 }
 
 function makeTestState(
@@ -160,43 +212,36 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
       });
     });
 
-    const builderModel = createStubChatModel();
     let plannerUserPrompt = "";
     let builderInvokedWithTools = false;
-    vi.spyOn(builderModel, "withStructuredOutput").mockImplementation(() => ({
-      invoke: async (input: unknown) => {
+    const builderModel = createMockBuilderChatModel({
+      onStructured: (input) => {
         const msgs = extractMessagesArray(input);
         plannerUserPrompt = String(msgs[1]?.content ?? "");
-        const parsed = {
+        return {
           isValid: true,
           steps: [
             {
               title: "Update /login section with email/password form and signInWithEmail",
-              operation: "update" as const,
+              operation: "update",
               target: "/login",
             },
           ],
         };
-        return {
-          raw: new AIMessage(JSON.stringify(parsed)),
-          parsed,
-        };
       },
-    }) as unknown as ReturnType<ChatOpenAICompletions["withStructuredOutput"]>);
-
-    vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
-    vi.spyOn(builderModel, "invoke").mockImplementation(async () => {
-      builderInvokedWithTools = true;
-      return new AIMessageChunk({
-        content: "",
-        tool_calls: [
-          {
-            id: "tc_login_1",
-            name: "upsert_web_page_section",
-            args: { webPageNodeId: "page_login", name: "Main Content" },
-          },
-        ],
-      });
+      onToolsInvoke: () => {
+        builderInvokedWithTools = true;
+        return new AIMessageChunk({
+          content: "",
+          tool_calls: [
+            {
+              id: "tc_login_1",
+              name: "upsert_web_page_section",
+              args: { webPageNodeId: "page_login", name: "Main Content" },
+            },
+          ],
+        });
+      },
     });
 
     const verifierModel = createStubChatModel();
@@ -415,52 +460,45 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
         }),
       );
 
-    const builderModel = createStubChatModel();
     let allowClarificationPlannerCalls = 0;
     let builderToolsCalled = false;
-    vi.spyOn(builderModel, "withStructuredOutput").mockImplementation(() => ({
-      invoke: async (input: unknown) => {
+    const builderModel = createMockBuilderChatModel({
+      onStructured: (input) => {
         allowClarificationPlannerCalls += 1;
         const msgs = extractMessagesArray(input);
         const sys = String(msgs[0]?.content ?? "");
-        const parsed = sys.includes("AMBIGUITY & PLAN PROPOSAL")
+        return sys.includes("AMBIGUITY & PLAN PROPOSAL")
           ? {
-            isValid: true,
-            needsClarification: true,
-            clarificationMessage: proposedClarification,
-            steps: [],
-          }
+              isValid: true,
+              needsClarification: true,
+              clarificationMessage: proposedClarification,
+              steps: [],
+            }
           : {
-            isValid: true,
-            needsClarification: false,
-            steps: [
-              {
-                title: "Add email/password hook_call actions and clearForm on /signup",
-                operation: "update" as const,
-                target: "/signup",
-              },
-            ],
-          };
-        return {
-          raw: new AIMessage(JSON.stringify(parsed)),
-          parsed,
-        };
+              isValid: true,
+              needsClarification: false,
+              steps: [
+                {
+                  title: "Add email/password hook_call actions and clearForm on /signup",
+                  operation: "update",
+                  target: "/signup",
+                },
+              ],
+            };
       },
-    }) as unknown as ReturnType<ChatOpenAICompletions["withStructuredOutput"]>);
-
-    vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
-    vi.spyOn(builderModel, "invoke").mockImplementation(async () => {
-      builderToolsCalled = true;
-      return new AIMessageChunk({
-        content: "",
-        tool_calls: [
-          {
-            id: "tc_signup_1",
-            name: "upsert_web_page_section",
-            args: { webPageNodeId: "page_signup", name: "Main Content" },
-          },
-        ],
-      });
+      onToolsInvoke: () => {
+        builderToolsCalled = true;
+        return new AIMessageChunk({
+          content: "",
+          tool_calls: [
+            {
+              id: "tc_signup_1",
+              name: "upsert_web_page_section",
+              args: { webPageNodeId: "page_signup", name: "Main Content" },
+            },
+          ],
+        });
+      },
     });
 
     const nodes = createAgentNodes({
@@ -687,7 +725,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
       "- [edge-1] `webapp-1` (public-in) --> `page-login` (page-in)",
     ].join("\n");
 
-    const loginSnapshot = {
+    const loginSnapshot: FetchedCanvasElements = {
       rawNodes: [
         {
           id: "webapp-1",
@@ -754,23 +792,21 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
       }),
     );
 
-    const builderModel = createStubChatModel();
     let capturedPlannerUserPrompt = "";
-    vi.spyOn(builderModel, "withStructuredOutput").mockImplementation(() => ({
-      invoke: async (input: unknown) => {
+    const builderModel = createMockBuilderChatModel({
+      onStructured: (input) => {
         const msgs = extractMessagesArray(input);
         capturedPlannerUserPrompt = String(msgs[1]?.content ?? "");
-        const parsed = {
+        return {
           isValid: true,
           needsClarification: true,
           clarificationMessage:
             "`/login` is connected to `My Web App` (`public` zone), and `submitLogin` is missing `email`/`password` bindings and `onError` handling.\n\n### Proposed Plan\n1. Bind `email` and `password` localHooks to `submitLogin` and add `onSuccess`/`onError` steps.\n\nWould you like me to proceed this way?",
           steps: [],
         };
-        return { raw: new AIMessage(JSON.stringify(parsed)), parsed };
       },
-    }) as unknown as ReturnType<ChatOpenAICompletions["withStructuredOutput"]>);
-    vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
+      onToolsInvoke: () => new AIMessageChunk(""),
+    });
 
     const nodes = createAgentNodes({
       router: routerModel,
@@ -786,7 +822,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
       messages: [new HumanMessage("fix the @/login actions")],
       referencedEntities: [{ kind: "node", id: "page-login", name: "/login", nodeType: "webPage" }],
       canvasStateContext: loginCanvas,
-      canvasSnapshot: loginSnapshot as unknown as typeof GraphAnnotation.State["canvasSnapshot"],
+      canvasSnapshot: loginSnapshot,
     });
 
     const intentRes = await nodes.intentIdentifier(state, {});
@@ -801,7 +837,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
   it("enforces the 5-step plan-draft -> revision -> re-draft -> approve -> implement loop for underspecified UI requests", async () => {
     const loginCanvas =
       "### EXISTING CANVAS NODES (1)\n- **/login** [id: `page-login`, type: `webPage`] route=/login";
-    const loginSnapshot = {
+    const loginSnapshot: FetchedCanvasElements = {
       rawNodes: [
         {
           nodeId: "page-login",
@@ -894,11 +930,10 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
         }),
       );
 
-    const builderModel = createStubChatModel();
     const allowClarificationFlags: boolean[] = [];
     let builderToolsCalled = false;
-    vi.spyOn(builderModel, "withStructuredOutput").mockImplementation(() => ({
-      invoke: async (input: unknown) => {
+    const builderModel = createMockBuilderChatModel({
+      onStructured: (input) => {
         const msgs = extractMessagesArray(input);
         const sys = String(msgs[0]?.content ?? "");
         const user = String(msgs[1]?.content ?? "");
@@ -906,44 +941,38 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
         allowClarificationFlags.push(allowClarification);
         if (!allowClarification) {
           return {
-            raw: new AIMessage("{}"),
-            parsed: {
-              isValid: true,
-              needsClarification: false,
-              steps: [
-                {
-                  title: "Add Remember Me, Forgot Password, and Terms checkbox on /login",
-                  operation: "update" as const,
-                  target: "/login",
-                },
-              ],
-            },
+            isValid: true,
+            needsClarification: false,
+            steps: [
+              {
+                title: "Add Remember Me, Forgot Password, and Terms checkbox on /login",
+                operation: "update",
+                target: "/login",
+              },
+            ],
           };
         }
         const isRevision = user.includes("Skip Google Sign-In");
-        const parsed = {
+        return {
           isValid: true,
           needsClarification: true,
           clarificationMessage: isRevision ? revisedPlan : initialPlan,
           steps: [],
         };
-        return { raw: new AIMessage(JSON.stringify(parsed)), parsed };
       },
-    }) as unknown as ReturnType<ChatOpenAICompletions["withStructuredOutput"]>);
-
-    vi.spyOn(builderModel, "bindTools").mockImplementation(() => builderModel);
-    vi.spyOn(builderModel, "invoke").mockImplementation(async () => {
-      builderToolsCalled = true;
-      return new AIMessageChunk({
-        content: "",
-        tool_calls: [
-          {
-            id: "tc_login_ui",
-            name: "upsert_web_page_component",
-            args: { webPageNodeId: "page-login", component: "checkbox", name: "RememberMeCheckbox" },
-          },
-        ],
-      });
+      onToolsInvoke: () => {
+        builderToolsCalled = true;
+        return new AIMessageChunk({
+          content: "",
+          tool_calls: [
+            {
+              id: "tc_login_ui",
+              name: "upsert_web_page_component",
+              args: { webPageNodeId: "page-login", component: "checkbox", name: "RememberMeCheckbox" },
+            },
+          ],
+        });
+      },
     });
 
     const nodes = createAgentNodes({
@@ -961,7 +990,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
       messages: [new HumanMessage("add new UI components to @/login")],
       referencedEntities: [{ kind: "node", id: "page-login", name: "/login", nodeType: "webPage" }],
       canvasStateContext: loginCanvas,
-      canvasSnapshot: loginSnapshot as unknown as typeof GraphAnnotation.State["canvasSnapshot"],
+      canvasSnapshot: loginSnapshot,
     });
     const turn1Intent = await nodes.intentIdentifier(turn1State, {});
     const turn1Canvas = await nodes.canvasAgent({ ...turn1State, ...turn1Intent }, {});
@@ -981,7 +1010,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
       ],
       referencedEntities: [{ kind: "node", id: "page-login", name: "/login", nodeType: "webPage" }],
       canvasStateContext: loginCanvas,
-      canvasSnapshot: loginSnapshot as unknown as typeof GraphAnnotation.State["canvasSnapshot"],
+      canvasSnapshot: loginSnapshot,
       activeBuilder: turn1Canvas.activeBuilder ?? "",
     });
     const turn2Intent = await nodes.intentIdentifier(turn2State, {});
@@ -1003,7 +1032,7 @@ describe("assistant proposal confirmation via LLM intent matching", () => {
       ],
       referencedEntities: [{ kind: "node", id: "page-login", name: "/login", nodeType: "webPage" }],
       canvasStateContext: loginCanvas,
-      canvasSnapshot: loginSnapshot as unknown as typeof GraphAnnotation.State["canvasSnapshot"],
+      canvasSnapshot: loginSnapshot,
       activeBuilder: turn2Canvas.activeBuilder ?? "",
     });
     const turn3Intent = await nodes.intentIdentifier(turn3State, {});

@@ -18,7 +18,7 @@ import { Textarea } from "@workspace/ui/components/textarea";
 import { Button } from "@workspace/ui/components/button";
 import { WebAppZone, PageSection, parseRouteWithQueryParams } from "@workspace/canvas";
 import { useRouter } from "next/navigation";
-import { ReferralImagesUploader } from "../../backend-nodes/graph-nodes/nodes/gateway/web-app";
+import { ReferralImagesUploader } from "../../backend-nodes/architecture-nodes/nodes/gateway/web-app";
 
 interface ZoneLayoutSectionProps {
   isOpen: boolean;

@@ -1,7 +1,7 @@
 import React from "react";
 import { Plus, Trash } from "lucide-react";
 import { DbOperationFunction } from "@workspace/canvas/types";
-import { LocalInput } from "../../backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/common/LocalInput";
 import { Button } from "@workspace/ui/components/button";
 import { Switch } from "@workspace/ui/components/switch";
 import { Label } from "@workspace/ui/components/label";

@@ -1,10 +1,26 @@
-import type { Endpoint, EndpointLike, PipelineStepDraft } from "../types";
+import type { ParamFieldLike, PipelineStepLike } from "@workspace/types";
+import type {
+  BackendNodeData,
+  Endpoint,
+  EndpointLike,
+  Parameter,
+  PipelineStepDraft,
+  Schema,
+} from "../types";
+
+export type ValidationNodeData = Partial<BackendNodeData>;
 
 export interface ValidationNodeLike {
   id: string;
   type?: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  data?: any;
+  data?: ValidationNodeData | Record<string, unknown>;
+}
+
+export function readValidationNodeData(
+  node: ValidationNodeLike | undefined,
+): ValidationNodeData | undefined {
+  if (!node?.data || typeof node.data !== "object") return undefined;
+  return node.data as ValidationNodeData;
 }
 
 export type ValidationEndpointLike =
@@ -17,31 +33,27 @@ export type ValidationEndpointLike =
       type?: string;
       variant?: string;
       requireAuth?: boolean;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      headers?: any[];
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      pathParams?: any[];
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      queryParams?: any[];
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      requestBody?: any;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      payloadSchema?: any;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      pipelineSteps?: any[];
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      steps?: any[];
+      headers?: ReadonlyArray<Parameter | ParamFieldLike | Record<string, unknown>>;
+      pathParams?: ReadonlyArray<Parameter | ParamFieldLike | Record<string, unknown>>;
+      queryParams?: ReadonlyArray<Parameter | ParamFieldLike | Record<string, unknown>>;
+      requestBody?: Schema | Record<string, unknown>;
+      payloadSchema?: Schema | Record<string, unknown>;
+      responseBody?: Schema | Record<string, unknown>;
+      responseFields?: ReadonlyArray<Parameter | ParamFieldLike | Record<string, unknown>>;
+      body?: string;
+      pipelineSteps?: ReadonlyArray<ValidationStepLike>;
+      steps?: ReadonlyArray<ValidationStepLike>;
     };
 
 export type ValidationStepLike =
   | PipelineStepDraft
+  | PipelineStepLike
   | {
       id?: string;
       name?: string;
       type: string;
       enabled?: boolean;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      [key: string]: any;
+      [key: string]: unknown;
     };
 
 export interface DeclaredSchemaPath {

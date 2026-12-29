@@ -149,7 +149,7 @@ export function isServiceConnectedToStorage(
   if (serviceNode.data?.uploadBucketId) {
     const bucket = serviceNode.data.uploadBucketId;
     const match = storageNodes.some((s) =>
-      (s.data?.buckets || []).some((b: any) => b.id === bucket || b.name === bucket),
+      (s.data?.buckets || []).some((b) => b.id === bucket || b.name === bucket),
     );
     if (match) return true;
   }
@@ -171,19 +171,19 @@ export function isServiceConnectedToStorage(
   if (hasStoragePipelineStep) return true;
 
   // 4. UI Section / Event Action bindings (for WebPages or WebApps)
-  const pageSections = (serviceNode.data?.sections || []) as any[];
+  const pageSections = serviceNode.data?.sections || [];
   const hasActionStorageBinding = pageSections.some((sec) =>
     (sec.actions || []).some(
-      (act: any) =>
+      (act) =>
         act.storageOperationBinding?.storageNodeId &&
         storageNodeIds.has(act.storageOperationBinding.storageNodeId),
     ),
   );
   if (hasActionStorageBinding) return true;
 
-  const pageEvents = (serviceNode.data?.events || []) as any[];
+  const pageEvents = serviceNode.data?.events || [];
   const hasEventStorageBinding = pageEvents.some(
-    (ev: any) =>
+    (ev) =>
       ev.storageOperationBinding?.storageNodeId &&
       storageNodeIds.has(ev.storageOperationBinding.storageNodeId),
   );

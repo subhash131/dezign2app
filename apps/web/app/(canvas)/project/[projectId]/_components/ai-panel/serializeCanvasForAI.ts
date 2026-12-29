@@ -30,7 +30,7 @@ export const SCHEMA_TOOL_NAMES = new Set([
   "add_schema_edge",
 ]);
 
-export const GRAPH_TOOL_NAMES = new Set([
+export const ARCHITECTURE_TOOL_NAMES = new Set([
   "design_web_app_and_pages",
   "configure_auth",
   "upsert_web_app",
@@ -234,7 +234,7 @@ function formatNodeDetailsForAI(
 }
 
 /**
- * Serializes GraphView + SchemaView nodes, normalized endpoints/events, and edges
+ * Serializes ArchitectureView + SchemaView nodes, normalized endpoints/events, and edges
  * into compact architectural context sent with each AI assistant turn.
  */
 export function serializeBackendCanvasForAI(

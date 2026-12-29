@@ -24,7 +24,7 @@ import {
   saveLocalEnvVariable,
 } from "@/lib/utils/localEnvSync";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { generateId } from "../backend-nodes/graph-nodes/common";
+import { generateId } from "../backend-nodes/architecture-nodes/common";
 import { toast } from "sonner";
 
 interface EnvVarItem {

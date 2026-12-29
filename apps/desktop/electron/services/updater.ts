@@ -131,8 +131,8 @@ export async function checkForUpdatesManual(): Promise<{ success: boolean; messa
       checkLocalEngineUpdateNow().catch(() => null),
     ]);
     return { success: true, message: result?.updateInfo?.version };
-  } catch (err: any) {
-    return { success: false, message: err?.message || String(err) };
+  } catch (err: unknown) {
+    return { success: false, message: err instanceof Error ? err.message : String(err) };
   }
 }
 

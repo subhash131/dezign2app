@@ -407,7 +407,10 @@ describe("stateStoreManipulators", () => {
       expect(popManipulator?.code).toBeDefined();
 
       // Test execution with applyManipulator
-      let state: Record<string, any> = { count: 0, messages: ["hello"] };
+      const state: Parameters<typeof applyManipulator>[0]["currentState"] = {
+        count: 0,
+        messages: ["hello"],
+      };
 
       const appendRes = applyManipulator({
         manipulator: appendManipulator!,
@@ -534,7 +537,10 @@ describe("stateStoreManipulators", () => {
       expect(streamManipulator?.code).toContain('action === "stream"');
 
       // Execute stream chunk 1
-      let currentState: Record<string, any> = { user_message: "", chatHistory: [] };
+      const currentState: Parameters<typeof applyManipulator>[0]["currentState"] = {
+        user_message: "",
+        chatHistory: [],
+      };
       const streamRes1 = applyManipulator({
         manipulator: streamManipulator!,
         payload: { id: "a1", delta: "Hel", role: "assistant" },

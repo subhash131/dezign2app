@@ -11,7 +11,7 @@ import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
 import { SidebarStaticItem } from "@/types/canvas";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import { StateStoreVariablePicker } from "../StateStoreVariablePicker";
 import { TopbarPropsConfigProps } from "./types";
 import { SidebarStaticItemRow } from "./SidebarStaticItemRow";

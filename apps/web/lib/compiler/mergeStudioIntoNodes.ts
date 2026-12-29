@@ -13,7 +13,7 @@ export {
 
 /**
  * Overlays dedicated webpage_studio_documents onto in-memory BackendNode projections
- * without mutating canvas_backend_nodes.
+ * without mutating canvas_architecture_nodes.
  */
 export function mergeStudioDocumentsIntoNodes(
   nodes: BackendNode[],

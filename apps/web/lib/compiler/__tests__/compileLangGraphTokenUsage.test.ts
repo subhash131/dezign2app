@@ -3,10 +3,11 @@ import { compileLangGraphNode } from "../compileLangGraphNode";
 import type { BackendNode, BackendEdge, Endpoint } from "@/types/canvas";
 
 describe("compileLangGraphNode Token Usage tracking", () => {
-  const baseNode = {
+  const baseNode: BackendNode = {
     id: "lg-1",
     type: "langgraph",
     position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
     data: {
       label: "Customer Support Agent",
       nodes: [
@@ -15,6 +16,7 @@ describe("compileLangGraphNode Token Usage tracking", () => {
           type: "langgraph_agent",
           position: { x: 100, y: 100 },
           data: {
+            label: "supportAgent",
             name: "supportAgent",
             systemPrompt: "You are a helpful assistant",
           },
@@ -22,12 +24,13 @@ describe("compileLangGraphNode Token Usage tracking", () => {
       ],
       edges: [],
     },
-  } as unknown as BackendNode;
+  };
 
-  const streamEdges = [
+  const streamEdges: BackendEdge[] = [
     {
       id: "e-1",
-      type: "canvas-edge",
+      type: "connection",
+      fractionalIndex: "a0",
       source: "ep-node-1",
       sourceHandle: "endpoint-out-ep-1",
       target: "lg-1",
@@ -35,12 +38,13 @@ describe("compileLangGraphNode Token Usage tracking", () => {
         responseExecutionMode: "stream",
       },
     },
-  ] as unknown as BackendEdge[];
+  ];
 
-  const syncEdges = [
+  const syncEdges: BackendEdge[] = [
     {
       id: "e-1",
-      type: "canvas-edge",
+      type: "connection",
+      fractionalIndex: "a0",
       source: "ep-node-1",
       sourceHandle: "endpoint-out-ep-1",
       target: "lg-1",
@@ -48,7 +52,7 @@ describe("compileLangGraphNode Token Usage tracking", () => {
         responseExecutionMode: "sync",
       },
     },
-  ] as unknown as BackendEdge[];
+  ];
 
   const endpoints: Endpoint[] = [
     {
@@ -106,7 +110,7 @@ describe("compileLangGraphNode Token Usage tracking", () => {
   });
 
   it("suppresses token usage tracking when agent explicitly disabled token usage in inspector data", () => {
-    const disabledAgentNode = {
+    const disabledAgentNode: BackendNode = {
       ...baseNode,
       data: {
         ...baseNode.data,
@@ -116,13 +120,14 @@ describe("compileLangGraphNode Token Usage tracking", () => {
             type: "langgraph_agent",
             position: { x: 100, y: 100 },
             data: {
+              label: "supportAgent",
               name: "supportAgent",
               trackTokenUsage: false,
             },
           },
         ],
       },
-    } as unknown as BackendNode;
+    };
 
     const result = compileLangGraphNode(disabledAgentNode, {
       edges: streamEdges,

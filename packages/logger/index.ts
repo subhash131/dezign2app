@@ -20,12 +20,14 @@ function normalizeLevel(raw: unknown): LogLevel | undefined {
 export function getActiveLogLevel(): LogLevel {
   // Browser runtime dynamic check (allows toggling in browser devtools console without rebuilding)
   if (typeof window !== "undefined") {
-    const win = window as unknown as { __LOG_LEVEL__?: unknown; __LOG__?: unknown };
-    const winLevel = normalizeLevel(win.__LOG_LEVEL__);
+    const winLevel = normalizeLevel(
+      "__LOG_LEVEL__" in window ? window.__LOG_LEVEL__ : undefined,
+    );
     if (winLevel) return winLevel;
 
-    if (win.__LOG__ === true || win.__LOG__ === "true" || win.__LOG__ === 1) return "debug";
-    if (win.__LOG__ === false || win.__LOG__ === "false" || win.__LOG__ === 0) return "silent";
+    const winLog = "__LOG__" in window ? window.__LOG__ : undefined;
+    if (winLog === true || winLog === "true" || winLog === 1) return "debug";
+    if (winLog === false || winLog === "false" || winLog === 0) return "silent";
 
     try {
       const storageLevel = normalizeLevel(window.localStorage?.getItem("LOG_LEVEL"));
@@ -42,7 +44,7 @@ export function getActiveLogLevel(): LogLevel {
   const getEnvVar = (key: string): string | undefined => {
     try {
       if (typeof process !== "undefined" && process?.env) {
-        return (process.env as Record<string, string | undefined>)[key];
+        return process.env[key];
       }
     } catch {
       // ignore

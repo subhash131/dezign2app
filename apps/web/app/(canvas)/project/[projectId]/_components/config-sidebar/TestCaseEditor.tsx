@@ -4,8 +4,8 @@ import { SimulationTestCase } from "@workspace/canvas";
 import {
   endpointInputParams,
   getInitialBody,
-} from "../backend-nodes/graph-nodes/shared";
-import { JsonPayloadEditor } from "../backend-nodes/graph-nodes/Editors";
+} from "../backend-nodes/architecture-nodes/shared";
+import { JsonPayloadEditor } from "../backend-nodes/architecture-nodes/Editors";
 import {
   AlertDialog,
   AlertDialogAction,

@@ -17,7 +17,10 @@ import {
   Clock,
   X,
 } from "lucide-react";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
@@ -246,7 +249,7 @@ export function AiPanelChatView({
   const prevMessagesLengthRef = useRef(messages.length);
   const prevSessionKeyRef = useRef(sessionKey);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
-  const canvasNodes = useBackendCanvasStore((s) => s.nodes);
+  const canvasNodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const canvasEdges = useBackendCanvasStore((s) => s.edges);
   const canvasEndpoints = useBackendCanvasStore((s) => s.endpoints);
   const canvasEvents = useBackendCanvasStore((s) => s.events);

@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from "react";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
@@ -45,7 +48,7 @@ interface ServiceConfigProps {
 
 export const ServiceConfig: React.FC<ServiceConfigProps> = ({ id, nodeId }) => {
   const node = useBackendCanvasStore((s) => s.nodes.find((n) => n.id === nodeId));
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allNodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const allEdges = useBackendCanvasStore((s) => s.edges);
   const allEndpoints = useBackendCanvasStore((s) => s.endpoints);
   const allEvents = useBackendCanvasStore((s) => s.events);

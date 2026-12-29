@@ -11,6 +11,7 @@ import type {
   StudioFrameRecord,
   StudioNode,
   StudioNodeRecord,
+  StudioNodeRecordBase,
 } from "../../types/studio";
 
 export interface StudioDocumentRecord {
@@ -18,18 +19,47 @@ export interface StudioDocumentRecord {
   docType?: "page" | "webapp";
   studioSchemaVersion: number;
   studioRoot?: StudioFrameNode;
+  rootNodeId?: string;
   layoutScope?: "root" | "route-group" | "segment";
   customComponents?: CustomStudioComponent[];
   themeTokens?: ThemeDesignTokens;
   updatedAt?: number;
 }
 
-export interface StudioNodeRowLike {
-  pageNodeId: string;
-  nodeId: string;
+export interface StudioNodeRowLike extends StudioNodeRecordBase {
   nodeType: string;
   frameLayout?: StudioFrameRecord["frameLayout"];
-  componentType?: StudioComponentRecord["componentType"];
+  renderMode?: StudioFrameRecord["renderMode"];
+  htmlTag?: StudioFrameRecord["htmlTag"];
+  sectionId?: string;
+  suspenseFallback?: string;
+  animateRouteTransitions?: boolean;
+  componentType?: string;
+  variant?: string;
+  placeholder?: string;
+  description?: string;
+  valueStateName?: string;
+  valueStateId?: string;
+  valueSourceType?: "store" | "local";
+  valueStoreName?: string;
+  disabledStateName?: string;
+  disabledStoreName?: string;
+  loadingStateName?: string;
+  loadingStoreName?: string;
+  triggerEvent?: string;
+  actionId?: string;
+  actionName?: string;
+  propMappings?: StudioComponentRecord["propMappings"];
+  bindings?: StudioComponentRecord["bindings"];
+  collectionConfig?: StudioComponentRecord["collectionConfig"];
+  eventBindings?: StudioComponentRecord["eventBindings"];
+  interactionKind?: StudioComponentRecord["interactionKind"];
+  overlayConfig?: StudioComponentRecord["overlayConfig"];
+  expandableConfig?: StudioComponentRecord["expandableConfig"];
+  customComponentId?: string;
+  href?: string;
+  src?: string;
+  alt?: string;
 }
 
 /**
@@ -43,25 +73,25 @@ export function buildStudioDocsMap(
   const nodesByPage = new Map<string, StudioNodeRecord[]>();
   if (Array.isArray(dbStudioNodes)) {
     for (const row of dbStudioNodes) {
-      const record: StudioNodeRecord | null =
-        row.nodeType === "frame" && row.frameLayout
-          ? ({
-              ...row,
-              nodeType: "frame",
-              frameLayout: row.frameLayout,
-            } as unknown as StudioNodeRecord)
-          : row.nodeType === "children-slot"
-            ? ({
-                ...row,
-                nodeType: "children-slot",
-              } as unknown as StudioNodeRecord)
-            : row.nodeType === "component" && row.componentType
-              ? ({
-                  ...row,
-                  nodeType: "component",
-                  componentType: row.componentType,
-                } as unknown as StudioNodeRecord)
-              : null;
+      let record: StudioNodeRecord | null = null;
+      if (row.nodeType === "frame" && row.frameLayout) {
+        record = {
+          ...row,
+          nodeType: "frame",
+          frameLayout: row.frameLayout,
+        };
+      } else if (row.nodeType === "children-slot") {
+        record = {
+          ...row,
+          nodeType: "children-slot",
+        };
+      } else if (row.nodeType === "component" && row.componentType) {
+        record = {
+          ...row,
+          nodeType: "component",
+          componentType: row.componentType as StudioComponentRecord["componentType"],
+        };
+      }
       if (!record) continue;
       const list = nodesByPage.get(row.pageNodeId) ?? [];
       list.push(record);

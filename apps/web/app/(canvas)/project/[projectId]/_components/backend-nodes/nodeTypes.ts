@@ -39,7 +39,7 @@ import {
   TypesNode,
   StateStoreNode,
   BrowserStorageNode,
-} from "./graph-nodes";
+} from "./architecture-nodes";
 import { SchemaGroupNode } from "./SchemaGroupNode";
 import { WebAppGroupNode } from "./WebAppGroupNode";
 import { EntityNode } from "./entity-node/EntityNode";

@@ -8,7 +8,7 @@ import {
   PendingEndpointRemoval,
 } from "../types";
 import { syncConfiguredEventEdge } from "../edgeSync";
-import { getLastIndex } from "../utils";
+import { getLastIndex, findNodeInPools } from "../utils";
 import { syncServiceTypesNode } from "../node/serviceEndpointTypesSync";
 
 export interface EndpointSlice {
@@ -20,20 +20,37 @@ export interface EndpointSlice {
   deleteEndpoint: (id: string) => void;
 }
 
+export type EndpointSliceStoreState = Pick<
+  BackendCanvasState,
+  | "endpoints"
+  | "edges"
+  | "events"
+  | "nodes"
+  | "schemaNodes"
+  | "pendingEndpointUpserts"
+  | "pendingEndpointRemovals"
+  | "pendingEdgeUpserts"
+  | "pendingEdgeRemovals"
+  | "pendingEventRemovals"
+  | "pendingNodeUpserts"
+  | "activeConfigItem"
+  | "pushHistorySnapshot"
+>;
+
 export const createEndpointSlice = (
   set: (
     partial:
-      | Partial<BackendCanvasState>
-      | ((state: BackendCanvasState) => Partial<BackendCanvasState>),
+      | Partial<EndpointSliceStoreState>
+      | ((state: EndpointSliceStoreState) => Partial<EndpointSliceStoreState>),
   ) => void,
-  get: () => BackendCanvasState,
+  get: () => EndpointSliceStoreState,
 ): EndpointSlice => ({
   endpoints: [],
   pendingEndpointUpserts: [],
   pendingEndpointRemovals: [],
 
   addEndpoint: (nodeId, endpoint) => {
-    get().pushHistorySnapshot("graph");
+    get().pushHistorySnapshot("architecture");
     const newEndpoint = {
       ...endpoint,
       name: endpoint.name ? sanitizeEndpointRoute(endpoint.name) : endpoint.name,
@@ -61,7 +78,7 @@ export const createEndpointSlice = (
   },
 
   updateEndpoint: (id, changes) => {
-    get().pushHistorySnapshot("graph");
+    get().pushHistorySnapshot("architecture");
     const sanitizedChanges = { ...changes };
     if (typeof sanitizedChanges.name === "string") {
       sanitizedChanges.name = sanitizeEndpointRoute(sanitizedChanges.name);
@@ -174,7 +191,11 @@ export const createEndpointSlice = (
         existingDbEdges.forEach((edge) => {
           if (edge) {
             const otherId = edge.source === updated.nodeId ? edge.target : edge.source;
-            const targetNode = get().nodes.find((n) => n?.id === otherId);
+            const targetNode = findNodeInPools(
+              get().nodes,
+              get().schemaNodes,
+              otherId,
+            );
             const isDbNode =
               targetNode &&
               (targetNode.type === "db_ref" ||
@@ -211,7 +232,11 @@ export const createEndpointSlice = (
                   (!e.targetHandle || e.targetHandle === epTargetHandle) &&
                   (e.source === actualTargetId || e.source === targetDbId))),
           );
-          const targetNode = get().nodes.find((n) => n?.id === actualTargetId);
+          const targetNode = findNodeInPools(
+            get().nodes,
+            get().schemaNodes,
+            actualTargetId,
+          );
           if (
             !hasEdge &&
             targetNode &&
@@ -264,7 +289,7 @@ export const createEndpointSlice = (
   deleteEndpoint: (id) => {
     const endpoint = get().endpoints.find((e) => e.id === id);
     if (endpoint) {
-      get().pushHistorySnapshot("graph");
+      get().pushHistorySnapshot("architecture");
       const active = get().activeConfigItem;
       const pubEventIds = new Set((endpoint.publishedEvents || []).map((p) => p.id));
       const stepIds = new Set((endpoint.pipelineSteps || []).map((s) => s.id));

@@ -101,7 +101,7 @@ export function cleanupServiceCallConnection({
 
   const allFlatRemaining = flattenAllPipelineSteps(remainingSteps);
   const isStillNeeded = allFlatRemaining.some(
-    (s: any) =>
+    (s) =>
       s.type === "service_call" &&
       (s.databaseId === targetServiceId ||
         s.serviceId === targetServiceId ||

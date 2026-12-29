@@ -12,7 +12,7 @@ import {
 import { Loader2, Send } from "lucide-react";
 import type { SimulationTestCase } from "@/types/canvas";
 import type { Endpoint, Parameter, JSONValue } from "@/types/canvas";
-import { JsonPayloadEditor } from "../../backend-nodes/graph-nodes/Editors";
+import { JsonPayloadEditor } from "../../backend-nodes/architecture-nodes/Editors";
 import { SimulatedResponseView, SimulatedResponseData } from "./SimulatedResponseView";
 
 interface SimulateTabContentProps {

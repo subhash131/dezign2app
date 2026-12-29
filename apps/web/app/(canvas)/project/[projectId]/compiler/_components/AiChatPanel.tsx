@@ -14,7 +14,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
-import { LocalTextarea } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/shared";
+import { LocalTextarea } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/shared";
 import { CompiledFile } from "@/lib/compiler";
 import { Resizable } from "re-resizable";
 

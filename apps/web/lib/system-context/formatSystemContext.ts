@@ -7,6 +7,9 @@ import type {
   DbOperationFunction,
   PipelineStep,
   PipelineStepInputBinding,
+  FrontendActionStepDraft,
+  Parameter,
+  UIEventItem,
 } from "@workspace/canvas/types";
 import { getEntityDbOperations } from "@/lib/utils/entityOperationsHelper";
 import type { TestUserPersona } from "@/app/(canvas)/project/[projectId]/_components/test-users/types";
@@ -387,7 +390,7 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
           lines.push(`  - \`${route}\`${pageIdStr}${layoutType}${isRoot}${desc}`);
 
           if (page.data.pathParams && page.data.pathParams.length > 0) {
-            const pStr = page.data.pathParams.map((p: any) => `${p.name}: ${p.type || "string"}${p.required ? " (required)" : ""}`).join(", ");
+            const pStr = page.data.pathParams.map((p: Parameter) => `${p.name}: ${p.type || "string"}${p.required ? " (required)" : ""}`).join(", ");
             lines.push(`    - Path Parameters: ${pStr}`);
           }
 
@@ -405,7 +408,7 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
             }
           }
 
-          const allActions: Array<{ name: string; event?: string; actionSteps?: any[] }> = [];
+          const allActions: Array<{ name: string; event?: string; actionSteps?: FrontendActionStepDraft[] }> = [];
           if (page.data.sections && page.data.sections.length > 0) {
             for (const section of page.data.sections) {
               if (section.actions && section.actions.length > 0) {
@@ -417,9 +420,13 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
           }
           if (page.data.events && page.data.events.length > 0) {
             for (const ev of page.data.events) {
-              if ((ev as any).actions && (ev as any).actions.length > 0) {
-                for (const act of (ev as any).actions) {
-                  allActions.push({ name: act.name || ev.name, event: (ev as any).trigger || "event", actionSteps: act.actionSteps });
+              const legacyEv = ev as UIEventItem & {
+                trigger?: string;
+                actions?: Array<{ name?: string; actionSteps?: FrontendActionStepDraft[] }>;
+              };
+              if (legacyEv.actions && legacyEv.actions.length > 0) {
+                for (const act of legacyEv.actions) {
+                  allActions.push({ name: act.name || ev.name, event: legacyEv.trigger || "event", actionSteps: act.actionSteps });
                 }
               }
             }
@@ -433,7 +440,7 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
                   if (step.type === "api_call") {
                     const targetService = step.serviceNodeId ? lookup.getLabel(step.serviceNodeId) : "Backend";
                     const bindings = step.requestBindings && step.requestBindings.length > 0
-                      ? ` [Bindings: ${step.requestBindings.map((b: any) => `${b.slot} ${b.targetField} <- ${b.source?.kind || ""}`).join(", ")}]`
+                      ? ` [Bindings: ${step.requestBindings.map((b) => `${b.slot} ${b.targetField} <- ${b.source?.kind || ""}`).join(", ")}]`
                       : "";
                     const svcIdStr = includeNodeIds && step.serviceNodeId ? ` [Node ID: ${step.serviceNodeId}]` : "";
                     lines.push(`      - Calls API: \`${step.name}\` on \`${targetService}\`${svcIdStr}${bindings}`);
@@ -511,7 +518,7 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
 
       if (service.data.customDependencies && service.data.customDependencies.length > 0) {
         const deps = service.data.customDependencies
-          .map((d: any) => (typeof d === "string" ? `\`${d}\`` : `\`${d.name}${d.version ? `@${d.version}` : ""}\``))
+          .map((d) => (typeof d === "string" ? `\`${d}\`` : `\`${d.name}${d.version ? `@${d.version}` : ""}\``))
           .join(", ");
         lines.push(`- **Custom Dependencies**: ${deps}`);
       }
@@ -592,9 +599,19 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
             lines.push(`    - Response Body: { ${rStr} }`);
           }
 
-          if ((ep as any).isStreaming || (ep as any).streamingConfig) {
-            const sc = (ep as any).streamingConfig || {};
-            const sMode = sc.streamMode || (ep as any).streamMode || "messages";
+          const streamingEp = ep as EndpointWithNode & {
+            isStreaming?: boolean;
+            streamMode?: string;
+            streamingConfig?: {
+              streamMode?: string;
+              enableSubgraphs?: boolean;
+              subgraphs?: boolean;
+              outputMode?: string;
+            };
+          };
+          if (streamingEp.isStreaming || streamingEp.streamingConfig) {
+            const sc = streamingEp.streamingConfig || {};
+            const sMode = sc.streamMode || streamingEp.streamMode || "messages";
             const subg = (sc.enableSubgraphs ?? sc.subgraphs ?? true) ? "on" : "off";
             const outMode = sc.outputMode || "full_state";
             lines.push(`    - Streaming Config: Protocol: \`SSE\`, Stream Mode: \`${sMode}\`, Subgraphs: \`${subg}\`, Output Mode: \`${outMode}\``);
@@ -684,7 +701,10 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
         lines.push("- **State Channels**:");
         for (const sc of lg.data.stateChannels) {
           const redStr = sc.reducer ? `, reducer: \`${sc.reducer}\`` : "";
-          const customCodeNote = (sc as any).customReducerCode ? ` [Custom Reducer Code Attached]` : "";
+          const customCodeNote =
+            "customReducerCode" in sc && sc.customReducerCode
+              ? ` [Custom Reducer Code Attached]`
+              : "";
           lines.push(`  - \`${sc.key}\`: type \`${sc.type}\`${redStr}${customCodeNote}`);
         }
       }
@@ -729,13 +749,18 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
           if (ag.systemPrompt) {
             lines.push(`    - System Prompt: "${ag.systemPrompt.trim()}"`);
           }
-          if ((ag as any).streamConfig) {
-            const cfg = (ag as any).streamConfig;
+          const agExt = ag as typeof ag & {
+            streamConfig?: { version?: string; mode?: string; eventTypes?: string[] };
+            responseFormat?: { schema?: Record<string, unknown> } | Record<string, unknown>;
+          };
+          if (agExt.streamConfig) {
+            const cfg = agExt.streamConfig;
             lines.push(`    - Stream Config: version \`${cfg.version || "v3"}\`, mode: \`${cfg.mode || "standard_sse"}\`${cfg.eventTypes ? `, eventTypes: [${cfg.eventTypes.join(", ")}]` : ""}`);
           }
-          if ((ag as any).responseFormat) {
-            const rf = (ag as any).responseFormat;
-            const schemaStr = rf.schema ? JSON.stringify(rf.schema) : JSON.stringify(rf);
+          if (agExt.responseFormat) {
+            const rf = agExt.responseFormat;
+            const schemaStr =
+              "schema" in rf && rf.schema ? JSON.stringify(rf.schema) : JSON.stringify(rf);
             lines.push(`    - Response Format (Schema): \`${schemaStr}\``);
           }
           if (ag.stateUpdates && ag.stateUpdates.length > 0) {
@@ -891,15 +916,15 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
         lines.push("- **State Fields**:");
         for (const f of store.data.fields) {
           const defVal = f.defaultValue !== undefined && f.defaultValue !== null ? ` [Default: ${JSON.stringify(f.defaultValue)}]` : "";
-          const red = f.reducer || (f as any).customReducerCode ? ` [Reducer: ${f.reducer || "custom"}]` : "";
+          const red = f.reducer || f.customReducerCode ? ` [Reducer: ${f.reducer || "custom"}]` : "";
           lines.push(`  - \`${f.name}\`: \`${f.type}\`${defVal}${red}`);
         }
       }
       if (store.data.actions && store.data.actions.length > 0) {
         lines.push("- **Store Actions**:");
         for (const act of store.data.actions) {
-          const target = (act as any).targetFieldName ? ` -> updates \`${(act as any).targetFieldName}\`` : "";
-          const manip = (act as any).defaultManipulatorType ? ` (${(act as any).defaultManipulatorType})` : "";
+          const target = act.targetFieldName ? ` -> updates \`${act.targetFieldName}\`` : "";
+          const manip = act.defaultManipulatorType ? ` (${act.defaultManipulatorType})` : "";
           lines.push(`  - Action \`${act.name}\`${manip}${target}`);
         }
       }
@@ -918,7 +943,7 @@ export function formatSystemContext(input: ProjectSystemContextInput, options: F
             const vals = t.enumValues ? t.enumValues.join(" | ") : "";
             lines.push(`  - enum \`${t.name}\`: ${vals}`);
           } else if (t.fields && t.fields.length > 0) {
-            const fStr = t.fields.map((f: any) => `${f.name}${f.required === false ? "?" : ""}: ${f.type}`).join("; ");
+            const fStr = t.fields.map((f) => `${f.name}${f.required === false ? "?" : ""}: ${f.type}`).join("; ");
             lines.push(`  - ${t.kind} \`${t.name}\`: { ${fStr} }`);
           } else if (t.typeAliasValue) {
             lines.push(`  - type \`${t.name}\` = \`${t.typeAliasValue}\``);
@@ -1395,33 +1420,34 @@ export function formatSystemContextForAi(
  * and JWT auth tokens from raw project context payloads to protect user credentials
  * before prompt injection or export.
  */
-export function sanitizeProjectSecrets<T>(val: T): T {
+export function sanitizeProjectSecrets<T>(val: T): T;
+export function sanitizeProjectSecrets(val: unknown): unknown {
   if (val === null || val === undefined) return val;
   if (typeof val === "string") {
     // Redact database passwords in connection strings: postgres://user:pass@host:port/db
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^:]+:[^@]+@/i.test(val)) {
-      return val.replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^:]+:)([^@]+)(@)/, "$1***REDACTED***$3") as unknown as T;
+      return val.replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^:]+:)([^@]+)(@)/, "$1***REDACTED***$3");
     }
     // Redact Groq API keys (gsk_...)
     if (/^gsk_[a-zA-Z0-9_-]{10,}/i.test(val)) {
-      return "gsk_***REDACTED***" as unknown as T;
+      return "gsk_***REDACTED***";
     }
     // Redact OpenAI / generic sk- keys
     if (/^sk-[a-zA-Z0-9_-]{20,}/i.test(val)) {
-      return "sk-***REDACTED***" as unknown as T;
+      return "sk-***REDACTED***";
     }
     // Redact JWT tokens (header.payload.signature)
     if (/^ey[a-zA-Z0-9_-]{15,}\.ey[a-zA-Z0-9_-]{15,}\.[a-zA-Z0-9_-]{15,}/.test(val)) {
-      return "[REDACTED_JWT_TOKEN]" as unknown as T;
+      return "[REDACTED_JWT_TOKEN]";
     }
     return val;
   }
   if (Array.isArray(val)) {
-    return val.map((item) => sanitizeProjectSecrets(item)) as unknown as T;
+    return val.map((item) => sanitizeProjectSecrets(item));
   }
   if (typeof val === "object") {
-    const res: Record<string, any> = {};
-    for (const [k, v] of Object.entries(val as Record<string, any>)) {
+    const res: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
       const lower = k.toLowerCase();
       if (
         (lower.includes("password") ||
@@ -1445,7 +1471,7 @@ export function sanitizeProjectSecrets<T>(val: T): T {
         res[k] = sanitizeProjectSecrets(v);
       }
     }
-    return res as unknown as T;
+    return res;
   }
   return val;
 }

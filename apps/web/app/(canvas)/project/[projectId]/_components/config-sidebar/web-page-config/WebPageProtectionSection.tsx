@@ -1,6 +1,6 @@
 import React from "react";
 import { ShieldCheck } from "lucide-react";
-import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 import { RoleMultiSelectDropdown } from "../RoleMultiSelectDropdown";
 import { Label } from "@workspace/ui/components/label";
 import { Checkbox } from "@workspace/ui/components/checkbox";

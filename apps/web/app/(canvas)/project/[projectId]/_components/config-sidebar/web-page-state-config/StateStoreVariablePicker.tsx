@@ -26,7 +26,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@workspace/ui/components/popover";
-import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 import { toPascalCase } from "@/lib/utils";
 import { cn } from "@workspace/ui/lib/utils";
 

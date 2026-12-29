@@ -416,12 +416,12 @@ export const WebPageRealtimeConnectionConfig: React.FC<WebPageRealtimeConnection
       if (typesNode && Array.isArray(typesNode.data?.types)) {
         if (conn.isLangGraph || derivedInfo?.step?.type === "langgraph_invoke") {
           const chunkType = typesNode.data.types.find(
-            (t: any) => t.name?.endsWith("StreamChunk") || t.name?.endsWith("StreamResponse"),
+            (t) => t.name?.endsWith("StreamChunk") || t.name?.endsWith("StreamResponse"),
           );
           if (chunkType) return chunkType.name;
         }
         const matchingType = typesNode.data.types.find(
-          (t: any) =>
+          (t) =>
             t.id === `type-endpoint-response-${epId}` ||
             (ep && t.name?.toLowerCase().includes(toPascalCase(ep.name || "").toLowerCase())),
         );

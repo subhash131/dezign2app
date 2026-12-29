@@ -1,7 +1,10 @@
 "use client";
 
 import { useMemo, useRef } from "react";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { useTestUsersStore } from "../../test-users/useTestUsersStore";
 import { useStudioMergedNodes } from "../../hooks/useStudioMergedNodes";
@@ -53,7 +56,7 @@ export function useMonorepoEndpoints(
   // Structural selectors: ignore transient UI fields (position, dragging, selected, measured, zIndex)
   // so 1px node drags and selection changes never trigger full monorepo recompilation.
   const storeProjectId = useBackendCanvasStore((s) => s.projectId);
-  const rawNodes = useBackendCanvasStore((s) => s.nodes);
+  const rawNodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const rawEdges = useBackendCanvasStore((s) => s.edges);
   const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const events = useBackendCanvasStore((s) => s.events);

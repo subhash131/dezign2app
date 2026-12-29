@@ -32,6 +32,7 @@ import {
   type GraphNode,
 } from "@workspace/canvas";
 import type { NodeLike } from "@workspace/types";
+import type { FetchedCanvasNode } from "../utils";
 
 describe("WebSocketNode system-design-engine integration", () => {
   it("resolves all 4 WebSocketNode section handles, ServiceNode listeners, and WebPageNode websocketListeners", () => {
@@ -1126,9 +1127,9 @@ describe("WebSocketNode system-design-engine integration", () => {
   });
 
   it("flags WebPage with websocketEnabled=true and unwired WebSocketNode client sections in auditCanvasInvariants and surfaces websocketEnabled in get_webpage_realtime", async () => {
-    const nodes: NodeLike[] = [
+    const rawNodes: FetchedCanvasNode[] = [
       {
-        id: "page-conv",
+        nodeId: "page-conv",
         type: "webPage",
         position: { x: 0, y: 0 },
         data: {
@@ -1153,7 +1154,7 @@ describe("WebSocketNode system-design-engine integration", () => {
         },
       },
       {
-        id: "ws-slack",
+        nodeId: "ws-slack",
         type: "websocket",
         position: { x: 400, y: 0 },
         data: {
@@ -1168,12 +1169,7 @@ describe("WebSocketNode system-design-engine integration", () => {
     ];
 
     const warnings = auditCanvasInvariants({
-      rawNodes: nodes.map((n) => ({
-        nodeId: n.id,
-        type: n.type ?? "webPage",
-        position: n.position ?? { x: 0, y: 0 },
-        data: (n.data ?? { label: n.id }) as never,
-      })),
+      rawNodes,
       rawEdges: [],
       endpoints: [],
       events: [],
@@ -1191,6 +1187,12 @@ describe("WebSocketNode system-design-engine integration", () => {
       ),
     ).toBe(true);
 
+    const nodes: NodeLike[] = rawNodes.map((n) => ({
+      id: n.nodeId,
+      type: n.type,
+      position: n.position,
+      data: n.data,
+    }));
     const realtimeText = await fetchAndFormatWebPageSlice({
       convex: null,
       projectId: "proj-1",

@@ -117,8 +117,8 @@ export async function killProcessOnPort(
         await execAsync(`kill -9 ${pid}`);
       }
       killed.push(pid);
-    } catch (err: any) {
-      const msg = String(err?.message || "");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err ?? "");
       // If the process was already dead / not found, count it as terminated
       if (
         msg.includes("not found") ||

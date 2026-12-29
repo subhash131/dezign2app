@@ -32,8 +32,9 @@ import { cn } from "@workspace/ui/lib/utils";
  * Using `new Function` prevents webpack from statically analyzing the specifier,
  * so it won't try to bundle the CDN URL and won't replace it with "unknown".
  */
-const dynamicImport: (url: string) => Promise<Record<string, unknown>> =
-  new Function("url", "return import(url)") as never;
+const dynamicImport = new Function("url", "return import(url)") as (
+  url: string,
+) => Promise<Record<string, unknown>>;
 
 /**
  * Dynamically loads each package import from the esm.sh CDN and extracts

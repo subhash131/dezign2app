@@ -21,7 +21,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  selectSchemaNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { useShallow } from "zustand/react/shallow";
 
 interface RedisCacheRefConfigProps {
@@ -36,7 +39,7 @@ function RedisCacheRefConfigContent({
 }: RedisCacheRefConfigProps & { refNode: NonNullable<ReturnType<typeof useBackendCanvasStore.getState>["nodes"][0]> }) {
   const router = useRouter();
   const projectId = useBackendCanvasStore((s) => s.projectId);
-  const nodes = useBackendCanvasStore((s) => s.nodes);
+  const schemaNodes = useBackendCanvasStore(selectSchemaNodes);
   const edges = useBackendCanvasStore((s) => s.edges);
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
@@ -45,7 +48,7 @@ function RedisCacheRefConfigContent({
 
   const redisInstances = useBackendCanvasStore(
     useShallow((s) =>
-      s.nodes.filter(
+      selectSchemaNodes(s).filter(
         (n) =>
           n?.type === "redis_instance" ||
           (n?.type === "database" &&
@@ -56,7 +59,7 @@ function RedisCacheRefConfigContent({
 
   const allRedisSchemas = useBackendCanvasStore(
     useShallow((s) =>
-      s.nodes.filter(
+      selectSchemaNodes(s).filter(
         (n) =>
           n?.type === "redis_schema" ||
           (n?.type === "entity" && n.data?.dbType === "redis"),
@@ -67,7 +70,7 @@ function RedisCacheRefConfigContent({
   const selectedSchema = allRedisSchemas.find((s) => s.id === data.schemaRef);
   const selectedInstanceId = data.databaseId || selectedSchema?.data?.databaseId;
   const selectedInstance = redisInstances.find((n) => n.id === selectedInstanceId);
-  const parentInstance = nodes.find(
+  const parentInstance = schemaNodes.find(
     (n) => n.id === (selectedSchema?.data?.databaseId || selectedInstanceId),
   );
 

@@ -2,6 +2,7 @@ import type {
   LangGraphCanvasNode,
   LangGraphCanvasEdge,
 } from "@workspace/canvas";
+import { resolveConnectedToolsForNode } from "../langgraph";
 import type { BrowserAddLogFn } from "./types";
 
 /**
@@ -89,17 +90,13 @@ export function attachConnectedToolsAndMiddleware(params: {
 }): void {
   const { node, nodes, edges, outputDelta, addLog } = params;
 
-  const connectedTools = edges
-    .filter((e) => e.target === node.id && (e.targetHandle === "tool_in" || e.targetHandle?.includes("tool")))
-    .map((e) => {
-      const tn = nodes.find((n) => n.id === e.source);
-      const data = tn?.data as { name?: string; label?: string; source?: string } | undefined;
-      return {
-        id: tn?.id || e.source,
-        name: data?.name || data?.label || "Tool",
-        source: data?.source,
-      };
-    });
+  const connectedTools = resolveConnectedToolsForNode(node.id, nodes, edges).map(
+    ({ id, name, source }) => ({
+      id,
+      name,
+      ...(source !== undefined ? { source } : {}),
+    }),
+  );
 
   const connectedMiddleware = edges
     .filter((e) => e.target === node.id && (e.targetHandle === "middleware_in" || e.targetHandle?.includes("middleware")))

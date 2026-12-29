@@ -383,21 +383,25 @@ describe("Canvas Node Architecture Impact Engine", () => {
       data: { label: "Auth Service", port: "8080" },
     };
 
-    const testCase = {
-      id: "tc-1",
-      name: "should verify token",
-      targetNodeId: "node-svc-1",
-      method: "POST",
-      endpoint: "/api/token",
-      expectedStatus: 200,
-    };
+    const testCase = Object.assign(
+      {
+        id: "tc-1",
+        name: "should verify token",
+        targetNodeId: "node-svc-1",
+      },
+      {
+        method: "POST",
+        endpoint: "/api/token",
+        expectedStatus: 200,
+      },
+    );
 
     const diff = computeNodeDeletionDiff(
       [svcNode],
       [],
       [],
       [],
-      [testCase as any],
+      [testCase],
       "Test Monorepo",
       ["node-svc-1"],
     );

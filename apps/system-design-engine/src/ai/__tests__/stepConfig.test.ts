@@ -1,10 +1,58 @@
 import { describe, expect, it } from "vitest";
+import { ConvexHttpClient } from "convex/browser";
 import { getFunctionName } from "convex/server";
 import type {
+  FrontendActionStepLike,
   NodeLike,
   ParamFieldLike,
   PipelineStepLike,
 } from "@workspace/types";
+
+function toFrontendActionStepLike(raw: Record<string, unknown>): FrontendActionStepLike {
+  const step: FrontendActionStepLike = {
+    type: typeof raw.type === "string" ? raw.type : "api_call",
+    id: typeof raw.id === "string" ? raw.id : undefined,
+    order: typeof raw.order === "number" ? raw.order : undefined,
+  };
+  for (const [key, val] of Object.entries(raw)) {
+    if (
+      key === "loopSteps" ||
+      key === "trySteps" ||
+      key === "catchSteps" ||
+      key === "thenSteps" ||
+      key === "elseSteps" ||
+      key === "onExecutingSteps" ||
+      key === "onSuccessSteps" ||
+      key === "onErrorSteps"
+    ) {
+      if (Array.isArray(val)) {
+        step[key] = val.map((item) =>
+          toFrontendActionStepLike((item && typeof item === "object" ? item : {}) as Record<string, unknown>),
+        );
+      }
+      continue;
+    }
+    if (key === "parallelBranches" && Array.isArray(val)) {
+      step.parallelBranches = val.map((branch, idx) => {
+        const b = (branch && typeof branch === "object" ? branch : {}) as Record<string, unknown>;
+        return {
+          id: typeof b.id === "string" ? b.id : `branch-${idx + 1}`,
+          label: typeof b.label === "string" ? b.label : `Branch ${idx + 1}`,
+          steps: Array.isArray(b.steps)
+            ? b.steps.map((item) =>
+                toFrontendActionStepLike(
+                  (item && typeof item === "object" ? item : {}) as Record<string, unknown>,
+                ),
+              )
+            : [],
+        };
+      });
+      continue;
+    }
+    step[key] = val;
+  }
+  return step;
+}
 import { enrichEndpointPipelineSteps } from "../tools/pipelineStepConfig";
 import { enrichActionSteps } from "../tools/frontendStepConfig";
 import { resolveStateVariableTypeAndRef } from "../tools/shared";
@@ -331,7 +379,8 @@ describe("Frontend frontendStepConfig (enrichActionSteps)", () => {
           type: "define_hook",
           defineHookType: "useEffect",
           defineHookVarName: "syncItems",
-          defineHookDeps: "items, userId" as unknown as string[],
+          // @ts-expect-error Testing runtime coercion of comma-separated deps string from LLM input
+          defineHookDeps: "items, userId",
         },
       ],
       {
@@ -482,15 +531,16 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
 
     // 1. Retries once without legacy-unsupported fields if remote Convex throws opaque Server Error
     const calls: Array<Record<string, unknown>> = [];
-    const retryMockConvex = {
-      mutation: async (_fn: unknown, args: { data: Record<string, unknown> }) => {
+    const retryMockConvex = new ConvexHttpClient("https://mock.convex.cloud");
+    Object.defineProperty(retryMockConvex, "mutation", {
+      value: async (_fn: unknown, args: { data: Record<string, unknown> }) => {
         calls.push(args.data);
         if (calls.length === 1) {
           throw new Error("[Request ID: aaaca7bcae04f4d5] Server Error");
         }
         return null;
       },
-    } as unknown as Parameters<typeof convexUpsertEndpoint>[0];
+    });
 
     await convexUpsertEndpoint(retryMockConvex, "proj_1", "svc_1", "ep_1", sanitized);
     expect(calls).toHaveLength(2);
@@ -501,11 +551,12 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
     });
 
     // 2. When it still fails, surfaces schema diagnostics + endpoint context instead of bare Server Error
-    const failMockConvex = {
-      mutation: async () => {
+    const failMockConvex = new ConvexHttpClient("https://mock.convex.cloud");
+    Object.defineProperty(failMockConvex, "mutation", {
+      value: async () => {
         throw new Error("[Request ID: b3d060763a844b4e] Server Error");
       },
-    } as unknown as Parameters<typeof convexUpsertEndpoint>[0];
+    });
 
     await expect(
       convexUpsertEndpoint(failMockConvex, "proj_1", "svc_1", "ep_1", {
@@ -782,13 +833,16 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
     expect(steps[5]?.loopSteps).toHaveLength(1);
     expect(steps[5]).not.toHaveProperty("loopBody");
 
-    const enriched = enrichActionSteps(steps as never, {
-      nodes: mockNodes,
-      endpoints: [{ id: "ep-1", nodeId: "svc-billing", name: "/invoices", type: "POST" }],
-      sectionStates: [],
-      pageNodeId: "page-dash",
-      sectionId: "sec-main",
-    });
+    const enriched = enrichActionSteps(
+      steps.map((s) => toFrontendActionStepLike(s)),
+      {
+        nodes: mockNodes,
+        endpoints: [{ id: "ep-1", nodeId: "svc-billing", name: "/invoices", type: "POST" }],
+        sectionStates: [],
+        pageNodeId: "page-dash",
+        sectionId: "sec-main",
+      },
+    );
 
     expect(enriched[5]?.loopSteps?.[0]?.id).toMatch(/^astep-/);
     expect(enriched[6]?.trySteps?.[0]?.id).toMatch(/^astep-/);
@@ -836,10 +890,11 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
 
   it("retries upsertWebPageAction on opaque Convex Server Error and formats descriptive diagnostics on persistent failure", async () => {
     const mutationCalls: Array<{ name: string; data?: Record<string, unknown> }> = [];
-    const buildConvex = (failAlways: boolean) =>
-      ({
-        query: async () => [],
-        mutation: async (fn: unknown, args: Record<string, unknown>) => {
+    const buildConvex = (failAlways: boolean): ConvexHttpClient => {
+      const client = new ConvexHttpClient("https://mock.convex.cloud");
+      Object.defineProperty(client, "query", { value: async () => [] });
+      Object.defineProperty(client, "mutation", {
+        value: async (fn: unknown, args: Record<string, unknown>) => {
           const name = getFunctionName(fn as Parameters<typeof getFunctionName>[0]);
           mutationCalls.push({ name, data: args.data as Record<string, unknown> | undefined });
           if (name.includes("upsertWebPageAction")) {
@@ -852,7 +907,9 @@ describe("PipelineStep input normalization (PipelineStepEditor schema alignment)
           }
           return null;
         },
-      }) as unknown as Parameters<typeof patchWebPageSectionsWithStudioSync>[0]["convex"];
+      });
+      return client;
+    };
 
     const page: NodeLike = {
       id: "page-login",

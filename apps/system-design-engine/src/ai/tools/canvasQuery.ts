@@ -170,10 +170,9 @@ export function formatWebPageSectionTraversal(
         ),
         ...(sec.localHooks || []).map(
           (h) => {
-            const rec = h as unknown as Record<string, unknown>;
-            const setter = typeof rec.setterName === "string" && rec.setterName ? `, setter=${rec.setterName}` : "";
-            const valType = typeof rec.valueType === "string" && rec.valueType ? `:${rec.valueType}` : "";
-            return `local:${h.name}${valType}:${h.hookType || "useState"}(id="${String(rec.id || "")}"${setter})`;
+            const setter = "setterName" in h && typeof h.setterName === "string" && h.setterName ? `, setter=${h.setterName}` : "";
+            const valType = "valueType" in h && typeof h.valueType === "string" && h.valueType ? `:${h.valueType}` : "";
+            return `local:${h.name}${valType}:${h.hookType || "useState"}(id="${String(h.id || "")}"${setter})`;
           },
         ),
       ];
@@ -220,9 +219,7 @@ export function formatWebPageSectionTraversal(
               const steps = (a.actionSteps || [])
                 .map((s) => formatActionStepSummary(s))
                 .join("->");
-              const cfgSummary = formatWebPageActionConfigSummary(
-                a as unknown as Record<string, unknown>,
-              );
+              const cfgSummary = formatWebPageActionConfigSummary(a);
               const outHandle = getWebPageActionOutHandle(a.id);
               const targets = edges
                 .filter((e) => e.source === page.id && e.sourceHandle === outHandle)
@@ -1089,7 +1086,7 @@ function createWebPageSliceTool(params: {
           position: n.position,
           data: n.data || {},
         })),
-        endpoints: snapshot.endpoints as unknown as Endpoint[],
+        endpoints: snapshot.endpoints,
         filter: {
           sectionId: input.sectionId,
           sectionNames: input.sectionNames,
@@ -1285,7 +1282,7 @@ export const auditCanvasErrorsTool = tool(
             sectionId: sec.id,
             sectionName: sec.name,
             nodes: validationNodes,
-            endpoints: hydratedSnapshot.endpoints as unknown as Endpoint[],
+            endpoints: hydratedSnapshot.endpoints,
           })) {
             addNodeError(page.nodeId, w);
           }

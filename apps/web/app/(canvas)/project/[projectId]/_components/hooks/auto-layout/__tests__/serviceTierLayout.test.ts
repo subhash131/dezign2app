@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { performGraphLayout } from "../graphLayout";
+import { performArchitectureLayout } from "../architectureLayout";
 import { computeTierRanks } from "../serviceTierLayout";
 import type { LayoutNode, LayoutEdge } from "../types";
 
@@ -59,7 +59,7 @@ describe("Service Tier Auto Layout - Level 1 alignment and intra-tier invocation
     expect(intraRankEdgeIds.has("e3")).toBe(true);
   });
 
-  it("positions service-1 and service-2 at the same X coordinate in performGraphLayout", () => {
+  it("positions service-1 and service-2 at the same X coordinate in performArchitectureLayout", () => {
     const nodes: LayoutNode[] = [
       { id: "client", type: "webPage", position: { x: 0, y: 0 }, data: { label: "client" } },
       { id: "service-1", type: "service", position: { x: 0, y: 0 }, data: { label: "service-1" } },
@@ -72,10 +72,12 @@ describe("Service Tier Auto Layout - Level 1 alignment and intra-tier invocation
       { id: "e3", source: "service-1", target: "service-2", type: "connection" },
     ];
 
-    const onNodesChange = vi.fn();
+    const onNodesChange = vi.fn<
+      (changes: Array<{ id: string; position?: { x: number; y: number } }>) => void
+    >();
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -84,15 +86,18 @@ describe("Service Tier Auto Layout - Level 1 alignment and intra-tier invocation
     });
 
     expect(onNodesChange).toHaveBeenCalled();
-    const changes = onNodesChange.mock.calls[0]?.[0];
+    const changes = onNodesChange.mock.calls[0]?.[0] ?? [];
 
-    const s1Pos = changes.find((c: any) => c.id === "service-1")?.position;
-    const s2Pos = changes.find((c: any) => c.id === "service-2")?.position;
-    const clientPos = changes.find((c: any) => c.id === "client")?.position;
+    const s1Pos = changes.find((c) => c.id === "service-1")?.position;
+    const s2Pos = changes.find((c) => c.id === "service-2")?.position;
+    const clientPos = changes.find((c) => c.id === "client")?.position;
 
     expect(s1Pos).toBeDefined();
     expect(s2Pos).toBeDefined();
     expect(clientPos).toBeDefined();
+    if (!s1Pos || !s2Pos || !clientPos) {
+      throw new Error("Expected node positions to be defined");
+    }
 
     // Both service nodes must be to the right of client
     expect(s1Pos.x).toBeGreaterThan(clientPos.x);

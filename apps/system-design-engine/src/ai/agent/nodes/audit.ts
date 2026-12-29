@@ -88,7 +88,7 @@ function readZonesFromData(raw: unknown): ParsedZoneInfo[] {
 }
 
 /**
- * Deterministically audits GraphView & SchemaView canvas invariants (orphan global transformers,
+ * Deterministically audits ArchitectureView & SchemaView canvas invariants (orphan global transformers,
  * missing Auth connections, dangling zone redirect routes, zone vs page access mismatches,
  * BetterAuth RBAC/Org/Schema mappings, and disconnected pages).
  */
@@ -693,14 +693,14 @@ export function auditCanvasInvariants(
           if (Array.isArray(act.actionSteps) && act.actionSteps.length > 0) {
             const stepMismatches = getActionStepTypeMismatches(
               act.actionSteps,
-              nodes as unknown as BackendNode[],
+              nodes,
               {
                 sectionId: sec.id,
                 sectionName: sec.name,
                 actionId: act.id,
                 actionName: act.name,
                 localHooks: sec.localHooks as HookItem[] | undefined,
-                endpoints: endpoints as unknown as Endpoint[],
+                endpoints,
               },
             );
             for (const mismatch of stepMismatches) {

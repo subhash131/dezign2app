@@ -1055,8 +1055,17 @@ export const StateComponentPreview: React.FC<StateComponentPreviewProps> = React
 
 
         {currentComponent === "chat" && (() => {
-          const rawTitle = propMappings.chatTitle;
-          const title = typeof rawTitle === "string" ? rawTitle : (rawTitle && typeof (rawTitle as any)?.target?.value === "string" ? (rawTitle as any).target.value : labelToRender || "AI Assistant");
+          const rawTitle: unknown = propMappings.chatTitle;
+          const legacyTitleTarget =
+            rawTitle && typeof rawTitle === "object" && "target" in rawTitle
+              ? (rawTitle as { target?: { value?: unknown } }).target
+              : undefined;
+          const title =
+            typeof rawTitle === "string"
+              ? rawTitle
+              : typeof legacyTitleTarget?.value === "string"
+                ? legacyTitleTarget.value
+                : labelToRender || "AI Assistant";
           const placeholder = propMappings.chatPlaceholder || "Type a message...";
           const emptyTitle = propMappings.chatEmptyTitle || "No messages yet";
           const emptyDescription = propMappings.chatEmptyDescription || "Start a conversation to see messages here";
@@ -1082,11 +1091,22 @@ export const StateComponentPreview: React.FC<StateComponentPreviewProps> = React
           else if (height === "lg" || height === "xl" || height === "full") heightClass = "h-[340px]";
 
           const sampleMessages: ChatMessage[] = Array.isArray(sampleValue)
-            ? (sampleValue as any[]).map((m, idx) => ({
-                id: m?.id || `msg-${idx + 1}`,
-                role: m?.role === "user" ? "user" : "assistant",
-                content: typeof m?.content === "string" ? m.content : (typeof m === "string" ? m : JSON.stringify(m)),
-              }))
+            ? sampleValue.map((m, idx) => {
+                const msgRec =
+                  m && typeof m === "object" && !Array.isArray(m)
+                    ? (m as { id?: unknown; role?: unknown; content?: unknown })
+                    : undefined;
+                return {
+                  id: typeof msgRec?.id === "string" ? msgRec.id : `msg-${idx + 1}`,
+                  role: msgRec?.role === "user" ? "user" : "assistant",
+                  content:
+                    typeof msgRec?.content === "string"
+                      ? msgRec.content
+                      : typeof m === "string"
+                        ? m
+                        : JSON.stringify(m),
+                };
+              })
             : [
                 {
                   id: "msg-1",

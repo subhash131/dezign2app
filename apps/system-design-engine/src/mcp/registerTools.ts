@@ -47,6 +47,8 @@ import {
   type HookItem,
   type NodeDependencyItem,
   type PageSection,
+  type StateRenderComponent,
+  type StoreActionType,
   type Parameter,
   type PublishedEventItem,
   type RawEdgeRecord,
@@ -164,6 +166,61 @@ const DB_TYPE_LOOKUP = new Map<
   ["key-value", "key-value"],
   ["redis", "redis"],
 ]);
+
+const VALID_STATE_RENDER_COMPONENTS: readonly StateRenderComponent[] = [
+  "badge",
+  "card",
+  "button",
+  "switch",
+  "checkbox",
+  "progress",
+  "input",
+  "alert",
+  "alert-title",
+  "alert-description",
+  "alert-action",
+  "avatar",
+  "skeleton",
+  "table",
+  "table-header",
+  "table-body",
+  "table-footer",
+  "table-row",
+  "table-head",
+  "table-cell",
+  "table-caption",
+  "code",
+  "text",
+  "sidebar",
+  "sidebar-group",
+  "sidebar-item",
+  "sidebar-trigger",
+  "topbar",
+  "chat",
+];
+const STATE_RENDER_COMPONENT_LOOKUP = new Map<string, StateRenderComponent>(
+  VALID_STATE_RENDER_COMPONENTS.map((c) => [c, c]),
+);
+const VALID_FIELD_ACTION_TYPES: readonly ("none" | StoreActionType)[] = [
+  "none",
+  "set",
+  "append",
+  "prepend",
+  "pop",
+  "remove",
+  "toggle",
+  "increment",
+  "decrement",
+  "update",
+  "reset",
+  "populate",
+  "custom",
+  "mutate",
+  "stream",
+];
+const FIELD_ACTION_TYPE_LOOKUP = new Map<string, "none" | StoreActionType>(
+  VALID_FIELD_ACTION_TYPES.map((a) => [a, a]),
+);
 
 function toDependencies(
   deps: Array<{
@@ -298,6 +355,7 @@ function toEndpoint(
 export async function fetchMcpCanvasElements(
   projectId: string,
   authToken?: string,
+  view?: "all" | "architecture" | "schema",
 ): Promise<CanvasElements> {
   const convexUrl = process.env.CONVEX_URL;
   if (!convexUrl) throw new Error("CONVEX_URL environment variable is not set.");
@@ -316,15 +374,18 @@ export async function fetchMcpCanvasElements(
     raw = await client.query(api.canvas.getBackendElementsByApiKey, {
       apiKey: token,
       projectId,
+      ...(view ? { view } : {}),
     });
   } else if (token && token.includes(".")) {
     client.setAuth(token);
     raw = await client.query(api.canvas.getBackendElements, {
       projectId,
+      ...(view ? { view } : {}),
     });
   } else if (process.env.ALLOW_UNAUTHENTICATED === "true") {
     raw = await client.query(api.canvas.getBackendElements, {
       projectId,
+      ...(view ? { view } : {}),
     });
   } else {
     throw new Error(
@@ -364,11 +425,11 @@ export async function fetchMcpCanvasElements(
       "sections" in rawData && Array.isArray(rawData.sections)
         ? rawData.sections.map((sec): PageSection => {
             const normalizedActions = Array.isArray(sec.actions)
-              ? sec.actions.map((a) => toUiEvent(a as Record<string, unknown>))
+              ? sec.actions.map((a) => toUiEvent(a))
               : [];
             const normalizedStateObjects = Array.isArray(sec.stateObjects)
               ? sec.stateObjects.map((so) => ({
-                  ...(so as Record<string, unknown>),
+                  ...so,
                   id: so.id,
                   name: so.name,
                   type: so.type,
@@ -384,9 +445,7 @@ export async function fetchMcpCanvasElements(
                 : undefined;
             const secLocalHooks: HookItem[] | undefined = parsedSecLocalHooks?.success
               ? parsedSecLocalHooks.data
-              : "localHooks" in sec && Array.isArray(sec.localHooks)
-                ? (sec.localHooks as unknown as HookItem[])
-                : undefined;
+              : undefined;
             const secHookRefs =
               "hookRefs" in sec && Array.isArray(sec.hookRefs) ? sec.hookRefs : undefined;
             const parsedSec = pageSectionSchema.safeParse({
@@ -398,7 +457,7 @@ export async function fetchMcpCanvasElements(
             });
             if (parsedSec.success) {
               return {
-                ...(sec as unknown as Record<string, unknown>),
+                ...sec,
                 ...parsedSec.data,
                 actions: normalizedActions,
                 stateObjects: normalizedStateObjects,
@@ -407,7 +466,7 @@ export async function fetchMcpCanvasElements(
               } as PageSection;
             }
             return {
-              ...(sec as unknown as Record<string, unknown>),
+              ...sec,
               id: sec.id ?? "section",
               name: sec.name ?? "Section",
               renderMode: sec.renderMode ?? "client",
@@ -438,21 +497,38 @@ export async function fetchMcpCanvasElements(
       "version" in rawData && rawData.version !== undefined ? String(rawData.version) : undefined;
     const fields: GlobalStoreField[] | undefined =
       "fields" in rawData && Array.isArray(rawData.fields)
-        ? rawData.fields.map((f): GlobalStoreField => ({
-            ...(f as unknown as Record<string, unknown>),
-            id: f.id,
-            name: f.name,
-            type: f.type,
-            isArray: f.isArray,
-            required: f.required,
-            description: f.description,
-            actions: f.actions,
-            actionId: f.actionId,
-            reducer: f.reducer,
-            customReducerCode: f.customReducerCode,
-            customTypeId: f.customTypeId,
-            customTypeGroupId: f.customTypeGroupId,
-          }))
+        ? rawData.fields.map((f): GlobalStoreField => {
+            const { suggestedComponent, actionType, ...rest } = f;
+            const resolvedSuggested =
+              suggestedComponent !== undefined
+                ? STATE_RENDER_COMPONENT_LOOKUP.get(suggestedComponent)
+                : undefined;
+            const resolvedActionType =
+              actionType !== undefined
+                ? FIELD_ACTION_TYPE_LOOKUP.get(actionType)
+                : undefined;
+            return {
+              ...rest,
+              id: f.id,
+              name: f.name,
+              type: f.type,
+              isArray: f.isArray,
+              required: f.required,
+              description: f.description,
+              actions: f.actions,
+              actionId: f.actionId,
+              reducer: f.reducer,
+              customReducerCode: f.customReducerCode,
+              customTypeId: f.customTypeId,
+              customTypeGroupId: f.customTypeGroupId,
+              ...(resolvedSuggested !== undefined
+                ? { suggestedComponent: resolvedSuggested }
+                : {}),
+              ...(resolvedActionType !== undefined
+                ? { actionType: resolvedActionType }
+                : {}),
+            };
+          })
         : undefined;
     const actions: GlobalStoreAction[] | undefined =
       "actions" in rawData && Array.isArray(rawData.actions)
@@ -460,7 +536,7 @@ export async function fetchMcpCanvasElements(
             if (!("actionType" in a)) return [];
             return [
               {
-                ...(a as unknown as Record<string, unknown>),
+                ...a,
                 id: a.id ?? a.name ?? "action",
                 name: a.name ?? a.id ?? "action",
                 actionType: a.actionType,
@@ -478,10 +554,12 @@ export async function fetchMcpCanvasElements(
     const keys: BrowserStorageKey[] | undefined =
       "keys" in rawData && Array.isArray(rawData.keys)
         ? rawData.keys.map((k): BrowserStorageKey => ({
-            ...(k as unknown as Record<string, unknown>),
+            ...k,
             id: k.id,
             name: k.name,
-            type: BROWSER_STORAGE_KEY_TYPE_LOOKUP.get(k.type) ?? "string",
+            type:
+              (k.type ? BROWSER_STORAGE_KEY_TYPE_LOOKUP.get(k.type) : undefined) ??
+              "string",
             description: k.description,
           }))
         : undefined;
@@ -554,7 +632,7 @@ export async function fetchMcpCanvasElements(
     const columns: CanvasEntityColumn[] | undefined =
       "columns" in rawData && Array.isArray(rawData.columns)
         ? rawData.columns.map((c): CanvasEntityColumn => ({
-            ...(c as unknown as Record<string, unknown>),
+            ...c,
             name: c.name,
             type: c.type,
             isPrimaryKey: c.isPrimaryKey,
@@ -797,7 +875,11 @@ export function registerMcpTools(server: McpServer, opts: RegisterMcpToolsOption
       return mcpText(projectId.error, true);
     }
     try {
-      const elements = await fetchMcpCanvasElements(projectId, boundAuthToken);
+      const elements = await fetchMcpCanvasElements(
+        projectId,
+        boundAuthToken,
+        "all",
+      );
       const graph = buildGraph(elements);
       const maxDepth = args.depth ?? 2;
       const seeds = findNodesByKeyword(graph, args.topic);
@@ -870,7 +952,11 @@ export function registerMcpTools(server: McpServer, opts: RegisterMcpToolsOption
       return mcpText(projectId.error, true);
     }
     try {
-      const elements = await fetchMcpCanvasElements(projectId, boundAuthToken);
+      const elements = await fetchMcpCanvasElements(
+        projectId,
+        boundAuthToken,
+        "all",
+      );
       const graph = buildGraph(elements);
 
       let candidates = Array.from(graph.nodes.values());

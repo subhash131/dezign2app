@@ -232,7 +232,23 @@ export async function fetchDynamicPackageExports(
     if (!res.ok) return getPackageExportSuggestions(trimmed);
 
     const data = await res.json();
-    const rawExports = Array.isArray(data.exports) ? data.exports : [];
+    interface RawPackageExport {
+      name: string;
+      kind?: string;
+      isDefault?: boolean;
+      description?: string;
+    }
+    const validKinds = new Set<PackageExportSuggestion["kind"]>([
+      "function",
+      "variable",
+      "class",
+      "type",
+      "interface",
+      "enum",
+    ]);
+    const rawExports: RawPackageExport[] = Array.isArray(data.exports)
+      ? data.exports
+      : [];
     if (rawExports.length === 0) {
       return getPackageExportSuggestions(trimmed);
     }
@@ -240,11 +256,15 @@ export async function fetchDynamicPackageExports(
     const curated = getPackageExportSuggestions(trimmed);
     const curatedMap = new Map(curated.map((c) => [c.name, c]));
 
-    const merged: PackageExportSuggestion[] = rawExports.map((exp: any) => {
+    const merged: PackageExportSuggestion[] = rawExports.map((exp) => {
       const cur = curatedMap.get(exp.name);
+      const kind: PackageExportSuggestion["kind"] =
+        exp.kind && validKinds.has(exp.kind as PackageExportSuggestion["kind"])
+          ? (exp.kind as PackageExportSuggestion["kind"])
+          : "function";
       return {
         name: exp.name,
-        kind: exp.kind || "function",
+        kind,
         isDefault: Boolean(exp.isDefault),
         description: exp.description || cur?.description || `Exported ${exp.kind || "symbol"} from ${trimmed}`,
         snippet: cur?.snippet || generateFunctionUsageSnippet(trimmed, exp.name, exp.isDefault),

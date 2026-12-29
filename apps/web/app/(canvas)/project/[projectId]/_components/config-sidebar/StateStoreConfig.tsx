@@ -22,12 +22,12 @@ import {
   StoreActionsSection,
   StoreLiveTestPlayground,
 } from "./state-store-config";
-import { getSupportedActionsForType } from "../backend-nodes/graph-nodes/nodes/frontend/StateStoreNode";
+import { getSupportedActionsForType } from "../backend-nodes/architecture-nodes/nodes/frontend/StateStoreNode";
 import {
   getSuggestedReducerCodeForChannelType,
   getAvailableCustomTypes,
   resolveCustomType,
-} from "../backend-nodes/graph-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
+} from "../backend-nodes/architecture-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
 
 export interface StateStoreConfigProps {
   id: string;

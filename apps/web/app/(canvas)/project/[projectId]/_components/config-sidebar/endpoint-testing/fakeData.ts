@@ -401,8 +401,12 @@ export function getExpectedResponseBody(
           }
           case "env": {
             const envKey = source.field || key;
-            const envVars = (actualServiceNode?.data?.envVars as any[]) || [];
-            const envVar = envVars.find((e: any) => e.key === envKey || e.name === envKey);
+            const envVars = (actualServiceNode?.data?.envVars ?? []) as Array<{
+              key?: string;
+              name?: string;
+              value?: string;
+            }>;
+            const envVar = envVars.find((e) => e.key === envKey || e.name === envKey);
             obj[key] = envVar?.value || generateFakeDataForField(key);
             break;
           }
@@ -428,12 +432,13 @@ export function getExpectedResponseBody(
                   .getState()
                   .nodes.find((n) => n.id === priorStep.tableNodeId);
                 if (tableNode?.data?.columns) {
+                  const tableCols = tableNode.data.columns;
                   if (source.field) {
-                    const col = (tableNode.data.columns as any[]).find((c: any) => c.name === source.field);
+                    const col = tableCols.find((c) => c.name === source.field);
                     obj[key] = generateFakeDataForField(source.field, col?.type || "string");
                   } else {
                     const row: JSONObject = {};
-                    (tableNode.data.columns as any[]).forEach((c: any) => {
+                    tableCols.forEach((c) => {
                       row[c.name] = generateFakeDataForField(c.name, c.type || "string");
                     });
                     obj[key] = row;

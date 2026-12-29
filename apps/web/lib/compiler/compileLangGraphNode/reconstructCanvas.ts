@@ -27,7 +27,7 @@ import type {
   OutputNode,
   TransformerCanvasNode,
   TransformerRefCanvasNode,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/types";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/types";
 import {
   NODE_ID_STATE_GLOBAL,
   LANGGRAPH_CANVAS_NODE_STATE_GLOBAL,
@@ -61,7 +61,8 @@ import {
   HANDLE_TRANSFORMER_OUT,
   TARGET_KIND_END,
   TARGET_KIND_PORT,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/constants";
+  getToolRefIds,
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 
 export function reconstructNodes(
   data: CanvasLangGraphNodeData,
@@ -155,6 +156,7 @@ export function reconstructNodes(
 
   const customToolRefs = data.customToolRefNodes || [];
   customToolRefs.forEach((tRef) => {
+    const toolRefs = getToolRefIds(tRef);
     const customRefNode: LangGraphToolRefNode = {
       id: tRef.id,
       type: LANGGRAPH_CANVAS_NODE_TOOL_REF,
@@ -162,7 +164,8 @@ export function reconstructNodes(
       data: {
         label: tRef.label || "Tool Ref",
         refId: tRef.id,
-        toolRef: tRef.toolRef,
+        toolRefs,
+        ...(toolRefs[0] ? { toolRef: toolRefs[0] } : {}),
       },
     };
     reconstructedNodes.push(customRefNode);
@@ -264,6 +267,7 @@ export function reconstructNodes(
         name: toolDef.name || toolDef.label || "my_tool",
         description: toolDef.description || "",
         inputSchema: toolDef.inputSchema,
+        inputFields: toolDef.inputFields,
         source: toolDef.source,
         endpointUrl: toolDef.endpointUrl,
         mcpConnectionId: toolDef.mcpConnectionId,
@@ -271,14 +275,20 @@ export function reconstructNodes(
         returnDirect: toolDef.returnDirect,
         returnType: toolDef.returnType,
         outputSchema: toolDef.outputSchema,
+        outputFields: toolDef.outputFields,
+        returnBinding: toolDef.returnBinding,
         commandConfig: toolDef.commandConfig,
         functionBody: toolDef.functionBody,
+        implementationMode: toolDef.implementationMode,
+        prompt: toolDef.prompt,
+        pipelineSteps: toolDef.pipelineSteps,
         executionMode: toolDef.executionMode,
         headless: toolDef.headless,
         contextAccess: toolDef.contextAccess,
         storeAccess: toolDef.storeAccess,
         streamWriter: toolDef.streamWriter,
         errorHandling: toolDef.errorHandling,
+        testCases: toolDef.testCases,
       },
     };
     reconstructedNodes.push(toolNode);

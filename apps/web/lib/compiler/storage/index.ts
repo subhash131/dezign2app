@@ -62,7 +62,7 @@ export function compileStorageNodes(
     if (!isAnyStorageConnected) {
       const firstLabel =
         storageNodes[0]?.data?.label ||
-        (storageNodes[0]?.data as any)?.title ||
+        (storageNodes[0]?.data as { title?: string } | undefined)?.title ||
         "storage";
       const folder = toStorageFolderName(firstLabel) || "storage";
       return {
@@ -80,7 +80,7 @@ export function compileStorageNodes(
   if (!isMultiStorage) {
     const node = storageNodes[0]!;
     const label =
-      node.data?.label || (node.data as any)?.title || "Storage";
+      node.data?.label || (node.data as { title?: string } | undefined)?.title || "Storage";
     const folder = toStorageFolderName(label);
     const packageFolder = `storage/${folder}`;
     const packageName = "@workspace/storage";
@@ -135,7 +135,7 @@ export function compileStorageNodes(
 
   for (const node of storageNodes) {
     const rawLabel =
-      node.data?.label || (node.data as any)?.title || "storage";
+      node.data?.label || (node.data as { title?: string } | undefined)?.title || "storage";
     let folder = toStorageFolderName(rawLabel);
     if (seenFolders.has(folder)) {
       let c = 2;

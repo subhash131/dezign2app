@@ -408,7 +408,7 @@ function stripTransientUiFields<T extends object>(record: T): Record<string, unk
 }
 
 /**
- * Rich lossless GraphView + SchemaView snapshot serializer for LangGraph planning,
+ * Rich lossless ArchitectureView + SchemaView snapshot serializer for LangGraph planning,
  * surgical multi-turn edits, and reflection verification.
  */
 export function formatCanvasState(

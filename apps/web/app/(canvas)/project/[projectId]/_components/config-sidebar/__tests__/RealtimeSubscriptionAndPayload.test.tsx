@@ -247,13 +247,13 @@ describe("resolveRealtimePayloadPaths", () => {
       },
     };
 
-    const lgStep: any = {
+    const lgStep = {
       id: "step-lg-invoke",
-      type: "langgraph_invoke",
+      type: "langgraph_invoke" as const,
       name: "Invoke ChatAgent",
       langGraphStreamingEnabled: true,
-      langGraphStreamingProtocol: "sse",
-      langGraphStreamModes: ["messages"],
+      langGraphStreamingProtocol: "sse" as const,
+      langGraphStreamModes: ["messages" as const],
       langGraphStreamIncludeReasoning: true,
       langGraphTargetNodeId: "node-lg-1",
     };
@@ -315,13 +315,13 @@ describe("resolveRealtimePayloadPaths", () => {
       },
     };
 
-    const lgStep: any = {
+    const lgStep = {
       id: "step-lg-invoke-values",
-      type: "langgraph_invoke",
+      type: "langgraph_invoke" as const,
       name: "Invoke ChatAgent Values",
       langGraphStreamingEnabled: true,
-      langGraphStreamingProtocol: "sse",
-      langGraphStreamModes: ["values"],
+      langGraphStreamingProtocol: "sse" as const,
+      langGraphStreamModes: ["values" as const],
       langGraphTargetNodeId: "node-lg-1",
     };
 

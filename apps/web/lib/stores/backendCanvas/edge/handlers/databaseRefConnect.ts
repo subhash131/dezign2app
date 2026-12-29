@@ -14,6 +14,7 @@ import {
 } from "@/lib/utils/entityOperationsHelper";
 import { isHealthEndpoint } from "@/lib/utils/healthCheckEndpoint";
 import { ConnectionContext } from "../types";
+import { mergeNodePools } from "../../utils";
 import { toast } from "sonner";
 import {
   appendStepToWebSocketListener,
@@ -114,7 +115,7 @@ export function handleDatabaseRefConnect({
     }
   }
 
-  const allNodes = get().nodes;
+  const allNodes = mergeNodePools(get().nodes, get().schemaNodes);
 
   // 2. Resolve table entity node and database
   const allEntities = allNodes.filter(

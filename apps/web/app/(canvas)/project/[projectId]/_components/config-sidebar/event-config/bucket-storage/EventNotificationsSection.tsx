@@ -1,7 +1,7 @@
 import React from "react";
 import { Badge } from "@workspace/ui/components/badge";
 import { Bell } from "lucide-react";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import { BucketStorageSectionProps } from "./types";
 import { EVENT_TRIGGERS } from "./constants";
 

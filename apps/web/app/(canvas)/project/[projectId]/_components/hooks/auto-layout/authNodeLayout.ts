@@ -53,7 +53,7 @@ export function layoutAuthNodes({
         n.data &&
         typeof n.data === "object" &&
         "authNodeId" in n.data &&
-        (n.data as any).authNodeId === authNode.id
+        n.data.authNodeId === authNode.id
       ) {
         connectedWebAppIds.add(n.id);
       }

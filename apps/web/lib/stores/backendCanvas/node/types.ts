@@ -1,4 +1,5 @@
 import { BackendNode, BackendEdge } from "@/types/canvas";
+import { isSchemaCanvasNodeType } from "@workspace/canvas";
 import { EndpointWithNode, BackendCanvasState } from "../types";
 
 export type NodeCreationCanvasState = Pick<
@@ -28,11 +29,5 @@ export interface NodeEdgeSyncResult {
 }
 
 export function isSchemaNodeType(type: string | undefined): boolean {
-  return (
-    type === "entity" ||
-    type === "database" ||
-    type === "group" ||
-    type === "redis_instance" ||
-    type === "redis_schema"
-  );
+  return isSchemaCanvasNodeType(type);
 }

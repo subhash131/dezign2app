@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { syncPageStudioNodes } from "../canvas/studio";
+import { syncPageStudioNodesHandler } from "../canvas/studio";
+import type { Id } from "../_generated/dataModel";
+import type { MutationCtx } from "../_generated/server";
 
 vi.mock("../auth_guards", () => ({
   assertActiveSubscriptionForProject: vi.fn().mockResolvedValue(undefined),
@@ -82,12 +84,10 @@ describe("syncPageStudioNodes", () => {
       },
     };
 
-    const handler = (syncPageStudioNodes as unknown as {
-      _handler: (ctx: unknown, args: unknown) => Promise<void>;
-    })._handler;
+    const mCtx = mockCtx as unknown as MutationCtx;
 
-    await handler(mockCtx, {
-      projectId: "proj-1",
+    await syncPageStudioNodesHandler(mCtx, {
+      projectId: "proj-1" as Id<"projects">,
       pageNodeId: "page-1",
       rootNodeId: "root",
       docType: "page",

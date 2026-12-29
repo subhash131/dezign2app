@@ -23,7 +23,7 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { cn } from "@workspace/ui/lib/utils";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import { StateStoreVariablePicker } from "../StateStoreVariablePicker";
 import { ChatPropsConfigProps } from "./types";
 
@@ -253,7 +253,20 @@ export const ChatPropsConfig: React.FC<ChatPropsConfigProps> = React.memo(({
               </Label>
               <Select
                 value={currentMaxWidth}
-                onValueChange={(val) => onUpdatePropMapping({ chatMaxWidth: val as any })}
+                onValueChange={(val) => {
+                  if (
+                    val === "sm" ||
+                    val === "md" ||
+                    val === "lg" ||
+                    val === "xl" ||
+                    val === "2xl" ||
+                    val === "3xl" ||
+                    val === "4xl" ||
+                    val === "full"
+                  ) {
+                    onUpdatePropMapping({ chatMaxWidth: val });
+                  }
+                }}
               >
                 <SelectTrigger className="h-7 text-[11px] bg-background">
                   <SelectValue placeholder="Standard (2xl)" />
@@ -286,7 +299,17 @@ export const ChatPropsConfig: React.FC<ChatPropsConfigProps> = React.memo(({
               </Label>
               <Select
                 value={currentHeight}
-                onValueChange={(val) => onUpdatePropMapping({ chatHeight: val as any })}
+                onValueChange={(val) => {
+                  if (
+                    val === "sm" ||
+                    val === "md" ||
+                    val === "lg" ||
+                    val === "xl" ||
+                    val === "full"
+                  ) {
+                    onUpdatePropMapping({ chatHeight: val });
+                  }
+                }}
               >
                 <SelectTrigger className="h-7 text-[11px] bg-background">
                   <SelectValue placeholder="Full Viewport" />
@@ -353,7 +376,12 @@ export const ChatPropsConfig: React.FC<ChatPropsConfigProps> = React.memo(({
       <div className="flex flex-col gap-1.5">
         <Label className="text-xs">Chat Header Title</Label>
         <LocalInput
-          value={typeof propMappings.chatTitle === "string" ? propMappings.chatTitle : (propMappings.chatTitle ? String((propMappings.chatTitle as any).target?.value ?? "") : "AI Assistant")}
+          value={((v: unknown) =>
+            typeof v === "string"
+              ? v
+              : v && typeof v === "object" && "target" in v
+                ? String((v as { target?: { value?: unknown } }).target?.value ?? "")
+                : "AI Assistant")(propMappings.chatTitle)}
           onChange={(e) => onUpdatePropMapping({ chatTitle: e.target.value })}
           placeholder="e.g. AI Assistant, Support Bot"
           className="h-8 text-xs font-mono"
@@ -363,7 +391,12 @@ export const ChatPropsConfig: React.FC<ChatPropsConfigProps> = React.memo(({
       <div className="flex flex-col gap-1.5">
         <Label className="text-xs">Prompt Input Placeholder</Label>
         <LocalInput
-          value={typeof propMappings.chatPlaceholder === "string" ? propMappings.chatPlaceholder : (propMappings.chatPlaceholder ? String((propMappings.chatPlaceholder as any).target?.value ?? "") : "Type a message...")}
+          value={((v: unknown) =>
+            typeof v === "string"
+              ? v
+              : v && typeof v === "object" && "target" in v
+                ? String((v as { target?: { value?: unknown } }).target?.value ?? "")
+                : "Type a message...")(propMappings.chatPlaceholder)}
           onChange={(e) => onUpdatePropMapping({ chatPlaceholder: e.target.value })}
           placeholder="e.g. Type a message or question..."
           className="h-8 text-xs font-mono"
@@ -373,7 +406,12 @@ export const ChatPropsConfig: React.FC<ChatPropsConfigProps> = React.memo(({
       <div className="flex flex-col gap-1.5">
         <Label className="text-xs">Empty State Heading</Label>
         <LocalInput
-          value={typeof propMappings.chatEmptyTitle === "string" ? propMappings.chatEmptyTitle : (propMappings.chatEmptyTitle ? String((propMappings.chatEmptyTitle as any).target?.value ?? "") : "No messages yet")}
+          value={((v: unknown) =>
+            typeof v === "string"
+              ? v
+              : v && typeof v === "object" && "target" in v
+                ? String((v as { target?: { value?: unknown } }).target?.value ?? "")
+                : "No messages yet")(propMappings.chatEmptyTitle)}
           onChange={(e) => onUpdatePropMapping({ chatEmptyTitle: e.target.value })}
           placeholder="e.g. No messages yet"
           className="h-8 text-xs font-mono"
@@ -383,7 +421,14 @@ export const ChatPropsConfig: React.FC<ChatPropsConfigProps> = React.memo(({
       <div className="flex flex-col gap-1.5">
         <Label className="text-xs">Empty State Description</Label>
         <LocalInput
-          value={typeof propMappings.chatEmptyDescription === "string" ? propMappings.chatEmptyDescription : (propMappings.chatEmptyDescription ? String((propMappings.chatEmptyDescription as any).target?.value ?? "") : "Start a conversation to see messages here")}
+          value={((v: unknown) =>
+            typeof v === "string"
+              ? v
+              : v && typeof v === "object" && "target" in v
+                ? String((v as { target?: { value?: unknown } }).target?.value ?? "")
+                : "Start a conversation to see messages here")(
+            propMappings.chatEmptyDescription,
+          )}
           onChange={(e) => onUpdatePropMapping({ chatEmptyDescription: e.target.value })}
           placeholder="e.g. Ask a question to start chatting"
           className="h-8 text-xs font-mono"

@@ -160,7 +160,7 @@ export async function executeRedisLiveOperation(
       await client.call("JSON.SET", targetKey, rootPath, "[]", "NX").catch(() => {});
     }
 
-    const rawResult = await client.call(plan.command, ...(plan.args as any[]));
+    const rawResult = await client.call(plan.command, ...plan.args);
     const durationMs = Math.round((performance.now() - start) * 10) / 10;
     client.disconnect();
 

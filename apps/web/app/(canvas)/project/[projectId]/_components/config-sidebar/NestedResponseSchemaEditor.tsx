@@ -28,7 +28,7 @@ import {
   isOutputSchemaMissing,
   ExtractedPathItem,
 } from "@/lib/utils/nestedJsonSchema";
-import { generateId, LocalInput, LocalTextarea } from "../backend-nodes/graph-nodes/common";
+import { generateId, LocalInput, LocalTextarea } from "../backend-nodes/architecture-nodes/common";
 import { toast } from "sonner";
 import { cn } from "@workspace/ui/lib/utils";
 

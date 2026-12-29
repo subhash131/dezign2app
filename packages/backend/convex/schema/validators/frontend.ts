@@ -1,13 +1,38 @@
 import { v } from "convex/values";
 import { zodToConvex } from "convex-helpers/server/zod";
-import { hookItemSchema } from "@workspace/canvas/schemas";
+import {
+  globalStoreDefinitionSchema,
+  gridPlacementSchema,
+  hookItemSchema,
+  sectionGridConfigSchema,
+  socketIoStepConfigSchema,
+} from "@workspace/canvas/schemas";
 import {
   backendParameterValidator,
   backendRequestBodyValidator,
   envVarConvexValidator,
   nodeDependencyItemConvexValidator,
 } from "./shared";
-import { frontendActionStepConvexValidator } from "./frontendSteps";
+import {
+  frontendActionStepConvexValidator,
+  frontendRequestFieldBindingConvexValidator,
+  navigationPathParamBindingConvexValidator,
+  navigationQueryParamBindingConvexValidator,
+} from "./frontendSteps";
+import {
+  designStyleConfigValidator,
+  expandableComponentConfigValidator,
+  motionPresetValidator,
+  overlayComponentConfigValidator,
+  visibilityRuleValidator,
+} from "./studio";
+
+const gridPlacementConvexValidator = zodToConvex(gridPlacementSchema);
+const sectionGridConfigConvexValidator = zodToConvex(sectionGridConfigSchema);
+const socketIoStepConfigConvexValidator = zodToConvex(socketIoStepConfigSchema);
+const globalStoreDefinitionConvexValidator = zodToConvex(
+  globalStoreDefinitionSchema,
+);
 
 const baseHookItemConvexValidator = zodToConvex(
   hookItemSchema.omit({ actionSteps: true, cleanupSteps: true }),
@@ -122,7 +147,7 @@ export const storeActionBindingConvexValidator = v.object({
   valuePath: v.optional(v.string()),
   customValue: v.optional(v.string()),
   payloadExpr: v.optional(v.string()),
-  parameterMappings: v.optional(v.any()),
+  parameterMappings: v.optional(v.record(v.string(), v.string())),
 });
 
 // Storage Operation Binding Validator
@@ -257,8 +282,18 @@ export const webPageEventConvexValidator = v.object({
   uploadAcceptedMimeTypes: v.optional(v.union(v.string(), v.array(v.string()))),
   eventType: v.optional(v.string()),
   actionSteps: v.optional(v.array(frontendActionStepConvexValidator)),
-  pathParamBindings: v.optional(v.any()),
-  queryParamBindings: v.optional(v.any()),
+  pathParamBindings: v.optional(
+    v.union(
+      v.array(navigationPathParamBindingConvexValidator),
+      v.record(v.string(), v.string()),
+    ),
+  ),
+  queryParamBindings: v.optional(
+    v.union(
+      v.array(navigationQueryParamBindingConvexValidator),
+      v.record(v.string(), v.string()),
+    ),
+  ),
   eventHandlerConfig: v.optional(eventHandlerConfigConvexValidator),
   intervalConfig: v.optional(
     v.object({
@@ -321,7 +356,9 @@ export const pageStateObjectConvexValidator = v.object({
   description: v.optional(v.string()),
   renderConfig: v.optional(v.any()),
   itemKeyField: v.optional(v.string()),
-  itemSchema: v.optional(v.array(v.any())),
+  itemSchema: v.optional(
+    v.array(v.object({ name: v.string(), type: v.string() })),
+  ),
   itemEvents: v.optional(v.array(v.any())),
   isArray: v.optional(v.boolean()),
   scope: v.optional(v.string()),
@@ -350,8 +387,8 @@ export const componentElementBindingConvexValidator = v.object({
   actionName: v.optional(v.string()),
   description: v.optional(v.string()),
   propMappings: v.optional(v.any()),
-  grid: v.optional(v.any()),
-  style: v.optional(v.any()),
+  grid: v.optional(gridPlacementConvexValidator),
+  style: v.optional(designStyleConfigValidator),
   stackTier: v.optional(
     v.union(
       v.literal("flow"),
@@ -370,8 +407,8 @@ export const componentElementBindingConvexValidator = v.object({
       v.literal("conditional"),
     ),
   ),
-  visibilityRule: v.optional(v.any()),
-  motionPreset: v.optional(v.any()),
+  visibilityRule: v.optional(visibilityRuleValidator),
+  motionPreset: v.optional(motionPresetValidator),
   locked: v.optional(v.boolean()),
   customComponentId: v.optional(v.string()),
 });
@@ -397,8 +434,8 @@ export const sectionComponentBindingConvexValidator = v.object({
   description: v.optional(v.string()),
   propMappings: v.optional(v.any()),
   elements: v.optional(v.array(componentElementBindingConvexValidator)),
-  grid: v.optional(v.any()),
-  style: v.optional(v.any()),
+  grid: v.optional(gridPlacementConvexValidator),
+  style: v.optional(designStyleConfigValidator),
   stackTier: v.optional(
     v.union(
       v.literal("flow"),
@@ -417,10 +454,10 @@ export const sectionComponentBindingConvexValidator = v.object({
       v.literal("conditional"),
     ),
   ),
-  visibilityRule: v.optional(v.any()),
-  motionPreset: v.optional(v.any()),
-  overlayConfig: v.optional(v.any()),
-  expandableConfig: v.optional(v.any()),
+  visibilityRule: v.optional(visibilityRuleValidator),
+  motionPreset: v.optional(motionPresetValidator),
+  overlayConfig: v.optional(overlayComponentConfigValidator),
+  expandableConfig: v.optional(expandableComponentConfigValidator),
   locked: v.optional(v.boolean()),
   customComponentId: v.optional(v.string()),
 });
@@ -438,7 +475,19 @@ export const pageSectionConvexValidator = v.object({
     ),
   ),
   actions: v.array(webPageEventConvexValidator),
-  states: v.optional(v.array(v.any())),
+  states: v.optional(
+    v.array(
+      v.object({
+        id: v.string(),
+        name: v.string(),
+        type: v.string(),
+        defaultValue: v.optional(
+          v.union(v.string(), v.number(), v.boolean(), v.null()),
+        ),
+        description: v.optional(v.string()),
+      }),
+    ),
+  ),
   stateObjects: v.optional(v.array(pageStateObjectConvexValidator)),
   hookRefs: v.optional(
     v.array(
@@ -473,7 +522,7 @@ export const pageSectionConvexValidator = v.object({
   componentType: v.optional(v.string()),
   components: v.optional(v.any()),
   subSections: v.optional(v.any()),
-  gridConfig: v.optional(v.any()),
+  gridConfig: v.optional(sectionGridConfigConvexValidator),
   separateUiAndCode: v.optional(v.boolean()),
 });
 
@@ -546,7 +595,9 @@ export const realtimeConnectionConvexValidator = v.object({
   sourceStepIndex: v.optional(v.number()),
   storeActionBinding: v.optional(storeActionBindingConvexValidator),
   storeActionBindings: v.optional(v.array(storeActionBindingConvexValidator)),
-  subscriptionBindings: v.optional(v.array(v.any())),
+  subscriptionBindings: v.optional(
+    v.array(frontendRequestFieldBindingConvexValidator),
+  ),
   pathParamBindings: v.optional(v.record(v.string(), v.string())),
   queryParamBindings: v.optional(v.record(v.string(), v.string())),
   actionSteps: v.optional(v.array(frontendActionStepConvexValidator)),
@@ -555,7 +606,7 @@ export const realtimeConnectionConvexValidator = v.object({
   langGraphStreamingFields: v.optional(v.array(v.string())),
   langGraphStreamIncludeReasoning: v.optional(v.boolean()),
   langGraphTargetNodeId: v.optional(v.string()),
-  socketIo: v.optional(v.any()),
+  socketIo: v.optional(socketIoStepConfigConvexValidator),
   websocketNodeId: v.optional(v.string()),
   websocketEmitterId: v.optional(v.string()),
   webrtcNodeId: v.optional(v.string()),
@@ -643,7 +694,7 @@ export const webPageConvexDataValidator = v.object({
   sections: v.optional(v.array(pageSectionConvexValidator)),
   stateObjects: v.optional(v.array(pageStateObjectConvexValidator)),
   localHooks: v.optional(v.array(hookItemConvexValidator)),
-  pageStores: v.optional(v.array(v.any())),
+  pageStores: v.optional(v.array(globalStoreDefinitionConvexValidator)),
   realtimeConnections: v.optional(v.array(realtimeConnectionConvexValidator)),
   websocketEnabled: v.optional(v.boolean()),
   websocketListeners: v.optional(

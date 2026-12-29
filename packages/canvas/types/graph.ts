@@ -123,7 +123,7 @@ export interface CanvasElements {
 
 // ─── Visual Canvas Node Types ─────────────────────────────────────────────────
 
-export type GraphNodeType = Exclude<
+export type ArchitectureNodeType = Exclude<
   BackendNodeType,
-  "group" | "entity" | "database" | "langgraph_step"
+  "group" | "entity" | "database" | "redis_instance" | "redis_schema" | "langgraph_step"
 >;

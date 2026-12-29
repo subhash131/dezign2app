@@ -28,7 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import { StateStoreVariablePicker } from "../StateStoreVariablePicker";
 import { isSidebarCollapsible, isSidebarVariant, isSidebarSide } from "../constants";
 import { SidebarPropsConfigProps, SidebarGroupConfig } from "./types";

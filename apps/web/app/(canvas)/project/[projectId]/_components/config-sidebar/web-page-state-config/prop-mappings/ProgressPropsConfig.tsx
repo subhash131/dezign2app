@@ -3,7 +3,7 @@
 import React from "react";
 import { Label } from "@workspace/ui/components/label";
 import { Switch } from "@workspace/ui/components/switch";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import { StateStoreVariablePicker } from "../StateStoreVariablePicker";
 import { BasePropsConfigProps } from "./types";
 

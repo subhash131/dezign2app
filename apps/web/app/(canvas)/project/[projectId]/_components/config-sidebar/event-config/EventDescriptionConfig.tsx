@@ -1,6 +1,6 @@
 import React from "react";
 import { AnyMessagingResource } from "@/types/canvas";
-import { LocalTextarea } from "../../backend-nodes/graph-nodes/shared";
+import { LocalTextarea } from "../../backend-nodes/architecture-nodes/shared";
 import { ConfigItemData } from "./types";
 import {
   PUBLISH_TRIGGER_CONDITIONS,

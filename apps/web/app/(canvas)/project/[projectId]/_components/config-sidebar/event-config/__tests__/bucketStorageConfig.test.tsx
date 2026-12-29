@@ -95,7 +95,7 @@ vi.mock("@workspace/ui/components/tabs", () => ({
   TabsContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
-vi.mock("../../../backend-nodes/graph-nodes/Editors", () => ({
+vi.mock("../../../backend-nodes/architecture-nodes/Editors", () => ({
   SchemaEditor: ({ title }: { title?: string }) => (
     <div data-testid="schema-editor">{title}</div>
   ),

@@ -56,7 +56,7 @@ export default function PublicProjectPreviewPage({
   const searchParams = useSearchParams();
   const { data: session, isPending: isSessionLoading } = useSession();
 
-  const [view, setView] = useState<BackendCanvasView>("graph");
+  const [view, setView] = useState<BackendCanvasView>("architecture");
   const [copied, setCopied] = useState(false);
   const [isCloning, setIsCloning] = useState(false);
 
@@ -82,6 +82,7 @@ export default function PublicProjectPreviewPage({
     session?.user
       ? {
           projectId: projectId as Id<"projects">,
+          view: view === "schema" ? "schema" : "architecture",
         }
       : "skip",
   );
@@ -223,21 +224,21 @@ export default function PublicProjectPreviewPage({
           </div>
         </div>
 
-        {/* Center: Graph / Schema View Switcher */}
+        {/* Center: Architecture / Schema View Switcher */}
         <div className="flex items-center justify-center">
           <div className="bg-muted text-muted-foreground inline-flex h-8 items-center justify-center rounded-lg p-0.5 border border-border/50">
             <button
               type="button"
-              onClick={() => setView("graph")}
+              onClick={() => setView("architecture")}
               className={cn(
                 "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-all",
-                view === "graph"
+                view === "architecture"
                   ? "bg-background text-foreground shadow-xs font-semibold"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
               <Network className="w-3 h-3 mr-1.5" />
-              Graph
+              Architecture
             </button>
             <button
               type="button"

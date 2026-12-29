@@ -67,7 +67,7 @@ export const upsertKafkaAndEventsTool = tool(
       "kafka",
       position,
       existing
-        ? deepMergePlainObjects(existingData, built as unknown as Record<string, unknown>)
+        ? deepMergePlainObjects(existingData, built)
         : built,
     );
 

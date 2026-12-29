@@ -20,8 +20,8 @@ import {
   parseSectionComponentInHandle,
 } from "@workspace/canvas";
 import { toast } from "sonner";
-import { getSupportedActionsForType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/nodes/frontend/StateStoreNode";
-import { getSuggestedReducerCodeForChannelType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
+import { getSupportedActionsForType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/nodes/frontend/StateStoreNode";
+import { getSuggestedReducerCodeForChannelType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
 
 /**
  * Handles frontend Hook and StateStore connections to WebPages, Endpoints, or each other.

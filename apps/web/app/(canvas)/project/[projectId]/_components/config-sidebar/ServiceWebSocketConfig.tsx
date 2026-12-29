@@ -27,7 +27,7 @@ import {
   MergedServerWsListener,
   resolveServiceWebSocketListeners,
   syncServiceWsListenerEdge,
-} from "../backend-nodes/graph-nodes/nodes/compute/serviceWebSocketUtils";
+} from "../backend-nodes/architecture-nodes/nodes/compute/serviceWebSocketUtils";
 
 export interface ServiceWebSocketConfigProps {
   id: string;

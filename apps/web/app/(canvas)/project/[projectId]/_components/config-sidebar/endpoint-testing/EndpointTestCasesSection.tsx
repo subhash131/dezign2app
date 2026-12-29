@@ -7,7 +7,7 @@ import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
 import { useParams } from "next/navigation";
 import { Endpoint, BackendNode } from "@/types/canvas";
-import { SimulationTestCase } from "@workspace/canvas";
+import { JSONObject, SimulationTestCase } from "@workspace/canvas";
 import {
   Accordion,
   AccordionContent,
@@ -191,11 +191,13 @@ export function EndpointTestCasesSection({
           JSON.stringify(existingAutoSuccess.expectedBody) === JSON.stringify({ success: true, data: {} }) ||
           JSON.stringify(existingAutoSuccess.expectedBody) === JSON.stringify({ success: true });
 
-        const areBodiesEqualIgnoringTimestamp = (a: any, b: any): boolean => {
+        const areBodiesEqualIgnoringTimestamp = (a: unknown, b: unknown): boolean => {
           if (a === b) return true;
           if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
-          const keysA = Object.keys(a);
-          const keysB = Object.keys(b);
+          const objA = a as Record<string, unknown>;
+          const objB = b as Record<string, unknown>;
+          const keysA = Object.keys(objA);
+          const keysB = Object.keys(objB);
           if (keysA.length !== keysB.length) return false;
           for (const k of keysA) {
             if (!keysB.includes(k)) return false;
@@ -203,9 +205,9 @@ export function EndpointTestCasesSection({
             if (lowerK.includes("time") || lowerK.includes("date") || lowerK.endsWith("at")) {
               continue;
             }
-            if (typeof a[k] === "object" && typeof b[k] === "object") {
-              if (!areBodiesEqualIgnoringTimestamp(a[k], b[k])) return false;
-            } else if (a[k] !== b[k]) {
+            if (typeof objA[k] === "object" && typeof objB[k] === "object") {
+              if (!areBodiesEqualIgnoringTimestamp(objA[k], objB[k])) return false;
+            } else if (objA[k] !== objB[k]) {
               return false;
             }
           }
@@ -225,14 +227,15 @@ export function EndpointTestCasesSection({
             existingAutoSuccess.expectedBody !== null &&
             !Array.isArray(existingAutoSuccess.expectedBody)
           ) {
-            const expObj = { ...(currentExpectedBody as Record<string, any>) };
+            const expObj: JSONObject = { ...currentExpectedBody };
+            const prevExpObj = existingAutoSuccess.expectedBody;
             for (const k of Object.keys(expObj)) {
               const lowerK = k.toLowerCase();
               if (
                 (lowerK.includes("time") || lowerK.includes("date") || lowerK.endsWith("at")) &&
-                (existingAutoSuccess.expectedBody as Record<string, any>)[k]
+                prevExpObj[k]
               ) {
-                expObj[k] = (existingAutoSuccess.expectedBody as Record<string, any>)[k];
+                expObj[k] = prevExpObj[k];
               }
             }
             nextExpectedBody = expObj;

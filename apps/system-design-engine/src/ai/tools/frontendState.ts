@@ -514,24 +514,19 @@ export const upsertCustomHookTool = tool(
         logicMode: input.logicMode,
         prompt: input.prompt,
         code: input.code,
-        actionSteps: input.actionSteps as unknown as HookItem["actionSteps"],
+        actionSteps: input.actionSteps,
         hasCleanup: input.hasCleanup,
         cleanupMode: input.cleanupMode,
         cleanupPrompt: input.cleanupPrompt,
         cleanupCode: input.cleanupCode,
-        cleanupSteps: input.cleanupSteps as unknown as HookItem["cleanupSteps"],
+        cleanupSteps: input.cleanupSteps,
         targetEndpointId: input.targetEndpointId,
         targetEventId: input.targetEventId,
       });
     }
     if (Array.isArray(input.hooks)) {
       for (const h of input.hooks) {
-        const { actionSteps: rawSteps, cleanupSteps: rawCleanupSteps, ...restHook } = h;
-        requestedDrafts.push({
-          ...restHook,
-          actionSteps: rawSteps as unknown as HookItem["actionSteps"],
-          cleanupSteps: rawCleanupSteps as unknown as HookItem["cleanupSteps"],
-        });
+        requestedDrafts.push(h);
       }
     }
 
@@ -573,18 +568,20 @@ export const upsertCustomHookTool = tool(
         ...draft,
         ...(Array.isArray(draft.actionSteps)
           ? {
-              actionSteps: enrichActionSteps(
-                draft.actionSteps as unknown as FrontendActionStepLike[],
-                { nodes, endpoints, sectionStates: [] },
-              ) as HookItem["actionSteps"],
+              actionSteps: enrichActionSteps(draft.actionSteps, {
+                nodes,
+                endpoints,
+                sectionStates: [],
+              }),
             }
           : {}),
         ...(Array.isArray(draft.cleanupSteps)
           ? {
-              cleanupSteps: enrichActionSteps(
-                draft.cleanupSteps as unknown as FrontendActionStepLike[],
-                { nodes, endpoints, sectionStates: [] },
-              ) as HookItem["cleanupSteps"],
+              cleanupSteps: enrichActionSteps(draft.cleanupSteps, {
+                nodes,
+                endpoints,
+                sectionStates: [],
+              }),
             }
           : {}),
       };

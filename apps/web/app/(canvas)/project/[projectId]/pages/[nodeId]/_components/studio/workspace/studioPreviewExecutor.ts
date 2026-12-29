@@ -764,7 +764,7 @@ export async function executePreviewActionItem(
           const isTestEnv =
             typeof process !== "undefined" && process.env?.NODE_ENV === "test";
           const canAttemptFetch =
-            typeof fetch === "function" && (!isTestEnv || Boolean((fetch as unknown as { mock?: unknown }).mock));
+            typeof fetch === "function" && (!isTestEnv || Boolean(Reflect.get(fetch, "mock")));
 
           if (canAttemptFetch) {
             try {

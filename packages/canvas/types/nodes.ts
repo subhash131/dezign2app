@@ -345,6 +345,95 @@ export type BackendNode = {
   targetPosition?: string;
 };
 
+/**
+ * Per-node-type data payload mapping for discriminated `TypedBackendNode` narrowing.
+ */
+export interface BackendNodeDataByType {
+  service: BaseNodeData & CanvasServiceNodeData;
+  database: BaseNodeData & CanvasDatabaseNodeData;
+  redis_instance: BaseNodeData & CanvasDatabaseNodeData;
+  entity: BaseNodeData & CanvasEntityNodeData;
+  redis_schema: BaseNodeData & CanvasEntityNodeData;
+  queue: BaseNodeData & MessagingNodeData;
+  pubsub: BaseNodeData & MessagingNodeData;
+  eventstream: BaseNodeData & MessagingNodeData;
+  kafka: BaseNodeData & MessagingNodeData;
+  "redis-streams": BaseNodeData & MessagingNodeData;
+  sqs: BaseNodeData & MessagingNodeData;
+  "redis-pubsub": BaseNodeData & MessagingNodeData;
+  "redis-cache": BaseNodeData & CanvasEntityNodeData & MessagingNodeData;
+  webPage: BaseNodeData & CanvasWebPageNodeData;
+  webApp: BaseNodeData & CanvasWebAppNodeData;
+  webAppGroup: BaseNodeData;
+  external: BaseNodeData & CanvasExternalNodeData;
+  group: BaseNodeData;
+  db_ref: BaseNodeData & Partial<CanvasEntityNodeData>;
+  storage: BaseNodeData & CanvasStorageNodeData;
+  storage_operation_ref: BaseNodeData & CanvasStorageOperationRefNodeData;
+  storage_ref: BaseNodeData & CanvasStorageOperationRefNodeData;
+  bucket_ref: BaseNodeData & CanvasStorageBucketRefNodeData;
+  storage_bucket_ref: BaseNodeData & CanvasStorageBucketRefNodeData;
+  StorageBucketRefNode: BaseNodeData & CanvasStorageBucketRefNodeData;
+  StorageOperationRefNode: BaseNodeData & CanvasStorageOperationRefNodeData;
+  worker: BaseNodeData & CanvasWorkerNodeData;
+  serverless: BaseNodeData & CanvasServerlessNodeData;
+  search_index: BaseNodeData & CanvasInfrastructureNodeData;
+  api_gateway: BaseNodeData & CanvasInfrastructureNodeData;
+  load_balancer: BaseNodeData & CanvasInfrastructureNodeData;
+  webhook: BaseNodeData & CanvasServiceNodeData;
+  websocket: BaseNodeData & WebSocketNodeData;
+  webrtc: BaseNodeData & WebRtcNodeData;
+  llm: BaseNodeData & CanvasAINodeData;
+  mcp_server: BaseNodeData & CanvasAINodeData;
+  vector_db_ref: BaseNodeData & Partial<CanvasEntityNodeData>;
+  identity_provider: BaseNodeData & CanvasIdentityProviderNodeData;
+  auth: BaseNodeData & CanvasAuthNodeData;
+  payments: BaseNodeData & CanvasPaymentsNodeData;
+  email: BaseNodeData & CanvasEmailNodeData;
+  langgraph: BaseNodeData & CanvasLangGraphNodeData;
+  langgraph_step: BaseNodeData & CanvasLangGraphStepNodeData;
+  page_ref: BaseNodeData & CanvasPageRefNodeData;
+  transformer: BaseNodeData & CanvasTransformerNodeData;
+  transformer_ref: BaseNodeData & CanvasTransformerRefNodeData;
+  hook: BaseNodeData & CanvasHookNodeData;
+  types: BaseNodeData & CanvasTypesNodeData;
+  state_store: BaseNodeData & CanvasStateStoreNodeData;
+  browser_storage: BaseNodeData & CanvasBrowserStorageNodeData;
+}
+
+/**
+ * Discriminated union variant of `BackendNode` keyed on `node.type`.
+ */
+export type TypedBackendNode<TType extends BackendNodeType = BackendNodeType> = {
+  [K in TType]: Omit<BackendNode, "type" | "data"> & {
+    type: K;
+    data: BackendNodeDataByType[K];
+  };
+}[TType];
+
+/**
+ * Type guard narrowing a `BackendNode` (or node-like record) to a specific `BackendNodeType`.
+ */
+export function isBackendNodeOfType<TType extends BackendNodeType>(
+  node: { type?: string } | null | undefined,
+  nodeType: TType,
+): node is TypedBackendNode<TType> {
+  return node?.type === nodeType;
+}
+
+/**
+ * Extracts typed node data when `node.type === nodeType`, otherwise returns `undefined`.
+ */
+export function getTypedNodeData<TType extends BackendNodeType>(
+  node: { type?: string; data?: unknown } | null | undefined,
+  nodeType: TType,
+): BackendNodeDataByType[TType] | undefined {
+  if (!node || node.type !== nodeType || !node.data || typeof node.data !== "object") {
+    return undefined;
+  }
+  return node.data as BackendNodeDataByType[TType];
+}
+
 // BackendNodeData is defined above (composite of all node domain sub-types).
 // BackendNodeItem is kept for AI tool / store compatibility.
 export interface BackendNodeItem {

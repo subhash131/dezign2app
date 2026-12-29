@@ -8,7 +8,7 @@ import type { Id } from "@workspace/backend/_generated/dataModel";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
-import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 import {
   Select,
   SelectContent,
@@ -24,7 +24,7 @@ import {
 } from "@workspace/ui/components/tabs";
 import { Shuffle, Settings, Package, FlaskConical } from "lucide-react";
 import { NodePackageManager } from "../NodePackageManager";
-import { NodeDependencyItem, TransformerPackageImport } from "@workspace/canvas";
+import { NodeDependencyItem, PipelineStep, TransformerPackageImport } from "@workspace/canvas";
 import { Parameter } from "@/types/canvas";
 import { toVarName, toPascalCase } from "@/lib/compiler/utils";
 import { RequestBodyMode } from "../RequestBodyEditor";
@@ -296,9 +296,9 @@ const TransformerConfigContent: React.FC<
             if (!matchesThisNode) return step;
 
             changed = true;
-            const stepUpdates: any = {};
+            const stepUpdates: Partial<PipelineStep> = {};
             if (Array.isArray(nextReturnSchema) && nextReturnSchema.length > 0) {
-              stepUpdates.outputSchema = nextReturnSchema.map((r: any) => ({
+              stepUpdates.outputSchema = nextReturnSchema.map((r) => ({
                 name: r.name,
                 type: r.type || "string",
                 required: r.required,
@@ -329,7 +329,7 @@ const TransformerConfigContent: React.FC<
               } else {
                 const validFieldNames = new Set(
                   nextInputSchema
-                    .map((f: any) => (typeof f?.name === "string" ? f.name.toLowerCase() : ""))
+                    .map((f) => (typeof f?.name === "string" ? f.name.toLowerCase() : ""))
                     .filter(Boolean),
                 );
                 stepUpdates.inputBindings = (step.inputBindings || []).filter((b) =>
@@ -443,9 +443,9 @@ const TransformerConfigContent: React.FC<
         const currentTypes = Array.isArray(existingTypesNode.data?.types)
           ? existingTypesNode.data.types
           : [];
-        const exists = currentTypes.some((t: any) => t.name === suggestedTypeName);
+        const exists = currentTypes.some((t) => t.name === suggestedTypeName);
         const updatedTypes = exists
-          ? currentTypes.map((t: any) => (t.name === suggestedTypeName ? newTypeItem : t))
+          ? currentTypes.map((t) => (t.name === suggestedTypeName ? newTypeItem : t))
           : [...currentTypes, newTypeItem];
 
         updateNode(existingTypesNode.id, {
