@@ -1,25 +1,49 @@
 import React from "react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render } from "@testing-library/react";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { act, fireEvent, render } from "@testing-library/react";
 import type { BackendNode } from "@/types/canvas";
 import { WebpageStudioWorkspace } from "../WebpageStudioWorkspace";
 
 const mockUpdateNode = vi.fn();
 const mockUpsertStudioDocument = vi.fn().mockResolvedValue(undefined);
+const mockOtherMutation = vi.fn().mockResolvedValue(undefined);
 const mockToastInfo = vi.fn();
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
+vi.mock("@workspace/backend/_generated/api", () => ({
+  api: {
+    canvas: {
+      getStudioDocumentsByProject: "canvas:getStudioDocumentsByProject",
+      getStudioNodesByProject: "canvas:getStudioNodesByProject",
+      upsertStudioDocument: "canvas:upsertStudioDocument",
+      syncPageStudioNodes: "canvas:syncPageStudioNodes",
+      patchNodeData: "canvas:patchNodeData",
+    },
+  },
+}));
+
 vi.mock("convex/react", () => ({
   useQuery: () => [],
-  useMutation: () => mockUpsertStudioDocument,
+  useMutation: (mutationRef: unknown) =>
+    String(mutationRef).includes("syncPageStudioNodes")
+      ? mockUpsertStudioDocument
+      : mockOtherMutation,
 }));
 
 vi.mock("@/lib/stores/backendCanvasStore", () => ({
-  useBackendCanvasStore: (selector: (s: { updateNode: typeof mockUpdateNode }) => unknown) =>
-    selector({ updateNode: mockUpdateNode }),
+  useBackendCanvasStore: Object.assign(
+    (selector: (s: { updateNode: typeof mockUpdateNode }) => unknown) =>
+      selector({ updateNode: mockUpdateNode }),
+    {
+      getState: () => ({
+        nodes: [],
+        updateNode: mockUpdateNode,
+      }),
+    },
+  ),
 }));
 
 vi.mock("sonner", () => ({
@@ -32,9 +56,14 @@ vi.mock("sonner", () => ({
 
 describe("WebpageStudioWorkspace Delete key handling", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     mockUpdateNode.mockClear();
     mockUpsertStudioDocument.mockClear();
     mockToastInfo.mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   function makePageNode(locked = false): BackendNode {
@@ -91,6 +120,13 @@ describe("WebpageStudioWorkspace Delete key handling", () => {
     fireEvent.click(brick);
 
     fireEvent.keyDown(window, { key: "Delete" });
+
+    // Debounced: does not immediately fire on keyDown, flushes after 400ms
+    expect(mockUpsertStudioDocument).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
 
     // Studio UI edits persist strictly to webpage_studio_documents / webpage_studio_nodes, never canvas_architecture_nodes
     expect(mockUpdateNode).not.toHaveBeenCalled();

@@ -342,7 +342,9 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
   });
 
   it("moves Sidebar to the right side of Body Row in WebpageStudioWorkspace when selecting Right and back on Left", () => {
-    mockUpsertStudioDocument.mockClear();
+    vi.useFakeTimers();
+    try {
+      mockUpsertStudioDocument.mockClear();
 
     const layoutNode: BackendNode = {
       id: "layout-1",
@@ -414,9 +416,15 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
       artboard.querySelector('[data-node-id="sb-layout"] [data-side="right"]'),
     ).not.toBeNull();
 
-    expect(mockUpsertStudioDocument).toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
+    const treeSyncCalls = mockUpsertStudioDocument.mock.calls.filter((c) =>
+      Array.isArray((c[0] as { nodes?: unknown[] } | undefined)?.nodes),
+    );
+    expect(treeSyncCalls.length).toBeGreaterThan(0);
     const lastSavedNodes =
-      mockUpsertStudioDocument.mock.calls[mockUpsertStudioDocument.mock.calls.length - 1]![0]
+      treeSyncCalls[treeSyncCalls.length - 1]![0]
         .nodes as Array<{ nodeId: string; childrenIds?: string[] }>;
     const savedRow = lastSavedNodes.find((n) => n.nodeId === "layout-body-row");
     expect(savedRow?.childrenIds).toEqual(["layout-main-content", "sb-layout"]);
@@ -427,6 +435,9 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
       el.getAttribute("data-node-id"),
     );
     expect(leftChildIds).toEqual(["sb-layout", "layout-main-content"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("aligns Sidebar to the right in stack-v containers in both preview and compiled CSS", () => {
@@ -812,7 +823,12 @@ describe("Shadcn Sidebar in Webpage Studio", () => {
       // Width must remain 348px after activeLiveBox clears on mouseUp!
       expect(sbEl.style.width).toBe("348px");
       expect(screen.getByDisplayValue("348px")).toBeInTheDocument();
-      expect(mockUpsertStudioDocument).toHaveBeenCalled();
+      await vi.waitFor(
+        () => {
+          expect(mockUpsertStudioDocument).toHaveBeenCalled();
+        },
+        { timeout: 1000 },
+      );
     } finally {
       vi.unstubAllGlobals();
     }

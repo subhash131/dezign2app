@@ -1,18 +1,34 @@
 import React from "react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { BackendNode } from "@/types/canvas";
 import { WebpageStudioWorkspace } from "../WebpageStudioWorkspace";
 
 const mockSyncPageStudioNodes = vi.fn().mockResolvedValue(undefined);
+const mockOtherMutation = vi.fn().mockResolvedValue(undefined);
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
+vi.mock("@workspace/backend/_generated/api", () => ({
+  api: {
+    canvas: {
+      getStudioDocumentsByProject: "canvas:getStudioDocumentsByProject",
+      getStudioNodesByProject: "canvas:getStudioNodesByProject",
+      upsertStudioDocument: "canvas:upsertStudioDocument",
+      syncPageStudioNodes: "canvas:syncPageStudioNodes",
+      patchNodeData: "canvas:patchNodeData",
+    },
+  },
+}));
+
 vi.mock("convex/react", () => ({
   useQuery: () => [],
-  useMutation: () => mockSyncPageStudioNodes,
+  useMutation: (mutationRef: unknown) =>
+    String(mutationRef).includes("syncPageStudioNodes")
+      ? mockSyncPageStudioNodes
+      : mockOtherMutation,
 }));
 
 vi.mock("sonner", () => ({
@@ -25,7 +41,12 @@ vi.mock("sonner", () => ({
 
 describe("WebpageStudioWorkspace Undo / Redo", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     mockSyncPageStudioNodes.mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   function makePageNode(id = "page-1", label = "Home", brickId = "brick-1"): BackendNode {
@@ -91,6 +112,11 @@ describe("WebpageStudioWorkspace Undo / Redo", () => {
     expect(container.querySelector('[data-brick-id="brick-1"]')).toBeNull();
     expect(undoBtn.disabled).toBe(false);
     expect(redoBtn.disabled).toBe(true);
+    expect(mockSyncPageStudioNodes).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
     expect(mockSyncPageStudioNodes).toHaveBeenCalledTimes(1);
 
     // Undo restores brick-1
@@ -98,6 +124,9 @@ describe("WebpageStudioWorkspace Undo / Redo", () => {
     expect(container.querySelector('[data-brick-id="brick-1"]')).toBeTruthy();
     expect(undoBtn.disabled).toBe(true);
     expect(redoBtn.disabled).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
     expect(mockSyncPageStudioNodes).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(mockSyncPageStudioNodes.mock.calls[1]![0].nodes)).toContain("brick-1");
 
@@ -106,6 +135,9 @@ describe("WebpageStudioWorkspace Undo / Redo", () => {
     expect(container.querySelector('[data-brick-id="brick-1"]')).toBeNull();
     expect(undoBtn.disabled).toBe(false);
     expect(redoBtn.disabled).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
     expect(mockSyncPageStudioNodes).toHaveBeenCalledTimes(3);
     expect(JSON.stringify(mockSyncPageStudioNodes.mock.calls[2]![0].nodes)).not.toContain("brick-1");
   });

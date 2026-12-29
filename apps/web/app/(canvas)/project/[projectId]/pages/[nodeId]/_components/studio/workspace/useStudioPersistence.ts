@@ -141,30 +141,61 @@ export function useStudioPersistence({
   const lastProjectedSignatureByTargetRef = useRef<Record<string, string>>({});
   const prevObservedSectionsSigByTargetRef = useRef<Record<string, string>>({});
   const reconciledSectionsTsByTargetRef = useRef<Record<string, number>>({});
-  const patchSectionsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSavesRef = useRef<
+    Map<string, { timer: ReturnType<typeof setTimeout>; flush: () => void }>
+  >(new Map());
+
+  const scheduleDebouncedSave = useCallback(
+    (key: string, delayMs: number, run: () => void) => {
+      const existing = pendingSavesRef.current.get(key);
+      if (existing) {
+        clearTimeout(existing.timer);
+      }
+      const flush = () => {
+        const entry = pendingSavesRef.current.get(key);
+        if (entry) {
+          clearTimeout(entry.timer);
+          pendingSavesRef.current.delete(key);
+        }
+        run();
+      };
+      const timer = setTimeout(flush, delayMs);
+      pendingSavesRef.current.set(key, { timer, flush });
+    },
+    [],
+  );
+
+  const cancelAllPendingSaves = useCallback(() => {
+    for (const entry of pendingSavesRef.current.values()) {
+      clearTimeout(entry.timer);
+    }
+    pendingSavesRef.current.clear();
+  }, []);
+
+  const flushAllPendingSaves = useCallback(() => {
+    const entries = Array.from(pendingSavesRef.current.values());
+    for (const entry of entries) {
+      entry.flush();
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
-      if (patchSectionsTimerRef.current) {
-        clearTimeout(patchSectionsTimerRef.current);
-      }
+      flushAllPendingSaves();
     };
-  }, []);
+  }, [flushAllPendingSaves]);
 
   const prevExternalSyncVersionRef = useRef(externalStudioSyncVersion ?? 0);
   useEffect(() => {
     const version = externalStudioSyncVersion ?? 0;
     if (version !== prevExternalSyncVersionRef.current) {
       prevExternalSyncVersionRef.current = version;
-      if (patchSectionsTimerRef.current) {
-        clearTimeout(patchSectionsTimerRef.current);
-        patchSectionsTimerRef.current = null;
-      }
+      cancelAllPendingSaves();
       lastProjectedSignatureByTargetRef.current = {};
       reconciledSectionsTsByTargetRef.current = {};
       setLocalStudioDocs({});
     }
-  }, [externalStudioSyncVersion]);
+  }, [externalStudioSyncVersion, cancelAllPendingSaves]);
 
   const prevAiEditingRef = useRef<boolean>(Boolean(activeTargetNode.data?.aiEditing));
   useEffect(() => {
@@ -330,19 +361,21 @@ export function useStudioPersistence({
         });
       }
 
-      if (patchSectionsTimerRef.current) {
-        clearTimeout(patchSectionsTimerRef.current);
-      }
-      patchSectionsTimerRef.current = setTimeout(() => {
-        patchSectionsTimerRef.current = null;
+      scheduleDebouncedSave(`sections:${targetId}`, 250, () => {
         void patchNodeData({
           projectId: projectId as Id<"projects">,
           nodeId: targetId,
           patch: { sections: projectedSections },
         }).catch(() => {});
-      }, 250);
+      });
     },
-    [activeTargetNode.id, isLayoutTarget, patchNodeData, projectId],
+    [
+      activeTargetNode.id,
+      isLayoutTarget,
+      patchNodeData,
+      projectId,
+      scheduleDebouncedSave,
+    ],
   );
 
   const persistStudioRoot = useCallback(
@@ -394,17 +427,21 @@ export function useStudioPersistence({
         },
       }));
 
-      const flatRecords = flattenStudioTreeToRecords(activeTargetNode.id, normalizedRoot);
+      const pageNodeId = activeTargetNode.id;
+      const rootNodeId = normalizedRoot.id;
+      const flatRecords = flattenStudioTreeToRecords(pageNodeId, normalizedRoot);
 
-      void syncPageStudioNodes({
-        projectId: projectId as Id<"projects">,
-        pageNodeId: activeTargetNode.id,
-        rootNodeId: normalizedRoot.id,
-        docType: "page",
-        studioSchemaVersion: 2,
-        ...(layoutScope ? { layoutScope } : {}),
-        nodes: flatRecords,
-      }).catch(() => {});
+      scheduleDebouncedSave(`tree:${pageNodeId}`, 400, () => {
+        void syncPageStudioNodes({
+          projectId: projectId as Id<"projects">,
+          pageNodeId,
+          rootNodeId,
+          docType: "page",
+          studioSchemaVersion: 2,
+          ...(layoutScope ? { layoutScope } : {}),
+          nodes: flatRecords,
+        }).catch(() => {});
+      });
 
       if (!options?.skipSectionProjection) {
         projectAndPersistSections(normalizedRoot, activeSections);
@@ -417,6 +454,7 @@ export function useStudioPersistence({
       activeSections,
       projectAndPersistSections,
       projectId,
+      scheduleDebouncedSave,
       selectedNodeIdsRef,
       syncPageStudioNodes,
     ],
@@ -446,7 +484,7 @@ export function useStudioPersistence({
     if (!studioDoc?.studioRoot) return;
 
     // Wait for our pending Studio -> WebPageNode projection flush before reconciling external sections
-    if (patchSectionsTimerRef.current !== null) {
+    if (pendingSavesRef.current.has(`sections:${targetId}`)) {
       return;
     }
 
@@ -780,15 +818,25 @@ export function useStudioPersistence({
           },
         });
       }
-      void upsertStudioDocument({
-        projectId: projectId as Id<"projects">,
-        nodeId: effectiveWebAppNode.id,
-        docType: "webapp",
-        studioSchemaVersion: 2,
-        themeTokens: nextTokens,
-      }).catch(() => {});
+      const webAppNodeId = effectiveWebAppNode.id;
+      scheduleDebouncedSave(`theme:${webAppNodeId}`, 400, () => {
+        void upsertStudioDocument({
+          projectId: projectId as Id<"projects">,
+          nodeId: webAppNodeId,
+          docType: "webapp",
+          studioSchemaVersion: 2,
+          themeTokens: nextTokens,
+        }).catch(() => {});
+      });
     },
-    [effectiveWebAppNode, themeTokens, studioDocsMap, upsertStudioDocument, projectId],
+    [
+      effectiveWebAppNode,
+      themeTokens,
+      studioDocsMap,
+      upsertStudioDocument,
+      projectId,
+      scheduleDebouncedSave,
+    ],
   );
 
   return {
