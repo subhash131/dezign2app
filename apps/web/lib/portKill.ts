@@ -28,10 +28,13 @@ export async function killPortProcess(
     if (api?.network?.killPort) {
       try {
         return await api.network.killPort(portNum);
-      } catch (err: any) {
+      } catch (err: unknown) {
         return {
           success: false,
-          error: err?.message || "Failed to terminate process via Electron IPC",
+          error:
+            err instanceof Error
+              ? err.message
+              : "Failed to terminate process via Electron IPC",
         };
       }
     }
@@ -52,10 +55,10 @@ export async function killPortProcess(
       };
     }
     return data;
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
-      error: err?.message || "Network request failed to free port",
+      error: err instanceof Error ? err.message : "Network request failed to free port",
     };
   }
 }

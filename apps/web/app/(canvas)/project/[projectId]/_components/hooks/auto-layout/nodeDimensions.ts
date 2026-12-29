@@ -360,13 +360,19 @@ export function getNodeDimensions(node: LayoutNodeLike): {
     }
     case "webPage": {
       const data = getLayoutNodeData(node);
-      const sections = (data?.sections || []) as any[];
+      const sections = data?.sections || [];
       let sectionsTotalHeight = 0;
       sections.forEach((sec) => {
-        const stateCount = Array.isArray(sec.stateObjects) ? sec.stateObjects.length : 0;
-        const actCount = Array.isArray(sec.actions) ? sec.actions.length : 0;
-        const compCount = Array.isArray(sec.componentBindings) ? sec.componentBindings.length : 0;
-        const rtCount = Array.isArray(sec.realtimeConnections) ? sec.realtimeConnections.length : 0;
+        const secRec = sec as {
+          stateObjects?: unknown[];
+          actions?: unknown[];
+          componentBindings?: unknown[];
+          realtimeConnections?: unknown[];
+        };
+        const stateCount = Array.isArray(secRec.stateObjects) ? secRec.stateObjects.length : 0;
+        const actCount = Array.isArray(secRec.actions) ? secRec.actions.length : 0;
+        const compCount = Array.isArray(secRec.componentBindings) ? secRec.componentBindings.length : 0;
+        const rtCount = Array.isArray(secRec.realtimeConnections) ? secRec.realtimeConnections.length : 0;
         const secH =
           36 + // Section header
           (stateCount > 0 ? 26 + stateCount * 28 : 58) + // Rendered State block

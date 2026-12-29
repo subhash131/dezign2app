@@ -453,9 +453,9 @@ export function performArchitectureLayout({
       n.data &&
       typeof n.data === "object" &&
       "authNodeId" in n.data &&
-      typeof (n.data as any).authNodeId === "string"
+      typeof n.data.authNodeId === "string"
     ) {
-      const authId = (n.data as any).authNodeId;
+      const authId = n.data.authNodeId;
       if (graphNodes.some((gn) => gn.id === authId && gn.type === "auth")) {
         connectedAuthNodeIdSet.add(authId);
       }
@@ -506,7 +506,7 @@ export function performArchitectureLayout({
         ? webApp.data.expandedZones
         : [];
 
-    zones.forEach((zone: any) => {
+    zones.forEach((zone: { id: string; handleId: string }) => {
       if (expandedZones.includes(zone.id)) return; // Zone is expanded / fanned out
 
       const handleId = zone.handleId;
@@ -521,7 +521,9 @@ export function performArchitectureLayout({
       const zonePages = graphNodes.filter((n) => n.type === "webPage" && pageIds.has(n.id));
 
       if (zonePages.length > 1) {
-        const sortedPages = sortZonePages(zonePages as any) as LayoutNode[];
+        const sortedPages = sortZonePages(
+          zonePages as Parameters<typeof sortZonePages>[0],
+        ) as LayoutNode[];
         const leadPage = sortedPages[0];
         if (!leadPage) return;
 
@@ -624,7 +626,13 @@ export function performArchitectureLayout({
   // Bridge external/upstream connections through hanging reference nodes to their service
   // so Dagre maintains proper topological rank ordering
   hangingRefNodes.forEach((refNode) => {
-    const targetServiceId = (refNode.data as any)?.targetServiceId;
+    const targetServiceId =
+      refNode.data &&
+      typeof refNode.data === "object" &&
+      "targetServiceId" in refNode.data &&
+      typeof refNode.data.targetServiceId === "string"
+        ? refNode.data.targetServiceId
+        : undefined;
     const targetServiceEdge =
       targetServiceId &&
       hangingRefEdges.find(
@@ -782,7 +790,7 @@ export function performArchitectureLayout({
   mainGraphNodes.forEach((node: LayoutNode) => {
     const assignedRank = assignedRankMap.get(node.id);
     if (assignedRank !== undefined) {
-      const dNode = dagreGraph.node(node.id) as any;
+      const dNode = dagreGraph.node(node.id) as ({ rank?: number } & ReturnType<typeof dagreGraph.node>) | undefined;
       if (dNode) {
         dNode.rank = assignedRank;
       }

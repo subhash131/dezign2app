@@ -93,7 +93,7 @@ export const SectionStateTab: React.FC<SectionStateTabProps> = ({
         ids.add(act.storeActionBinding.storeNodeId);
       }
       if (Array.isArray(act.storeActionBindings)) {
-        act.storeActionBindings.forEach((b: any) => {
+        act.storeActionBindings.forEach((b) => {
           if (b?.storeNodeId) ids.add(b.storeNodeId);
         });
       }

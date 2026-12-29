@@ -943,12 +943,15 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
     (changes: Partial<ComponentPropMappings>) => {
       if (!componentBinding) return;
       const currentProps = componentBinding.propMappings || {};
-      const sanitizedChanges: Record<string, any> = {};
+      const sanitizedChanges: Partial<ComponentPropMappings> = { ...changes };
       for (const [k, v] of Object.entries(changes)) {
-        if (v && typeof v === "object" && "target" in (v as any) && typeof (v as any).target === "object") {
-          sanitizedChanges[k] = (v as any).target.value;
-        } else {
-          sanitizedChanges[k] = v;
+        if (v && typeof v === "object" && "target" in v) {
+          const targetObj = (v as { target?: unknown }).target;
+          if (targetObj && typeof targetObj === "object" && "value" in targetObj) {
+            (sanitizedChanges as Record<string, unknown>)[k] = (
+              targetObj as { value?: unknown }
+            ).value;
+          }
         }
       }
       const updatedProps: ComponentPropMappings = {
@@ -1739,7 +1742,7 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
     // 3. Realtime SSE streaming connection
     const existingConnections = currentParent.data?.realtimeConnections || [];
     let streamConn = existingConnections.find(
-      (c: any) =>
+      (c) =>
         c.eventName === "chat_stream" ||
         c.eventName === "agent_stream" ||
         c.storeActionBinding?.targetFieldName === "messages",
@@ -1769,6 +1772,10 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
       ...(activeElement.propMappings || {}),
     };
 
+    const chatStreamProtocol =
+      streamConn.protocol === "SSE" || streamConn.protocol === "WEBSOCKET"
+        ? streamConn.protocol
+        : undefined;
     const updatedProps: ComponentPropMappings = {
       ...currentProps,
       chatOnSendActionId: sendAct.id,
@@ -1776,7 +1783,7 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
       chatOnFetchActionId: fetchAct.id,
       chatOnFetchActionName: fetchAct.name,
       chatStreamConnectionId: streamConn.id,
-      chatStreamProtocol: streamConn.protocol as any,
+      chatStreamProtocol,
       chatStreamEventName: streamConn.eventName,
     };
 
@@ -1831,7 +1838,7 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
 
     const existingConnections = currentParent.data?.realtimeConnections || [];
     let streamConn = existingConnections.find(
-      (c: any) =>
+      (c) =>
         c.id === activePropMappings.chatStreamConnectionId ||
         c.eventName === "chat_stream" ||
         c.eventName === "agent_stream" ||
@@ -1860,9 +1867,13 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
       updatedConnections.push(streamConn);
     }
 
+    const chatStreamProtocol =
+      streamConn.protocol === "SSE" || streamConn.protocol === "WEBSOCKET"
+        ? streamConn.protocol
+        : undefined;
     handleUpdateActivePropMapping({
       chatStreamConnectionId: streamConn.id,
-      chatStreamProtocol: streamConn.protocol as any,
+      chatStreamProtocol,
       chatStreamEventName: streamConn.eventName,
     });
 
@@ -1881,10 +1892,14 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
       const currentParent = useBackendCanvasStore
         .getState()
         .nodes.find((n) => n.id === nodeId);
-      const conn = (currentParent?.data?.realtimeConnections || []).find((c: any) => c.id === connId);
+      const conn = (currentParent?.data?.realtimeConnections || []).find((c) => c.id === connId);
+      const chatStreamProtocol =
+        conn?.protocol === "SSE" || conn?.protocol === "WEBSOCKET"
+          ? conn.protocol
+          : undefined;
       handleUpdateActivePropMapping({
         chatStreamConnectionId: connId,
-        chatStreamProtocol: conn?.protocol as any,
+        chatStreamProtocol,
         chatStreamEventName: conn?.eventName,
       });
       toast.success(connId ? `Linked stream "${conn?.eventName || conn?.protocol || "stream"}"` : "Detached stream connection");
@@ -1965,7 +1980,7 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         addNode(newStoreNode);
       } else {
         const existingFields = targetStore.data?.fields || [];
-        const existingNavField = existingFields.find((f: any) => f.name === "navItems");
+        const existingNavField = existingFields.find((f) => f.name === "navItems");
 
         if (!existingNavField) {
           const newField = {
@@ -1987,7 +2002,7 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         } else {
           navFieldId = existingNavField.id;
           // Upgrade generic array type to typed NavItem[]
-          const updatedFields = existingFields.map((f: any) => {
+          const updatedFields = existingFields.map((f) => {
             if (f.name === "navItems") {
               return {
                 ...f,
@@ -2185,8 +2200,8 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
         addNode(newStoreNode);
       } else {
         const existingFields = targetStore.data?.fields || [];
-        const existingMsgField = existingFields.find((f: any) => f.name === "messages");
-        const existingInputField = existingFields.find((f: any) => f.name === "chatInput");
+        const existingMsgField = existingFields.find((f) => f.name === "messages");
+        const existingInputField = existingFields.find((f) => f.name === "chatInput");
 
         let fieldsToUpdate = [...existingFields];
 
@@ -2203,7 +2218,7 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
           });
         } else {
           msgFieldId = existingMsgField.id;
-          fieldsToUpdate = fieldsToUpdate.map((f: any) => {
+          fieldsToUpdate = fieldsToUpdate.map((f) => {
             if (f.name === "messages") {
               return {
                 ...f,
@@ -2437,7 +2452,7 @@ export const WebPageComponentConfig: React.FC<WebPageComponentConfigProps> = ({
     (s) => s.name === targetNavBinding || s.name === componentBinding?.valueStateName,
   );
   const storeField = activeSelectedStore?.data?.fields?.find(
-    (f: any) => f.name === targetNavBinding || f.name === componentBinding?.valueStateName,
+    (f) => f.name === targetNavBinding || f.name === componentBinding?.valueStateName,
   );
   const sampleValue: JSONValue | undefined = boundStateObj?.defaultValue ?? storeField?.defaultValue;
 

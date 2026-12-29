@@ -11,10 +11,14 @@ import {
 } from "@workspace/canvas";
 import { toSyncLangGraphStudioArgs } from "@workspace/backend/canvas/langgraphSyncPayload";
 import {
-  getAuthoritativeEdgeDataSchema,
+  toConvexBackendEdgeData,
+  toConvexEndpointData,
+  toConvexEventData,
+} from "@workspace/backend/canvas/canvasSyncPayload";
+import {
   getAuthoritativeEndpointSchema,
-  getAuthoritativeNodeSchema,
   isKnownConvexOrCanvasNodeType,
+  validateBackendNodeDataForConvex,
 } from "../tools/convexSchemaAdapter";
 import {
   sanitizeEndpointDataForConvex,
@@ -132,24 +136,13 @@ export async function convexUpsertNode(
   if (!isBackendNode(type) && !isKnownConvexOrCanvasNodeType(type)) {
     throw new Error(`Invalid backend node type "${type}" for node "${nodeId}".`);
   }
-  const schema = getAuthoritativeNodeSchema(type);
-  if (schema) {
-    const parsed = schema.safeParse(data);
-    if (!parsed.success) {
-      const details = parsed.error.issues
-        .slice(0, 4)
-        .map((iss) => `${iss.path.join(".") || "data"}: ${iss.message}`)
-        .join("; ");
-      throw new Error(`Invalid ${type} node data for "${nodeId}": ${details}`);
-    }
-  }
+  const validatedData = validateBackendNodeDataForConvex(nodeId, type, data);
   const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
     type,
     position,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    data: data as any,
+    data: validatedData,
     fractionalIndex: fractionalIndex || nextFractionalIndex(),
   };
   logConvexMutationBody("upsertBackendNode", body);
@@ -169,8 +162,7 @@ export async function convexPatchNodeData(
   const body = {
     projectId: projectId as Id<"projects">,
     nodeId,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    patch: dataPatch as any,
+    patch: dataPatch,
   };
   logConvexMutationBody("patchNodeData", body);
   await runConvexMutation(
@@ -301,18 +293,8 @@ export async function convexUpsertEdge(
     edge.label && (!edge.data || edge.data.label === undefined)
       ? { ...(edge.data || {}), label: edge.label }
       : edge.data;
-  if (mergedData !== undefined) {
-    const parsedEdgeData = getAuthoritativeEdgeDataSchema().safeParse(mergedData);
-    if (!parsedEdgeData.success) {
-      const details = parsedEdgeData.error.issues
-        .slice(0, 4)
-        .map((iss) => `${iss.path.join(".") || "data"}: ${iss.message}`)
-        .join("; ");
-      throw new Error(
-        `Invalid edge data for "${edge.edgeId}" (${edge.source} -> ${edge.target}): ${details}`,
-      );
-    }
-  }
+  const convexEdgeData =
+    mergedData !== undefined ? toConvexBackendEdgeData(mergedData) : undefined;
   const body = {
     projectId: projectId as Id<"projects">,
     edgeId: edge.edgeId,
@@ -321,8 +303,7 @@ export async function convexUpsertEdge(
     type: edge.type,
     sourceHandle: edge.sourceHandle,
     targetHandle: edge.targetHandle,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    data: mergedData as any,
+    data: convexEdgeData,
     fractionalIndex: edge.fractionalIndex || nextFractionalIndex(),
   };
   logConvexMutationBody("upsertBackendEdge", body);
@@ -367,15 +348,14 @@ export async function convexUpsertEndpoint(
   data: Record<string, unknown>,
 ) {
   const sanitizedData = sanitizeEndpointDataForConvex(data);
-  const body = {
-    projectId: projectId as Id<"projects">,
-    nodeId,
-    endpointId,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    data: sanitizedData as any,
-  };
-  logConvexMutationBody("upsertBackendEndpoint", body);
   try {
+    const body = {
+      projectId: projectId as Id<"projects">,
+      nodeId,
+      endpointId,
+      data: toConvexEndpointData(sanitizedData),
+    };
+    logConvexMutationBody("upsertBackendEndpoint", body);
     await convex.mutation(api.canvas.upsertBackendEndpoint, body);
   } catch (err) {
     if (isOpaqueConvexServerError(err)) {
@@ -386,9 +366,10 @@ export async function convexUpsertEndpoint(
         );
         try {
           await convex.mutation(api.canvas.upsertBackendEndpoint, {
-            ...body,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            data: legacyCompatible as any,
+            projectId: projectId as Id<"projects">,
+            nodeId,
+            endpointId,
+            data: toConvexEndpointData(legacyCompatible),
           });
           return;
         } catch (retryErr) {
@@ -431,8 +412,7 @@ export async function convexUpsertEvent(
     nodeId,
     eventId,
     variant,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    data: data as any,
+    data: toConvexEventData(data),
   };
   logConvexMutationBody("upsertBackendEvent", body);
   await runConvexMutation(

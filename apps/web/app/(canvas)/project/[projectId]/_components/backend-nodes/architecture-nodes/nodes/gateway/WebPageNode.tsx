@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { BackendNode } from "@/types/canvas";
+import { isBackendNodeOfType } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   CANVAS_HANDLE_CLASS,
@@ -391,14 +392,14 @@ export const WebPageNode = React.memo(({
 
         if (!storeNode) {
           storeNode = currentNodes.find((n) => {
-            if (n.type !== "state_store") return false;
-            return (n.data?.fields || []).some((f: any) => f.name === messagesVarName);
+            if (!isBackendNodeOfType(n, "state_store")) return false;
+            return (n.data?.fields || []).some((f) => f.name === messagesVarName);
           });
         }
 
-        if (storeNode) {
+        if (storeNode && isBackendNodeOfType(storeNode, "state_store")) {
           const storeFields = storeNode.data?.fields || [];
-          const field = storeFields.find((f: any) => f.name === messagesVarName);
+          const field = storeFields.find((f) => f.name === messagesVarName);
           const fieldId = field?.id || `f-msg-${Date.now()}`;
           const storeActualName = storeNode.data?.storeName || storeNode.data?.label || storeName || "ChatStore";
 

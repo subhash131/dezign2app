@@ -659,19 +659,22 @@ describe("compileRealtimeSteps", () => {
           id: "svc-billing",
           type: "service",
           position: { x: 0, y: 0 },
+          fractionalIndex: "a0",
           data: {
             label: "Billing Service",
             port: "4002",
             endpoints: [
-              {
-                id: "ep-webhook",
-                name: "Order Webhook",
-                type: "POST",
-                path: "/webhooks/orders",
-              },
+              Object.assign(
+                {
+                  id: "ep-webhook",
+                  name: "Order Webhook",
+                  type: "POST" as const,
+                },
+                { path: "/webhooks/orders" },
+              ),
             ],
           },
-        } as any,
+        },
       ],
     });
 
@@ -706,8 +709,9 @@ describe("compileRealtimeSteps", () => {
           id: "worker-indexer",
           type: "worker",
           position: { x: 0, y: 0 },
+          fractionalIndex: "a0",
           data: { label: "Search Indexer Worker" },
-        } as any,
+        },
       ],
     });
 

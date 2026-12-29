@@ -74,7 +74,7 @@ export function convertEndpointsToCustomTypes(
     // Check if endpoint has an active streaming LangGraph step
     const hasStreamingStep = Boolean(
       ep.pipelineSteps?.some(
-        (s: any) =>
+        (s) =>
           s.enabled !== false &&
           (s.type === "langgraph_invoke" || Boolean(s.langGraphTargetNodeId)) &&
           Boolean(

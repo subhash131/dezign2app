@@ -407,9 +407,13 @@ export async function executeAgentNode(
     latestAssistantResponse = responseText;
     addLog("llm", `Received LLM response (${responseText.length} chars, ${streamBatches.length} streaming batch(es))`);
 
+    const agentTokenCfg = agentData as typeof agentData & {
+      trackTokenUsage?: boolean;
+      langGraphTrackTokenUsage?: boolean;
+    };
     const isTokenUsageActive =
-      (agentData as any).trackTokenUsage !== false &&
-      (agentData as any).langGraphTrackTokenUsage !== false;
+      agentTokenCfg.trackTokenUsage !== false &&
+      agentTokenCfg.langGraphTrackTokenUsage !== false;
 
     let tokenUsage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | undefined;
 

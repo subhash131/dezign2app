@@ -308,4 +308,5 @@ export interface CanvasLangGraphNodeData {
   endNodePosition?: { x: number; y: number };
   agentNodePosition?: { x: number; y: number };
   endNodes?: LangGraphEndNodeDefinition[];
+  envVars?: Array<{ id: string; name: string; description?: string }>;
 }

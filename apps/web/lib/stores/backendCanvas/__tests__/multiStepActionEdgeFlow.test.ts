@@ -138,7 +138,7 @@ describe("Multi-step Action Edge Flow (Numbered Topology)", () => {
 
     expect(edge2?.data?.label).toBe("2");
     expect(edge2?.data?.sequenceOrder).toBe(2);
-    expect((edge2?.data as any)?.isStorageOperationBinding).toBe(true);
+    expect(edge2?.data?.isStorageOperationBinding).toBe(true);
 
     // Verify storageOperationBinding is created on the action
     const pageNode = useBackendCanvasStore

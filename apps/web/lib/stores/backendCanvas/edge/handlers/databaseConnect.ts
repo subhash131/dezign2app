@@ -34,11 +34,14 @@ function syncPluginEnvVarsToNode(
       ? [...targetNode.data.envVars]
       : getDefaultNodeEnvVars(targetNode.type, targetNode.data);
   const { merged, added } = mergeEnvVarEntries(existingVars, pluginVars);
+  const existingEntries =
+    targetNode.data && typeof targetNode.data === "object"
+      ? new Map<string, unknown>(Object.entries(targetNode.data))
+      : undefined;
   const hasExtraChange = Boolean(
     extraPatch &&
       Object.entries(extraPatch).some(
-        ([k, v]) =>
-          (targetNode.data as unknown as Record<string, unknown> | undefined)?.[k] !== v,
+        ([k, v]) => existingEntries?.get(k) !== v,
       ),
   );
 

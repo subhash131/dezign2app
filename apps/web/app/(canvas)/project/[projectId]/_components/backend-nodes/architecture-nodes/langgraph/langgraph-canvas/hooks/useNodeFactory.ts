@@ -662,7 +662,10 @@ export function useNodeFactory({
           const existingNames = new Set(
             nds
               .filter((n) => n.type === LANGGRAPH_CANVAS_NODE_TRANSFORMER)
-              .map((n) => ((n.data as any)?.functionName || (n.data as any)?.label || "").toLowerCase()),
+              .map((n) => {
+                const d = n.data as { functionName?: string; label?: string } | undefined;
+                return (d?.functionName || d?.label || "").toLowerCase();
+              }),
           );
           let fnName = label ? toVarName(label) : "transformData";
           if (existingNames.has(fnName.toLowerCase())) {

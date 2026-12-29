@@ -200,6 +200,8 @@ describe("pipeline-step-editor: Inter-Service Endpoint Connection and Step Synch
     const edges = [
       {
         id: "edge-service-call-1",
+        type: "connection" as const,
+        fractionalIndex: "a0",
         source: callerServiceId,
         target: calleeServiceId,
         sourceHandle: `endpoint-out-${callerEndpointId}`,
@@ -216,7 +218,7 @@ describe("pipeline-step-editor: Inter-Service Endpoint Connection and Step Synch
       callerEndpointId,
       callerServiceId,
       [callerServiceNode, calleeServiceNode],
-      edges as any,
+      edges,
       [callerEndpoint, calleeEndpoint],
     );
 

@@ -248,13 +248,19 @@ export function useZoneHandLayout(
   const maxStackHeight = useMemo(() => {
     if (!isStacked || siblingPages.length === 0) return undefined;
     return siblingPages.reduce((maxH, p) => {
-      const sections = Array.isArray(p.data?.sections) ? (p.data.sections as any[]) : [];
+      const sections = Array.isArray(p.data?.sections) ? p.data.sections : [];
       let sectionsTotalHeight = 0;
       sections.forEach((sec) => {
-        const stateCount = Array.isArray(sec.stateObjects) ? sec.stateObjects.length : 0;
-        const actCount = Array.isArray(sec.actions) ? sec.actions.length : 0;
-        const compCount = Array.isArray(sec.componentBindings) ? sec.componentBindings.length : 0;
-        const rtCount = Array.isArray(sec.realtimeConnections) ? sec.realtimeConnections.length : 0;
+        const secRec = sec as {
+          stateObjects?: unknown[];
+          actions?: unknown[];
+          componentBindings?: unknown[];
+          realtimeConnections?: unknown[];
+        };
+        const stateCount = Array.isArray(secRec.stateObjects) ? secRec.stateObjects.length : 0;
+        const actCount = Array.isArray(secRec.actions) ? secRec.actions.length : 0;
+        const compCount = Array.isArray(secRec.componentBindings) ? secRec.componentBindings.length : 0;
+        const rtCount = Array.isArray(secRec.realtimeConnections) ? secRec.realtimeConnections.length : 0;
         const secH =
           36 +
           (stateCount > 0 ? 26 + stateCount * 28 : 58) +

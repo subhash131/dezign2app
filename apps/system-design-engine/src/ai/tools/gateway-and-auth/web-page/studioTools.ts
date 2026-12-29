@@ -1086,25 +1086,22 @@ export const mutateStudioNodeTool = tool(
             ...(patch.repeat !== undefined ? { repeat: patch.repeat } : {}),
             ...(patch.layout !== undefined
               ? {
-                  layout: deepMergePlainObjects(
-                    cur.layout as unknown as Record<string, unknown>,
-                    patch.layout as Record<string, unknown>,
-                  ) as unknown as StudioBoxLayout,
+                  layout: deepMergePlainObjects(cur.layout, patch.layout),
                 }
               : {}),
             ...(patch.responsive !== undefined
               ? {
                   responsive: deepMergePlainObjects(
-                    (cur.responsive || {}) as Record<string, unknown>,
-                    patch.responsive as Record<string, unknown>,
+                    cur.responsive || {},
+                    patch.responsive,
                   ) as StudioResponsiveOverrides,
                 }
               : {}),
             ...(patch.style !== undefined
               ? {
                   style: deepMergePlainObjects(
-                    (cur.style || {}) as Record<string, unknown>,
-                    patch.style as Record<string, unknown>,
+                    cur.style || {},
+                    patch.style,
                   ) as DesignStyleConfig,
                 }
               : {}),
@@ -1113,10 +1110,16 @@ export const mutateStudioNodeTool = tool(
               : {}),
             ...(patch.visibilityRule !== undefined
               ? {
-                  visibilityRule: deepMergePlainObjects(
-                    (cur.visibilityRule || {}) as Record<string, unknown>,
-                    patch.visibilityRule as Record<string, unknown>,
-                  ) as unknown as VisibilityRule,
+                  visibilityRule: {
+                    ...deepMergePlainObjects(
+                      cur.visibilityRule ?? { mode: "always" as const },
+                      patch.visibilityRule,
+                    ),
+                    mode:
+                      patch.visibilityRule.mode ??
+                      cur.visibilityRule?.mode ??
+                      "always",
+                  },
                 }
               : {}),
           };
@@ -1127,9 +1130,9 @@ export const mutateStudioNodeTool = tool(
               ...(patch.frameLayout !== undefined
                 ? {
                     frameLayout: deepMergePlainObjects(
-                      updatedBase.frameLayout as unknown as Record<string, unknown>,
-                      patch.frameLayout as Record<string, unknown>,
-                    ) as unknown as StudioFrameLayout,
+                      updatedBase.frameLayout,
+                      patch.frameLayout,
+                    ),
                   }
                 : {}),
               ...(patch.renderMode !== undefined

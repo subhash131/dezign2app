@@ -14,15 +14,21 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children, value }: any) => (
+  Select: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
     <div data-testid="mock-select" data-value={value}>
       {children}
     </div>
   ),
-  SelectTrigger: ({ children }: any) => <button type="button">{children}</button>,
-  SelectValue: ({ placeholder }: any) => <span>{placeholder}</span>,
-  SelectContent: ({ children }: any) => <div>{children}</div>,
-  SelectItem: ({ children, value }: any) => (
+  SelectTrigger: ({ children }: { children?: React.ReactNode }) => (
+    <button type="button">{children}</button>
+  ),
+  SelectValue: ({ placeholder }: { placeholder?: string }) => (
+    <span>{placeholder}</span>
+  ),
+  SelectContent: ({ children }: { children?: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+  SelectItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
     <div data-value={value}>{children}</div>
   ),
 }));

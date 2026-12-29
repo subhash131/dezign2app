@@ -86,7 +86,7 @@ function DatabaseConfigContent({
   // Reconcile and synchronize env vars whenever database configurations change
   useEffect(() => {
     const desired = syncDatabaseEnvVarsList(data, data.envVars);
-    const current = (data.envVars as any[]) || [];
+    const current = data.envVars || [];
     const isDifferent =
       desired.length !== current.length ||
       desired.some((d, idx) => d.name !== current[idx]?.name || d.id !== current[idx]?.id);

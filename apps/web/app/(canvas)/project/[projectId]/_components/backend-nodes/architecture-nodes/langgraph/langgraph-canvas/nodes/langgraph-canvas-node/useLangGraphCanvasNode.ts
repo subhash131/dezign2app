@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { useReactFlow, NodeProps, type Edge } from "@xyflow/react";
 import type {
   CanvasNode,
+  StepNode,
+  LangGraphCanvasNode,
   LangGraphCanvasNodeUnion,
   LangGraphAgentStreamConfig,
   LangGraphAgentResponseFormatConfig,
@@ -15,6 +17,7 @@ import type {
 import {
   LANGGRAPH_CANVAS_NODE_NODE,
   LANGGRAPH_CANVAS_NODE_AGENT,
+  LANGGRAPH_CANVAS_NODE_STEP,
   LANGGRAPH_CANVAS_NODE_LLM,
   LANGGRAPH_CANVAS_NODE_LLM_REF,
   LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
@@ -48,31 +51,58 @@ function isStateReducerRefNode(
 export function useLangGraphCanvasNode({
   id,
   data,
-}: NodeProps<CanvasNode>): UseLangGraphCanvasNodeReturn {
+}: NodeProps<CanvasNode | StepNode>): UseLangGraphCanvasNodeReturn {
   const { setNodes, getNodes, getEdges, setEdges } = useReactFlow<LangGraphCanvasNodeUnion>();
+  const readStr = (obj: object, key: string): string => {
+    const val = Reflect.get(obj, key);
+    return typeof val === "string" ? val : "";
+  };
+  const readBool = (obj: object, key: string): boolean | undefined => {
+    const val = Reflect.get(obj, key);
+    return typeof val === "boolean" ? val : undefined;
+  };
+  const initialName = readStr(data, "name") || data.label || "Node";
+  const initialExpanded = readBool(data, "isExpanded") ?? false;
   const [isEditingName, setIsEditingName] = useState(false);
-  const [nameValue, setNameValue] = useState(data.name || "Node");
-  const [isExpanded, setIsExpanded] = useState(data.isExpanded ?? false);
+  const [nameValue, setNameValue] = useState(initialName);
+  const [isExpanded, setIsExpanded] = useState(initialExpanded);
 
   useEffect(() => {
-    setNameValue(data.name || "Node");
-  }, [data.name]);
+    setNameValue(readStr(data, "name") || data.label || "Node");
+  }, [data]);
 
   useEffect(() => {
-    if (data.isExpanded !== undefined) {
-      setIsExpanded(data.isExpanded);
+    const exp = readBool(data, "isExpanded");
+    if (exp !== undefined) {
+      setIsExpanded(exp);
     }
-  }, [data.isExpanded]);
+  }, [data]);
 
-  const updateAgentData = (changes: Partial<typeof data>) => {
+  const updateAgentData = (changes: Partial<CanvasNode["data"]>) => {
     setNodes((nds) =>
-      nds.map((n) =>
-        n.id === id &&
-        (n.type === LANGGRAPH_CANVAS_NODE_NODE ||
-          n.type === LANGGRAPH_CANVAS_NODE_AGENT)
-          ? { ...n, data: { ...n.data, ...changes } }
-          : n,
-      ),
+      nds.map((n) => {
+        if (n.id !== id) return n;
+        if (
+          n.type === LANGGRAPH_CANVAS_NODE_NODE ||
+          n.type === LANGGRAPH_CANVAS_NODE_AGENT
+        ) {
+          return { ...n, data: { ...n.data, ...changes } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_STEP) {
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              ...(changes.label !== undefined ? { label: changes.label } : {}),
+              ...(changes.name !== undefined ? { label: changes.name } : {}),
+              ...(changes.llmConfig !== undefined ? { llmConfig: changes.llmConfig } : {}),
+              ...(changes.modelConfig !== undefined ? { modelConfig: changes.modelConfig } : {}),
+              ...(changes.stateUpdates !== undefined ? { stateUpdates: changes.stateUpdates } : {}),
+            },
+          };
+        }
+        return n;
+      }),
     );
   };
 
@@ -83,8 +113,12 @@ export function useLangGraphCanvasNode({
   };
 
   const handleDelete = () => {
-    if (data.onDeleteAgent) {
-      data.onDeleteAgent();
+    const onDelAgent = Reflect.get(data, "onDeleteAgent");
+    const onDelStep = Reflect.get(data, "onDeleteStep");
+    if (typeof onDelAgent === "function") {
+      onDelAgent();
+    } else if (typeof onDelStep === "function") {
+      onDelStep();
     } else {
       setNodes((nds) => nds.filter((n) => n.id !== id));
     }
@@ -128,16 +162,24 @@ export function useLangGraphCanvasNode({
       DEFAULT_LLM_TEMPERATURE,
   };
 
+  const mwConfig =
+    "middlewareConfig" in data
+      ? (data.middlewareConfig as { enabled?: boolean } | undefined)
+      : undefined;
   const isMiddlewareEnabled =
-    data.middlewareConfig?.enabled !== undefined
-      ? Boolean(data.middlewareConfig.enabled)
+    mwConfig?.enabled !== undefined
+      ? Boolean(mwConfig.enabled)
       : boundMiddlewares.length > 0;
 
   const middlewareConfig = {
     enabled: isMiddlewareEnabled,
   };
 
-  const streamConfig: LangGraphAgentStreamConfig = data.streamConfig || {
+  const rawStreamConfig = Reflect.get(data, "streamConfig") as
+    | LangGraphAgentStreamConfig
+    | undefined;
+  const streamConfig: LangGraphAgentStreamConfig =
+    rawStreamConfig || {
     enabled: false,
     version: "v3",
     selectedEvents: DEFAULT_SELECTED_STREAM_EVENTS,
@@ -147,8 +189,11 @@ export function useLangGraphCanvasNode({
     },
   };
 
+  const rawResponseFormat = Reflect.get(data, "responseFormat") as
+    | LangGraphAgentResponseFormatConfig
+    | undefined;
   const responseFormat: LangGraphAgentResponseFormatConfig =
-    data.responseFormat || {
+    rawResponseFormat || {
       enabled: false,
       strategy: "auto",
       schemaType: "json_schema",
@@ -589,8 +634,9 @@ export function useLangGraphCanvasNode({
     let trimmed = nameValue.trim();
     if (!trimmed) trimmed = "Node";
     setNameValue(trimmed);
-    if (trimmed !== data.name) {
-      updateAgentData({ name: trimmed });
+    const currentName = readStr(data, "name") || data.label;
+    if (trimmed !== currentName) {
+      updateAgentData({ name: trimmed, label: trimmed });
     }
   };
 

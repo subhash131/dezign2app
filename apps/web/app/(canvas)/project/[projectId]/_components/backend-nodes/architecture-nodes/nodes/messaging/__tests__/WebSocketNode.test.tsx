@@ -36,11 +36,11 @@ describe("WebSocketNode directional client/server handles", () => {
   });
 
   it("places client handles strictly on the left and server handles strictly on the right", () => {
-    const props = {
+    const props: NodeProps<BackendNode> = {
       id: "ws-slack",
       data: wsNode.data,
       selected: false,
-    } as unknown as NodeProps<BackendNode>;
+    };
 
     const { container, getAllByText } = render(
       <ReactFlowProvider>

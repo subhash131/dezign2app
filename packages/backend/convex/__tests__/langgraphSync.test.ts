@@ -6,8 +6,8 @@ import {
   type LangGraphToolDefinition,
   type SplitLangGraphInput,
 } from "@workspace/canvas";
-import { syncLangGraphStudioState } from "../langgraph";
-import { getBackendElements } from "../canvas/elements";
+import { syncLangGraphStudioStateHandler } from "../langgraph";
+import { getBackendElementsHandler } from "../canvas/elements";
 import {
   applyCanvasSnapshot,
   collectCanvasSnapshot,
@@ -15,10 +15,8 @@ import {
   type WireSnapshot,
 } from "../canvas/snapshotHelpers";
 import { toSyncLangGraphStudioArgs } from "../canvas/langgraphSyncPayload";
-import { FunctionReturnType } from "convex/server";
-import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "../_generated/server";
+import type { MutationCtx } from "../_generated/server";
 
 vi.mock("../auth_guards", () => ({
   assertActiveSubscriptionForProject: vi.fn().mockResolvedValue(undefined),
@@ -144,19 +142,6 @@ function createInMemoryDb() {
   return { db, ensureTable };
 }
 
-type SyncHandler = (
-  ctx: MutationCtx,
-  args: ReturnType<typeof toSyncLangGraphStudioArgs>,
-) => Promise<void>;
-
-type GetElementsHandler = (
-  ctx: QueryCtx,
-  args: {
-    projectId: Id<"projects">;
-    view?: "architecture" | "schema" | "sequence" | "all";
-  },
-) => Promise<FunctionReturnType<typeof api.canvas.getBackendElements>>;
-
 function toWireSnapshot(
   raw: Awaited<ReturnType<typeof collectCanvasSnapshot>>,
 ): WireSnapshot {
@@ -261,18 +246,12 @@ describe("langgraph normalized Convex sync, view queries, and snapshots", () => 
     };
 
     const { bundle } = splitLangGraphNodeData("lg_1", splitInput);
-    const syncHandler = (
-      syncLangGraphStudioState as unknown as { _handler: SyncHandler }
-    )._handler;
-    const getElementsHandler = (
-      getBackendElements as unknown as { _handler: GetElementsHandler }
-    )._handler;
-    const mockCtx = {
+    const mCtx = {
       db,
       auth: { getUserIdentity: async () => ({ subject: "user_1" }) },
-    };
-    await syncHandler(
-      mockCtx as unknown as MutationCtx,
+    } as unknown as MutationCtx;
+    await syncLangGraphStudioStateHandler(
+      mCtx,
       toSyncLangGraphStudioArgs(projectId, bundle),
     );
 
@@ -282,8 +261,8 @@ describe("langgraph normalized Convex sync, view queries, and snapshots", () => 
     expect(ensureTable("canvas_backend_langgraph_edges").size).toBe(2);
 
     // 1. Schema view excludes langgraph node completely
-    const schemaElements = await getElementsHandler(
-      mockCtx as unknown as QueryCtx,
+    const schemaElements = await getBackendElementsHandler(
+      mCtx,
       {
         projectId,
         view: "schema",
@@ -293,8 +272,8 @@ describe("langgraph normalized Convex sync, view queries, and snapshots", () => 
 
     // 2. Architecture view excludes full toolDefinitions while keeping summary graphSteps
     //    and returns read-only schemaNodes separately
-    const archElements = await getElementsHandler(
-      mockCtx as unknown as QueryCtx,
+    const archElements = await getBackendElementsHandler(
+      mCtx,
       {
         projectId,
         view: "architecture",
@@ -314,8 +293,8 @@ describe("langgraph normalized Convex sync, view queries, and snapshots", () => 
     ).toBeUndefined();
 
     // 3. Full ("all") view hydrates full toolDefinitions
-    const allElements = await getElementsHandler(
-      mockCtx as unknown as QueryCtx,
+    const allElements = await getBackendElementsHandler(
+      mCtx,
       {
         projectId,
         view: "all",
@@ -328,7 +307,7 @@ describe("langgraph normalized Convex sync, view queries, and snapshots", () => 
 
     // 4. Snapshot capture, diff detection, and restore
     const snapBefore = await collectCanvasSnapshot(
-      mockCtx as unknown as MutationCtx,
+      mCtx,
       projectId,
     );
     expect(snapBefore.langgraphTools).toHaveLength(1);
@@ -338,14 +317,14 @@ describe("langgraph normalized Convex sync, view queries, and snapshots", () => 
       ...splitInput,
       toolDefinitions: [],
     });
-    await syncHandler(
-      mockCtx as unknown as MutationCtx,
+    await syncLangGraphStudioStateHandler(
+      mCtx,
       toSyncLangGraphStudioArgs(projectId, emptyToolBundle),
     );
     expect(ensureTable("langgraph_tools").size).toBe(0);
 
     const snapAfter = await collectCanvasSnapshot(
-      mockCtx as unknown as MutationCtx,
+      mCtx,
       projectId,
     );
     const diff = computeDetailedCanvasDiff(toWireSnapshot(snapBefore), snapAfter);
@@ -354,7 +333,7 @@ describe("langgraph normalized Convex sync, view queries, and snapshots", () => 
 
     // Restore snapBefore -> tool table row is restored
     await applyCanvasSnapshot(
-      mockCtx as unknown as MutationCtx,
+      mCtx,
       projectId,
       toWireSnapshot(snapBefore),
     );

@@ -43,8 +43,10 @@ export function PortsTab({ ports, onRefresh, onKillProcess }: PortsTabProps) {
         setTimeout(() => {
           onRefresh?.();
         }, 700);
-      } catch (err: any) {
-        toast.error(err?.message || `Failed to kill process on port ${port}`);
+      } catch (err: unknown) {
+        toast.error(
+          err instanceof Error ? err.message : `Failed to kill process on port ${port}`,
+        );
       } finally {
         setKillingMap((prev) => ({ ...prev, [portKey]: false }));
       }
@@ -81,8 +83,8 @@ export function PortsTab({ ports, onRefresh, onKillProcess }: PortsTabProps) {
       );
       onRefresh?.();
       setTimeout(() => onRefresh?.(), 700);
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to end some processes");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to end some processes");
     } finally {
       setIsKillingAll(false);
     }

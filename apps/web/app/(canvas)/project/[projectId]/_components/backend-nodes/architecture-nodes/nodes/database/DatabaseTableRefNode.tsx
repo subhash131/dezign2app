@@ -275,7 +275,7 @@ export const DatabaseTableRefNode = ({
           { name: "success", type: "boolean", required: true },
           { name: "message", type: "string", required: true },
         ]
-      : (selectedTable.data?.columns || []).map((c: any) => ({
+      : (selectedTable.data?.columns || []).map((c) => ({
           name: c.name,
           type: c.type || "string",
           required: Boolean(c.isPrimaryKey || c.isNotNull),
@@ -646,7 +646,7 @@ export const DatabaseTableRefNode = ({
                     { name: "success", type: "boolean", required: true },
                     { name: "message", type: "string", required: true },
                   ]
-                : (entity.data?.columns || []).map((c: any) => ({
+                : (entity.data?.columns || []).map((c) => ({
                     name: c.name,
                     type: c.type || "string",
                     required: Boolean(c.isPrimaryKey || c.isNotNull),

@@ -39,7 +39,7 @@ export async function POST(req: Request) {
             }
           }
         }
-      } catch (e: any) {
+      } catch (e: unknown) {
         console.warn("[api/ports/kill] Error finding PIDs:", e);
       }
     } else {
@@ -82,8 +82,8 @@ export async function POST(req: Request) {
           await execAsync(`kill -9 ${pid}`);
         }
         killed.push(pid);
-      } catch (err: any) {
-        const msg = String(err?.message || "");
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err ?? "");
         if (
           msg.includes("not found") ||
           msg.includes("No such process") ||
@@ -111,9 +111,12 @@ export async function POST(req: Request) {
       },
       { status: 500 }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     return NextResponse.json(
-      { success: false, error: error?.message || "Internal server error" },
+      {
+        success: false,
+        error: error instanceof Error ? error.message : "Internal server error",
+      },
       { status: 500 }
     );
   }

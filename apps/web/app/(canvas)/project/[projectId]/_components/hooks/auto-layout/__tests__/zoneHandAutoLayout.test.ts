@@ -467,7 +467,7 @@ describe("zoneHandAutoLayout - Auto-Layout for Stacked WebPage Cards", () => {
     const stack1Bounds = stack1Pages.map((p) => {
       const pos = posMap.get(p.id)!;
       // import getNodeDimensions or compute from nodeDimensions
-      const sections = Array.isArray(p.data?.sections) ? (p.data.sections as any[]) : [];
+      const sections = Array.isArray(p.data?.sections) ? p.data.sections : [];
       let secH = 0;
       sections.forEach((s) => {
         secH += 36 + 58 + 54 + (s.actions?.length || 0) * 34 + 58 + 58;
@@ -478,7 +478,7 @@ describe("zoneHandAutoLayout - Auto-Layout for Stacked WebPage Cards", () => {
 
     const stack2Bounds = stack2Pages.map((p) => {
       const pos = posMap.get(p.id)!;
-      const sections = Array.isArray(p.data?.sections) ? (p.data.sections as any[]) : [];
+      const sections = Array.isArray(p.data?.sections) ? p.data.sections : [];
       let secH = 0;
       sections.forEach((s) => {
         secH += 36 + 58 + 54 + (s.actions?.length || 0) * 34 + 58 + 58;

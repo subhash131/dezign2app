@@ -2,10 +2,12 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 
+import type { Node, Edge } from "@xyflow/react";
+
 const mockSetNodes = vi.fn();
 const mockSetEdges = vi.fn();
-let mockNodes: any[] = [];
-let mockEdges: any[] = [];
+let mockNodes: Node[] = [];
+let mockEdges: Edge[] = [];
 
 vi.mock("@xyflow/react", () => ({
   Handle: ({ id, className }: { id?: string; className?: string }) => (
@@ -63,7 +65,9 @@ describe("LangGraphCanvasLLMRefNode - Empty Master LLM Banner", () => {
     mockEdges = [];
   });
 
-  const createProps = (data: Partial<LangGraphLLMRefNodeData> = {}): React.ComponentProps<typeof LangGraphCanvasLLMRefNode> => ({
+  const createProps = (
+    data: Partial<LangGraphLLMRefNodeData> = {},
+  ): React.ComponentProps<typeof LangGraphCanvasLLMRefNode> => ({
     id: "llm_ref_1",
     data: {
       label: "LLM Ref",
@@ -71,12 +75,7 @@ describe("LangGraphCanvasLLMRefNode - Empty Master LLM Banner", () => {
       ...data,
     },
     selected: false,
-    zIndex: 1,
-    isConnectable: true,
-    positionAbsoluteX: 100,
-    positionAbsoluteY: 100,
-    dragging: false,
-  } as unknown as React.ComponentProps<typeof LangGraphCanvasLLMRefNode>);
+  });
 
   it("renders the warning banner and Add LLM Node button when no master LLM is on canvas", () => {
     mockNodes = [
@@ -119,12 +118,12 @@ describe("LangGraphCanvasLLMRefNode - Empty Master LLM Banner", () => {
     // Check that a new master LLM node was created
     const nodeUpdater = mockSetNodes.mock.calls.find((call) => {
       const result = call[0]?.(mockNodes);
-      return Array.isArray(result) && result.some((n: any) => n.type === LANGGRAPH_CANVAS_NODE_LLM);
+      return Array.isArray(result) && result.some((n: Node) => n.type === LANGGRAPH_CANVAS_NODE_LLM);
     });
     expect(nodeUpdater).toBeDefined();
 
     const updatedNodes = nodeUpdater?.[0]?.(mockNodes);
-    const createdLlm = updatedNodes?.find((n: any) => n.type === LANGGRAPH_CANVAS_NODE_LLM);
+    const createdLlm = updatedNodes?.find((n: Node) => n.type === LANGGRAPH_CANVAS_NODE_LLM);
     expect(createdLlm).toBeDefined();
     expect(createdLlm?.data?.provider).toBe("groq");
     expect(createdLlm?.position?.x).toBe(160); // 500 - 340

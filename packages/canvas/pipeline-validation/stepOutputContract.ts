@@ -17,11 +17,12 @@ import {
   isObjectContainerType,
   matchesDeclaredPath,
 } from "./endpointContract";
-import type {
-  DeclaredSchemaPath,
-  ValidationEndpointLike,
-  ValidationNodeLike,
-  ValidationStepLike,
+import {
+  readValidationNodeData,
+  type DeclaredSchemaPath,
+  type ValidationEndpointLike,
+  type ValidationNodeLike,
+  type ValidationStepLike,
 } from "./types";
 
 export const AUTH_VERIFY_OUTPUT_FIELDS = [
@@ -143,11 +144,12 @@ function resolveEntityNodeForStep(
     ? allNodes.find(
         (n) =>
           n.id === targetId ||
-          (n.type === "db_ref" && n.data?.tableRef === targetId),
+          (n.type === "db_ref" && readValidationNodeData(n)?.tableRef === targetId),
       )
     : undefined;
-  if (tableNode?.type === "db_ref" && tableNode.data?.tableRef) {
-    const master = allNodes.find((n) => n.id === tableNode?.data?.tableRef);
+  const tableRef = readValidationNodeData(tableNode)?.tableRef;
+  if (tableNode?.type === "db_ref" && tableRef) {
+    const master = allNodes.find((n) => n.id === tableRef);
     if (master) tableNode = master;
   }
   if (!tableNode && step.databaseId) {
@@ -156,8 +158,9 @@ function resolveEntityNodeForStep(
         n.id === step.databaseId &&
         (n.type === "entity" || n.type === "db_ref" || n.type === "redis_schema" || n.type === "redis-cache"),
     );
-    if (tableNode?.type === "db_ref" && tableNode.data?.tableRef) {
-      const master = allNodes.find((n) => n.id === tableNode?.data?.tableRef);
+    const fallbackRef = readValidationNodeData(tableNode)?.tableRef;
+    if (tableNode?.type === "db_ref" && fallbackRef) {
+      const master = allNodes.find((n) => n.id === fallbackRef);
       if (master) tableNode = master;
     }
   }
@@ -175,7 +178,7 @@ function collectEndpointsFromNodes(
       .filter((id): id is string => typeof id === "string" && id.length > 0),
   );
   for (const n of allNodes) {
-    const nodeEps = n?.data?.endpoints;
+    const nodeEps = readValidationNodeData(n)?.endpoints;
     if (!Array.isArray(nodeEps)) continue;
     for (const ep of nodeEps) {
       if (ep && typeof ep === "object") {
@@ -198,8 +201,9 @@ function findMatchingEndpointForCallStep(
   const extNode = allNodes.find(
     (n) => n.id === step.externalNodeId || n.id === step.databaseId,
   );
+  const extData = readValidationNodeData(extNode);
   const candidates = [
-    ...(Array.isArray(extNode?.data?.endpoints) ? extNode.data.endpoints : []),
+    ...(Array.isArray(extData?.endpoints) ? extData.endpoints : []),
     ...endpoints,
   ] as Endpoint[];
   const ref = (
@@ -227,10 +231,11 @@ function findMatchingEndpointForCallStep(
  * (aligned with `PipelineStepEditor`'s `source-paths/step-resolvers/`).
  */
 export function getPriorStepDeclaredOutputPaths(
-  priorStep: PipelineStepDraft,
+  priorStepInput: ValidationStepLike,
   allNodes: readonly ValidationNodeLike[] = [],
   allEndpoints?: readonly ValidationEndpointLike[],
 ): DeclaredPriorStepOutputResult {
+  const priorStep = priorStepInput as PipelineStepDraft;
   const paths: DeclaredSchemaPath[] = [];
   const seen = new Set<string>();
   const push = (
@@ -253,7 +258,8 @@ export function getPriorStepDeclaredOutputPaths(
 
     case "db_operation": {
       const tableNode = resolveEntityNodeForStep(priorStep, allNodes);
-      if (!tableNode?.data) {
+      const tableData = readValidationNodeData(tableNode);
+      if (!tableData) {
         return { paths, isOpenEnded: paths.length === 0 };
       }
       const columns: Array<{
@@ -261,8 +267,8 @@ export function getPriorStepDeclaredOutputPaths(
         type?: string;
         isPrimaryKey?: boolean;
         isNotNull?: boolean;
-      }> = Array.isArray(tableNode.data.columns)
-        ? tableNode.data.columns
+      }> = Array.isArray(tableData.columns)
+        ? tableData.columns
         : [];
       const ops: Array<{
         id?: string;
@@ -270,8 +276,8 @@ export function getPriorStepDeclaredOutputPaths(
         kind?: string;
         returnType?: string;
         signature?: string;
-      }> = Array.isArray(tableNode.data.dbOperations)
-        ? tableNode.data.dbOperations
+      }> = Array.isArray(tableData.dbOperations)
+        ? tableData.dbOperations
         : [];
       const matchedOp = ops.find(
         (op) =>
@@ -352,10 +358,11 @@ export function getPriorStepDeclaredOutputPaths(
       push("error", true);
       push("error.message");
       const tableNode = resolveEntityNodeForStep(priorStep, allNodes);
+      const tableCols = readValidationNodeData(tableNode)?.columns;
       const columns: Array<{ name?: string; type?: string }> = Array.isArray(
-        tableNode?.data?.columns,
+        tableCols,
       )
-        ? tableNode.data.columns
+        ? tableCols
         : [];
       for (const c of columns) {
         if (c?.name?.trim()) {
@@ -444,34 +451,40 @@ export function getPriorStepDeclaredOutputPaths(
       let matchedNode: ValidationNodeLike | undefined;
       if (priorStep.transformerNodeId) {
         matchedNode = allNodes.find((n) => n.id === priorStep.transformerNodeId);
-        if (matchedNode?.type === "transformer_ref" && matchedNode.data?.transformerRef) {
-          const refTarget = String(matchedNode.data.transformerRef);
-          const master = allNodes.find(
-            (m) =>
+        const matchedRef = readValidationNodeData(matchedNode)?.transformerRef;
+        if (matchedNode?.type === "transformer_ref" && matchedRef) {
+          const refTarget = String(matchedRef);
+          const master = allNodes.find((m) => {
+            const mData = readValidationNodeData(m);
+            return (
               m.type === "transformer" &&
               (m.id === refTarget ||
-                m.data?.functionName === refTarget ||
-                m.data?.label === refTarget ||
-                toVarName(String(m.data?.functionName || "")) === toVarName(refTarget)),
-          );
+                mData?.functionName === refTarget ||
+                mData?.label === refTarget ||
+                toVarName(String(mData?.functionName || "")) === toVarName(refTarget))
+            );
+          });
           if (master) matchedNode = master;
         }
       }
       if (!matchedNode && priorStep.functionRef?.name) {
         const fnName = priorStep.functionRef.name;
-        matchedNode = allNodes.find(
-          (n) =>
+        matchedNode = allNodes.find((n) => {
+          const nData = readValidationNodeData(n);
+          return (
             n.type === "transformer" &&
             (n.id === fnName ||
-              n.data?.functionName === fnName ||
-              n.data?.label === fnName ||
-              toVarName(String(n.data?.functionName || "")) === toVarName(fnName)),
-        );
+              nData?.functionName === fnName ||
+              nData?.label === fnName ||
+              toVarName(String(nData?.functionName || "")) === toVarName(fnName))
+          );
+        });
       }
 
-      if (matchedNode?.data?.returnSchemaRawJson) {
+      const matchedData = readValidationNodeData(matchedNode);
+      if (matchedData?.returnSchemaRawJson) {
         const parsed = parseSchemaJsonObject(
-          String(matchedNode.data.returnSchemaRawJson),
+          String(matchedData.returnSchemaRawJson),
         );
         if (parsed) {
           const rawPaths: DeclaredSchemaPath[] = [];
@@ -481,7 +494,7 @@ export function getPriorStepDeclaredOutputPaths(
       }
 
       const returnSchema =
-        (matchedNode?.data?.returnSchema as Array<{
+        (matchedData?.returnSchema as Array<{
           name?: string;
           type?: string;
           isArray?: boolean;
@@ -507,7 +520,7 @@ export function getPriorStepDeclaredOutputPaths(
               addFields(item.nestedFields, fullPath);
             } else if (pType) {
               for (const tn of allNodes.filter((n) => n.type === "types")) {
-                const typesList = tn.data?.types as CustomTypeItem[] | undefined;
+                const typesList = readValidationNodeData(tn)?.types as CustomTypeItem[] | undefined;
                 const matchedType = typesList?.find(
                   (t) =>
                     t.name === pType ||
@@ -555,8 +568,9 @@ export function getPriorStepDeclaredOutputPaths(
           }
         }
       }
-      if (externalNode?.data?.errorResponseSchema) {
-        const errSchema = externalNode.data.errorResponseSchema as {
+      const externalErrorSchema = readValidationNodeData(externalNode)?.errorResponseSchema;
+      if (externalErrorSchema) {
+        const errSchema = externalErrorSchema as {
           fields?: Array<{ name?: string; type?: string }>;
         };
         if (Array.isArray(errSchema?.fields)) {
@@ -632,8 +646,9 @@ export function getPriorStepDeclaredOutputPaths(
         const lgNode = priorStep.langGraphTargetNodeId
           ? allNodes.find((n) => n.id === priorStep.langGraphTargetNodeId)
           : undefined;
-        const outputChannels = (lgNode?.data?.outputChannels ||
-          lgNode?.data?.stateChannels) as
+        const lgData = readValidationNodeData(lgNode);
+        const outputChannels = (lgData?.outputChannels ||
+          lgData?.stateChannels) as
           | Array<{ key?: string; name?: string; type?: string }>
           | undefined;
         if (Array.isArray(outputChannels)) {
@@ -662,7 +677,7 @@ export function getPriorStepDeclaredOutputPaths(
         : undefined;
       const emitter = priorStep.websocketResourceId
         ? (
-            wsNode?.data?.emitters as
+            readValidationNodeData(wsNode)?.emitters as
               | Array<{
                   id?: string;
                   ackSchema?: { fields?: Array<{ name?: string; type?: string }> };

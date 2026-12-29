@@ -1,4 +1,4 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type ObjectType } from "convex/values";
 import {
   internalMutation,
   mutation,
@@ -786,18 +786,21 @@ export const getLangGraphEdges = query({
 // ATOMIC STUDIO SYNC & LEGACY MIGRATION
 // ----------------------------------------------------------------------------
 
-export const syncLangGraphStudioState = mutation({
-  args: {
-    projectId: v.id("projects"),
-    nodeId: v.string(),
-    graph: v.optional(v.object(langgraphGraphFieldsValidator)),
-    tools: v.array(v.object(langgraphToolFieldsValidator)),
-    agents: v.array(v.object(langgraphAgentFieldsValidator)),
-    resources: v.array(v.object(langgraphResourceFieldsValidator)),
-    steps: v.array(v.object(langgraphStepFieldsValidator)),
-    edges: v.array(v.object(langgraphEdgeFieldsValidator)),
-  },
-  async handler(ctx, args) {
+const syncLangGraphStudioStateArgs = {
+  projectId: v.id("projects"),
+  nodeId: v.string(),
+  graph: v.optional(v.object(langgraphGraphFieldsValidator)),
+  tools: v.array(v.object(langgraphToolFieldsValidator)),
+  agents: v.array(v.object(langgraphAgentFieldsValidator)),
+  resources: v.array(v.object(langgraphResourceFieldsValidator)),
+  steps: v.array(v.object(langgraphStepFieldsValidator)),
+  edges: v.array(v.object(langgraphEdgeFieldsValidator)),
+};
+
+export async function syncLangGraphStudioStateHandler(
+  ctx: MutationCtx,
+  args: ObjectType<typeof syncLangGraphStudioStateArgs>,
+) {
     await assertActiveSubscriptionForProject(ctx, args.projectId);
     const now = Date.now();
 
@@ -997,7 +1000,11 @@ export const syncLangGraphStudioState = mutation({
     }
 
     await bumpCanvasRevision(ctx, args.projectId);
-  },
+}
+
+export const syncLangGraphStudioState = mutation({
+  args: syncLangGraphStudioStateArgs,
+  handler: syncLangGraphStudioStateHandler,
 });
 
 export async function migrateLegacyLangGraphNodeIfNeeded(

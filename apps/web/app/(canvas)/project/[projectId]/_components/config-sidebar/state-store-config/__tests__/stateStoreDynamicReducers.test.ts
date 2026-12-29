@@ -14,7 +14,7 @@ import {
   getDefaultValueForField,
 } from "../../../backend-nodes/architecture-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
 import { getSupportedActionsForType } from "../../../backend-nodes/architecture-nodes/nodes/frontend/StateStoreNode";
-import type { CustomTypeItem } from "@workspace/canvas/types";
+import type { CustomTypeItem, BackendNode } from "@workspace/canvas/types";
 
 describe("StateStore Dynamic Reducer Generation", () => {
   const sampleUserType: CustomTypeItem = {
@@ -348,11 +348,14 @@ describe("StateStore Dynamic Reducer Generation", () => {
 
     it("prioritizes standalone user custom types over package node types", () => {
       // Simulate canvas nodes where package node is listed before the user types node
-      const nodes = [
+      const nodes: BackendNode[] = [
         {
           id: "node-pkg",
           type: "types",
+          position: { x: 0, y: 0 },
+          fractionalIndex: "a0",
           data: {
+            label: "LangGraph Types",
             isPackageNode: true,
             packageName: "@workspace/langgraph-agent",
             types: [packageMessageType],
@@ -361,6 +364,8 @@ describe("StateStore Dynamic Reducer Generation", () => {
         {
           id: "node-user-types",
           type: "types",
+          position: { x: 200, y: 0 },
+          fractionalIndex: "a1",
           data: {
             label: "Custom Types",
             types: [userMessageType],
@@ -368,7 +373,7 @@ describe("StateStore Dynamic Reducer Generation", () => {
         },
       ];
 
-      const available = getAvailableCustomTypes(nodes as any);
+      const available = getAvailableCustomTypes(nodes);
       expect(available[0]?.id).toBe("type-user-message");
       expect(available[0]?.fields?.map((f) => f.name)).toEqual(["id", "sender", "content"]);
 

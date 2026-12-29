@@ -733,10 +733,7 @@ export const upsertLangGraphAgentTool = tool(
     });
 
     const mergedData = existing
-      ? (deepMergePlainObjects(
-          existing.data as Record<string, unknown>,
-          built as unknown as Record<string, unknown>,
-        ) as typeof built)
+      ? deepMergePlainObjects(existing.data, built)
       : built;
     const schemaCheck = validateNodeDataAgainstSchema("langgraph", mergedData);
     if (!schemaCheck.ok) {

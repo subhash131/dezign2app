@@ -113,7 +113,7 @@ describe("storageOperationsHelper", () => {
     expect(op).toBeDefined();
 
     const expectedArgs = getStorageOperationExpectedArgs(op);
-    const argNames = expectedArgs.map((a: any) => a.name);
+    const argNames = expectedArgs.map((a) => a.name);
 
     // Shows bucketName, key, filename, unpacked option fields (contentType, expiresInSeconds, acl) and options
     expect(argNames).toContain("bucketName");

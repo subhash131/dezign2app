@@ -7,7 +7,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BackendNode } from "@/types/canvas";
 
 vi.mock("@xyflow/react", () => ({
-  Handle: ({ id, ...rest }: any) => (
+  Handle: ({ id, ...rest }: React.HTMLAttributes<HTMLDivElement> & { id?: string }) => (
     <div data-testid={`handle-${id}`} data-handle-id={id} {...rest} />
   ),
   Position: { Left: "left", Right: "right", Top: "top", Bottom: "bottom" },
@@ -18,30 +18,31 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@workspace/ui/components/alert-dialog", () => ({
-  AlertDialog: ({ children, open }: any) => (open ? <div>{children}</div> : null),
-  AlertDialogContent: ({ children }: any) => <div>{children}</div>,
-  AlertDialogHeader: ({ children }: any) => <div>{children}</div>,
-  AlertDialogTitle: ({ children }: any) => <div>{children}</div>,
-  AlertDialogDescription: ({ children }: any) => <div>{children}</div>,
-  AlertDialogFooter: ({ children }: any) => <div>{children}</div>,
-  AlertDialogCancel: ({ children, onClick }: any) => (
+  AlertDialog: ({ children, open }: { children?: React.ReactNode; open?: boolean }) =>
+    open ? <div>{children}</div> : null,
+  AlertDialogContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  AlertDialogHeader: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  AlertDialogTitle: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  AlertDialogDescription: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  AlertDialogFooter: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  AlertDialogCancel: ({ children, onClick }: { children?: React.ReactNode; onClick?: () => void }) => (
     <button type="button" onClick={onClick}>{children}</button>
   ),
-  AlertDialogAction: ({ children, onClick }: any) => (
+  AlertDialogAction: ({ children, onClick }: { children?: React.ReactNode; onClick?: () => void }) => (
     <button type="button" onClick={onClick}>{children}</button>
   ),
 }));
 
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children, value }: any) => (
+  Select: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
     <div data-testid="mock-select" data-value={value}>
       {children}
     </div>
   ),
-  SelectTrigger: ({ children }: any) => <button type="button">{children}</button>,
-  SelectValue: ({ placeholder }: any) => <span>{placeholder}</span>,
-  SelectContent: ({ children }: any) => <div>{children}</div>,
-  SelectItem: ({ children, value }: any) => (
+  SelectTrigger: ({ children }: { children?: React.ReactNode }) => <button type="button">{children}</button>,
+  SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>,
+  SelectContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
     <div data-value={value}>{children}</div>
   ),
 }));

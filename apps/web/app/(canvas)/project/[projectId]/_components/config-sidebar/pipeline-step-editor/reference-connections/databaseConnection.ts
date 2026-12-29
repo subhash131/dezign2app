@@ -362,9 +362,9 @@ export function cleanupDatabaseRefConnection({
   );
 
   const otherEvents = (store.events || []).filter(
-    (ev: any) => ev.nodeId === serviceNodeId && (!consumedEventId || ev.id !== consumedEventId),
+    (ev) => ev.nodeId === serviceNodeId && (!consumedEventId || ev.id !== consumedEventId),
   );
-  const isTableUsedInOtherEvents = otherEvents.some((ev: any) =>
+  const isTableUsedInOtherEvents = otherEvents.some((ev) =>
     flattenAllPipelineSteps(ev.pipelineSteps || []).some(stepMatchesTable),
   );
 

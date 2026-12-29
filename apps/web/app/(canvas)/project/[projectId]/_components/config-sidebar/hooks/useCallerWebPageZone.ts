@@ -95,7 +95,11 @@ export function useCallerWebPageZone(
       (matchedZone.accessType !== "public" && zoneId !== "zone-public") ||
       matchedZone.name.toLowerCase().includes("private") ||
       matchedZone.name.toLowerCase().includes("protect") ||
-      Boolean((webPageNode.data as any)?.requireAuth);
+      Boolean(
+        webPageNode.data &&
+          "requireAuth" in webPageNode.data &&
+          webPageNode.data.requireAuth,
+      );
     return { isProtected, zoneName: matchedZone.name };
   }
 

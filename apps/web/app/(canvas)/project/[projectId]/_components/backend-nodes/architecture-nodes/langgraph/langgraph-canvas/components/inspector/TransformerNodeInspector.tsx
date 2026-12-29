@@ -436,13 +436,21 @@ export function TransformerNodeInspector({
                 onChange={(e) => {
                   const val = toVarName(e.target.value);
                   if (val && nodes) {
-                    const isDuplicate = nodes.some(
-                      (n) =>
-                        n.id !== (selectedTransformerData as any)?.id &&
+                    const selectedId =
+                      selectedTransformerData &&
+                      "id" in selectedTransformerData &&
+                      typeof selectedTransformerData.id === "string"
+                        ? selectedTransformerData.id
+                        : undefined;
+                    const isDuplicate = nodes.some((n) => {
+                      const d = n.data as { functionName?: string; label?: string } | undefined;
+                      return (
+                        n.id !== selectedId &&
                         n.type === "transformer" &&
-                        toVarName((n.data as any)?.functionName || (n.data as any)?.label || "").toLowerCase() ===
-                          val.toLowerCase(),
-                    );
+                        toVarName(d?.functionName || d?.label || "").toLowerCase() ===
+                          val.toLowerCase()
+                      );
+                    });
                     if (isDuplicate) {
                       toast.error(`A transformer named "${val}" already exists. Transformer names must be unique.`);
                       return;

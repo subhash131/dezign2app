@@ -13,21 +13,39 @@ import { PipelineRenderContext } from "@/lib/compiler/generators/routeGenerator/
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children, value, onValueChange }: any) => (
+  Select: ({
+    children,
+    value,
+    onValueChange,
+  }: {
+    children?: React.ReactNode;
+    value?: string;
+    onValueChange?: (val: string) => void;
+  }) => (
     <div data-testid="mock-select" data-value={value} onClick={() => onValueChange?.("env")}>
       {children}
     </div>
   ),
-  SelectTrigger: ({ children, className }: any) => (
+  SelectTrigger: ({
+    children,
+    className,
+  }: {
+    children?: React.ReactNode;
+    className?: string;
+  }) => (
     <button role="combobox" className={className}>
       {children}
     </button>
   ),
-  SelectValue: ({ placeholder, children }: any) => (
-    <span>{children || placeholder}</span>
-  ),
-  SelectContent: ({ children }: any) => <div>{children}</div>,
-  SelectItem: ({ children, value }: any) => (
+  SelectValue: ({
+    placeholder,
+    children,
+  }: {
+    placeholder?: string;
+    children?: React.ReactNode;
+  }) => <span>{children || placeholder}</span>,
+  SelectContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
     <div data-testid="mock-select-item" data-value={value}>
       {children}
     </div>
@@ -36,24 +54,40 @@ vi.mock("@workspace/ui/components/select", () => ({
 }));
 
 vi.mock("@workspace/ui/components/combobox", () => ({
-  Combobox: ({ children, items }: any) => (
+  Combobox: ({
+    children,
+    items,
+  }: {
+    children?: React.ReactNode;
+    items?: unknown[];
+  }) => (
     <div data-testid="mock-combobox" data-items={JSON.stringify(items)}>
       {children}
     </div>
   ),
-  ComboboxInput: (props: any) => <input data-testid="combobox-input" {...props} />,
-  ComboboxContent: ({ children }: any) => <div data-testid="combobox-content">{children}</div>,
-  ComboboxList: ({ children }: any) => (
+  ComboboxInput: (props: React.InputHTMLAttributes<HTMLInputElement>) => (
+    <input data-testid="combobox-input" {...props} />
+  ),
+  ComboboxContent: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="combobox-content">{children}</div>
+  ),
+  ComboboxList: ({
+    children,
+  }: {
+    children?: React.ReactNode | ((item: string) => React.ReactNode);
+  }) => (
     <div data-testid="combobox-list">
       {typeof children === "function" ? children("STRIPE_SECRET_KEY") : children}
     </div>
   ),
-  ComboboxItem: ({ children, value }: any) => (
-    <div data-testid="combobox-item" data-value={value}>
+  ComboboxItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
+    <div data-testid="mock-combobox-item" data-value={value}>
       {children}
     </div>
   ),
-  ComboboxEmpty: ({ children }: any) => <div data-testid="combobox-empty">{children}</div>,
+  ComboboxEmpty: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="combobox-empty">{children}</div>
+  ),
 }));
 
 describe("pipeline-step-editor: .env field/schema mapping", () => {
@@ -134,7 +168,7 @@ describe("pipeline-step-editor: .env field/schema mapping", () => {
   });
 
   it("renders EnvVarCombobox when source.kind is env", () => {
-    useBackendCanvasStore.setState({ nodes: [mockServiceNode] as any });
+    useBackendCanvasStore.setState({ nodes: [mockServiceNode] });
 
     const binding: StepBinding = {
       argName: "apiKey",

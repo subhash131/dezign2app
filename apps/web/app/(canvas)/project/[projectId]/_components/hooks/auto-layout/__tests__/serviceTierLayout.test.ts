@@ -72,7 +72,9 @@ describe("Service Tier Auto Layout - Level 1 alignment and intra-tier invocation
       { id: "e3", source: "service-1", target: "service-2", type: "connection" },
     ];
 
-    const onNodesChange = vi.fn();
+    const onNodesChange = vi.fn<
+      (changes: Array<{ id: string; position?: { x: number; y: number } }>) => void
+    >();
     const fitView = vi.fn();
 
     performArchitectureLayout({
@@ -84,15 +86,18 @@ describe("Service Tier Auto Layout - Level 1 alignment and intra-tier invocation
     });
 
     expect(onNodesChange).toHaveBeenCalled();
-    const changes = onNodesChange.mock.calls[0]?.[0];
+    const changes = onNodesChange.mock.calls[0]?.[0] ?? [];
 
-    const s1Pos = changes.find((c: any) => c.id === "service-1")?.position;
-    const s2Pos = changes.find((c: any) => c.id === "service-2")?.position;
-    const clientPos = changes.find((c: any) => c.id === "client")?.position;
+    const s1Pos = changes.find((c) => c.id === "service-1")?.position;
+    const s2Pos = changes.find((c) => c.id === "service-2")?.position;
+    const clientPos = changes.find((c) => c.id === "client")?.position;
 
     expect(s1Pos).toBeDefined();
     expect(s2Pos).toBeDefined();
     expect(clientPos).toBeDefined();
+    if (!s1Pos || !s2Pos || !clientPos) {
+      throw new Error("Expected node positions to be defined");
+    }
 
     // Both service nodes must be to the right of client
     expect(s1Pos.x).toBeGreaterThan(clientPos.x);

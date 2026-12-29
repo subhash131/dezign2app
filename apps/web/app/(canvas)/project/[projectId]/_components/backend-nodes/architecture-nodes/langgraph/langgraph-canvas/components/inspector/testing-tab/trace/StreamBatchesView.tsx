@@ -54,12 +54,20 @@ export function StreamBatchesView({
           completion_tokens: completionTokens,
           total_tokens: promptTokens + completionTokens,
         };
+        const formattedObj =
+          batch.formatted &&
+          typeof batch.formatted === "object" &&
+          "data" in batch.formatted &&
+          batch.formatted.data &&
+          typeof batch.formatted.data === "object"
+            ? (batch.formatted as { data: Record<string, unknown> })
+            : undefined;
         const eventData = (batch.formatted && typeof batch.formatted === "object")
           ? {
               ...batch.formatted,
               data: {
-                ...(batch.formatted as any).data,
-                ...((batch.formatted as any).data?.usage ? {} : { usage: fallbackUsage }),
+                ...(formattedObj?.data ?? {}),
+                ...(formattedObj?.data?.usage ? {} : { usage: fallbackUsage }),
               },
             }
           : batch.formatted || {

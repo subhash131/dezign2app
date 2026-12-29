@@ -530,8 +530,8 @@ describe("healDirectTransformerEdges", () => {
     // WebPage actions must both have their respective transform steps
     const updatedPage = result.nodes.find((n) => n.id === "page-chat");
     const actions = updatedPage?.data?.sections?.[0]?.actions;
-    const actSend = actions?.find((a: any) => a.id === "act-send");
-    const actValidate = actions?.find((a: any) => a.id === "act-validate");
+    const actSend = actions?.find((a) => a.id === "act-send");
+    const actValidate = actions?.find((a) => a.id === "act-validate");
 
     expect(actSend?.actionSteps?.[0]?.transformerNodeId).toBe("trans-format");
     expect(actSend?.actionSteps?.[0]?.transformerRefNodeId).toBe("ref-format");

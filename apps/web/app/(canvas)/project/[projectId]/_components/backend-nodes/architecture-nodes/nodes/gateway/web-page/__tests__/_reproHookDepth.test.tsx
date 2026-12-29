@@ -39,9 +39,12 @@ beforeAll(() => {
   Object.defineProperty(globalThis, "localStorage", { value: storageMock, configurable: true });
 
   if (typeof window.DOMMatrixReadOnly === "undefined") {
-    (window as unknown as Record<string, unknown>).DOMMatrixReadOnly = class DOMMatrixReadOnly {
-      m41 = 0; m42 = 0; a = 1; b = 0; c = 0; d = 1; e = 0; f = 0;
-    };
+    Object.defineProperty(window, "DOMMatrixReadOnly", {
+      value: class DOMMatrixReadOnly {
+        m41 = 0; m42 = 0; a = 1; b = 0; c = 0; d = 1; e = 0; f = 0;
+      },
+      configurable: true,
+    });
   }
   if (typeof window.matchMedia === "undefined") {
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({

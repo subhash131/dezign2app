@@ -302,16 +302,12 @@ describe("StorageOperation Edge Flow: WebPage -> StorageRef -> Service Endpoint"
     };
 
     const mockState = {
+      ...useBackendCanvasStore.getState(),
       nodes: [pageWithBinding, storageNode, storageRefNode, serviceNode],
       edges: [edge1, edge2],
       endpoints: [epWithStep],
       events: [],
-      pendingNodeUpserts: [],
-      pendingEdgeUpserts: [],
-      pendingEdgeRemovals: [],
-      pendingEndpointUpserts: [],
-      pendingEventUpserts: [],
-    } as any;
+    };
 
     // 1. Delete edge between StorageRef and Service
     const cleanupStep1 = cleanupDeletedEdgesState(mockState, ["edge-ref-svc"]);

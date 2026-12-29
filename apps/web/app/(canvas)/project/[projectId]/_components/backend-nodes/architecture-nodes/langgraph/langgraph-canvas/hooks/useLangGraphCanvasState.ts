@@ -769,7 +769,9 @@ export function useLangGraphCanvasState({
         .map((n) => {
           if (
             n.type === "langgraph_llm_ref" &&
-            (n.data as any)?.llmRef === nodeId
+            n.data &&
+            "llmRef" in n.data &&
+            n.data.llmRef === nodeId
           ) {
             return {
               ...n,

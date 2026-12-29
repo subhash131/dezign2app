@@ -20,13 +20,30 @@ export interface EndpointSlice {
   deleteEndpoint: (id: string) => void;
 }
 
+export type EndpointSliceStoreState = Pick<
+  BackendCanvasState,
+  | "endpoints"
+  | "edges"
+  | "events"
+  | "nodes"
+  | "schemaNodes"
+  | "pendingEndpointUpserts"
+  | "pendingEndpointRemovals"
+  | "pendingEdgeUpserts"
+  | "pendingEdgeRemovals"
+  | "pendingEventRemovals"
+  | "pendingNodeUpserts"
+  | "activeConfigItem"
+  | "pushHistorySnapshot"
+>;
+
 export const createEndpointSlice = (
   set: (
     partial:
-      | Partial<BackendCanvasState>
-      | ((state: BackendCanvasState) => Partial<BackendCanvasState>),
+      | Partial<EndpointSliceStoreState>
+      | ((state: EndpointSliceStoreState) => Partial<EndpointSliceStoreState>),
   ) => void,
-  get: () => BackendCanvasState,
+  get: () => EndpointSliceStoreState,
 ): EndpointSlice => ({
   endpoints: [],
   pendingEndpointUpserts: [],

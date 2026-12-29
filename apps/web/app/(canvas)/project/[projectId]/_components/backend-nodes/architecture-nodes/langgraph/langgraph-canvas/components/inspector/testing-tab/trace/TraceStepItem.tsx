@@ -31,6 +31,26 @@ import { StreamBatchesView } from "./StreamBatchesView";
 import { RouterDecisionCard } from "./RouterDecisionCard";
 import { StepLogsView } from "./StepLogsView";
 
+interface TraceRouterBranch {
+  id?: string;
+  label?: string;
+  field: string;
+  operator: string;
+  value?: string;
+  isDefault?: boolean;
+  targetNodeId?: string;
+  condition?: string;
+}
+
+function readTraceNamedItemLabel(item: unknown): string | undefined {
+  if (typeof item === "string") return item;
+  if (item && typeof item === "object") {
+    const rec = item as { name?: string; label?: string; id?: string };
+    return rec.name || rec.label || rec.id;
+  }
+  return undefined;
+}
+
 export interface TraceStepItemProps {
   step: SimulationTraceEntry;
   idx: number;
@@ -71,7 +91,11 @@ export function TraceStepItem({
   const isFailed = t.status === "failed";
   const isNodeExpanded = expandedTraceNodes[idx];
   const outputObj = (t.output && typeof t.output === "object" ? t.output : null) as Record<string, unknown> | null;
-  const nodeUsage = (outputObj?.usage || outputObj?.tokenUsage || (outputObj?.llmRequest as any)?.usage) as
+  const llmReqObj =
+  outputObj?.llmRequest && typeof outputObj.llmRequest === "object"
+    ? (outputObj.llmRequest as { usage?: unknown })
+    : undefined;
+const nodeUsage = (outputObj?.usage || outputObj?.tokenUsage || llmReqObj?.usage) as
     | { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
     | undefined;
   const streamBatches = (outputObj?.streamBatches || []) as StreamBatchItem[];
@@ -96,7 +120,7 @@ export function TraceStepItem({
   // Generic canvas node inspection
   const canvasNode = nodes.find((n) => n.id === t.nodeId);
   const nodeData = (canvasNode?.data || {}) as Record<string, unknown>;
-  const routerConfig = nodeData.routerConfig as { branches?: Array<any> } | undefined;
+  const routerConfig = nodeData.routerConfig as { branches?: TraceRouterBranch[] } | undefined;
 
   // Generic tools extraction for any node
   const nodeToolsMap = new Map<string, { id: string; name: string; source?: string }>();
@@ -123,7 +147,7 @@ export function TraceStepItem({
   }
   if (Array.isArray(nodeData.tools)) {
     for (const tItem of nodeData.tools as Array<unknown>) {
-      const tName = typeof tItem === "string" ? tItem : (tItem as any)?.name || (tItem as any)?.label || (tItem as any)?.id;
+      const tName = readTraceNamedItemLabel(tItem);
       if (tName) nodeToolsMap.set(tName, { id: tName, name: tName });
     }
   }
@@ -158,7 +182,7 @@ export function TraceStepItem({
   }
   if (Array.isArray(nodeData.middleware)) {
     for (const mItem of nodeData.middleware as Array<unknown>) {
-      const mName = typeof mItem === "string" ? mItem : (mItem as any)?.name || (mItem as any)?.label || (mItem as any)?.id;
+      const mName = readTraceNamedItemLabel(mItem);
       if (mName) nodeMwMap.set(mName, { id: mName, name: mName });
     }
   }
@@ -177,7 +201,7 @@ export function TraceStepItem({
     const branches = routerConfig.branches;
     const inputState = (t.input && typeof t.input === "object" ? t.input : finalState || {}) as Record<string, unknown>;
     const outgoing = edges.filter((e) => e.source === t.nodeId);
-    const evaluatedBranches: RouterBranchEval[] = branches.map((b: any, bIdx: number) => {
+    const evaluatedBranches: RouterBranchEval[] = branches.map((b: TraceRouterBranch, bIdx: number) => {
       const actualVal = resolveRouterFieldValue(b.field, inputState);
       const isMatch = !b.isDefault && evaluateRouterBranch(b, inputState);
       const edge = outgoing.find((e) => e.sourceHandle === b.id) || outgoing[0];
@@ -200,9 +224,9 @@ export function TraceStepItem({
       };
     });
 
-    let matchedBranch = branches.find((b: any) => !b.isDefault && evaluateRouterBranch(b, inputState));
+    let matchedBranch = branches.find((b: TraceRouterBranch) => !b.isDefault && evaluateRouterBranch(b, inputState));
     if (!matchedBranch) {
-      matchedBranch = branches.find((b: any) => b.isDefault);
+      matchedBranch = branches.find((b: TraceRouterBranch) => b.isDefault);
     }
     const targetEdge = matchedBranch
       ? outgoing.find((e) => e.sourceHandle === matchedBranch?.id) || outgoing[0]
@@ -256,7 +280,10 @@ export function TraceStepItem({
       if (su.channelKey && outputObj && su.channelKey in outputObj) {
         appliedStateUpdates.push({
           channelKey: su.channelKey,
-          previousValue: (t.input as any)?.[su.channelKey] ?? "",
+          previousValue:
+            (t.input && typeof t.input === "object"
+              ? (t.input as Record<string, unknown>)[su.channelKey]
+              : undefined) ?? "",
           newValue: outputObj[su.channelKey],
           reducer: su.mode || "replace",
           source: su.source || "structured_field",
@@ -362,7 +389,10 @@ export function TraceStepItem({
     connectedProvider ||
     nodeProvider ||
     provider;
-  const responseFormat = (nodeData.responseFormat as any) || {};
+  const responseFormat =
+    (nodeData.responseFormat as
+      | { enabled?: boolean; schemaJson?: string; strategy?: string }
+      | undefined) || {};
   const isStructured = Boolean(responseFormat?.enabled);
   let schemaFieldsList: Array<{ name: string; type?: string; required?: boolean }> = [];
   if (isStructured && responseFormat.schemaJson) {
@@ -371,17 +401,32 @@ export function TraceStepItem({
       if (parsedJson?.properties) {
         const reqs = Array.isArray(parsedJson.required) ? parsedJson.required : [];
         schemaFieldsList = Object.entries(parsedJson.properties).map(
-          ([k, def]: [string, any]) => ({
+          ([k, def]: [string, unknown]) => ({
             name: k,
-            type: def?.type || "string",
+            type:
+              def &&
+              typeof def === "object" &&
+              "type" in def &&
+              typeof (def as { type?: unknown }).type === "string"
+                ? (def as { type: string }).type
+                : "string",
             required: reqs.includes(k),
           }),
         );
       }
     } catch {}
   }
-  const configuredUpdates = (nodeData.stateUpdates as any[]) || [];
-  const streamConfig = (nodeData.streamConfig as any) || (outputObj?.streamConfig as any);
+  const configuredUpdates =
+    (nodeData.stateUpdates as
+      | Array<{ channelKey?: string; mode?: string }>
+      | undefined) || [];
+  const streamConfig =
+    (nodeData.streamConfig as
+      | { enabled?: boolean; version?: string }
+      | undefined) ||
+    (outputObj?.streamConfig as
+      | { enabled?: boolean; version?: string }
+      | undefined);
   const isStreamActive = streamConfig?.enabled !== false;
   const hasNodeConfig = Boolean(
     !isStartNode &&
@@ -675,8 +720,8 @@ export function TraceStepItem({
               <span className="text-[8px] font-semibold text-sky-400 uppercase flex items-center gap-1">
                 <Zap className="w-2.5 h-2.5" /> State Updates ({configuredUpdates.length})
               </span>
-              <span className="text-[8.5px] font-mono text-muted-foreground truncate" title={configuredUpdates.map((u: any) => `${u.channelKey} [${u.mode || "replace"}]`).join(", ")}>
-                {configuredUpdates.map((u: any) => `${u.channelKey} [${u.mode || "replace"}]`).join(", ")}
+              <span className="text-[8.5px] font-mono text-muted-foreground truncate" title={configuredUpdates.map((u) => `${u.channelKey} [${u.mode || "replace"}]`).join(", ")}>
+                {configuredUpdates.map((u) => `${u.channelKey} [${u.mode || "replace"}]`).join(", ")}
               </span>
             </div>
           );

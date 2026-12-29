@@ -4,7 +4,15 @@ import { render, fireEvent } from "@testing-library/react";
 import { StateStoreVariablePicker } from "../StateStoreVariablePicker";
 
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children, value, onValueChange }: any) => (
+  Select: ({
+    children,
+    value,
+    onValueChange,
+  }: {
+    children?: React.ReactNode;
+    value?: string;
+    onValueChange?: (val: string) => void;
+  }) => (
     <div data-testid="select-root" data-value={value}>
       <select
         data-testid="select-native"
@@ -15,20 +23,22 @@ vi.mock("@workspace/ui/components/select", () => ({
       </select>
     </div>
   ),
-  SelectTrigger: ({ children }: any) => <>{children}</>,
+  SelectTrigger: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
   SelectValue: () => null,
-  SelectContent: ({ children }: any) => <>{children}</>,
-  SelectGroup: ({ children }: any) => <>{children}</>,
-  SelectLabel: ({ children }: any) => <optgroup label={String(children)} />,
-  SelectItem: ({ children, value }: any) => (
+  SelectContent: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  SelectGroup: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  SelectLabel: ({ children }: { children?: React.ReactNode }) => (
+    <optgroup label={String(children)} />
+  ),
+  SelectItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
     <option value={value}>{children}</option>
   ),
 }));
 
 vi.mock("@workspace/ui/components/popover", () => ({
-  Popover: ({ children }: any) => <div>{children}</div>,
-  PopoverTrigger: ({ children }: any) => <>{children}</>,
-  PopoverContent: ({ children }: any) => <div>{children}</div>,
+  Popover: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  PopoverTrigger: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  PopoverContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
 describe("StateStoreVariablePicker", () => {

@@ -59,13 +59,15 @@ export const LangGraphCanvasTransformerNode = ({
       return;
     }
     const formatted = toVarName(trimmed);
-    const isDuplicate = getNodes().some(
-      (n) =>
+    const isDuplicate = getNodes().some((n) => {
+      const d = n.data as { functionName?: string; label?: string } | undefined;
+      return (
         n.id !== id &&
         n.type === LANGGRAPH_CANVAS_NODE_TRANSFORMER &&
-        toVarName((n.data as any)?.functionName || (n.data as any)?.label || "").toLowerCase() ===
-          formatted.toLowerCase(),
-    );
+        toVarName(d?.functionName || d?.label || "").toLowerCase() ===
+          formatted.toLowerCase()
+      );
+    });
     if (isDuplicate) {
       toast.error(`A transformer named "${formatted}" already exists. Transformer names must be unique.`);
       setNameValue(toVarName(data.label || data.functionName || "") || "transformer");

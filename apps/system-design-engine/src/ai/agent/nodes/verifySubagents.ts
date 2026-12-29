@@ -217,8 +217,9 @@ export function extractWebPageVerificationData(
         lines.push(
           `    localHooks: ${sec.localHooks
             .map((h) => {
-              const rec = h as unknown as Record<string, unknown>;
-              return `${h.name}:${h.hookType || "useState"}(id="${h.id}"${rec.setterName ? `, setter=${String(rec.setterName)}` : ""}${rec.valueType ? `, valueType=${String(rec.valueType)}` : ""})`;
+              const setter = "setterName" in h && typeof h.setterName === "string" && h.setterName ? `, setter=${h.setterName}` : "";
+              const valType = "valueType" in h && typeof h.valueType === "string" && h.valueType ? `, valueType=${h.valueType}` : "";
+              return `${h.name}:${h.hookType || "useState"}(id="${h.id}"${setter}${valType})`;
             })
             .join(", ")}`,
         );
@@ -248,11 +249,14 @@ export function extractWebPageVerificationData(
           `    componentBindings: ${sec.componentBindings
             .map((c) => {
               const kind = c.componentType || c.name || "component";
-              const rec = c as unknown as Record<string, unknown>;
+              const valueSource =
+                "valueSourceType" in c && c.valueSourceType
+                  ? String(c.valueSourceType)
+                  : "auto";
               const extras = [
                 c.name && c.name !== kind ? `name="${c.name}"` : "",
                 c.valueStateName
-                  ? `value=${c.valueStateName}(${String(rec.valueSourceType || "auto")})`
+                  ? `value=${c.valueStateName}(${valueSource})`
                   : "",
                 c.actionName || c.actionId
                   ? `action=${c.actionName || c.actionId}`
@@ -271,9 +275,7 @@ export function extractWebPageVerificationData(
       if (sec.actions?.length) {
         lines.push(`    actions (${sec.actions.length}):`);
         for (const act of sec.actions) {
-          const cfg = formatWebPageActionConfigSummary(
-            act as unknown as Record<string, unknown>,
-          );
+          const cfg = formatWebPageActionConfigSummary(act);
           const steps = (act.actionSteps || [])
             .map((s) => formatActionStepSummary(s))
             .join(" -> ");

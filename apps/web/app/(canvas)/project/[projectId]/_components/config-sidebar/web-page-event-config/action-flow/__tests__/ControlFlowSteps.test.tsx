@@ -12,14 +12,48 @@ import {
 } from "@/lib/compiler/webClients/nextjs/v16/event-generators/transformerStepResolver";
 
 vi.mock("@workspace/ui/components/combobox", () => {
-  const Ctx = React.createContext<any>(null);
+  type MockItem = string | { value?: string };
+  interface MockComboboxCtx {
+    items: MockItem[];
+    value?: MockItem | null;
+    onValueChange?: (val: MockItem) => void;
+    inputValue: string;
+    onInputValueChange?: (val: string) => void;
+  }
+  const Ctx = React.createContext<MockComboboxCtx>({ items: [], inputValue: "" });
+  const getItemKey = (item: MockItem, idx: number): React.Key =>
+    typeof item === "object" && item !== null && item.value !== undefined ? item.value : idx;
   return {
-    Combobox: ({ items = [], value, onValueChange, inputValue = "", onInputValueChange, children }: any) => (
+    Combobox: ({
+      items = [],
+      value,
+      onValueChange,
+      inputValue = "",
+      onInputValueChange,
+      children,
+    }: {
+      items?: MockItem[];
+      value?: MockItem | null;
+      onValueChange?: (val: MockItem) => void;
+      inputValue?: string;
+      onInputValueChange?: (val: string) => void;
+      children?: React.ReactNode;
+    }) => (
       <Ctx.Provider value={{ items, value, onValueChange, inputValue, onInputValueChange }}>
         <div>{children}</div>
       </Ctx.Provider>
     ),
-    ComboboxInput: ({ placeholder, onKeyDown, onBlur, disabled }: any) => {
+    ComboboxInput: ({
+      placeholder,
+      onKeyDown,
+      onBlur,
+      disabled,
+    }: {
+      placeholder?: string;
+      onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
+      onBlur?: React.FocusEventHandler<HTMLInputElement>;
+      disabled?: boolean;
+    }) => {
       const ctx = React.useContext(Ctx);
       return (
         <input
@@ -33,27 +67,37 @@ vi.mock("@workspace/ui/components/combobox", () => {
         />
       );
     },
-    ComboboxContent: ({ children }: any) => <div>{children}</div>,
-    ComboboxEmpty: ({ children }: any) => {
+    ComboboxContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    ComboboxEmpty: ({ children }: { children?: React.ReactNode }) => {
       const ctx = React.useContext(Ctx);
       return ctx.items.length === 0 ? <div>{children}</div> : null;
     },
-    ComboboxGroup: ({ children }: any) => <div>{children}</div>,
-    ComboboxLabel: ({ children }: any) => <div>{children}</div>,
-    ComboboxCollection: ({ children }: any) => <>{children}</>,
-    ComboboxList: ({ children }: any) => {
+    ComboboxGroup: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    ComboboxLabel: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    ComboboxCollection: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+    ComboboxList: ({
+      children,
+    }: {
+      children?: React.ReactNode | ((item: MockItem) => React.ReactNode);
+    }) => {
       const ctx = React.useContext(Ctx);
       return (
         <div role="listbox">
           {typeof children === "function"
-            ? ctx.items.map((item: any, idx: number) => (
-                <React.Fragment key={item?.value ?? idx}>{children(item)}</React.Fragment>
+            ? ctx.items.map((item, idx) => (
+                <React.Fragment key={getItemKey(item, idx)}>{children(item)}</React.Fragment>
               ))
             : children}
         </div>
       );
     },
-    ComboboxItem: ({ value, children }: any) => {
+    ComboboxItem: ({
+      value,
+      children,
+    }: {
+      value: MockItem;
+      children?: React.ReactNode;
+    }) => {
       const ctx = React.useContext(Ctx);
       const id = typeof value === "object" && value !== null ? value.value : value;
       return (

@@ -77,18 +77,24 @@ describe("seedTestUsersAction", () => {
 
     // Verify records exist in SQLite DB
     const db = new DatabaseSync(testDbPath);
-    const users = db.prepare('SELECT * FROM "user"').all() as any[];
+    const users = db.prepare('SELECT * FROM "user"').all() as Array<Record<string, unknown>>;
     expect(users).toHaveLength(1);
-    expect(users[0].id).toBe("a0000000-0000-4000-8000-000000000001");
-    expect(users[0].name).toBe("Admin User");
-    expect(users[0].email).toBe("admin@example.com");
-    expect(users[0].role).toBe("admin");
+    const adminUser = users[0];
+    expect(adminUser).toBeDefined();
+    if (!adminUser) return;
+    expect(adminUser.id).toBe("a0000000-0000-4000-8000-000000000001");
+    expect(adminUser.name).toBe("Admin User");
+    expect(adminUser.email).toBe("admin@example.com");
+    expect(adminUser.role).toBe("admin");
 
-    const sessions = db.prepare('SELECT * FROM "session"').all() as any[];
+    const sessions = db.prepare('SELECT * FROM "session"').all() as Array<Record<string, unknown>>;
     expect(sessions).toHaveLength(1);
-    expect(sessions[0].id).toBe("b0000000-0000-4000-8000-000000000001");
-    expect(sessions[0].userId).toBe("a0000000-0000-4000-8000-000000000001");
-    expect(sessions[0].token).toBe("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.test.jwt.token");
+    const sessionRow = sessions[0];
+    expect(sessionRow).toBeDefined();
+    if (!sessionRow) return;
+    expect(sessionRow.id).toBe("b0000000-0000-4000-8000-000000000001");
+    expect(sessionRow.userId).toBe("a0000000-0000-4000-8000-000000000001");
+    expect(sessionRow.token).toBe("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.test.jwt.token");
     db.close();
   });
 

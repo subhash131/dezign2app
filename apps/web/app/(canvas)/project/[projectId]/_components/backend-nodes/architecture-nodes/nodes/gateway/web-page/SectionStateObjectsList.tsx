@@ -19,7 +19,7 @@ import {
   PageSection,
   UIEventItem,
 } from "@/types/canvas";
-import type { HookItem, HookScope, WebAppZone } from "@workspace/canvas/types";
+import type { HookItem, HookScope, JSONValue, WebAppZone } from "@workspace/canvas/types";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   CANVAS_ROW_HANDLE_CLASS,
@@ -252,11 +252,11 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
       }
 
       const typesNode = currentNodes.find(
-        (n) => n.type === "types" && (n.data?.types || []).some((t: any) => t.name === baseTypeName),
+        (n) => n.type === "types" && (n.data?.types || []).some((t) => t.name === baseTypeName),
       );
       if (!typesNode) return;
 
-      const typeItem = (typesNode.data?.types || []).find((t: any) => t.name === baseTypeName);
+      const typeItem = (typesNode.data?.types || []).find((t) => t.name === baseTypeName);
       if (!typeItem) return;
 
       const expectedSourceHandle = `type-out-${typeItem.id}`;
@@ -817,6 +817,30 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
   };
 
   // Save inline edit
+function toJSONValue(val: unknown): JSONValue {
+  if (
+    val === null ||
+    typeof val === "string" ||
+    typeof val === "number" ||
+    typeof val === "boolean"
+  ) {
+    return val;
+  }
+  if (Array.isArray(val)) {
+    return val.map(toJSONValue);
+  }
+  if (typeof val === "object") {
+    const out: { [key: string]: JSONValue } = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== undefined) {
+        out[k] = toJSONValue(v);
+      }
+    }
+    return out;
+  }
+  return null;
+}
+
   const handleSaveEdit = (stateId: string) => {
     const trimmed = editName.trim().replace(/[^a-zA-Z0-9_$]/g, "");
     if (!trimmed) {
@@ -824,19 +848,23 @@ export const SectionStateObjectsList: React.FC<SectionStateObjectsListProps> = (
       return;
     }
 
-    let defVal: any = editDefault;
+    let defVal: JSONValue = editDefault;
     if (editType === "number") defVal = Number(editDefault) || 0;
     if (editType === "boolean") defVal = editDefault === "true";
     if (editType === "array") {
       try {
-        defVal = editDefault ? JSON.parse(editDefault) : [];
+        const parsed: unknown = editDefault ? JSON.parse(editDefault) : [];
+        defVal = Array.isArray(parsed) ? toJSONValue(parsed) : [];
       } catch {
         defVal = [];
       }
     }
     if (editType === "object") {
       try {
-        defVal = editDefault ? JSON.parse(editDefault) : {};
+        const parsed: unknown = editDefault ? JSON.parse(editDefault) : {};
+        defVal = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? toJSONValue(parsed)
+          : {};
       } catch {
         defVal = {};
       }

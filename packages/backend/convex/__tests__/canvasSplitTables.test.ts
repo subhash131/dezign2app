@@ -5,19 +5,23 @@ import {
   type EdgeData,
 } from "@workspace/canvas";
 import { nodeDataSchemas } from "@workspace/canvas/schemas";
-import { upsertBackendNode, removeBackendNode } from "../canvas/nodes";
-import { upsertBackendEdge, removeBackendEdge } from "../canvas/edges";
-import { getBackendElements } from "../canvas/elements";
+import {
+  upsertBackendNodeHandler as upsertNodeHandler,
+  removeBackendNodeHandler as removeNodeHandler,
+} from "../canvas/nodes";
+import {
+  upsertBackendEdgeHandler as upsertEdgeHandler,
+  removeBackendEdgeHandler as removeEdgeHandler,
+} from "../canvas/edges";
+import { getBackendElementsHandler as getElementsHandler } from "../canvas/elements";
 import {
   applyCanvasSnapshot,
   collectCanvasSnapshot,
   type WireSnapshot,
   type WireSnapshotNode,
 } from "../canvas/snapshotHelpers";
-import { duplicateProject } from "../projects";
-import type { FunctionReturnType } from "convex/server";
+import { duplicateProjectHandler } from "../projects";
 import type { Value } from "convex/values";
-import type { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 
@@ -157,9 +161,6 @@ function createInMemoryDb() {
   return { db, ensureTable };
 }
 
-type HandlerOf<A, R> = (ctx: MutationCtx, args: A) => Promise<R>;
-type QueryHandlerOf<A, R> = (ctx: QueryCtx, args: A) => Promise<R>;
-
 describe("split canvas_schema_* and canvas_architecture_* tables", () => {
   it("routes nodes & edges into split tables, handles cross-table edges & cleanup, queries views, and clones/snapshots cleanly", async () => {
     const { db, ensureTable } = createInMemoryDb();
@@ -175,59 +176,7 @@ describe("split canvas_schema_* and canvas_architecture_* tables", () => {
       getUserIdentity: async () => ({ subject: "user_1" }),
     };
     const mCtx = { db, auth } as unknown as MutationCtx;
-    const qCtx = { db, auth } as unknown as QueryCtx;
-
-    const upsertNodeHandler = (upsertBackendNode as unknown as {
-      _handler: HandlerOf<
-        {
-          projectId: Id<"projects">;
-          nodeId: string;
-          type: string;
-          position: { x: number; y: number };
-          data: BackendNodeData;
-          fractionalIndex: string;
-        },
-        void
-      >;
-    })._handler;
-
-    const removeNodeHandler = (removeBackendNode as unknown as {
-      _handler: HandlerOf<{ projectId: Id<"projects">; nodeId: string }, void>;
-    })._handler;
-
-    const upsertEdgeHandler = (upsertBackendEdge as unknown as {
-      _handler: HandlerOf<
-        {
-          projectId: Id<"projects">;
-          edgeId: string;
-          source: string;
-          target: string;
-          type: string;
-          sourceHandle?: string;
-          targetHandle?: string;
-          fractionalIndex: string;
-        },
-        void
-      >;
-    })._handler;
-
-    const removeEdgeHandler = (removeBackendEdge as unknown as {
-      _handler: HandlerOf<{ projectId: Id<"projects">; edgeId: string }, void>;
-    })._handler;
-
-    const getElementsHandler = (getBackendElements as unknown as {
-      _handler: QueryHandlerOf<
-        {
-          projectId: Id<"projects">;
-          view?: "architecture" | "schema" | "sequence" | "all";
-        },
-        FunctionReturnType<typeof api.canvas.getBackendElements>
-      >;
-    })._handler;
-
-    const duplicateProjectHandler = (duplicateProject as unknown as {
-      _handler: HandlerOf<{ projectId: Id<"projects"> }, Id<"projects">>;
-    })._handler;
+    const qCtx: QueryCtx = mCtx;
 
     const dbNodeData: BackendNodeData = {
       label: "Primary DB",

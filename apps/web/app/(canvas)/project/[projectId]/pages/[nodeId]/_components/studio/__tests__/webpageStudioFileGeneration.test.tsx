@@ -72,7 +72,7 @@ describe("WebpageStudioWorkspace isolated file generation & removal", () => {
   });
 
   afterEach(() => {
-    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
+    delete window.electronAPI;
   });
 
   function makeNodes(): { pageNode: BackendNode; webAppNode: BackendNode } {

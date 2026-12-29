@@ -87,28 +87,21 @@ export function buildViewportLayoutPatch(
   patch: StudioNodeLayoutPatch,
 ): Partial<StudioNode> {
   if (breakpoint === "desktop") {
-    const boxKeys: Array<keyof StudioBoxLayout> = [
-      "position",
-      "pins",
-      "widthMode",
-      "widthValue",
-      "heightMode",
-      "heightValue",
-      "minWidth",
-      "maxWidth",
-      "minHeight",
-      "maxHeight",
-      "overflow",
-      "zIndex",
-    ];
-    const nextLayout: StudioBoxLayout = { ...node.layout };
-    for (const k of boxKeys) {
-      if (k in patch) {
-        (nextLayout as unknown as Record<string, unknown>)[k] = (
-          patch as Record<string, unknown>
-        )[k];
-      }
-    }
+    const nextLayout: StudioBoxLayout = {
+      ...node.layout,
+      ...(patch.position !== undefined ? { position: patch.position } : {}),
+      ...(patch.pins !== undefined ? { pins: patch.pins } : {}),
+      ...(patch.widthMode !== undefined ? { widthMode: patch.widthMode } : {}),
+      ...(patch.widthValue !== undefined ? { widthValue: patch.widthValue } : {}),
+      ...(patch.heightMode !== undefined ? { heightMode: patch.heightMode } : {}),
+      ...(patch.heightValue !== undefined ? { heightValue: patch.heightValue } : {}),
+      ...(patch.minWidth !== undefined ? { minWidth: patch.minWidth } : {}),
+      ...(patch.maxWidth !== undefined ? { maxWidth: patch.maxWidth } : {}),
+      ...(patch.minHeight !== undefined ? { minHeight: patch.minHeight } : {}),
+      ...(patch.maxHeight !== undefined ? { maxHeight: patch.maxHeight } : {}),
+      ...(patch.overflow !== undefined ? { overflow: patch.overflow } : {}),
+      ...(patch.zIndex !== undefined ? { zIndex: patch.zIndex } : {}),
+    };
     return { layout: nextLayout };
   }
 

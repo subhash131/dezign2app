@@ -5,6 +5,8 @@ import {
   extractComponentValueStoreRef,
   parseSectionComponentInHandle,
   WebAppZone,
+  type ComponentOrElementLike,
+  type PageStateObject,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 
@@ -21,7 +23,13 @@ export interface StateStoreZoneNodeLike {
   id: string;
   type?: string;
   position?: { x: number; y: number };
-  data?: Record<string, any>;
+  data?: {
+    label?: string;
+    storeName?: string;
+    zones?: WebAppZone[];
+    sections?: PageSectionRef[];
+    [key: string]: unknown;
+  };
 }
 
 export interface StateStoreZoneEdgeLike {
@@ -331,26 +339,26 @@ export function findDominantStateStoreForPage<
       metadataCounts.set(resolvedId, (metadataCounts.get(resolvedId) ?? 0) + 1);
     };
 
-    pageNode.data.sections.forEach((sec: any) => {
-      (sec?.stateObjects || []).forEach((st: any) => {
+    pageNode.data.sections.forEach((sec) => {
+      (sec?.stateObjects || []).forEach((st) => {
         addMeta(st?.storeId || st?.storeNodeId, st?.storeName);
       });
-      (sec?.componentBindings || []).forEach((comp: any) => {
-        const compRef = extractComponentValueStoreRef(comp, comp.componentType, sec);
+      (sec?.componentBindings || []).forEach((comp) => {
+        const compRef = extractComponentValueStoreRef(comp, comp.componentType ?? "", sec);
         if (compRef) addMeta(compRef.storeId, compRef.storeName);
-        (comp?.elements || []).forEach((el: any) => {
-          const elRef = extractComponentValueStoreRef(el, el.elementType, sec);
+        (comp?.elements || []).forEach((el) => {
+          const elRef = extractComponentValueStoreRef(el, el.elementType ?? "", sec);
           if (elRef) addMeta(elRef.storeId, elRef.storeName);
         });
       });
-      (sec?.actions || []).forEach((act: any) => {
+      (sec?.actions || []).forEach((act) => {
         const bindings = Array.isArray(act?.storeActionBindings) && act.storeActionBindings.length > 0
           ? act.storeActionBindings
           : act?.storeActionBinding
             ? [act.storeActionBinding]
             : [];
-        bindings.forEach((b: any) => addMeta(b?.storeNodeId || b?.storeId, b?.storeName));
-        (act?.actionSteps || []).forEach((step: any) => {
+        bindings.forEach((b) => addMeta(b?.storeNodeId || b?.storeId, b?.storeName));
+        (act?.actionSteps || []).forEach((step) => {
           if (step?.type === "state_mutation") {
             addMeta(step?.stateStoreNodeId, step?.storeName);
           }
@@ -407,11 +415,17 @@ interface SectionActionRef {
   actionSteps?: SectionActionStepRef[];
 }
 
+type PageSectionComponentRef = ComponentOrElementLike & {
+  id?: string;
+  componentType?: string;
+  elements?: Array<ComponentOrElementLike & { id?: string; elementType?: string }>;
+};
+
 interface PageSectionRef {
   id?: string;
-  stateObjects?: Array<StoreRefFields & { id?: string }>;
+  stateObjects?: PageStateObject[];
   actions?: SectionActionRef[];
-  componentBindings?: Array<{ id?: string }>;
+  componentBindings?: PageSectionComponentRef[];
   realtimeConnections?: Array<{ id?: string }>;
 }
 
@@ -506,13 +520,21 @@ export function findMajorWebPagesForStore<
       });
 
       const compBindings = Array.isArray(sec?.componentBindings) ? sec.componentBindings : [];
-      compBindings.forEach((comp: any) => {
-        const compRef = extractComponentValueStoreRef(comp, comp.componentType, sec as any);
+      compBindings.forEach((comp) => {
+        const compRef = extractComponentValueStoreRef(
+          comp,
+          comp.componentType ?? "",
+          sec,
+        );
         if (compRef && matchesStore(compRef.storeId, compRef.storeName)) {
           metaCount += 1;
         }
-        (comp?.elements || []).forEach((el: any) => {
-          const elRef = extractComponentValueStoreRef(el, el.elementType, sec as any);
+        (comp?.elements || []).forEach((el) => {
+          const elRef = extractComponentValueStoreRef(
+            el,
+            el.elementType ?? "",
+            sec,
+          );
           if (elRef && matchesStore(elRef.storeId, elRef.storeName)) {
             metaCount += 1;
           }

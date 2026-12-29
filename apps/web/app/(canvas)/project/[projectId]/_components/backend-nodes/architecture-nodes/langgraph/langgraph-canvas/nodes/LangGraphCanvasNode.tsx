@@ -1,6 +1,6 @@
 import React from "react";
 import { NodeProps } from "@xyflow/react";
-import type { CanvasNode } from "@workspace/canvas";
+import type { CanvasNode, StepNode } from "@workspace/canvas";
 import {
   useLangGraphCanvasNode,
   NodeHandles,
@@ -9,7 +9,7 @@ import {
 } from "./langgraph-canvas-node";
 import { useStudioInspector } from "./shared/StudioNodePrimitives";
 
-export const LangGraphCanvasNode = (props: NodeProps<CanvasNode>) => {
+export const LangGraphCanvasNode = (props: NodeProps<CanvasNode | StepNode>) => {
   const { id, data, selected } = props;
   const openInspector = useStudioInspector();
   const {
@@ -43,7 +43,7 @@ export const LangGraphCanvasNode = (props: NodeProps<CanvasNode>) => {
         nameValue={nameValue}
         setNameValue={setNameValue}
         handleNameSave={handleNameSave}
-        dataName={data.name}
+        dataName={typeof data.name === "string" ? data.name : data.label}
         onConfigure={() => openInspector(id)}
         handleDelete={handleDelete}
       />

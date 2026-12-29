@@ -1,4 +1,4 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type ObjectType } from "convex/values";
 import { query, type QueryCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { hashApiKey, isUserAuthorizedForOrg } from "../auth_guards";
@@ -892,35 +892,42 @@ export const getCanvasRevision = query({
 });
 
 
-export const getBackendElements = query({
-  args: {
-    projectId: v.id("projects"),
-    view: v.optional(
-      v.union(
-        v.literal("architecture"),
-        v.literal("schema"),
-        v.literal("sequence"),
-        v.literal("all"),
-      ),
+const getBackendElementsArgs = {
+  projectId: v.id("projects"),
+  view: v.optional(
+    v.union(
+      v.literal("architecture"),
+      v.literal("schema"),
+      v.literal("sequence"),
+      v.literal("all"),
     ),
-  },
-  async handler(ctx, args) {
-    log(`[getBackendElements] Querying canvas elements for project: ${args.projectId}`);
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      return {
-        nodes: [],
-        edges: [],
-        schemaNodes: [],
-        endpoints: [],
-        events: [],
-        testCases: [],
-        identityProviders: [],
-      };
-    }
+  ),
+};
 
-    return loadHydratedBackendElements(ctx, args.projectId, args.view ?? "all");
-  },
+export async function getBackendElementsHandler(
+  ctx: QueryCtx,
+  args: ObjectType<typeof getBackendElementsArgs>,
+) {
+  log(`[getBackendElements] Querying canvas elements for project: ${args.projectId}`);
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) {
+    return {
+      nodes: [],
+      edges: [],
+      schemaNodes: [],
+      endpoints: [],
+      events: [],
+      testCases: [],
+      identityProviders: [],
+    };
+  }
+
+  return loadHydratedBackendElements(ctx, args.projectId, args.view ?? "all");
+}
+
+export const getBackendElements = query({
+  args: getBackendElementsArgs,
+  handler: getBackendElementsHandler,
 });
 
 /**

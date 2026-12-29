@@ -15,9 +15,16 @@ import {
   hasLegacyEmbeddedLangGraphData,
   isBackendEdgeType,
   isBackendNode,
+  isBackendNodeOfType,
   splitLangGraphNodeData,
 } from "@workspace/canvas";
 import { toSyncLangGraphStudioArgs } from "@workspace/backend/canvas/langgraphSyncPayload";
+import {
+  toConvexHookItem,
+  toConvexPageSection,
+  toConvexRealtimeConnection,
+  toConvexWebPageAction,
+} from "@workspace/backend/canvas/webPageSyncPayload";
 import { sanitizeForConvex } from "@/lib/utils/convexSanitizer";
 import {
   BackendCanvasView,
@@ -1013,21 +1020,30 @@ export function useBackendSync(
             const finalData = sanitizeForConvex(baseData) as typeof baseData;
 
             try {
-              if (n.type === "webPage" && finalData && typeof finalData === "object") {
+              if (isBackendNodeOfType(n, "webPage")) {
                 const {
                   sections: wpSections,
                   events: wpEvents,
                   localHooks: wpLocalHooks,
                   realtimeConnections: wpRealtimeConnections,
-                  ...pageNodeData
-                } = finalData as Record<string, unknown>;
+                  ...pageNodeFields
+                } = n.data;
+
+                const sanitizedPageData = sanitizeForConvex({
+                  ...pageNodeFields,
+                  position,
+                  ...(n.parentId !== undefined && { parentId: n.parentId }),
+                  ...(cleanStyle !== undefined && { style: cleanStyle }),
+                  ...(n.width !== undefined && { width: n.width }),
+                  ...(n.height !== undefined && { height: n.height }),
+                });
 
                 await upsertNode({
                   projectId: pid,
                   nodeId: n.id,
                   type: n.type,
                   position: position,
-                  data: pageNodeData as typeof finalData,
+                  data: sanitizedPageData,
                   fractionalIndex: n.fractionalIndex,
                 });
 
@@ -1040,11 +1056,33 @@ export function useBackendSync(
                   await syncWebPageSubResources({
                     projectId: pid,
                     nodeId: n.id,
-                    ...(wpSections !== undefined ? { sections: wpSections as never } : {}),
-                    ...(wpEvents !== undefined ? { events: wpEvents as never } : {}),
-                    ...(wpLocalHooks !== undefined ? { localHooks: wpLocalHooks as never } : {}),
+                    ...(wpSections !== undefined
+                      ? {
+                          sections: wpSections.map((s) =>
+                            toConvexPageSection(sanitizeForConvex(s)),
+                          ),
+                        }
+                      : {}),
+                    ...(wpEvents !== undefined
+                      ? {
+                          events: wpEvents.map((e) =>
+                            toConvexWebPageAction(sanitizeForConvex(e)),
+                          ),
+                        }
+                      : {}),
+                    ...(wpLocalHooks !== undefined
+                      ? {
+                          localHooks: wpLocalHooks.map((h) =>
+                            toConvexHookItem(sanitizeForConvex(h)),
+                          ),
+                        }
+                      : {}),
                     ...(wpRealtimeConnections !== undefined
-                      ? { realtimeConnections: wpRealtimeConnections as never }
+                      ? {
+                          realtimeConnections: wpRealtimeConnections.map((c) =>
+                            toConvexRealtimeConnection(sanitizeForConvex(c)),
+                          ),
+                        }
                       : {}),
                   });
                 }

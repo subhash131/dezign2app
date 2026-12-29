@@ -52,11 +52,17 @@ vi.mock("@/lib/stores/sectionCollapseStore", () => ({
 
 // Mock @workspace/ui/components/select
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children }: any) => <div data-testid="select">{children}</div>,
-  SelectTrigger: ({ children }: any) => <div data-testid="select-trigger">{children}</div>,
-  SelectValue: ({ placeholder }: any) => <div>{placeholder}</div>,
-  SelectContent: ({ children }: any) => <div>{children}</div>,
-  SelectItem: ({ children, value }: any) => <div data-value={value}>{children}</div>,
+  Select: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="select">{children}</div>
+  ),
+  SelectTrigger: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="select-trigger">{children}</div>
+  ),
+  SelectValue: ({ placeholder }: { placeholder?: string }) => <div>{placeholder}</div>,
+  SelectContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
+    <div data-value={value}>{children}</div>
+  ),
 }));
 
 describe("WebPage Event Addition and Auto-Discard", () => {

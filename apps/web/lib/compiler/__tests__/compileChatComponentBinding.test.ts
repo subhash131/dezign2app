@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compileWebPageNodes } from "../compileWebPageNode";
+import type { ComponentPropMappings } from "@workspace/canvas";
 import { generateCustomTypesModule } from "../generators/typesGenerator";
 import { CHAT_MESSAGE_CUSTOM_TYPE } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/nodes/compute/TypesNode";
 import { BackendNode } from "@/types/canvas";
@@ -189,7 +190,11 @@ describe("Chat component binding compilation (shadcn AI Elements)", () => {
   });
 
   it("compiles Chat component with alignment presets (center, left, right, full, floating)", () => {
-    const createPageWithChatAlignment = (alignment: string, maxWidth?: string, height?: string): BackendNode => ({
+    const createPageWithChatAlignment = (
+      alignment: NonNullable<ComponentPropMappings["chatAlignment"]>,
+      maxWidth?: ComponentPropMappings["chatMaxWidth"],
+      height?: ComponentPropMappings["chatHeight"],
+    ): BackendNode => ({
       id: `node-page-chat-${alignment}`,
       type: "webPage",
       position: { x: 0, y: 0 },
@@ -212,9 +217,9 @@ describe("Chat component binding compilation (shadcn AI Elements)", () => {
                 componentType: "chat",
                 label: "AI Chat",
                 propMappings: {
-                  chatAlignment: alignment as any,
-                  ...(maxWidth ? { chatMaxWidth: maxWidth as any } : {}),
-                  ...(height ? { chatHeight: height as any } : {}),
+                  chatAlignment: alignment,
+                  ...(maxWidth ? { chatMaxWidth: maxWidth } : {}),
+                  ...(height ? { chatHeight: height } : {}),
                 },
               },
             ],

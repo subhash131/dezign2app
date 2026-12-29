@@ -26,7 +26,7 @@ import {
   CornerDownRight,
   Layers,
 } from "lucide-react";
-import { GlobalStoreAction, GlobalStoreField, Parameter } from "@workspace/canvas/types";
+import { GlobalStoreAction, GlobalStoreField, JsonValue, Parameter } from "@workspace/canvas/types";
 import {
   applyManipulator,
   formatInitialFieldValue,
@@ -64,7 +64,7 @@ export function isComplexType(type: string | undefined): boolean {
 /**
  * Generates a realistic sample value matching the exact defined type (primitive or custom model)
  */
-export function getSampleValueForType(type: string | undefined, name: string): any {
+export function getSampleValueForType(type: string | undefined, name: string): JsonValue {
   const cleanType = (type || "").trim();
   const lowerType = cleanType.toLowerCase();
 
@@ -191,9 +191,9 @@ export const InlineActionTester: React.FC<InlineActionTesterProps> = ({
       const targetField = fields.find((f) => f.id === action.targetFieldId);
 
       // Parse payload
-      let parsedPayload: any;
+      let parsedPayload: JsonValue;
       if (action.parameters && action.parameters.length > 0) {
-        const payloadObj: Record<string, any> = {};
+        const payloadObj: Record<string, JsonValue> = {};
         action.parameters.forEach((p) => {
           const raw = paramInputs[p.name] ?? "";
           if (p.type === "number") {
@@ -202,7 +202,7 @@ export const InlineActionTester: React.FC<InlineActionTesterProps> = ({
             payloadObj[p.name] = raw === "true" || raw === "1";
           } else if (isComplexType(p.type)) {
             try {
-              payloadObj[p.name] = JSON.parse(raw);
+              payloadObj[p.name] = JSON.parse(raw) as JsonValue;
             } catch {
               payloadObj[p.name] = raw;
             }
@@ -214,7 +214,7 @@ export const InlineActionTester: React.FC<InlineActionTesterProps> = ({
       } else {
         const raw = paramInputs["payload"] ?? "";
         try {
-          parsedPayload = JSON.parse(raw);
+          parsedPayload = JSON.parse(raw) as JsonValue;
         } catch {
           parsedPayload = raw;
         }

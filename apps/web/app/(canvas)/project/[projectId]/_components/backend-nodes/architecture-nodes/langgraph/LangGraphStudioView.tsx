@@ -61,7 +61,11 @@ import {
   executeBrowserLangGraph,
   type BrowserExecutionResult,
 } from "@/lib/simulation/browserLangGraphRunner";
-import type { SimulationTestCase } from "@workspace/canvas";
+import type {
+  CanvasNode,
+  StepNode,
+  SimulationTestCase,
+} from "@workspace/canvas";
 import type {
   LangGraphCanvasNode,
   LangGraphCanvasEdge,
@@ -341,30 +345,40 @@ export function LangGraphStudioView({
     () =>
       stableTopologyNodes
         .filter(
-          (canvasNode) =>
+          (canvasNode): canvasNode is CanvasNode | StepNode =>
             canvasNode.type === "step" ||
             canvasNode.type === "langgraph_node" ||
             canvasNode.type === "langgraph_agent",
         )
         .map((canvasNode) => {
-          const data = canvasNode.data as unknown as {
-            stepId?: string;
-            label?: string;
-            name?: string;
-            stepType?: LangGraphStepConfig["type"];
-            routerConfig?: LangGraphStepConfig["routerConfig"];
-            stateUpdates?: LangGraphStepConfig["stateUpdates"];
-            modelConfig?: LangGraphStepConfig["modelConfig"];
-            customCode?: LangGraphStepConfig["customCode"];
-          };
+          if (canvasNode.type === "step") {
+            const d = canvasNode.data;
+            return {
+              id: canvasNode.id,
+              name: d.label || canvasNode.id,
+              type: d.stepType || "llm_call",
+              routerConfig: d.routerConfig,
+              stateUpdates: d.stateUpdates,
+              modelConfig: d.modelConfig,
+              customCode: d.customCode,
+            };
+          }
+          const d = canvasNode.data;
+          const stepTypeVal = Reflect.get(d, "stepType");
+          const labelStr = typeof d.label === "string" ? d.label : "";
+          const rawName = Reflect.get(d, "name");
+          const nameStr = typeof rawName === "string" ? rawName : "";
           return {
             id: canvasNode.id,
-            name: data.label || data.name || canvasNode.id,
-            type: data.stepType || "llm_call",
-            routerConfig: data.routerConfig,
-            stateUpdates: data.stateUpdates,
-            modelConfig: data.modelConfig,
-            customCode: data.customCode,
+            name: labelStr || nameStr || canvasNode.id,
+            type:
+              typeof stepTypeVal === "string"
+                ? (stepTypeVal as LangGraphStepConfig["type"])
+                : "llm_call",
+            routerConfig: Reflect.get(d, "routerConfig") as LangGraphStepConfig["routerConfig"],
+            stateUpdates: d.stateUpdates,
+            modelConfig: d.modelConfig,
+            customCode: Reflect.get(d, "customCode") as LangGraphStepConfig["customCode"],
           };
         }),
     [stableTopologyNodes],

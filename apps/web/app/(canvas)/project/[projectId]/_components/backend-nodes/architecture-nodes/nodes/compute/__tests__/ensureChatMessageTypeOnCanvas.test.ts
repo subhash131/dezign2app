@@ -33,12 +33,13 @@ describe("ensureChatMessageTypeOnCanvas", () => {
           id: "types-general-1",
           type: "types",
           position: { x: 100, y: 100 },
+          fractionalIndex: "a0",
           data: {
             label: "App Types",
             scope: "global",
             types: [],
           },
-        } as any,
+        },
       ],
       edges: [],
     });
@@ -59,12 +60,13 @@ describe("ensureChatMessageTypeOnCanvas", () => {
           id: "types-general-1",
           type: "types",
           position: { x: 100, y: 100 },
+          fractionalIndex: "a0",
           data: {
             label: "App Types",
             scope: "global",
             types: [CHAT_MESSAGE_CUSTOM_TYPE],
           },
-        } as any,
+        },
       ],
       edges: [],
     });
@@ -75,7 +77,7 @@ describe("ensureChatMessageTypeOnCanvas", () => {
     expect(typeItem.name).toBe("ChatMessage");
 
     const node = useBackendCanvasStore.getState().nodes.find((n) => n.id === "types-general-1");
-    expect((node?.data?.types || []).filter((t: any) => t.name === "ChatMessage")).toHaveLength(1);
+    expect((node?.data?.types || []).filter((t) => t.name === "ChatMessage")).toHaveLength(1);
   });
 
   it("upgrades existing ChatMessage role field from string to enum with user, assistant, and system", () => {
@@ -85,6 +87,7 @@ describe("ensureChatMessageTypeOnCanvas", () => {
           id: "types-general-1",
           type: "types",
           position: { x: 100, y: 100 },
+          fractionalIndex: "a0",
           data: {
             label: "App Types",
             scope: "global",
@@ -101,7 +104,7 @@ describe("ensureChatMessageTypeOnCanvas", () => {
               },
             ],
           },
-        } as any,
+        },
       ],
       edges: [],
     });

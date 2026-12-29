@@ -6,7 +6,21 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import type { BackendNode, PageSection } from "@/types/canvas";
 
 vi.mock("@xyflow/react", () => ({
-  Handle: ({ id, className, style, title, type, position }: any) => (
+  Handle: ({
+    id,
+    className,
+    style,
+    title,
+    type,
+    position,
+  }: {
+    id?: string;
+    className?: string;
+    style?: React.CSSProperties;
+    title?: string;
+    type?: string;
+    position?: string;
+  }) => (
     <div
       data-testid={`handle-${id}`}
       data-handle-type={type}
@@ -20,24 +34,33 @@ vi.mock("@xyflow/react", () => ({
 }));
 
 vi.mock("@workspace/ui/components/dialog", () => ({
-  Dialog: ({ children, open }: any) => (open ? <div>{children}</div> : null),
-  DialogContent: ({ children, className }: any) => (
+  Dialog: ({ children, open }: { children?: React.ReactNode; open?: boolean }) =>
+    open ? <div>{children}</div> : null,
+  DialogContent: ({
+    children,
+    className,
+  }: {
+    children?: React.ReactNode;
+    className?: string;
+  }) => (
     <div data-testid="dialog-content" className={className}>
       {children}
     </div>
   ),
-  DialogHeader: ({ children }: any) => <div>{children}</div>,
-  DialogTitle: ({ children }: any) => <div>{children}</div>,
-  DialogDescription: ({ children }: any) => <div>{children}</div>,
-  DialogFooter: ({ children }: any) => <div>{children}</div>,
+  DialogHeader: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  DialogTitle: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  DialogDescription: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  DialogFooter: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children }: any) => <div>{children}</div>,
-  SelectTrigger: ({ children }: any) => <button type="button">{children}</button>,
+  Select: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectTrigger: ({ children }: { children?: React.ReactNode }) => (
+    <button type="button">{children}</button>
+  ),
   SelectValue: () => <span />,
-  SelectContent: ({ children }: any) => <div>{children}</div>,
-  SelectItem: ({ children }: any) => <div>{children}</div>,
+  SelectContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectItem: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
 describe("SectionStateObjectsList handles", () => {

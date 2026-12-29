@@ -1,5 +1,5 @@
-import { v, ConvexError } from "convex/values";
-import { mutation, query } from "../_generated/server";
+import { v, ConvexError, type ObjectType } from "convex/values";
+import { mutation, query, type MutationCtx } from "../_generated/server";
 import { assertActiveSubscriptionForProject } from "../auth_guards";
 import { bumpCanvasRevision } from "./snapshotHelpers";
 import {
@@ -131,19 +131,22 @@ export const upsertStudioNode = mutation({
   },
 });
 
-export const syncPageStudioNodes = mutation({
-  args: {
-    projectId: v.id("projects"),
-    pageNodeId: v.string(),
-    rootNodeId: v.string(),
-    docType: v.optional(v.union(v.literal("page"), v.literal("webapp"))),
-    studioSchemaVersion: v.number(),
-    layoutScope: v.optional(
-      v.union(v.literal("root"), v.literal("route-group"), v.literal("segment")),
-    ),
-    nodes: v.array(studioNodeInputValidator),
-  },
-  async handler(ctx, args) {
+const syncPageStudioNodesArgs = {
+  projectId: v.id("projects"),
+  pageNodeId: v.string(),
+  rootNodeId: v.string(),
+  docType: v.optional(v.union(v.literal("page"), v.literal("webapp"))),
+  studioSchemaVersion: v.number(),
+  layoutScope: v.optional(
+    v.union(v.literal("root"), v.literal("route-group"), v.literal("segment")),
+  ),
+  nodes: v.array(studioNodeInputValidator),
+};
+
+export async function syncPageStudioNodesHandler(
+  ctx: MutationCtx,
+  args: ObjectType<typeof syncPageStudioNodesArgs>,
+) {
     await assertActiveSubscriptionForProject(ctx, args.projectId);
 
     const now = Date.now();
@@ -213,7 +216,11 @@ export const syncPageStudioNodes = mutation({
       }
     }
     await bumpCanvasRevision(ctx, args.projectId);
-  },
+}
+
+export const syncPageStudioNodes = mutation({
+  args: syncPageStudioNodesArgs,
+  handler: syncPageStudioNodesHandler,
 });
 
 export const deleteStudioNodeRow = mutation({

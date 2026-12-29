@@ -6,24 +6,40 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 
 // Mock @workspace/ui components
 vi.mock("@workspace/ui/components/combobox", () => ({
-  Combobox: ({ children, items }: any) => (
+  Combobox: ({
+    children,
+    items,
+  }: {
+    children?: React.ReactNode;
+    items?: unknown[];
+  }) => (
     <div data-testid="mock-combobox" data-items={JSON.stringify(items)}>
       {children}
     </div>
   ),
-  ComboboxInput: (props: any) => <input data-testid="combobox-input" {...props} />,
-  ComboboxContent: ({ children }: any) => <div data-testid="combobox-content">{children}</div>,
-  ComboboxList: ({ children }: any) => (
+  ComboboxInput: (props: React.InputHTMLAttributes<HTMLInputElement>) => (
+    <input data-testid="combobox-input" {...props} />
+  ),
+  ComboboxContent: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="combobox-content">{children}</div>
+  ),
+  ComboboxList: ({
+    children,
+  }: {
+    children?: React.ReactNode | ((item: string) => React.ReactNode);
+  }) => (
     <div data-testid="combobox-list">
       {typeof children === "function" ? children("AWS_ACCESS_KEY_ID") : children}
     </div>
   ),
-  ComboboxItem: ({ children, value }: any) => (
+  ComboboxItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
     <div data-testid="combobox-item" data-value={value}>
       {children}
     </div>
   ),
-  ComboboxEmpty: ({ children }: any) => <div data-testid="combobox-empty">{children}</div>,
+  ComboboxEmpty: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="combobox-empty">{children}</div>
+  ),
 }));
 
 describe("EnvVarCombobox", () => {
@@ -34,6 +50,7 @@ describe("EnvVarCombobox", () => {
           id: "storage-node-1",
           type: "storage",
           position: { x: 0, y: 0 },
+          fractionalIndex: "a0",
           data: {
             label: "Storage",
             storageProvider: "s3",
@@ -52,6 +69,7 @@ describe("EnvVarCombobox", () => {
           id: "service-node-2",
           type: "service",
           position: { x: 200, y: 0 },
+          fractionalIndex: "a1",
           data: {
             label: "API Service",
             envVars: [
@@ -61,7 +79,7 @@ describe("EnvVarCombobox", () => {
             ],
           },
         },
-      ] as any,
+      ],
     });
   });
 

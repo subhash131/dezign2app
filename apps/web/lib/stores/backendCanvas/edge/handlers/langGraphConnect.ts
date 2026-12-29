@@ -430,13 +430,13 @@ export function handleLangGraphConnect({
   const allLgVars = [...lgEnvVars, ...defaultLgVars];
 
   const currentSrvVars = serviceNode.data?.envVars || [];
-  const existingNames = new Set(currentSrvVars.map((v: any) => v.name));
-  const missingFromSrv = allLgVars.filter((v: any) => v.name && !existingNames.has(v.name));
+  const existingNames = new Set(currentSrvVars.map((v) => v.name));
+  const missingFromSrv = allLgVars.filter((v) => v.name && !existingNames.has(v.name));
 
   if (missingFromSrv.length > 0) {
     const updatedSrvVars = [
       ...currentSrvVars,
-      ...missingFromSrv.map((v: any) => ({
+      ...missingFromSrv.map((v) => ({
         id: `env-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name: v.name,
         description: v.description,

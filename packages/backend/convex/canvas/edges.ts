@@ -1,5 +1,5 @@
-import { v, ConvexError } from "convex/values";
-import { mutation } from "../_generated/server";
+import { v, ConvexError, type ObjectType } from "convex/values";
+import { mutation, type MutationCtx } from "../_generated/server";
 import { isValidConnection } from "@workspace/canvas/validators";
 import { isBackendNode } from "@workspace/canvas/utils";
 import { RULES_VERSION } from "@workspace/canvas/constants";
@@ -15,19 +15,22 @@ import {
 
 // Validates and upserts canvas backend edges with strict connection taxonomy
 
-export const upsertBackendEdge = mutation({
-  args: {
-    projectId: v.id("projects"),
-    edgeId: v.string(),
-    source: v.string(),
-    target: v.string(),
-    type: v.string(),
-    sourceHandle: v.optional(v.string()),
-    targetHandle: v.optional(v.string()),
-    data: v.optional(backendEdgeDataValidator),
-    fractionalIndex: v.string(),
-  },
-  async handler(ctx, args) {
+const upsertBackendEdgeArgs = {
+  projectId: v.id("projects"),
+  edgeId: v.string(),
+  source: v.string(),
+  target: v.string(),
+  type: v.string(),
+  sourceHandle: v.optional(v.string()),
+  targetHandle: v.optional(v.string()),
+  data: v.optional(backendEdgeDataValidator),
+  fractionalIndex: v.string(),
+};
+
+export async function upsertBackendEdgeHandler(
+  ctx: MutationCtx,
+  args: ObjectType<typeof upsertBackendEdgeArgs>,
+) {
     log(`[upsertBackendEdge] Upserting edge ${args.edgeId} (${args.source} -> ${args.target}, type: ${args.type}) in project ${args.projectId}`);
     await assertActiveSubscriptionForProject(ctx, args.projectId);
 
@@ -146,12 +149,22 @@ export const upsertBackendEdge = mutation({
       });
     }
     await bumpCanvasRevision(ctx, args.projectId);
-  },
+}
+
+export const upsertBackendEdge = mutation({
+  args: upsertBackendEdgeArgs,
+  handler: upsertBackendEdgeHandler,
 });
 
-export const removeBackendEdge = mutation({
-  args: { projectId: v.id("projects"), edgeId: v.string() },
-  async handler(ctx, args) {
+const removeBackendEdgeArgs = {
+  projectId: v.id("projects"),
+  edgeId: v.string(),
+};
+
+export async function removeBackendEdgeHandler(
+  ctx: MutationCtx,
+  args: ObjectType<typeof removeBackendEdgeArgs>,
+) {
     log(`[removeBackendEdge] Removing edge ${args.edgeId} in project ${args.projectId}`);
     await assertActiveSubscriptionForProject(ctx, args.projectId);
 
@@ -162,5 +175,9 @@ export const removeBackendEdge = mutation({
       await ctx.db.delete(found.doc._id);
       await bumpCanvasRevision(ctx, args.projectId);
     }
-  },
+}
+
+export const removeBackendEdge = mutation({
+  args: removeBackendEdgeArgs,
+  handler: removeBackendEdgeHandler,
 });

@@ -66,13 +66,17 @@ export function computeNodeDeletionDiff(
   const deletedNodes: DeletedNodeInfo[] = nodes
     .filter((n) => allDeletedIds.has(n.id))
     .map((n) => {
-      const dataObj = ((n.data || {}) as unknown) as Record<string, unknown>;
+      const dataObj = n.data;
+      const nameVal =
+        dataObj && "name" in dataObj && typeof dataObj.name === "string"
+          ? dataObj.name
+          : undefined;
       return {
         id: n.id,
         label:
-          (dataObj.label as string) ||
-          (dataObj.name as string) ||
-          (dataObj.appSlug as string) ||
+          (typeof dataObj?.label === "string" ? dataObj.label : undefined) ||
+          nameVal ||
+          (typeof dataObj?.appSlug === "string" ? dataObj.appSlug : undefined) ||
           (n.type === "service" ? "Service" : n.type === "webPage" ? "Web Page" : n.id),
         type: n.type || "node",
       };

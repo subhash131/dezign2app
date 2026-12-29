@@ -414,7 +414,11 @@ export const SignInView = () => {
             const tokenMatch = typeof document !== "undefined"
               ? document.cookie.match(/(?:^|;\s*)(?:__Secure-)?better-auth\.session_token=([^;]+)/)
               : null;
-            const rawToken = (res as any)?.data?.token || tokenMatch?.[1];
+            const resData =
+              res && typeof res === "object" && "data" in res
+                ? (res as { data?: { token?: string } }).data
+                : undefined;
+            const rawToken = resData?.token || tokenMatch?.[1];
             if (rawToken && api.auth.saveSession) {
               await api.auth.saveSession(rawToken);
             }

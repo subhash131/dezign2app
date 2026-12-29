@@ -131,7 +131,7 @@ export function StateChannelItem({
         return;
       }
 
-      let parsed: any = raw;
+      let parsed: LangGraphStateChannel["defaultValue"] = raw;
       if (raw === "") {
         onUpdateField(idx, { defaultValue: undefined });
         return;
@@ -149,7 +149,45 @@ export function StateChannelItem({
         else parsed = raw;
       } else if (ch.type === "array" || ch.type === "object" || ch.customTypeId) {
         try {
-          parsed = JSON.parse(raw);
+          const jsonVal: unknown = JSON.parse(raw);
+          if (
+            typeof jsonVal === "string" ||
+            typeof jsonVal === "number" ||
+            typeof jsonVal === "boolean"
+          ) {
+            parsed = jsonVal;
+          } else if (
+            Array.isArray(jsonVal) &&
+            jsonVal.every((item): item is string => typeof item === "string")
+          ) {
+            parsed = jsonVal;
+          } else if (jsonVal && typeof jsonVal === "object" && !Array.isArray(jsonVal)) {
+            const entries = Object.entries(jsonVal);
+            if (
+              entries.every(
+                ([, val]) =>
+                  typeof val === "string" ||
+                  typeof val === "number" ||
+                  typeof val === "boolean",
+              )
+            ) {
+              const primitiveMap: Record<string, string | number | boolean> = {};
+              for (const [key, val] of entries) {
+                if (
+                  typeof val === "string" ||
+                  typeof val === "number" ||
+                  typeof val === "boolean"
+                ) {
+                  primitiveMap[key] = val;
+                }
+              }
+              parsed = primitiveMap;
+            } else {
+              parsed = raw;
+            }
+          } else {
+            parsed = raw;
+          }
         } catch {
           parsed = raw;
         }

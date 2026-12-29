@@ -611,13 +611,17 @@ describe("formatSystemContext", () => {
           },
         ],
         actions: [
-          {
-            id: "act-append",
-            name: "appendMessage",
-            actionType: "setter" as any,
-            targetFieldName: "message",
-            defaultManipulatorType: "append",
-          },
+          (() => {
+            const action = {
+              id: "act-append",
+              name: "appendMessage",
+              actionType: "set" as const,
+              targetFieldName: "message",
+              defaultManipulatorType: "append" as const,
+            };
+            Object.assign(action, { actionType: "setter" });
+            return action;
+          })(),
         ],
       },
     };
@@ -686,7 +690,7 @@ describe("formatSystemContext", () => {
             rule: {
               id: "r-1",
               scope: "zone",
-              conditions: { kind: "leaf", condition: { type: "auth" } } as any,
+              conditions: { kind: "leaf", condition: { type: "auth", op: "signedIn" } },
               redirects: {
                 default: "/login",
                 "no-auth": "/login",
@@ -712,7 +716,7 @@ describe("formatSystemContext", () => {
         realtimeConnections: [
           {
             id: "rc-1",
-            protocol: "SSE" as any,
+            protocol: "SSE",
             eventName: "chat_chunk",
             streamUrl: "/api/send-message/:id",
             sourceServiceNodeId: "node-chat-svc",
@@ -758,7 +762,7 @@ describe("formatSystemContext", () => {
       fractionalIndex: "a2",
       data: {
         label: "Chat Service",
-        customDependencies: [{ name: "ws", version: "^8.18.0" }, { name: "@types/ws" }] as any,
+        customDependencies: [{ name: "ws", version: "^8.18.0" }, { name: "@types/ws" }],
       },
     };
 
@@ -767,11 +771,6 @@ describe("formatSystemContext", () => {
       nodeId: "node-chat-svc",
       name: "/send-message/:id",
       type: "POST",
-      streamingConfig: {
-        streamMode: "messages",
-        enableSubgraphs: true,
-        outputMode: "full_state",
-      },
       pipelineSteps: [
         {
           id: "step-push",
@@ -781,7 +780,14 @@ describe("formatSystemContext", () => {
           clientDeliveryEventName: "chat_chunk",
         },
       ],
-    } as any;
+    };
+    Object.assign(endpoint, {
+      streamingConfig: {
+        streamMode: "messages",
+        enableSubgraphs: true,
+        outputMode: "full_state",
+      },
+    });
 
     const input: ProjectSystemContextInput = {
       project: { id: "p-chat", name: "Realtime Chat" },

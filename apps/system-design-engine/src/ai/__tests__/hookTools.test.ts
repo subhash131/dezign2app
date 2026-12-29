@@ -3,11 +3,85 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getHookOutHandle,
   getSectionHookInHandle,
+  isBackendEdgeType,
+  isBackendNode,
+  type BackendEdgeType,
+  type BackendNodeType,
+  type RawNodeRecord,
 } from "@workspace/canvas";
+import type { CanvasNodeDataRecord, FetchedCanvasEdge, FetchedCanvasNode } from "../utils";
+
+type MockStoredNode = Omit<FetchedCanvasNode, "type" | "data"> & {
+  type: BackendNodeType;
+  data: CanvasNodeDataRecord;
+};
+type MockStoredEdge = Omit<FetchedCanvasEdge, "type"> & {
+  type: BackendEdgeType;
+};
+
+function asBackendNodeType(raw: unknown): BackendNodeType {
+  if (typeof raw === "string" && isBackendNode(raw)) {
+    return raw;
+  }
+  return "webPage";
+}
+
+function asBackendEdgeType(raw: unknown): BackendEdgeType {
+  if (typeof raw === "string" && isBackendEdgeType(raw)) {
+    return raw;
+  }
+  return "connection";
+}
+
+function toCanvasNodeDataRecord(raw: unknown, fallbackLabel: string): CanvasNodeDataRecord {
+  const data: CanvasNodeDataRecord = { label: fallbackLabel };
+  if (raw && typeof raw === "object") {
+    Object.assign(data, raw);
+  }
+  if (typeof data.label !== "string" || !data.label) {
+    data.label = fallbackLabel;
+  }
+  return data;
+}
+
+function toPosition(raw: unknown): { x: number; y: number } {
+  if (raw && typeof raw === "object") {
+    const pos = raw as { x?: unknown; y?: unknown };
+    if (typeof pos.x === "number" && typeof pos.y === "number") {
+      return { x: pos.x, y: pos.y };
+    }
+  }
+  return { x: 0, y: 0 };
+}
+
+function toRawNodes(nodes: Iterable<MockStoredNode>): RawNodeRecord[] {
+  const out: RawNodeRecord[] = [];
+  for (const n of nodes) {
+    const rawData: RawNodeRecord["data"] = { label: typeof n.data.label === "string" ? n.data.label : n.nodeId };
+    if (Array.isArray(n.data.sections)) {
+      rawData.sections = n.data.sections;
+    }
+    if (Array.isArray(n.data.reactHooks)) {
+      rawData.reactHooks = n.data.reactHooks;
+    }
+    if (Array.isArray(n.data.localHooks)) {
+      rawData.localHooks = n.data.localHooks;
+    }
+    if (Array.isArray(n.data.zones)) {
+      rawData.zones = n.data.zones;
+    }
+    out.push({
+      nodeId: n.nodeId,
+      type: n.type,
+      data: rawData,
+    });
+  }
+  return out;
+}
 
 const mockStore = {
-  nodes: new Map<string, Record<string, unknown>>(),
-  edges: new Map<string, Record<string, unknown>>(),
+  nodes: new Map<string, MockStoredNode>(),
+  edges: new Map<string, MockStoredEdge>(),
   endpoints: new Map<string, Record<string, unknown>>(),
   events: new Map<string, Record<string, unknown>>(),
   identityProviders: new Map<string, Record<string, unknown>>(),
@@ -34,21 +108,23 @@ vi.mock("convex/browser", () => {
       const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
       switch (name) {
         case "canvas:upsertBackendNode": {
-          mockStore.nodes.set(String(args.nodeId), {
-            nodeId: args.nodeId,
-            type: args.type,
-            position: args.position,
-            data: args.data,
+          const nodeId = String(args.nodeId);
+          mockStore.nodes.set(nodeId, {
+            nodeId,
+            type: asBackendNodeType(args.type),
+            position: toPosition(args.position),
+            data: toCanvasNodeDataRecord(args.data, nodeId),
           });
           return null;
         }
         case "canvas:patchNodeData": {
           const existing = mockStore.nodes.get(String(args.nodeId));
           if (existing) {
-            existing.data = {
-              ...((existing.data as Record<string, unknown>) || {}),
-              ...((args.patch as Record<string, unknown>) || {}),
-            };
+            const nextData: CanvasNodeDataRecord = { ...existing.data };
+            if (args.patch && typeof args.patch === "object") {
+              Object.assign(nextData, args.patch);
+            }
+            existing.data = nextData;
           }
           return null;
         }
@@ -57,14 +133,15 @@ vi.mock("convex/browser", () => {
           return null;
         }
         case "canvas:upsertBackendEdge": {
-          mockStore.edges.set(String(args.edgeId), {
-            edgeId: args.edgeId,
-            source: args.source,
-            target: args.target,
-            type: args.type,
-            sourceHandle: args.sourceHandle,
-            targetHandle: args.targetHandle,
-            data: args.data,
+          const edgeId = String(args.edgeId);
+          mockStore.edges.set(edgeId, {
+            edgeId,
+            source: String(args.source),
+            target: String(args.target),
+            type: asBackendEdgeType(args.type),
+            sourceHandle: typeof args.sourceHandle === "string" ? args.sourceHandle : undefined,
+            targetHandle: typeof args.targetHandle === "string" ? args.targetHandle : undefined,
+            data: args.data && typeof args.data === "object" ? { ...(args.data as Record<string, unknown>) } : undefined,
           });
           return null;
         }
@@ -127,7 +204,9 @@ describe("HookNode and WebPageNode hooks section support", () => {
           { id: "public", name: "Public", handleId: "public-in", accessType: "public" },
           { id: "private", name: "Private", handleId: "private-in", accessType: "protected" },
         ],
-        customDependencies: [{ id: "dep-1", name: "zod", version: "^3.25.0" }],
+        customDependencies: [
+          Object.assign({ name: "zod", version: "^3.25.0" }, { id: "dep-1" }),
+        ],
       },
     });
 
@@ -345,8 +424,8 @@ describe("HookNode and WebPageNode hooks section support", () => {
 
     // Formatting & slicing reflect HookNode + section hookRefs + localHooks
     const formatted = formatCanvasState({
-      nodes: Array.from(mockStore.nodes.values()) as never,
-      edges: Array.from(mockStore.edges.values()) as never,
+      nodes: Array.from(mockStore.nodes.values()),
+      edges: Array.from(mockStore.edges.values()),
       endpoints: [],
       events: [],
       identityProviders: [],
@@ -358,9 +437,9 @@ describe("HookNode and WebPageNode hooks section support", () => {
 
     const sliced = sliceFrontendContext(
       Array.from(mockStore.nodes.values()).map((n) => ({
-        id: String(n.nodeId),
-        type: String(n.type),
-        data: n.data as Record<string, unknown>,
+        id: n.nodeId,
+        type: n.type,
+        data: n.data,
       })),
       [],
     );
@@ -370,8 +449,8 @@ describe("HookNode and WebPageNode hooks section support", () => {
 
     // Graph formatter resolves section-hook-in handle label cleanly
     const graph = buildGraph({
-      nodes: Array.from(mockStore.nodes.values()) as never,
-      edges: Array.from(mockStore.edges.values()) as never,
+      nodes: toRawNodes(mockStore.nodes.values()),
+      edges: Array.from(mockStore.edges.values()),
       endpoints: [],
       events: [],
       testCases: [],
@@ -444,8 +523,8 @@ describe("HookNode and WebPageNode hooks section support", () => {
 
     // Audit passes cleanly for valid setup
     const cleanWarnings = auditCanvasInvariants({
-      rawNodes: Array.from(mockStore.nodes.values()) as never,
-      rawEdges: Array.from(mockStore.edges.values()) as never,
+      rawNodes: Array.from(mockStore.nodes.values()),
+      rawEdges: Array.from(mockStore.edges.values()),
       endpoints: [],
       events: [],
       identityProviders: [],
@@ -570,8 +649,8 @@ describe("HookNode and WebPageNode hooks section support", () => {
     });
 
     const formatted = formatCanvasState({
-      nodes: Array.from(mockStore.nodes.values()) as never,
-      edges: Array.from(mockStore.edges.values()) as never,
+      nodes: Array.from(mockStore.nodes.values()),
+      edges: Array.from(mockStore.edges.values()),
       endpoints: [],
       events: [],
       identityProviders: [],
@@ -581,8 +660,8 @@ describe("HookNode and WebPageNode hooks section support", () => {
     expect(formatted).toContain("define_hook useEffect(debounceEffect)");
 
     const warnings = auditCanvasInvariants({
-      rawNodes: Array.from(mockStore.nodes.values()) as never,
-      rawEdges: Array.from(mockStore.edges.values()) as never,
+      rawNodes: Array.from(mockStore.nodes.values()),
+      rawEdges: Array.from(mockStore.edges.values()),
       endpoints: [],
       events: [],
       identityProviders: [],

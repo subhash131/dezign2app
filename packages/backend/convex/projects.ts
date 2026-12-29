@@ -1,4 +1,4 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type ObjectType } from "convex/values";
 import { mutation, query, MutationCtx } from "./_generated/server";
 import { paginationOptsValidator } from "convex/server";
 import { Doc, Id } from "./_generated/dataModel";
@@ -669,35 +669,42 @@ export const removeProject = mutation({
   },
 });
 
+const duplicateProjectArgs = {
+  projectId: v.id("projects"),
+};
+
+export async function duplicateProjectHandler(
+  ctx: MutationCtx,
+  args: ObjectType<typeof duplicateProjectArgs>,
+) {
+  log(`[duplicateProject] Duplicating project ${args.projectId}`);
+  const { project, identity } = await assertActiveSubscriptionForProject(
+    ctx,
+    args.projectId,
+  );
+  await assertCanCreateProject(ctx, project.organizationId);
+
+  const newProjectId = await ctx.db.insert("projects", {
+    name: `${project.name} (Copy)`,
+    description: project.description,
+    category: project.category,
+    tags: project.tags,
+    organizationId: project.organizationId,
+    createdBy: identity.subject,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    isPublished: false,
+    cloneCount: 0,
+  });
+
+  await deepCopyProjectData(ctx, args.projectId, newProjectId);
+  log(`[duplicateProject] Created copy with new ID ${newProjectId}`);
+  return newProjectId;
+}
+
 export const duplicateProject = mutation({
-  args: {
-    projectId: v.id("projects"),
-  },
-  handler: async (ctx, args) => {
-    log(`[duplicateProject] Duplicating project ${args.projectId}`);
-    const { project, identity } = await assertActiveSubscriptionForProject(
-      ctx,
-      args.projectId,
-    );
-    await assertCanCreateProject(ctx, project.organizationId);
-
-    const newProjectId = await ctx.db.insert("projects", {
-      name: `${project.name} (Copy)`,
-      description: project.description,
-      category: project.category,
-      tags: project.tags,
-      organizationId: project.organizationId,
-      createdBy: identity.subject,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      isPublished: false,
-      cloneCount: 0,
-    });
-
-    await deepCopyProjectData(ctx, args.projectId, newProjectId);
-    log(`[duplicateProject] Created copy with new ID ${newProjectId}`);
-    return newProjectId;
-  },
+  args: duplicateProjectArgs,
+  handler: duplicateProjectHandler,
 });
 
 export const cloneProject = mutation({

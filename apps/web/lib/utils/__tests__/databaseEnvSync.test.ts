@@ -4,6 +4,7 @@ import {
   syncDatabaseLocalEnv,
 } from "../databaseEnvSync";
 import * as localEnvSync from "../localEnvSync";
+import type { BackendNode } from "@workspace/canvas";
 
 vi.mock("../localEnvSync", async () => {
   const actual = await vi.importActual<typeof import("../localEnvSync")>("../localEnvSync");
@@ -21,7 +22,8 @@ describe("databaseEnvSync", () => {
 
   describe("syncDatabaseEnvVarsList", () => {
     it("creates both direct and pooled env vars when pooled connection is configured", () => {
-      const data = {
+      const data: BackendNode["data"] = {
+        label: "Primary DB",
         dbEngine: "postgres",
         connectionStringEnv: "DATABASE_URL",
         connectionStringPooledEnv: "DATABASE_URL_POOLED",
@@ -29,21 +31,22 @@ describe("databaseEnvSync", () => {
         connectionStringPooled: "postgresql://user:pass@host-pooler:5432/db",
       };
 
-      const result = syncDatabaseEnvVarsList(data as any);
+      const result = syncDatabaseEnvVarsList(data);
       expect(result).toHaveLength(2);
       expect(result[0]?.name).toBe("DATABASE_URL");
       expect(result[1]?.name).toBe("DATABASE_URL_POOLED");
     });
 
     it("creates both direct and pooled env vars when provider is Neon or Supabase even before pooled URI is entered", () => {
-      const neonData = {
+      const neonData: BackendNode["data"] = {
+        label: "Neon DB",
         dbEngine: "postgres",
         provider: "neon",
         connectionStringEnv: "DATABASE_URL",
         connectionStringPooledEnv: "DATABASE_URL_POOLED",
       };
 
-      const result = syncDatabaseEnvVarsList(neonData as any);
+      const result = syncDatabaseEnvVarsList(neonData);
       expect(result).toHaveLength(2);
       expect(result.map((v) => v.name)).toEqual(["DATABASE_URL", "DATABASE_URL_POOLED"]);
     });
@@ -53,26 +56,28 @@ describe("databaseEnvSync", () => {
         { id: "db-url", name: "DATABASE_URL" },
         { id: "db-url-pooled", name: "DATABASE_URL_POOLED" },
       ];
-      const localData = {
+      const localData: BackendNode["data"] = {
+        label: "Local DB",
         dbEngine: "postgres",
         provider: "local",
         connectionStringEnv: "DATABASE_URL",
         connectionStringPooled: "",
       };
 
-      const result = syncDatabaseEnvVarsList(localData as any, existing);
+      const result = syncDatabaseEnvVarsList(localData, existing);
       expect(result).toHaveLength(1);
       expect(result[0]?.name).toBe("DATABASE_URL");
     });
 
     it("handles SQLite configuration with DB_FILE_PATH and DATABASE_URL", () => {
-      const sqliteData = {
+      const sqliteData: BackendNode["data"] = {
+        label: "SQLite DB",
         dbEngine: "sqlite",
         dbFilePathEnv: "DB_FILE_PATH",
         connectionStringEnv: "DATABASE_URL",
       };
 
-      const result = syncDatabaseEnvVarsList(sqliteData as any);
+      const result = syncDatabaseEnvVarsList(sqliteData);
       expect(result.map((v) => v.name)).toEqual(["DB_FILE_PATH", "DATABASE_URL"]);
       expect(result.some((v) => v.name === "DATABASE_URL_POOLED")).toBe(false);
     });
@@ -82,14 +87,15 @@ describe("databaseEnvSync", () => {
         { id: "db-url", name: "DATABASE_URL" },
         { id: "custom-var-1", name: "MY_CUSTOM_SECRET", description: "Custom" },
       ];
-      const data = {
+      const data: BackendNode["data"] = {
+        label: "Neon DB",
         dbEngine: "postgres",
         provider: "neon",
         connectionString: "postgresql://...",
         connectionStringPooled: "postgresql://...",
       };
 
-      const result = syncDatabaseEnvVarsList(data as any, existing);
+      const result = syncDatabaseEnvVarsList(data, existing);
       expect(result.map((v) => v.name)).toEqual([
         "DATABASE_URL",
         "DATABASE_URL_POOLED",
@@ -100,8 +106,9 @@ describe("databaseEnvSync", () => {
 
   describe("syncDatabaseLocalEnv", () => {
     it("saves both direct and pooled values to .env", async () => {
-      const prevData = {};
-      const nextData = {
+      const prevData: Partial<BackendNode["data"]> = {};
+      const nextData: BackendNode["data"] = {
+        label: "Primary DB",
         dbEngine: "postgres",
         connectionStringEnv: "DATABASE_URL",
         connectionStringPooledEnv: "DATABASE_URL_POOLED",
@@ -109,7 +116,7 @@ describe("databaseEnvSync", () => {
         connectionStringPooled: "postgresql://user:pass@host-pooler:5432/db",
       };
 
-      const { created } = await syncDatabaseLocalEnv(prevData, nextData as any, "proj-1");
+      const { created } = await syncDatabaseLocalEnv(prevData, nextData, "proj-1");
       expect(localEnvSync.saveLocalEnvVariable).toHaveBeenCalledWith(
         "DATABASE_URL",
         "postgresql://user:pass@host:5432/db",
@@ -125,18 +132,20 @@ describe("databaseEnvSync", () => {
     });
 
     it("deletes old env key when renamed and saves new key", async () => {
-      const prevData = {
+      const prevData: BackendNode["data"] = {
+        label: "Primary DB",
         dbEngine: "postgres",
         connectionStringEnv: "DATABASE_URL",
         connectionString: "postgresql://user:pass@host:5432/db",
       };
-      const nextData = {
+      const nextData: BackendNode["data"] = {
+        label: "Primary DB",
         dbEngine: "postgres",
         connectionStringEnv: "PRIMARY_DB_URL",
         connectionString: "postgresql://user:pass@host:5432/db",
       };
 
-      const { deleted, created } = await syncDatabaseLocalEnv(prevData as any, nextData as any, "proj-1");
+      const { deleted, created } = await syncDatabaseLocalEnv(prevData, nextData, "proj-1");
       expect(localEnvSync.deleteLocalEnvVariable).toHaveBeenCalledWith("DATABASE_URL", "proj-1");
       expect(localEnvSync.saveLocalEnvVariable).toHaveBeenCalledWith(
         "PRIMARY_DB_URL",
@@ -148,20 +157,22 @@ describe("databaseEnvSync", () => {
     });
 
     it("deletes pooled env variable from .env when pooled connection is cleared", async () => {
-      const prevData = {
+      const prevData: BackendNode["data"] = {
+        label: "Neon DB",
         dbEngine: "postgres",
         provider: "neon",
         connectionStringPooledEnv: "DATABASE_URL_POOLED",
         connectionStringPooled: "postgresql://user:pass@host-pooler:5432/db",
       };
-      const nextData = {
+      const nextData: BackendNode["data"] = {
+        label: "Local DB",
         dbEngine: "postgres",
         provider: "local",
         connectionStringPooledEnv: "DATABASE_URL_POOLED",
         connectionStringPooled: "",
       };
 
-      const { deleted } = await syncDatabaseLocalEnv(prevData as any, nextData as any, "proj-1");
+      const { deleted } = await syncDatabaseLocalEnv(prevData, nextData, "proj-1");
       expect(localEnvSync.deleteLocalEnvVariable).toHaveBeenCalledWith("DATABASE_URL_POOLED", "proj-1");
       expect(deleted).toContain("DATABASE_URL_POOLED");
     });

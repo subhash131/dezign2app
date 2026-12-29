@@ -85,8 +85,8 @@ export interface NodeHandleData {
   publishedEvents?: Array<string | { id?: string; _id?: string }>;
   zones?: WebAppZone[];
   sections?: PageSection[];
-  fields?: any[];
-  actions?: any[];
+  fields?: Array<{ id?: string; name?: string; type?: string; isArray?: boolean }>;
+  actions?: Array<{ id?: string; name?: string; actionType?: string }>;
   templates?: Array<{ id?: string; name?: string }>;
   plans?: Array<{ id?: string; name?: string }>;
   discounts?: Array<{ id?: string; code?: string }>;

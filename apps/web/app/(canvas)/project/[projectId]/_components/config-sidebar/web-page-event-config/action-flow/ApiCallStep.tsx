@@ -496,13 +496,13 @@ const BindingSlotRow: React.FC<BindingSlotRowProps> = ({
             const key = source.stateKey;
             if (!key) return "";
             if (selectedStore) {
-              return (selectedStore.data?.fields || []).find((f: any) => f.name === key)?.type || "";
+              return (selectedStore.data?.fields || []).find((f) => f.name === key)?.type || "";
             }
             if (isLocal) {
               return localSectionVars.find((v) => v.name === key)?.type || "";
             }
             for (const s of stateStores) {
-              const f = (s.data?.fields || []).find((f: any) => f.name === key);
+              const f = (s.data?.fields || []).find((field) => field.name === key);
               if (f) return f.type || "";
             }
             return "";

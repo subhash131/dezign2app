@@ -161,12 +161,17 @@ describe("computeDetailedCanvasDiff", () => {
                     id: "act_1",
                     name: "invokeConversationApi",
                     event: "click",
-                    actionSteps: [{ type: "api_call", route: "/invoke" }],
+                    actionSteps: [
+                      Object.assign(
+                        { id: "s1", order: 1, type: "api_call" as const },
+                        { route: "/invoke" },
+                      ),
+                    ],
                   },
                 ],
               },
             ],
-          } as unknown as WireSnapshot["nodes"][number]["data"],
+          },
           fractionalIndex: "a0",
         },
       ],
@@ -190,12 +195,17 @@ describe("computeDetailedCanvasDiff", () => {
                     id: "act_1",
                     name: "send message",
                     event: "click",
-                    actionSteps: [{ type: "api_call", route: "/invoke" }],
+                    actionSteps: [
+                      Object.assign(
+                        { id: "s1", order: 1, type: "api_call" as const },
+                        { route: "/invoke" },
+                      ),
+                    ],
                   },
                 ],
               },
             ],
-          } as unknown as WireSnapshot["nodes"][number]["data"],
+          },
           fractionalIndex: "a0",
         },
       ],
@@ -222,10 +232,7 @@ describe("computeDetailedCanvasDiff", () => {
           nodeId: "page_home",
           type: "webPage",
           position: { x: 0, y: 0 },
-          data: {
-            label: "Home",
-            aiEditing: false,
-          } as unknown as WireSnapshot["nodes"][number]["data"],
+          data: Object.assign({ label: "Home" }, { aiEditing: false }),
           fractionalIndex: "a0",
         },
       ],
@@ -258,10 +265,7 @@ describe("computeDetailedCanvasDiff", () => {
       nodes: [
         {
           ...before.nodes[0]!,
-          data: {
-            label: "Home",
-            aiEditing: true,
-          } as unknown as WireSnapshot["nodes"][number]["data"],
+          data: Object.assign({ label: "Home" }, { aiEditing: true }),
         },
       ],
       studioDocuments: [{ ...before.studioDocuments![0]!, updatedAt: 5000 }],

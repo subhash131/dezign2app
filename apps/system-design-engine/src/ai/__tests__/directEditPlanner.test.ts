@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { AIMessage } from "@langchain/core/messages";
+import { AIMessageChunk, type BaseMessage } from "@langchain/core/messages";
+import {
+  BaseChatModel,
+  type BaseChatModelCallOptions,
+  type BindToolsInput,
+} from "@langchain/core/language_models/chat_models";
+import type { BaseLanguageModelInput } from "@langchain/core/language_models/base";
+import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
+import type { ChatResult } from "@langchain/core/outputs";
+import type { Runnable } from "@langchain/core/runnables";
 import type { SupportedChatModel } from "../llmFactory";
 import {
   DIRECT_EDIT_BATCH_SIZE,
@@ -10,15 +19,56 @@ import {
   reconcileDirectEditStepsWithToolOutcomes,
 } from "../agent/directEditPlanner";
 
-function makeStructuredMockLlm(payload: unknown): SupportedChatModel {
-  return {
-    withStructuredOutput: () => ({
-      invoke: async () => ({
-        raw: new AIMessage(JSON.stringify(payload)),
-        parsed: payload,
-      }),
-    }),
-  } as unknown as SupportedChatModel;
+function makeStructuredMockLlm(
+  payloadOrFn:
+    | Record<string, unknown>
+    | ((msgs: BaseMessage[]) => Record<string, unknown>),
+): SupportedChatModel {
+  class MockStructuredChatModel extends BaseChatModel {
+    private lastBoundToolName = "extract";
+    constructor() {
+      super({});
+    }
+    _llmType(): string {
+      return "mock-direct-edit";
+    }
+    bindTools(
+      tools: BindToolsInput[],
+    ): Runnable<BaseLanguageModelInput, AIMessageChunk, BaseChatModelCallOptions> {
+      const first = tools[0];
+      if (
+        first &&
+        typeof first === "object" &&
+        "function" in first &&
+        first.function &&
+        typeof first.function === "object" &&
+        "name" in first.function
+      ) {
+        this.lastBoundToolName = String(first.function.name || "extract");
+      }
+      return this;
+    }
+    async _generate(
+      messages: BaseMessage[],
+      _options: this["ParsedCallOptions"],
+      _runManager?: CallbackManagerForLLMRun,
+    ): Promise<ChatResult> {
+      const parsed =
+        typeof payloadOrFn === "function" ? payloadOrFn(messages) : payloadOrFn;
+      const msg = new AIMessageChunk({
+        content: JSON.stringify(parsed),
+        tool_calls: [
+          {
+            id: "mock_tc",
+            name: this.lastBoundToolName,
+            args: parsed,
+          },
+        ],
+      });
+      return { generations: [{ text: "", message: msg }] };
+    }
+  }
+  return new MockStructuredChatModel();
 }
 
 describe("directEditPlanner", () => {
@@ -262,24 +312,16 @@ describe("directEditPlanner", () => {
 
   it("proposes a plan and asks clarification for ambiguous direct edits when allowClarification is true, and executes when false", async () => {
     let capturedSystemPrompt = "";
-    const llm = {
-      withStructuredOutput: () => ({
-        invoke: async (msgs: Array<{ content?: unknown }>) => {
-          capturedSystemPrompt = String(msgs[0]?.content ?? "");
-          const parsed = {
-            isValid: true,
-            needsClarification: true,
-            clarificationMessage:
-              "On `/signup`, please clarify which state variables and triggers to add.\n\n### Proposed Plan\n1. Add `onChange` `hook_call` handlers for `email` and `password`.\n\nWould you like me to proceed this way?",
-            steps: [],
-          };
-          return {
-            raw: new AIMessage(JSON.stringify(parsed)),
-            parsed,
-          };
-        },
-      }),
-    } as unknown as SupportedChatModel;
+    const llm = makeStructuredMockLlm((msgs) => {
+      capturedSystemPrompt = String(msgs[0]?.content ?? "");
+      return {
+        isValid: true,
+        needsClarification: true,
+        clarificationMessage:
+          "On `/signup`, please clarify which state variables and triggers to add.\n\n### Proposed Plan\n1. Add `onChange` `hook_call` handlers for `email` and `password`.\n\nWould you like me to proceed this way?",
+        steps: [],
+      };
+    });
 
     const ambiguousResult = await planDirectCanvasEdit({
       llm,
@@ -321,34 +363,25 @@ describe("directEditPlanner", () => {
 
   it("instructs planner not to pause for clarification on lightweight webPage topology and reconciles get_webpage_* inspect steps", async () => {
     let capturedSystem = "";
-    const llm = {
-      withStructuredOutput: () => ({
-        invoke: async (input: unknown) => {
-          const msgs = Array.isArray(input) ? input : [];
-          capturedSystem = String((msgs[0] as { content?: unknown })?.content ?? "");
-          const parsed = {
-            isValid: true,
-            needsClarification: false,
-            steps: [
-              {
-                title: "Inspect /login hooks and sections",
-                operation: "inspect" as const,
-                target: "/login",
-              },
-              {
-                title: "Add hook_call actions for existing hooks on /login",
-                operation: "update" as const,
-                target: "/login",
-              },
-            ],
-          };
-          return {
-            raw: new AIMessage(JSON.stringify(parsed)),
-            parsed,
-          };
-        },
-      }),
-    } as unknown as SupportedChatModel;
+    const llm = makeStructuredMockLlm((msgs) => {
+      capturedSystem = String(msgs[0]?.content ?? "");
+      return {
+        isValid: true,
+        needsClarification: false,
+        steps: [
+          {
+            title: "Inspect /login hooks and sections",
+            operation: "inspect",
+            target: "/login",
+          },
+          {
+            title: "Add hook_call actions for existing hooks on /login",
+            operation: "update",
+            target: "/login",
+          },
+        ],
+      };
+    });
 
     const plan = await planDirectCanvasEdit({
       llm,
@@ -379,26 +412,17 @@ describe("directEditPlanner", () => {
   it("passes hydrated Target WebPage Inspection & Audit to planner and treats open-ended 'fix @/login actions' as requiring a proposed plan", async () => {
     let capturedSystem = "";
     let capturedUser = "";
-    const llm = {
-      withStructuredOutput: () => ({
-        invoke: async (input: unknown) => {
-          const msgs = Array.isArray(input) ? input : [];
-          capturedSystem = String((msgs[0] as { content?: unknown })?.content ?? "");
-          capturedUser = String((msgs[1] as { content?: unknown })?.content ?? "");
-          const parsed = {
-            isValid: true,
-            needsClarification: true,
-            clarificationMessage:
-              "`/login` is connected to the `public` zone and currently has `email`/`password` `hook_call` actions.\n\n### Proposed Plan\n1. Add missing `onErrorSteps` notification on `signInWithEmail`.\n\nWould you like me to proceed this way?",
-            steps: [],
-          };
-          return {
-            raw: new AIMessage(JSON.stringify(parsed)),
-            parsed,
-          };
-        },
-      }),
-    } as unknown as SupportedChatModel;
+    const llm = makeStructuredMockLlm((msgs) => {
+      capturedSystem = String(msgs[0]?.content ?? "");
+      capturedUser = String(msgs[1]?.content ?? "");
+      return {
+        isValid: true,
+        needsClarification: true,
+        clarificationMessage:
+          "`/login` is connected to the `public` zone and currently has `email`/`password` `hook_call` actions.\n\n### Proposed Plan\n1. Add missing `onErrorSteps` notification on `signInWithEmail`.\n\nWould you like me to proceed this way?",
+        steps: [],
+      };
+    });
 
     const result = await planDirectCanvasEdit({
       llm,

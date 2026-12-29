@@ -174,11 +174,10 @@ export function filterPipelineStepsOnNodeDeletion(
     }
 
     if (step.type === "service_call" && meta.allIdsSet.size > 0) {
-      const s = step as any;
       if (step.databaseId && meta.allIdsSet.has(step.databaseId)) {
         return false;
       }
-      if (s.serviceId && meta.allIdsSet.has(s.serviceId)) {
+      if (step.serviceId && meta.allIdsSet.has(step.serviceId)) {
         return false;
       }
       if (
@@ -189,9 +188,9 @@ export function filterPipelineStepsOnNodeDeletion(
         return false;
       }
       if (
-        s.endpointId &&
-        (meta.allIdsSet.has(s.endpointId) ||
-          deletedEndpointIds.has(s.endpointId))
+        step.endpointId &&
+        (meta.allIdsSet.has(step.endpointId) ||
+          deletedEndpointIds.has(step.endpointId))
       ) {
         return false;
       }

@@ -214,7 +214,7 @@ export async function POST(req: NextRequest) {
           : `${discount.expiryDate}T23:59:59Z`
         : undefined;
 
-      const created = await creem.discounts.create({
+      const discountPayload: Parameters<typeof creem.discounts.create>[0] = {
         name: discount.name || discount.code,
         code: discount.code || undefined,
         type: discount.type,
@@ -229,9 +229,13 @@ export async function POST(req: NextRequest) {
           ? { durationInMonths: discount.durationInMonths }
           : {}),
         ...(discount.maxRedemptions ? { maxRedemptions: discount.maxRedemptions } : {}),
-        ...(expiryIso ? { expiryDate: expiryIso as unknown as Date } : {}),
         ...(creemProductIds.length > 0 ? { appliesToProducts: creemProductIds } : {}),
-      });
+      };
+      // creem_io@1.0.0 dist/index.d.ts declares expiryDate?: Date while dist/index.js enforces isString(params.expiryDate).
+      if (expiryIso) {
+        Object.assign(discountPayload, { expiryDate: expiryIso });
+      }
+      const created = await creem.discounts.create(discountPayload);
 
       return NextResponse.json({
         success: true,

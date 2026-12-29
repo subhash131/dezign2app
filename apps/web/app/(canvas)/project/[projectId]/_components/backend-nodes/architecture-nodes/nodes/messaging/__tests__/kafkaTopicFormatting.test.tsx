@@ -4,7 +4,10 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { formatTopicName, sanitizeTopicName } from "@workspace/canvas";
 import { MessagingResourceRow, MessagingResourceList } from "../../../common/MessagingResourceList";
 import { AnyMessagingResource } from "@/types/canvas";
-import { createEventSlice } from "@/lib/stores/backendCanvas/slices/eventSlice";
+import {
+  createEventSlice,
+  type EventSliceStoreState,
+} from "@/lib/stores/backendCanvas/slices/eventSlice";
 
 // Mock @xyflow/react
 vi.mock("@xyflow/react", () => ({
@@ -14,11 +17,17 @@ vi.mock("@xyflow/react", () => ({
 
 // Mock @workspace/ui components
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children }: any) => <div data-testid="select">{children}</div>,
-  SelectTrigger: ({ children }: any) => <div data-testid="select-trigger">{children}</div>,
-  SelectValue: ({ placeholder }: any) => <div>{placeholder}</div>,
-  SelectContent: ({ children }: any) => <div>{children}</div>,
-  SelectItem: ({ children, value }: any) => <div data-value={value}>{children}</div>,
+  Select: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="select">{children}</div>
+  ),
+  SelectTrigger: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="select-trigger">{children}</div>
+  ),
+  SelectValue: ({ placeholder }: { placeholder?: string }) => <div>{placeholder}</div>,
+  SelectContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
+    <div data-value={value}>{children}</div>
+  ),
 }));
 
 const mockSetActiveConfigItem = vi.fn();
@@ -119,15 +128,25 @@ describe("Topic space-to-dot transformation", () => {
 
   describe("EventSlice state sanitization", () => {
     it("sanitizes event name with spaces into dots on addEvent", () => {
-      let state: any = {
+      let state: EventSliceStoreState = {
         events: [],
         pendingEventUpserts: [],
         pendingEventRemovals: [],
         endpoints: [],
         pendingEndpointUpserts: [],
+        nodes: [],
+        pendingNodeUpserts: [],
+        edges: [],
+        pendingEdgeUpserts: [],
+        pendingEdgeRemovals: [],
+        activeConfigItem: null,
         pushHistorySnapshot: vi.fn(),
       };
-      const set = (partial: any) => {
+      const set = (
+        partial:
+          | Partial<EventSliceStoreState>
+          | ((prev: EventSliceStoreState) => Partial<EventSliceStoreState>),
+      ) => {
         state = { ...state, ...(typeof partial === "function" ? partial(state) : partial) };
       };
       const get = () => state;
@@ -136,14 +155,14 @@ describe("Topic space-to-dot transformation", () => {
       slice.addEvent("kafka-1", "publish", {
         id: "ev-1",
         name: "message sent",
-      } as AnyMessagingResource);
+      });
 
       expect(state.events).toHaveLength(1);
-      expect(state.events[0].name).toBe("message.sent");
+      expect(state.events[0]?.name).toBe("message.sent");
     });
 
     it("sanitizes event name with spaces into dots on updateEvent", () => {
-      let state: any = {
+      let state: EventSliceStoreState = {
         events: [{ id: "ev-1", name: "initial", nodeId: "kafka-1", variant: "publish" }],
         pendingEventUpserts: [],
         pendingEventRemovals: [],
@@ -152,10 +171,16 @@ describe("Topic space-to-dot transformation", () => {
         endpoints: [],
         pendingEndpointUpserts: [],
         nodes: [],
+        pendingNodeUpserts: [],
         edges: [],
+        activeConfigItem: null,
         pushHistorySnapshot: vi.fn(),
       };
-      const set = (partial: any) => {
+      const set = (
+        partial:
+          | Partial<EventSliceStoreState>
+          | ((prev: EventSliceStoreState) => Partial<EventSliceStoreState>),
+      ) => {
         state = { ...state, ...(typeof partial === "function" ? partial(state) : partial) };
       };
       const get = () => state;
@@ -163,7 +188,7 @@ describe("Topic space-to-dot transformation", () => {
 
       slice.updateEvent("ev-1", { name: "new message sent" });
 
-      expect(state.events[0].name).toBe("new.message.sent");
+      expect(state.events[0]?.name).toBe("new.message.sent");
     });
   });
 

@@ -88,7 +88,9 @@ describe("LangGraphCanvasLLMNode - Custom LLM Model Configuration", () => {
     vi.clearAllMocks();
   });
 
-  const createProps = (data: Partial<LangGraphLLMNodeData> = {}): React.ComponentProps<typeof LangGraphCanvasLLMNode> => ({
+  const createProps = (
+    data: Partial<LangGraphLLMNodeData> = {},
+  ): React.ComponentProps<typeof LangGraphCanvasLLMNode> => ({
     id: "llm_1",
     data: {
       label: "LLM Config",
@@ -98,12 +100,7 @@ describe("LangGraphCanvasLLMNode - Custom LLM Model Configuration", () => {
       ...data,
     },
     selected: false,
-    zIndex: 1,
-    isConnectable: true,
-    positionAbsoluteX: 0,
-    positionAbsoluteY: 0,
-    dragging: false,
-  } as unknown as React.ComponentProps<typeof LangGraphCanvasLLMNode>);
+  });
 
   it("renders preset model selection by default for Groq", () => {
     render(<LangGraphCanvasLLMNode {...createProps()} />);
@@ -204,9 +201,9 @@ describe("LangGraphCanvasLLMNode - Custom LLM Model Configuration", () => {
     ];
     const remainingNodes = nodeUpdater?.(initialNodes);
     expect(remainingNodes).toHaveLength(2);
-    expect(remainingNodes?.find((n: any) => n.id === "llm_1")).toBeUndefined();
+    expect(remainingNodes?.find((n: { id: string }) => n.id === "llm_1")).toBeUndefined();
     // Verify llmRef on referencing ref node is cleared
-    const updatedRefNode = remainingNodes?.find((n: any) => n.id === "ref_1");
+    const updatedRefNode = remainingNodes?.find((n: { id: string }) => n.id === "ref_1");
     expect(updatedRefNode?.data.llmRef).toBeUndefined();
 
     expect(mockSetEdges).toHaveBeenCalled();

@@ -3,9 +3,29 @@ import {
   validateArchitectureCompleteness,
   formatArchitectureDiagnostic,
 } from "../architectureCompletenessValidator";
-import type { BackendNode, BackendEdge } from "@/types/canvas";
-import type { EndpointWithNode } from "@workspace/canvas/types";
+import type {
+  BackendNode,
+  EndpointWithNode,
+  FrontendActionStepDraft,
+} from "@workspace/canvas/types";
 import type { ProjectSystemContextInput } from "../formatSystemContext";
+
+function makeLegacyStateMutationStep(
+  id: string,
+  order: number,
+  extra: {
+    value?: string;
+    bindingSource?: { kind: string };
+    source?: { kind: string; field?: string };
+  },
+): FrontendActionStepDraft {
+  const step: FrontendActionStepDraft = {
+    id,
+    order,
+    type: "state_mutation",
+  };
+  return Object.assign(step, extra);
+}
 
 describe("architectureCompletenessValidator", () => {
   it("passes with 100/100 score on a fully wired, production-ready architecture", () => {
@@ -25,11 +45,11 @@ describe("architectureCompletenessValidator", () => {
             rule: {
               id: "r-pub",
               scope: "zone",
-              conditions: { kind: "leaf", condition: { type: "auth" } } as any,
+              conditions: { kind: "leaf", condition: { type: "auth", op: "signedIn" } },
               redirects: {
                 default: "/login",
               },
-            } as any,
+            },
           },
         ],
       },
@@ -67,7 +87,7 @@ describe("architectureCompletenessValidator", () => {
                     order: 1,
                     type: "api_call",
                     name: "GET /conversations/:id",
-                  } as any,
+                  },
                 ],
               },
               {
@@ -80,14 +100,11 @@ describe("architectureCompletenessValidator", () => {
                     order: 1,
                     type: "api_call",
                     name: "POST /send-message/:id",
-                  } as any,
-                  {
-                    id: "step-state",
-                    order: 2,
-                    type: "state_mutation",
+                  },
+                  makeLegacyStateMutationStep("step-state", 2, {
                     source: { kind: "req_body", field: "message" },
                     value: "dynamic_val",
-                  } as any,
+                  }),
                 ],
               },
             ],
@@ -96,13 +113,13 @@ describe("architectureCompletenessValidator", () => {
         realtimeConnections: [
           {
             id: "rc-1",
-            protocol: "SSE" as any,
+            protocol: "SSE",
             isLangGraph: true,
             storeActionBinding: {
               storeNodeId: "store-app",
-              targetStoreId: "store-app",
+              storeName: "app",
               targetFieldName: "message",
-            } as any,
+            },
           },
         ],
       },
@@ -125,11 +142,11 @@ describe("architectureCompletenessValidator", () => {
       nodeId: "node-svc",
       name: "/send-message/:id",
       type: "POST",
-      isStreaming: true,
       requireAuth: true,
-      pathParams: [{ id: "p-id", name: "id", type: "string", required: true }] as any,
+      pathParams: [{ id: "p-id", name: "id", type: "string", required: true }],
       requestBody: {
-        fields: [{ id: "f-msg", name: "message", type: "string", required: true }] as any,
+        id: "rb-send",
+        fields: [{ id: "f-msg", name: "message", type: "string", required: true }],
       },
       pipelineSteps: [
         {
@@ -143,7 +160,8 @@ describe("architectureCompletenessValidator", () => {
           name: "invoke_chat_agent",
         },
       ],
-    } as any;
+    };
+    Object.assign(endpoint, { isStreaming: true });
 
     const lgNode: BackendNode = {
       id: "node-lg",
@@ -205,12 +223,9 @@ describe("architectureCompletenessValidator", () => {
                 event: "onSubmit",
                 actionSteps: [
                   // Only state_mutation, missing api_call!
-                  {
-                    id: "step-mutate",
-                    order: 1,
-                    type: "state_mutation",
+                  makeLegacyStateMutationStep("step-mutate", 1, {
                     value: "hello",
-                  } as any,
+                  }),
                 ],
               },
             ],
@@ -250,13 +265,10 @@ describe("architectureCompletenessValidator", () => {
                 id: "act-send",
                 name: "Submit Message",
                 actionSteps: [
-                  {
-                    id: "step-mut",
-                    order: 1,
-                    type: "state_mutation",
+                  makeLegacyStateMutationStep("step-mut", 1, {
                     value: "", // Empty literal!
                     bindingSource: { kind: "inline" },
-                  } as any,
+                  }),
                 ],
               },
             ],
@@ -288,10 +300,10 @@ describe("architectureCompletenessValidator", () => {
         realtimeConnections: [
           {
             id: "rc-1",
-            protocol: "SSE" as any,
+            protocol: "SSE",
             isLangGraph: true,
             // storeActionBinding is empty or missing targetFieldName!
-            storeActionBinding: {} as any,
+            storeActionBinding: {},
           },
         ],
       },
@@ -425,14 +437,14 @@ describe("architectureCompletenessValidator", () => {
             rule: {
               id: "r-priv",
               scope: "zone",
-              conditions: { kind: "leaf", condition: { type: "auth" } } as any,
+              conditions: { kind: "leaf", condition: { type: "auth", op: "signedIn" } },
               redirects: {
                 default: "/login",
                 "no-auth": "/login",
                 "wrong-role": "/unauthorized",
                 "wrong-plan": "/pricing",
               },
-            } as any,
+            },
           },
         ],
       },
@@ -471,7 +483,7 @@ describe("architectureCompletenessValidator", () => {
       data: {
         label: "Conversations Service",
         enableWebSocket: true,
-        customDependencies: [{ name: "ws@^8.18.0" }] as any,
+        customDependencies: [{ name: "ws@^8.18.0" }],
       },
     };
 
@@ -479,8 +491,9 @@ describe("architectureCompletenessValidator", () => {
       id: "ep-1",
       nodeId: "node-svc",
       name: "/stream",
-      isStreaming: true,
-    } as any;
+      type: "GET",
+    };
+    Object.assign(sseEndpoint, { isStreaming: true });
 
     const input: ProjectSystemContextInput = {
       nodes: [svc],

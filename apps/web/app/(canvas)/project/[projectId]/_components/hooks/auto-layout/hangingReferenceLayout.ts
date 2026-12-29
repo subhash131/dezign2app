@@ -114,7 +114,13 @@ export function layoutHangingReferenceNodes({
   const unattachedRefs: LayoutNode[] = [];
 
   hangingRefNodes.forEach((refNode) => {
-    const targetServiceId = (refNode.data as any)?.targetServiceId;
+    const targetServiceId =
+      refNode.data &&
+      typeof refNode.data === "object" &&
+      "targetServiceId" in refNode.data &&
+      typeof refNode.data.targetServiceId === "string"
+        ? refNode.data.targetServiceId
+        : undefined;
     const targetServiceEdge =
       targetServiceId &&
       hangingRefEdges.find(

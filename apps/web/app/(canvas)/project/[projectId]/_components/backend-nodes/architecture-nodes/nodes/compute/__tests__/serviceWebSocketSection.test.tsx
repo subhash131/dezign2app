@@ -3,17 +3,23 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 
 vi.mock("@workspace/ui/components/combobox", () => ({
-  Combobox: ({ children }: any) => <div>{children}</div>,
-  ComboboxInput: ({ placeholder, disabled }: any) => (
-    <input disabled={disabled} placeholder={placeholder} readOnly value="" />
-  ),
-  ComboboxContent: ({ children }: any) => <div>{children}</div>,
+  Combobox: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  ComboboxInput: ({
+    placeholder,
+    disabled,
+  }: {
+    placeholder?: string;
+    disabled?: boolean;
+  }) => <input disabled={disabled} placeholder={placeholder} readOnly value="" />,
+  ComboboxContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   ComboboxEmpty: () => null,
   ComboboxList: () => null,
-  ComboboxGroup: ({ children }: any) => <div>{children}</div>,
-  ComboboxLabel: ({ children }: any) => <div>{children}</div>,
+  ComboboxGroup: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  ComboboxLabel: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   ComboboxCollection: () => null,
-  ComboboxItem: ({ children }: any) => <button type="button">{children}</button>,
+  ComboboxItem: ({ children }: { children?: React.ReactNode }) => (
+    <button type="button">{children}</button>
+  ),
 }));
 
 import { ReactFlowProvider } from "@xyflow/react";

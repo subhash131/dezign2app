@@ -5,7 +5,10 @@ import { formatEndpointRoute, sanitizeEndpointRoute } from "@workspace/canvas";
 import { EndpointRow } from "../../../common/EndpointList";
 import { Endpoint } from "@/types/canvas";
 import { EndpointWithNode } from "@/lib/stores/backendCanvas/types";
-import { createEndpointSlice } from "@/lib/stores/backendCanvas/slices/endpointSlice";
+import {
+  createEndpointSlice,
+  type EndpointSliceStoreState,
+} from "@/lib/stores/backendCanvas/slices/endpointSlice";
 import { EndpointConfig } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/EndpointConfig";
 
 // Mock next/navigation
@@ -126,13 +129,26 @@ describe("Route space-to-hyphen transformation", () => {
 
   describe("EndpointSlice state sanitization", () => {
     it("sanitizes route on addEndpoint", () => {
-      let state: any = {
+      let state: EndpointSliceStoreState = {
         endpoints: [],
+        edges: [],
+        events: [],
+        nodes: [],
+        schemaNodes: [],
         pendingEndpointUpserts: [],
         pendingEndpointRemovals: [],
+        pendingEdgeUpserts: [],
+        pendingEdgeRemovals: [],
+        pendingEventRemovals: [],
+        pendingNodeUpserts: [],
+        activeConfigItem: null,
         pushHistorySnapshot: vi.fn(),
       };
-      const set = (partial: any) => {
+      const set = (
+        partial:
+          | Partial<EndpointSliceStoreState>
+          | ((prev: EndpointSliceStoreState) => Partial<EndpointSliceStoreState>),
+      ) => {
         state = { ...state, ...(typeof partial === "function" ? partial(state) : partial) };
       };
       const get = () => state;
@@ -142,23 +158,32 @@ describe("Route space-to-hyphen transformation", () => {
         id: "ep-1",
         name: "send msg",
         type: "POST",
-      } as Endpoint);
+      });
 
-      expect(state.endpoints[0].name).toBe("send-msg");
+      expect(state.endpoints[0]?.name).toBe("send-msg");
     });
 
     it("sanitizes route on updateEndpoint", () => {
-      let state: any = {
+      let state: EndpointSliceStoreState = {
         endpoints: [{ id: "ep-1", name: "/", type: "GET", nodeId: "node-1" }],
         edges: [],
         events: [],
+        nodes: [],
+        schemaNodes: [],
         pendingEventRemovals: [],
         pendingEndpointUpserts: [],
+        pendingEndpointRemovals: [],
         pendingEdgeUpserts: [],
         pendingEdgeRemovals: [],
+        pendingNodeUpserts: [],
+        activeConfigItem: null,
         pushHistorySnapshot: vi.fn(),
       };
-      const set = (partial: any) => {
+      const set = (
+        partial:
+          | Partial<EndpointSliceStoreState>
+          | ((prev: EndpointSliceStoreState) => Partial<EndpointSliceStoreState>),
+      ) => {
         state = { ...state, ...(typeof partial === "function" ? partial(state) : partial) };
       };
       const get = () => state;
@@ -166,7 +191,7 @@ describe("Route space-to-hyphen transformation", () => {
       const slice = createEndpointSlice(set, get);
       slice.updateEndpoint("ep-1", { name: "send new msg" });
 
-      expect(state.endpoints[0].name).toBe("send-new-msg");
+      expect(state.endpoints[0]?.name).toBe("send-new-msg");
     });
   });
 

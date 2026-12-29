@@ -2,6 +2,7 @@ import { resolveTransformerImportPath, toVarName } from "@workspace/canvas";
 import type {
   EndpointDataForBinding,
   NodeLike,
+  ParamFieldLike,
   PipelineStepLike,
 } from "@workspace/types";
 import { normalizeIdentifier } from "../../dbOperationBindings";
@@ -71,6 +72,13 @@ export function configureTransformStep(
         )
       : step.inputBindings || [];
 
+  const nodeInputSchema = Array.isArray(masterNode?.data?.inputSchema)
+    ? (masterNode.data.inputSchema as ParamFieldLike[])
+    : undefined;
+  const nodeReturnSchema = Array.isArray(masterNode?.data?.returnSchema)
+    ? (masterNode.data.returnSchema as ParamFieldLike[])
+    : undefined;
+
   return {
     ...step,
     ...(matchedNode ? { transformerNodeId: matchedNode.id } : {}),
@@ -80,12 +88,8 @@ export function configureTransformStep(
       ...(step.functionRef || {}),
       name: resolvedFnName,
       importPath,
-      ...(masterNode?.data?.inputSchema
-        ? { inputSchema: masterNode.data.inputSchema }
-        : {}),
-      ...(masterNode?.data?.returnSchema
-        ? { returnSchema: masterNode.data.returnSchema }
-        : {}),
+      ...(nodeInputSchema ? { inputSchema: nodeInputSchema } : {}),
+      ...(nodeReturnSchema ? { returnSchema: nodeReturnSchema } : {}),
     },
     inputBindings: mappedBindings,
   };

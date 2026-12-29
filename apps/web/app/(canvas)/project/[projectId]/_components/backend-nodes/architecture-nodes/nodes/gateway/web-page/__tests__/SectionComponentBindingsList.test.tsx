@@ -20,7 +20,21 @@ vi.mock("convex/react", () => ({
 }));
 
 vi.mock("@xyflow/react", () => ({
-  Handle: ({ id, className, style, title, type, position }: any) => (
+  Handle: ({
+    id,
+    className,
+    style,
+    title,
+    type,
+    position,
+  }: {
+    id?: string;
+    className?: string;
+    style?: React.CSSProperties;
+    title?: string;
+    type?: string;
+    position?: string;
+  }) => (
     <div
       data-testid={`handle-${id}`}
       data-handle-type={type}

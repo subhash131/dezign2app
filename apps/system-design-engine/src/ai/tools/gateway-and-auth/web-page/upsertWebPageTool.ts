@@ -1,6 +1,12 @@
 import { tool } from "@langchain/core/tools";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
+import {
+  toConvexHookItem,
+  toConvexPageSection,
+  toConvexRealtimeConnection,
+  toConvexWebPageAction,
+} from "@workspace/backend/canvas/webPageSyncPayload";
 import { z } from "zod";
 import {
   buildWebAppData,
@@ -604,10 +610,18 @@ export const upsertWebPageTool = tool(
       await convex.mutation(api.canvas.syncWebPageSubResources, {
         projectId: projectId as Id<"projects">,
         nodeId,
-        ...(wpSections !== undefined ? { sections: wpSections as never } : {}),
-        ...(wpEvents !== undefined ? { events: wpEvents as never } : {}),
-        ...(wpLocalHooks !== undefined ? { localHooks: wpLocalHooks as never } : {}),
-        ...(wpRealtime !== undefined ? { realtimeConnections: wpRealtime as never } : {}),
+        ...(wpSections !== undefined
+          ? { sections: wpSections.map(toConvexPageSection) }
+          : {}),
+        ...(wpEvents !== undefined
+          ? { events: wpEvents.map(toConvexWebPageAction) }
+          : {}),
+        ...(wpLocalHooks !== undefined
+          ? { localHooks: wpLocalHooks.map(toConvexHookItem) }
+          : {}),
+        ...(Array.isArray(wpRealtime)
+          ? { realtimeConnections: wpRealtime.map(toConvexRealtimeConnection) }
+          : {}),
       });
     }
 

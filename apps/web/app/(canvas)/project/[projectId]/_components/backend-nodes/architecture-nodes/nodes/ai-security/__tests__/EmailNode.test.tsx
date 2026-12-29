@@ -8,7 +8,7 @@ import { BackendNode } from "@/types/canvas";
 import { saveLocalEnvVariable } from "@/lib/utils/localEnvSync";
 
 vi.mock("@xyflow/react", () => ({
-  Handle: ({ id, ...rest }: any) => (
+  Handle: ({ id, ...rest }: React.HTMLAttributes<HTMLDivElement> & { id?: string }) => (
     <div data-testid={`handle-${id}`} data-handle-id={id} {...rest} />
   ),
   Position: { Left: "left", Right: "right", Top: "top", Bottom: "bottom" },
@@ -73,17 +73,11 @@ describe("EmailNode", () => {
   });
 
   const renderEmailNode = (node: BackendNode = baseNode) => {
-    const props = {
+    const props: NodeProps<BackendNode> = {
       id: node.id,
       data: node.data,
       selected: false,
-      type: "email",
-      zIndex: 0,
-      isConnectable: true,
-      positionAbsoluteX: 0,
-      positionAbsoluteY: 0,
-      dragging: false,
-    } as unknown as NodeProps<BackendNode>;
+    };
     return render(<EmailNode {...props} />);
   };
 

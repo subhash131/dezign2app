@@ -90,8 +90,20 @@ const TRANSIENT_OR_HEADER_NODE_KEYS = new Set<string>([
 
 const EMPTY_KEY_SET: ReadonlySet<string> = new Set<string>();
 
+function getObjProp(obj: object, key: string): unknown {
+  if (!(key in obj)) return undefined;
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === key) return v;
+  }
+  return undefined;
+}
+
+function asPlainObj(val: unknown): object | undefined {
+  return val && typeof val === "object" && !Array.isArray(val) ? val : undefined;
+}
+
 export function collectUnrenderedEntries(
-  record: Record<string, unknown> | undefined,
+  record: object | undefined,
   handledKeys: ReadonlySet<string>,
   extraExcludeKeys?: ReadonlySet<string>,
 ): Array<[string, unknown]> {
@@ -110,7 +122,7 @@ export function collectUnrenderedEntries(
     if (
       typeof v === "object" &&
       !Array.isArray(v) &&
-      Object.keys(v as Record<string, unknown>).length === 0
+      Object.keys(v).length === 0
     ) {
       continue;
     }
@@ -120,7 +132,7 @@ export function collectUnrenderedEntries(
 }
 
 function formatExtraAttributes(
-  record: Record<string, unknown> | undefined,
+  record: object | undefined,
   handledKeys: ReadonlySet<string>,
   extraExcludeKeys?: ReadonlySet<string>,
 ): string[] {
@@ -133,7 +145,7 @@ const ENV_VAR_HANDLED_KEYS = new Set(["id", "name", "description"]);
 
 function appendExtraNodeDataFields(
   lines: string[],
-  data: Record<string, unknown> | undefined,
+  data: object | undefined,
   handledKeys: ReadonlySet<string>,
 ): void {
   const extras = collectUnrenderedEntries(data, handledKeys, TRANSIENT_OR_HEADER_NODE_KEYS);
@@ -260,16 +272,12 @@ function formatWebAppNode(ctx: NodeFormatContext): void {
         ? `  zones: ${zones.map((z) => `${z.id}(handle="${z.handleId}", access=${z.accessType}${z.parentId ? `, parentId="${z.parentId}"` : ""})`).join("; ")}`
         : `  ${includeDeterministicHandles ? `zones (wire to WebPage \`page-in\` via sourceNodeId=\`${nid}\`, sourceHandle=<handleId>)` : "zones"}: ${zones
             .map((z) => {
-              const zRec = z as unknown as Record<string, unknown>;
-              const ruleRec =
-                z.rule && typeof z.rule === "object"
-                  ? (z.rule as unknown as Record<string, unknown>)
-                  : undefined;
               const condSummary = summarizeConditionNode(z.rule?.conditions);
-              const ruleExtras = ruleRec
-                ? formatExtraAttributes(ruleRec, ZONE_RULE_HANDLED_KEYS)
-                : [];
-              const zoneExtras = formatExtraAttributes(zRec, ZONE_HANDLED_KEYS);
+              const ruleExtras =
+                z.rule && typeof z.rule === "object"
+                  ? formatExtraAttributes(z.rule, ZONE_RULE_HANDLED_KEYS)
+                  : [];
+              const zoneExtras = formatExtraAttributes(z, ZONE_HANDLED_KEYS);
               const extras = [
                 z.name ? `name="${z.name}"` : "",
                 z.parentId ? `parentId="${z.parentId}"` : "",
@@ -674,59 +682,72 @@ export function formatActionStepSummary(step: unknown, depth = 0): string {
     : `${core}(${extraAttrs.join(", ")})`;
 }
 
-export function formatWebPageActionConfigSummary(action: Record<string, unknown>): string {
+export function formatWebPageActionConfigSummary(action: object): string {
   const parts: string[] = [];
-  if (action.mountConfig && typeof action.mountConfig === "object") {
-    const mc = action.mountConfig as Record<string, unknown>;
-    parts.push(`mount={strategy:${String(mc.strategy || "client")},cache:${String(mc.cacheMode || "no-store")}}`);
+  const mc = asPlainObj(getObjProp(action, "mountConfig"));
+  if (mc) {
+    parts.push(`mount={strategy:${String(getObjProp(mc, "strategy") || "client")},cache:${String(getObjProp(mc, "cacheMode") || "no-store")}}`);
   }
-  if (action.effectConfig && typeof action.effectConfig === "object") {
-    const ec = action.effectConfig as Record<string, unknown>;
-    const deps = Array.isArray(ec.dependencies) ? ec.dependencies.join(",") : "";
-    const vars = Array.isArray(ec.variableMappings)
-      ? ec.variableMappings
-          .map((v) => String((v as Record<string, unknown>)?.variableName || ""))
+  const ec = asPlainObj(getObjProp(action, "effectConfig"));
+  if (ec) {
+    const rawDeps = getObjProp(ec, "dependencies");
+    const deps = Array.isArray(rawDeps) ? rawDeps.join(",") : "";
+    const rawVarMaps = getObjProp(ec, "variableMappings");
+    const vars = Array.isArray(rawVarMaps)
+      ? rawVarMaps
+          .map((v) => {
+            const vObj = asPlainObj(v);
+            return String((vObj ? getObjProp(vObj, "variableName") : undefined) || "");
+          })
           .filter(Boolean)
           .join(",")
       : "";
-    parts.push(`effect={deps:[${deps}]${vars ? `,vars:[${vars}]` : ""}${ec.debounceMs ? `,debounce:${ec.debounceMs}ms` : ""}}`);
+    const debounceMs = getObjProp(ec, "debounceMs");
+    parts.push(`effect={deps:[${deps}]${vars ? `,vars:[${vars}]` : ""}${debounceMs ? `,debounce:${debounceMs}ms` : ""}}`);
   }
-  if (action.intervalConfig && typeof action.intervalConfig === "object") {
-    const ic = action.intervalConfig as Record<string, unknown>;
-    parts.push(`interval={${String(ic.intervalMs ?? 5000)}ms,immediate:${Boolean(ic.runImmediately)}}`);
+  const ic = asPlainObj(getObjProp(action, "intervalConfig"));
+  if (ic) {
+    parts.push(`interval={${String(getObjProp(ic, "intervalMs") ?? 5000)}ms,immediate:${Boolean(getObjProp(ic, "runImmediately"))}}`);
   }
-  if (action.paramChangeConfig && typeof action.paramChangeConfig === "object") {
-    const pc = action.paramChangeConfig as Record<string, unknown>;
-    const wp = Array.isArray(pc.watchPathParams) ? pc.watchPathParams.join(",") : "";
-    const wq = Array.isArray(pc.watchQueryParams) ? pc.watchQueryParams.join(",") : "";
+  const pc = asPlainObj(getObjProp(action, "paramChangeConfig"));
+  if (pc) {
+    const rawWp = getObjProp(pc, "watchPathParams");
+    const rawWq = getObjProp(pc, "watchQueryParams");
+    const wp = Array.isArray(rawWp) ? rawWp.join(",") : "";
+    const wq = Array.isArray(rawWq) ? rawWq.join(",") : "";
     parts.push(`paramChange={path:[${wp}],query:[${wq}]}`);
   }
-  if (action.unmountConfig && typeof action.unmountConfig === "object") {
-    const uc = action.unmountConfig as Record<string, unknown>;
-    parts.push(`unmount={scope:${String(uc.scope || "page")},keepalive:${Boolean(uc.keepalive)}}`);
+  const uc = asPlainObj(getObjProp(action, "unmountConfig"));
+  if (uc) {
+    parts.push(`unmount={scope:${String(getObjProp(uc, "scope") || "page")},keepalive:${Boolean(getObjProp(uc, "keepalive"))}}`);
   }
-  if (action.timingConfig && typeof action.timingConfig === "object") {
-    const tc = action.timingConfig as Record<string, unknown>;
-    if (tc.mode && tc.mode !== "none") {
-      parts.push(`timing={${String(tc.mode)}:${String(tc.delayMs ?? 300)}ms}`);
+  const tc = asPlainObj(getObjProp(action, "timingConfig"));
+  if (tc) {
+    const mode = getObjProp(tc, "mode");
+    if (mode && mode !== "none") {
+      parts.push(`timing={${String(mode)}:${String(getObjProp(tc, "delayMs") ?? 300)}ms}`);
     }
   }
-  if (action.eventHandlerConfig && typeof action.eventHandlerConfig === "object") {
-    const ehc = action.eventHandlerConfig as Record<string, unknown>;
+  const ehc = asPlainObj(getObjProp(action, "eventHandlerConfig"));
+  if (ehc) {
+    const rawKeyFilter = getObjProp(ehc, "keyFilter");
+    const defaultTargetRef = getObjProp(ehc, "defaultTargetRef");
     const flags = [
-      ehc.preventDefault ? "preventDefault" : "",
-      ehc.stopPropagation ? "stopPropagation" : "",
-      ehc.ignoreWhilePending ? "ignoreWhilePending" : "",
-      Array.isArray(ehc.keyFilter) && ehc.keyFilter.length > 0 ? `keys:[${ehc.keyFilter.join(",")}]` : "",
-      ehc.defaultTargetRef ? `ref:${String(ehc.defaultTargetRef)}` : "",
+      getObjProp(ehc, "preventDefault") ? "preventDefault" : "",
+      getObjProp(ehc, "stopPropagation") ? "stopPropagation" : "",
+      getObjProp(ehc, "ignoreWhilePending") ? "ignoreWhilePending" : "",
+      Array.isArray(rawKeyFilter) && rawKeyFilter.length > 0 ? `keys:[${rawKeyFilter.join(",")}]` : "",
+      defaultTargetRef ? `ref:${String(defaultTargetRef)}` : "",
     ].filter(Boolean);
     if (flags.length > 0) parts.push(`handler={${flags.join(",")}}`);
   }
-  if (typeof action.navigationCondition === "string" && action.navigationCondition !== "direct") {
-    parts.push(`navCond=${action.navigationCondition}`);
+  const navCond = getObjProp(action, "navigationCondition");
+  if (typeof navCond === "string" && navCond !== "direct") {
+    parts.push(`navCond=${navCond}`);
   }
-  if (typeof action.targetRoute === "string" && action.targetRoute) {
-    parts.push(`targetRoute=${action.targetRoute}`);
+  const targetRoute = getObjProp(action, "targetRoute");
+  if (typeof targetRoute === "string" && targetRoute) {
+    parts.push(`targetRoute=${targetRoute}`);
   }
   return parts.join(", ");
 }
@@ -968,17 +989,19 @@ function formatLocalHookEntries(hooks: ReadonlyArray<unknown>, includeEffectTrig
     }
   } else {
     for (const sec of sections) {
-      const secRec = sec as unknown as Record<string, unknown>;
+      const secRenderMode = getObjProp(sec, "renderMode");
+      const secLoadStrategy = getObjProp(sec, "loadStrategy");
+      const secTitle = getObjProp(sec, "title");
       const secExtras = [
-        secRec.renderMode ? `renderMode=${String(secRec.renderMode)}` : "",
-        secRec.loadStrategy ? `loadStrategy=${String(secRec.loadStrategy)}` : "",
-        secRec.title && secRec.title !== sec.name ? `title=${JSON.stringify(secRec.title)}` : "",
-        secRec.description ? `desc=${JSON.stringify(secRec.description)}` : "",
-        secRec.uiPrompt ? `uiPrompt=${JSON.stringify(secRec.uiPrompt)}` : "",
-        Array.isArray(secRec.libraries) && secRec.libraries.length > 0
-          ? `libraries=[${secRec.libraries.join(",")}]`
+        secRenderMode ? `renderMode=${String(secRenderMode)}` : "",
+        secLoadStrategy ? `loadStrategy=${String(secLoadStrategy)}` : "",
+        secTitle && secTitle !== sec.name ? `title=${JSON.stringify(secTitle)}` : "",
+        sec.description ? `desc=${JSON.stringify(sec.description)}` : "",
+        sec.uiPrompt ? `uiPrompt=${JSON.stringify(sec.uiPrompt)}` : "",
+        Array.isArray(sec.libraries) && sec.libraries.length > 0
+          ? `libraries=[${sec.libraries.join(",")}]`
           : "",
-        ...formatExtraAttributes(secRec, SECTION_HANDLED_KEYS),
+        ...formatExtraAttributes(sec, SECTION_HANDLED_KEYS),
       ]
         .filter(Boolean)
         .join(", ");
@@ -987,20 +1010,20 @@ function formatLocalHookEntries(hooks: ReadonlyArray<unknown>, includeEffectTrig
         lines.push(
           `    stateObjects: ${sec.stateObjects
             .map((st) => {
-              const stRec = st as unknown as Record<string, unknown>;
+              const initialVal = getObjProp(st, "initialValue");
               const extraParts = [
                 `id="${st.id}"`,
                 st.isArray ? "isArray=true" : "",
                 st.storeName ? `store=${st.storeName}` : "",
                 st.storeNodeId ? `storeNodeId=${st.storeNodeId}` : "",
                 st.description ? `desc=${JSON.stringify(st.description)}` : "",
-                stRec.initialValue !== undefined
-                  ? `initial=${JSON.stringify(stRec.initialValue)}`
+                initialVal !== undefined
+                  ? `initial=${JSON.stringify(initialVal)}`
                   : "",
                 includeDeterministicHandles
                   ? `inHandle="${getSectionStateInHandle(sec.id, st.id)}"`
                   : "",
-                ...formatExtraAttributes(stRec, STATE_OBJ_HANDLED_KEYS),
+                ...formatExtraAttributes(st, STATE_OBJ_HANDLED_KEYS),
               ]
                 .filter(Boolean)
                 .join(", ");
@@ -1013,10 +1036,7 @@ function formatLocalHookEntries(hooks: ReadonlyArray<unknown>, includeEffectTrig
         lines.push(
           `    hookRefs: ${sec.hookRefs
             .map((ref) => {
-              const refExtras = formatExtraAttributes(
-                ref as unknown as Record<string, unknown>,
-                HOOK_REF_HANDLED_KEYS,
-              );
+              const refExtras = formatExtraAttributes(ref, HOOK_REF_HANDLED_KEYS);
               const refExtrasStr = refExtras.length > 0 ? `, ${refExtras.join(", ")}` : "";
               return `${ref.hookName || ref.hookId}[hookNodeId="${ref.hookNodeId}", hookId="${ref.hookId}", scope=${ref.hookScope || "zone"}${includeDeterministicHandles ? `, inHandle="${getSectionHookInHandle(sec.id, ref.hookId)}"` : ""}${refExtrasStr}]`;
             })
@@ -1030,12 +1050,11 @@ function formatLocalHookEntries(hooks: ReadonlyArray<unknown>, includeEffectTrig
         lines.push(
           `    actions: ${sec.actions
             .map((a) => {
-              const aRec = a as unknown as Record<string, unknown>;
               const steps = Array.isArray(a.actionSteps) ? a.actionSteps : [];
               const flow = formatActionStepFlow(steps as Array<Record<string, unknown>>);
-              const cfgSummary = formatWebPageActionConfigSummary(aRec);
+              const cfgSummary = formatWebPageActionConfigSummary(a);
               const descPart = a.description ? `, desc=${JSON.stringify(a.description)}` : "";
-              const actionExtras = formatExtraAttributes(aRec, ACTION_HANDLED_KEYS);
+              const actionExtras = formatExtraAttributes(a, ACTION_HANDLED_KEYS);
               const actionExtrasStr =
                 actionExtras.length > 0 ? `, ${actionExtras.join(", ")}` : "";
               const handlePart = includeDeterministicHandles
@@ -1050,11 +1069,11 @@ function formatLocalHookEntries(hooks: ReadonlyArray<unknown>, includeEffectTrig
         lines.push(
           `    components: ${sec.componentBindings
             .map((c) => {
-              const cRec = c as unknown as Record<string, unknown>;
-              const pm = c.propMappings as Record<string, unknown> | undefined;
+              const pmObj = asPlainObj(c.propMappings);
+              const labelBindRaw = pmObj ? getObjProp(pmObj, "labelBinding") : undefined;
               const labelBind =
-                typeof pm?.labelBinding === "string" && pm.labelBinding.trim()
-                  ? pm.labelBinding.trim()
+                typeof labelBindRaw === "string" && labelBindRaw.trim()
+                  ? labelBindRaw.trim()
                   : "";
               const rawCompLabel =
                 typeof c.label === "string" && c.label.trim() ? c.label.trim() : "";
@@ -1063,19 +1082,23 @@ function formatLocalHookEntries(hooks: ReadonlyArray<unknown>, includeEffectTrig
                 (rawCompLabel && rawCompLabel !== String(c.name || "").trim()
                   ? rawCompLabel
                   : "");
-              const pmClean = pm
+              const pmClean = pmObj
                 ? Object.fromEntries(
-                    Object.entries(pm).filter(([k]) => k !== "labelBinding" && k !== "extraProps"),
+                    Object.entries(pmObj).filter(([k]) => k !== "labelBinding" && k !== "extraProps"),
                   )
                 : undefined;
-              const pmExtra = pm?.extraProps;
-              const nestedEls = Array.isArray(cRec.elements) && cRec.elements.length > 0
-                ? `, elements=${formatCompactRecord(cRec.elements)}`
+              const pmExtra = pmObj ? getObjProp(pmObj, "extraProps") : undefined;
+              const pmExtraObj = asPlainObj(pmExtra);
+              const elementsVal = getObjProp(c, "elements");
+              const nestedEls = Array.isArray(elementsVal) && elementsVal.length > 0
+                ? `, elements=${formatCompactRecord(elementsVal)}`
                 : "";
-              const compExtras = formatExtraAttributes(cRec, COMPONENT_BINDING_HANDLED_KEYS);
+              const stackTierVal = getObjProp(c, "stackTier");
+              const interactionKindVal = getObjProp(c, "interactionKind");
+              const compExtras = formatExtraAttributes(c, COMPONENT_BINDING_HANDLED_KEYS);
               const compExtrasStr =
                 compExtras.length > 0 ? `, ${compExtras.join(", ")}` : "";
-              return `${c.componentType || c.name || "component"}(id="${c.id}"${c.name && c.name !== c.componentType ? `, name="${c.name}"` : ""}${effectiveLabel ? `, label=${effectiveLabel}` : ""}${c.variant && c.variant !== "default" ? `, variant=${c.variant}` : ""}${c.valueStateName && c.componentType !== "button" ? `, value=${c.valueStateName}` : ""}${c.disabledStateName ? `, disabled=${c.disabledStateName}` : ""}${c.loadingStateName ? `, loading=${c.loadingStateName}` : ""}${c.triggerEvent ? `, trigger=${c.triggerEvent}` : ""}${c.actionId ? `, action=${c.actionId}` : ""}${pmClean && Object.keys(pmClean).length > 0 ? `, propMappings=${formatCompactRecord(pmClean)}` : ""}${pmExtra && typeof pmExtra === "object" && Object.keys(pmExtra as Record<string, unknown>).length > 0 ? `, extraProps=${formatCompactRecord(pmExtra)}` : ""}${cRec.stackTier ? `, tier=${String(cRec.stackTier)}` : ""}${cRec.interactionKind ? `, kind=${String(cRec.interactionKind)}` : ""}${nestedEls}${compExtrasStr})`;
+              return `${c.componentType || c.name || "component"}(id="${c.id}"${c.name && c.name !== c.componentType ? `, name="${c.name}"` : ""}${effectiveLabel ? `, label=${effectiveLabel}` : ""}${c.variant && c.variant !== "default" ? `, variant=${c.variant}` : ""}${c.valueStateName && c.componentType !== "button" ? `, value=${c.valueStateName}` : ""}${c.disabledStateName ? `, disabled=${c.disabledStateName}` : ""}${c.loadingStateName ? `, loading=${c.loadingStateName}` : ""}${c.triggerEvent ? `, trigger=${c.triggerEvent}` : ""}${c.actionId ? `, action=${c.actionId}` : ""}${pmClean && Object.keys(pmClean).length > 0 ? `, propMappings=${formatCompactRecord(pmClean)}` : ""}${pmExtraObj && Object.keys(pmExtraObj).length > 0 ? `, extraProps=${formatCompactRecord(pmExtraObj)}` : ""}${stackTierVal ? `, tier=${String(stackTierVal)}` : ""}${interactionKindVal ? `, kind=${String(interactionKindVal)}` : ""}${nestedEls}${compExtrasStr})`;
             })
             .join(", ")}`,
         );
@@ -1129,7 +1152,7 @@ function formatAuthNode(ctx: NodeFormatContext): void {
     const epExtras =
       ep && typeof ep === "object"
         ? formatExtraAttributes(
-            ep as unknown as Record<string, unknown>,
+            ep,
             new Set([
               "enabled",
               "requireVerification",
@@ -1144,10 +1167,7 @@ function formatAuthNode(ctx: NodeFormatContext): void {
     const oauthList = (data.providers.oauth || [])
       .map((o) => {
         if (!o || !o.provider) return "";
-        const oExtras = formatExtraAttributes(
-          o as unknown as Record<string, unknown>,
-          new Set(["provider"]),
-        );
+        const oExtras = formatExtraAttributes(o, new Set(["provider"]));
         return oExtras.length > 0 ? `${o.provider}(${oExtras.join(", ")})` : o.provider;
       })
       .filter(Boolean);
@@ -1155,7 +1175,7 @@ function formatAuthNode(ctx: NodeFormatContext): void {
       ? `{enabled:${Boolean(ep.enabled)},requireVerification:${Boolean(ep.requireVerification)},minLength:${ep.minLength ?? 8},upper:${Boolean(ep.requireUppercase)},num:${Boolean(ep.requireNumbers)},special:${Boolean(ep.requireSpecialChars)}${ep.rateLimit ? `,rateLimit:${serializeObj(ep.rateLimit)}` : ""}${epExtras.length > 0 ? `,${epExtras.join(",")}` : ""}}`
       : "default";
     const provExtraAttrs = formatExtraAttributes(
-      data.providers as unknown as Record<string, unknown>,
+      data.providers,
       new Set(["emailPassword", "oauth", "magicLink", "passkey", "accountLinking"]),
     );
     const provExtraSuffix =
@@ -1189,7 +1209,7 @@ function formatAuthNode(ctx: NodeFormatContext): void {
               ? `db:${h.phase || "after"}:${h.model || "user"}.${h.operation || "create"}`
               : `endpoint:${h.phase || "after"}:${h.event || "/sign-up"}`;
           const hookExtras = formatExtraAttributes(
-            h as unknown as Record<string, unknown>,
+            h,
             new Set(["hookType", "phase", "model", "operation", "event", "enabled"]),
           );
           const extraStr = hookExtras.length > 0 ? `, ${hookExtras.join(", ")}` : "";
@@ -1265,10 +1285,7 @@ function formatHookNode(ctx: NodeFormatContext): void {
               .join(" -> ")}]`
           : "";
       const hookExtras = !isTopology
-        ? formatExtraAttributes(
-            h as unknown as Record<string, unknown>,
-            HOOK_ITEM_HANDLED_KEYS,
-          )
+        ? formatExtraAttributes(h, HOOK_ITEM_HANDLED_KEYS)
         : [];
       const extrasSuffix = hookExtras.length > 0 ? `, ${hookExtras.join(", ")}` : "";
       return `${hName}:${hType}(id="${hId}", mode=${shareMode}${h.valueType ? `, valueType="${h.valueType}"` : ""}${stepFlow}${handles}${extrasSuffix})`;
@@ -1352,27 +1369,33 @@ const PIPELINE_STEP_LANGGRAPH_HANDLED_KEYS = new Set([
   "langGraphTrackTokenUsage",
 ]);
 
-function summarizeEndpointFieldSchemas(ep: CanvasNodeDataRecord | Record<string, unknown>): string {
+function summarizeEndpointFieldSchemas(ep: object): string {
   const sections: string[] = [];
   const formatFieldList = (label: string, arr: unknown) => {
     if (!Array.isArray(arr) || arr.length === 0) return;
     let hasRichMeta = false;
     const formatted = arr
       .map((item) => {
-        if (!item || typeof item !== "object") return "";
-        const rec = item as Record<string, unknown>;
-        const name = String(rec.name || rec.id || "").trim();
+        const rec = asPlainObj(item);
+        if (!rec) return "";
+        const rawName = getObjProp(rec, "name");
+        const rawId = getObjProp(rec, "id");
+        const name = String(rawName || rawId || "").trim();
         if (!name) return "";
-        const typeStr = typeof rec.type === "string" && rec.type ? rec.type : "";
-        const isArr = Boolean(rec.isArray) && !typeStr.endsWith("[]");
-        const reqFlag = rec.required === false ? "?" : rec.required === true ? "!" : "";
+        const rawType = getObjProp(rec, "type");
+        const typeStr = typeof rawType === "string" && rawType ? rawType : "";
+        const rawIsArray = getObjProp(rec, "isArray");
+        const isArr = Boolean(rawIsArray) && !typeStr.endsWith("[]");
+        const rawRequired = getObjProp(rec, "required");
+        const reqFlag = rawRequired === false ? "?" : rawRequired === true ? "!" : "";
+        const rawDefault = getObjProp(rec, "defaultValue");
         const defVal =
-          rec.defaultValue !== undefined ? `=${JSON.stringify(rec.defaultValue)}` : "";
+          rawDefault !== undefined ? `=${JSON.stringify(rawDefault)}` : "";
         const extraPairs = formatExtraAttributes(
           rec,
           new Set(["id", "name", "type", "required", "isArray", "defaultValue"]),
         );
-        if (typeStr || rec.required !== undefined || rec.isArray !== undefined || defVal || extraPairs.length > 0) {
+        if (typeStr || rawRequired !== undefined || rawIsArray !== undefined || defVal || extraPairs.length > 0) {
           hasRichMeta = true;
         }
         const metaStr = extraPairs.length > 0 ? `{${extraPairs.join(",")}}` : "";
@@ -1383,18 +1406,20 @@ function summarizeEndpointFieldSchemas(ep: CanvasNodeDataRecord | Record<string,
       sections.push(`${label}=[${formatted.join(", ")}]`);
     }
   };
-  formatFieldList("params", ep.pathParams);
-  formatFieldList("query", ep.queryParams);
-  formatFieldList("headers", ep.headers);
-  const reqBody = ep.requestBody as { fields?: unknown; rawJson?: unknown } | undefined;
-  formatFieldList("body", reqBody?.fields);
-  if (typeof reqBody?.rawJson === "string" && reqBody.rawJson.trim()) {
-    sections.push(`bodyJson=${reqBody.rawJson.trim()}`);
+  formatFieldList("params", getObjProp(ep, "pathParams"));
+  formatFieldList("query", getObjProp(ep, "queryParams"));
+  formatFieldList("headers", getObjProp(ep, "headers"));
+  const reqBody = asPlainObj(getObjProp(ep, "requestBody"));
+  formatFieldList("body", reqBody ? getObjProp(reqBody, "fields") : undefined);
+  const reqRawJson = reqBody ? getObjProp(reqBody, "rawJson") : undefined;
+  if (typeof reqRawJson === "string" && reqRawJson.trim()) {
+    sections.push(`bodyJson=${reqRawJson.trim()}`);
   }
-  const resBody = ep.responseBody as { fields?: unknown; rawJson?: unknown } | undefined;
-  formatFieldList("response", resBody?.fields ?? ep.responseFields);
-  if (typeof resBody?.rawJson === "string" && resBody.rawJson.trim()) {
-    sections.push(`responseJson=${resBody.rawJson.trim()}`);
+  const resBody = asPlainObj(getObjProp(ep, "responseBody"));
+  formatFieldList("response", (resBody ? getObjProp(resBody, "fields") : undefined) ?? getObjProp(ep, "responseFields"));
+  const resRawJson = resBody ? getObjProp(resBody, "rawJson") : undefined;
+  if (typeof resRawJson === "string" && resRawJson.trim()) {
+    sections.push(`responseJson=${resRawJson.trim()}`);
   }
   return sections.length > 0 ? `, fieldSchemas={${sections.join("; ")}}` : "";
 }
@@ -1402,7 +1427,6 @@ function summarizeEndpointFieldSchemas(ep: CanvasNodeDataRecord | Record<string,
 function formatStepDetailsSummary(steps: PipelineStepDraft[]): string {
   const details = steps
     .map((s) => {
-      const sRec = s as unknown as Record<string, unknown>;
       const bindings = Array.isArray(s.inputBindings)
         ? s.inputBindings
             .map((b) => {
@@ -1423,9 +1447,9 @@ function formatStepDetailsSummary(steps: PipelineStepDraft[]): string {
           ? PIPELINE_STEP_LANGGRAPH_HANDLED_KEYS
           : PIPELINE_STEP_CORE_HANDLED_KEYS;
       const stepExtras = formatExtraAttributes(
-        sRec,
+        s,
         handledKeys,
-        sRec.enabled === true ? new Set(["enabled"]) : undefined,
+        s.enabled === true ? new Set(["enabled"]) : undefined,
       );
       const extrasSuffix = stepExtras.length > 0 ? `[${stepExtras.join(",")}]` : "";
       return `${s.id || ""}:${s.type}${s.outputVariable ? `->${s.outputVariable}` : ""}${bindings ? `(${bindings})` : ""}${extrasSuffix}`;
@@ -1646,15 +1670,15 @@ function formatServiceNode(ctx: NodeFormatContext): void {
               : "";
           const extraEpAttrs = !isTopology
             ? formatExtraAttributes(
-                ep as unknown as Record<string, unknown>,
+                ep,
                 ENDPOINT_HANDLED_KEYS,
-                (ep as { route?: string }).route === ep.name ? new Set(["route"]) : undefined,
+                getObjProp(ep, "route") === ep.name ? new Set(["route"]) : undefined,
               )
             : [];
           const extraEpSuffix =
             extraEpAttrs.length > 0 ? `, ${extraEpAttrs.join(", ")}` : "";
           const fieldSchemasSuffix = !isTopology
-            ? summarizeEndpointFieldSchemas(ep as unknown as Record<string, unknown>)
+            ? summarizeEndpointFieldSchemas(ep)
             : "";
           return isTopology
             ? `${ep.type} ${ep.name}(id="${ep.id}", steps=${steps.length}${unmappedSuffix}${stepErrorsSuffix})`
@@ -1679,7 +1703,7 @@ function formatServiceNode(ctx: NodeFormatContext): void {
           }
           const errSuffix = evIssues.length > 0 ? `, errors=[${evIssues.join(" | ")}]` : "";
           const evExtras = !isTopology
-            ? formatExtraAttributes(ev as unknown as Record<string, unknown>, EVENT_HANDLED_KEYS)
+            ? formatExtraAttributes(ev, EVENT_HANDLED_KEYS)
             : [];
           const evExtrasSuffix = evExtras.length > 0 ? `, ${evExtras.join(", ")}` : "";
           return `${ev.variant || "event"}:${ev.name}(id="${ev.id}"${evExtrasSuffix}${errSuffix})`;
@@ -1723,13 +1747,12 @@ function formatEntityNode(ctx: NodeFormatContext): void {
       } else if (c.isForeignKey) {
         tags.push("FK");
       }
-      const cRec = c as unknown as Record<string, unknown>;
       const colExtras =
         !isTopology && !collapseCrudOps
           ? formatExtraAttributes(
-              cRec,
+              c,
               COLUMN_HANDLED_KEYS,
-              cRec.nullable === true ? new Set(["nullable"]) : undefined,
+              getObjProp(c, "nullable") === true ? new Set(["nullable"]) : undefined,
             )
           : [];
       return `${c.name}:${c.type}${tags.length > 0 ? `(${tags.join(",")})` : ""}${colExtras.length > 0 ? `{${colExtras.join(",")}}` : ""}`;
@@ -1739,7 +1762,7 @@ function formatEntityNode(ctx: NodeFormatContext): void {
     .map((i) => {
       const iExtras =
         !isTopology && !collapseCrudOps
-          ? formatExtraAttributes(i as unknown as Record<string, unknown>, INDEX_HANDLED_KEYS)
+          ? formatExtraAttributes(i, INDEX_HANDLED_KEYS)
           : [];
       const parts = [i.columns || "", i.isUnique ? "unique" : "", ...iExtras].filter(Boolean);
       return `${i.name || "idx"}(${parts.join(",")})`;
@@ -1795,23 +1818,36 @@ function formatEntityNode(ctx: NodeFormatContext): void {
       : `  [SchemaView] dbId=${data.databaseId ?? "none"}, table=${data.tableName ?? label}, dbType=${data.dbType ?? "relational"}, cols=[${colStr}]${idxStr ? `, indexes=[${idxStr}]` : collapseCrudOps ? "" : ", indexes=[]"}${opsStr}`,
   );
   if (!isTopology && Array.isArray(data.dbOperations) && data.dbOperations.length > 0) {
-    const richOps = (data.dbOperations as unknown as Array<Record<string, unknown>>)
+    const richOps = data.dbOperations
       .filter((o) => {
-        if (!o || typeof o !== "object") return false;
-        const isAuto = o.isAutoGenerated === true;
+        const oObj = asPlainObj(o);
+        if (!oObj) return false;
+        const isAuto = getObjProp(oObj, "isAutoGenerated") === true;
         if (!isAuto) return true;
-        return Boolean(o.prompt || o.pagination || o.description || o.returnType);
+        return Boolean(
+          getObjProp(oObj, "prompt") ||
+            getObjProp(oObj, "pagination") ||
+            getObjProp(oObj, "description") ||
+            getObjProp(oObj, "returnType"),
+        );
       })
       .map((o) => {
         const opHandled = new Set(
           ctx.isFullDetail ? ["name", "enabled"] : ["name", "enabled", "code"],
         );
-        const extras = formatExtraAttributes(
-          o,
-          opHandled,
-          o.enabled === true ? new Set(["enabled"]) : undefined,
+        const oObj = asPlainObj(o);
+        const enabledVal = oObj ? getObjProp(oObj, "enabled") : undefined;
+        const extras = oObj
+          ? formatExtraAttributes(
+              oObj,
+              opHandled,
+              enabledVal === true ? new Set(["enabled"]) : undefined,
+            )
+          : [];
+        const opLabel = String(
+          (oObj ? getObjProp(oObj, "name") || getObjProp(oObj, "id") : undefined) || "op",
         );
-        return `${String(o.name || o.id || "op")}${extras.length > 0 ? `(${extras.join(", ")})` : ""}`;
+        return `${opLabel}${extras.length > 0 ? `(${extras.join(", ")})` : ""}`;
       });
     if (richOps.length > 0) {
       lines.push(`  dbOpDetails: [${richOps.join("; ")}]`);
@@ -1879,9 +1915,8 @@ function formatWebSocketNode(ctx: NodeFormatContext): void {
         const stepsCount = stepsArr ? `, steps=${stepsArr.length}` : "";
         return `${itemName}(id="${itemId}", in="${meta.inHandlePrefix}${itemId}", out="${meta.outHandlePrefix}${itemId}"${action}${rooms}${stepsCount})`;
       }
-      const itemRec = item as unknown as Record<string, unknown>;
-      const psStr = formatPayloadSchemaStr(itemRec.payloadSchema);
-      const itemExtras = formatExtraAttributes(itemRec, WS_ITEM_HANDLED_KEYS);
+      const psStr = formatPayloadSchemaStr(getObjProp(item, "payloadSchema"));
+      const itemExtras = formatExtraAttributes(item, WS_ITEM_HANDLED_KEYS);
       const extrasStr = itemExtras.length > 0 ? `, ${itemExtras.join(", ")}` : "";
       const stepsStr =
         stepsArr && stepsArr.length > 0
@@ -1936,10 +1971,7 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
       `  plans: ${plans
         .map((p) => {
           if (isTopology) return `${p.name}(${p.price})`;
-          const pExtras = formatExtraAttributes(
-            p as unknown as Record<string, unknown>,
-            new Set(["name", "price"]),
-          );
+          const pExtras = formatExtraAttributes(p, new Set(["name", "price"]));
           return `${p.name}(${[String(p.price ?? ""), ...pExtras].filter(Boolean).join(", ")})`;
         })
         .join(", ")}; source=\`injects-plugin-out\``,
@@ -1950,10 +1982,7 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
       `  provider=${data.provider || "resend"}, templates=[${templates
         .map((t) => {
           if (isTopology) return `${t.name}(out="${getEmailTemplateOutHandle(t.id)}")`;
-          const tExtras = formatExtraAttributes(
-            t as unknown as Record<string, unknown>,
-            new Set(["name"]),
-          );
+          const tExtras = formatExtraAttributes(t, new Set(["name"]));
           return `${t.name}(${[`out="${getEmailTemplateOutHandle(t.id)}"`, ...tExtras].join(", ")})`;
         })
         .join(", ")}]; handles: target=\`email-in\`, sources=\`injects-plugin-out\`, \`email-received-out\``,
@@ -1969,14 +1998,13 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
     lines.push(
       `  storeName=${data.storeName || label}, fields=[${fields
         .map((f) => {
-          const fRec = f as unknown as Record<string, unknown>;
           if (isTopology) {
             return `${f.name}:${f.type}${f.isArray && !String(f.type || "").endsWith("[]") ? "[]" : ""}(in="${getStateStoreFieldInHandle(f.id)}", out="${getStateStoreFieldOutHandle(f.id)}"${f.customTypeId ? `, customTypeId="${f.customTypeId}"` : ""})`;
           }
           const fExtras = formatExtraAttributes(
-            fRec,
+            f,
             ctx.isFullDetail ? FIELD_FULL_HANDLED : FIELD_COMPACT_HANDLED,
-            fRec.isArray === false ? new Set(["isArray"]) : undefined,
+            getObjProp(f, "isArray") === false ? new Set(["isArray"]) : undefined,
           );
           const attrs = [
             `in="${getStateStoreFieldInHandle(f.id)}"`,
@@ -1994,10 +2022,7 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
       `  engine=${data.storageEngine || "localStorage"}, keys=[${keys
         .map((k) => {
           if (isTopology) return `${k.name}:${k.type}(id="${k.id}")`;
-          const kExtras = formatExtraAttributes(
-            k as unknown as Record<string, unknown>,
-            new Set(["id", "name", "type"]),
-          );
+          const kExtras = formatExtraAttributes(k, new Set(["id", "name", "type"]));
           return `${k.name}:${k.type}(${[`id="${k.id}"`, ...kExtras].join(", ")})`;
         })
         .join(", ")}]`,
@@ -2057,7 +2082,6 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
         ? `  scope=${data.scope ?? "global"}, types=[${typesList.map((t) => t.name).join(", ")}]`
         : `  scope=${data.scope ?? "global"}, types=[${typesList
             .map((t) => {
-              const tRec = t as unknown as Record<string, unknown>;
               const sourceTag = t.id.startsWith("type-entity-")
                 ? "entity"
                 : t.id.startsWith("type-endpoint-")
@@ -2067,11 +2091,12 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
                 ? new Set(["name", "type", "required", "isArray"])
                 : new Set(["id", "name", "type", "required", "isArray"]);
               const formatTypeField = (rawField: unknown) => {
-                const f = (rawField && typeof rawField === "object" ? rawField : {}) as Record<string, unknown>;
-                const fname = String(f.name || f.id || "field");
-                const ftype = typeof f.type === "string" && f.type ? f.type : "string";
-                const opt = f.required === false ? "?" : "";
-                const arr = f.isArray && !ftype.endsWith("[]") ? "[]" : "";
+                const f = asPlainObj(rawField) ?? {};
+                const fname = String(getObjProp(f, "name") || getObjProp(f, "id") || "field");
+                const rawFtype = getObjProp(f, "type");
+                const ftype = typeof rawFtype === "string" && rawFtype ? rawFtype : "string";
+                const opt = getObjProp(f, "required") === false ? "?" : "";
+                const arr = getObjProp(f, "isArray") && !ftype.endsWith("[]") ? "[]" : "";
                 const fExtras = formatExtraAttributes(f, fieldHandled);
                 return `${fname}${opt}:${ftype}${arr}${fExtras.length > 0 ? `{${fExtras.join(",")}}` : ""}`;
               };
@@ -2081,7 +2106,7 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
                   ? `{${t.fields.map(formatTypeField).join(", ")}}`
                   : t.kind || "interface";
               const tExtras = formatExtraAttributes(
-                tRec,
+                t,
                 new Set(["id", "name", "enumValues", "fields"]),
               );
               const metaParts = [
@@ -2135,10 +2160,7 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
       `  provider=${data.storageProvider || "s3"}, buckets=[${buckets
         .map((b) => {
           if (isTopology) return `${b.name}(out="buckets:out:${b.id}")`;
-          const bExtras = formatExtraAttributes(
-            b as unknown as Record<string, unknown>,
-            new Set(["name"]),
-          );
+          const bExtras = formatExtraAttributes(b, new Set(["name"]));
           return `${b.name}(${[`out="buckets:out:${b.id}"`, ...bExtras].join(", ")})`;
         })
         .join(", ")}]`,
@@ -2153,10 +2175,7 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
       `  topics=[${topics
         .map((t) => {
           if (isTopology) return `${t.name}(in="topics:in:${t.id}", out="topics:out:${t.id}")`;
-          const tExtras = formatExtraAttributes(
-            t as unknown as Record<string, unknown>,
-            new Set(["name"]),
-          );
+          const tExtras = formatExtraAttributes(t, new Set(["name"]));
           return `${t.name}(${[`in="topics:in:${t.id}"`, `out="topics:out:${t.id}"`, ...tExtras].join(", ")})`;
         })
         .join(", ")}]`,
@@ -2187,37 +2206,25 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
         : "checkpointer=postgres";
       const stateStr = stateChs
         .map((c) => {
-          const cExtras = formatExtraAttributes(
-            c as unknown as Record<string, unknown>,
-            new Set(["key", "type"]),
-          );
+          const cExtras = formatExtraAttributes(c, new Set(["key", "type"]));
           return `${c.key}:${c.type}${cExtras.length > 0 ? `(${cExtras.join(", ")})` : ""}`;
         })
         .join(", ");
       const inStr = inChs
         .map((c) => {
-          const cExtras = formatExtraAttributes(
-            c as unknown as Record<string, unknown>,
-            new Set(["key", "required"]),
-          );
+          const cExtras = formatExtraAttributes(c, new Set(["key", "required"]));
           return `${c.required ? `${c.key}*` : c.key}${cExtras.length > 0 ? `(${cExtras.join(", ")})` : ""}`;
         })
         .join(", ");
       const stepsStr = steps
         .map((s) => {
-          const sExtras = formatExtraAttributes(
-            s as unknown as Record<string, unknown>,
-            new Set(["id", "name", "type"]),
-          );
+          const sExtras = formatExtraAttributes(s, new Set(["id", "name", "type"]));
           return `${s.name}:${s.type}(${[`id="${s.id}"`, ...sExtras].join(", ")})`;
         })
         .join(", ");
       const edgesDetail = graphEdges
         .map((e) => {
-          const eExtras = formatExtraAttributes(
-            e as unknown as Record<string, unknown>,
-            new Set(["source", "targets"]),
-          );
+          const eExtras = formatExtraAttributes(e, new Set(["source", "targets"]));
           const tgts = (e.targets || []).map((t) => formatCompactRecord(t)).join("|");
           return `${e.source}->[${tgts}]${eExtras.length > 0 ? `(${eExtras.join(", ")})` : ""}`;
         })
@@ -2226,10 +2233,7 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
       const mwStr = mwDefs.map((m) => formatCompactRecord(m)).join(", ");
       const outStr = outChs
         .map((c) => {
-          const cExtras = formatExtraAttributes(
-            c as unknown as Record<string, unknown>,
-            new Set(["name"]),
-          );
+          const cExtras = formatExtraAttributes(c, new Set(["name"]));
           return `${c.name}(${[`out="channel-out-${c.id}"`, ...cExtras].join(", ")})`;
         })
         .join(", ");
@@ -2254,10 +2258,7 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
     const itemsStr = resourceItems
       .map((r) => {
         if (isTopology) return `${r.name || r.id || "item"}(id="${r.id || ""}")`;
-        const rExtras = formatExtraAttributes(
-          r as unknown as Record<string, unknown>,
-          new Set(["id", "name"]),
-        );
+        const rExtras = formatExtraAttributes(r, new Set(["id", "name"]));
         return `${r.name || r.id || "item"}(${[`id="${r.id || ""}"`, ...rExtras].join(", ")})`;
       })
       .join(", ");

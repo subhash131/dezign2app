@@ -314,7 +314,7 @@ describe("compileWebPageNodes Realtime WebSocket generation", () => {
             protocol: "WEBSOCKET",
             eventName: "dash.update",
             // Residual fields from when it was previously WebRTC
-            mediaMode: "audio-video" as any,
+            mediaMode: "audio-video",
             enableMic: true,
             enableCamera: true,
             sourceServiceNodeId: "node-service-dash",

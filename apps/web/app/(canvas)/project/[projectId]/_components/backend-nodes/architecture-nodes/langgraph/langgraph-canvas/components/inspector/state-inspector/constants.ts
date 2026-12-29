@@ -1567,7 +1567,22 @@ export function getActionsForReducer(
  * followed by Service Types, Database Entity Types, and external Package Types (e.g. @workspace/langgraph-agent).
  */
 export function getAvailableCustomTypes(
-  nodes: Array<{ type?: string; data?: any; id?: string }>,
+  nodes: Array<{
+    type?: string;
+    data?: {
+      types?: CustomTypeItem[];
+      isServiceEndpointSchemas?: boolean;
+      sourceServiceId?: string;
+      isEntitySchemas?: boolean;
+      label?: string;
+      isPackageNode?: boolean;
+      packageSources?: unknown[];
+      isExtended?: boolean;
+      packageName?: string;
+      sourceEntityId?: string;
+    };
+    id?: string;
+  }>,
 ): CustomTypeItem[] {
   const userTypes: CustomTypeItem[] = [];
   const serviceTypes: CustomTypeItem[] = [];

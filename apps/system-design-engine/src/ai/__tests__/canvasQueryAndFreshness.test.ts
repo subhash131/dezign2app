@@ -1,15 +1,70 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import type {
+  BackendNodeData,
+  CanvasEntityNodeData,
+  PageUnmountCleanupConfig,
+  PipelineStep,
+  RawEdgeRecord,
+  RawEndpointRecord,
+  RawNodeRecord,
+} from "@workspace/canvas";
 import type { SupportedChatModel } from "../llmFactory";
-import { GraphAnnotation } from "../state";
+import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../state";
 import { ensureFreshCanvasSnapshot } from "../canvasFreshness";
 import {
   formatCanvasState,
   formatSnapshotCanvasState,
   formatSnapshotTopologyState,
+  type CanvasNodeDataRecord,
   type FetchedCanvasElements,
+  type FetchedCanvasNode,
 } from "../utils";
+
+function makeTestState(
+  overrides: Partial<typeof GraphAnnotation.State> = {},
+): typeof GraphAnnotation.State {
+  return {
+    messages: [],
+    projectId: "",
+    convexUrl: "",
+    token: "",
+    viewportCenter: { x: 0, y: 0 },
+    intent: "CHAT",
+    canvasStateContext: "",
+    canvasSnapshot: null,
+    canvasRevision: undefined,
+    webPageSliceCache: {},
+    referencedEntities: [],
+    phase: 1,
+    priorPhasesContext: "",
+    toolCallCount: 0,
+    requirements: DEFAULT_REQUIREMENTS,
+    implementationPlan: DEFAULT_PLAN,
+    planDecision: "not_applicable",
+    directCanvasEdit: false,
+    directEditDomains: [],
+    directEditPlan: [],
+    activeBuilder: "",
+    specialistQueue: [],
+    activeSpecialistTask: null,
+    architectAction: "idle",
+    architectDispatchCount: 0,
+    completedSpecialistSteps: [],
+    verifyRetries: 0,
+    lastVerifyToolCallCount: 0,
+    verificationResult: {
+      passed: false,
+      canRetry: false,
+      missingItems: [],
+      auditWarnings: [],
+      summary: "",
+    },
+    ...overrides,
+  };
+}
 import { createAgentNodes } from "../agent/nodes";
 import { afterTools, routeAfterChat } from "../agent/router";
 import {
@@ -303,12 +358,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
   it("queries nodes, gets deep node details, and traverses N-hop neighbors from fresh state", async () => {
     const snapshot = buildRichSnapshot();
-    const state = {
-      projectId: "",
-      convexUrl: "",
+    const state = makeTestState({
       canvasSnapshot: snapshot,
       canvasRevision: 1,
-    } as unknown as typeof GraphAnnotation.State;
+    });
     const cfg = { configurable: { state } };
 
     const queried = await queryCanvasNodesTool.invoke(
@@ -381,14 +434,13 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
     const { architectOrchestrator } = createAgentNodes(stubLlm);
     const largeToolPayload = "X".repeat(1500);
-    const baseState = {
-      projectId: "",
-      convexUrl: "",
+    const baseState = makeTestState({
       canvasSnapshot: snapshot,
       canvasRevision: 3,
       canvasStateContext: formatSnapshotCanvasState(snapshot),
       implementationPlan: {
-        status: "approved" as const,
+        ...DEFAULT_PLAN,
+        status: "approved",
         content:
           "### Design: Chat\n#### 4. Feature Implementation Roadmap\n- [ ] **Feature 1: Send Message** — WebPage -> POST /messages -> DB\n- [ ] **Feature 2: Search** — Vector search",
       },
@@ -397,7 +449,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
         new AIMessage({ content: "", tool_calls: [{ id: "tc1", name: "upsert_web_page", args: {} }] }),
         new ToolMessage({ tool_call_id: "tc1", name: "upsert_web_page", content: largeToolPayload }),
       ],
-    } as unknown as typeof GraphAnnotation.State;
+    });
 
     await architectOrchestrator(baseState, {});
     const sent = capturedMessages[0]!;
@@ -439,19 +491,18 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
     const { websocketAgent, webrtcAgent } = createAgentNodes(stubLlm);
     const priorSpecialistBlob = "PRIOR_SPECIALIST_TOOL_BLOB_".repeat(400);
-    const state = {
-      projectId: "",
-      convexUrl: "",
+    const state = makeTestState({
       canvasSnapshot: snapshot,
       canvasRevision: 4,
       canvasStateContext: formatSnapshotCanvasState(snapshot),
       implementationPlan: {
-        status: "approved" as const,
+        ...DEFAULT_PLAN,
+        status: "approved",
         content:
           "### Design: Chat\n#### 4. Feature Implementation Roadmap\n- [ ] **Feature 1: Send Message** — WebPage -> WebSocket -> POST /messages",
       },
       activeSpecialistTask: {
-        specialist: "websocket" as const,
+        specialist: "websocket",
         instruction: "Configure WebSocket chat.send listener and emitter",
       },
       messages: [
@@ -463,7 +514,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
         new ToolMessage({ tool_call_id: "tc_prev_1", name: "design_web_app_and_pages", content: priorSpecialistBlob }),
         new AIMessage("WebApp and pages created."),
       ],
-    } as unknown as typeof GraphAnnotation.State;
+    });
 
     await websocketAgent(state, {});
     const sentWs = capturedMessages[0]!;
@@ -485,13 +536,13 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(wsChars).toBeLessThan(12000);
 
     await webrtcAgent(
-      {
+      makeTestState({
         ...state,
         activeSpecialistTask: {
-          specialist: "webrtc" as const,
+          specialist: "webrtc",
           instruction: "Configure WebRTC SFU room signaling",
         },
-      } as unknown as typeof GraphAnnotation.State,
+      }),
       {},
     );
     const sentRtc = capturedMessages[1]!;
@@ -531,13 +582,12 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     const { authAgent } = createAgentNodes(stubLlm);
     const priorBlob = "UNRELATED_TOOL_OUTPUT_".repeat(300);
     await authAgent(
-      {
-        projectId: "",
-        convexUrl: "",
+      makeTestState({
         canvasSnapshot: snapshot,
         canvasRevision: 5,
         canvasStateContext: formatSnapshotCanvasState(snapshot),
         implementationPlan: {
+          ...DEFAULT_PLAN,
           status: "approved",
           content: "### Design: Chat\n- [ ] **Feature 1: Auth** — BetterAuth + WebApp",
         },
@@ -551,7 +601,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
           new ToolMessage({ tool_call_id: "tc0", name: "upsert_service", content: priorBlob }),
           new AIMessage("Service updated."),
         ],
-      } as unknown as typeof GraphAnnotation.State,
+      }),
       {},
     );
 
@@ -591,15 +641,14 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     const hugeToolResult = "LARGE_REFLECT_TOOL_PAYLOAD_".repeat(500);
 
     const directResult = await reflectAgent(
-      {
-        projectId: "",
-        convexUrl: "",
+      makeTestState({
         canvasSnapshot: snapshot,
         canvasRevision: 5,
         canvasStateContext: formatSnapshotCanvasState(snapshot),
         directCanvasEdit: true,
         directEditDomains: ["websocket"],
         implementationPlan: {
+          ...DEFAULT_PLAN,
           status: "approved",
           content: "UNIQUE_PLAN_MARKER_DO_NOT_DUPLICATE",
         },
@@ -615,7 +664,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
             content: hugeToolResult,
           }),
         ],
-      } as unknown as typeof GraphAnnotation.State,
+      }),
       {},
     );
 
@@ -630,7 +679,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect((directResult.messages[0] as { name?: string })?.name).toBe("reflectAgent");
 
     // Also verify non-direct-edit mode does not duplicate Approved Implementation Plan
-    const cleanSnapshot = {
+    const cleanSnapshot: FetchedCanvasElements = {
       rawNodes: [
         {
           nodeId: "svc-1",
@@ -646,14 +695,13 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       testCases: [],
     };
     await reflectAgent(
-      {
-        projectId: "",
-        convexUrl: "",
+      makeTestState({
         canvasSnapshot: cleanSnapshot,
         canvasRevision: 5,
         canvasStateContext: formatSnapshotCanvasState(cleanSnapshot),
         directCanvasEdit: false,
         implementationPlan: {
+          ...DEFAULT_PLAN,
           status: "approved",
           content: "UNIQUE_PLAN_MARKER_DO_NOT_DUPLICATE",
         },
@@ -669,7 +717,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
             content: JSON.stringify({ ok: true }),
           }),
         ],
-      } as unknown as typeof GraphAnnotation.State,
+      }),
       {},
     );
 
@@ -725,14 +773,12 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
     // 1. chatAgent calls traverse_canvas_graph -> routes to tools -> loops back to chatAgent
     const queryRes = await chatAgent(
-      {
-        projectId: "",
-        convexUrl: "",
+      makeTestState({
         canvasSnapshot: snapshot,
         canvasRevision: 1,
         canvasStateContext: formatSnapshotCanvasState(snapshot),
         messages: [new HumanMessage("inspect /chat sections and fix /login")],
-      } as unknown as typeof GraphAnnotation.State,
+      }),
       {},
     );
     expect(boundToolNames).toEqual(
@@ -747,35 +793,37 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     );
     expect(queryRes.activeBuilder).toBe("chatAgent");
     expect(
-      routeAfterChat({
-        messages: queryRes.messages,
-        activeBuilder: queryRes.activeBuilder,
-      } as unknown as typeof GraphAnnotation.State),
+      routeAfterChat(
+        makeTestState({
+          messages: queryRes.messages ?? [],
+          activeBuilder: queryRes.activeBuilder ?? "",
+        }),
+      ),
     ).toBe("tools");
     expect(
-      afterTools({
-        activeBuilder: queryRes.activeBuilder,
-      } as unknown as typeof GraphAnnotation.State),
+      afterTools(
+        makeTestState({
+          activeBuilder: queryRes.activeBuilder ?? "",
+        }),
+      ),
     ).toBe("chatAgent");
 
     // 2. chatAgent delegates to specialist subagents -> routes cleanly to canvasAgent
     const delegateRes = await chatAgent(
-      {
-        projectId: "",
-        convexUrl: "",
+      makeTestState({
         canvasSnapshot: snapshot,
         canvasRevision: 1,
         canvasStateContext: formatSnapshotCanvasState(snapshot),
         messages: [
           new HumanMessage("inspect /chat sections and fix /login"),
-          ...queryRes.messages,
+          ...(queryRes.messages ?? []),
           new ToolMessage({
             tool_call_id: "tc_chat_1",
             name: "traverse_canvas_graph",
             content: "### WEBPAGE SECTION TRAVERSAL",
           }),
         ],
-      } as unknown as typeof GraphAnnotation.State,
+      }),
       {},
     );
     expect(delegateRes.messages).toEqual([]);
@@ -784,11 +832,13 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(delegateRes.activeBuilder).toBe("canvasAgent");
     expect(delegateRes.activeSpecialistTask?.instruction).toContain("Add login inputs");
     expect(
-      routeAfterChat({
-        messages: [],
-        directCanvasEdit: delegateRes.directCanvasEdit,
-        activeBuilder: delegateRes.activeBuilder,
-      } as unknown as typeof GraphAnnotation.State),
+      routeAfterChat(
+        makeTestState({
+          messages: [],
+          directCanvasEdit: delegateRes.directCanvasEdit ?? false,
+          activeBuilder: delegateRes.activeBuilder ?? "",
+        }),
+      ),
     ).toBe("canvasAgent");
   });
 
@@ -801,12 +851,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     };
     const cfg = {
       configurable: {
-        state: {
-          projectId: "",
-          convexUrl: "",
+        state: makeTestState({
           canvasSnapshot: snapshot,
           canvasRevision: 1,
-        } as unknown as typeof GraphAnnotation.State,
+        }),
       },
     };
 
@@ -883,12 +931,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
     const cfg = {
       configurable: {
-        state: {
-          projectId: "",
-          convexUrl: "",
+        state: makeTestState({
           canvasSnapshot: snapshot,
           canvasRevision: 1,
-        } as unknown as typeof GraphAnnotation.State,
+        }),
       },
     };
     const pageDetails = await getNodeDetailsTool.invoke(
@@ -1052,12 +1098,13 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     });
 
     // Unhydrated targeted snapshot (no inline sections/hooks/actions in rawNodes)
-    const unhydratedSnapshot = {
+    const unhydratedSnapshot: FetchedCanvasElements = {
       rawNodes: [
         {
           id: "page-login",
           nodeId: "page-login",
           type: "webPage",
+          position: { x: 0, y: 0 },
           data: { route: "/login", label: "/login", accessType: "public" },
         },
       ],
@@ -1069,12 +1116,12 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     };
     const cfg = {
       configurable: {
-        state: {
+        state: makeTestState({
           projectId: "proj-1",
           convexUrl: "https://mock.convex.cloud",
           canvasSnapshot: unhydratedSnapshot,
           canvasRevision: 1,
-        } as unknown as typeof GraphAnnotation.State,
+        }),
       },
     };
 
@@ -1142,12 +1189,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     };
     const cfg = {
       configurable: {
-        state: {
-          projectId: "",
-          convexUrl: "",
+        state: makeTestState({
           canvasSnapshot: snapshot,
           canvasRevision: 1,
-        } as unknown as typeof GraphAnnotation.State,
+        }),
       },
     };
 
@@ -1196,12 +1241,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
     const cfg = {
       configurable: {
-        state: {
-          projectId: "",
-          convexUrl: "",
+        state: makeTestState({
           canvasSnapshot: snapshot,
           canvasRevision: 1,
-        } as unknown as typeof GraphAnnotation.State,
+        }),
       },
     };
 
@@ -1243,12 +1286,12 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       { nodeIds: ["page-chat"], includeConnectedEdges: false },
       {
         configurable: {
-          state: {
+          state: makeTestState({
             projectId: "proj-1",
             convexUrl: "https://mock.convex.cloud",
             canvasSnapshot: snapshot,
             canvasRevision: 1,
-          } as unknown as typeof GraphAnnotation.State,
+          }),
         },
       },
     );
@@ -1370,12 +1413,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
     const cfg = {
       configurable: {
-        state: {
-          projectId: "",
-          convexUrl: "",
+        state: makeTestState({
           canvasSnapshot: brokenSnapshot,
           canvasRevision: 1,
-        } as unknown as typeof GraphAnnotation.State,
+        }),
       },
     };
 
@@ -1422,18 +1463,14 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(actionsOut).toContain('request body field "ghostBodyField"');
 
     // 4. MCP registerEngineTools registers audit_canvas_errors automatically
-    const registeredMcpNames: string[] = [];
-    const fakeMcpServer = {
-      registerTool(name: string) {
-        registeredMcpNames.push(name);
-      },
-    } as unknown as Parameters<typeof registerEngineTools>[0];
+    const fakeMcpServer = new McpServer({ name: "test-engine", version: "1.0.0" });
+    const registeredNames = new Set<string>();
     registerEngineTools(fakeMcpServer, {
       resolveProjectId: () => "proj-1",
       requireBoundProject: false,
-      registeredNames: new Set<string>(),
+      registeredNames,
     });
-    expect(registeredMcpNames).toContain("audit_canvas_errors");
+    expect(registeredNames.has("audit_canvas_errors")).toBe(true);
   });
 
   it("attributes AuthNode email-auth errors to AuthNode and reports missing Auth redirect routes", async () => {
@@ -1484,12 +1521,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
     const cfg = {
       configurable: {
-        state: {
-          projectId: "",
-          convexUrl: "",
+        state: makeTestState({
           canvasSnapshot: authSnapshot,
           canvasRevision: 1,
-        } as unknown as typeof GraphAnnotation.State,
+        }),
       },
     };
 
@@ -1522,7 +1557,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     const webAppId = "webapp-910bb553-9dcc-4e85-8656-26fdcd10df27";
     const emailId = "email-eb90e892-912c-4f8d-aef4-9820b52fb6a2";
     const typesId = "types-entity-schemas";
-    const entityDefs = [
+    const entityDefs: Array<RawNodeRecord & { nodeId: string; position: { x: number; y: number }; data: BackendNodeData }> = [
       "user",
       "session",
       "account",
@@ -1534,13 +1569,13 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       "rateLimit",
     ].map((tbl, idx) => ({
       nodeId: `entity-${idx + 1}-0000-4000-8000-00000000000${idx + 1}`,
-      type: "entity",
+      type: "entity" as const,
       position: { x: 560, y: 100 + idx * 200 },
       data: {
         label: tbl,
         tableName: tbl,
         databaseId: dbId,
-        dbType: "relational",
+        dbType: "relational" as const,
         columns: [
           { name: "id", type: "UUID", isPrimaryKey: true },
           { name: "name", type: "TEXT" },
@@ -1552,27 +1587,29 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       },
     }));
 
-    const denseNodes = [
+    const webAppDenseData: BackendNodeData = {
+      label: "My Web App",
+      port: "3000",
+      appSlug: "my-web-app",
+      authNodeId: authId,
+      envVars: [
+        { id: "v1", name: "PORT", description: "Web app port" },
+        { id: "v2", name: "NEXT_PUBLIC_APP_URL", description: "Canonical URL" },
+        { id: "v3", name: "BETTER_AUTH_URL", description: "Auth URL" },
+      ],
+      zones: [
+        { id: "public", handleId: "public-in", name: "Public", accessType: "public", protectionMode: "middleware" },
+        { id: "private", handleId: "private-in", name: "Private", accessType: "protected", protectionMode: "middleware" },
+      ],
+    };
+    Object.assign(webAppDenseData, { authMode: "better_auth" });
+
+    const denseNodes: Array<RawNodeRecord & { nodeId: string; position: { x: number; y: number }; data: BackendNodeData }> = [
       {
         nodeId: webAppId,
         type: "webApp",
         position: { x: 1614, y: 60 },
-        data: {
-          label: "My Web App",
-          port: "3000",
-          appSlug: "my-web-app",
-          authNodeId: authId,
-          authMode: "better_auth",
-          envVars: [
-            { id: "v1", name: "PORT", description: "Web app port" },
-            { id: "v2", name: "NEXT_PUBLIC_APP_URL", description: "Canonical URL" },
-            { id: "v3", name: "BETTER_AUTH_URL", description: "Auth URL" },
-          ],
-          zones: [
-            { id: "public", handleId: "public-in", name: "Public", accessType: "public", protectionMode: "middleware" },
-            { id: "private", handleId: "private-in", name: "Private", accessType: "protected", protectionMode: "middleware" },
-          ],
-        },
+        data: webAppDenseData,
       },
       {
         nodeId: dbId,
@@ -1591,7 +1628,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
           databaseId: dbId,
           plugins: ["bearer", "jwt", "organization"],
           tableMappings: Object.fromEntries(
-            entityDefs.map((e) => [`${e.data.tableName}EntityId`, e.nodeId]),
+            entityDefs.map((e) => [`${String(e.data.tableName ?? "")}EntityId`, e.nodeId]),
           ),
           redirects: {
             signInPageUrl: "/signin",
@@ -1604,7 +1641,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
         nodeId: emailId,
         type: "email",
         position: { x: 610, y: 60 },
-        data: { label: "Email", provider: "resend", templates: [{ id: "tpl-welcome", name: "welcome" }] },
+        data: { label: "Email", provider: "resend", templates: [{ id: "tpl-welcome", name: "welcome", subject: "Welcome" }] },
       },
       {
         nodeId: "page-login-0001",
@@ -1642,12 +1679,12 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
       ...entityDefs,
     ];
 
-    const denseEdges = [
+    const denseEdges: Array<RawEdgeRecord & { edgeId: string }> = [
       ...entityDefs.map((e, i) => ({
         edgeId: `edge-db-ent-${i}`,
         source: dbId,
         target: e.nodeId,
-        type: "database-connection",
+        type: "database-connection" as const,
         sourceHandle: "database-source",
         targetHandle: "database-entity-target",
       })),
@@ -1655,7 +1692,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
         edgeId: `edge-entity-types-${e.nodeId}-${typesId}`,
         source: e.nodeId,
         target: typesId,
-        type: "type-reference",
+        type: "type-reference" as const,
         sourceHandle: "default",
         targetHandle: "types-in",
       })),
@@ -1829,8 +1866,8 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     // 4. System overview preserves all details in compact form & filters by query
     const { generateSystemOverview } = await import("../../graph/engine");
     const fullOverview = generateSystemOverview({
-      nodes: denseNodes.map((n) => ({ nodeId: n.nodeId, type: n.type as never, data: n.data as never })),
-      edges: denseEdges.map((e) => ({ ...e, type: e.type as never })),
+      nodes: denseNodes,
+      edges: denseEdges,
       endpoints: [],
       events: [],
       testCases: [],
@@ -1841,8 +1878,8 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
     const scopedOverview = generateSystemOverview(
       {
-        nodes: denseNodes.map((n) => ({ nodeId: n.nodeId, type: n.type as never, data: n.data as never })),
-        edges: denseEdges.map((e) => ({ ...e, type: e.type as never })),
+        nodes: denseNodes,
+        edges: denseEdges,
         endpoints: [],
         events: [],
         testCases: [],
@@ -1856,12 +1893,8 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     // 5. Subgraph serialization (traverse_architecture_graph / search_architecture_nodes) groups connections & preserves full details
     const { buildGraph, serializeSubgraph } = await import("../../graph/engine");
     const rawElements = {
-      nodes: denseNodes.map((n) => ({
-        nodeId: n.nodeId,
-        type: n.type as never,
-        data: n.data as never,
-      })),
-      edges: denseEdges.map((e) => ({ ...e, type: e.type as never })),
+      nodes: denseNodes,
+      edges: denseEdges,
       endpoints: [],
       events: [],
       testCases: [],
@@ -2014,12 +2047,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
     const cfg = {
       configurable: {
-        state: {
-          projectId: "",
-          convexUrl: "",
+        state: makeTestState({
           canvasSnapshot: fullSnapshot,
           canvasRevision: 1,
-        } as unknown as typeof GraphAnnotation.State,
+        }),
       },
     };
 
@@ -2105,12 +2136,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
         { nodeIds: ["svc-conv"] },
         {
           configurable: {
-            state: {
-              projectId: "",
-              convexUrl: "",
+            state: makeTestState({
               canvasSnapshot: brokenSnapshot,
               canvasRevision: 2,
-            } as unknown as typeof GraphAnnotation.State,
+            }),
           },
         },
       ),
@@ -2127,19 +2156,42 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     const { inspectCanvasGraphTool } = await import("../tools/nodes");
     const { buildGraph, serializeSubgraph, extractEndpointSummaries } = await import("../../graph/engine");
 
+    const epFuture: RawEndpointRecord & Record<string, unknown> = {
+      id: "ep-future",
+      nodeId: "svc-future",
+      name: "/api/future",
+      type: "POST",
+      requiredRoles: ["admin"],
+      pipelineSteps: [
+        (() => {
+          const step: PipelineStep = {
+            id: "step-custom-pipe",
+            name: "Custom Step",
+            type: "return_response",
+          };
+          Object.assign(step, { retryBudget: 3 });
+          return step;
+        })(),
+      ],
+    };
+    Object.assign(epFuture, { cachePolicy: { ttlSeconds: 300 } });
+
     const futureSnapshot: FetchedCanvasElements = {
       rawNodes: [
         {
           nodeId: "svc-future",
           type: "service",
           position: { x: 0, y: 0 },
-          data: {
-            label: "Future Service",
-            port: "4000",
-            techStack: "fastify" as never,
-            customRateLimit: { max: 100, windowMs: 60000 },
-            futureFlag: true,
-          },
+          data: (() => {
+            const d: CanvasNodeDataRecord = {
+              label: "Future Service",
+              port: "4000",
+              customRateLimit: { max: 100, windowMs: 60000 },
+              futureFlag: true,
+            };
+            Object.assign(d, { techStack: "fastify" });
+            return d;
+          })(),
         },
         {
           nodeId: "ent-future",
@@ -2151,11 +2203,14 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
             databaseId: "db-future",
             retentionDays: 90,
             columns: [
-              {
-                name: "email",
-                type: "text",
-                piiClassification: "high",
-              } as never,
+              (() => {
+                const col: NonNullable<CanvasEntityNodeData["columns"]>[number] = {
+                  name: "email",
+                  type: "text",
+                };
+                Object.assign(col, { piiClassification: "high" });
+                return col;
+              })(),
             ],
           },
         },
@@ -2170,70 +2225,59 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
             accessType: "public",
             seoMeta: { noIndex: true },
             sections: [
-              {
-                id: "sec-future",
-                name: "Hero",
-                customLayoutHint: "split",
-                actions: [
-                  {
-                    id: "act-future",
-                    name: "submitFuture",
-                    event: "submit",
-                    analyticsTag: "checkout_submit",
-                    actionSteps: [
-                      {
-                        id: "step-track",
-                        order: 1,
-                        type: "track_metric" as never,
-                        metricName: "orders_created",
-                      } as never,
-                    ],
-                  } as never,
-                ],
-                componentBindings: [
-                  {
-                    id: "comp-future",
-                    name: "SubmitBtn",
-                    componentType: "button",
-                    actionId: "act-future",
-                    testId: "submit-btn",
-                  } as never,
-                ],
-              } as never,
+              (() => {
+                const stepTrack = {
+                  id: "step-track",
+                  order: 1,
+                  type: "notification" as const,
+                };
+                Object.assign(stepTrack, {
+                  type: "track_metric",
+                  metricName: "orders_created",
+                });
+                const actFuture = {
+                  id: "act-future",
+                  name: "submitFuture",
+                  event: "submit",
+                  actionSteps: [stepTrack],
+                };
+                Object.assign(actFuture, { analyticsTag: "checkout_submit" });
+                const compFuture = {
+                  id: "comp-future",
+                  name: "SubmitBtn",
+                  componentType: "button" as const,
+                  actionId: "act-future",
+                };
+                Object.assign(compFuture, { testId: "submit-btn" });
+                const secFuture = {
+                  id: "sec-future",
+                  name: "Hero",
+                  actions: [actFuture],
+                  componentBindings: [compFuture],
+                };
+                Object.assign(secFuture, { customLayoutHint: "split" });
+                return secFuture;
+              })(),
             ],
           },
         },
         {
           nodeId: "wf-future",
-          type: "workflow_engine" as never,
+          type: "workflow_engine",
           position: { x: 600, y: 0 },
-          data: {
-            label: "Order Workflow",
-            engine: "temporal",
-            taskQueue: "orders-q",
-            retries: { maxAttempts: 5 },
-          } as never,
+          data: (() => {
+            const d: CanvasNodeDataRecord = {
+              label: "Order Workflow",
+              taskQueue: "orders-q",
+              retries: { maxAttempts: 5 },
+            };
+            Object.assign(d, { engine: "temporal" });
+            return d;
+          })(),
         },
       ],
       rawEdges: [],
-      endpoints: [
-        {
-          id: "ep-future",
-          nodeId: "svc-future",
-          name: "/api/future",
-          type: "POST",
-          requiredRoles: ["admin"],
-          cachePolicy: { ttlSeconds: 300 },
-          pipelineSteps: [
-            {
-              id: "step-custom-pipe",
-              name: "Custom Step",
-              type: "return_response",
-              retryBudget: 3,
-            } as never,
-          ],
-        } as never,
-      ],
+      endpoints: [epFuture],
       events: [],
       identityProviders: [],
       testCases: [],
@@ -2241,12 +2285,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
     const cfg = {
       configurable: {
-        state: {
-          projectId: "",
-          convexUrl: "",
+        state: makeTestState({
           canvasSnapshot: futureSnapshot,
           canvasRevision: 1,
-        } as unknown as typeof GraphAnnotation.State,
+        }),
       },
     };
 
@@ -2325,14 +2367,44 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
     expect(compSlice).toContain("testId=submit-btn");
 
     // 5. Architecture serializer preserves custom section & endpoint metadata + unknown nodeTypes
-    const rawElements = {
-      nodes: futureSnapshot.rawNodes.map((n) => ({
+    const svcFutureData: BackendNodeData = {
+      label: "Future Service",
+      port: "4000",
+    };
+    Object.assign(svcFutureData, {
+      techStack: "fastify",
+      customRateLimit: { max: 100, windowMs: 60000 },
+      futureFlag: true,
+    });
+    const wfFutureData: BackendNodeData = { label: "Order Workflow" };
+    Object.assign(wfFutureData, {
+      engine: "temporal",
+      taskQueue: "orders-q",
+      retries: { maxAttempts: 5 },
+    });
+    const graphNodes: RawNodeRecord[] = [
+      { nodeId: "svc-future", type: "service", data: svcFutureData },
+      {
+        nodeId: "wf-future",
+        // @ts-expect-error Testing forward-compatible serializer handling of unknown future nodeType "workflow_engine"
+        type: "workflow_engine",
+        data: wfFutureData,
+      },
+    ];
+    for (const n of futureSnapshot.rawNodes) {
+      if (n.nodeId === "svc-future" || n.nodeId === "wf-future") continue;
+      const d: BackendNodeData = { label: String(n.data?.label ?? n.nodeId) };
+      Object.assign(d, n.data ?? {});
+      graphNodes.push({
         nodeId: n.nodeId,
-        type: n.type as never,
-        data: n.data as never,
-      })),
+        type: n.type === "entity" ? "entity" : "webPage",
+        data: d,
+      });
+    }
+    const rawElements = {
+      nodes: graphNodes,
       edges: [],
-      endpoints: futureSnapshot.endpoints as never,
+      endpoints: [epFuture],
       events: [],
       testCases: [],
     };
@@ -2576,12 +2648,17 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
                 sourceServiceNodeId: "svc-rich",
               },
             ],
-            unmountCleanup: {
-              enabled: true,
-              resetStoreNames: ["useConversationStore"],
-              keepalive: true,
-              abortInflightRequests: true,
-            } as unknown as NonNullable<FetchedCanvasElements["rawNodes"][number]["data"]>["unmountCleanup"],
+            unmountCleanup: (() => {
+              const cfg: PageUnmountCleanupConfig = {
+                enabled: true,
+              };
+              Object.assign(cfg, {
+                resetStoreNames: ["useConversationStore"],
+                keepalive: true,
+                abortInflightRequests: true,
+              });
+              return cfg;
+            })(),
             sections: [
               {
                 id: "sec-rich",
@@ -2594,23 +2671,26 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
                     event: "submit",
                     description: "Authenticate user credentials",
                     actionSteps: [
-                      {
-                        id: "step-auth",
-                        order: 1,
-                        type: "auth",
-                        authOperation: "signInWithEmail",
-                        authNodeId: "auth-main",
-                        authEmailSource: { kind: "state_var", stateKey: "email" },
-                        authPasswordSource: { kind: "state_var", stateKey: "password" },
-                        authCallbackUrl: "/conversation",
-                        description: "Run BetterAuth login",
-                        onSuccessSteps: [
-                          { id: "step-nav", order: 1, type: "navigation", targetRoute: "/conversation" },
-                        ],
-                        onErrorSteps: [
-                          { id: "step-err", order: 1, type: "notification", notifyLevel: "error", notifyMessage: "Login failed" },
-                        ],
-                      },
+                      (() => {
+                        const step = {
+                          id: "step-auth",
+                          order: 1,
+                          type: "auth" as const,
+                          authOperation: "signInWithEmail" as const,
+                          authEmailSource: { kind: "state_var" as const, stateKey: "email" },
+                          authPasswordSource: { kind: "state_var" as const, stateKey: "password" },
+                          authCallbackUrl: "/conversation",
+                          description: "Run BetterAuth login",
+                          onSuccessSteps: [
+                            { id: "step-nav", order: 1, type: "navigation" as const, targetRoute: "/conversation" },
+                          ],
+                          onErrorSteps: [
+                            { id: "step-err", order: 1, type: "notification" as const, notifyLevel: "error" as const, notifyMessage: "Login failed" },
+                          ],
+                        };
+                        Object.assign(step, { authNodeId: "auth-main" });
+                        return step;
+                      })(),
                     ],
                   },
                 ],
@@ -2624,7 +2704,7 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
                   },
                 ],
               },
-            ] as unknown as NonNullable<FetchedCanvasElements["rawNodes"][number]["data"]>["sections"],
+            ],
           },
         },
       ],
@@ -2672,12 +2752,10 @@ describe("Canvas Query Tools, Revision Freshness & Prompt Bloat Reduction", () =
 
     const cfg = {
       configurable: {
-        state: {
-          projectId: "",
-          convexUrl: "",
+        state: makeTestState({
           canvasSnapshot: richDetailSnapshot,
           canvasRevision: 1,
-        } as unknown as typeof GraphAnnotation.State,
+        }),
       },
     };
 

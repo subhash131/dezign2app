@@ -196,14 +196,16 @@ export function collectStepBindingSources(
 /**
  * Recursively collects all nested steps within control flow blocks.
  */
-export function collectNestedSteps<T extends ValidationStepLike>(step: T): T[] {
-  const nested: T[] = [];
+export function collectNestedSteps(step: PipelineStepDraft): PipelineStepDraft[];
+export function collectNestedSteps(step: ValidationStepLike): ValidationStepLike[];
+export function collectNestedSteps(step: ValidationStepLike): ValidationStepLike[] {
+  const nested: ValidationStepLike[] = [];
   const sAny = step as PipelineStepDraft;
 
   const pushBranch = (children?: PipelineStepDraft[]) => {
     if (!children) return;
     for (const s of children) {
-      nested.push(s as unknown as T, ...collectNestedSteps(s as unknown as T));
+      nested.push(s, ...collectNestedSteps(s));
     }
   };
 
@@ -231,10 +233,12 @@ export function collectNestedSteps<T extends ValidationStepLike>(step: T): T[] {
 /**
  * Flattens all pipeline steps recursively including control flow branches.
  */
-export function flattenAllPipelineSteps<T extends ValidationStepLike>(
-  steps: T[],
-): T[] {
-  const result: T[] = [];
+export function flattenAllPipelineSteps(steps: PipelineStepDraft[]): PipelineStepDraft[];
+export function flattenAllPipelineSteps(steps: ValidationStepLike[]): ValidationStepLike[];
+export function flattenAllPipelineSteps(
+  steps: ValidationStepLike[],
+): ValidationStepLike[] {
+  const result: ValidationStepLike[] = [];
   for (const step of steps) {
     result.push(step, ...collectNestedSteps(step));
   }

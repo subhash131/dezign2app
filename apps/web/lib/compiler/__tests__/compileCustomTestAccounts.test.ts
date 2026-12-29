@@ -300,15 +300,17 @@ describe("Custom Test Accounts Seeding Integration", () => {
       type: "webApp",
       position: { x: 300, y: 0 },
       fractionalIndex: "a1",
-      data: { label: "WebApp", authNodeId: "auth-1", authMode: "better_auth" } as unknown as BackendNode["data"],
+      data: { label: "WebApp", authNodeId: "auth-1" },
     };
+    Object.assign(webAppNode.data, { authMode: "better_auth" });
     const publicWebApp: BackendNode = {
       id: "web-2",
       type: "webApp",
       position: { x: 300, y: 200 },
       fractionalIndex: "a2",
-      data: { label: "PublicWebApp", authMode: "none" } as unknown as BackendNode["data"],
+      data: { label: "PublicWebApp" },
     };
+    Object.assign(publicWebApp.data, { authMode: "none" });
 
     expect(authNodeRequiresBetterAuthSecret(authNode)).toBe(true);
     expect(webAppRequiresBetterAuthSecret(webAppNode, [authNode, webAppNode], [])).toBe(true);

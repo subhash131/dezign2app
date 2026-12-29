@@ -27,13 +27,29 @@ export interface EventSlice {
   deleteEvent: (id: string) => void;
 }
 
+export type EventSliceStoreState = Pick<
+  BackendCanvasState,
+  | "events"
+  | "pendingEventUpserts"
+  | "pendingEventRemovals"
+  | "endpoints"
+  | "pendingEndpointUpserts"
+  | "nodes"
+  | "pendingNodeUpserts"
+  | "edges"
+  | "pendingEdgeUpserts"
+  | "pendingEdgeRemovals"
+  | "activeConfigItem"
+  | "pushHistorySnapshot"
+>;
+
 export const createEventSlice = (
   set: (
     partial:
-      | Partial<BackendCanvasState>
-      | ((state: BackendCanvasState) => Partial<BackendCanvasState>),
+      | Partial<EventSliceStoreState>
+      | ((state: EventSliceStoreState) => Partial<EventSliceStoreState>),
   ) => void,
-  get: () => BackendCanvasState,
+  get: () => EventSliceStoreState,
 ): EventSlice => ({
   events: [],
   pendingEventUpserts: [],

@@ -50,16 +50,19 @@ beforeAll(() => {
   });
 
   if (typeof window.DOMMatrixReadOnly === "undefined") {
-    (window as unknown as Record<string, unknown>).DOMMatrixReadOnly = class DOMMatrixReadOnly {
-      m41 = 0;
-      m42 = 0;
-      a = 1;
-      b = 0;
-      c = 0;
-      d = 1;
-      e = 0;
-      f = 0;
-    };
+    Object.defineProperty(window, "DOMMatrixReadOnly", {
+      value: class DOMMatrixReadOnly {
+        m41 = 0;
+        m42 = 0;
+        a = 1;
+        b = 0;
+        c = 0;
+        d = 1;
+        e = 0;
+        f = 0;
+      },
+      configurable: true,
+    });
   }
   if (typeof window.matchMedia === "undefined") {
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -79,25 +82,24 @@ beforeAll(() => {
       this.cb = cb;
     }
     observe(target: Element) {
-      this.cb(
-        [
-          {
-            target,
-            contentRect: {
-              width: 320,
-              height: 240,
-              top: 0,
-              left: 0,
-              bottom: 240,
-              right: 320,
-              x: 0,
-              y: 0,
-              toJSON: () => ({}),
-            },
-          } as unknown as ResizeObserverEntry,
-        ],
-        this,
-      );
+      const entry: ResizeObserverEntry = {
+        target,
+        contentRect: {
+          width: 320,
+          height: 240,
+          top: 0,
+          left: 0,
+          bottom: 240,
+          right: 320,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        },
+        borderBoxSize: [{ blockSize: 240, inlineSize: 320 }],
+        contentBoxSize: [{ blockSize: 240, inlineSize: 320 }],
+        devicePixelContentBoxSize: [{ blockSize: 240, inlineSize: 320 }],
+      };
+      this.cb([entry], this);
     }
     unobserve() {}
     disconnect() {}

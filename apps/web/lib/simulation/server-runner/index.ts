@@ -81,40 +81,12 @@ export async function executeServerLangGraph(
   const GraphState = buildGraphAnnotationSchema(nodes, stateChannels);
 
   // 2. Initialize StateGraph Builder
-  const rawBuilder = new StateGraph(GraphState);
-  const builder = rawBuilder as unknown as {
-    addNode: (
-      node: string,
-      action: (state: Record<string, unknown>) => Promise<Record<string, unknown>>,
-    ) => void;
-    addEdge: (from: string | typeof START, to: string | typeof END) => void;
-    addConditionalEdges: (
-      from: string,
-      condition: (state: Record<string, unknown>) => string,
-      pathMap: Record<string, string | typeof END>,
-    ) => void;
-    compile: (options?: { checkpointer?: BaseCheckpointSaver }) => {
-      stream: (
-        input: Record<string, unknown>,
-        options?: { configurable?: { thread_id: string }; streamMode?: string },
-      ) => Promise<AsyncIterable<Record<string, Record<string, unknown>>>>;
-      invoke: (
-        input: Record<string, unknown>,
-        options?: { configurable?: { thread_id: string } },
-      ) => Promise<Record<string, unknown>>;
-      getState: (options?: {
-        configurable?: { thread_id: string };
-      }) => Promise<{ values?: Record<string, unknown> }>;
-      getStateHistory: (options?: {
-        configurable?: { thread_id: string };
-      }) => AsyncIterable<{
-        values?: Record<string, unknown>;
-        config?: { configurable?: { checkpoint_id?: string; thread_id?: string } };
-        metadata?: { step?: number };
-        createdAt?: string;
-      }>;
-    };
-  };
+  const builder = new StateGraph<
+    typeof GraphState,
+    Record<string, unknown>,
+    Record<string, unknown>,
+    string
+  >(GraphState);
 
   // Step Node Labels map
   const nodeLabelMap = new Map<string, string>();

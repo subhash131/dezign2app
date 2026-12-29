@@ -1,5 +1,5 @@
-import { v, ConvexError } from "convex/values";
-import { mutation } from "../_generated/server";
+import { v, ConvexError, type ObjectType } from "convex/values";
+import { mutation, type MutationCtx } from "../_generated/server";
 import { backendNodeDataValidator } from "../schema/canvasValidators";
 import { log } from "../logger";
 import { assertActiveSubscriptionForProject } from "../auth_guards";
@@ -11,16 +11,19 @@ import {
   toSchemaNodeData,
 } from "./tableRouting";
 
-export const upsertBackendNode = mutation({
-  args: {
-    projectId: v.id("projects"),
-    nodeId: v.string(),
-    type: v.string(),
-    position: v.object({ x: v.number(), y: v.number() }),
-    data: backendNodeDataValidator,
-    fractionalIndex: v.string(),
-  },
-  async handler(ctx, args) {
+const upsertBackendNodeArgs = {
+  projectId: v.id("projects"),
+  nodeId: v.string(),
+  type: v.string(),
+  position: v.object({ x: v.number(), y: v.number() }),
+  data: backendNodeDataValidator,
+  fractionalIndex: v.string(),
+};
+
+export async function upsertBackendNodeHandler(
+  ctx: MutationCtx,
+  args: ObjectType<typeof upsertBackendNodeArgs>,
+) {
     const labelToLog =
       "label" in args.data && typeof args.data.label === "string"
         ? args.data.label
@@ -167,12 +170,22 @@ export const upsertBackendNode = mutation({
     // Trigger background sync to System Design Engine
     // TODO: ctx.scheduler.runAfter(0, internal.sync.triggerWebhook, { projectId: args.projectId });
     await bumpCanvasRevision(ctx, args.projectId);
-  },
+}
+
+export const upsertBackendNode = mutation({
+  args: upsertBackendNodeArgs,
+  handler: upsertBackendNodeHandler,
 });
 
-export const removeBackendNode = mutation({
-  args: { projectId: v.id("projects"), nodeId: v.string() },
-  async handler(ctx, args) {
+const removeBackendNodeArgs = {
+  projectId: v.id("projects"),
+  nodeId: v.string(),
+};
+
+export async function removeBackendNodeHandler(
+  ctx: MutationCtx,
+  args: ObjectType<typeof removeBackendNodeArgs>,
+) {
     log(`[removeBackendNode] Removing node ${args.nodeId} in project ${args.projectId}`);
     await assertActiveSubscriptionForProject(ctx, args.projectId);
 
@@ -265,7 +278,11 @@ export const removeBackendNode = mutation({
     }
 
     await bumpCanvasRevision(ctx, args.projectId);
-  },
+}
+
+export const removeBackendNode = mutation({
+  args: removeBackendNodeArgs,
+  handler: removeBackendNodeHandler,
 });
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

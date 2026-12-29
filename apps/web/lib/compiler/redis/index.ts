@@ -185,11 +185,11 @@ export function compileRedisNodes(
     const hasStreamSteps = allNodes.some((n) => {
       const eps = [
         ...(n.data?.endpoints || []),
-        ...(n.data?.routeGroups?.flatMap((rg: any) => rg.endpoints || []) || []),
+        ...(n.data?.routeGroups?.flatMap((rg) => rg.endpoints || []) || []),
       ];
-      return eps.some((ep: any) =>
+      return eps.some((ep) =>
         ep.pipelineSteps?.some(
-          (step: any) =>
+          (step) =>
             step.type === "redis_operation" &&
             (!step.databaseId ||
               step.databaseId === inst.id ||
@@ -219,11 +219,11 @@ export function compileRedisNodes(
     const hasPubSubSteps = allNodes.some((n) => {
       const eps = [
         ...(n.data?.endpoints || []),
-        ...(n.data?.routeGroups?.flatMap((rg: any) => rg.endpoints || []) || []),
+        ...(n.data?.routeGroups?.flatMap((rg) => rg.endpoints || []) || []),
       ];
-      return eps.some((ep: any) =>
+      return eps.some((ep) =>
         ep.pipelineSteps?.some(
-          (step: any) =>
+          (step) =>
             step.type === "redis_operation" &&
             (!step.databaseId ||
               step.databaseId === inst.id ||

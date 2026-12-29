@@ -760,13 +760,39 @@ export function useCanvasAiAssistant({
           return `*🔧 Tool used: \`${name}\`*${summary}${detailSuffix}`;
         };
 
+        interface AssistantStreamEvent {
+          type?: string;
+          id?: unknown;
+          agent?: unknown;
+          label?: unknown;
+          isSubagent?: unknown;
+          detail?: unknown;
+          startedAt?: unknown;
+          phase?: string;
+          status?: string;
+          summary?: unknown;
+          finishedAt?: unknown;
+          content?: string;
+          steps?: unknown;
+          message?: string;
+          args?: unknown;
+          name?: string;
+          agentStepId?: unknown;
+          output?: unknown;
+          error?: unknown;
+          action?: string;
+          addedNodeIds?: unknown;
+          nodeId?: unknown;
+          resetTrace?: unknown;
+        }
+
         const processStreamLine = (line: string) => {
           if (!isActiveRequest()) return;
           const trimmed = line.trim();
           if (!trimmed) return;
-          let data: Record<string, any>;
+          let data: AssistantStreamEvent;
           try {
-            data = JSON.parse(trimmed);
+            data = JSON.parse(trimmed) as AssistantStreamEvent;
           } catch {
             console.error(
               "[useCanvasAiAssistant] Failed to parse chunk line",
@@ -951,14 +977,15 @@ export function useCanvasAiAssistant({
                   },
             }));
           } else if (data.type === "tool_call") {
-            const argsStr = data.message || "";
+            const toolName = typeof data.name === "string" ? data.name : "";
+            const argsStr = typeof data.message === "string" ? data.message : "";
             const detail: ToolActivityDetail | undefined =
               data.args && typeof data.args === "object"
                 ? { args: data.args as Record<string, unknown> }
                 : undefined;
             const lineText = formatToolMarkerLine(
               "running",
-              data.name,
+              toolName,
               argsStr,
               undefined,
               detail,
@@ -970,23 +997,23 @@ export function useCanvasAiAssistant({
             if (typeof data.id === "string" && data.id) {
               pendingToolLinesById.set(data.id, lineText);
             } else {
-              const list = pendingToolLinesByName.get(data.name) ?? [];
+              const list = pendingToolLinesByName.get(toolName) ?? [];
               list.push(lineText);
-              pendingToolLinesByName.set(data.name, list);
+              pendingToolLinesByName.set(toolName, list);
             }
 
             attachToolToAgentTrace("start", {
               id: typeof data.id === "string" ? data.id : undefined,
-              name: data.name,
-              summary: argsStr || data.name,
+              name: toolName,
+              summary: argsStr || toolName,
               agentStepId:
                 typeof data.agentStepId === "string" ? data.agentStepId : undefined,
             });
 
             if (setView) {
-              if (SCHEMA_TOOL_NAMES.has(data.name)) {
+              if (SCHEMA_TOOL_NAMES.has(toolName)) {
                 setView("schema");
-              } else if (ARCHITECTURE_TOOL_NAMES.has(data.name)) {
+              } else if (ARCHITECTURE_TOOL_NAMES.has(toolName)) {
                 setView("architecture");
               }
             }
@@ -994,13 +1021,13 @@ export function useCanvasAiAssistant({
             updateSession(sessionKey, (prev) => ({
               ...prev,
               streamingStatus:
-                data.name === "inspect_canvas_graph"
-                  ? data.message
-                    ? data.message.endsWith("...")
-                      ? data.message
-                      : `${data.message}...`
+                toolName === "inspect_canvas_graph"
+                  ? argsStr
+                    ? argsStr.endsWith("...")
+                      ? argsStr
+                      : `${argsStr}...`
                     : "Inspecting canvas..."
-                  : `Applying: ${data.name}...`,
+                  : `Applying: ${toolName}...`,
               streamingMessage: prev.streamingMessage
                 ? { ...prev.streamingMessage, content: assistantContent }
                 : {
@@ -1012,7 +1039,8 @@ export function useCanvasAiAssistant({
                   },
             }));
           } else if (data.type === "tool_result") {
-            const argsStr = data.message || "";
+            const toolName = typeof data.name === "string" ? data.name : "";
+            const argsStr = typeof data.message === "string" ? data.message : "";
             const status = data.status === "error" ? "error" : "success";
             const detail: ToolActivityDetail | undefined =
               (data.args && typeof data.args === "object") || data.output !== undefined
@@ -1025,7 +1053,7 @@ export function useCanvasAiAssistant({
                 : undefined;
             const nextLine = formatToolMarkerLine(
               status,
-              data.name,
+              toolName,
               argsStr,
               typeof data.error === "string" ? data.error : undefined,
               detail,
@@ -1037,7 +1065,7 @@ export function useCanvasAiAssistant({
               pendingToolLinesById.delete(data.id);
             }
             if (!previousLine) {
-              const queue = pendingToolLinesByName.get(data.name);
+              const queue = pendingToolLinesByName.get(toolName);
               if (queue && queue.length > 0) {
                 previousLine = queue.shift();
               }
@@ -1053,8 +1081,8 @@ export function useCanvasAiAssistant({
 
             attachToolToAgentTrace("end", {
               id: typeof data.id === "string" ? data.id : undefined,
-              name: data.name,
-              summary: argsStr || data.name,
+              name: toolName,
+              summary: argsStr || toolName,
               agentStepId:
                 typeof data.agentStepId === "string" ? data.agentStepId : undefined,
               status: status === "error" ? "error" : "done",

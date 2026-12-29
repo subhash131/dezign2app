@@ -97,8 +97,8 @@ export function WebPageSectionsOverviewSection({
     setSectionCollapsed(nodeId, secId, false);
   };
 
-  const handleDeleteSection = (secId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleDeleteSection = (secId: string, e?: Pick<React.MouseEvent, "stopPropagation">) => {
+    e?.stopPropagation();
     deleteSectionCollapseState(nodeId, secId);
     const store = useBackendCanvasStore.getState();
     const sec = sections.find((s) => s.id === secId);
@@ -127,8 +127,12 @@ export function WebPageSectionsOverviewSection({
     }
   };
 
-  const handleDeleteActionFromSection = (secId: string, actionId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleDeleteActionFromSection = (
+    secId: string,
+    actionId: string,
+    e?: Pick<React.MouseEvent, "stopPropagation">,
+  ) => {
+    e?.stopPropagation();
     const store = useBackendCanvasStore.getState();
     const existingEdge = store.edges.find(
       (edge) =>
@@ -418,8 +422,7 @@ export function WebPageSectionsOverviewSection({
               name: sectionToDelete.name,
             },
             onConfirm: () => {
-              const fakeEvent = { stopPropagation: () => {} } as unknown as React.MouseEvent;
-              handleDeleteSection(sectionToDelete.id, fakeEvent);
+              handleDeleteSection(sectionToDelete.id);
               setSectionToDelete(null);
             },
           }}
@@ -440,8 +443,7 @@ export function WebPageSectionsOverviewSection({
               name: actionToDelete.name,
             },
             onConfirm: () => {
-              const fakeEvent = { stopPropagation: () => {} } as unknown as React.MouseEvent;
-              handleDeleteActionFromSection(actionToDelete.secId, actionToDelete.actId, fakeEvent);
+              handleDeleteActionFromSection(actionToDelete.secId, actionToDelete.actId);
               setActionToDelete(null);
             },
           }}

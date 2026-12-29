@@ -646,17 +646,54 @@ export async function applyCanvasSnapshot(
   };
 }
 
-function readNodeDisplayLabel(node: { nodeId: string; type: string; data?: unknown }): string {
-  const data = (node.data && typeof node.data === "object" ? node.data : {}) as Record<string, unknown>;
-  const candidates = [
-    data.label,
-    data.tableName,
-    data.storeName,
-    data.functionName,
-    data.route,
-  ];
-  for (const c of candidates) {
-    if (typeof c === "string" && c.trim()) return c.trim();
+type DiffNodeData =
+  | BackendNodeData
+  | Doc<"canvas_schema_nodes">["data"]
+  | Doc<"canvas_architecture_nodes">["data"];
+
+export type DiffSnapshotNodeInput = {
+  nodeId: string;
+  type: string;
+  position: { x: number; y: number };
+  data?: DiffNodeData;
+};
+
+export type DiffSnapshotEndpointInput = {
+  nodeId: string;
+  endpointId: string;
+  data: Endpoint | Doc<"canvas_backend_endpoints">["data"];
+};
+
+export type DiffSnapshotEventInput = {
+  nodeId: string;
+  eventId: string;
+  variant: string;
+  data: AnyMessagingResource | Doc<"canvas_backend_events">["data"];
+};
+
+export type DiffSnapshotIdentityProviderInput = {
+  nodeId: string;
+  providerId: string;
+  data: IdentityProvider | Doc<"canvas_backend_identity_providers">["data"];
+};
+
+export type DiffSnapshotTestCaseInput = {
+  testCaseId: string;
+  data: SimulationTestCase | Doc<"canvas_backend_test_cases">["data"];
+};
+
+function readNodeDisplayLabel(node: { nodeId: string; type: string; data?: DiffNodeData }): string {
+  if (node.data && typeof node.data === "object") {
+    const labels = new Map<string, string>();
+    for (const [k, v] of Object.entries(node.data)) {
+      if (typeof v === "string" && v.trim()) {
+        labels.set(k, v.trim());
+      }
+    }
+    for (const key of ["label", "tableName", "storeName", "functionName", "route"]) {
+      const hit = labels.get(key);
+      if (hit) return hit;
+    }
   }
   return node.type || node.nodeId;
 }
@@ -820,11 +857,15 @@ function collectValueDiffEntries(
   });
 }
 
-function stripTransientNodeData(data: unknown): Record<string, unknown> {
-  if (!isPlainRecord(data)) return {};
-  const { aiEditing: _aiEditing, ...rest } = data;
-  void _aiEditing;
-  return rest;
+function stripTransientNodeData(data: DiffNodeData | undefined): Record<string, unknown> {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return {};
+  const result: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (k !== "aiEditing") {
+      result[k] = v;
+    }
+  }
+  return result;
 }
 
 function stripUpdatedAt<T extends { updatedAt?: number }>(
@@ -837,7 +878,7 @@ function stripUpdatedAt<T extends { updatedAt?: number }>(
 
 function buildNodeDiffEntries(
   prevNode: WireSnapshotNode,
-  currNode: { data?: unknown },
+  currNode: { data?: DiffNodeData },
 ): AiCheckpointChangeEntry[] {
   const entries: AiCheckpointChangeEntry[] = [];
   collectValueDiffEntries(
@@ -867,7 +908,7 @@ function formatEdgeLabel(edge: {
 export function computeDetailedCanvasDiff(
   before: WireSnapshot,
   after: {
-    nodes: Array<{ nodeId: string; type: string; position: { x: number; y: number }; data?: unknown }>;
+    nodes: Array<DiffSnapshotNodeInput>;
     edges: Array<{
       edgeId: string;
       source?: string;
@@ -875,10 +916,10 @@ export function computeDetailedCanvasDiff(
       sourceHandle?: string;
       targetHandle?: string;
     }>;
-    endpoints: Array<{ nodeId: string; endpointId: string; data: unknown }>;
-    events: Array<{ nodeId: string; eventId: string; variant: string; data: unknown }>;
-    identityProviders: Array<{ nodeId: string; providerId: string; data: unknown }>;
-    testCases: Array<{ testCaseId: string; data: unknown }>;
+    endpoints: Array<DiffSnapshotEndpointInput>;
+    events: Array<DiffSnapshotEventInput>;
+    identityProviders: Array<DiffSnapshotIdentityProviderInput>;
+    testCases: Array<DiffSnapshotTestCaseInput>;
     studioDocuments?: WireSnapshotStudioDocument[];
     studioNodes?: WireSnapshotStudioNode[];
     langgraphGraphs?: WireSnapshotLangGraphGraph[];

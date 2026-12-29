@@ -2847,26 +2847,24 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       testCases: [],
     });
 
-    const stepsResultRaw = await upsertEndpointPipelineStepsTool.invoke(
-      {
-        endpointId: "ep-new-ai-conversation",
-        method: "POST",
-        route: "/conversations/ai",
-        pipelineSteps: [
-          {
-            type: "langgraph_invoke",
-            name: "Invoke AI Agent",
-            langGraphThreadIdSource: "body.thread_id",
-            langGraphMessagesConfig: { mode: "single", userMessageSource: "body.message" },
-          },
-        ],
-      } as unknown as Parameters<typeof upsertEndpointPipelineStepsTool.invoke>[0],
-      {
-        configurable: {
-          state: makeTestState({ projectId: "proj-1", convexUrl: "https://example.convex.cloud" }),
+    const stepsInput = upsertEndpointPipelineStepsTool.schema.parse({
+      endpointId: "ep-new-ai-conversation",
+      method: "POST",
+      route: "/conversations/ai",
+      pipelineSteps: [
+        {
+          type: "langgraph_invoke",
+          name: "Invoke AI Agent",
+          langGraphThreadIdSource: "body.thread_id",
+          langGraphMessagesConfig: { mode: "single", userMessageSource: "body.message" },
         },
+      ],
+    });
+    const stepsResultRaw = await upsertEndpointPipelineStepsTool.invoke(stepsInput, {
+      configurable: {
+        state: makeTestState({ projectId: "proj-1", convexUrl: "https://example.convex.cloud" }),
       },
-    );
+    });
     const stepsResult = JSON.parse(String(stepsResultRaw));
     expect(stepsResult.ok).toBe(true);
     expect(stepsResult.serviceNodeId).toBe("svc-demo");
@@ -2896,20 +2894,18 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       testCases: [],
     });
 
-    const epResultRaw = await upsertServiceEndpointTool.invoke(
-      {
-        endpointId: "ep-new-ai-conversation",
-        requestBodyFields: [
-          "message:string",
-          { fieldName: "thread_id", type: "string", required: true },
-        ],
-      } as unknown as Parameters<typeof upsertServiceEndpointTool.invoke>[0],
-      {
-        configurable: {
-          state: makeTestState({ projectId: "proj-1", convexUrl: "https://example.convex.cloud" }),
-        },
+    const epInput = upsertServiceEndpointTool.schema.parse({
+      endpointId: "ep-new-ai-conversation",
+      requestBodyFields: [
+        "message:string",
+        { fieldName: "thread_id", type: "string", required: true },
+      ],
+    });
+    const epResultRaw = await upsertServiceEndpointTool.invoke(epInput, {
+      configurable: {
+        state: makeTestState({ projectId: "proj-1", convexUrl: "https://example.convex.cloud" }),
       },
-    );
+    });
     const epResult = JSON.parse(String(epResultRaw));
     expect(epResult.ok).toBe(true);
     expect(epResult.serviceNodeId).toBe("svc-demo");
@@ -3662,30 +3658,31 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
     const capturedCanvasPrompts: string[] = [];
     const capturedArchitectPrompts: string[] = [];
 
-    const stubModel = {
-      bindTools: () => ({
-        invoke: async (msgs: BaseMessage[]) => {
-          capturedCanvasPrompts.push(String(msgs[0]?.content ?? ""));
-          return new AIMessage("Built canvas following 5-step node build flow.");
-        },
-      }),
-      invoke: async (msgs: BaseMessage[]) => {
-        const sys = String(msgs[0]?.content ?? "");
-        if (sys.includes("Canvas Architect")) {
-          capturedArchitectPrompts.push(sys);
-        }
-        return new AIMessage(
-          JSON.stringify({
-            action: "dispatch",
-            task: {
-              specialist: "database",
-              instruction: "Build SchemaView tables only (no db_ref yet).",
-            },
-            rationale: "Step 1: SchemaView first",
-          }),
-        );
-      },
-    } as unknown as SupportedChatModel;
+    const stubModel = createStubChatModel();
+    const boundModel = createStubChatModel();
+    vi.spyOn(boundModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      capturedCanvasPrompts.push(String(msgs[0]?.content ?? ""));
+      return new AIMessageChunk("Built canvas following 5-step node build flow.");
+    });
+    vi.spyOn(stubModel, "bindTools").mockImplementation(() => boundModel);
+    vi.spyOn(stubModel, "invoke").mockImplementation(async (input) => {
+      const msgs = extractMessagesArray(input);
+      const sys = String(msgs[0]?.content ?? "");
+      if (sys.includes("Canvas Architect")) {
+        capturedArchitectPrompts.push(sys);
+      }
+      return new AIMessageChunk(
+        JSON.stringify({
+          action: "dispatch",
+          task: {
+            specialist: "database",
+            instruction: "Build SchemaView tables only (no db_ref yet).",
+          },
+          rationale: "Step 1: SchemaView first",
+        }),
+      );
+    });
 
     const nodes = createAgentNodes({
       router: stubModel,

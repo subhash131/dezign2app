@@ -6,7 +6,21 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import type { BackendNode, PageSection } from "@/types/canvas";
 
 vi.mock("@xyflow/react", () => ({
-  Handle: ({ id, className, style, title, type, position }: any) => (
+  Handle: ({
+    id,
+    className,
+    style,
+    title,
+    type,
+    position,
+  }: {
+    id?: string;
+    className?: string;
+    style?: React.CSSProperties;
+    title?: string;
+    type?: string;
+    position?: string;
+  }) => (
     <div
       data-testid={`handle-${id}`}
       data-handle-type={type}
@@ -20,40 +34,43 @@ vi.mock("@xyflow/react", () => ({
 }));
 
 vi.mock("@workspace/ui/components/popover", () => ({
-  Popover: ({ children, open }: any) => (
+  Popover: ({ children, open }: { children?: React.ReactNode; open?: boolean }) => (
     <div data-testid="popover-root" data-open={String(Boolean(open))}>
       {children}
     </div>
   ),
-  PopoverTrigger: ({ children }: any) => <>{children}</>,
-  PopoverContent: ({ children, className }: any) => (
+  PopoverTrigger: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  PopoverContent: ({ children, className }: { children?: React.ReactNode; className?: string }) => (
     <div data-testid="popover-content" className={className}>
       {children}
     </div>
   ),
-  PopoverHeader: ({ children, className }: any) => (
+  PopoverHeader: ({ children, className }: { children?: React.ReactNode; className?: string }) => (
     <div className={className}>{children}</div>
   ),
-  PopoverTitle: ({ children, className }: any) => (
+  PopoverTitle: ({ children, className }: { children?: React.ReactNode; className?: string }) => (
     <div className={className}>{children}</div>
   ),
-  PopoverDescription: ({ children, className }: any) => (
+  PopoverDescription: ({ children, className }: { children?: React.ReactNode; className?: string }) => (
     <p className={className}>{children}</p>
   ),
 }));
 
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children }: any) => <div>{children}</div>,
-  SelectTrigger: ({ children, ...props }: any) => (
+  Select: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectTrigger: ({
+    children,
+    ...props
+  }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button type="button" {...props}>
       {children}
     </button>
   ),
-  SelectValue: ({ children }: any) => <span>{children}</span>,
-  SelectContent: ({ children }: any) => <div>{children}</div>,
-  SelectGroup: ({ children }: any) => <div>{children}</div>,
-  SelectLabel: ({ children }: any) => <div>{children}</div>,
-  SelectItem: ({ children }: any) => <div>{children}</div>,
+  SelectValue: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
+  SelectContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectGroup: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectLabel: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectItem: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
 describe("SectionHooksStrip", () => {

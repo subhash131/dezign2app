@@ -66,10 +66,7 @@ function collectStepIdsInto(
     if (Array.isArray(s.parallelBranches)) {
       for (const branch of s.parallelBranches) {
         if (branch && Array.isArray(branch.steps)) {
-          collectStepIdsInto(
-            branch.steps as unknown as FrontendActionStepLike[],
-            usedIds,
-          );
+          collectStepIdsInto(branch.steps, usedIds);
         }
       }
     }
@@ -136,9 +133,7 @@ function enrichActionStepsWithScope(
         branch && Array.isArray(branch.steps)
           ? {
               ...branch,
-              steps: recurse(
-                branch.steps as unknown as FrontendActionStepLike[],
-              ) as typeof branch.steps,
+              steps: recurse(branch.steps),
             }
           : branch,
       );

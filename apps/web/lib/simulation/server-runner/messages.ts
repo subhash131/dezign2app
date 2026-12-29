@@ -32,11 +32,17 @@ export function serializeMessages(raw: unknown): Array<{ role: string; content: 
         content: typeof item.content === "string" ? item.content : JSON.stringify(item.content),
         name: item.name,
       };
-      if ("usage_metadata" in item && (item as any).usage_metadata) {
-        record.usage_metadata = (item as any).usage_metadata;
+      if ("usage_metadata" in item) {
+        const usage = (item as { usage_metadata?: unknown }).usage_metadata;
+        if (usage !== undefined) {
+          record.usage_metadata = usage;
+        }
       }
-      if ("response_metadata" in item && (item as any).response_metadata) {
-        record.response_metadata = (item as any).response_metadata;
+      if ("response_metadata" in item) {
+        const resp = (item as { response_metadata?: unknown }).response_metadata;
+        if (resp !== undefined) {
+          record.response_metadata = resp;
+        }
       }
       result.push(record);
     } else if (item && typeof item === "object") {
@@ -69,7 +75,13 @@ export function coerceToLangChainMessages(raw: unknown): BaseMessage[] {
     } else if (typeof item === "string") {
       list.push(new HumanMessage(item));
     } else if (item && typeof item === "object") {
-      const m = item as { role?: string; content?: string; text?: string; usage_metadata?: any; response_metadata?: any };
+      const m = item as {
+        role?: string;
+        content?: string;
+        text?: string;
+        usage_metadata?: AIMessage["usage_metadata"];
+        response_metadata?: Record<string, unknown>;
+      };
       const content = m.content || m.text || "";
       if (m.role === "assistant" || m.role === "ai") {
         list.push(

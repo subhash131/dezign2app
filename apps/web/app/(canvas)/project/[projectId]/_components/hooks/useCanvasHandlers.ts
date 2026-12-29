@@ -159,7 +159,7 @@ export function useCanvasHandlers(projectId: string, view: BackendCanvasView) {
           if (!handleId) return;
 
           const zones = Array.isArray(webAppNode.data?.zones) ? webAppNode.data.zones : [];
-          const zone = zones.find((z: any) => z.handleId === handleId);
+          const zone = zones.find((z) => z.handleId === handleId);
           const zoneId = zone?.id || (handleId.includes("private") ? "zone-private" : "zone-public");
 
           const expandedList = Array.isArray(webAppNode.data?.expandedZones)

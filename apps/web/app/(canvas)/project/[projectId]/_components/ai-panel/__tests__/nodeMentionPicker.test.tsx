@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { BackendNode, SimulationTestCase } from "@/types/canvas";
+import type { BackendEdge, BackendNode, SimulationTestCase } from "@/types/canvas";
 import type { EndpointWithNode, EventWithNode } from "@/lib/stores/backendCanvasStore";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
@@ -72,9 +72,10 @@ function makeTestNodes(): BackendNode[] {
                 actionSteps: [
                   {
                     id: "step-api",
+                    order: 1,
                     type: "api_call",
-                    label: "Call GET /orders",
-                  } as never,
+                    name: "Call GET /orders",
+                  },
                 ],
               },
             ],
@@ -144,9 +145,9 @@ function makeTestEndpoints(): EndpointWithNode[] {
       pipelineSteps: [
         {
           id: "pstep-1",
-          type: "db_query",
-          label: "fetchOrders",
-        } as never,
+          type: "db_operation",
+          name: "fetchOrders",
+        },
       ],
       responseBody: {
         id: "rb-1",
@@ -593,7 +594,7 @@ describe("AiPanelChatView @ mention picker", () => {
             id: "wsl-send",
             name: "send message",
             listenerMode: "on",
-            pipelineSteps: [{ id: "ps-ws-1", type: "websocket_emit", name: "Broadcast" } as never],
+            pipelineSteps: [{ id: "ps-ws-1", type: "websocket_emit", name: "Broadcast" }],
           },
         ],
         rooms: [{ id: "room-1", name: "chatRoom" }],
@@ -669,7 +670,7 @@ describe("AiPanelChatView @ mention picker", () => {
               fields: [{ id: "f-status", name: "status", type: "string", required: true }],
             },
             pipelineSteps: [
-              { id: "ps-cl-1", type: "state_update", name: "Sync order row" } as never,
+              { id: "ps-cl-1", type: "custom_code", name: "Sync order row" },
             ],
           },
         ],
@@ -684,7 +685,7 @@ describe("AiPanelChatView @ mention picker", () => {
               fields: [{ id: "f-oid", name: "orderId", type: "string", required: true }],
             },
             pipelineSteps: [
-              { id: "ps-srv-1", type: "db_query", name: "Load order" } as never,
+              { id: "ps-srv-1", type: "db_operation", name: "Load order" },
             ],
           },
         ],
@@ -713,7 +714,7 @@ describe("AiPanelChatView @ mention picker", () => {
             protocol: "WEBSOCKET",
             eventName: "legacyTick",
             actionSteps: [
-              { id: "rtc-step-1", type: "state_update", label: "Apply tick" } as never,
+              { id: "rtc-step-1", order: 1, type: "state_mutation", name: "Apply tick" },
             ],
           },
         ],
@@ -736,7 +737,7 @@ describe("AiPanelChatView @ mention picker", () => {
             engine: "ws",
             listenerMode: "on",
             pipelineSteps: [
-              { id: "ps-manual-1", type: "return", label: "Pong" } as never,
+              { id: "ps-manual-1", type: "return_response", name: "Pong" },
             ],
           },
         ],
@@ -898,9 +899,11 @@ describe("AiPanelChatView @ mention picker", () => {
       },
     };
 
-    const edges = [
+    const edges: BackendEdge[] = [
       {
         id: "edge-webapp-public-layout",
+        type: "connection",
+        fractionalIndex: "a0",
         source: "webapp-main",
         target: "webpage-layout-public",
         sourceHandle: "public-in",
@@ -910,7 +913,7 @@ describe("AiPanelChatView @ mention picker", () => {
 
     useBackendCanvasStore.setState({
       nodes: [webAppNode, publicLayout, adminLayout, regularPage],
-      edges: edges as never,
+      edges,
       endpoints: [],
       events: [],
     });
@@ -932,7 +935,7 @@ describe("AiPanelChatView @ mention picker", () => {
       [],
       [],
       [],
-      edges as never,
+      edges,
     );
     expect(tree.find((n) => n.nodeId === "webpage-layout-public")?.zoneName).toBe("Public Section");
     expect(tree.find((n) => n.nodeId === "webpage-layout-admin")?.zoneName).toBe("Admin Portal");
@@ -978,9 +981,9 @@ describe("AiPanelChatView @ mention picker", () => {
             shareMode: "custom-hook",
             inputParams: [{ id: "ip-1", name: "initialQuery", type: "string", required: false }],
             returnSchema: [{ id: "rs-1", name: "query", type: "string", required: true }],
-            actionSteps: [{ id: "as-1", type: "define_hook", label: "Define query state" } as never],
+            actionSteps: [{ id: "as-1", order: 1, type: "define_hook", name: "Define query state" }],
             hasCleanup: true,
-            cleanupSteps: [{ id: "cs-1", type: "custom_code", label: "Cancel timer" } as never],
+            cleanupSteps: [{ id: "cs-1", order: 1, type: "custom_code", name: "Cancel timer" }],
           },
         ],
       },

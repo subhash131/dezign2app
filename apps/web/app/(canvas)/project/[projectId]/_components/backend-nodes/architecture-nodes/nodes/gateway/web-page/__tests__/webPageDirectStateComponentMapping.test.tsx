@@ -6,7 +6,21 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
 
 vi.mock("@xyflow/react", () => ({
-  Handle: ({ id, className, style, title, type, position }: any) => (
+  Handle: ({
+    id,
+    className,
+    style,
+    title,
+    type,
+    position,
+  }: {
+    id?: string;
+    className?: string;
+    style?: React.CSSProperties;
+    title?: string;
+    type?: string;
+    position?: string;
+  }) => (
     <div
       data-testid={`handle-${id}`}
       data-handle-type={type}
@@ -139,21 +153,11 @@ describe("WebPageNode direct StateStore -> UI component mapping", () => {
       .getState()
       .setNodesAndEdges([storeNode, pageNode], [legacyEdge], [], [], [], "proj-direct-map");
 
-    const WebPageNodeComponent = WebPageNode as React.ComponentType<any>;
     render(
-      <WebPageNodeComponent
+      <WebPageNode
         id="page-login"
-        type="webPage"
         data={pageNode.data}
         selected={false}
-        isConnectable={true}
-        zIndex={1}
-        dragging={false}
-        draggable={true}
-        selectable={true}
-        deletable={true}
-        positionAbsoluteX={400}
-        positionAbsoluteY={0}
       />,
     );
 

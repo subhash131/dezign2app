@@ -646,7 +646,7 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
       .map((n) => ({
         id: n.id,
         name: n.data?.label || n.data?.storeName || "Store",
-        fields: (n.data?.fields || []).map((f: any) => ({
+        fields: (n.data?.fields || []).map((f) => ({
           id: f.id || f.name,
           name: f.name,
           type: f.type || "any",
@@ -1073,7 +1073,7 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                 </Label>
                 {(parentNode?.data?.pathParams || []).length > 0 ? (
                   <div className="flex flex-wrap gap-2">
-                    {(parentNode?.data?.pathParams || []).map((p: any) => {
+                    {(parentNode?.data?.pathParams || []).map((p) => {
                       const isChecked = (paramChangeConfig.watchPathParams || []).includes(p.name);
                       return (
                         <label
@@ -1113,7 +1113,7 @@ export const WebPageEventConfig = ({ id, nodeId }: WebPageEventConfigProps) => {
                 </Label>
                 {(parentNode?.data?.queryParams || []).length > 0 ? (
                   <div className="flex flex-wrap gap-2">
-                    {(parentNode?.data?.queryParams || []).map((q: any) => {
+                    {(parentNode?.data?.queryParams || []).map((q) => {
                       const keyName = q.key || q.name;
                       const isChecked = (paramChangeConfig.watchQueryParams || []).includes(keyName);
                       return (

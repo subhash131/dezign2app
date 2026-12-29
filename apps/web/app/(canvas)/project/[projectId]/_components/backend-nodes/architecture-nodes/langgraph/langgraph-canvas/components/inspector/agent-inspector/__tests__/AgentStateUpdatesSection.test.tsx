@@ -84,7 +84,11 @@ vi.mock("@workspace/ui/components/combobox", () => ({
   Combobox: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="mock-combobox">{children}</div>
   ),
-  ComboboxInput: ({ placeholder, disabled, ...props }: any) => (
+  ComboboxInput: ({
+    placeholder,
+    disabled,
+    ...props
+  }: React.InputHTMLAttributes<HTMLInputElement>) => (
     <input
       placeholder={placeholder}
       disabled={disabled}
@@ -93,7 +97,11 @@ vi.mock("@workspace/ui/components/combobox", () => ({
     />
   ),
   ComboboxContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  ComboboxList: ({ children }: any) => (
+  ComboboxList: ({
+    children,
+  }: {
+    children: React.ReactNode | ((item: unknown) => React.ReactNode);
+  }) => (
     <div>{typeof children === "function" ? null : children}</div>
   ),
   ComboboxItem: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,

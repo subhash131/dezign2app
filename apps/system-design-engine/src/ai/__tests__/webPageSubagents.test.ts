@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getFunctionName } from "convex/server";
-import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
+import { AIMessage, AIMessageChunk, HumanMessage, ToolMessage, type BaseMessage } from "@langchain/core/messages";
+import {
+  BaseChatModel,
+  type BaseChatModelCallOptions,
+  type BindToolsInput,
+} from "@langchain/core/language_models/chat_models";
+import type { BaseLanguageModelInput } from "@langchain/core/language_models/base";
+import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
+import type { ChatResult } from "@langchain/core/outputs";
+import { RunnableLambda, type Runnable } from "@langchain/core/runnables";
 import { z } from "zod";
 
 const { capturedCustomEvents } = vi.hoisted(() => ({
@@ -133,6 +142,62 @@ import { afterTools, shouldContinue, shouldContinueSpecialist } from "../agent/r
 import { DEFAULT_PLAN, DEFAULT_REQUIREMENTS, GraphAnnotation } from "../state";
 import type { SupportedChatModel } from "../llmFactory";
 import { formatCanvasState, type FetchedCanvasElements } from "../utils";
+
+function createWebPageMockLlm(opts: {
+  onStructured?: (input: BaseLanguageModelInput) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  onToolsInvoke?: (input: BaseLanguageModelInput) => AIMessageChunk | Promise<AIMessageChunk>;
+  onBindTools?: (tools: BindToolsInput[]) => void;
+}): SupportedChatModel {
+  class MockWebPageChatModel extends BaseChatModel {
+    constructor() {
+      super({});
+    }
+    _llmType(): string {
+      return "mock-webpage-subagent";
+    }
+    async _generate(
+      messages: BaseMessage[],
+      _options: this["ParsedCallOptions"],
+      _runManager?: CallbackManagerForLLMRun,
+    ): Promise<ChatResult> {
+      const msg = opts.onToolsInvoke
+        ? await opts.onToolsInvoke(messages)
+        : new AIMessageChunk("");
+      return { generations: [{ text: String(msg.content ?? ""), message: msg }] };
+    }
+    bindTools(
+      tools: BindToolsInput[],
+    ): Runnable<BaseLanguageModelInput, AIMessageChunk, BaseChatModelCallOptions> {
+      opts.onBindTools?.(tools);
+      const first = tools[0];
+      if (
+        tools.length === 1 &&
+        first &&
+        typeof first === "object" &&
+        "function" in first &&
+        first.function &&
+        typeof first.function === "object" &&
+        "name" in first.function
+      ) {
+        const fnName = String(first.function.name || "extract");
+        return RunnableLambda.from(async (input: BaseLanguageModelInput) => {
+          const parsed = opts.onStructured ? await opts.onStructured(input) : {};
+          return new AIMessageChunk({
+            content: JSON.stringify(parsed),
+            tool_calls: [{ id: "tc_struct", name: fnName, args: parsed }],
+          });
+        });
+      }
+      return RunnableLambda.from(async (input: BaseLanguageModelInput) => {
+        if (opts.onToolsInvoke) {
+          return opts.onToolsInvoke(input);
+        }
+        return new AIMessageChunk("");
+      });
+    }
+  }
+  return new MockWebPageChatModel();
+}
 
 const toolCfg = {
   configurable: {
@@ -952,7 +1017,7 @@ describe("WebPage subagents and auth-page isolation", () => {
       },
       {
         toolName: "add_web_page_action",
-        state: { messages: [] } as never,
+        state: makeBaseState(),
         snapshot: { rawNodes: [], rawEdges: [], endpoints: [], events: [], identityProviders: [], testCases: [] },
         nodes: Array.from(mockStore.nodes.values()).map((n) => ({
           id: String(n.nodeId),
@@ -1140,7 +1205,11 @@ describe("WebPage subagents and auth-page isolation", () => {
                     event: "click",
                     actionSteps: [
                       { id: "st-1", order: 1, type: "auth", authOperation: "signUpWithEmail" },
-                      { id: "st-2", order: 2, type: "api_call", route: "/api" } as never,
+                      (() => {
+                        const step = { id: "st-2", order: 2, type: "api_call" as const };
+                        Object.assign(step, { route: "/api" });
+                        return step;
+                      })(),
                       { id: "st-4", order: 3, type: "api_call" },
                     ],
                   },
@@ -1659,41 +1728,40 @@ describe("WebPage subagents and auth-page isolation", () => {
     ];
     let architectIdx = 0;
     const architectCapturedPrompts: string[] = [];
-    const architectLlm = {
-      withStructuredOutput: () => ({
-        invoke: async (input: unknown) => {
-          const msgs = Array.isArray(input) ? input : [];
-          architectCapturedPrompts.push(
-            String((msgs[0] as { content?: unknown })?.content ?? ""),
-          );
-          if (architectIdx < architectDecisions.length) {
-            const d = architectDecisions[architectIdx++];
-            return { raw: new AIMessage(JSON.stringify(d)), parsed: d };
-          }
-          const v = { passed: true, missingItems: [], summary: "Done." };
-          return { raw: new AIMessage(JSON.stringify(v)), parsed: v };
-        },
-      }),
-    } as unknown as SupportedChatModel;
+    const architectLlm = createWebPageMockLlm({
+      onStructured: (input) => {
+        const msgs = Array.isArray(input) ? input : [];
+        architectCapturedPrompts.push(
+          String((msgs[0] as { content?: unknown })?.content ?? ""),
+        );
+        if (architectIdx < architectDecisions.length) {
+          return architectDecisions[architectIdx++]!;
+        }
+        return { passed: true, missingItems: [], summary: "Done." };
+      },
+    });
 
     let builderCallCount = 0;
     const boundToolSets: string[][] = [];
-    const builderLlm = {
-      bindTools: (tools: Array<{ name?: string }>) => {
-        boundToolSets.push(tools.map((t) => String(t.name ?? "")));
-        return builderLlm;
+    const builderLlm = createWebPageMockLlm({
+      onBindTools: (tools) => {
+        boundToolSets.push(
+          tools.map((t) =>
+            typeof t === "object" && t !== null && "name" in t ? String(t.name ?? "") : "",
+          ),
+        );
       },
-      invoke: async () => {
+      onToolsInvoke: () => {
         builderCallCount += 1;
         if (builderCallCount === 1) {
           // Read-only inspection finishes cleanly with summary (no mutation nudge)
-          return new AIMessage(
+          return new AIMessageChunk(
             "Found 3 localHooks in Main Content (sectionId=sec-main): email (id=hook-1, setter=setEmail), password (id=hook-2, setter=setPassword), showPassword (id=hook-3, setter=setShowPassword).",
           );
         }
-        return new AIMessage("Created change actions for email, password, and showPassword.");
+        return new AIMessageChunk("Created change actions for email, password, and showPassword.");
       },
-    } as unknown as SupportedChatModel;
+    });
 
     const result = await runWebPageCoordinatorStep({
       state: makeBaseState({
@@ -1782,54 +1850,13 @@ describe("WebPage subagents and auth-page isolation", () => {
     capturedCustomEvents.length = 0;
 
     let architectCallCount = 0;
-    const semanticLlm = {
-      withStructuredOutput: () => ({
-        invoke: async (input: unknown) => {
-          const text = Array.isArray(input)
-            ? input.map((m) => String((m as { content?: unknown })?.content ?? "")).join("\n")
-            : "";
-          if (text.includes("Direct Canvas Edit Validator & Planner")) {
-            const plan = {
-              isValid: true,
-              needsClarification: false,
-              steps: [
-                {
-                  title: "Inspect /login page hooks",
-                  operation: "inspect",
-                  target: "/login",
-                },
-              ],
-            };
-            return { raw: new AIMessage(JSON.stringify(plan)), parsed: plan };
-          }
-          if (text.includes("WebPage Implementation Verifier")) {
-            const v = { passed: true, missingItems: [], summary: "Verified." };
-            return { raw: new AIMessage(JSON.stringify(v)), parsed: v };
-          }
-          architectCallCount += 1;
-          const d =
-            architectCallCount === 1
-              ? {
-                planSummary: "1. Inspect /login hooks.",
-                action: "dispatch",
-                subagent: "pageLocalHooks",
-                instruction: "Inspect all local hooks on /login using get_webpage_hooks.",
-              }
-              : {
-                planSummary: "Completed inspection.",
-                action: "verify",
-                rationale: "Hooks inspected.",
-              };
-          return { raw: new AIMessage(JSON.stringify(d)), parsed: d };
-        },
-      }),
-    } as unknown as SupportedChatModel;
-
-    let builderCallCount = 0;
-    const builderLlm = {
-      withStructuredOutput: () => ({
-        invoke: async () => {
-          const plan = {
+    const semanticLlm = createWebPageMockLlm({
+      onStructured: (input) => {
+        const text = Array.isArray(input)
+          ? input.map((m) => String((m as { content?: unknown })?.content ?? "")).join("\n")
+          : "";
+        if (text.includes("Direct Canvas Edit Validator & Planner")) {
+          return {
             isValid: true,
             needsClarification: false,
             steps: [
@@ -1840,28 +1867,56 @@ describe("WebPage subagents and auth-page isolation", () => {
               },
             ],
           };
-          return { raw: new AIMessage(JSON.stringify(plan)), parsed: plan };
-        },
+        }
+        if (text.includes("WebPage Implementation Verifier")) {
+          return { passed: true, missingItems: [], summary: "Verified." };
+        }
+        architectCallCount += 1;
+        return architectCallCount === 1
+          ? {
+              planSummary: "1. Inspect /login hooks.",
+              action: "dispatch",
+              subagent: "pageLocalHooks",
+              instruction: "Inspect all local hooks on /login using get_webpage_hooks.",
+            }
+          : {
+              planSummary: "Completed inspection.",
+              action: "verify",
+              rationale: "Hooks inspected.",
+            };
+      },
+    });
+
+    let builderCallCount = 0;
+    const builderLlm = createWebPageMockLlm({
+      onStructured: () => ({
+        isValid: true,
+        needsClarification: false,
+        steps: [
+          {
+            title: "Inspect /login page hooks",
+            operation: "inspect",
+            target: "/login",
+          },
+        ],
       }),
-      bindTools: () => ({
-        invoke: async () => {
-          builderCallCount += 1;
-          if (builderCallCount === 1) {
-            return new AIMessage({
-              content: "",
-              tool_calls: [
-                {
-                  id: "tc_hooks_1",
-                  name: "get_webpage_hooks",
-                  args: { webPageNodeId: "page-login", includeAll: true },
-                },
-              ],
-            });
-          }
-          return new AIMessage("Found email and password hooks in sec-main.");
-        },
-      }),
-    } as unknown as SupportedChatModel;
+      onToolsInvoke: () => {
+        builderCallCount += 1;
+        if (builderCallCount === 1) {
+          return new AIMessageChunk({
+            content: "",
+            tool_calls: [
+              {
+                id: "tc_hooks_1",
+                name: "get_webpage_hooks",
+                args: { webPageNodeId: "page-login", includeAll: true },
+              },
+            ],
+          });
+        }
+        return new AIMessageChunk("Found email and password hooks in sec-main.");
+      },
+    });
 
     const { canvasAgent } = createCanvasBuilderNodes(builderLlm, semanticLlm);
     const initialState = makeBaseState({
@@ -2368,44 +2423,41 @@ describe("WebPage subagents and auth-page isolation", () => {
 
     // 6. Single-slice direct edit fast path skips planDirectCanvasEdit, WebPage Architect, and WebPage Verifier
     let semanticCalls = 0;
-    const semanticLlm = {
-      withStructuredOutput: () => ({
-        invoke: async () => {
-          semanticCalls += 1;
-          return { raw: new AIMessage("{}"), parsed: {} };
-        },
-      }),
-    } as unknown as SupportedChatModel;
+    const semanticLlm = createWebPageMockLlm({
+      onStructured: () => {
+        semanticCalls += 1;
+        return {};
+      },
+    });
 
     let builderCalls = 0;
     let capturedSystemPrompt = "";
-    const builderLlm = {
-      bindTools: () => ({
-        invoke: async (msgs: Array<{ content?: unknown }>) => {
-          builderCalls += 1;
-          capturedSystemPrompt = String(msgs[0]?.content ?? "");
-          if (builderCalls === 1) {
-            return new AIMessage({
-              content: "",
-              tool_calls: [
-                {
-                  id: "tc_submit_1",
-                  name: "upsert_web_page_action",
-                  args: {
-                    webPageNodeId: "page-login",
-                    sectionId: "sec-login",
-                    name: "handleSubmit",
-                    event: "submit",
-                    actionSteps: [{ type: "auth", authOperation: "signInWithEmail" }],
-                  },
+    const builderLlm = createWebPageMockLlm({
+      onToolsInvoke: (input) => {
+        const msgs = Array.isArray(input) ? input : [];
+        builderCalls += 1;
+        capturedSystemPrompt = String((msgs[0] as { content?: unknown })?.content ?? "");
+        if (builderCalls === 1) {
+          return new AIMessageChunk({
+            content: "",
+            tool_calls: [
+              {
+                id: "tc_submit_1",
+                name: "upsert_web_page_action",
+                args: {
+                  webPageNodeId: "page-login",
+                  sectionId: "sec-login",
+                  name: "handleSubmit",
+                  event: "submit",
+                  actionSteps: [{ type: "auth", authOperation: "signInWithEmail" }],
                 },
-              ],
-            });
-          }
-          return new AIMessage("Added handleSubmit auth action to Login Form on /login.");
-        },
-      }),
-    } as unknown as SupportedChatModel;
+              },
+            ],
+          });
+        }
+        return new AIMessageChunk("Added handleSubmit auth action to Login Form on /login.");
+      },
+    });
 
     const hydratedLoginSnapshot: FetchedCanvasElements = {
       rawNodes: [
@@ -2552,36 +2604,33 @@ describe("WebPage subagents and auth-page isolation", () => {
 
   it("passes referenced actionStep/action IDs and pre-extracted target action details directly to actionsAndEvents without dumping sibling actions", async () => {
     let capturedPrompt = "";
-    const builderLlm = {
-      bindTools: () => ({
-        invoke: async (msgs: Array<{ content?: unknown }>) => {
-          capturedPrompt = String(msgs[0]?.content ?? "");
-          return new AIMessage({
-            content: "",
-            tool_calls: [
-              {
-                id: "tc_step_edit",
-                name: "upsert_web_page_action",
-                args: {
-                  webPageNodeId: "page-login",
-                  sectionId: "sec-login",
-                  id: "act-submit",
-                  name: "handleSubmit",
-                  event: "submit",
-                  actionSteps: [{ type: "auth", authOperation: "signInWithEmail" }],
-                },
+    const builderLlm = createWebPageMockLlm({
+      onToolsInvoke: (input) => {
+        const msgs = Array.isArray(input) ? input : [];
+        capturedPrompt = String((msgs[0] as { content?: unknown })?.content ?? "");
+        return new AIMessageChunk({
+          content: "",
+          tool_calls: [
+            {
+              id: "tc_step_edit",
+              name: "upsert_web_page_action",
+              args: {
+                webPageNodeId: "page-login",
+                sectionId: "sec-login",
+                id: "act-submit",
+                name: "handleSubmit",
+                event: "submit",
+                actionSteps: [{ type: "auth", authOperation: "signInWithEmail" }],
               },
-            ],
-          });
-        },
-      }),
-    } as unknown as SupportedChatModel;
+            },
+          ],
+        });
+      },
+    });
 
-    const semanticLlm = {
-      withStructuredOutput: () => ({
-        invoke: async () => ({ raw: new AIMessage("{}"), parsed: {} }),
-      }),
-    } as unknown as SupportedChatModel;
+    const semanticLlm = createWebPageMockLlm({
+      onStructured: () => ({}),
+    });
 
     const snapshot: FetchedCanvasElements = {
       rawNodes: [

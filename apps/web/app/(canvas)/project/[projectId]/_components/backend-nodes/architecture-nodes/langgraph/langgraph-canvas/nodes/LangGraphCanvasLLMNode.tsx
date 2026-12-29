@@ -32,7 +32,7 @@ import {
   TabsTrigger,
   TabsContent,
 } from "@workspace/ui/components/tabs";
-import type { LangGraphLLMNode, LangGraphCanvasNode } from "@workspace/canvas";
+import { isBackendNodeOfType, type LangGraphLLMNode, type LangGraphCanvasNode } from "@workspace/canvas";
 import {
   LANGGRAPH_CANVAS_NODE_LLM,
   LANGGRAPH_CANVAS_NODE_LLM_REF,
@@ -80,7 +80,9 @@ export const LangGraphCanvasLLMNode = ({
         .map((n) => {
           if (
             n.type === LANGGRAPH_CANVAS_NODE_LLM_REF &&
-            (n.data as any)?.llmRef === id
+            n.data &&
+            "llmRef" in n.data &&
+            n.data.llmRef === id
           ) {
             return {
               ...n,
@@ -142,13 +144,13 @@ export const LangGraphCanvasLLMNode = ({
     const parentLangGraphNode =
       allCanvasNodes.find(
         (n) =>
-          n.type === "langgraph" &&
-          (n.data?.customLlmNodes || []).some((llm: any) => llm.id === id),
-      ) || allCanvasNodes.find((n) => n.type === "langgraph");
+          isBackendNodeOfType(n, "langgraph") &&
+          (n.data?.customLlmNodes || []).some((llm) => llm.id === id),
+      ) || allCanvasNodes.find((n) => isBackendNodeOfType(n, "langgraph"));
 
-    if (parentLangGraphNode) {
+    if (parentLangGraphNode && isBackendNodeOfType(parentLangGraphNode, "langgraph")) {
       const existingVars = parentLangGraphNode.data?.envVars || [];
-      if (!existingVars.some((v: any) => v.name === envVarName)) {
+      if (!existingVars.some((v) => v.name === envVarName)) {
         store.updateNode(parentLangGraphNode.id, {
           data: {
             ...parentLangGraphNode.data,
@@ -174,9 +176,9 @@ export const LangGraphCanvasLLMNode = ({
         const serviceNodeId =
           edge.source === parentLangGraphNode.id ? edge.target : edge.source;
         const serviceNode = allCanvasNodes.find((n) => n.id === serviceNodeId);
-        if (serviceNode && serviceNode.type === "service") {
+        if (serviceNode && isBackendNodeOfType(serviceNode, "service")) {
           const srvVars = serviceNode.data?.envVars || [];
-          if (!srvVars.some((v: any) => v.name === envVarName)) {
+          if (!srvVars.some((v) => v.name === envVarName)) {
             store.updateNode(serviceNode.id, {
               data: {
                 ...serviceNode.data,
@@ -297,7 +299,9 @@ export const LangGraphCanvasLLMNode = ({
               .map((n) => {
                 if (
                   n.type === LANGGRAPH_CANVAS_NODE_LLM_REF &&
-                  (n.data as any)?.llmRef === id
+                  n.data &&
+                  "llmRef" in n.data &&
+                  n.data.llmRef === id
                 ) {
                   return {
                     ...n,
