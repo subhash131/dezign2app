@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import type { Node, Edge } from "@xyflow/react";
 
 const mockSetNodes = vi.fn();
@@ -8,8 +8,18 @@ const mockSetEdges = vi.fn();
 const mockOpenInspector = vi.fn();
 let mockNodes: Node[] = [];
 let mockEdges: Edge[] = [];
-let comboboxOnValueChange: ((val: unknown) => void) | undefined;
-let comboboxItems: unknown[] = [];
+
+interface MockComboboxCtx {
+  items: unknown[];
+  value: unknown;
+  itemToStringLabel?: (item: unknown) => string;
+  onValueChange?: (val: unknown) => void;
+}
+
+const MockComboboxContext = React.createContext<MockComboboxCtx>({
+  items: [],
+  value: null,
+});
 
 vi.mock("@xyflow/react", () => ({
   Handle: ({ id, className }: { id?: string; className?: string }) => (
@@ -28,6 +38,8 @@ vi.mock("@workspace/ui/components/combobox", () => ({
   Combobox: ({
     children,
     items,
+    value,
+    itemToStringLabel,
     onValueChange,
   }: {
     children: React.ReactNode;
@@ -35,15 +47,43 @@ vi.mock("@workspace/ui/components/combobox", () => ({
     value?: unknown;
     inputValue?: string;
     onInputValueChange?: (val: string, details?: { reason?: string }) => void;
+    itemToStringLabel?: (item: unknown) => string;
     onValueChange?: (val: unknown) => void;
-  }) => {
-    comboboxOnValueChange = onValueChange;
-    comboboxItems = items ?? [];
-    return <div data-testid="mock-combobox">{children}</div>;
-  },
-  ComboboxInput: ({ placeholder }: { placeholder?: string }) => (
-    <input data-testid="mock-combobox-input" placeholder={placeholder} readOnly />
+  }) => (
+    <MockComboboxContext.Provider
+      value={{
+        items: items ?? [],
+        value: value ?? null,
+        itemToStringLabel,
+        onValueChange,
+      }}
+    >
+      <div data-testid="mock-combobox">{children}</div>
+    </MockComboboxContext.Provider>
   ),
+  ComboboxInput: ({
+    placeholder,
+    "aria-label": ariaLabel,
+  }: {
+    placeholder?: string;
+    "aria-label"?: string;
+  }) => {
+    const { value, itemToStringLabel } = React.useContext(MockComboboxContext);
+    const displayValue = value
+      ? itemToStringLabel
+        ? itemToStringLabel(value)
+        : String((value as { label?: string }).label ?? value)
+      : "";
+    return (
+      <input
+        data-testid="mock-combobox-input"
+        aria-label={ariaLabel}
+        placeholder={placeholder}
+        value={displayValue}
+        readOnly
+      />
+    );
+  },
   ComboboxContent: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
@@ -54,13 +94,16 @@ vi.mock("@workspace/ui/components/combobox", () => ({
     children,
   }: {
     children: React.ReactNode | ((item: unknown) => React.ReactNode);
-  }) => (
-    <div>
-      {typeof children === "function"
-        ? comboboxItems.map((item) => children(item))
-        : children}
-    </div>
-  ),
+  }) => {
+    const { items } = React.useContext(MockComboboxContext);
+    return (
+      <div>
+        {typeof children === "function"
+          ? items.map((item) => children(item))
+          : children}
+      </div>
+    );
+  },
   ComboboxItem: ({
     children,
     value,
@@ -68,13 +111,14 @@ vi.mock("@workspace/ui/components/combobox", () => ({
     children: React.ReactNode;
     value: { value?: string } | string;
   }) => {
+    const { onValueChange } = React.useContext(MockComboboxContext);
     const itemId =
       typeof value === "object" && value !== null ? value.value : String(value);
     return (
       <button
         type="button"
         data-testid={`item-${itemId}`}
-        onClick={() => comboboxOnValueChange?.(value)}
+        onClick={() => onValueChange?.(value)}
       >
         {children}
       </button>
@@ -123,8 +167,6 @@ describe("LangGraphCanvasToolRefNode - Multi-Tool List", () => {
     vi.clearAllMocks();
     mockNodes = [];
     mockEdges = [];
-    comboboxOnValueChange = undefined;
-    comboboxItems = [];
   });
 
   const createProps = (
@@ -188,15 +230,20 @@ describe("LangGraphCanvasToolRefNode - Multi-Tool List", () => {
     );
 
     expect(screen.getByText("2 TOOLS")).toBeInTheDocument();
-    expect(screen.getByText("search_web")).toBeInTheDocument();
-    expect(screen.getByText("fetch_api")).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Select tool for search_web" }),
+    ).toHaveAttribute("placeholder", "search_web");
+    expect(
+      screen.getByRole("textbox", { name: "Select tool for fetch_api" }),
+    ).toHaveAttribute("placeholder", "fetch_api");
 
-    // Tools already on this ToolRef node must be excluded from the combobox items
-    expect(screen.queryByTestId("item-tool_1")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("item-tool_2")).not.toBeInTheDocument();
+    // In the add-tool combobox, tools already on this ToolRef node must be excluded
+    const addPicker = screen.getByTestId("tool-ref-add-picker");
+    expect(within(addPicker).queryByTestId("item-tool_1")).not.toBeInTheDocument();
+    expect(within(addPicker).queryByTestId("item-tool_2")).not.toBeInTheDocument();
 
     // Unselected tool_3 should be available to add in the combobox picker
-    const addTool3Option = screen.getByTestId("item-tool_3");
+    const addTool3Option = within(addPicker).getByTestId("item-tool_3");
     fireEvent.click(addTool3Option);
 
     const nodeUpdater = mockSetNodes.mock.calls.find((call) => {
@@ -211,6 +258,76 @@ describe("LangGraphCanvasToolRefNode - Multi-Tool List", () => {
     const updatedNodes = nodeUpdater?.[0]?.(mockNodes);
     const updatedRef = updatedNodes?.find((n: Node) => n.id === "tool_ref_1");
     expect(updatedRef?.data?.toolRefs).toEqual(["tool_1", "tool_2", "tool_3"]);
+  });
+
+  it("renders each referenced tool row as a combobox showing only tools not configured on that node and replaces in-place", () => {
+    mockNodes = [
+      {
+        id: "tool_1",
+        type: LANGGRAPH_CANVAS_NODE_TOOL,
+        position: { x: 100, y: 100 },
+        data: { name: "my_tool", source: "inline", returnType: "string" },
+      },
+      {
+        id: "tool_2",
+        type: LANGGRAPH_CANVAS_NODE_TOOL,
+        position: { x: 100, y: 200 },
+        data: { name: "my_tool_2", source: "inline", returnType: "string" },
+      },
+      {
+        id: "tool_3",
+        type: LANGGRAPH_CANVAS_NODE_TOOL,
+        position: { x: 100, y: 300 },
+        data: { name: "my_tool_3", source: "inline", returnType: "string" },
+      },
+      {
+        id: "tool_4",
+        type: LANGGRAPH_CANVAS_NODE_TOOL,
+        position: { x: 100, y: 400 },
+        data: { name: "my_tool_4", source: "inline", returnType: "string" },
+      },
+      {
+        id: "tool_ref_1",
+        type: LANGGRAPH_CANVAS_NODE_TOOL_REF,
+        position: { x: 350, y: 100 },
+        data: {
+          label: "Tool Ref",
+          refId: "tool_ref_1",
+          toolRefs: ["tool_1", "tool_2"],
+        },
+      },
+    ];
+
+    render(
+      <LangGraphCanvasToolRefNode
+        {...createProps({ toolRefs: ["tool_1", "tool_2"] })}
+      />,
+    );
+
+    const row1 = screen.getByTestId("tool-ref-row-tool_1");
+    const row2 = screen.getByTestId("tool-ref-row-tool_2");
+
+    // Both rows exclude tools already configured on this ToolRef node (tool_1 and tool_2)
+    for (const row of [row1, row2]) {
+      const rowItems = within(row)
+        .getAllByRole("button")
+        .filter((el) => el.dataset.testid?.startsWith("item-"))
+        .map((el) => el.dataset.testid);
+      expect(rowItems).toEqual(["item-tool_3", "item-tool_4"]);
+    }
+
+    // Selecting unselected tool_3 in row 1 replaces tool_1 in-place
+    fireEvent.click(within(row1).getByTestId("item-tool_3"));
+
+    const nodeUpdater = mockSetNodes.mock.calls.find((call) => {
+      const updated = call[0]?.(mockNodes);
+      const ref = updated?.find((n: Node) => n.id === "tool_ref_1");
+      return ref?.data?.toolRefs?.[0] === "tool_3";
+    });
+    expect(nodeUpdater).toBeDefined();
+    const updatedNodes = nodeUpdater?.[0]?.(mockNodes);
+    const updatedRef = updatedNodes?.find((n: Node) => n.id === "tool_ref_1");
+    expect(updatedRef?.data?.toolRefs).toEqual(["tool_3", "tool_2"]);
   });
 
   it("removes a single tool from the list while preserving other tools", () => {

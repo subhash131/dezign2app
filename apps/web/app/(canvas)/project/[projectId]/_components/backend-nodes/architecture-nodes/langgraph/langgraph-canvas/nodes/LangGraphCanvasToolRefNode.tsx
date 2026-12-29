@@ -29,6 +29,116 @@ interface ToolRefOption {
   source: string;
   returnType: string;
 }
+
+interface ToolSelectorComboboxProps {
+  options: ToolRefOption[];
+  value: ToolRefOption | null;
+  onSelect: (option: ToolRefOption) => void;
+  placeholder: string;
+  emptyMessage: string;
+  clearInputOnSelect?: boolean;
+  inputClassName?: string;
+  ariaLabel?: string;
+}
+
+const ToolSelectorCombobox = ({
+  options,
+  value,
+  onSelect,
+  placeholder,
+  emptyMessage,
+  clearInputOnSelect = false,
+  inputClassName,
+  ariaLabel,
+}: ToolSelectorComboboxProps) => {
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const controlledInputProps = clearInputOnSelect
+    ? {
+        inputValue: searchQuery,
+        onInputValueChange: (
+          nextInputValue: string,
+          details?: { reason?: string },
+        ) => {
+          if (details?.reason === "item-press") {
+            setSearchQuery("");
+            return;
+          }
+          setSearchQuery(nextInputValue);
+        },
+        onOpenChange: (isOpen: boolean) => {
+          if (!isOpen) {
+            setSearchQuery("");
+          }
+        },
+      }
+    : {};
+
+  return (
+    <div
+      className="flex-1 min-w-[120px] nodrag nowheel nopan"
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <Combobox<ToolRefOption>
+        items={options}
+        value={value}
+        openOnInputClick
+        {...controlledInputProps}
+        isItemEqualToValue={(item, val) =>
+          Boolean(val && item.value === val.value)
+        }
+        itemToStringLabel={(item) => item?.label ?? ""}
+        itemToStringValue={(item) => item?.value ?? ""}
+        onValueChange={(selected) => {
+          if (!selected) return;
+          onSelect(selected);
+          if (clearInputOnSelect) {
+            setSearchQuery("");
+          }
+        }}
+      >
+        <ComboboxInput
+          aria-label={ariaLabel}
+          placeholder={placeholder}
+          className={cn(
+            "h-6 w-full bg-background/80 hover:bg-background border-border/60 font-medium text-foreground nodrag [&_input]:text-[11px] [&_input]:font-mono [&_input]:px-1.5",
+            inputClassName,
+          )}
+        />
+        <ComboboxContent
+          className="nodrag nowheel nopan w-[240px] p-0 shadow-2xl border border-border/80 bg-popover text-popover-foreground rounded-lg z-50 overflow-hidden"
+          align="start"
+          sideOffset={4}
+        >
+          <ComboboxEmpty className="py-2 px-3 text-center text-xs text-muted-foreground">
+            {emptyMessage}
+          </ComboboxEmpty>
+          <ComboboxList className="max-h-56 overflow-y-auto p-1">
+            {(item: ToolRefOption) => (
+              <ComboboxItem
+                key={item.value}
+                value={item}
+                className="cursor-pointer pr-7"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Wrench className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="font-semibold text-foreground truncate">
+                    {item.label}
+                  </span>
+                  <span className="text-[9px] text-muted-foreground font-mono shrink-0">
+                    ({item.source} - {item.returnType})
+                  </span>
+                </div>
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+    </div>
+  );
+};
 import type {
   LangGraphToolRefNode,
   LangGraphCanvasNode,
@@ -63,7 +173,6 @@ export const LangGraphCanvasToolRefNode = ({
   >();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.label || "Tool Ref");
-  const [toolSearchQuery, setToolSearchQuery] = useState("");
 
   useEffect(() => {
     setNameValue(data.label || "Tool Ref");
@@ -84,18 +193,25 @@ export const LangGraphCanvasToolRefNode = ({
       .filter((m): m is ToolNode => Boolean(m));
   }, [availableMasterTools, toolRefIds]);
 
-  const unselectedMasters = useMemo(() => {
-    return availableMasterTools.filter((m) => !toolRefIds.includes(m.id));
-  }, [availableMasterTools, toolRefIds]);
+  const allToolOptions = useMemo<ToolRefOption[]>(() => {
+    return availableMasterTools
+      .map((master) => ({
+        value: master.id,
+        label: String(master.data?.name || master.data?.label || master.id),
+        source: String(master.data?.source || "inline"),
+        returnType: String(master.data?.returnType || "string"),
+      }))
+      .sort((a, b) =>
+        a.label.localeCompare(b.label, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      );
+  }, [availableMasterTools]);
 
-  const toolOptions = useMemo<ToolRefOption[]>(() => {
-    return unselectedMasters.map((master) => ({
-      value: master.id,
-      label: String(master.data?.name || master.data?.label || master.id),
-      source: String(master.data?.source || "inline"),
-      returnType: String(master.data?.returnType || "string"),
-    }));
-  }, [unselectedMasters]);
+  const unselectedToolOptions = useMemo<ToolRefOption[]>(() => {
+    return allToolOptions.filter((opt) => !toolRefIds.includes(opt.value));
+  }, [allToolOptions, toolRefIds]);
 
   const updateToolRefData = (changes: Partial<typeof data>) => {
     setNodes((nds) =>
@@ -177,6 +293,21 @@ export const LangGraphCanvasToolRefNode = ({
   const handleAddMaster = (masterId: string) => {
     if (!masterId || toolRefIds.includes(masterId)) return;
     const nextIds = [...toolRefIds, masterId];
+    const nextLabel = computeToolRefLabel(data.label, nextIds, allNodes);
+    updateToolRefData({
+      toolRefs: nextIds,
+      toolRef: nextIds[0],
+      label: nextLabel,
+    });
+    setNameValue(nextLabel);
+  };
+
+  const handleReplaceMaster = (oldMasterId: string, newMasterId: string) => {
+    if (!newMasterId || oldMasterId === newMasterId) return;
+    if (toolRefIds.includes(newMasterId)) return;
+    const nextIds = toolRefIds.map((tid) =>
+      tid === oldMasterId ? newMasterId : tid,
+    );
     const nextLabel = computeToolRefLabel(data.label, nextIds, allNodes);
     updateToolRefData({
       toolRefs: nextIds,
@@ -316,7 +447,7 @@ export const LangGraphCanvasToolRefNode = ({
     <StudioNodeCard
       accent="emerald"
       selected={selected}
-      className="min-w-[280px] max-w-[340px]"
+      className="min-w-[295px] max-w-[360px]"
     >
       {/* Inbound Handle on header (left) strictly accepts Master Tool nodes */}
       <Handle
@@ -415,29 +546,36 @@ export const LangGraphCanvasToolRefNode = ({
         </div>
 
         {selectedMasters.length > 0 && (
-          <div className="flex flex-col gap-1 max-h-[180px] overflow-y-auto pr-0.5 nowheel">
+          <div className="flex flex-col gap-1 max-h-[210px] overflow-y-auto pr-0.5 nowheel">
             {selectedMasters.map((master) => {
               const toolName =
                 master.data?.name || master.data?.label || master.id;
               const toolSource = master.data?.source || "inline";
+
               return (
                 <div
                   key={master.id}
-                  className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-secondary/40 hover:bg-secondary/70 border border-border/50 transition-colors"
+                  data-testid={`tool-ref-row-${master.id}`}
+                  className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-lg bg-secondary/40 hover:bg-secondary/70 border border-border/50 transition-colors"
                 >
-                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                    <Wrench className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span
-                      className="text-[11px] font-mono font-semibold text-foreground truncate"
-                      title={toolName}
-                    >
-                      {toolName}
-                    </span>
+                  <Wrench className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <ToolSelectorCombobox
+                    key={`${master.id}:${toolName}`}
+                    options={unselectedToolOptions}
+                    value={null}
+                    clearInputOnSelect
+                    onSelect={(selectedOption) =>
+                      handleReplaceMaster(master.id, selectedOption.value)
+                    }
+                    placeholder={toolName}
+                    emptyMessage="All canvas tools are already configured"
+                    ariaLabel={`Select tool for ${toolName}`}
+                    inputClassName="[&_input]:placeholder:text-foreground [&_input]:font-semibold"
+                  />
+                  <div className="flex items-center gap-0.5 shrink-0">
                     <span className="text-[7.5px] font-mono px-1 py-0.2 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 uppercase shrink-0">
                       {toolSource}
                     </span>
-                  </div>
-                  <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
                       className="p-1 rounded text-muted-foreground/70 hover:text-foreground hover:bg-background/60 transition-colors cursor-pointer"
@@ -468,65 +606,27 @@ export const LangGraphCanvasToolRefNode = ({
         )}
 
         {availableMasterTools.length > 0 ? (
-          unselectedMasters.length > 0 ? (
-            <div className="flex items-center gap-1.5 nodrag">
-              <div
-                className="flex-1 min-w-0 nodrag nowheel nopan"
-                onClick={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-                onPointerDown={(e) => e.stopPropagation()}
-              >
-                <Combobox<ToolRefOption>
-                  items={toolOptions}
-                  value={null}
-                  openOnInputClick
-                  inputValue={toolSearchQuery}
-                  onInputValueChange={(nextInputValue, details) => {
-                    if (details?.reason === "item-press") {
-                      setToolSearchQuery("");
-                      return;
-                    }
-                    setToolSearchQuery(nextInputValue);
-                  }}
-                  isItemEqualToValue={(item, value) =>
-                    Boolean(value && item.value === value.value)
-                  }
-                  itemToStringLabel={(item) => item?.label ?? ""}
-                  itemToStringValue={(item) => item?.value ?? ""}
-                  onValueChange={(selected) => {
-                    if (!selected) return;
-                    handleAddMaster(selected.value);
-                    setToolSearchQuery("");
-                  }}
-                >
-                  <ComboboxInput
-                    placeholder={
-                      selectedMasters.length > 0
-                        ? "+ Add another tool..."
-                        : "Select Master Tool..."
-                    }
-                    className="h-7 w-full bg-background border-border/60 font-medium text-foreground nodrag [&_input]:text-[10px]"
-                  />
-                  <ComboboxContent className="nodrag nowheel nopan min-w-[240px]">
-                    <ComboboxEmpty>No matching tools found</ComboboxEmpty>
-                    <ComboboxList>
-                      {(item: ToolRefOption) => (
-                        <ComboboxItem key={item.value} value={item}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Wrench className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                            <span className="font-semibold text-foreground truncate">
-                              {item.label}
-                            </span>
-                            <span className="text-[9px] text-muted-foreground font-mono shrink-0">
-                              ({item.source} - {item.returnType})
-                            </span>
-                          </div>
-                        </ComboboxItem>
-                      )}
-                    </ComboboxList>
-                  </ComboboxContent>
-                </Combobox>
-              </div>
+          unselectedToolOptions.length > 0 ? (
+            <div
+              className="flex items-center gap-1.5 nodrag"
+              data-testid="tool-ref-add-picker"
+            >
+              <ToolSelectorCombobox
+                options={unselectedToolOptions}
+                value={null}
+                clearInputOnSelect
+                onSelect={(selectedOption) =>
+                  handleAddMaster(selectedOption.value)
+                }
+                placeholder={
+                  selectedMasters.length > 0
+                    ? "+ Add another tool..."
+                    : "Select Master Tool..."
+                }
+                emptyMessage="No matching tools found"
+                ariaLabel="Add another tool"
+                inputClassName="h-7 bg-background font-medium [&_input]:text-[10px] [&_input]:font-sans [&_input]:px-2"
+              />
               <button
                 type="button"
                 onClick={handleCreateAndAddTool}
