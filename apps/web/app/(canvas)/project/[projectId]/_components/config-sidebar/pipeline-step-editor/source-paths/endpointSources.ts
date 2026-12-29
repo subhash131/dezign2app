@@ -5,7 +5,10 @@ import {
   ServiceWebSocketListener,
 } from "@workspace/canvas/types";
 import { parseSchemaJson } from "@/lib/compiler/utils";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { cleanEnvVarName } from "@/lib/utils/localEnvSync";
 import { AvailablePath, AvailableSource } from "../types";
 import { extractPathsFromObject } from "./pathUtils";
@@ -24,7 +27,7 @@ export function createEnvExtraSource(
   const nodesToScan =
     allNodes && allNodes.length > 0
       ? allNodes
-      : useBackendCanvasStore.getState().nodes || [];
+      : getCombinedCanvasNodes(useBackendCanvasStore.getState());
 
   const addEnvVar = (name?: string, desc?: string): void => {
     if (!name || typeof name !== "string") return;
@@ -88,7 +91,7 @@ export function resolveAuthSessionPaths(allNodes: BackendNode[] = []): Available
     allNodes && allNodes.length > 0
       ? allNodes
       : typeof window !== "undefined"
-      ? useBackendCanvasStore.getState().nodes || []
+      ? getCombinedCanvasNodes(useBackendCanvasStore.getState())
       : [];
 
   const pathMap = new Map<string, AvailablePath>();

@@ -10,10 +10,11 @@ import {
   flattenAllPipelineSteps,
   parseSchemaJsonObject,
 } from "./bindingsAndTree";
-import type {
-  ValidationEdgeLike,
-  ValidationEndpointLike,
-  ValidationNodeLike,
+import {
+  readValidationNodeData,
+  type ValidationEdgeLike,
+  type ValidationEndpointLike,
+  type ValidationNodeLike,
 } from "./types";
 
 export interface EndpointValidationDeps {
@@ -156,24 +157,28 @@ function getConnectedTransformerRefs(
     const sourceNode = allNodes.find((n) => n.id === edge.source);
     if (!sourceNode) continue;
 
+    const srcData = readValidationNodeData(sourceNode);
     if (sourceNode.type === "transformer") {
       const functionName = String(
-        sourceNode.data?.functionName || sourceNode.data?.label || "transformData",
+        srcData?.functionName || srcData?.label || "transformData",
       );
       results.push({ id: sourceNode.id, functionName });
     } else if (sourceNode.type === "transformer_ref") {
-      const refTarget = sourceNode.data?.transformerRef;
-      const master = allNodes.find(
-        (m) =>
+      const refTarget = srcData?.transformerRef;
+      const master = allNodes.find((m) => {
+        const mData = readValidationNodeData(m);
+        return (
           m.type === "transformer" &&
           (m.id === refTarget ||
-            m.data?.functionName === refTarget ||
-            m.data?.label === refTarget),
-      );
+            mData?.functionName === refTarget ||
+            mData?.label === refTarget)
+        );
+      });
+      const masterData = readValidationNodeData(master);
       const functionName = String(
-        master?.data?.functionName ||
-          master?.data?.label ||
-          String(sourceNode.data?.label || "").replace(/\s*\(Ref\)$/i, "") ||
+        masterData?.functionName ||
+          masterData?.label ||
+          String(srcData?.label || "").replace(/\s*\(Ref\)$/i, "") ||
           "transformData",
       );
       results.push({ id: sourceNode.id, functionName });
@@ -194,7 +199,7 @@ function getConnectedKafkaRefs(
       n.type === "kafka" ||
       n.type === "eventstream" ||
       (n.type === "queue" &&
-        String(n.data?.implementation || "").toLowerCase() === "kafka"),
+        String(readValidationNodeData(n)?.implementation || "").toLowerCase() === "kafka"),
   );
   if (kafkaNodes.length === 0) return [];
   const kafkaNodeIds = new Set(kafkaNodes.map((k) => k.id));
@@ -245,8 +250,9 @@ function getConnectedKafkaRefs(
     const brokerNode = kafkaNodes.find((k) => k.id === kafkaNodeId);
     if (!brokerNode) continue;
 
-    const topics: KafkaTopic[] = Array.isArray(brokerNode.data?.topics)
-      ? brokerNode.data.topics
+    const brokerData = readValidationNodeData(brokerNode);
+    const topics: KafkaTopic[] = Array.isArray(brokerData?.topics)
+      ? brokerData.topics
       : [];
     const handle = edge.targetHandle || edge.sourceHandle || "";
     const matchTopicId = handle.match(/^([^:]+):in:(.+)$/)?.[2] || handle;
@@ -256,7 +262,7 @@ function getConnectedKafkaRefs(
 
     const topicName = matchedTopic?.name || "events";
     const topicId = matchedTopic?.id || matchTopicId;
-    const packageFolder = toFolderName(String(brokerNode.data?.label || "kafka"));
+    const packageFolder = toFolderName(String(brokerData?.label || "kafka"));
     const key = `${brokerNode.id}:${topicId || topicName}`;
     void packageFolder;
 
@@ -276,8 +282,9 @@ function getConnectedKafkaRefs(
       if (!pub.brokerNodeId || !kafkaNodeIds.has(pub.brokerNodeId)) continue;
       const brokerNode = kafkaNodes.find((k) => k.id === pub.brokerNodeId);
       if (!brokerNode) continue;
-      const topics: KafkaTopic[] = Array.isArray(brokerNode.data?.topics)
-        ? brokerNode.data.topics
+      const brokerData = readValidationNodeData(brokerNode);
+      const topics: KafkaTopic[] = Array.isArray(brokerData?.topics)
+        ? brokerData.topics
         : [];
       const matchedTopic =
         topics.find(
@@ -342,7 +349,7 @@ function getConnectedLangGraphRefs(
     .filter((n): n is ValidationNodeLike => Boolean(n))
     .map((n) => ({
       id: n.id,
-      label: String(n.data?.label || "LangGraph Agent"),
+      label: String(readValidationNodeData(n)?.label || "LangGraph Agent"),
     }));
 }
 
@@ -361,7 +368,7 @@ export function collectEndpointPipelineValidationIssues(
   const currentNode = allNodes.find((n) => n.id === serviceNodeId);
 
   if (currentNode?.type === "external") {
-    if (!String(currentNode.data?.baseUrl || "").trim()) {
+    if (!String(readValidationNodeData(currentNode)?.baseUrl || "").trim()) {
       pushUnique(issues, seen, "External service Base URL is not configured.");
     }
     if (isEndpointOutputSchemaMissing(endpointOrConsumer)) {
@@ -391,17 +398,18 @@ export function collectEndpointPipelineValidationIssues(
       const targetNode = targetNodeId
         ? allNodes.find((n) => n.id === targetNodeId)
         : undefined;
-      if (targetNode && !String(targetNode.data?.baseUrl || "").trim()) {
+      const targetData = readValidationNodeData(targetNode);
+      if (targetNode && !String(targetData?.baseUrl || "").trim()) {
         pushUnique(
           issues,
           seen,
-          `Step "${s.name || s.type}" targets External API "${String(targetNode.data?.label || targetNode.id)}" which is missing a Base URL.`,
+          `Step "${s.name || s.type}" targets External API "${String(targetData?.label || targetNode.id)}" which is missing a Base URL.`,
         );
       }
       if (targetNode) {
         const targetEpId = s.externalEndpointId || s.tableNodeId || s.operationId;
-        const targetEndpoints: Endpoint[] = Array.isArray(targetNode.data?.endpoints)
-          ? targetNode.data.endpoints
+        const targetEndpoints: Endpoint[] = Array.isArray(targetData?.endpoints)
+          ? targetData.endpoints
           : [];
         const targetEp = targetEndpoints.find(
           (ep) => ep.id === targetEpId || ep.name === targetEpId,
@@ -566,14 +574,15 @@ export function collectNodePipelineValidationIssues(
 
   const allSteps = collectAllStepsAcrossEndpointsAndEvents(allEndpoints, allEvents);
 
+  const targetData = readValidationNodeData(targetNode);
   if (
     targetNode.type === "kafka" ||
     targetNode.type === "eventstream" ||
     (targetNode.type === "queue" &&
-      String(targetNode.data?.implementation || "").toLowerCase() === "kafka")
+      String(targetData?.implementation || "").toLowerCase() === "kafka")
   ) {
-    const topics: KafkaTopic[] = Array.isArray(targetNode.data?.topics)
-      ? targetNode.data.topics
+    const topics: KafkaTopic[] = Array.isArray(targetData?.topics)
+      ? targetData.topics
       : [];
     const topicIds = new Set(topics.map((t) => t.id).filter(Boolean));
     for (const step of allSteps) {
@@ -602,8 +611,8 @@ export function collectNodePipelineValidationIssues(
   }
 
   if (targetNode.type === "redis-cache") {
-    const schemaRef = targetNode.data?.schemaRef;
-    const dbId = targetNode.data?.databaseId;
+    const schemaRef = targetData?.schemaRef;
+    const dbId = targetData?.databaseId;
     for (const step of allSteps) {
       if (step.enabled === false || step.type !== "redis_operation") continue;
       if (
@@ -624,7 +633,7 @@ export function collectNodePipelineValidationIssues(
   }
 
   if (targetNode.type === "db_ref") {
-    const tableRef = targetNode.data?.tableRef || targetNode.id;
+    const tableRef = targetData?.tableRef || targetNode.id;
     for (const step of allSteps) {
       if (step.enabled === false || step.type !== "db_operation") continue;
       if (
@@ -648,8 +657,8 @@ export function collectNodePipelineValidationIssues(
     targetNode.type === "storage_ref" ||
     targetNode.type === "bucket_ref"
   ) {
-    const storageNodeId = targetNode.data?.storageNodeId || targetNode.id;
-    const bucketId = targetNode.data?.bucketId || targetNode.data?.bucketName;
+    const storageNodeId = targetData?.storageNodeId || targetNode.id;
+    const bucketId = targetData?.bucketId || targetData?.bucketName;
     for (const step of allSteps) {
       if (step.enabled === false || step.type !== "storage_operation") continue;
       if (
@@ -670,22 +679,25 @@ export function collectNodePipelineValidationIssues(
   }
 
   if (targetNode.type === "transformer" || targetNode.type === "transformer_ref") {
-    let effectiveInputSchema = targetNode.data?.inputSchema as
+    let effectiveInputSchema = targetData?.inputSchema as
       | Array<{ name?: string; required?: boolean }>
       | undefined;
-    if (targetNode.type === "transformer_ref" && targetNode.data?.transformerRef) {
-      const refStr = String(targetNode.data.transformerRef);
-      const master = allNodes.find(
-        (m) =>
+    if (targetNode.type === "transformer_ref" && targetData?.transformerRef) {
+      const refStr = String(targetData.transformerRef);
+      const master = allNodes.find((m) => {
+        const mData = readValidationNodeData(m);
+        return (
           m.type === "transformer" &&
           (m.id === refStr ||
-            m.data?.functionName === refStr ||
-            m.data?.label === refStr ||
-            toVarName(String(m.data?.functionName || "")) === toVarName(refStr) ||
-            toVarName(String(m.data?.label || "")) === toVarName(refStr)),
-      );
-      if (master) {
-        effectiveInputSchema = master.data?.inputSchema as typeof effectiveInputSchema;
+            mData?.functionName === refStr ||
+            mData?.label === refStr ||
+            toVarName(String(mData?.functionName || "")) === toVarName(refStr) ||
+            toVarName(String(mData?.label || "")) === toVarName(refStr))
+        );
+      });
+      const masterData = readValidationNodeData(master);
+      if (masterData) {
+        effectiveInputSchema = masterData.inputSchema as typeof effectiveInputSchema;
       }
     }
     const hasConfiguredInputFields =
@@ -695,8 +707,8 @@ export function collectNodePipelineValidationIssues(
       );
     if (!hasConfiguredInputFields) return issues;
 
-    const fnName = String(targetNode.data?.functionName || targetNode.data?.label || "");
-    const masterRef = String(targetNode.data?.transformerRef || "");
+    const fnName = String(targetData?.functionName || targetData?.label || "");
+    const masterRef = String(targetData?.transformerRef || "");
     for (const step of allSteps) {
       if (step.enabled === false || step.type !== "transform") continue;
       const matchesTx =
@@ -719,7 +731,7 @@ export function collectNodePipelineValidationIssues(
   }
 
   if (targetNode.type === "page_ref") {
-    const targetPageId = targetNode.data?.targetPageId;
+    const targetPageId = targetData?.targetPageId;
     for (const step of allSteps) {
       if (step.enabled === false || step.type !== "sse") continue;
       if (
@@ -754,7 +766,7 @@ export function collectNodePipelineValidationIssues(
       }
     }
     for (const listKey of ["listeners", "clientListeners"] as const) {
-      const list = targetNode.data?.[listKey];
+      const list = targetData?.[listKey];
       if (!Array.isArray(list)) continue;
       for (const listener of list as ValidationEndpointLike[]) {
         const lRec = asEpRecord(listener);
@@ -793,7 +805,7 @@ export function collectNodePipelineValidationIssues(
       }
     }
     for (const listKey of ["listeners", "clientListeners"] as const) {
-      const list = targetNode.data?.[listKey];
+      const list = targetData?.[listKey];
       if (!Array.isArray(list)) continue;
       for (const listener of list as ValidationEndpointLike[]) {
         const lRec = asEpRecord(listener);
@@ -817,10 +829,10 @@ export function collectNodePipelineValidationIssues(
   }
 
   if (targetNode.type === "external") {
-    if (!String(targetNode.data?.baseUrl || "").trim()) {
+    if (!String(targetData?.baseUrl || "").trim()) {
       pushUnique(issues, seen, "External service Base URL is not configured.");
     }
-    const extEps = targetNode.data?.endpoints;
+    const extEps = targetData?.endpoints;
     if (Array.isArray(extEps)) {
       for (const ep of extEps as ValidationEndpointLike[]) {
         const epRec = asEpRecord(ep);

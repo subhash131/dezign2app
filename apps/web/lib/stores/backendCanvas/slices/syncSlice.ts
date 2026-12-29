@@ -12,11 +12,13 @@ import {
 
 export interface SyncSlice {
   projectId: string | null;
+  schemaNodes: BackendNode[];
   canvasView: BackendCanvasView;
   activeConfigItem: ActiveConfigItem | null;
   isPreviewMode: boolean;
   setPreviewMode: (isPreviewMode: boolean) => void;
   setActiveConfigItem: (item: ActiveConfigItem | null) => void;
+  setSchemaNodes: (schemaNodes: BackendNode[]) => void;
   setNodesAndEdges: (
     nodes: BackendNode[],
     edges: BackendEdge[],
@@ -24,6 +26,7 @@ export interface SyncSlice {
     events?: EventWithNode[],
     identityProviders?: IdentityProviderWithNode[],
     projectId?: string,
+    schemaNodes?: BackendNode[],
   ) => void;
   setView: (view: BackendCanvasView) => void;
   clearPending: (
@@ -142,12 +145,20 @@ export const createSyncSlice = (
   ) => void,
 ): SyncSlice => ({
   projectId: null,
-  canvasView: "graph",
+  schemaNodes: [],
+  canvasView: "architecture",
   activeConfigItem: null,
   isPreviewMode: false,
 
   setPreviewMode: (isPreviewMode) => set({ isPreviewMode }),
   setActiveConfigItem: (item) => set({ activeConfigItem: item }),
+
+  setSchemaNodes: (schemaNodes) =>
+    set((state) => {
+      const nextSchemaNodes = reconcileNodes(schemaNodes, state.schemaNodes);
+      if (nextSchemaNodes === state.schemaNodes) return state;
+      return { schemaNodes: nextSchemaNodes };
+    }),
 
   setNodesAndEdges: (
     nodes,
@@ -156,6 +167,7 @@ export const createSyncSlice = (
     events = [],
     identityProviders = [],
     projectId,
+    schemaNodes,
   ) =>
     set((state) => {
       const nextNodes = reconcileNodes(nodes, state.nodes);
@@ -163,6 +175,10 @@ export const createSyncSlice = (
       const nextEndpoints = reconcileEntities(endpoints, state.endpoints);
       const nextEvents = reconcileEntities(events, state.events);
       const nextIdps = reconcileEntities(identityProviders, state.identityProviders);
+      const nextSchemaNodes =
+        schemaNodes !== undefined
+          ? reconcileNodes(schemaNodes, state.schemaNodes)
+          : state.schemaNodes;
 
       if (
         nextNodes === state.nodes &&
@@ -170,6 +186,7 @@ export const createSyncSlice = (
         nextEndpoints === state.endpoints &&
         nextEvents === state.events &&
         nextIdps === state.identityProviders &&
+        nextSchemaNodes === state.schemaNodes &&
         (projectId === undefined || state.projectId === projectId)
       ) {
         return state;
@@ -178,6 +195,7 @@ export const createSyncSlice = (
       return {
         ...(projectId !== undefined && { projectId }),
         nodes: nextNodes,
+        ...(schemaNodes !== undefined && { schemaNodes: nextSchemaNodes }),
         edges: nextEdges,
         endpoints: nextEndpoints,
         events: nextEvents,
@@ -191,10 +209,10 @@ export const createSyncSlice = (
       return {
         canvasView: view,
         canUndo:
-          (view === "schema" ? state.schemaUndoStack : state.graphUndoStack)
+          (view === "schema" ? state.schemaUndoStack : state.architectureUndoStack)
             .length > 0,
         canRedo:
-          (view === "schema" ? state.schemaRedoStack : state.graphRedoStack)
+          (view === "schema" ? state.schemaRedoStack : state.architectureRedoStack)
             .length > 0,
       };
     }),
@@ -259,12 +277,13 @@ export const createSyncSlice = (
     set({
       projectId,
       nodes: [],
+      schemaNodes: [],
       edges: [],
       endpoints: [],
       events: [],
       identityProviders: [],
-      graphUndoStack: [],
-      graphRedoStack: [],
+      architectureUndoStack: [],
+      architectureRedoStack: [],
       schemaUndoStack: [],
       schemaRedoStack: [],
       canUndo: false,

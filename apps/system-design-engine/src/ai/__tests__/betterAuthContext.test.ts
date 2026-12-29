@@ -97,7 +97,10 @@ import {
   isApiRoutePath,
   isBetterAuthBuiltinEndpointRoute,
 } from "../tools/routeNaming";
-import { normalizeUpsertWebPageSectionInput } from "../tools/gateway-and-auth/web-page/sectionInputNormalization";
+import {
+  normalizeUpsertWebPageSectionInput,
+  upsertWebPageSectionBaseSchema,
+} from "../tools/gateway-and-auth/web-page/sectionInputNormalization";
 import {
   auditCanvasInvariants,
   filterAuditWarningsForDirectEdit,
@@ -280,10 +283,11 @@ describe("Next.js + Better Auth context and guardrails", () => {
           ],
         },
       ],
-    }) as Record<string, unknown>;
+    });
 
+    const parsedSectionInput = upsertWebPageSectionBaseSchema.parse(normalized);
     const sectionRes = JSON.parse(
-      await upsertWebPageSectionTool.invoke(normalized as never, toolCfg),
+      await upsertWebPageSectionTool.invoke(parsedSectionInput, toolCfg),
     );
     expect(sectionRes.ok).toBe(true);
 
@@ -332,6 +336,7 @@ describe("Next.js + Better Auth context and guardrails", () => {
           type: "auth",
           position: { x: 0, y: 0 },
           data: {
+            label: "BetterAuth",
             framework: "better_auth",
             tableMappings: { userEntityId: "ent-user" },
           },
@@ -343,7 +348,7 @@ describe("Next.js + Better Auth context and guardrails", () => {
           data: {
             label: "Web App",
             authNodeId: "auth-1",
-            zones: [{ id: "public", handleId: "public-in", accessType: "public" }],
+            zones: [{ id: "public", name: "Public", handleId: "public-in", accessType: "public" }],
           },
         },
         {
@@ -392,7 +397,8 @@ describe("Next.js + Better Auth context and guardrails", () => {
       ],
       events: [],
       identityProviders: [],
-    } as never);
+      testCases: [],
+    });
 
     expect(warnings.some((w) => w.includes('uses an `/api/*` path'))).toBe(true);
     expect(warnings.some((w) => w.includes("duplicates Better Auth's built-in"))).toBe(true);

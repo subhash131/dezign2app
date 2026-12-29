@@ -13,7 +13,7 @@ describe("killAllTerminalJobs", () => {
   });
 
   afterEach(() => {
-    delete (window as any).electronAPI;
+    delete window.electronAPI;
   });
 
   it("terminates all active terminal sessions and clears the store in browser mode", () => {
@@ -46,12 +46,21 @@ describe("killAllTerminalJobs", () => {
     const mockKill = vi.fn();
     const mockDevStop = vi.fn();
 
-    (window as any).electronAPI = {
+    window.electronAPI = {
+      isElectron: true,
       terminal: {
+        create: vi.fn().mockResolvedValue({ success: true }),
+        write: vi.fn(),
+        resize: vi.fn(),
         kill: mockKill,
+        onData: vi.fn(() => vi.fn()),
+        onExit: vi.fn(() => vi.fn()),
       },
       dev: {
+        run: vi.fn().mockResolvedValue({ ok: true, reason: null }),
         stop: mockDevStop,
+        write: vi.fn(),
+        onLog: vi.fn(() => vi.fn()),
       },
     };
 

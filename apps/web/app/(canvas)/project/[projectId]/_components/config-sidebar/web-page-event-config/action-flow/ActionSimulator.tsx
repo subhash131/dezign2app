@@ -202,13 +202,17 @@ export const ActionSimulator: React.FC<ActionSimulatorProps> = ({
       if (incomingPaths && incomingPaths.length > 0) {
         incomingPaths.forEach((ip) => {
           const parts = ip.path.split(".");
-          let target: Record<string, any> = samplePayload;
+          let target: Record<string, JSONValue> = samplePayload;
           for (let i = 0; i < parts.length - 1; i++) {
             const p = parts[i]!;
-            if (!target[p] || typeof target[p] !== "object") {
-              target[p] = {};
+            const next = target[p];
+            if (!next || typeof next !== "object" || Array.isArray(next)) {
+              const child: Record<string, JSONValue> = {};
+              target[p] = child;
+              target = child;
+            } else {
+              target = next as Record<string, JSONValue>;
             }
-            target = target[p];
           }
           const last = parts[parts.length - 1]!;
           target[last] = ip.type === "number" ? 123 : ip.type === "boolean" ? true : `sample_${last}`;

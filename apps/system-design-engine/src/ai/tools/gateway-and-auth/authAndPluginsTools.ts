@@ -773,7 +773,7 @@ export const upsertPaymentsNodeTool = tool(
       "payments",
       position,
       existing
-        ? deepMergePlainObjects(existingData, built as unknown as Record<string, unknown>)
+        ? deepMergePlainObjects(existingData, built)
         : built,
     );
 
@@ -912,7 +912,7 @@ export const upsertEmailNodeTool = tool(
       "email",
       position,
       existing
-        ? deepMergePlainObjects(existingData, built as unknown as Record<string, unknown>)
+        ? deepMergePlainObjects(existingData, built)
         : built,
     );
 

@@ -2,12 +2,12 @@ import { describe, it, expect } from "vitest";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { compileNextjsV16WebClient } from "../webClients/nextjs/v16";
 import { browserStorageNodeDataSchema } from "@workspace/canvas/schemas";
-import { createGraphNodeData } from "@/app/(canvas)/project/[projectId]/_components/GraphView/utils";
+import { createArchitectureNodeData } from "@/app/(canvas)/project/[projectId]/_components/ArchitectureView/utils";
 import { createDefaultFrontendStep } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/web-page-event-config/action-flow/frontendStepFactory";
 
 describe("compileNextjsV16BrowserStorage", () => {
   it("validates BrowserStorageNode schema and initializes default data correctly", () => {
-    const rawData = createGraphNodeData("browser_storage", "SessionStore", []);
+    const rawData = createArchitectureNodeData("browser_storage", "SessionStore", []);
     expect(rawData.label).toBe("SessionStore");
     expect(rawData.storageEngine).toBe("localStorage");
     expect(rawData.keys).toHaveLength(1);

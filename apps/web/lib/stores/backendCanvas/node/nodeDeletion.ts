@@ -30,7 +30,7 @@ export function executeNodeDeletion(
   const isSchema = currentState.nodes.some(
     (n) => allNodeIdsToDelete.includes(n.id) && isSchemaNodeType(n.type),
   );
-  currentState.pushHistorySnapshot(isSchema ? "schema" : "graph");
+  currentState.pushHistorySnapshot(isSchema ? "schema" : "architecture");
 
   try {
     const testCases = useSimulationStore.getState().testCases || [];

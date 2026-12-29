@@ -16,7 +16,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useShallow } from "zustand/react/shallow";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import {
   Select,
   SelectContent,

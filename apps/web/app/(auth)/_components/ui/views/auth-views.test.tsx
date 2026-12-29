@@ -45,9 +45,10 @@ describe("Authentication Views", () => {
 
     it("should render browser auth and not show email signin in desktop mode", () => {
       // Mock window.electronAPI to simulate desktop app
-      (window as any).electronAPI = {
+      window.electronAPI = {
+        isElectron: true,
         auth: {
-          openBrowserLogin: vi.fn(),
+          openBrowserLogin: vi.fn().mockResolvedValue(undefined),
           onAuthCallback: vi.fn(() => vi.fn()),
         },
       };
@@ -64,7 +65,7 @@ describe("Authentication Views", () => {
       expect(screen.queryByRole("button", { name: /Sign In with Password/i })).not.toBeInTheDocument();
 
       // Cleanup
-      delete (window as any).electronAPI;
+      delete window.electronAPI;
     });
   });
 
@@ -80,9 +81,10 @@ describe("Authentication Views", () => {
 
     it("should delegate to desktop browser auth in desktop mode without email sign up fields", () => {
       // Mock window.electronAPI to simulate desktop app
-      (window as any).electronAPI = {
+      window.electronAPI = {
+        isElectron: true,
         auth: {
-          openBrowserLogin: vi.fn(),
+          openBrowserLogin: vi.fn().mockResolvedValue(undefined),
           onAuthCallback: vi.fn(() => vi.fn()),
         },
       };
@@ -94,7 +96,7 @@ describe("Authentication Views", () => {
       expect(screen.queryByLabelText(/^Email$/i)).not.toBeInTheDocument();
 
       // Cleanup
-      delete (window as any).electronAPI;
+      delete window.electronAPI;
     });
   });
 });

@@ -2,7 +2,7 @@ import React from "react";
 import { Switch } from "@workspace/ui/components/switch";
 import { Button } from "@workspace/ui/components/button";
 import { Globe } from "lucide-react";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import { BucketStorageSectionProps } from "./types";
 import { CORS_METHODS } from "./constants";
 

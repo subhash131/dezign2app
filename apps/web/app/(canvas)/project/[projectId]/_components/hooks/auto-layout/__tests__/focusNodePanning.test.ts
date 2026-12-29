@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import { performGraphLayout } from "../graphLayout";
+import { performArchitectureLayout } from "../architectureLayout";
 import { performSchemaLayout } from "../schemaLayout";
 import { performLangGraphLayout } from "../langGraphLayout";
 import { resolveFocusTargetNodes } from "../focusViewport";
@@ -41,7 +41,7 @@ describe("Auto-Layout Focus Panning onto Added Nodes", () => {
     ).toEqual(["types-new"]);
   });
 
-  it("performGraphLayout pans onto the newly added node instead of fitting the whole flow", () => {
+  it("performArchitectureLayout pans onto the newly added node instead of fitting the whole flow", () => {
     const nodes: LayoutNode[] = [
       { id: "webApp-1", type: "webApp", position: { x: 0, y: 0 }, data: { label: "WebApp" } },
       { id: "svc-existing", type: "service", position: { x: 0, y: 0 }, data: { label: "Users" } },
@@ -54,7 +54,7 @@ describe("Auto-Layout Focus Panning onto Added Nodes", () => {
     ];
 
     const fitView = vi.fn();
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: vi.fn(),
@@ -139,7 +139,7 @@ describe("Auto-Layout Focus Panning onto Added Nodes", () => {
     renderHook(() =>
       useAiAutoLayoutListener({
         projectId: "proj-1",
-        view: "graph",
+        view: "architecture",
         handleLayout,
       }),
     );
@@ -185,7 +185,7 @@ describe("Auto-Layout Focus Panning onto Added Nodes", () => {
     renderHook(() =>
       useAiAutoLayoutListener({
         projectId: "proj-1",
-        view: "graph",
+        view: "architecture",
         handleLayout,
       }),
     );
@@ -260,7 +260,7 @@ describe("Auto-Layout Focus Panning onto Added Nodes", () => {
     renderHook(() =>
       useAiAutoLayoutListener({
         projectId: "proj-1",
-        view: "graph",
+        view: "architecture",
         handleLayout,
       }),
     );

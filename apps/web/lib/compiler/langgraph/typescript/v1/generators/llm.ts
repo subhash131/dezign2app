@@ -1,4 +1,4 @@
-import type { LangGraphLLMNodeData } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/types";
+import type { LangGraphLLMNodeData } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/types";
 import type { CompileContext, LLMMeta, ToolMeta } from "../types";
 import { toIdentifier, getProviderPackage, getProviderClass } from "../utils";
 

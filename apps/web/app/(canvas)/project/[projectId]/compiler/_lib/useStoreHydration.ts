@@ -47,8 +47,13 @@ export function useStoreHydration(
     if (storeProjectId === projectId) return; // already hydrated
 
     const rawNodes: BackendNode[] = (canvasElements.nodes ?? [])
-      .filter((row): row is Doc<"canvas_backend_nodes"> & { type: BackendNode["type"] } =>
-        isBackendNode(row.type),
+      .filter(
+        (
+          row,
+        ): row is (
+          | Doc<"canvas_architecture_nodes">
+          | Doc<"canvas_schema_nodes">
+        ) & { type: BackendNode["type"] } => isBackendNode(row.type),
       )
       .map((row) => {
         const pos = row.data?.position ?? row.position;
@@ -70,8 +75,13 @@ export function useStoreHydration(
       });
 
     const rawEdges: BackendEdge[] = (canvasElements.edges ?? [])
-      .filter((row): row is Doc<"canvas_backend_edges"> & { type: BackendEdge["type"] } =>
-        isBackendEdgeType(row.type),
+      .filter(
+        (
+          row,
+        ): row is (
+          | Doc<"canvas_architecture_edges">
+          | Doc<"canvas_schema_edges">
+        ) & { type: BackendEdge["type"] } => isBackendEdgeType(row.type),
       )
       .map((row) => {
         const src = parseResourceHandle(row.sourceHandle);

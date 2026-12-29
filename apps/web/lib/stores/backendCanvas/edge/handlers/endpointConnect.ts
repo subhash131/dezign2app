@@ -71,7 +71,7 @@ export function handleEndpointConnect({
 
     const endpoint =
       get().endpoints.find((e) => e.id === endpointId) ||
-      targetNode.data?.endpoints?.find((e: any) => e.id === endpointId);
+      targetNode.data?.endpoints?.find((e: Endpoint) => e.id === endpointId);
 
     if (endpoint) {
       const existingSteps = endpoint.pipelineSteps ?? [];
@@ -297,7 +297,7 @@ export function handleEndpointConnect({
 
         const defaultBindings: PipelineStepInputBinding[] = [];
         if (calleeEp.pathParams && calleeEp.pathParams.length > 0) {
-          calleeEp.pathParams.forEach((p: any) => {
+          calleeEp.pathParams.forEach((p) => {
             if (p?.name?.trim()) {
               defaultBindings.push({
                 argName: p.name.trim(),
@@ -307,7 +307,7 @@ export function handleEndpointConnect({
           });
         }
         if (calleeEp.queryParams && calleeEp.queryParams.length > 0) {
-          calleeEp.queryParams.forEach((q: any) => {
+          calleeEp.queryParams.forEach((q) => {
             if (q?.name?.trim()) {
               defaultBindings.push({
                 argName: q.name.trim(),
@@ -317,7 +317,7 @@ export function handleEndpointConnect({
           });
         }
         if (calleeEp.requestBody?.fields && calleeEp.requestBody.fields.length > 0) {
-          calleeEp.requestBody.fields.forEach((f: any) => {
+          calleeEp.requestBody.fields.forEach((f) => {
             if (f?.name?.trim()) {
               defaultBindings.push({
                 argName: f.name.trim(),

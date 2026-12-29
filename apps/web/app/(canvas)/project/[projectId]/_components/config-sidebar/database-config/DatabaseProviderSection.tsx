@@ -18,7 +18,7 @@ import {
   Lock,
 } from "lucide-react";
 import { Label } from "@workspace/ui/components/label";
-import { LocalInput } from "../../backend-nodes/graph-nodes/common";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/common";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import { Textarea } from "@workspace/ui/components/textarea";

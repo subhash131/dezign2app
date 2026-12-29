@@ -5,21 +5,29 @@ import {
   PublishedEventItem,
   ConsumedEventItem,
   WebSocketListenerItem,
+  FrontendActionStepDraft,
+  CustomTypeItem,
+  PageSection,
+  UIEventItem,
+  RealtimeConnection,
+  SectionComponentBinding,
+  ComponentElementBinding,
 } from "@workspace/canvas/types";
 import { clearStoreFieldFromComponentBinding } from "@workspace/canvas";
 import { DeletedNodesMeta } from "../types";
 import { filterPipelineStepsOnNodeDeletion } from "./pipelineStepCleaners";
 
 function cleanFrontendActionSteps(
-  steps: any[],
+  steps: FrontendActionStepDraft[],
   meta: DeletedNodesMeta,
-): { steps: any[]; changed: boolean } {
+): { steps: FrontendActionStepDraft[]; changed: boolean } {
   if (!steps || !Array.isArray(steps) || steps.length === 0) {
     return { steps, changed: false };
   }
   let changed = false;
-  const filtered = steps.filter((step: any) => {
+  const filtered = steps.filter((step: FrontendActionStepDraft) => {
     if (!step) return false;
+    const stepType: string = step.type;
 
     // 1. Transform step
     if (step.type === "transform") {
@@ -68,7 +76,7 @@ function cleanFrontendActionSteps(
     }
 
     // 3. Storage step
-    if (step.type === "storage_put" || step.type === "storage_operation") {
+    if (step.type === "storage_put" || stepType === "storage_operation") {
       if (
         step.storageRefNodeId &&
         meta.allIdsSet.has(step.storageRefNodeId)
@@ -94,7 +102,7 @@ function cleanFrontendActionSteps(
     }
 
     // 5. State store step
-    if (step.type === "state_store" || step.type === "state_store_update") {
+    if (stepType === "state_store" || stepType === "state_store_update") {
       if (
         step.stateStoreNodeId &&
         meta.allIdsSet.has(step.stateStoreNodeId)
@@ -105,11 +113,12 @@ function cleanFrontendActionSteps(
     }
 
     // 6. LangGraph invoke step
-    if (step.type === "langgraph_invoke") {
-      if (
-        step.langGraphTargetNodeId &&
-        meta.allIdsSet.has(step.langGraphTargetNodeId)
-      ) {
+    if (stepType === "langgraph_invoke") {
+      const lgTargetId =
+        "langGraphTargetNodeId" in step && typeof step.langGraphTargetNodeId === "string"
+          ? step.langGraphTargetNodeId
+          : undefined;
+      if (lgTargetId && meta.allIdsSet.has(lgTargetId)) {
         changed = true;
         return false;
       }
@@ -214,7 +223,7 @@ export function cleanRemainingNodes(
           node.data?.label === "Entity Types")
       ) {
         const currentTypes = node.data?.types || [];
-        const nextTypes = currentTypes.filter((t: any) => {
+        const nextTypes = currentTypes.filter((t: CustomTypeItem) => {
           for (const deletedId of allIdsSet) {
             if (
               t.id === `type-entity-${deletedId}` ||
@@ -257,12 +266,12 @@ export function cleanRemainingNodes(
         (node.data?.sections || node.data?.realtimeConnections)
       ) {
         let changed = false;
-        const newSections = (node.data.sections || []).map((section: any) => {
+        const newSections = (node.data.sections || []).map((section: PageSection) => {
           let secChanged = false;
           let remainingStates = section.stateObjects;
           if (section.stateObjects && Array.isArray(section.stateObjects)) {
             remainingStates = section.stateObjects.filter(
-              (st: any) => !st.storeId || !allIdsSet.has(st.storeId),
+              (st) => !st.storeId || !allIdsSet.has(st.storeId),
             );
             if (remainingStates.length !== section.stateObjects.length) {
               secChanged = true;
@@ -271,7 +280,7 @@ export function cleanRemainingNodes(
 
           let remainingActions = section.actions;
           if (section.actions && Array.isArray(section.actions)) {
-            remainingActions = section.actions.map((act: any) => {
+            remainingActions = section.actions.map((act: UIEventItem) => {
               let actModified = false;
               let nextAct = act;
               if (
@@ -300,7 +309,9 @@ export function cleanRemainingNodes(
           let remainingBindings = section.componentBindings;
           if (section.componentBindings && Array.isArray(section.componentBindings)) {
             const deletedStoreNames = meta.deletedStateStoreNames || new Set<string>();
-            const matchesDeletedStore = (item: any) => {
+            const matchesDeletedStore = (
+              item: SectionComponentBinding | ComponentElementBinding,
+            ) => {
               const pm = item?.propMappings;
               const candidateStoreIds = [
                 pm?.valueStoreId,
@@ -309,7 +320,7 @@ export function cleanRemainingNodes(
                 pm?.chatMessagesStoreId,
                 pm?.sidebarNavStoreId,
                 pm?.topbarNavStoreId,
-              ].filter(Boolean);
+              ].filter((sid): sid is string => Boolean(sid));
               if (candidateStoreIds.some((sid) => allIdsSet.has(sid))) return true;
               const candidateNames = [
                 item?.valueStoreName,
@@ -320,12 +331,12 @@ export function cleanRemainingNodes(
                 pm?.sidebarNavStoreName,
                 pm?.topbarNavStoreName,
               ]
-                .filter(Boolean)
-                .map((s: string) => s.trim().toLowerCase());
+                .filter((name): name is string => Boolean(name))
+                .map((s) => s.trim().toLowerCase());
               return candidateNames.some((n) => deletedStoreNames.has(n));
             };
 
-            remainingBindings = section.componentBindings.map((comp: any) => {
+            remainingBindings = section.componentBindings.map((comp: SectionComponentBinding) => {
               let nextComp = comp;
               if (matchesDeletedStore(comp)) {
                 secChanged = true;
@@ -333,7 +344,7 @@ export function cleanRemainingNodes(
               }
               if (Array.isArray(nextComp.elements)) {
                 let elChanged = false;
-                const nextEls = nextComp.elements.map((el: any) => {
+                const nextEls = nextComp.elements.map((el: ComponentElementBinding) => {
                   if (matchesDeletedStore(el)) {
                     elChanged = true;
                     return clearStoreFieldFromComponentBinding(el);
@@ -363,7 +374,7 @@ export function cleanRemainingNodes(
 
         let newEvents = node.data.events;
         if (node.data.events && Array.isArray(node.data.events)) {
-          newEvents = node.data.events.map((evt: any) => {
+          newEvents = node.data.events.map((evt: UIEventItem) => {
             if (evt.actionSteps && Array.isArray(evt.actionSteps)) {
               const cleaned = cleanFrontendActionSteps(evt.actionSteps, meta);
               if (cleaned.changed) {
@@ -380,7 +391,7 @@ export function cleanRemainingNodes(
           node.data.realtimeConnections &&
           Array.isArray(node.data.realtimeConnections)
         ) {
-          newRealtime = node.data.realtimeConnections.map((c: any) => {
+          newRealtime = node.data.realtimeConnections.map((c: RealtimeConnection) => {
             let connModified = false;
             let nextConn = c;
             if (

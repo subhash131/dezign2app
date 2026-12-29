@@ -1077,6 +1077,17 @@ export const transformerHelperFieldInputSchema = transformerHelperFieldSchema.ex
   required: z.boolean().optional(),
 });
 
+export const transformerHelperDependencySchema = z
+  .object({
+    name: z.string(),
+    version: z.string().optional(),
+    isDev: z.boolean().optional(),
+    description: z.string().optional(),
+    category: z.string().optional(),
+    source: z.string().optional(),
+  })
+  .passthrough();
+
 export const transformerHelperSchema = z.object({
   id: z.string(),
   name: z.string().describe("camelCase function name, e.g. slugifyProductInput"),
@@ -1096,18 +1107,7 @@ export const transformerHelperSchema = z.object({
   isAsync: z.boolean().optional().default(false),
   importedTransformerIds: z.array(z.string()).optional(),
   customDependencies: z
-    .array(
-      z
-        .object({
-          name: z.string(),
-          version: z.string().optional(),
-          isDev: z.boolean().optional(),
-          description: z.string().optional(),
-          category: z.string().optional(),
-          source: z.string().optional(),
-        })
-        .passthrough(),
-    )
+    .array(transformerHelperDependencySchema)
     .optional(),
 });
 export type TransformerHelperDefinition = z.infer<typeof transformerHelperSchema>;
@@ -1117,5 +1117,5 @@ export const transformerHelperInputSchema = transformerHelperSchema.extend({
   inputSchema: z.array(transformerHelperFieldInputSchema).optional(),
   returnSchema: z.array(transformerHelperFieldInputSchema).optional(),
   importedTransformerIds: z.array(z.string()).optional(),
-  customDependencies: z.array(z.any()).optional(),
+  customDependencies: z.array(transformerHelperDependencySchema).optional(),
 });

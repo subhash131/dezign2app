@@ -164,7 +164,7 @@ describe("payments_operation pipeline step editor helpers", () => {
         stepNumber: 1,
         allNodes: [nodeWithDiscount, serviceNode],
         serviceNodeId: "srv-1",
-        endpoint: { id: "ep-checkout", name: "/checkout", type: "POST" } as any,
+        endpoint: { id: "ep-checkout", name: "/checkout", type: "POST" },
       });
 
       let edges = useBackendCanvasStore.getState().edges;
@@ -223,7 +223,7 @@ describe("payments_operation pipeline step editor helpers", () => {
         stepToDelete: portalStep,
         remainingSteps: [],
         serviceNodeId: "srv-1",
-        endpoint: { id: "ep-checkout", name: "/checkout", type: "POST" } as any,
+        endpoint: { id: "ep-checkout", name: "/checkout", type: "POST" },
         connectedTransformers: [],
         isNested: false,
       });

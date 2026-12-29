@@ -762,10 +762,7 @@ export function enrichEndpointDbOperationSteps<T extends EndpointDataForBinding>
             for (let i = priorSteps.length - 1; i >= 0; i--) {
               const p = priorSteps[i]!;
               if (p.enabled === false || !p.id) continue;
-              const declared = getPriorStepDeclaredOutputPaths(
-                p as unknown as PipelineStepDraft,
-                nodes,
-              );
+              const declared = getPriorStepDeclaredOutputPaths(p, nodes);
               const matchedField = declared.paths.find(
                 (dp) => normalizeIdentifier(dp.path) === argNormForPrior,
               );

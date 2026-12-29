@@ -8,6 +8,7 @@ import { generateCanvasId, toTableName } from "../naming";
 import type {
   CanvasEntityColumn,
   LangGraphEdgeConfig,
+  LangGraphStateChannel,
   LangGraphStepConfig,
 } from "../types";
 import type { NodeLike } from "./types";
@@ -28,7 +29,7 @@ export interface BuildLangGraphDataInput {
     key: string;
     type: "messages" | "string" | "number" | "boolean" | "array" | "object";
     reducer: string;
-    defaultValue?: unknown;
+    defaultValue?: LangGraphStateChannel["defaultValue"];
   }>;
   inputChannels?: Array<{
     key: string;
@@ -268,7 +269,7 @@ export function buildLangGraphData(input: BuildLangGraphDataInput) {
       { key: "message", type: "string" as const, required: true, stateChannelKey: "messages" },
     ]).map((ch) => ({
       key: ch.key,
-      type: ch.type || ("string" as const),
+      type: ch.type === "json" ? ("object" as const) : ch.type || ("string" as const),
       required: ch.required ?? true,
       stateChannelKey: ch.stateChannelKey,
     })),

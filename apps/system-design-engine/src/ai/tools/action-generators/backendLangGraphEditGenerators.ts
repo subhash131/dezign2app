@@ -8,11 +8,15 @@ import {
 } from "@workspace/canvas";
 import { z } from "zod";
 import {
+  langGraphAgentDefInputSchema,
   langGraphEdgeInputSchema,
   langGraphInputChannelInputSchema,
+  langGraphMemoryInputSchema,
+  langGraphMiddlewareInputSchema,
   langGraphOutputChannelInputSchema,
   langGraphStateChannelInputSchema,
   langGraphStepInputSchema,
+  langGraphToolInputSchema,
   upsertLangGraphAgentBaseSchema,
 } from "../langgraph";
 import { upsertLangGraphInvokeStepSchema } from "../langgraphInvokeStep";
@@ -592,10 +596,10 @@ const studioGraphOutputSchema = z.object({
       }),
     )
     .optional(),
-  toolDefinitions: z.array(z.record(z.unknown())).optional(),
-  middlewareDefinitions: z.array(z.record(z.unknown())).optional(),
-  memoryDefinitions: z.array(z.record(z.unknown())).optional(),
-  agentDefinitions: z.array(z.record(z.unknown())).optional(),
+  toolDefinitions: z.array(langGraphToolInputSchema).optional(),
+  middlewareDefinitions: z.array(langGraphMiddlewareInputSchema).optional(),
+  memoryDefinitions: z.array(langGraphMemoryInputSchema).optional(),
+  agentDefinitions: z.array(langGraphAgentDefInputSchema).optional(),
 });
 
 const studioGraphIntentSchema = z

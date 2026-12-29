@@ -82,10 +82,10 @@ export function getWebSocketListenerValidationIssues(
     }
   }
 
-  const consumerLike = {
+  const consumerLike: EndpointLike = {
     ...listener,
     variant: "consume",
-  } as unknown as EndpointLike;
+  };
 
   const pipelineIssues = getEndpointPipelineValidationIssues(
     consumerLike,

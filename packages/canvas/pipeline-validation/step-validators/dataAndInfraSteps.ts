@@ -10,7 +10,7 @@ import {
   hasConfiguredBinding,
   isBindingSourceConfigured,
 } from "../bindingsAndTree";
-import type { ValidationNodeLike } from "../types";
+import { readValidationNodeData, type ValidationNodeLike } from "../types";
 
 function isPrimaryKeyBound(
   bindings: StepBinding[],
@@ -33,7 +33,7 @@ function hasUnconfiguredTargetEndpointPathParams(
 ): boolean {
   const targetEpId =
     step.externalEndpointId || step.tableNodeId || step.operationId;
-  const targetEndpoints: Endpoint[] = targetNode.data?.endpoints || [];
+  const targetEndpoints: Endpoint[] = readValidationNodeData(targetNode)?.endpoints || [];
   const targetEp = targetEndpoints.find(
     (ep) => ep.id === targetEpId || ep.name === targetEpId,
   );
@@ -69,38 +69,42 @@ export function isTransformerStepUnconfigured(
   if (!step.functionRef?.name && !step.transformerNodeId) return true;
 
   // Resolve input schema from graph nodes (live canvas truth) or fallback to step
-  const tNode = allNodes.find(
-    (n) =>
+  const tNode = allNodes.find((n) => {
+    const data = readValidationNodeData(n);
+    return (
       (n.type === "transformer" || n.type === "transformer_ref") &&
       (n.id === step.transformerNodeId ||
         n.id === step.functionRef?.name ||
-        n.data?.functionName === step.functionRef?.name ||
-        n.data?.label === step.functionRef?.name ||
+        data?.functionName === step.functionRef?.name ||
+        data?.label === step.functionRef?.name ||
         (step.functionRef?.name &&
-          (toVarName(n.data?.functionName || "") ===
+          (toVarName(data?.functionName || "") ===
             toVarName(step.functionRef.name) ||
-            toVarName(n.data?.label || "") ===
-              toVarName(step.functionRef.name)))),
-  );
+            toVarName(data?.label || "") ===
+              toVarName(step.functionRef.name))))
+    );
+  });
 
+  const tData = readValidationNodeData(tNode);
   let inputSchema:
     | Array<{ name: string; type?: string; required?: boolean }>
-    | undefined = tNode?.data?.inputSchema;
-  if (tNode?.type === "transformer_ref" && tNode.data?.transformerRef) {
-    const master = allNodes.find(
-      (m) =>
+    | undefined = tData?.inputSchema;
+  if (tNode?.type === "transformer_ref" && tData?.transformerRef) {
+    const refTarget = tData.transformerRef;
+    const master = allNodes.find((m) => {
+      const mData = readValidationNodeData(m);
+      return (
         m.type === "transformer" &&
-        (m.id === tNode.data?.transformerRef ||
-          m.data?.functionName === tNode.data?.transformerRef ||
-          m.data?.label === tNode.data?.transformerRef ||
-          (tNode.data?.transformerRef &&
-            (toVarName(m.data?.functionName || "") ===
-              toVarName(tNode.data.transformerRef) ||
-              toVarName(m.data?.label || "") ===
-                toVarName(tNode.data.transformerRef)))),
-    );
-    if (master) {
-      inputSchema = master.data?.inputSchema;
+        (m.id === refTarget ||
+          mData?.functionName === refTarget ||
+          mData?.label === refTarget ||
+          toVarName(mData?.functionName || "") === toVarName(refTarget) ||
+          toVarName(mData?.label || "") === toVarName(refTarget))
+      );
+    });
+    const masterData = readValidationNodeData(master);
+    if (masterData) {
+      inputSchema = masterData.inputSchema;
     }
   }
 
@@ -162,10 +166,11 @@ function resolveDbTableNodeForValidation(
   let tableNode = allNodes.find(
     (n) =>
       (n.type === "entity" || n.type === "db_ref") &&
-      (n.id === tableId || n.data?.tableRef === tableId),
+      (n.id === tableId || readValidationNodeData(n)?.tableRef === tableId),
   );
-  if (tableNode?.type === "db_ref" && tableNode.data?.tableRef) {
-    const master = allNodes.find((n) => n.id === tableNode!.data!.tableRef);
+  const tableRef = readValidationNodeData(tableNode)?.tableRef;
+  if (tableNode?.type === "db_ref" && tableRef) {
+    const master = allNodes.find((n) => n.id === tableRef);
     if (master) tableNode = master;
   }
   return tableNode;
@@ -235,8 +240,9 @@ export function getDbOperationStepValidationIssues(
     return ["Referenced database table no longer exists on canvas."];
   }
 
-  const dbOps = Array.isArray(tableNode?.data?.dbOperations)
-    ? (tableNode.data.dbOperations as DbOperationEntry[])
+  const tableData = readValidationNodeData(tableNode);
+  const dbOps = Array.isArray(tableData?.dbOperations)
+    ? (tableData.dbOperations as DbOperationEntry[])
     : [];
   if (dbOps.length === 0) {
     return [];
@@ -248,7 +254,7 @@ export function getDbOperationStepValidationIssues(
   }
 
   const tableLabel = String(
-    tableNode?.data?.label || tableNode?.data?.tableName || tableNode?.data?.tableRef || tableId,
+    tableData?.label || tableData?.tableName || tableData?.tableRef || tableId,
   );
   const requested = fnName || opId;
   const disabledMatch = findMatchingDbOperation(step, dbOps, false);
@@ -287,7 +293,8 @@ export function isDbOperationStepUnconfigured(
   }
 
   const tableNode = resolveDbTableNodeForValidation(step, allNodes);
-  const columns: EntityColumn[] = tableNode?.data?.columns || [];
+  const tableData = readValidationNodeData(tableNode);
+  const columns: EntityColumn[] = tableData?.columns || [];
   const pkCol = columns.find((c) => c.isPrimaryKey) || columns[0];
   const op = (step.operationId || step.functionRef?.name || "").toLowerCase();
   if (!op) return true;
@@ -360,8 +367,9 @@ export function isDbOperationStepUnconfigured(
   }
 
   // 5. Check if tableNode has custom dbOperations with parameter definitions
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const customOps: any[] = tableNode?.data?.dbOperations || [];
+  const customOps: DbOperationEntry[] = Array.isArray(tableData?.dbOperations)
+    ? (tableData.dbOperations as DbOperationEntry[])
+    : [];
   const matchedOp = customOps.find(
     (o) =>
       o.id === step.operationId ||
@@ -371,8 +379,8 @@ export function isDbOperationStepUnconfigured(
   if (matchedOp) {
     if (matchedOp.kind === "findAll") return false;
     const requiredParams = (matchedOp.params || []).filter(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (p: any) => p && p.name && p.required !== false,
+      (p): p is { name: string; required?: boolean } =>
+        Boolean(p && p.name && p.required !== false),
     );
     if (requiredParams.length > 0) {
       for (const p of requiredParams) {
@@ -470,12 +478,13 @@ export function isKafkaPublishStepUnconfigured(
     (n) =>
       n.type === "kafka" ||
       n.type === "eventstream" ||
-      (n.type === "queue" && n.data?.implementation?.toLowerCase() === "kafka"),
+      (n.type === "queue" &&
+        readValidationNodeData(n)?.implementation?.toLowerCase() === "kafka"),
   );
 
   let targetTopic: KafkaTopic | undefined;
   for (const b of brokerNodes) {
-    const topics: KafkaTopic[] = b.data?.topics || [];
+    const topics: KafkaTopic[] = readValidationNodeData(b)?.topics || [];
     const match = topics.find(
       (t) =>
         t.id === step.messagingResourceId ||
@@ -550,7 +559,7 @@ export function isExternalCallStepUnconfigured(
   const targetNodeId = step.externalNodeId || step.databaseId;
   if (!targetNodeId) return true;
   const targetNode = allNodes.find((n) => n.id === targetNodeId);
-  if (!targetNode?.data?.baseUrl?.trim()) {
+  if (!targetNode || !readValidationNodeData(targetNode)?.baseUrl?.trim()) {
     return true;
   }
   return hasUnconfiguredTargetEndpointPathParams(step, targetNode, bindings);

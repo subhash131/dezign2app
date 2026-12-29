@@ -7,7 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/common/LocalInput";
 import { FunctionMetaSectionProps, OperationKind } from "./types";
 
 const VALID_OPERATION_KINDS: readonly OperationKind[] = [

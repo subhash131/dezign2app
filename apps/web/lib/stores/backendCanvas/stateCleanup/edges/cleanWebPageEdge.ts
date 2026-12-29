@@ -360,9 +360,9 @@ export function cleanWebPageEdge(
         const livePage = ctx.nextNodes.find((n) => n.id === pageNode.id);
         if (livePage?.data?.sections) {
           let pageModified = false;
-          const updatedSections = livePage.data.sections.map((sec: any) => ({
+          const updatedSections = livePage.data.sections.map((sec: PageSection) => ({
             ...sec,
-            actions: (sec.actions || []).map((act: any) => {
+            actions: (sec.actions || []).map((act: UIEventItem) => {
               if (
                 act.id === actionId &&
                 act.storeActionBinding?.storeNodeId === storeNode.id
@@ -409,7 +409,7 @@ export function cleanWebPageEdge(
         const livePage = ctx.nextNodes.find((n) => n.id === pageNode.id);
         if (livePage?.data?.realtimeConnections) {
           let pageModified = false;
-          const updatedRtc = livePage.data.realtimeConnections.map((c: any) => {
+          const updatedRtc = livePage.data.realtimeConnections.map((c: RealtimeConnection) => {
             if (
               c.id === connId &&
               c.storeActionBinding?.storeNodeId === storeNode.id

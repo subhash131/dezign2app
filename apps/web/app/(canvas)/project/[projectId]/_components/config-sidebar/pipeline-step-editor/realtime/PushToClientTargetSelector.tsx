@@ -27,7 +27,7 @@ import {
   accessorToStepSource,
   getArgBinding,
 } from "../langgraph-invoke/utils";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/common/LocalInput";
 import {
   resolvePageRefTargets,
   ensureLayoutNodeForTarget,

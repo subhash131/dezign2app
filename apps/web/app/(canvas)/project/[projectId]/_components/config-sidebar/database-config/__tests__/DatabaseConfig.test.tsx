@@ -27,15 +27,27 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children, value }: any) => <div data-testid="mock-select" data-value={value}>{children}</div>,
-  SelectTrigger: ({ children }: any) => <button>{children}</button>,
-  SelectValue: ({ placeholder }: any) => <span>{placeholder}</span>,
-  SelectContent: ({ children }: any) => <div>{children}</div>,
-  SelectItem: ({ children, value }: any) => <div data-value={value}>{children}</div>,
+  Select: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
+    <div data-testid="mock-select" data-value={value}>
+      {children}
+    </div>
+  ),
+  SelectTrigger: ({ children }: { children?: React.ReactNode }) => <button>{children}</button>,
+  SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>,
+  SelectContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
+    <div data-value={value}>{children}</div>
+  ),
 }));
 
 vi.mock("@workspace/ui/components/switch", () => ({
-  Switch: ({ checked, onCheckedChange }: any) => (
+  Switch: ({
+    checked,
+    onCheckedChange,
+  }: {
+    checked?: boolean;
+    onCheckedChange?: (checked: boolean) => void;
+  }) => (
     <input
       type="checkbox"
       checked={Boolean(checked)}

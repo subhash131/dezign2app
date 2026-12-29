@@ -16,7 +16,7 @@ import {
 } from "../endpointValidation";
 import { isNodePipelineUnconfigured } from "../nodeValidation";
 import { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/types";
-import { Endpoint } from "@/types/canvas";
+import { Endpoint, BackendNode, EndpointWithNode } from "@/types/canvas";
 
 describe("pipeline-validation: isBindingSourceConfigured", () => {
   it("treats whole payload (field: '') as configured for req_body", () => {
@@ -188,9 +188,11 @@ describe("pipeline-validation: isStepInputUnconfigured for realtime steps (sse /
 });
 
 describe("pipeline-validation: isStepInputUnconfigured for db_operation", () => {
-  const mockTableNode = {
+  const mockTableNode: BackendNode = {
     id: "table-conversations",
     type: "entity",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
     data: {
       label: "conversations",
       tableRef: "conversations",
@@ -200,7 +202,7 @@ describe("pipeline-validation: isStepInputUnconfigured for db_operation", () => 
         { name: "description", type: "string", isNotNull: false },
       ],
     },
-  } as any;
+  };
 
   it("returns false (configured, no error) for findAll function with zero arguments", () => {
     const step: PipelineStepDraft = {
@@ -362,9 +364,11 @@ describe("pipeline-validation: isStepInputUnconfigured for zero-arg transformer 
 });
 
 describe("pipeline-validation: isNodePipelineUnconfigured for db_ref vs entity", () => {
-  const entityTableNode = {
+  const entityTableNode: BackendNode = {
     id: "table-conversations",
     type: "entity",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
     data: {
       label: "conversations",
       columns: [
@@ -372,19 +376,24 @@ describe("pipeline-validation: isNodePipelineUnconfigured for db_ref vs entity",
         { name: "title", type: "string", isNotNull: true },
       ],
     },
-  } as any;
+  };
 
-  const dbRefNode = {
+  const dbRefNode: BackendNode = {
     id: "db-ref-1",
     type: "db_ref",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a1",
     data: {
+      label: "conversations ref",
       tableRef: "table-conversations",
     },
-  } as any;
+  };
 
-  const endpointWithUnmappedStep = {
+  const endpointWithUnmappedStep: EndpointWithNode = {
     id: "ep-1",
     nodeId: "service-1",
+    name: "/conversations",
+    type: "POST",
     pipelineSteps: [
       {
         id: "step-1",
@@ -396,7 +405,7 @@ describe("pipeline-validation: isNodePipelineUnconfigured for db_ref vs entity",
         inputBindings: [], // Missing required 'title'
       },
     ],
-  } as any;
+  };
 
   it("returns false for entity node (table / dbschema node) even when step is unmapped", () => {
     const hasError = isNodePipelineUnconfigured(
@@ -422,29 +431,35 @@ describe("pipeline-validation: isNodePipelineUnconfigured for db_ref vs entity",
 });
 
 describe("pipeline-validation: transformer with empty / unconfigured input schema", () => {
-  const emptyTransformerNode = {
+  const emptyTransformerNode: BackendNode = {
     id: "transformer-empty",
     type: "transformer",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
     data: {
       label: "generateUniqueId",
       functionName: "generateUniqueId",
       inputSchema: [],
-      returnSchema: [{ name: "slug", type: "string", required: true }],
+      returnSchema: [{ id: "ret-slug", name: "slug", type: "string", required: true }],
     },
-  } as any;
+  };
 
-  const emptyTransformerRefNode = {
+  const emptyTransformerRefNode: BackendNode = {
     id: "ref-empty",
     type: "transformer_ref",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a1",
     data: {
       label: "generateUniqueId (Ref)",
       transformerRef: "transformer-empty",
     },
-  } as any;
+  };
 
-  const endpointWithEmptyTransformerStep = {
+  const endpointWithEmptyTransformerStep: EndpointWithNode = {
     id: "ep-1",
     nodeId: "service-1",
+    name: "/generate-id",
+    type: "POST",
     pipelineSteps: [
       {
         id: "step-1",
@@ -454,15 +469,16 @@ describe("pipeline-validation: transformer with empty / unconfigured input schem
         transformerNodeId: "transformer-empty",
         functionRef: {
           name: "generateUniqueId",
+          importPath: "@workspace/transformers/generateUniqueId",
           inputSchema: [],
         },
         inputBindings: [],
       },
     ],
-  } as any;
+  };
 
   it("returns false (no error) for step with empty input schema", () => {
-    const step = endpointWithEmptyTransformerStep.pipelineSteps[0];
+    const step = endpointWithEmptyTransformerStep.pipelineSteps![0]!;
     expect(isStepInputUnconfigured(step, [emptyTransformerNode])).toBe(false);
   });
 
@@ -478,9 +494,11 @@ describe("pipeline-validation: transformer with empty / unconfigured input schem
   });
 
   it("returns false (no error banner) for TransformerRefNode when master transformer input schema is empty", () => {
-    const endpointWithRefStep = {
+    const endpointWithRefStep: EndpointWithNode = {
       id: "ep-1",
       nodeId: "service-1",
+      name: "/generate-id",
+      type: "POST",
       pipelineSteps: [
         {
           id: "step-1",
@@ -490,11 +508,12 @@ describe("pipeline-validation: transformer with empty / unconfigured input schem
           transformerNodeId: "ref-empty",
           functionRef: {
             name: "generateUniqueId",
+            importPath: "@workspace/transformers/generateUniqueId",
           },
           inputBindings: [],
         },
       ],
-    } as any;
+    };
 
     const hasError = isNodePipelineUnconfigured(
       "ref-empty",
@@ -508,9 +527,11 @@ describe("pipeline-validation: transformer with empty / unconfigured input schem
 });
 
 describe("pipeline-validation: isStepInputUnconfigured for langgraph_invoke", () => {
-  const mockAgentNode = {
+  const mockAgentNode: BackendNode = {
     id: "agent-1",
     type: "langgraph",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
     data: {
       label: "Support Agent",
       inputChannels: [
@@ -518,10 +539,10 @@ describe("pipeline-validation: isStepInputUnconfigured for langgraph_invoke", ()
         { key: "session_context", type: "string", required: false },
       ],
       stateChannels: [
-        { key: "messages", type: "BaseMessage[]" },
+        { key: "messages", type: "messages", reducer: "add_messages" },
       ],
     },
-  } as any;
+  };
 
   it("returns true (unconfigured) when targetNodeId is missing", () => {
     const step: PipelineStepDraft = {
@@ -588,17 +609,19 @@ describe("pipeline-validation: isStepInputUnconfigured for langgraph_invoke", ()
   });
 
   it("returns false (configured) when required message inputChannel is mapped in langGraphMessagesConfig", () => {
-    const agentNodeWithMessageInput = {
+    const agentNodeWithMessageInput: BackendNode = {
       id: "agent-msg-1",
       type: "langgraph",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
       data: {
         label: "Chat Agent",
         inputChannels: [
           { key: "message", type: "string", required: true, stateChannelKey: "messages" },
         ],
-        stateChannels: [{ key: "messages", type: "messages" }],
+        stateChannels: [{ key: "messages", type: "messages", reducer: "add_messages" }],
       },
-    } as any;
+    };
 
     const step: PipelineStepDraft = {
       id: "step-lg-msg",
@@ -615,17 +638,19 @@ describe("pipeline-validation: isStepInputUnconfigured for langgraph_invoke", ()
   });
 
   it("returns false (configured) when required messages inputChannel is mapped in bulk langGraphMessagesConfig", () => {
-    const agentNodeWithMessagesInput = {
+    const agentNodeWithMessagesInput: BackendNode = {
       id: "agent-msgs-1",
       type: "langgraph",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
       data: {
         label: "Chat Agent",
         inputChannels: [
           { key: "messages", type: "messages", required: true },
         ],
-        stateChannels: [{ key: "messages", type: "messages" }],
+        stateChannels: [{ key: "messages", type: "messages", reducer: "add_messages" }],
       },
-    } as any;
+    };
 
     const step: PipelineStepDraft = {
       id: "step-lg-msgs",
@@ -936,12 +961,13 @@ describe("pipeline-validation: isStepInputUnconfigured for email_send", () => {
 });
 
 describe("pipeline-validation: payments_operation step validation", () => {
-  const paymentsNode = {
+  const paymentsNode: BackendNode = {
     id: "pay-1",
     type: "payments",
     position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
     data: { label: "Creem", provider: "creem" },
-  } as never;
+  };
 
   it("flags missing Payments node or missing required action arguments", () => {
     const stepNoNode: PipelineStepDraft = {
@@ -1012,15 +1038,17 @@ describe("pipeline-validation: payments_operation step validation", () => {
 });
 
 describe("pipeline-validation: endpoint contract mapping errors (langgraph_invoke & generic steps)", () => {
-  const memoryAgent = {
+  const memoryAgent: BackendNode = {
     id: "agent-mem",
     type: "langgraph",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
     data: {
       label: "AIConsultantAgent",
       memoryConfig: { enabled: true, checkpointer: "postgres" },
-      stateChannels: [{ key: "messages", type: "BaseMessage[]" }],
+      stateChannels: [{ key: "messages", type: "messages", reducer: "add_messages" }],
     },
-  } as any;
+  };
 
   it("flags endpoint when langgraph_invoke with memory lacks thread_id on req.body or pathParams", () => {
     const endpointMissingThreadId: Endpoint = {
@@ -1323,15 +1351,19 @@ describe("pipeline-validation: websocket_emit step", () => {
 });
 
 describe("pipeline-validation: build-parity db_operation hydration & AuthUser checks", () => {
-  const pgDbNode = {
+  const pgDbNode: BackendNode = {
     id: "db-pg",
     type: "database",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
     data: { label: "Primary DB", dbEngine: "postgres" },
-  } as any;
+  };
 
-  const messageEntityWithoutOps = {
+  const messageEntityWithoutOps: BackendNode = {
     id: "ent-message",
     type: "entity",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a1",
     data: {
       label: "message",
       databaseId: "db-pg",
@@ -1346,16 +1378,18 @@ describe("pipeline-validation: build-parity db_operation hydration & AuthUser ch
         { name: "idx_message_parent_message_id", columns: "parentMessageId" },
       ],
     },
-  } as any;
+  };
 
-  const messageRefNode = {
+  const messageRefNode: BackendNode = {
     id: "db-ref-message",
     type: "db_ref",
+    position: { x: 0, y: 0 },
+    fractionalIndex: "a2",
     data: { label: "message", tableRef: "ent-message" },
-  } as any;
+  };
 
   it("flags nonexistent DB helper names even when entity.data.dbOperations is not persisted yet without mutating nodes", () => {
-    const epMissing = {
+    const epMissing: EndpointWithNode = {
       id: "ep-thread",
       nodeId: "svc-conv",
       name: "/api/messages/:messageId/thread",
@@ -1365,7 +1399,7 @@ describe("pipeline-validation: build-parity db_operation hydration & AuthUser ch
         {
           id: "step-thread",
           name: "Fetch Thread Replies",
-          type: "db_operation" as const,
+          type: "db_operation",
           enabled: true,
           tableNodeId: "db-ref-message",
           operationId: "findThreadReplies",
@@ -1374,11 +1408,11 @@ describe("pipeline-validation: build-parity db_operation hydration & AuthUser ch
             importPath: "@workspace/db/helpers/message",
           },
           inputBindings: [
-            { argName: "messageId", source: { kind: "req_params" as const, field: "messageId" } },
+            { argName: "messageId", source: { kind: "req_params", field: "messageId" } },
           ],
         },
       ],
-    } as any;
+    };
 
     expect(
       isEndpointPipelineUnconfigured(
@@ -1409,22 +1443,22 @@ describe("pipeline-validation: build-parity db_operation hydration & AuthUser ch
     // Ensure validation never mutates Zustand store nodes
     expect(messageEntityWithoutOps.data.dbOperations).toBeUndefined();
 
-    const epValid = {
+    const epValid: EndpointWithNode = {
       ...epMissing,
       pipelineSteps: [
         {
-          ...epMissing.pipelineSteps[0],
+          ...epMissing.pipelineSteps![0]!,
           operationId: "findAllMessagesByParentMessageId",
           functionRef: {
             name: "findAllMessagesByParentMessageId",
             importPath: "@workspace/db/helpers/message",
           },
           inputBindings: [
-            { argName: "parentMessageId", source: { kind: "req_params" as const, field: "messageId" } },
+            { argName: "parentMessageId", source: { kind: "req_params", field: "messageId" } },
           ],
         },
       ],
-    } as any;
+    };
 
     expect(
       isEndpointPipelineUnconfigured(
@@ -1446,9 +1480,11 @@ describe("pipeline-validation: build-parity db_operation hydration & AuthUser ch
   });
 
   it("flags endpoint when websocket_emit binds undeclared auth.createdAt to required string field", () => {
-    const wsNode = {
+    const wsNode: BackendNode = {
       id: "ws-slack",
       type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
       data: {
         label: "SlackWS",
         emitters: [
@@ -1456,6 +1492,7 @@ describe("pipeline-validation: build-parity db_operation hydration & AuthUser ch
             id: "em-msg-new",
             name: "message.new",
             payloadSchema: {
+              id: "ps-msg-new",
               fields: [
                 { id: "f-sender", name: "senderId", type: "string", required: true },
                 { id: "f-created", name: "createdAt", type: "string", required: true },
@@ -1464,9 +1501,9 @@ describe("pipeline-validation: build-parity db_operation hydration & AuthUser ch
           },
         ],
       },
-    } as any;
+    };
 
-    const ep = {
+    const ep: EndpointWithNode = {
       id: "ep-send",
       nodeId: "svc-conv",
       name: "/api/channels/:channelId/messages",
@@ -1476,17 +1513,17 @@ describe("pipeline-validation: build-parity db_operation hydration & AuthUser ch
         {
           id: "step-emit",
           name: "Emit message.new",
-          type: "websocket_emit" as const,
+          type: "websocket_emit",
           enabled: true,
           websocketNodeId: "ws-slack",
           websocketResourceId: "em-msg-new",
           inputBindings: [
-            { argName: "senderId", source: { kind: "auth" as const, field: "userId" } },
-            { argName: "createdAt", source: { kind: "auth" as const, field: "createdAt" } },
+            { argName: "senderId", source: { kind: "auth", field: "userId" } },
+            { argName: "createdAt", source: { kind: "auth", field: "createdAt" } },
           ],
         },
       ],
-    } as any;
+    };
 
     expect(isEndpointPipelineUnconfigured(ep, "svc-conv", [wsNode], [])).toBe(true);
     expect(

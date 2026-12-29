@@ -26,14 +26,14 @@ export function getEffectiveLangGraphInspectorWidth(width?: number): number {
 }
 
 export interface SidebarState {
-  // Palette / Tool sidebar (shared across GraphView & UI Editor)
+  // Palette / Tool sidebar (shared across ArchitectureView & UI Editor)
   paletteOpen: boolean;
   paletteWidth: number;
   setPaletteOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   togglePalette: () => void;
   setPaletteWidth: (width: number | ((prev: number) => number)) => void;
 
-  // AI Assistant Panel (shared across GraphView & UI Editor)
+  // AI Assistant Panel (shared across ArchitectureView & UI Editor)
   aiPanelOpen: boolean;
   aiPanelWidth: number;
   setAiPanelOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
@@ -101,7 +101,7 @@ export const useSidebarStore = create<SidebarState>()(
           return { paletteWidth: Math.max(170, Math.min(380, val)) };
         }),
 
-      // AI Assistant Panel (GraphView / LangGraph — persisted)
+      // AI Assistant Panel (ArchitectureView / LangGraph — persisted)
       aiPanelOpen: false,
       aiPanelWidth: 380,
       setAiPanelOpen: (open) =>

@@ -4,9 +4,9 @@ import {
   LocalInput,
   LocalTextarea,
   generateId,
-} from "../backend-nodes/graph-nodes/shared";
+} from "../backend-nodes/architecture-nodes/shared";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { SchemaEditor } from "../backend-nodes/graph-nodes/Editors";
+import { SchemaEditor } from "../backend-nodes/architecture-nodes/Editors";
 import {
   Select,
   SelectContent,

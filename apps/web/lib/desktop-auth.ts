@@ -19,18 +19,18 @@ const getSecret = () => {
 };
 
 // In-memory single-use tracking and fallback store (retained for in-process dev)
-const globalForTickets = globalThis as unknown as {
-  __desktopTickets?: Map<string, DesktopTicket>;
-  __consumedTickets?: Set<string>;
-};
+declare global {
+  var __desktopTickets: Map<string, DesktopTicket> | undefined;
+  var __consumedTickets: Set<string> | undefined;
+}
 
 const desktopTickets =
-  globalForTickets.__desktopTickets ||
-  (globalForTickets.__desktopTickets = new Map<string, DesktopTicket>());
+  globalThis.__desktopTickets ||
+  (globalThis.__desktopTickets = new Map<string, DesktopTicket>());
 
 const consumedTickets =
-  globalForTickets.__consumedTickets ||
-  (globalForTickets.__consumedTickets = new Set<string>());
+  globalThis.__consumedTickets ||
+  (globalThis.__consumedTickets = new Set<string>());
 
 // Clean up expired tickets periodically
 if (typeof setInterval !== "undefined") {

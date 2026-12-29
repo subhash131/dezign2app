@@ -25,7 +25,7 @@ import {
   CanvasSnapshotState,
 } from "@workspace/canvas/types";
 import { NodeChange, EdgeChange, Connection } from "@xyflow/react";
-import { GraphSnapshot, SchemaSnapshot } from "./history/types";
+import { ArchitectureSnapshot, SchemaSnapshot } from "./history/types";
 
 export type {
   VersionChangeSummary,
@@ -58,6 +58,13 @@ export interface SyncServiceTypesSummary {
 export interface BackendCanvasState {
   projectId: string | null;
   nodes: BackendNode[];
+  /**
+   * Read-only schema node catalog populated in ArchitectureView so cross-view
+   * pickers (db_ref, redis-cache, vector_db_ref, CRUD, AI context) don't re-render
+   * when architecture nodes move or change. Empty in SchemaView (where schema
+   * nodes live directly in `nodes`).
+   */
+  schemaNodes: BackendNode[];
   edges: BackendEdge[];
   canvasView: BackendCanvasView;
 
@@ -67,20 +74,20 @@ export interface BackendCanvasState {
   activeConfigItem: ActiveConfigItem | null;
   setActiveConfigItem: (item: ActiveConfigItem | null) => void;
 
-  // History / Undo / Redo (fully separated history managers for graph and schema)
-  graphUndoStack: GraphSnapshot[];
-  graphRedoStack: GraphSnapshot[];
+  // History / Undo / Redo (fully separated history managers for architecture and schema)
+  architectureUndoStack: ArchitectureSnapshot[];
+  architectureRedoStack: ArchitectureSnapshot[];
   schemaUndoStack: SchemaSnapshot[];
   schemaRedoStack: SchemaSnapshot[];
   canUndo: boolean;
   canRedo: boolean;
-  pushGraphHistorySnapshot: () => void;
+  pushArchitectureHistorySnapshot: () => void;
   pushSchemaHistorySnapshot: () => void;
   pushHistorySnapshot: (view?: BackendCanvasView) => void;
-  undoGraph: () => void;
+  undoArchitecture: () => void;
   undoSchema: () => void;
   undo: () => void;
-  redoGraph: () => void;
+  redoArchitecture: () => void;
   redoSchema: () => void;
   redo: () => void;
   clearHistory: () => void;
@@ -164,6 +171,7 @@ export interface BackendCanvasState {
   // Bulk load from Convex (no pending ops)
   isPreviewMode: boolean;
   setPreviewMode: (isPreviewMode: boolean) => void;
+  setSchemaNodes: (schemaNodes: BackendNode[]) => void;
   setNodesAndEdges: (
     nodes: BackendNode[],
     edges: BackendEdge[],
@@ -171,6 +179,7 @@ export interface BackendCanvasState {
     events?: EventWithNode[],
     identityProviders?: IdentityProviderWithNode[],
     projectId?: string,
+    schemaNodes?: BackendNode[],
   ) => void;
   setView: (view: BackendCanvasView) => void;
 

@@ -9,6 +9,7 @@ import type {
   TransformerParameter,
 } from "@workspace/canvas";
 import { formatStreamingBatch, type StreamBatchItem } from "../streamFormatter";
+import { resolveConnectedToolsForNode } from "../langgraph";
 import type {
   SimulationStepLogEntry,
   SimulationStepLogLevel,
@@ -674,10 +675,8 @@ export async function executeStepNode(
 
     // B2: Tool Node Step
     else if (stepData.stepType === "tool_node") {
-      const toolEdge = edges.find(
-        (e) => e.target === node.id && e.targetHandle === "tool_in",
-      );
-      const toolCandidate = toolEdge ? nodes.find((n) => n.id === toolEdge.source) : null;
+      const resolvedTools = resolveConnectedToolsForNode(node.id, nodes, edges);
+      const toolCandidate = resolvedTools.find((t) => t.node)?.node || null;
       const toolNode: ToolNode | null =
         toolCandidate && isStepExecutionToolNode(toolCandidate) ? toolCandidate : null;
       const toolData = toolNode?.data;

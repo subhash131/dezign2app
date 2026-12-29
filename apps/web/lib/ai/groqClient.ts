@@ -220,12 +220,13 @@ Be concise in your textual responses. Prefer using tools to update the canvas to
 
   try {
   for await (const chunk of response) {
-    const chunkObj = chunk as unknown as Record<string, unknown>;
+    const chunkUsage = "usage" in chunk ? chunk.usage : undefined;
     const xGroq =
-      chunkObj.x_groq && typeof chunkObj.x_groq === "object"
-        ? (chunkObj.x_groq as Record<string, unknown>)
+      "x_groq" in chunk && chunk.x_groq && typeof chunk.x_groq === "object"
+        ? chunk.x_groq
         : undefined;
-    if (chunkObj.usage || xGroq?.usage) {
+    const xGroqUsage = xGroq && "usage" in xGroq ? xGroq.usage : undefined;
+    if (chunkUsage || xGroqUsage) {
       finalUsagePayload = chunk;
     }
 

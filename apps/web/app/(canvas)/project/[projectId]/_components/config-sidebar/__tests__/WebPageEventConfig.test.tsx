@@ -29,7 +29,8 @@ interface MockAccordionProps {
 }
 
 vi.mock("../web-page-event-config/action-flow", async (importOriginal) => {
-  const actual = await importOriginal<any>();
+  const actual =
+    await importOriginal<typeof import("../web-page-event-config/action-flow")>();
   return {
     ...actual,
     ActionFlowCombobox: ({
@@ -59,7 +60,15 @@ vi.mock("@workspace/ui/components/accordion", () => ({
 }));
 
 vi.mock("@workspace/ui/components/checkbox", () => ({
-  Checkbox: ({ checked, onCheckedChange, id }: any) => (
+  Checkbox: ({
+    checked,
+    onCheckedChange,
+    id,
+  }: {
+    checked?: boolean;
+    onCheckedChange?: (checked: boolean) => void;
+    id?: string;
+  }) => (
     <input
       type="checkbox"
       id={id}

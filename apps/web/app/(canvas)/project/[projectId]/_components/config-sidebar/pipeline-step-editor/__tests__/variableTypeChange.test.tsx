@@ -155,6 +155,7 @@ const mockTypesNodes: BackendNode[] = [
     id: "types-node-1",
     type: "types",
     position: { x: 0, y: 0 },
+    fractionalIndex: "a0",
     data: {
       label: "Domain Types",
       types: [
@@ -176,7 +177,7 @@ const mockTypesNodes: BackendNode[] = [
         },
       ],
     },
-  } as unknown as BackendNode,
+  },
 ];
 
 describe("VariableStepSection type selector, array [] toggle, and TypesNode types", () => {

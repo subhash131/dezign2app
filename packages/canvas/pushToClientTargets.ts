@@ -79,6 +79,30 @@ function normalizeEndpointOption(ep: RawEndpointLike): ServerEndpointOption | nu
   };
 }
 
+function getNodeDataStr(data: BackendNode["data"] | undefined, key: string): string {
+  if (!data || typeof data !== "object" || !(key in data)) return "";
+  for (const [k, v] of Object.entries(data)) {
+    if (k === key && typeof v === "string") return v.trim();
+  }
+  return "";
+}
+
+function getNodeDataArr(data: BackendNode["data"] | undefined, key: string): unknown[] {
+  if (!data || typeof data !== "object" || !(key in data)) return [];
+  for (const [k, v] of Object.entries(data)) {
+    if (k === key && Array.isArray(v)) return v;
+  }
+  return [];
+}
+
+function getNodeDataProp(data: BackendNode["data"] | undefined, key: string): unknown {
+  if (!data || typeof data !== "object" || !(key in data)) return undefined;
+  for (const [k, v] of Object.entries(data)) {
+    if (k === key) return v;
+  }
+  return undefined;
+}
+
 /**
  * Extracts targetable backend / external server nodes from canvas nodes.
  */
@@ -92,7 +116,7 @@ export function resolveServerTargets(
     if (!node?.id || !isServerTargetNode(node)) continue;
     if (excludeNodeId && node.id === excludeNodeId) continue;
 
-    const data = (node.data || {}) as unknown as Record<string, unknown>;
+    const data = node.data;
     const endpoints: ServerEndpointOption[] = [];
     const seenEpIds = new Set<string>();
 
@@ -104,58 +128,63 @@ export function resolveServerTargets(
       }
     };
 
-    if (Array.isArray(data.endpoints)) {
-      (data.endpoints as RawEndpointLike[]).forEach(addEndpoint);
+    for (const ep of getNodeDataArr(data, "endpoints")) {
+      if (ep && typeof ep === "object") addEndpoint(ep as RawEndpointLike);
     }
-    if (Array.isArray(data.routeGroups)) {
-      for (const group of data.routeGroups as Array<{ endpoints?: RawEndpointLike[] }>) {
-        if (Array.isArray(group?.endpoints)) {
-          group.endpoints.forEach(addEndpoint);
+    for (const group of getNodeDataArr(data, "routeGroups")) {
+      if (group && typeof group === "object" && "endpoints" in group && Array.isArray(group.endpoints)) {
+        for (const ep of group.endpoints) {
+          if (ep && typeof ep === "object") addEndpoint(ep as RawEndpointLike);
         }
       }
     }
-    if (node.type === "worker" && Array.isArray(data.tasks)) {
-      for (const task of data.tasks as Array<{ id?: string; name?: string }>) {
-        if (task?.id) {
-          addEndpoint({ id: task.id, name: task.name || task.id });
+    if (node.type === "worker") {
+      for (const task of getNodeDataArr(data, "tasks")) {
+        if (task && typeof task === "object" && "id" in task && typeof task.id === "string" && task.id) {
+          const taskName = "name" in task && typeof task.name === "string" ? task.name : task.id;
+          addEndpoint({ id: task.id, name: taskName });
         }
       }
     }
-    if (node.type === "webhook" && Array.isArray(data.events)) {
-      for (const ev of data.events as Array<{ id?: string; name?: string }>) {
-        if (ev?.id) {
-          addEndpoint({ id: ev.id, name: ev.name || ev.id, method: "POST" });
+    if (node.type === "webhook") {
+      for (const ev of getNodeDataArr(data, "events")) {
+        if (ev && typeof ev === "object" && "id" in ev && typeof ev.id === "string" && ev.id) {
+          const evName = "name" in ev && typeof ev.name === "string" ? ev.name : ev.id;
+          addEndpoint({ id: ev.id, name: evName, method: "POST" });
         }
       }
     }
-    if (node.type === "external" && (data.endpointPath || data.url)) {
-      const extPath = typeof data.endpointPath === "string" ? data.endpointPath : undefined;
-      const extUrl = typeof data.url === "string" ? data.url : undefined;
+    const extPathVal = getNodeDataStr(data, "endpointPath");
+    const extUrlVal = getNodeDataStr(data, "url");
+    if (node.type === "external" && (extPathVal || extUrlVal)) {
+      const extPath = extPathVal || undefined;
+      const extUrl = extUrlVal || undefined;
       addEndpoint({
         id: "__external_default__",
         name: extPath || extUrl || "Default Endpoint",
-        method: typeof data.method === "string" ? data.method : "POST",
+        method: getNodeDataStr(data, "method") || "POST",
         path: extPath,
       });
     }
 
-    const serverSection = (data.server || data.serverConfig) as
-      | { port?: string | number }
-      | undefined;
-    const rawPort = data.port ?? serverSection?.port;
-    const port = rawPort !== undefined && rawPort !== null && String(rawPort).trim() !== ""
-      ? String(rawPort).trim()
-      : undefined;
-    const rawBaseUrl = typeof data.baseUrl === "string" && data.baseUrl.trim()
-      ? data.baseUrl.trim()
-      : typeof data.url === "string" && data.url.trim()
-        ? data.url.trim()
+    const serverSectionVal =
+      getNodeDataProp(data, "server") ?? getNodeDataProp(data, "serverConfig");
+    const serverPortVal =
+      serverSectionVal && typeof serverSectionVal === "object" && "port" in serverSectionVal
+        ? serverSectionVal.port
         : undefined;
+    const rawPort = getNodeDataProp(data, "port") ?? serverPortVal;
+    const port =
+      rawPort !== undefined && rawPort !== null && String(rawPort).trim() !== ""
+        ? String(rawPort).trim()
+        : undefined;
+    const rawBaseUrl =
+      getNodeDataStr(data, "baseUrl") || getNodeDataStr(data, "url") || undefined;
 
     targets.push({
       id: node.id,
       nodeId: node.id,
-      label: (typeof data.label === "string" && data.label.trim()) || SERVER_TARGET_TYPE_LABELS[node.type],
+      label: getNodeDataStr(data, "label") || SERVER_TARGET_TYPE_LABELS[node.type],
       nodeType: node.type,
       typeLabel: SERVER_TARGET_TYPE_LABELS[node.type],
       baseUrl: rawBaseUrl,
@@ -175,13 +204,13 @@ export function resolveServerWebhookUrl(
   endpointId?: string,
 ): string | undefined {
   if (!serverNode || !isServerTargetNode(serverNode)) return undefined;
-  const data = (serverNode.data || {}) as unknown as Record<string, unknown>;
+  const data = serverNode.data;
 
   if (serverNode.type === "external") {
-    const directUrl = typeof data.url === "string" ? data.url.trim() : "";
+    const directUrl = getNodeDataStr(data, "url");
     if (/^https?:\/\//i.test(directUrl)) return directUrl;
-    const base = typeof data.baseUrl === "string" ? data.baseUrl.trim().replace(/\/+$/, "") : "";
-    const path = typeof data.endpointPath === "string" ? data.endpointPath.trim() : "";
+    const base = getNodeDataStr(data, "baseUrl").replace(/\/+$/, "");
+    const path = getNodeDataStr(data, "endpointPath");
     if (base && path) return `${base}${path.startsWith("/") ? path : `/${path}`}`;
     if (base) return base;
     if (directUrl) return directUrl;
@@ -194,7 +223,7 @@ export function resolveServerWebhookUrl(
     : undefined;
 
   const baseRaw =
-    (typeof data.baseUrl === "string" && data.baseUrl.trim()) ||
+    getNodeDataStr(data, "baseUrl") ||
     `http://localhost:${targetOption?.port || "8080"}`;
   const base = baseRaw.replace(/\/+$/, "");
 
@@ -223,15 +252,15 @@ export function resolveServerProtocolUrl(
     return resolveServerWebhookUrl(serverNode, options?.endpointId);
   }
 
-  const data = (serverNode.data || {}) as unknown as Record<string, unknown>;
+  const data = serverNode.data;
   const targetOption = resolveServerTargets([serverNode])[0];
   const ep = options?.endpointId
     ? targetOption?.endpoints.find((e) => e.id === options.endpointId)
     : undefined;
 
   const baseRaw =
-    (typeof data.baseUrl === "string" && data.baseUrl.trim()) ||
-    (typeof data.url === "string" && data.url.trim()) ||
+    getNodeDataStr(data, "baseUrl") ||
+    getNodeDataStr(data, "url") ||
     `http://localhost:${targetOption?.port || "8080"}`;
   const httpBase = baseRaw.replace(/\/+$/, "");
 

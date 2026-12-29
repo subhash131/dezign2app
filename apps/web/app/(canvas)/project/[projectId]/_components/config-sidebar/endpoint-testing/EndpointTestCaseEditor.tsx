@@ -39,7 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { JsonPayloadEditor } from "../../backend-nodes/graph-nodes/common/Editors";
+import { JsonPayloadEditor } from "../../backend-nodes/architecture-nodes/common/Editors";
 import { EndpointLiveRunner } from "./EndpointLiveRunner";
 import { TestCaseRequestBodyEditor } from "./TestCaseRequestBodyEditor";
 import { useActiveFakeUsers } from "./fakeUser";

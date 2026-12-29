@@ -205,7 +205,7 @@ export interface ExtractedEndpointResponseField {
   name: string;
   type: string;
   description?: string;
-  defaultValue?: any;
+  defaultValue?: unknown;
 }
 
 /**
@@ -220,7 +220,7 @@ export function extractEndpointResponseFields(endpoint: Endpoint): ExtractedEndp
   // When an endpoint has streaming enabled (SSE or raw), the route handler streams chunks
   // and hijacks the response stream, bypassing any static JSON responseBody.
   const streamingLgStep = endpoint.pipelineSteps?.find(
-    (s: any) =>
+    (s) =>
       s.enabled !== false &&
       (s.type === "langgraph_invoke" || Boolean(s.langGraphTargetNodeId)) &&
       Boolean(
@@ -366,8 +366,16 @@ export function extractEndpointResponseFields(endpoint: Endpoint): ExtractedEndp
 
   // 2. responseFields array
   if (result.length === 0 && Array.isArray(endpoint.responseFields)) {
-    endpoint.responseFields.forEach((rf: any) => {
-      const rawName = rf.name || rf.fieldName || "";
+    endpoint.responseFields.forEach((rf) => {
+      const rfExt = rf as {
+        id?: string;
+        name?: string;
+        fieldName?: string;
+        type?: string;
+        description?: string;
+        defaultValue?: unknown;
+      };
+      const rawName = rfExt.name || rfExt.fieldName || "";
       if (!rawName.trim()) return;
       const cleanName = rawName.trim();
       const lower = cleanName.toLowerCase();
@@ -412,7 +420,7 @@ export function extractEndpointResponseFields(endpoint: Endpoint): ExtractedEndp
   // 4. LangGraph Agent Invocation or Pipeline Steps fallback
   if (result.length === 0 && Array.isArray(endpoint.pipelineSteps) && endpoint.pipelineSteps.length > 0) {
     const lgStep = endpoint.pipelineSteps.find(
-      (s: any) =>
+      (s) =>
         s.enabled !== false &&
         (s.type === "langgraph_invoke" || Boolean(s.langGraphTargetNodeId)),
     );
@@ -577,10 +585,10 @@ export function extractEndpointResponseFields(endpoint: Endpoint): ExtractedEndp
       }
     } else {
       const returnStep = endpoint.pipelineSteps.find(
-        (s: any) => s.type === "return_response" && s.enabled !== false,
+        (s) => s.type === "return_response" && s.enabled !== false,
       );
       if (returnStep && Array.isArray(returnStep.inputBindings)) {
-        returnStep.inputBindings.forEach((b: any, bIdx: number) => {
+        returnStep.inputBindings.forEach((b, bIdx: number) => {
           const propName = b.argName?.trim() || `data_${bIdx}`;
           if (!propName || propName === "_spread") return;
           const lower = propName.toLowerCase();
@@ -754,7 +762,7 @@ export function generateFormFromEndpoint({
     type: string;
     required: boolean;
     description: string;
-    defaultValue: any;
+    defaultValue: string | number | boolean;
   }> = [];
 
   safeSelectedFields.forEach((field) => {
@@ -778,8 +786,15 @@ export function generateFormFromEndpoint({
         required: false,
         description: `Response from ${endpoint.name}`,
         defaultValue:
-          matched?.defaultValue ??
-          (matched?.type === "number" ? 0 : matched?.type === "boolean" ? false : ""),
+          typeof matched?.defaultValue === "string" ||
+          typeof matched?.defaultValue === "number" ||
+          typeof matched?.defaultValue === "boolean"
+            ? matched.defaultValue
+            : matched?.type === "number"
+              ? 0
+              : matched?.type === "boolean"
+                ? false
+                : "",
       });
     }
   });

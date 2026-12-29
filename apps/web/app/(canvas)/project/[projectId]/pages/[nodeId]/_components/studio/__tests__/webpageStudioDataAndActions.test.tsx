@@ -1,6 +1,6 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   buildStudioDocsMap,
   deleteStudioNode,
@@ -850,32 +850,44 @@ describe("WebpageStudioWorkspace Data & Actions mapping", () => {
       events: [],
     });
 
-    render(
-      <WebpageStudioWorkspace
-        projectId="proj-1"
-        projectName="Test"
-        pageNode={pageNode}
-        webAppNode={null}
-        allNodes={[pageNode]}
-        allEdges={[]}
-        outputDir=""
-      />,
-    );
+    vi.useFakeTimers();
+    try {
+      render(
+        <WebpageStudioWorkspace
+          projectId="proj-1"
+          projectName="Test"
+          pageNode={pageNode}
+          webAppNode={null}
+          allNodes={[pageNode]}
+          allEdges={[]}
+          outputDir=""
+        />,
+      );
 
-    const rightSidebar = screen.getByTestId("studio-right-sidebar");
-    fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
+      const rightSidebar = screen.getByTestId("studio-right-sidebar");
+      fireEvent.click(within(rightSidebar).getByRole("button", { name: /Data & Actions/i }));
 
-    expect(within(rightSidebar).getByText("Mapping (2)")).toBeInTheDocument();
+      expect(within(rightSidebar).getByText("Mapping (2)")).toBeInTheDocument();
 
-    fireEvent.click(
-      within(rightSidebar).getByLabelText("Remove value mapping on Input"),
-    );
-    fireEvent.click(
-      within(rightSidebar).getByLabelText("Remove value mapping on Search..."),
-    );
+      fireEvent.click(
+        within(rightSidebar).getByLabelText("Remove value mapping on Input"),
+      );
+      fireEvent.click(
+        within(rightSidebar).getByLabelText("Remove value mapping on Search..."),
+      );
 
-    expect(within(rightSidebar).queryByText("Mapping (2)")).toBeNull();
-    expect(within(rightSidebar).queryByText("Mapping (1)")).toBeNull();
+      expect(within(rightSidebar).queryByText("Mapping (2)")).toBeNull();
+      expect(within(rightSidebar).queryByText("Mapping (1)")).toBeNull();
+
+      // Rapid unbindings coalesce into a single debounced Convex sync after 400ms
+      expect(mockSyncPageStudioNodes).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(450);
+      });
+      expect(mockSyncPageStudioNodes).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
 
     const lastSyncArgs =
       mockSyncPageStudioNodes.mock.calls[

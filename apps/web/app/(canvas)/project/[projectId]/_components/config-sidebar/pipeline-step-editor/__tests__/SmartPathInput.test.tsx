@@ -7,7 +7,15 @@ import { AvailablePath } from "../types";
 const capturedComboboxProps: Array<Record<string, unknown>> = [];
 
 vi.mock("@workspace/ui/components/combobox", () => {
-  const Ctx = React.createContext<any>(null);
+  interface MockComboboxCtx {
+    items: string[];
+    filter?: (item: string, query: string) => boolean;
+    value?: string;
+    onValueChange?: (val: string) => void;
+    inputValue: string;
+    onInputValueChange?: (val: string) => void;
+  }
+  const Ctx = React.createContext<MockComboboxCtx>({ items: [], inputValue: "" });
   return {
     Combobox: ({
       items = [],
@@ -17,7 +25,15 @@ vi.mock("@workspace/ui/components/combobox", () => {
       inputValue = "",
       onInputValueChange,
       children,
-    }: any) => {
+    }: {
+      items?: string[];
+      filter?: (item: string, query: string) => boolean;
+      value?: string;
+      onValueChange?: (val: string) => void;
+      inputValue?: string;
+      onInputValueChange?: (val: string) => void;
+      children?: React.ReactNode;
+    }) => {
       capturedComboboxProps.push({ items, filter, value, inputValue });
       return (
         <Ctx.Provider
@@ -27,7 +43,15 @@ vi.mock("@workspace/ui/components/combobox", () => {
         </Ctx.Provider>
       );
     },
-    ComboboxInput: ({ placeholder, onKeyDown, onBlur }: any) => {
+    ComboboxInput: ({
+      placeholder,
+      onKeyDown,
+      onBlur,
+    }: {
+      placeholder?: string;
+      onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
+      onBlur?: React.FocusEventHandler<HTMLInputElement>;
+    }) => {
       const ctx = React.useContext(Ctx);
       return (
         <input
@@ -41,13 +65,15 @@ vi.mock("@workspace/ui/components/combobox", () => {
         />
       );
     },
-    ComboboxContent: ({ children }: any) => <div>{children}</div>,
-    ComboboxEmpty: ({ children }: any) => {
+    ComboboxContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    ComboboxEmpty: ({ children }: { children?: React.ReactNode }) => {
       const ctx = React.useContext(Ctx);
       return ctx.items.length === 0 ? <div>{children}</div> : null;
     },
-    ComboboxList: ({ children }: any) => <div role="listbox">{children}</div>,
-    ComboboxItem: ({ value, children }: any) => {
+    ComboboxList: ({ children }: { children?: React.ReactNode }) => (
+      <div role="listbox">{children}</div>
+    ),
+    ComboboxItem: ({ value, children }: { value: string; children?: React.ReactNode }) => {
       const ctx = React.useContext(Ctx);
       return (
         <button

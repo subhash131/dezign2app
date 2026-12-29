@@ -5,7 +5,9 @@ import { AlertDialog, AlertDialogContent } from "@workspace/ui/components/alert-
 import { Button } from "@workspace/ui/components/button";
 import { Trash, Loader2, AlertTriangle, Database, Layers } from "lucide-react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { useSimulationStore } from "@/lib/stores/simulationStore";
+import { useFullProjectSnapshot } from "../hooks/useFullProjectSnapshot";
+import { useStudioMergedNodes } from "../hooks/useStudioMergedNodes";
+import { useLangGraphMergedNodes } from "../hooks/useLangGraphMergedNodes";
 import { computeNodeDeletionDiff } from "@/lib/compiler/nodeDeletionDiff";
 import { computeNodeArchitectureImpact } from "@/lib/compiler/nodeArchitectureImpact";
 import { getSavedWorkspaceDir, handleNodeDeletionSync } from "@/lib/compiler/nodeDeletionSync";
@@ -58,13 +60,24 @@ function NodeDeletionDialogInner({
   projectId = "",
   projectName = "Dezign2App",
 }: NodeDeletionDialogProps): React.JSX.Element {
-  const nodes = useBackendCanvasStore((s) => s.nodes);
-  const endpoints = useBackendCanvasStore((s) => s.endpoints);
-  const events = useBackendCanvasStore((s) => s.events);
-  const edges = useBackendCanvasStore((s) => s.edges);
+  const {
+    nodes: fullNodes,
+    endpoints,
+    events,
+    edges,
+    testCases: fullTestCases,
+  } = useFullProjectSnapshot(projectId || undefined, open);
+  const studioMergedNodes = useStudioMergedNodes(
+    projectId || undefined,
+    fullNodes,
+  );
+  const nodes = useLangGraphMergedNodes(
+    projectId || undefined,
+    studioMergedNodes,
+  );
   const deleteNodes = useBackendCanvasStore((s) => s.deleteNodes);
   const deleteNode = useBackendCanvasStore((s) => s.deleteNode);
-  const testCases = useSimulationStore((s) => s.testCases) ?? EMPTY_TEST_CASES;
+  const testCases = fullTestCases ?? EMPTY_TEST_CASES;
 
   const effectiveTarget = useMemo(() => {
     if (deletionTarget) return deletionTarget;

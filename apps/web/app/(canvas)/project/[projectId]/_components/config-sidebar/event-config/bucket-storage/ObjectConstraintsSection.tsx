@@ -1,7 +1,7 @@
 import React from "react";
 import { Button } from "@workspace/ui/components/button";
 import { FileCode } from "lucide-react";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import { BucketStorageSectionProps } from "./types";
 import { DATA_TYPES, PRESET_FILE_SIZES } from "./constants";
 

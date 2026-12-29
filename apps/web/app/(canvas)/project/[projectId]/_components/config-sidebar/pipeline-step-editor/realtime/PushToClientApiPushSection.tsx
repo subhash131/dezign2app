@@ -16,7 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/common/LocalInput";
 import { PipelineStepDraft } from "../types";
 import { StepCombobox, StepComboboxOption } from "../StepCombobox";
 

@@ -89,7 +89,7 @@ describe("@workspace/canvas builders & effects", () => {
 
     const normalizedAuthData = buildAuthData({
       label: "BetterAuth",
-      framework: "better-auth" as never,
+      framework: "better-auth",
       version: "v1.6",
     });
     expect(normalizedAuthData.framework).toBe("better_auth");

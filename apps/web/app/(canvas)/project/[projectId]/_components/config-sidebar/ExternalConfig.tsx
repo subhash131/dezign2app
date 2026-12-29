@@ -4,7 +4,7 @@ import React, { useState, useMemo, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Globe } from "lucide-react";
-import { generateId } from "../backend-nodes/graph-nodes/common";
+import { generateId } from "../backend-nodes/architecture-nodes/common";
 import {
   BackendNodeData,
   CanvasExternalNodeData,
@@ -14,7 +14,7 @@ import {
   ExternalTestResult,
   ExternalDataPayload,
 } from "@workspace/canvas/types";
-import { ExternalEnvVarsDrawer } from "../backend-nodes/graph-nodes/nodes/ai-security/ExternalEnvVarsDrawer";
+import { ExternalEnvVarsDrawer } from "../backend-nodes/architecture-nodes/nodes/ai-security/ExternalEnvVarsDrawer";
 import { toVarName } from "@/lib/compiler/utils";
 import { getLocalEnvVariable, fetchLocalEnvVariable } from "@/lib/utils/localEnvSync";
 import { log } from "@/lib/logger";

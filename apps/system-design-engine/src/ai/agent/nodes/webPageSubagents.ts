@@ -845,9 +845,9 @@ async function runProgrammaticWebPageAudit(params: {
 
     const typeMismatches = getWebPageTypeMismatches(
       sections,
-      nodes as unknown as BackendNode[],
+      nodes,
       pageHooks,
-      { endpoints: endpoints as unknown as Endpoint[] },
+      { endpoints },
     );
     for (const mismatch of typeMismatches.slice(0, 6)) {
       issues.push(

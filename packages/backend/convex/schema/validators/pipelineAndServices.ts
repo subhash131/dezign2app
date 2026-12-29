@@ -283,7 +283,7 @@ export const safePipelineStepSchema = z.object({
   paymentsMeterId: z.string().optional(),
 });
 
-const safePublishedEventSchema = z.object({
+export const safePublishedEventSchema = z.object({
   id: z.string(),
   name: z.string(),
   publishedWhen: z.string().optional(),
@@ -316,14 +316,14 @@ const safePublishedEventSchema = z.object({
     .optional(),
 });
 
-const safeEndpointSchema = endpointSchema
+export const safeEndpointSchema = endpointSchema
   .omit({ pipelineSteps: true, publishedEvents: true })
   .extend({
     pipelineSteps: z.array(safePipelineStepSchema).optional(),
     publishedEvents: z.array(safePublishedEventSchema).optional(),
   });
 
-const safeConsumedEventSchema = consumedEventSchema
+export const safeConsumedEventSchema = consumedEventSchema
   .omit({
     pipelineSteps: true,
     retryPolicy: true,
@@ -342,6 +342,11 @@ const safeConsumedEventSchema = consumedEventSchema
     brokerNodeId: z.string().optional(),
     messagingResourceId: z.string().optional(),
   });
+
+export const safeBackendEventSchema = z.union([
+  safePublishedEventSchema,
+  safeConsumedEventSchema,
+]);
 
 const safeRouteGroupSchema = z.object({
   id: z.string(),

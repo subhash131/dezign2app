@@ -29,8 +29,10 @@ describe("SelectItem value sanitization", () => {
             <SelectValue placeholder="Select..." />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={undefined as any}>Undefined</SelectItem>
-            <SelectItem value={null as any}>Null</SelectItem>
+            {/* @ts-expect-error -- intentionally testing invalid undefined runtime value */}
+            <SelectItem value={undefined}>Undefined</SelectItem>
+            {/* @ts-expect-error -- intentionally testing invalid null runtime value */}
+            <SelectItem value={null}>Null</SelectItem>
             <SelectItem value="valid">Valid Item</SelectItem>
           </SelectContent>
         </Select>,

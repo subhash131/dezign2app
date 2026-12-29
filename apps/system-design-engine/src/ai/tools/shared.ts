@@ -985,8 +985,8 @@ export function isPlainObjectRecord(value: unknown): value is Record<string, unk
  * replace `base`; `undefined` values in `patch` are ignored.
  */
 export function deepMergePlainObjects<
-  TBase extends Record<string, unknown>,
-  TPatch extends Record<string, unknown> = Record<string, unknown>,
+  TBase extends object,
+  TPatch extends object = object,
 >(
   base: TBase | undefined,
   patch: TPatch | undefined,
@@ -1030,12 +1030,9 @@ export function mergeNamedItemsByIdOrName<T extends { id?: string; name: string 
       usedExistingIndices.add(matchIdx);
       const prev = existingItems[matchIdx]!;
       merged.push({
-        ...deepMergePlainObjects(
-          prev as Record<string, unknown>,
-          item as Record<string, unknown>,
-        ),
+        ...deepMergePlainObjects(prev, item),
         id: item.id || prev.id,
-      } as T);
+      });
     } else {
       merged.push(item);
     }

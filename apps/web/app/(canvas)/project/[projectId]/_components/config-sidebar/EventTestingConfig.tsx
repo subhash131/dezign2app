@@ -20,7 +20,7 @@ import {
   generateId,
   getInitialBody,
   endpointInputParams,
-} from "../backend-nodes/graph-nodes/shared";
+} from "../backend-nodes/architecture-nodes/shared";
 import {
   simulateEndpoint,
   simulateTestCase,

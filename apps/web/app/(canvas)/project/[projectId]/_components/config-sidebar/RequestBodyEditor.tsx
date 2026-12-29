@@ -3,7 +3,7 @@ import { Plus, Trash, Braces, ListPlus, Text, X, Sparkles, AlertTriangle } from 
 import { Button } from "@workspace/ui/components/button";
 import { cn } from "@workspace/ui/lib/utils";
 import { Schema, Parameter, BackendNode } from "@/types/canvas";
-import { generateId, LocalInput, LocalTextarea } from "../backend-nodes/graph-nodes/common";
+import { generateId, LocalInput, LocalTextarea } from "../backend-nodes/architecture-nodes/common";
 import { useBufferedInput } from "@/lib/hooks/useBufferedInput";
 import { parseRelaxedJson } from "@/lib/compiler/generators/routeGenerator/jsonInterpolation";
 import { TypeCombobox } from "./TypeCombobox";

@@ -10,8 +10,8 @@ import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
 import type { BackendNode } from "@/types/canvas";
 import type { ActiveConfigItem } from "@/lib/stores/backendCanvas/types";
-import { generateId } from "../backend-nodes/graph-nodes/common";
-import { syncServiceWsListenerEdge } from "../backend-nodes/graph-nodes/nodes/compute/serviceWebSocketUtils";
+import { generateId } from "../backend-nodes/architecture-nodes/common";
+import { syncServiceWsListenerEdge } from "../backend-nodes/architecture-nodes/nodes/compute/serviceWebSocketUtils";
 import {
   ClientListenerMode,
   buildSourceEmitterListenerPatch,

@@ -530,6 +530,7 @@ describe("compileVariablePipelineStep", () => {
       id: "types-node-1",
       type: "types",
       position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
       data: {
         label: "Domain Types",
         types: [
@@ -541,7 +542,7 @@ describe("compileVariablePipelineStep", () => {
           },
         ],
       },
-    } as unknown as BackendNode;
+    };
 
     const singleCustomStep: PipelineStep = {
       id: "var-custom-obj",

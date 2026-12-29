@@ -18,7 +18,10 @@ import { Textarea } from "@workspace/ui/components/textarea";
 import { Label } from "@workspace/ui/components/label";
 import { GitCommit, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 
 interface CreateCommitDialogProps {
   projectId: string;
@@ -37,7 +40,7 @@ export function CreateCommitDialog({
 
   const createVersion = useMutation(api.canvas.createProjectVersion);
 
-  const nodes = useBackendCanvasStore((s) => s.nodes);
+  const nodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const edges = useBackendCanvasStore((s) => s.edges);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>): Promise<void> => {

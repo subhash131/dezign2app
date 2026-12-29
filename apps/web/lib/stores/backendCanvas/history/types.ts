@@ -5,7 +5,7 @@ import {
   IdentityProviderWithNode,
 } from "../types";
 
-export interface GraphSnapshot {
+export interface ArchitectureSnapshot {
   nodes: BackendNode[];
   edges: BackendEdge[];
   endpoints: EndpointWithNode[];

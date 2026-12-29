@@ -1,9 +1,12 @@
 import React from "react";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { Parameter, PageSection, UIEventItem } from "@/types/canvas";
 import {
   ParameterEditor,
-} from "../backend-nodes/graph-nodes/Editors";
+} from "../backend-nodes/architecture-nodes/Editors";
 import {
   Select,
   SelectContent,
@@ -72,7 +75,7 @@ export const EndpointConfig = ({ id, nodeId }: EndpointConfigProps) => {
   const isExternal = node?.type === "external";
   const authRules = node?.data.authRules || [];
 
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allNodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const allEdges = useBackendCanvasStore((s) => s.edges);
   const governingAuthNode = React.useMemo(
     () => resolveAuthNodeForService(node, allNodes, allEdges),

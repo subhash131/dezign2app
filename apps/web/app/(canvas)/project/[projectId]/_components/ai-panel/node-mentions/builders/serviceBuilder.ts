@@ -10,7 +10,7 @@ import {
   formatCount,
   makePart,
 } from "../helpers";
-import { resolveServiceWebSocketListeners } from "../../../backend-nodes/graph-nodes/nodes/compute/serviceWebSocketUtils";
+import { resolveServiceWebSocketListeners } from "../../../backend-nodes/architecture-nodes/nodes/compute/serviceWebSocketUtils";
 
 export function buildServiceChildren(
   node: BackendNode,

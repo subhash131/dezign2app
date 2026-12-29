@@ -22,7 +22,7 @@ import { Button } from "@workspace/ui/components/button";
 import { Switch } from "@workspace/ui/components/switch";
 import { Input } from "@workspace/ui/components/input";
 import { Textarea } from "@workspace/ui/components/textarea";
-import { LocalInput, LocalTextarea } from "../backend-nodes/graph-nodes/shared";
+import { LocalInput, LocalTextarea } from "../backend-nodes/architecture-nodes/shared";
 import {
   Select,
   SelectContent,

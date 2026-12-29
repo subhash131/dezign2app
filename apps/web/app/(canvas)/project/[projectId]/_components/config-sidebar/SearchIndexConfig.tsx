@@ -1,8 +1,11 @@
 import React from "react";
 import { SearchIndexItem, SearchSource } from "@/types/canvas";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { LocalTextarea, LocalInput } from "../backend-nodes/graph-nodes/shared";
-import { SchemaEditor } from "../backend-nodes/graph-nodes/Editors";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
+import { LocalTextarea, LocalInput } from "../backend-nodes/architecture-nodes/shared";
+import { SchemaEditor } from "../backend-nodes/architecture-nodes/Editors";
 
 interface SearchIndexConfigProps {
   id: string;
@@ -15,7 +18,7 @@ export const SearchIndexConfig = ({
   nodeId,
   sourceId,
 }: SearchIndexConfigProps) => {
-  const nodes = useBackendCanvasStore((s) => s.nodes);
+  const nodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const parentNode = nodes.find((n) => n.id === nodeId);
   if (!parentNode) return null;

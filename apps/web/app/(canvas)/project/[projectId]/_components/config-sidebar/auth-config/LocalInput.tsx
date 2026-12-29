@@ -3,5 +3,5 @@ export {
   LocalTextarea,
   type LocalInputProps,
   type LocalTextareaProps,
-} from "../../backend-nodes/graph-nodes/shared";
+} from "../../backend-nodes/architecture-nodes/shared";
 

@@ -19,11 +19,24 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { BackendNode, BackendEdge } from "@/types/canvas";
-import { TransformerHelperNodeData, CompiledFile, ReusableFunction } from "@workspace/canvas/types";
+import {
+  TransformerHelperNodeData,
+  CompiledFile,
+  ReusableFunction,
+  FrontendActionStepDraft,
+} from "@workspace/canvas/types";
 import { toPascalCase, toVarName } from "./utils";
 import { SchemaFieldLike, renderFieldType } from "./transformers/typeMapper";
 import { reconcileReturnSchema } from "./transformers/schemaReconciler";
 import { generateTransformerFile } from "./transformers/transformerEmitter";
+
+type TransformActionStepWithMeta = FrontendActionStepDraft & {
+  prompt?: TransformerHelperNodeData["prompt"];
+  isAsync?: TransformerHelperNodeData["isAsync"];
+  importedTransformerIds?: TransformerHelperNodeData["importedTransformerIds"];
+  packageImports?: TransformerHelperNodeData["packageImports"];
+  customDependencies?: TransformerHelperNodeData["customDependencies"];
+};
 
 export interface CompiledTransformerResult {
   /** Files to write into packages/transformers/ (global) or service src/transformers/ (local) */
@@ -170,12 +183,12 @@ export function compileTransformerHelpers(
     const rawSections = Array.isArray(wp.data?.sections) ? wp.data.sections : [];
     const rawEvents = Array.isArray(wp.data?.events) ? wp.data.events : [];
     const allActions = [
-      ...rawSections.flatMap((s: any) => s.actions || []),
+      ...rawSections.flatMap((s) => s.actions || []),
       ...rawEvents,
     ];
-    allActions.forEach((act: any) => {
+    allActions.forEach((act) => {
       const steps = Array.isArray(act.actionSteps) ? act.actionSteps : [];
-      steps.forEach((step: any) => {
+      steps.forEach((step) => {
         if (step.type !== "transform") return;
         const rawName = step.functionRef?.name || step.transformerName || step.name;
         if (!rawName) return;
@@ -222,6 +235,7 @@ export function compileTransformerHelpers(
           Boolean(step.functionRef?.importPath && step.functionRef.importPath.startsWith(".")) ||
           matchedTrNode?.data?.scope === "local";
 
+        const transformStep: TransformActionStepWithMeta = step;
         const helperData: TransformerHelperNodeData = {
           id: step.transformerNodeId || step.id || `trans-${fnName}`,
           name: fnName,
@@ -229,7 +243,7 @@ export function compileTransformerHelpers(
           scope: isLocalStep ? "local" : "global",
           inputSchema: step.functionRef?.inputSchema || matchedTrNode?.data?.inputSchema || [],
           logicMode: "code",
-          prompt: step.prompt || matchedTrNode?.data?.prompt,
+          prompt: transformStep.prompt || matchedTrNode?.data?.prompt,
           code: resolvedCode,
           returnSchema: returnSchema.map((f) => ({
             name: f.name,
@@ -237,10 +251,10 @@ export function compileTransformerHelpers(
             required: f.required,
             description: f.description,
           })),
-          isAsync: Boolean(step.isAsync || matchedTrNode?.data?.isAsync),
-          importedTransformerIds: step.importedTransformerIds || matchedTrNode?.data?.importedTransformerIds || [],
-          packageImports: step.packageImports || matchedTrNode?.data?.packageImports || [],
-          customDependencies: step.customDependencies || matchedTrNode?.data?.customDependencies || [],
+          isAsync: Boolean(transformStep.isAsync || matchedTrNode?.data?.isAsync),
+          importedTransformerIds: transformStep.importedTransformerIds || matchedTrNode?.data?.importedTransformerIds || [],
+          packageImports: transformStep.packageImports || matchedTrNode?.data?.packageImports || [],
+          customDependencies: transformStep.customDependencies || matchedTrNode?.data?.customDependencies || [],
         };
 
         if (isLocalStep) {

@@ -19,7 +19,6 @@ import {
   Terminal,
 } from "lucide-react";
 import { Endpoint, BackendNode } from "@/types/canvas";
-import { CanvasExternalNodeData } from "@workspace/canvas/types";
 import { SimulationTestCase } from "@workspace/canvas";
 import {
   buildFullEndpointUrl,
@@ -55,8 +54,7 @@ export function EndpointLiveRunner({
 
   // External node detection
   const isExternal = serviceNode?.type === "external";
-  const externalData = isExternal ? (serviceNode?.data as unknown as CanvasExternalNodeData) : null;
-  const externalBaseUrl = externalData?.baseUrl || "";
+  const externalBaseUrl = isExternal ? serviceNode?.data?.baseUrl || "" : "";
 
   const fakeUsers = useActiveFakeUsers();
   const [selectedPersonaId, setSelectedPersonaId] = useState<string>(() => {

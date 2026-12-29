@@ -3,19 +3,75 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 
 vi.mock("@workspace/ui/components/combobox", () => {
-  const Ctx = React.createContext<any>(null);
+  interface MockComboboxItem {
+    label?: string;
+    value?: string;
+    items?: MockComboboxItem[];
+  }
+  interface MockComboboxCtx {
+    items: MockComboboxItem[];
+    query: string;
+    setQuery: (q: string) => void;
+    onValueChange?: (val: MockComboboxItem) => void;
+    filter?: (item: MockComboboxItem, query: string) => boolean;
+    displayValue: string;
+  }
+  const Ctx = React.createContext<MockComboboxCtx>({
+    items: [],
+    query: "",
+    setQuery: () => {},
+    displayValue: "",
+  });
   return {
-    Combobox: ({ items = [], value, onValueChange, filter, itemToStringLabel, children }: any) => {
+    Combobox: ({
+      items = [],
+      value,
+      onValueChange,
+      filter,
+      itemToStringLabel,
+      children,
+    }: {
+      items?: MockComboboxItem[];
+      value?: MockComboboxItem | null;
+      onValueChange?: (val: MockComboboxItem) => void;
+      filter?: (item: MockComboboxItem, query: string) => boolean;
+      itemToStringLabel?: (item: MockComboboxItem) => string;
+      children?: React.ReactNode;
+    }) => {
       const [query, setQuery] = React.useState("");
       const [hasTyped, setHasTyped] = React.useState(false);
-      const displayValue = hasTyped ? query : (value ? (itemToStringLabel ? itemToStringLabel(value) : value.label) : "");
+      const displayValue = hasTyped
+        ? query
+        : value
+          ? itemToStringLabel
+            ? itemToStringLabel(value)
+            : value.label ?? ""
+          : "";
       return (
-        <Ctx.Provider value={{ items, query: hasTyped ? query : "", setQuery: (q: string) => { setHasTyped(true); setQuery(q); }, onValueChange, filter, displayValue }}>
+        <Ctx.Provider
+          value={{
+            items,
+            query: hasTyped ? query : "",
+            setQuery: (q: string) => {
+              setHasTyped(true);
+              setQuery(q);
+            },
+            onValueChange,
+            filter,
+            displayValue,
+          }}
+        >
           <div>{children}</div>
         </Ctx.Provider>
       );
     },
-    ComboboxInput: ({ placeholder, disabled }: any) => {
+    ComboboxInput: ({
+      placeholder,
+      disabled,
+    }: {
+      placeholder?: string;
+      disabled?: boolean;
+    }) => {
       const ctx = React.useContext(Ctx);
       return (
         <input
@@ -26,43 +82,77 @@ vi.mock("@workspace/ui/components/combobox", () => {
         />
       );
     },
-    ComboboxContent: ({ children }: any) => <div>{children}</div>,
+    ComboboxContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
     ComboboxEmpty: () => null,
-    ComboboxList: ({ children }: any) => {
+    ComboboxList: ({
+      children,
+    }: {
+      children?: (item: MockComboboxItem) => React.ReactNode;
+    }) => {
       const ctx = React.useContext(Ctx);
       const filterFn = ctx.filter;
       const items = ctx.items || [];
+      if (!children) return null;
       const isGrouped = items.length > 0 && Array.isArray(items[0]?.items);
       if (isGrouped) {
         return (
           <div>
-            {items.map((g: any) => {
-              const matched = filterFn ? g.items.filter((it: any) => filterFn(it, ctx.query)) : g.items;
+            {items.map((g) => {
+              const groupItems = g.items ?? [];
+              const matched = filterFn
+                ? groupItems.filter((it) => filterFn(it, ctx.query))
+                : groupItems;
               if (matched.length === 0) return null;
-              return <React.Fragment key={g.value || "ungrouped"}>{children({ ...g, items: matched })}</React.Fragment>;
+              return (
+                <React.Fragment key={g.value || "ungrouped"}>
+                  {children({ ...g, items: matched })}
+                </React.Fragment>
+              );
             })}
           </div>
         );
       }
-      const matched = filterFn ? items.filter((it: any) => filterFn(it, ctx.query)) : items;
-      return <div>{matched.map((it: any) => children(it))}</div>;
+      const matched = filterFn ? items.filter((it) => filterFn(it, ctx.query)) : items;
+      return <div>{matched.map((it) => children(it))}</div>;
     },
-    ComboboxGroup: ({ items = [], children }: any) => (
+    ComboboxGroup: ({
+      items = [],
+      children,
+    }: {
+      items?: MockComboboxItem[];
+      children?: React.ReactNode;
+    }) => (
       <Ctx.Consumer>
-        {(ctx) => (
+        {() => (
           <div>
-            {React.Children.map(children, (child: any) =>
-              child?.type?.name === "ComboboxCollection" ? React.cloneElement(child, { items }) : child,
+            {React.Children.map(children, (child) =>
+              React.isValidElement<{ items?: MockComboboxItem[] }>(child) &&
+              typeof child.type === "function" &&
+              child.type.name === "ComboboxCollection"
+                ? React.cloneElement(child, { items })
+                : child,
             )}
           </div>
         )}
       </Ctx.Consumer>
     ),
-    ComboboxLabel: ({ children }: any) => <div>{children}</div>,
-    ComboboxCollection: function ComboboxCollection({ items = [], children }: any) {
-      return <>{items.map((it: any) => children(it))}</>;
+    ComboboxLabel: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    ComboboxCollection: function ComboboxCollection({
+      items = [],
+      children,
+    }: {
+      items?: MockComboboxItem[];
+      children: (item: MockComboboxItem) => React.ReactNode;
+    }) {
+      return <>{items.map((it) => children(it))}</>;
     },
-    ComboboxItem: ({ value, children }: any) => {
+    ComboboxItem: ({
+      value,
+      children,
+    }: {
+      value: MockComboboxItem;
+      children?: React.ReactNode;
+    }) => {
       const ctx = React.useContext(Ctx);
       return (
         <button type="button" onClick={() => ctx.onValueChange?.(value)}>

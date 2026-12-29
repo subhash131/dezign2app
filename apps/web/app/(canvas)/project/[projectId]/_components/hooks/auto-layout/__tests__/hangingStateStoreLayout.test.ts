@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-import { performGraphLayout } from "../graphLayout";
+import { performArchitectureLayout } from "../architectureLayout";
 import type { LayoutNode, LayoutEdge, PositionNodeChange } from "../types";
 import {
   STORE_CARD_HEADER_OFFSET_X,
   STORE_CARD_HEADER_OFFSET_Y,
-} from "../../../backend-nodes/graph-nodes/nodes/frontend/useStateStoreHandLayout";
+} from "../../../backend-nodes/architecture-nodes/nodes/frontend/useStateStoreHandLayout";
 
 describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nodes", () => {
   it("positions a StateStore node between WebApp (left) and WebPage (right) aligned with its zone", () => {
@@ -79,7 +79,7 @@ describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nod
     };
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -137,7 +137,7 @@ describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nod
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: (c) => {
@@ -195,7 +195,7 @@ describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nod
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: (c) => {
@@ -237,7 +237,7 @@ describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nod
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges: [],
       onNodesChange: (c) => {
@@ -285,7 +285,7 @@ describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nod
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: (c) => {
@@ -338,7 +338,7 @@ describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nod
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: (c) => {
@@ -389,7 +389,7 @@ describe("hangingStateStoreLayout - Auto-Layout for Zone-Stacked State Store Nod
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: (c) => {

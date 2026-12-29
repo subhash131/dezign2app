@@ -10,7 +10,8 @@ import { NodeCreationCanvasState } from "../../stores/backendCanvas/node/types";
 import { handleDatabaseConnect } from "../../stores/backendCanvas/edge/handlers/databaseConnect";
 import { cleanupDeletedEdgesState } from "../../stores/backendCanvas/stateCleanup";
 import type { BackendCanvasState } from "../../stores/backendCanvas/types";
-import { createGraphNodeData } from "@/app/(canvas)/project/[projectId]/_components/GraphView/utils";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { createArchitectureNodeData } from "@/app/(canvas)/project/[projectId]/_components/ArchitectureView/utils";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 
 describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
@@ -45,8 +46,8 @@ describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
     expect(addedNode?.data?.plans?.[1]?.name).toBe("Pro Plan");
   });
 
-  it("creates default graph node data for payments type in createGraphNodeData", () => {
-    const data = createGraphNodeData("payments", "Billing Service", []);
+  it("creates default graph node data for payments type in createArchitectureNodeData", () => {
+    const data = createArchitectureNodeData("payments", "Billing Service", []);
     expect(data.label).toBe("Billing Service");
     expect(data.provider).toBe("creem");
     expect(data.apiKeyEnv).toBe("CREEM_API_KEY");
@@ -679,12 +680,12 @@ describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
 
     handleDatabaseConnect({
       set: vi.fn(),
-      get: () =>
-        ({
-          nodes: [paymentsNode, webAppNode],
-          edges: [],
-          updateNode: (id: string, upd: Partial<BackendNode>) => updatedMap.set(id, upd),
-        }) as unknown as BackendCanvasState,
+      get: () => ({
+        ...useBackendCanvasStore.getState(),
+        nodes: [paymentsNode, webAppNode],
+        edges: [],
+        updateNode: (id: string, upd: Partial<BackendNode>) => updatedMap.set(id, upd),
+      }),
       connection: {
         source: "pay-direct",
         target: "web-direct",
@@ -716,17 +717,12 @@ describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
 
     const cleanupRes = cleanupDeletedEdgesState(
       {
+        ...useBackendCanvasStore.getState(),
         nodes: [paymentsNode, { ...webAppNode, data: { ...webAppNode.data, ...patchedData } }],
         edges: [edge],
         endpoints: [],
         events: [],
-        pendingNodeUpserts: [],
-        pendingEndpointUpserts: [],
-        pendingEventUpserts: [],
-        pendingEdgeUpserts: [],
-        pendingEdgeRemovals: [],
-        pendingEventRemovals: [],
-      } as unknown as BackendCanvasState,
+      },
       ["edge-pay-web"],
     );
     const cleanedWeb = cleanupRes.nodes?.find((n) => n.id === "web-direct");

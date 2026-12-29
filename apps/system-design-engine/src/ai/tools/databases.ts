@@ -622,7 +622,7 @@ export const upsertDatabaseAndEntityTool = tool(
   {
     name: "upsert_database_and_entity",
     description:
-      "Create or update SchemaView PostgreSQL `database` + `entity` tables (use `dbEngine: 'postgres'` with columns/PK/FK/unique/indexes) OR Vector DB collections. Required before projecting `db_ref` or `vector_db_ref` nodes onto GraphView.",
+      "Create or update SchemaView PostgreSQL `database` + `entity` tables (use `dbEngine: 'postgres'` with columns/PK/FK/unique/indexes) OR Vector DB collections. Required before projecting `db_ref` or `vector_db_ref` nodes onto ArchitectureView.",
     schema: z.object({
       databaseNodeId: z.string().optional(),
       databaseLabel: z.string().optional(),
@@ -827,7 +827,7 @@ export const upsertRedisInstanceAndSchemaTool = tool(
   {
     name: "upsert_redis_instance_and_schema",
     description:
-      "Create or update SchemaView `redis_instance` and `redis_schema` data structures (`hash`, `string`, `json`, `list`, `set`, `zset`, `stream`) so GraphView `redis-cache` nodes can reference them.",
+      "Create or update SchemaView `redis_instance` and `redis_schema` data structures (`hash`, `string`, `json`, `list`, `set`, `zset`, `stream`) so ArchitectureView `redis-cache` nodes can reference them.",
     schema: z.object({
       redisInstanceNodeId: z.string().optional(),
       instanceLabel: z.string().optional(),
@@ -842,7 +842,7 @@ export const upsertRedisInstanceAndSchemaTool = tool(
   },
 );
 
-// ─── 2. GraphView Ref Nodes (`db_ref`, `redis-cache`, `vector_db_ref`) ──────────
+// ─── 2. ArchitectureView Ref Nodes (`db_ref`, `redis-cache`, `vector_db_ref`) ──────────
 
 export const upsertDbRefTool = tool(
   async (input, config) => {
@@ -1020,7 +1020,7 @@ export const upsertDbRefTool = tool(
   {
     name: "upsert_db_ref",
     description:
-      "Create or update a GraphView Database Table Ref (`db_ref`) pointing to a SchemaView `entity`, and optionally wire an operation (`func-out-<opName>`) to a Service endpoint (`endpoint-in-<epId>`), adding the `db_operation` pipeline step.",
+      "Create or update a ArchitectureView Database Table Ref (`db_ref`) pointing to a SchemaView `entity`, and optionally wire an operation (`func-out-<opName>`) to a Service endpoint (`endpoint-in-<epId>`), adding the `db_operation` pipeline step.",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z.string().optional(),
@@ -1095,7 +1095,7 @@ export const upsertRedisCacheRefTool = tool(
   {
     name: "upsert_redis_cache_ref",
     description:
-      "Create or update a GraphView Redis Cache Ref (`redis-cache`) linked to a SchemaView `redis_schema`, and optionally wire a Service endpoint (`endpoint-out-<epId>`) -> `database-target`.",
+      "Create or update a ArchitectureView Redis Cache Ref (`redis-cache`) linked to a SchemaView `redis_schema`, and optionally wire a Service endpoint (`endpoint-out-<epId>`) -> `database-target`.",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z.string().optional(),
@@ -1140,7 +1140,7 @@ export const upsertVectorDbRefTool = tool(
   {
     name: "upsert_vector_db_ref",
     description:
-      "Create or update a GraphView Vector DB Ref (`vector_db_ref`) pointing to a vector collection entity.",
+      "Create or update a ArchitectureView Vector DB Ref (`vector_db_ref`) pointing to a vector collection entity.",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z.string().optional(),

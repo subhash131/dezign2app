@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { hookItemSchema } from "./frontend";
+import {
+  hookItemSchema,
+  globalStoreFieldSchema,
+  globalStoreActionSchema,
+  stateStoreTestCaseSchema,
+} from "./frontend";
 import {
   schemaModelSchema,
   schemaModelInputSchema,
@@ -20,7 +25,22 @@ import {
   publishedEventSchema,
   publishedEventInputSchema,
 } from "../events";
-import { frontendActionStepSchema } from "../frontendSteps";
+import {
+  frontendActionStepSchema,
+  frontendRequestFieldBindingSchema,
+  navigationPathParamBindingSchema,
+  navigationQueryParamBindingSchema,
+} from "../frontendSteps";
+import { simulationTestCaseSchema } from "../simulation";
+import {
+  designStyleConfigSchema,
+  visibilityRuleSchema,
+  motionPresetSchema,
+  overlayComponentConfigSchema,
+  themeDesignTokensSchema,
+  customStudioComponentSchema,
+} from "../studio";
+import { customTypeItemSchema } from "./typesNode/item";
 import {
   baseNodeDataSchema,
   resourceItemSchema,
@@ -338,8 +358,18 @@ export const clientEventInputSchema = z.object({
   uploadAcceptedMimeTypes: z.union([z.string(), z.array(z.string())]).optional(),
   eventType: z.string().optional(),
   actionSteps: z.array(frontendActionStepSchema).optional(),
-  pathParamBindings: z.any().optional(),
-  queryParamBindings: z.any().optional(),
+  pathParamBindings: z
+    .union([
+      z.array(navigationPathParamBindingSchema),
+      z.record(z.string(), z.string()),
+    ])
+    .optional(),
+  queryParamBindings: z
+    .union([
+      z.array(navigationQueryParamBindingSchema),
+      z.record(z.string(), z.string()),
+    ])
+    .optional(),
   url: z.string().optional(),
   method: z.string().optional(),
   targetServiceId: z.string().optional(),
@@ -357,7 +387,7 @@ export const clientEventInputSchema = z.object({
   actionType: z.string().optional(),
   order: z.number().optional(),
   payloadExpr: z.string().optional(),
-  testCases: z.array(z.any()).optional(),
+  testCases: z.array(simulationTestCaseSchema).optional(),
   eventHandlerConfig: eventHandlerConfigSchema.optional(),
   intervalConfig: z
     .object({
@@ -410,6 +440,50 @@ export const stateRenderConfigSchema = z
   })
   .optional();
 
+export const pageStateItemFieldSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+});
+
+export const gridPlacementBreakpointMobileSchema = z.object({
+  mode: z.enum(["auto-stack", "custom"]),
+  colStart: z.number().optional(),
+  colSpan: z.number().optional(),
+  rowStart: z.number().optional(),
+  rowSpan: z.number().optional(),
+});
+
+export const gridPlacementBreakpointTabletSchema = z.object({
+  mode: z.enum(["inherit", "custom"]),
+  colStart: z.number().optional(),
+  colSpan: z.number().optional(),
+  rowStart: z.number().optional(),
+  rowSpan: z.number().optional(),
+});
+
+export const gridPlacementSchema = z.object({
+  colStart: z.number(),
+  colSpan: z.number(),
+  rowStart: z.number(),
+  rowSpan: z.number(),
+  mobile: gridPlacementBreakpointMobileSchema.optional(),
+  tablet: gridPlacementBreakpointTabletSchema.optional(),
+  alignSelf: z.enum(["start", "center", "end", "stretch"]).optional(),
+  justifySelf: z.enum(["start", "center", "end", "stretch"]).optional(),
+});
+
+export const sectionGridConfigSchema = z.object({
+  columns: z.union([z.literal(12), z.literal(24)]).optional(),
+  rowUnitPx: z.number().optional(),
+  gapPx: z.number().optional(),
+  minRows: z.number().optional(),
+  maxWidth: z.enum(["full", "7xl", "5xl", "3xl", "md"]).optional(),
+  paddingX: z.number().optional(),
+  paddingY: z.number().optional(),
+  background: z.string().optional(),
+  allowOverlap: z.boolean().optional(),
+});
+
 export const pageStateObjectSchema = z.object({
   id: z.string().describe("Unique state object ID"),
   name: z.string().describe("State variable / field name"),
@@ -432,7 +506,7 @@ export const pageStateObjectSchema = z.object({
   renderConfig: stateRenderConfigSchema.describe("Rendering and interaction configuration for this state variable"),
   itemEvents: z.array(z.any()).optional().describe("Item-level event actions for array state objects"),
   itemKeyField: z.string().optional().describe("Field used as key when mapping array items"),
-  itemSchema: z.array(z.any()).optional().describe("Schema of array items"),
+  itemSchema: z.array(pageStateItemFieldSchema).optional().describe("Schema of array items"),
   isArray: z.boolean().optional(),
   scope: z.string().optional(),
   order: z.number().optional(),
@@ -459,15 +533,28 @@ export const componentElementBindingSchema = z.object({
   actionName: z.string().optional(),
   description: z.string().optional(),
   propMappings: z.any().optional(),
-  grid: z.any().optional(),
-  style: z.any().optional(),
+  grid: gridPlacementSchema.optional(),
+  style: designStyleConfigSchema.optional(),
   stackTier: z.enum(["flow", "elevated", "sticky", "overlay", "toast"]).optional(),
   zOrder: z.number().optional(),
   interactionKind: z.enum(["flow", "expandable", "overlay", "conditional"]).optional(),
-  visibilityRule: z.any().optional(),
-  motionPreset: z.any().optional(),
+  visibilityRule: visibilityRuleSchema.optional(),
+  motionPreset: motionPresetSchema.optional(),
   locked: z.boolean().optional(),
   customComponentId: z.string().optional(),
+});
+
+export const expandableItemConfigSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  content: z.string().optional(),
+  elements: z.array(componentElementBindingSchema).optional(),
+});
+
+export const expandableComponentConfigSchema = z.object({
+  defaultExpanded: z.boolean().optional(),
+  defaultActiveTabId: z.string().optional(),
+  items: z.array(expandableItemConfigSchema).optional(),
 });
 
 export const sectionComponentBindingSchema = z.object({
@@ -490,15 +577,15 @@ export const sectionComponentBindingSchema = z.object({
   description: z.string().optional(),
   propMappings: z.any().optional(),
   elements: z.array(componentElementBindingSchema).optional(),
-  grid: z.any().optional(),
-  style: z.any().optional(),
+  grid: gridPlacementSchema.optional(),
+  style: designStyleConfigSchema.optional(),
   stackTier: z.enum(["flow", "elevated", "sticky", "overlay", "toast"]).optional(),
   zOrder: z.number().optional(),
   interactionKind: z.enum(["flow", "expandable", "overlay", "conditional"]).optional(),
-  visibilityRule: z.any().optional(),
-  motionPreset: z.any().optional(),
-  overlayConfig: z.any().optional(),
-  expandableConfig: z.any().optional(),
+  visibilityRule: visibilityRuleSchema.optional(),
+  motionPreset: motionPresetSchema.optional(),
+  overlayConfig: overlayComponentConfigSchema.optional(),
+  expandableConfig: expandableComponentConfigSchema.optional(),
   locked: z.boolean().optional(),
   customComponentId: z.string().optional(),
 });
@@ -552,7 +639,7 @@ export const pageSectionSchema = z.object({
   libraries: z.array(z.string()).optional().describe("Third-party libraries used in this section"),
   images: z.array(z.string()).optional(),
   primaryImageUrl: z.string().optional(),
-  gridConfig: z.any().optional(),
+  gridConfig: sectionGridConfigSchema.optional(),
   separateUiAndCode: z.boolean().optional(),
 });
 
@@ -591,7 +678,7 @@ export const realtimeConnectionSchema = z.object({
   sourceStepIndex: z.number().optional().describe("Index of pipeline step pushing this stream"),
   storeActionBinding: storeActionBindingSchema.optional(),
   storeActionBindings: z.array(storeActionBindingSchema).optional(),
-  subscriptionBindings: z.array(z.any()).optional().describe("Parameter and auth mappings to establish subscription"),
+  subscriptionBindings: z.array(frontendRequestFieldBindingSchema).optional().describe("Parameter and auth mappings to establish subscription"),
   pathParamBindings: z.record(z.string(), z.string()).optional().describe("URL path parameter bindings"),
   queryParamBindings: z.record(z.string(), z.string()).optional().describe("URL query parameter bindings"),
   actionSteps: z.array(frontendActionStepSchema).optional().describe("Sequential action steps to execute on realtime message"),
@@ -911,6 +998,21 @@ export const webAppZoneSchema = z.object({
   layoutImages: z.array(z.string()).optional(),
 });
 
+export const globalStoreDefinitionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  fields: z.array(globalStoreFieldSchema),
+  actions: z.array(globalStoreActionSchema).optional(),
+  testCases: z.array(stateStoreTestCaseSchema).optional(),
+  storage: z.enum(["memory", "localStorage", "sessionStorage"]).optional(),
+  scope: z.enum(["global", "local"]).optional(),
+  targetPageId: z.string().optional(),
+  disabledDefaultManipulators: z.array(z.string()).optional(),
+  deletedDefaultManipulators: z.array(z.string()).optional(),
+  customTypes: z.array(customTypeItemSchema).optional(),
+});
+
 export const webAppDataSchema = baseNodeDataSchema
   .extend({
     description: z.string().optional(),
@@ -939,11 +1041,11 @@ export const webAppDataSchema = baseNodeDataSchema
         }),
       )
       .optional(),
-    globalStores: z.array(z.any()).optional(),
+    globalStores: z.array(globalStoreDefinitionSchema).optional(),
     expandedZones: z.array(z.string()).optional(),
     expandedStoreZones: z.array(z.string()).optional(),
-    themeTokens: z.any().optional(),
-    customComponents: z.array(z.any()).optional(),
+    themeTokens: themeDesignTokensSchema.optional(),
+    customComponents: z.array(customStudioComponentSchema).optional(),
   })
   .passthrough();
 export type WebAppNodeData = z.infer<typeof webAppDataSchema>;

@@ -7,7 +7,10 @@ import {
   KafkaTopic,
 } from "@/types/canvas";
 import { PipelineStepDraft } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/types";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { collectNestedSteps, isStepInputUnconfigured } from "./stepValidation";
 import { isEndpointPipelineUnconfigured } from "./endpointValidation";
 import { hydrateEntityDbOperationsForSteps } from "./hydrateDbOperations";
@@ -327,7 +330,7 @@ export function isNodePipelineUnconfigured(
  * React hook to check if a specific node has a pipeline error.
  */
 export function useNodePipelineError(nodeId: string): boolean {
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allNodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const allEdges = useBackendCanvasStore((s) => s.edges);
   const allEndpoints = useBackendCanvasStore((s) => s.endpoints);
   const allEvents = useBackendCanvasStore((s) => s.events);

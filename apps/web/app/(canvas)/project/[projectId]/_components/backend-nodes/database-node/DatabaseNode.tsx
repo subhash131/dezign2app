@@ -14,8 +14,8 @@ import {
   CANVAS_HANDLE_CLASS,
 } from "@workspace/canvas";
 
-import { NodeHeader } from "../graph-nodes/common";
-import { NodeEnvVarsSection } from "../graph-nodes/nodes/ai-security/ExternalEnvVarsDrawer";
+import { NodeHeader } from "../architecture-nodes/common";
+import { NodeEnvVarsSection } from "../architecture-nodes/nodes/ai-security/ExternalEnvVarsDrawer";
 
 export const DB_COLOR_PRESETS = [
   { name: "Amber", hex: "#f59e0b" },

@@ -13,7 +13,7 @@ import type {
   StepNodeData,
   MemoryNodeData,
   MiddlewareNodeData,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/types";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/types";
 
 /** Describes one HTTP/event entry point that invokes this LangGraph agent. */
 export interface RouteEndpoint {

@@ -4,9 +4,15 @@ import React from "react";
 import { useStepRowState } from "../useStepRowState";
 import { getAvailableSources } from "../sourcePaths";
 import { PipelineStepDraft } from "../types";
-import { BackendNode, Endpoint } from "@workspace/canvas/types";
+import {
+  BackendNode,
+  DbOperationFunction,
+  Endpoint,
+  PipelineStepInputBinding,
+} from "@workspace/canvas/types";
 import { computeDbOpBindings } from "@/lib/utils/entityOperationsHelper";
 import { renderAsyncOperationStep } from "@/lib/compiler/generators/routeGenerator/pipeline/renderers/compileAsyncOperationStep";
+import type { PipelineRenderContext } from "@/lib/compiler/generators/routeGenerator/pipeline/types";
 import {
   DbOperationStepSection,
   isDbOperationPaginated,
@@ -14,14 +20,26 @@ import {
 } from "../DbOperationStepSection";
 
 vi.mock("@workspace/ui/components/combobox", () => ({
-  Combobox: ({ children }: any) => React.createElement("div", { "data-testid": "mock-combobox" }, children),
-  ComboboxInput: (props: any) => React.createElement("input", { "data-testid": "combobox-input", ...props }),
-  ComboboxContent: ({ children }: any) => React.createElement("div", { "data-testid": "combobox-content" }, children),
-  ComboboxList: ({ children }: any) =>
-    React.createElement("div", { "data-testid": "combobox-list" }, typeof children === "function" ? children([]) : children),
-  ComboboxItem: ({ children, value }: any) =>
+  Combobox: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement("div", { "data-testid": "mock-combobox" }, children),
+  ComboboxInput: (props: React.InputHTMLAttributes<HTMLInputElement>) =>
+    React.createElement("input", { "data-testid": "combobox-input", ...props }),
+  ComboboxContent: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement("div", { "data-testid": "combobox-content" }, children),
+  ComboboxList: ({
+    children,
+  }: {
+    children?: React.ReactNode | ((items: unknown[]) => React.ReactNode);
+  }) =>
+    React.createElement(
+      "div",
+      { "data-testid": "combobox-list" },
+      typeof children === "function" ? children([]) : children,
+    ),
+  ComboboxItem: ({ children, value }: { children?: React.ReactNode; value?: string }) =>
     React.createElement("div", { "data-testid": "combobox-item", "data-value": value }, children),
-  ComboboxEmpty: ({ children }: any) => React.createElement("div", { "data-testid": "combobox-empty" }, children),
+  ComboboxEmpty: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement("div", { "data-testid": "combobox-empty" }, children),
 }));
 
 describe("pipeline-step-editor: function argument bindings and configuration state", () => {
@@ -41,13 +59,10 @@ describe("pipeline-step-editor: function argument bindings and configuration sta
     fractionalIndex:"a0"
   };
 
-  const mockEndpoint = {
+  const mockEndpoint: Endpoint = {
     id: "ep-1",
     name: "Create Conversation",
     type: "POST",
-    path: "/conversations",
-    pathParams: [],
-    queryParams: [],
     requestBody: {
       id: "rb-1",
       fields: [
@@ -55,7 +70,9 @@ describe("pipeline-step-editor: function argument bindings and configuration sta
         { id: "f-2", name: "description", type: "string", required: false },
       ],
     },
-  } as any;
+    pathParams: [],
+    queryParams: [],
+  };
 
   it("treats findAllConversations with 0 arguments as configured without errors", () => {
     const step: PipelineStepDraft = {
@@ -348,8 +365,10 @@ describe("pipeline-step-editor: function argument bindings and configuration sta
     });
 
     // 2. Verify computeDbOpBindings automatically adds the fields
-    const ops = (tableWithIndex.data as any)?.dbOperations || [];
-    const matchedOp = ops.find((o: any) => o.name === "findAllConversationsByUser") || {
+    const ops = tableWithIndex.data.dbOperations || [];
+    const matchedOp: DbOperationFunction = ops.find(
+      (o) => o.name === "findAllConversationsByUser",
+    ) || {
       id: "auto-index-conversations-idx_conversations_created_by-0",
       name: "findAllConversationsByUser",
       kind: "fetchByIndex",
@@ -363,7 +382,7 @@ describe("pipeline-step-editor: function argument bindings and configuration sta
     };
 
     const bindings = computeDbOpBindings(
-      matchedOp as any,
+      matchedOp,
       tableWithIndex,
       [],
       [],
@@ -412,17 +431,16 @@ describe("pipeline-step-editor: function argument bindings and configuration sta
       },
     };
 
-    const endpointWithQueryParams = {
+    const endpointWithQueryParams: Endpoint = {
       id: "ep-get-users",
       name: "Find All Users",
       type: "GET",
-      path: "/users",
       pathParams: [],
       queryParams: [
         { id: "qp-1", name: "limit", type: "number", required: false },
         { id: "qp-2", name: "offset", type: "number", required: false },
       ],
-    } as any;
+    };
 
     const step: PipelineStepDraft = {
       id: "step-find-all-users",
@@ -470,7 +488,7 @@ describe("pipeline-step-editor: function argument bindings and configuration sta
 
     // 3. Verify computeDbOpBindings auto-maps to query parameters if present
     const availableSources = getAvailableSources(endpointWithQueryParams, [], [usersTableNode]);
-    const matchedOp = (usersTableNode.data as any).dbOperations[0];
+    const matchedOp = usersTableNode.data.dbOperations?.[0];
     const bindingsWithQuery = computeDbOpBindings(
       matchedOp,
       usersTableNode,
@@ -504,19 +522,21 @@ describe("pipeline-step-editor: function argument bindings and configuration sta
   });
 
   it("compiles findAllUsers positional call correctly with mapped and unmapped pagination arguments", () => {
-    const ctx = {
+    const ctx: PipelineRenderContext = {
       bodyVar: "body",
       priorOutputs: new Map<string, string>(),
       reusableFunctions: [],
-    } as any;
+    };
 
     // Both mapped
-    const stepBothMapped: any = {
+    const stepBothMapped: PipelineStepDraft = {
+      id: "step-find-all-users-both",
       name: "findAllUsersStep",
       type: "db_operation",
       outputVariable: "usersResult",
       functionRef: {
         name: "findAllUsers",
+        importPath: "@workspace/db/helpers/user",
         signature: "findAllUsers(limit?: number, offset?: number): Promise<User[]>",
       },
       inputBindings: [
@@ -528,7 +548,7 @@ describe("pipeline-step-editor: function argument bindings and configuration sta
     expect(linesBoth.join("\n")).toContain("const usersResult = await findAllUsers(req.query.limit, req.query.offset);");
 
     // Only limit mapped
-    const stepLimitOnly: any = {
+    const stepLimitOnly: PipelineStepDraft = {
       ...stepBothMapped,
       inputBindings: [
         { argName: "limit", source: { kind: "req_query", field: "limit" } },
@@ -539,7 +559,7 @@ describe("pipeline-step-editor: function argument bindings and configuration sta
     expect(linesLimitOnly.join("\n")).toContain("const usersResult = await findAllUsers(req.query.limit);");
 
     // Neither mapped (empty fields) emits clean zero-argument call
-    const stepNeitherMapped: any = {
+    const stepNeitherMapped: PipelineStepDraft = {
       ...stepBothMapped,
       inputBindings: [
         { argName: "limit", source: { kind: "req_query", field: "" } },
@@ -567,7 +587,7 @@ describe("pipeline-step-editor: function argument bindings and configuration sta
       },
     };
 
-    const findByUserOp: any = {
+    const findByUserOp: DbOperationFunction = {
       id: "auto-find-by-user",
       name: "findByUser",
       kind: "fetchByIndex",
@@ -580,7 +600,7 @@ describe("pipeline-step-editor: function argument bindings and configuration sta
     };
 
     // Stale bindings from previous 'update' operation (id and name columns)
-    const previousUpdateBindings: any[] = [
+    const previousUpdateBindings: PipelineStepInputBinding[] = [
       { argName: "id", source: { kind: "req_body", field: "" } },
       { argName: "name", source: { kind: "req_body", field: "" } },
     ];

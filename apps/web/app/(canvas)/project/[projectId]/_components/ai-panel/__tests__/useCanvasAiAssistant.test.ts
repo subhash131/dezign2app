@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GRAPH_TOOL_NAMES, serializeBackendCanvasForAI } from "../serializeCanvasForAI";
+import { ARCHITECTURE_TOOL_NAMES, serializeBackendCanvasForAI } from "../serializeCanvasForAI";
 import {
   AI_ERROR_MESSAGE_PREFIX,
   failChatSessionStream,
@@ -14,7 +14,7 @@ import {
 } from "../aiMessageUtils";
 
 describe("serializeBackendCanvasForAI", () => {
-  it("serializes modern Cluster 1-5 GraphView nodes, handles, and normalized endpoints", () => {
+  it("serializes modern Cluster 1-5 ArchitectureView nodes, handles, and normalized endpoints", () => {
     const output = serializeBackendCanvasForAI(
       [
         {
@@ -196,8 +196,8 @@ describe("aiMessageUtils", () => {
     ]);
   });
 
-  it("classifies upsert_langgraph_studio_graph as a GraphView agent tool", () => {
-    expect(GRAPH_TOOL_NAMES.has("upsert_langgraph_studio_graph")).toBe(true);
+  it("classifies upsert_langgraph_studio_graph as a ArchitectureView agent tool", () => {
+    expect(ARCHITECTURE_TOOL_NAMES.has("upsert_langgraph_studio_graph")).toBe(true);
     const segments = parseAssistantMessageSegments(
       "*🔧 Tool used: `upsert_langgraph_studio_graph`*LangGraph Studio: lg_1",
     );

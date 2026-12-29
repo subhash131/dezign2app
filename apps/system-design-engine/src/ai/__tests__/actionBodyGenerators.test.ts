@@ -1,4 +1,13 @@
-import { AIMessage, HumanMessage } from "@langchain/core/messages";
+import { AIMessage, AIMessageChunk, HumanMessage, type BaseMessage } from "@langchain/core/messages";
+import {
+  BaseChatModel,
+  type BaseChatModelCallOptions,
+  type BindToolsInput,
+} from "@langchain/core/language_models/chat_models";
+import type { BaseLanguageModelInput } from "@langchain/core/language_models/base";
+import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
+import type { ChatResult } from "@langchain/core/outputs";
+import { RunnableLambda, type Runnable } from "@langchain/core/runnables";
 import type { StructuredToolInterface } from "@langchain/core/tools";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -926,13 +935,36 @@ describe("Action Body Generators", () => {
     const { toJsonSchema } = await import("@langchain/core/utils/json_schema");
     let capturedMutateSchema: unknown;
     let capturedTreeSchema: unknown;
-    const fakeLlm = {
-      bindTools: (tools: Array<{ name: string; schema: z.ZodTypeAny }>) => ({
-        invoke: async () => {
-          const toolName = tools[0]?.name ?? "";
-          if (toolName.includes("mutate_studio_node")) {
-            capturedMutateSchema = toJsonSchema(tools[0]!.schema);
-            return new AIMessage({
+    class FakeStudioToolModel extends BaseChatModel {
+      constructor() {
+        super({});
+      }
+      _llmType(): string {
+        return "mock-action-body";
+      }
+      async _generate(
+        _messages: BaseMessage[],
+        _options: this["ParsedCallOptions"],
+        _runManager?: CallbackManagerForLLMRun,
+      ): Promise<ChatResult> {
+        return { generations: [{ text: "{}", message: new AIMessageChunk("{}") }] };
+      }
+      bindTools(
+        tools: BindToolsInput[],
+      ): Runnable<BaseLanguageModelInput, AIMessageChunk, BaseChatModelCallOptions> {
+        const firstTool = tools[0];
+        const toolName =
+          firstTool && typeof firstTool === "object" && "name" in firstTool
+            ? String(firstTool.name ?? "")
+            : "";
+        const toolSchema =
+          firstTool && typeof firstTool === "object" && "schema" in firstTool
+            ? (firstTool as StructuredToolInterface).schema
+            : undefined;
+        return RunnableLambda.from(async () => {
+          if (toolName.includes("mutate_studio_node") && toolSchema) {
+            capturedMutateSchema = toJsonSchema(toolSchema);
+            return new AIMessageChunk({
               content: "",
               tool_calls: [
                 {
@@ -952,8 +984,10 @@ describe("Action Body Generators", () => {
               ],
             });
           }
-          capturedTreeSchema = toJsonSchema(tools[0]!.schema);
-          return new AIMessage({
+          if (toolSchema) {
+            capturedTreeSchema = toJsonSchema(toolSchema);
+          }
+          return new AIMessageChunk({
             content: "",
             tool_calls: [
               {
@@ -976,10 +1010,10 @@ describe("Action Body Generators", () => {
               },
             ],
           });
-        },
-      }),
-      invoke: async () => new AIMessage({ content: "{}" }),
-    } as unknown as SupportedChatModel;
+        });
+      }
+    }
+    const fakeLlm: SupportedChatModel = new FakeStudioToolModel();
 
     const expanded = await expandToolCallsWithActionGenerators({
       toolCalls: [

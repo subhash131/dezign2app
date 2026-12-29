@@ -144,8 +144,8 @@ export const useElectronUpdaterStore = create<ElectronUpdaterStore>((set, get) =
       if (!res.success && res.message) {
         set({ error: res.message });
       }
-    } catch (e: any) {
-      set({ error: e?.message || "Check failed" });
+    } catch (e: unknown) {
+      set({ error: e instanceof Error ? e.message : "Check failed" });
     } finally {
       set({ isChecking: false });
     }

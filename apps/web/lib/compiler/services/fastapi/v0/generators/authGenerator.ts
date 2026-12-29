@@ -32,19 +32,23 @@ export function compileAuthNode(
   const rawData: AuthNodeData = node.data || {};
   const serviceName = rawData.label || "Auth Server";
 
+  const getNodeOrLegacyId = (n: BackendNode): string | undefined =>
+    "nodeId" in n && typeof n.nodeId === "string" ? n.nodeId : undefined;
+  const authLegacyId = getNodeOrLegacyId(node);
+
   // Resolve connected DB node if any to infer dbEngine / dbAdapter
   const connectedDbEdge = allEdges.find(
     (e) =>
-      ((e.target === node.id || e.target === (node as any).nodeId) &&
-        allNodes.some((n) => (n.id === e.source || (n as any).nodeId === e.source) && n.type === "database")) ||
-      ((e.source === node.id || e.source === (node as any).nodeId) &&
-        allNodes.some((n) => (n.id === e.target || (n as any).nodeId === e.target) && n.type === "database"))
+      ((e.target === node.id || (authLegacyId !== undefined && e.target === authLegacyId)) &&
+        allNodes.some((n) => (n.id === e.source || getNodeOrLegacyId(n) === e.source) && n.type === "database")) ||
+      ((e.source === node.id || (authLegacyId !== undefined && e.source === authLegacyId)) &&
+        allNodes.some((n) => (n.id === e.target || getNodeOrLegacyId(n) === e.target) && n.type === "database"))
   );
   const connectedEdgeDbNode = connectedDbEdge
     ? allNodes.find(
         (n) =>
           (n.id === (connectedDbEdge.target === node.id ? connectedDbEdge.source : connectedDbEdge.target) ||
-            (n as any).nodeId === (connectedDbEdge.target === node.id ? connectedDbEdge.source : connectedDbEdge.target)) &&
+            getNodeOrLegacyId(n) === (connectedDbEdge.target === node.id ? connectedDbEdge.source : connectedDbEdge.target)) &&
           n.type === "database"
       )
     : undefined;

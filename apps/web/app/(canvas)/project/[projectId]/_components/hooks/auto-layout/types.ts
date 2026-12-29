@@ -37,7 +37,7 @@ export interface UseAutoLayoutOptions {
   nodes?: LayoutNode[];
   edges?: LayoutEdge[];
   onNodesChange?: (changes: PositionNodeChange[]) => void;
-  layoutType?: "schema" | "graph" | "langgraph";
+  layoutType?: "schema" | "architecture" | "langgraph";
 }
 
 export interface LayoutNodeLike {
@@ -65,7 +65,7 @@ export interface LayoutEdgeLike {
   targetHandle?: string | null;
 }
 
-export type UseGraphAutoLayoutOptions = UseAutoLayoutOptions;
+export type UseArchitectureAutoLayoutOptions = UseAutoLayoutOptions;
 export type UseSchemaAutoLayoutOptions = UseAutoLayoutOptions;
 
 export interface UseLangGraphAutoLayoutOptions<
@@ -85,8 +85,8 @@ export interface NodeHandleData {
   publishedEvents?: Array<string | { id?: string; _id?: string }>;
   zones?: WebAppZone[];
   sections?: PageSection[];
-  fields?: any[];
-  actions?: any[];
+  fields?: Array<{ id?: string; name?: string; type?: string; isArray?: boolean }>;
+  actions?: Array<{ id?: string; name?: string; actionType?: string }>;
   templates?: Array<{ id?: string; name?: string }>;
   plans?: Array<{ id?: string; name?: string }>;
   discounts?: Array<{ id?: string; code?: string }>;

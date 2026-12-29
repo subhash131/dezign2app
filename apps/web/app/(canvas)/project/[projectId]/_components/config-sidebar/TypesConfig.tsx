@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { Button } from "@workspace/ui/components/button";
 import { Plus } from "lucide-react";
 import {
@@ -28,7 +31,7 @@ export const TypesConfig: React.FC<TypesConfigProps> = ({
   const setActiveConfigItem = useBackendCanvasStore(
     (s) => s.setActiveConfigItem,
   );
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allNodes = useBackendCanvasStore(getCombinedCanvasNodes);
 
   const [activeTypeId, setActiveTypeId] = useState<string | undefined>(
     selectedTypeId,

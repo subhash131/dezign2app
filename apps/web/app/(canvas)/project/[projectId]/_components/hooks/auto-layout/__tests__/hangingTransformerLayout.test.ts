@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { performGraphLayout } from "../graphLayout";
+import { performArchitectureLayout } from "../architectureLayout";
 import { layoutHangingTransformerNodes } from "../hangingTransformerLayout";
 import type { LayoutNode, LayoutEdge, PositionNodeChange } from "../types";
 
@@ -70,7 +70,7 @@ describe("hangingTransformerLayout - Auto-Layout for Hanging Transformers", () =
 
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -159,7 +159,7 @@ describe("hangingTransformerLayout - Auto-Layout for Hanging Transformers", () =
 
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -234,7 +234,7 @@ describe("hangingTransformerLayout - Auto-Layout for Hanging Transformers", () =
 
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -318,7 +318,7 @@ describe("hangingTransformerLayout - Auto-Layout for Hanging Transformers", () =
 
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -434,7 +434,7 @@ describe("hangingTransformerLayout - Auto-Layout for Hanging Transformers", () =
     };
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,

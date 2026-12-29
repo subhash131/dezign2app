@@ -45,7 +45,7 @@ export default function PageEditorPage({
   const { projectId, nodeId } = React.use(params);
 
   // Sync canvas store with Convex
-  useBackendSync(projectId, "graph");
+  useBackendSync(projectId, "architecture");
 
   // Fetch project basic info
   const project = useQuery(api.projects.getProjectById, {

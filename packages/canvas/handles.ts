@@ -1,6 +1,6 @@
 /**
  * Canonical handle ID formatters matching every ReactFlow <Handle id="..." />
- * rendered across GraphView and SchemaView nodes.
+ * rendered across ArchitectureView and SchemaView nodes.
  */
 
 // ─── WebApp, WebPage, PageRef & Auth ──────────────────────────────────────────

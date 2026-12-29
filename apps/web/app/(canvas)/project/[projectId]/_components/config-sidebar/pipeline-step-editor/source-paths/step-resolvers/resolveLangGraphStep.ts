@@ -202,18 +202,36 @@ export function resolveLangGraphStepPaths(
 
   const agentCandidates: AgentCandidate[] = [];
 
+  const pushIfResponseFormat = (
+    rf: unknown,
+    fallbackName: string,
+  ) => {
+    if (rf && typeof rf === "object") {
+      agentCandidates.push({
+        name: fallbackName,
+        responseFormat: rf as {
+          enabled?: boolean;
+          mode?: string;
+          schemaJson?: string;
+          schemaDescription?: string;
+        },
+      });
+    }
+  };
+
   // Child nodes inside lgNode.data.nodes
   const childNodes = lgNode?.data?.nodes;
   if (Array.isArray(childNodes)) {
     for (const cn of childNodes) {
       if (cn && typeof cn === "object") {
-        const d = (cn as any).data;
+        const cnRec = cn as {
+          id?: string;
+          data?: { responseFormat?: unknown; label?: string; name?: string };
+        };
+        const d = cnRec.data;
         if (d && typeof d === "object") {
-          const rf = d.responseFormat;
-          if (rf && typeof rf === "object") {
-            const name = d.label || d.name || (cn as any).id || "Agent";
-            agentCandidates.push({ name, responseFormat: rf });
-          }
+          const name = d.label || d.name || cnRec.id || "Agent";
+          pushIfResponseFormat(d.responseFormat, name);
         }
       }
     }
@@ -224,11 +242,13 @@ export function resolveLangGraphStepPaths(
   if (Array.isArray(agentDefs)) {
     for (const ad of agentDefs) {
       if (ad && typeof ad === "object") {
-        const rf = (ad as any).responseFormat;
-        if (rf && typeof rf === "object") {
-          const name = (ad as any).name || (ad as any).label || "Agent";
-          agentCandidates.push({ name, responseFormat: rf });
-        }
+        const adRec = ad as {
+          responseFormat?: unknown;
+          name?: string;
+          label?: string;
+        };
+        const name = adRec.name || adRec.label || "Agent";
+        pushIfResponseFormat(adRec.responseFormat, name);
       }
     }
   }
@@ -238,23 +258,25 @@ export function resolveLangGraphStepPaths(
   if (Array.isArray(graphSteps)) {
     for (const gs of graphSteps) {
       if (gs && typeof gs === "object") {
-        const rf = (gs as any).responseFormat;
-        if (rf && typeof rf === "object") {
-          const name = (gs as any).name || (gs as any).label || "Step";
-          agentCandidates.push({ name, responseFormat: rf });
-        }
+        const gsRec = gs as {
+          responseFormat?: unknown;
+          name?: string;
+          label?: string;
+        };
+        const name = gsRec.name || gsRec.label || "Step";
+        pushIfResponseFormat(gsRec.responseFormat, name);
       }
     }
   }
 
   // Direct on lgNode.data
-  const lgNodeData = lgNode?.data as any;
-  if (lgNodeData?.responseFormat && typeof lgNodeData.responseFormat === "object") {
-    agentCandidates.push({
-      name: lgNodeData.label || lgNode?.id || "Agent",
-      responseFormat: lgNodeData.responseFormat as any,
-    });
-  }
+  const lgNodeData = lgNode?.data as
+    | { responseFormat?: unknown; label?: string }
+    | undefined;
+  pushIfResponseFormat(
+    lgNodeData?.responseFormat,
+    lgNodeData?.label || lgNode?.id || "Agent",
+  );
 
   // Standalone matching canvas nodes in allNodes
   for (const n of allNodes) {
@@ -266,10 +288,12 @@ export function resolveLangGraphStepPaths(
         nodeType === "llm") &&
       n !== lgNode
     ) {
-      const d = (n as any).data;
+      const d = n.data as
+        | { responseFormat?: unknown; label?: string; name?: string }
+        | undefined;
       if (d?.responseFormat && typeof d.responseFormat === "object") {
         const name = d.label || d.name || n.id || "Agent";
-        agentCandidates.push({ name, responseFormat: d.responseFormat });
+        pushIfResponseFormat(d.responseFormat, name);
       }
     }
   }

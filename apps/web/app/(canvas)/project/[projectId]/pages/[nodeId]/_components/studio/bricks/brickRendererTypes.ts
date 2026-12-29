@@ -45,8 +45,12 @@ export const LIGHT_PREVIEW_CSS_VARS = {
 
 // @workspace/ui resolves @types/react@19.1.9 (csstype@3.1.3) while apps/web uses
 // @types/react@19.2.x (csstype@3.2.3), whose CSSProperties types differ slightly.
-export const LIGHT_PREVIEW_POPOVER_STYLE =
-  LIGHT_PREVIEW_CSS_VARS as unknown as React.ComponentProps<typeof PopoverContent>["style"];
+const lightPreviewPopoverTarget: NonNullable<
+  React.ComponentProps<typeof PopoverContent>["style"]
+> = {};
+Object.assign(lightPreviewPopoverTarget, LIGHT_PREVIEW_CSS_VARS);
+export const LIGHT_PREVIEW_POPOVER_STYLE: React.ComponentProps<typeof PopoverContent>["style"] =
+  lightPreviewPopoverTarget;
 
 export const StudioPreviewThemeContext = React.createContext<{
   darkPreview: boolean;

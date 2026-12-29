@@ -52,15 +52,21 @@ vi.mock("@/lib/ai/engineRouting", () => ({
 vi.mock("@/lib/stores/backendCanvasStore", () => {
   const state = {
     nodes: [],
+    schemaNodes: [],
     edges: [],
     endpoints: [],
     events: [],
   };
   const useBackendCanvasStore = Object.assign(
-    (selector: (s: Record<string, unknown>) => unknown) => selector(state),
+    (selector: (s: typeof state) => unknown) => selector(state),
     { getState: () => state },
   );
-  return { useBackendCanvasStore };
+  return {
+    useBackendCanvasStore,
+    getCombinedCanvasNodes: (s: typeof state) => s.nodes,
+    selectSchemaNodes: (s: typeof state) => s.schemaNodes,
+    selectCanvasNodeById: () => undefined,
+  };
 });
 
 vi.mock("@/lib/stores/aiModelStore", () => ({
@@ -222,7 +228,7 @@ describe("useCanvasAiAssistant session isolation", () => {
   it("isolates streaming indicator, stop button state, and streamed chunks when switching or creating a new chat", async () => {
     const streams: Array<ReturnType<typeof createControllableNdjsonStream>> = [];
 
-    global.fetch = vi.fn().mockImplementation((_url, init?: RequestInit) => {
+    global.fetch = vi.fn<typeof fetch>((_url, init?: RequestInit) => {
       const ctrl = createControllableNdjsonStream(init?.signal ?? undefined);
       streams.push(ctrl);
       return Promise.resolve(
@@ -231,7 +237,7 @@ describe("useCanvasAiAssistant session isolation", () => {
           headers: { "Content-Type": "application/x-ndjson" },
         }),
       );
-    }) as unknown as typeof fetch;
+    });
 
     const chatA = "chat_a" as Id<"project_chats">;
     const chatB = "chat_b" as Id<"project_chats">;
@@ -418,11 +424,13 @@ describe("useCanvasAiAssistant session isolation", () => {
     const updateChatTitleMutation = vi.fn().mockResolvedValue(null);
     const setActiveChatId = vi.fn();
 
-    global.fetch = vi.fn().mockResolvedValue(
-      new Response("Internal Server Error: terminated", {
-        status: 500,
-      }),
-    ) as unknown as typeof fetch;
+    global.fetch = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response("Internal Server Error: terminated", {
+          status: 500,
+        }),
+      ),
+    );
 
     const { result, rerender } = renderHook(
       (props: { persistedMessages: Message[] }) =>
@@ -505,7 +513,7 @@ describe("useCanvasAiAssistant session isolation", () => {
     let ctrlRef: ReadableStreamDefaultController<Uint8Array> | null = null;
     const encoder = new TextEncoder();
 
-    global.fetch = vi.fn().mockImplementation(() => {
+    global.fetch = vi.fn<typeof fetch>(() => {
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           ctrlRef = controller;
@@ -517,7 +525,7 @@ describe("useCanvasAiAssistant session isolation", () => {
           headers: { "Content-Type": "application/x-ndjson" },
         }),
       );
-    }) as unknown as typeof fetch;
+    });
 
     const { result } = renderHook(() =>
       useCanvasAiAssistant({
@@ -657,7 +665,7 @@ describe("useCanvasAiAssistant session isolation", () => {
     const chatRetry = "chat_retry" as Id<"project_chats">;
     const encoder = new TextEncoder();
     let ctrlRef: ReadableStreamDefaultController<Uint8Array> | null = null;
-    global.fetch = vi.fn().mockImplementation(() => {
+    global.fetch = vi.fn<typeof fetch>(() => {
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           ctrlRef = controller;
@@ -669,7 +677,7 @@ describe("useCanvasAiAssistant session isolation", () => {
           headers: { "Content-Type": "application/x-ndjson" },
         }),
       );
-    }) as unknown as typeof fetch;
+    });
 
     const addMessage = vi.fn().mockResolvedValue("msg_retry_ok");
     const { result } = renderHook(() =>
@@ -760,7 +768,7 @@ describe("useCanvasAiAssistant session isolation", () => {
   it("stacks follow-up messages in waiting mode during generation and runs them sequentially after completion", async () => {
     const streams: Array<ReturnType<typeof createControllableNdjsonStream>> = [];
 
-    global.fetch = vi.fn().mockImplementation((_url, init?: RequestInit) => {
+    global.fetch = vi.fn<typeof fetch>((_url, init?: RequestInit) => {
       const ctrl = createControllableNdjsonStream(init?.signal ?? undefined);
       streams.push(ctrl);
       return Promise.resolve(
@@ -769,7 +777,7 @@ describe("useCanvasAiAssistant session isolation", () => {
           headers: { "Content-Type": "application/x-ndjson" },
         }),
       );
-    }) as unknown as typeof fetch;
+    });
 
     const chatQ = "chat_queue" as Id<"project_chats">;
     const chatOther = "chat_other" as Id<"project_chats">;
@@ -891,7 +899,7 @@ describe("useCanvasAiAssistant session isolation", () => {
   it("pauses remaining queued messages on Stop and supports remove, clear, and manual resume", async () => {
     const streams: Array<ReturnType<typeof createControllableNdjsonStream>> = [];
 
-    global.fetch = vi.fn().mockImplementation((_url, init?: RequestInit) => {
+    global.fetch = vi.fn<typeof fetch>((_url, init?: RequestInit) => {
       const ctrl = createControllableNdjsonStream(init?.signal ?? undefined);
       streams.push(ctrl);
       return Promise.resolve(
@@ -900,7 +908,7 @@ describe("useCanvasAiAssistant session isolation", () => {
           headers: { "Content-Type": "application/x-ndjson" },
         }),
       );
-    }) as unknown as typeof fetch;
+    });
 
     const chatStop = "chat_stop_q" as Id<"project_chats">;
     const addMessage = vi.fn().mockResolvedValue("msg_id");

@@ -18,9 +18,9 @@ import { useCanvasHandlers } from "./hooks/useCanvasHandlers";
 import { useSchemaAutoLayout, useAiAutoLayoutListener } from "./hooks/useAutoLayout";
 import { useAutoLayoutShortcut } from "./hooks/useAutoLayoutShortcut";
 import { useCanvasKeyboardZoom } from "./hooks/useCanvasKeyboardZoom";
-import { GraphControls } from "./GraphView/GraphControls";
-import { useSmoothWheelZoom } from "./GraphView/useSmoothWheelZoom";
-import { useSmoothPan } from "./GraphView/useSmoothPan";
+import { CanvasControls } from "./ArchitectureView/CanvasControls";
+import { useSmoothWheelZoom } from "./ArchitectureView/useSmoothWheelZoom";
+import { useSmoothPan } from "./ArchitectureView/useSmoothPan";
 import { LayoutTemplate, AlertTriangle } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { useSidebarStore, getEffectiveConfigSidebarWidth } from "@/lib/stores/sidebarStore";
@@ -404,7 +404,7 @@ export function SchemaView({ projectId }: SchemaViewProps) {
         zoomOnDoubleClick={false}
         onDoubleClick={handleDoubleClick}
       >
-        <GraphControls
+        <CanvasControls
           minZoom={0.01}
           maxZoom={3}
           style={controlsStyle}

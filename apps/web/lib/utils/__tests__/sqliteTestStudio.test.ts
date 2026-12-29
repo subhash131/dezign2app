@@ -72,8 +72,9 @@ describe("SQLite Live and Sandbox Test Studio Execution (Server Action / databas
     expect(res.connection).toBe(`sqlite:${TEST_DB}`);
     expect(res.rawCommand).toContain("SELECT * FROM conversations LIMIT 20 OFFSET 0");
     expect(Array.isArray(res.output)).toBe(true);
-    expect((res.output as any[]).length).toBe(1);
-    expect((res.output as any[])[0]).toMatchObject({ id: "conv-101" });
+    const rows = Array.isArray(res.output) ? res.output : [];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: "conv-101" });
   });
 
   it("executes SQLite operation in Sandbox mode with relational mock data", async () => {

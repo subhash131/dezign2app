@@ -49,10 +49,7 @@ describe("WebApp Node Environment Variable Creation for Connected Services", () 
       },
     };
 
-    let updatedNodeData: any = null;
-    const updateNode = vi.fn((id, updates) => {
-      updatedNodeData = updates.data;
-    });
+    const updateNode = vi.fn((_id: string, _updates: Partial<BackendNode>) => {});
 
     const changed = syncServiceBaseUrlToWebApp({
       webAppNode,
@@ -62,7 +59,7 @@ describe("WebApp Node Environment Variable Creation for Connected Services", () 
 
     expect(changed).toBe(true);
     expect(updateNode).toHaveBeenCalled();
-    const varNames = updatedNodeData.envVars.map((v: any) => v.name);
+    const varNames = updateNode.mock.calls[0]?.[1]?.data?.envVars?.map((v) => v.name) ?? [];
     expect(varNames).toContain("NEXT_PUBLIC_DEMO_SERVICE_BASE_URL");
     // Should NOT add redundant un-prefixed variable
     expect(varNames).not.toContain("DEMO_SERVICE_BASE_URL");
@@ -95,10 +92,7 @@ describe("WebApp Node Environment Variable Creation for Connected Services", () 
       },
     };
 
-    let updatedNodeData: any = null;
-    const updateNode = vi.fn((id, updates) => {
-      updatedNodeData = updates.data;
-    });
+    const updateNode = vi.fn((_id: string, _updates: Partial<BackendNode>) => {});
 
     const changed = syncServiceBaseUrlToWebApp({
       webAppNode,
@@ -107,7 +101,7 @@ describe("WebApp Node Environment Variable Creation for Connected Services", () 
     });
 
     expect(changed).toBe(true);
-    const varNames = updatedNodeData.envVars.map((v: any) => v.name);
+    const varNames = updateNode.mock.calls[0]?.[1]?.data?.envVars?.map((v) => v.name) ?? [];
     expect(varNames).toContain("NEXT_PUBLIC_CONVERSATIONS_SERVICE_BASE_URL");
     expect(varNames).not.toContain("NEXT_PUBLIC_CONVERSATIONS_BASE_URL");
     expect(varNames).not.toContain("CONVERSATIONS_SERVICE_BASE_URL");
@@ -140,10 +134,7 @@ describe("WebApp Node Environment Variable Creation for Connected Services", () 
       },
     };
 
-    let updatedNodeData: any = null;
-    const updateNode = vi.fn((id, updates) => {
-      updatedNodeData = updates.data;
-    });
+    const updateNode = vi.fn((_id: string, _updates: Partial<BackendNode>) => {});
 
     syncServiceBaseUrlToWebApp({
       webAppNode,
@@ -151,7 +142,7 @@ describe("WebApp Node Environment Variable Creation for Connected Services", () 
       updateNode,
     });
 
-    const varNames = updatedNodeData.envVars.map((v: any) => v.name);
+    const varNames = updateNode.mock.calls[0]?.[1]?.data?.envVars?.map((v) => v.name) ?? [];
     expect(varNames).toContain("NEXT_PUBLIC_DEMO_SERVICE_BASE_URL");
     expect(varNames).not.toContain("DEMO_SERVICE_BASE_URL");
   });
@@ -303,7 +294,7 @@ describe("WebApp Node Environment Variable Creation for Connected Services", () 
     const updatedWebApp = store.nodes.find((n) => n.id === "node-web");
     expect(updatedWebApp).toBeDefined();
 
-    const envNames = updatedWebApp?.data?.envVars?.map((v: any) => v.name);
+    const envNames = updatedWebApp?.data?.envVars?.map((v) => v.name);
     expect(envNames).toContain("NEXT_PUBLIC_DEMO_SERVICE_BASE_URL");
     expect(envNames).not.toContain("DEMO_SERVICE_BASE_URL");
   });

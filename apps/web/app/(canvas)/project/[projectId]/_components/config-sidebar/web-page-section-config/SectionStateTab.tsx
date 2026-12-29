@@ -21,7 +21,7 @@ import { Button } from "@workspace/ui/components/button";
 import { StateStoreConfig } from "../StateStoreConfig";
 import { StateStoreCombobox } from "../StateStoreCombobox";
 import { cn } from "@workspace/ui/lib/utils";
-import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 
 export interface SectionStateTabProps {
   nodeId?: string;
@@ -93,7 +93,7 @@ export const SectionStateTab: React.FC<SectionStateTabProps> = ({
         ids.add(act.storeActionBinding.storeNodeId);
       }
       if (Array.isArray(act.storeActionBindings)) {
-        act.storeActionBindings.forEach((b: any) => {
+        act.storeActionBindings.forEach((b) => {
           if (b?.storeNodeId) ids.add(b.storeNodeId);
         });
       }

@@ -1,29 +1,29 @@
 import { BackendCanvasState } from "../types";
 import { BackendCanvasView } from "@/types/canvas";
-import { GraphSnapshot, SchemaSnapshot } from "../history/types";
+import { ArchitectureSnapshot, SchemaSnapshot } from "../history/types";
 import {
   captureSchemaSnapshot,
   applySchemaSnapshot,
 } from "../history/schemaHistory";
 import {
-  captureGraphSnapshot,
-  applyGraphSnapshot,
-} from "../history/graphHistory";
+  captureArchitectureSnapshot,
+  applyArchitectureSnapshot,
+} from "../history/architectureHistory";
 
 export interface HistorySlice {
-  graphUndoStack: GraphSnapshot[];
-  graphRedoStack: GraphSnapshot[];
+  architectureUndoStack: ArchitectureSnapshot[];
+  architectureRedoStack: ArchitectureSnapshot[];
   schemaUndoStack: SchemaSnapshot[];
   schemaRedoStack: SchemaSnapshot[];
   canUndo: boolean;
   canRedo: boolean;
-  pushGraphHistorySnapshot: () => void;
+  pushArchitectureHistorySnapshot: () => void;
   pushSchemaHistorySnapshot: () => void;
   pushHistorySnapshot: (view?: BackendCanvasView) => void;
-  undoGraph: () => void;
+  undoArchitecture: () => void;
   undoSchema: () => void;
   undo: () => void;
-  redoGraph: () => void;
+  redoArchitecture: () => void;
   redoSchema: () => void;
   redo: () => void;
   clearHistory: () => void;
@@ -39,26 +39,26 @@ export const createHistorySlice = (
   ) => void,
   get: () => BackendCanvasState,
 ): HistorySlice => ({
-  graphUndoStack: [],
-  graphRedoStack: [],
+  architectureUndoStack: [],
+  architectureRedoStack: [],
   schemaUndoStack: [],
   schemaRedoStack: [],
   canUndo: false,
   canRedo: false,
 
-  pushGraphHistorySnapshot: () => {
+  pushArchitectureHistorySnapshot: () => {
     const currentState = get();
-    const snapshot = captureGraphSnapshot(currentState);
+    const snapshot = captureArchitectureSnapshot(currentState);
     const updatedGraphUndoStack = [
-      ...currentState.graphUndoStack,
+      ...currentState.architectureUndoStack,
       snapshot,
     ].slice(-MAX_HISTORY_LIMIT);
 
-    const isCurrent = (currentState.canvasView || "graph") === "graph";
+    const isCurrent = (currentState.canvasView || "architecture") === "architecture";
 
     set({
-      graphUndoStack: updatedGraphUndoStack,
-      graphRedoStack: [],
+      architectureUndoStack: updatedGraphUndoStack,
+      architectureRedoStack: [],
       ...(isCurrent && {
         canUndo: updatedGraphUndoStack.length > 0,
         canRedo: false,
@@ -87,11 +87,11 @@ export const createHistorySlice = (
   },
 
   pushHistorySnapshot: (viewOverride?: BackendCanvasView) => {
-    const activeView = viewOverride || get().canvasView || "graph";
+    const activeView = viewOverride || get().canvasView || "architecture";
     if (activeView === "schema") {
       get().pushSchemaHistorySnapshot();
     } else {
-      get().pushGraphHistorySnapshot();
+      get().pushArchitectureHistorySnapshot();
     }
   },
 
@@ -124,28 +124,28 @@ export const createHistorySlice = (
     });
   },
 
-  undoGraph: () => {
+  undoArchitecture: () => {
     const currentState = get();
-    if (currentState.graphUndoStack.length === 0) return;
+    if (currentState.architectureUndoStack.length === 0) return;
 
-    const currentSnapshot = captureGraphSnapshot(currentState);
-    const newGraphUndoStack = [...currentState.graphUndoStack];
+    const currentSnapshot = captureArchitectureSnapshot(currentState);
+    const newGraphUndoStack = [...currentState.architectureUndoStack];
     const previousSnapshot = newGraphUndoStack.pop();
 
     if (!previousSnapshot) return;
 
     const newGraphRedoStack = [
-      ...currentState.graphRedoStack,
+      ...currentState.architectureRedoStack,
       currentSnapshot,
     ].slice(-MAX_HISTORY_LIMIT);
 
-    const diffUpdates = applyGraphSnapshot(previousSnapshot, currentState);
-    const isCurrent = (currentState.canvasView || "graph") === "graph";
+    const diffUpdates = applyArchitectureSnapshot(previousSnapshot, currentState);
+    const isCurrent = (currentState.canvasView || "architecture") === "architecture";
 
     set({
       ...diffUpdates,
-      graphUndoStack: newGraphUndoStack,
-      graphRedoStack: newGraphRedoStack,
+      architectureUndoStack: newGraphUndoStack,
+      architectureRedoStack: newGraphRedoStack,
       ...(isCurrent && {
         canUndo: newGraphUndoStack.length > 0,
         canRedo: newGraphRedoStack.length > 0,
@@ -154,11 +154,11 @@ export const createHistorySlice = (
   },
 
   undo: () => {
-    const activeView = get().canvasView || "graph";
+    const activeView = get().canvasView || "architecture";
     if (activeView === "schema") {
       get().undoSchema();
     } else {
-      get().undoGraph();
+      get().undoArchitecture();
     }
   },
 
@@ -191,28 +191,28 @@ export const createHistorySlice = (
     });
   },
 
-  redoGraph: () => {
+  redoArchitecture: () => {
     const currentState = get();
-    if (currentState.graphRedoStack.length === 0) return;
+    if (currentState.architectureRedoStack.length === 0) return;
 
-    const currentSnapshot = captureGraphSnapshot(currentState);
-    const newGraphRedoStack = [...currentState.graphRedoStack];
+    const currentSnapshot = captureArchitectureSnapshot(currentState);
+    const newGraphRedoStack = [...currentState.architectureRedoStack];
     const nextSnapshot = newGraphRedoStack.pop();
 
     if (!nextSnapshot) return;
 
     const newGraphUndoStack = [
-      ...currentState.graphUndoStack,
+      ...currentState.architectureUndoStack,
       currentSnapshot,
     ].slice(-MAX_HISTORY_LIMIT);
 
-    const diffUpdates = applyGraphSnapshot(nextSnapshot, currentState);
-    const isCurrent = (currentState.canvasView || "graph") === "graph";
+    const diffUpdates = applyArchitectureSnapshot(nextSnapshot, currentState);
+    const isCurrent = (currentState.canvasView || "architecture") === "architecture";
 
     set({
       ...diffUpdates,
-      graphUndoStack: newGraphUndoStack,
-      graphRedoStack: newGraphRedoStack,
+      architectureUndoStack: newGraphUndoStack,
+      architectureRedoStack: newGraphRedoStack,
       ...(isCurrent && {
         canUndo: newGraphUndoStack.length > 0,
         canRedo: newGraphRedoStack.length > 0,
@@ -221,18 +221,18 @@ export const createHistorySlice = (
   },
 
   redo: () => {
-    const activeView = get().canvasView || "graph";
+    const activeView = get().canvasView || "architecture";
     if (activeView === "schema") {
       get().redoSchema();
     } else {
-      get().redoGraph();
+      get().redoArchitecture();
     }
   },
 
   clearHistory: () => {
     set({
-      graphUndoStack: [],
-      graphRedoStack: [],
+      architectureUndoStack: [],
+      architectureRedoStack: [],
       schemaUndoStack: [],
       schemaRedoStack: [],
       canUndo: false,

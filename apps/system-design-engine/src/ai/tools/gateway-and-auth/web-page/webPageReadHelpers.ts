@@ -4,10 +4,11 @@ import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   getActionStepTypeMismatches,
   type BackendNode,
-  type Endpoint,
   type HookItem,
   type NodeLike,
   type PageSection,
+  type ValidationEndpointLike,
+  type ValidationNodeLike,
 } from "@workspace/canvas";
 import type { CanvasContextReference } from "@workspace/types";
 import type { CachedWebPageSlices } from "../../../state";
@@ -730,8 +731,8 @@ export async function fetchAndFormatWebPageSlice(params: {
   cache?: Record<string, CachedWebPageSlices>;
   revision?: number;
   onHydrated?: (nodeId: string, entry: CachedWebPageSlices) => void;
-  allNodes?: readonly NodeLike[];
-  endpoints?: readonly Endpoint[];
+  allNodes?: readonly (BackendNode | ValidationNodeLike | NodeLike)[];
+  endpoints?: readonly ValidationEndpointLike[];
 }): Promise<string> {
   const nid = "nodeId" in params.node ? params.node.nodeId : params.node.id;
   const rawData = (params.node.data ?? {}) as Record<string, unknown>;
@@ -829,7 +830,7 @@ export async function fetchAndFormatWebPageSlice(params: {
         const states = (sec.stateObjects ?? [])
           .map((s) => {
             const sExtras = collectUnrenderedEntries(
-              s as unknown as Record<string, unknown>,
+              s,
               new Set(["id", "name", "type"]),
             ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
             return `${s.name}:${s.type || "any"}(${[`id="${s.id}"`, ...sExtras].join(", ")})`;
@@ -838,14 +839,14 @@ export async function fetchAndFormatWebPageSlice(params: {
         const refs = (sec.hookRefs ?? [])
           .map((r) => {
             const rExtras = collectUnrenderedEntries(
-              r as unknown as Record<string, unknown>,
+              r,
               new Set(["hookNodeId", "hookId", "hookName"]),
             ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
             return `${r.hookName || r.hookId}(${[`hookNodeId="${r.hookNodeId}"`, `hookId="${r.hookId}"`, ...rExtras].join(", ")})`;
           })
           .join(", ");
         const secExtraPairs = collectUnrenderedEntries(
-          sec as unknown as Record<string, unknown>,
+          sec,
           new Set(["id", "name", "renderMode", "loadStrategy", "stateObjects", "hookRefs", "localHooks", "actions", "componentBindings"]),
         ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
         const extraLine = secExtraPairs.length > 0 ? `\n  extras: ${secExtraPairs.join(", ")}` : "";
@@ -888,19 +889,16 @@ export async function fetchAndFormatWebPageSlice(params: {
       });
     }
     for (const sec of sections) {
-      const secHooks = Array.isArray(sec.localHooks)
-        ? (sec.localHooks as unknown as Array<Record<string, unknown>>)
-        : [];
-      for (const h of secHooks) {
+      for (const h of sec.localHooks ?? []) {
         allHooks.push({
-          ...(h as Record<string, unknown>),
+          ...h,
           id: String(h.id ?? ""),
           name: String(h.name ?? ""),
           hookType: String(h.hookType || "useState"),
-          setterName: typeof h.setterName === "string" ? h.setterName : undefined,
-          valueType: typeof h.valueType === "string" ? h.valueType : undefined,
-          defaultValue: h.defaultValue,
-          effectTrigger: typeof h.effectTrigger === "string" ? h.effectTrigger : undefined,
+          setterName: "setterName" in h && typeof h.setterName === "string" ? h.setterName : undefined,
+          valueType: "valueType" in h && typeof h.valueType === "string" ? h.valueType : undefined,
+          defaultValue: "defaultValue" in h ? h.defaultValue : undefined,
+          effectTrigger: "effectTrigger" in h && typeof h.effectTrigger === "string" ? h.effectTrigger : undefined,
           scope: "section",
           sectionId: sec.id,
           sectionName: sec.name,
@@ -908,7 +906,7 @@ export async function fetchAndFormatWebPageSlice(params: {
       }
       for (const ref of sec.hookRefs ?? []) {
         allHooks.push({
-          ...(ref as unknown as Record<string, unknown>),
+          ...ref,
           id: ref.hookId,
           name: ref.hookName || ref.hookId,
           hookType: ref.hookType || "custom",
@@ -963,7 +961,7 @@ export async function fetchAndFormatWebPageSlice(params: {
           h.effectTrigger ? `trigger=${h.effectTrigger}` : "",
           h.hookNodeId ? `hookNodeId="${h.hookNodeId}"` : "",
           ...collectUnrenderedEntries(
-            h as unknown as Record<string, unknown>,
+            h,
             new Set(["id", "name", "hookType", "setterName", "valueType", "defaultValue", "effectTrigger", "scope", "sectionId", "sectionName", "hookNodeId", "hookScope"]),
           ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`),
         ]
@@ -992,7 +990,7 @@ export async function fetchAndFormatWebPageSlice(params: {
     for (const sec of sections) {
       for (const act of sec.actions ?? []) {
         allActions.push({
-          ...(act as unknown as Record<string, unknown>),
+          ...act,
           id: act.id,
           name: act.name,
           event: act.event || "click",
@@ -1061,15 +1059,15 @@ export async function fetchAndFormatWebPageSlice(params: {
         if (Array.isArray(a.actionSteps) && a.actionSteps.length > 0 && params.allNodes) {
           const sec = sections.find((s) => s.id === a.sectionId);
           for (const m of getActionStepTypeMismatches(
-            a.actionSteps as Parameters<typeof getActionStepTypeMismatches>[0],
-            params.allNodes as unknown as BackendNode[],
+            a.actionSteps,
+            params.allNodes,
             {
               sectionId: a.sectionId,
               sectionName: a.sectionName,
               actionId: a.id,
               actionName: a.name,
               localHooks: (sec?.localHooks ?? data.localHooks) as HookItem[] | undefined,
-              endpoints: (params.endpoints || []) as Endpoint[],
+              endpoints: params.endpoints || [],
             },
           )) {
             actionErrors.push(m.message);
@@ -1089,7 +1087,7 @@ export async function fetchAndFormatWebPageSlice(params: {
             ? ` [errors: ${actionErrors.join(" | ")}]`
             : "";
         const actionExtraPairs = collectUnrenderedEntries(
-          a as unknown as Record<string, unknown>,
+          a,
           new Set(["id", "name", "event", "sectionId", "sectionName", "actionSteps", "timingConfig"]),
         ).map(([k, v]) => `${k}=${formatCompactRecord(v)}`);
         const actionExtraSuffix =
@@ -1130,7 +1128,7 @@ export async function fetchAndFormatWebPageSlice(params: {
     for (const sec of sections) {
       for (const comp of sec.componentBindings ?? []) {
         allBindings.push({
-          ...(comp as unknown as Record<string, unknown>),
+          ...comp,
           id: comp.id,
           name: comp.name || comp.componentType || "component",
           componentType: comp.componentType || comp.name || "component",
@@ -1173,8 +1171,7 @@ export async function fetchAndFormatWebPageSlice(params: {
       sliceLabel: "componentBindings",
       pageLabel,
       formatFull: (b) => {
-        const bRec = b as unknown as Record<string, unknown>;
-        const rawLabel = typeof bRec.label === "string" ? bRec.label.trim() : "";
+        const rawLabel = "label" in b && typeof b.label === "string" ? b.label.trim() : "";
         const skipKeys = new Set([
           "id",
           "name",
@@ -1197,7 +1194,7 @@ export async function fetchAndFormatWebPageSlice(params: {
           b.actionName || b.actionId
             ? `action=${b.actionName || b.actionId}${b.triggerEvent ? `@${b.triggerEvent}` : ""}`
             : "",
-          ...collectUnrenderedEntries(bRec, skipKeys).map(
+          ...collectUnrenderedEntries(b, skipKeys).map(
             ([k, v]) => `${k}=${formatCompactRecord(v)}`,
           ),
         ]

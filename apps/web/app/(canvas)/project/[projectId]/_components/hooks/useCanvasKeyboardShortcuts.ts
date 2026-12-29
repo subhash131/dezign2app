@@ -28,11 +28,11 @@ export function useCanvasKeyboardShortcuts(
       if (key === "z" && !e.shiftKey) {
         e.preventDefault();
         const store = useBackendCanvasStore.getState();
-        const currentView = activeView || store.canvasView || "graph";
+        const currentView = activeView || store.canvasView || "architecture";
         if (currentView === "schema") {
           store.undoSchema();
         } else {
-          store.undoGraph();
+          store.undoArchitecture();
         }
         return;
       }
@@ -41,11 +41,11 @@ export function useCanvasKeyboardShortcuts(
       if ((key === "z" && e.shiftKey) || (!isMac && key === "y")) {
         e.preventDefault();
         const store = useBackendCanvasStore.getState();
-        const currentView = activeView || store.canvasView || "graph";
+        const currentView = activeView || store.canvasView || "architecture";
         if (currentView === "schema") {
           store.redoSchema();
         } else {
-          store.redoGraph();
+          store.redoArchitecture();
         }
         return;
       }

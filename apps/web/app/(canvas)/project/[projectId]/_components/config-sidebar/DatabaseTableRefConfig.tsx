@@ -24,7 +24,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  selectSchemaNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "@workspace/ui/lib/utils";
 
@@ -40,7 +43,7 @@ function DatabaseTableRefConfigContent({
 }: DatabaseTableRefConfigProps & { refNode: NonNullable<ReturnType<typeof useBackendCanvasStore.getState>["nodes"][0]> }) {
   const router = useRouter();
   const projectId = useBackendCanvasStore((s) => s.projectId);
-  const nodes = useBackendCanvasStore((s) => s.nodes);
+  const schemaNodes = useBackendCanvasStore(selectSchemaNodes);
   const edges = useBackendCanvasStore((s) => s.edges);
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
@@ -49,7 +52,7 @@ function DatabaseTableRefConfigContent({
 
   const databaseInstances = useBackendCanvasStore(
     useShallow((s) =>
-      s.nodes.filter(
+      selectSchemaNodes(s).filter(
         (n) =>
           n?.type === "database" &&
           n.data?.dbEngine !== "redis" &&
@@ -60,7 +63,7 @@ function DatabaseTableRefConfigContent({
 
   const allEntities = useBackendCanvasStore(
     useShallow((s) =>
-      s.nodes.filter(
+      selectSchemaNodes(s).filter(
         (n) =>
           n?.type === "entity" &&
           n.data?.dbType !== "vector" &&
@@ -72,7 +75,7 @@ function DatabaseTableRefConfigContent({
   const selectedTable = allEntities.find((e) => e.id === data.tableRef);
   const selectedDatabaseId = data.databaseId || selectedTable?.data?.databaseId;
   const selectedDatabase = databaseInstances.find((n) => n.id === selectedDatabaseId);
-  const parentDatabase = nodes.find(
+  const parentDatabase = schemaNodes.find(
     (n) => n.id === (selectedTable?.data?.databaseId || selectedDatabaseId),
   );
 

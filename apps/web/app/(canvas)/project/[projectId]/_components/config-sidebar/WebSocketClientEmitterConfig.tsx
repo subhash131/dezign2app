@@ -6,7 +6,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Badge } from "@workspace/ui/components/badge";
 import { Label } from "@workspace/ui/components/label";
 import { Textarea } from "@workspace/ui/components/textarea";
-import { SchemaEditor } from "../backend-nodes/graph-nodes/Editors";
+import { SchemaEditor } from "../backend-nodes/architecture-nodes/Editors";
 import { PipelineStepDraft } from "./pipeline-step-editor/types";
 import { PushToClientWebSocketSection } from "./pipeline-step-editor/websocket";
 import {

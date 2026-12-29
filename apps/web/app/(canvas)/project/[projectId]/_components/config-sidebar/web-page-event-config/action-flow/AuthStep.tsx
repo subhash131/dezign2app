@@ -185,7 +185,19 @@ export const AuthStep: React.FC<AuthStepProps> = ({
         </Label>
         <Select
           value={operation}
-          onValueChange={(val: any) => handleOperationChange(val)}
+          onValueChange={(val) => {
+            if (
+              val === "signOut" ||
+              val === "signInWithEmail" ||
+              val === "signUpWithEmail" ||
+              val === "signInSocial" ||
+              val === "setActiveOrg" ||
+              val === "leaveOrg" ||
+              val === "getSession"
+            ) {
+              handleOperationChange(val);
+            }
+          }}
         >
           <SelectTrigger className="h-8 text-xs bg-background">
             <SelectValue placeholder="Select auth function..." />

@@ -13,7 +13,7 @@ import {
   getSuggestedReducerCodeForChannelType,
   getAllowedEnumValues,
   isFieldStreamable,
-} from "../../backend-nodes/graph-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
+} from "../../backend-nodes/architecture-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
 
 /**
  * Extracts the `const initial = { ... }` object shape from generated reducer code if present.

@@ -2,6 +2,41 @@ import { describe, expect, it, vi } from "vitest";
 import { handleWebSocketNodeConnect } from "../webSocketNodeConnect";
 import { BackendEdge, BackendNode } from "@/types/canvas";
 import { Endpoint } from "@workspace/canvas/types";
+import {
+  useBackendCanvasStore,
+  type BackendCanvasState,
+} from "@/lib/stores/backendCanvasStore";
+import type { CanvasStoreGet, CanvasStoreSet } from "../../types";
+
+function createMockStoreHandlers(initial: {
+  nodes: BackendNode[];
+  edges?: BackendEdge[];
+  endpoints?: Array<Endpoint & { nodeId: string }>;
+}) {
+  const baseState = useBackendCanvasStore.getState();
+  const state: BackendCanvasState = {
+    ...baseState,
+    nodes: initial.nodes,
+    edges: initial.edges ?? [],
+    endpoints: initial.endpoints ?? [],
+    events: [],
+    updateNode: (nodeId: string, patch: Partial<BackendNode>) => {
+      state.nodes = state.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
+    },
+    updateEndpoint: (endpointId: string, patch: Partial<Endpoint>) => {
+      state.endpoints = state.endpoints.map((e) =>
+        e.id === endpointId ? { ...e, ...patch } : e,
+      );
+    },
+    updateEvent: () => {},
+  };
+  const set: CanvasStoreSet = vi.fn((updater) => {
+    const next = typeof updater === "function" ? updater(state) : updater;
+    Object.assign(state, next);
+  });
+  const get: CanvasStoreGet = vi.fn(() => state);
+  return { state, set, get };
+}
 
 describe("handleWebSocketNodeConnect", () => {
   it("auto-adds a dedicated `websocket` step and sets hostServiceNodeId when connecting endpoint -> ws emitter", () => {
@@ -46,29 +81,13 @@ describe("handleWebSocketNodeConnect", () => {
       ],
     };
 
-    const state = {
+    const { state, set, get } = createMockStoreHandlers({
       nodes: [serviceNode, wsNode],
-      edges: [] as BackendEdge[],
       endpoints: [ep],
-      events: [] as Array<{ id: string; pipelineSteps?: unknown[] }>,
-      updateNode: (nodeId: string, patch: Partial<BackendNode>) => {
-        state.nodes = state.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
-      },
-      updateEndpoint: (endpointId: string, patch: Partial<Endpoint>) => {
-        state.endpoints = state.endpoints.map((e) =>
-          e.id === endpointId ? { ...e, ...patch } : e,
-        );
-      },
-      updateEvent: () => {},
-    };
-    const set = vi.fn((updater: unknown) => {
-      const next = typeof updater === "function" ? updater(state) : updater;
-      Object.assign(state, next);
     });
-    const get = vi.fn(() => state as never);
 
     const intercepted = handleWebSocketNodeConnect({
-      set: set as never,
+      set,
       get,
       connection: {
         source: "svc-1",
@@ -120,25 +139,12 @@ describe("handleWebSocketNodeConnect", () => {
       data: { label: "Presence Service", webSocketListeners: [] },
     };
 
-    const state = {
+    const { state, set, get } = createMockStoreHandlers({
       nodes: [wsNode, serviceNode],
-      edges: [] as BackendEdge[],
-      endpoints: [] as Endpoint[],
-      events: [] as Array<{ id: string; pipelineSteps?: unknown[] }>,
-      updateNode: (nodeId: string, patch: Partial<BackendNode>) => {
-        state.nodes = state.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
-      },
-      updateEndpoint: () => {},
-      updateEvent: () => {},
-    };
-    const set = vi.fn((updater: unknown) => {
-      const next = typeof updater === "function" ? updater(state) : updater;
-      Object.assign(state, next);
     });
-    const get = vi.fn(() => state as never);
 
     const intercepted = handleWebSocketNodeConnect({
-      set: set as never,
+      set,
       get,
       connection: {
         source: "ws-1",
@@ -186,25 +192,12 @@ describe("handleWebSocketNodeConnect", () => {
       },
     };
 
-    const state = {
+    const { state, set, get } = createMockStoreHandlers({
       nodes: [wsNode],
-      edges: [] as BackendEdge[],
-      endpoints: [] as Endpoint[],
-      events: [] as Array<{ id: string; pipelineSteps?: unknown[] }>,
-      updateNode: (nodeId: string, patch: Partial<BackendNode>) => {
-        state.nodes = state.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
-      },
-      updateEndpoint: () => {},
-      updateEvent: () => {},
-    };
-    const set = vi.fn((updater: unknown) => {
-      const next = typeof updater === "function" ? updater(state) : updater;
-      Object.assign(state, next);
     });
-    const get = vi.fn(() => state as never);
 
     handleWebSocketNodeConnect({
-      set: set as never,
+      set,
       get,
       connection: {
         source: "ws-1",
@@ -231,7 +224,7 @@ describe("handleWebSocketNodeConnect", () => {
     expect(afterSrvToCli?.data?.clientListeners?.[0]?.rooms).toEqual(["vip"]);
 
     handleWebSocketNodeConnect({
-      set: set as never,
+      set,
       get,
       connection: {
         source: "ws-1",
@@ -294,7 +287,7 @@ describe("handleWebSocketNodeConnect", () => {
       pipelineSteps: [],
     };
 
-    const state = {
+    const { state, set, get } = createMockStoreHandlers({
       nodes: [wsNode, webPageNode, serviceNode],
       edges: [
         {
@@ -306,27 +299,12 @@ describe("handleWebSocketNodeConnect", () => {
           sourceHandle: "ws-client-listen-out-cl-1",
           targetHandle: "page-in",
         },
-      ] as BackendEdge[],
+      ],
       endpoints: [ep],
-      events: [] as Array<{ id: string; pipelineSteps?: unknown[] }>,
-      updateNode: (nodeId: string, patch: Partial<BackendNode>) => {
-        state.nodes = state.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
-      },
-      updateEndpoint: (endpointId: string, patch: Partial<Endpoint>) => {
-        state.endpoints = state.endpoints.map((e) =>
-          e.id === endpointId ? { ...e, ...patch } : e,
-        );
-      },
-      updateEvent: () => {},
-    };
-    const set = vi.fn((updater: unknown) => {
-      const next = typeof updater === "function" ? updater(state) : updater;
-      Object.assign(state, next);
     });
-    const get = vi.fn(() => state as never);
 
     handleWebSocketNodeConnect({
-      set: set as never,
+      set,
       get,
       connection: {
         source: "ws-1",
@@ -346,7 +324,7 @@ describe("handleWebSocketNodeConnect", () => {
     expect(updatedPage?.data?.realtimeConnections?.[0]?.websocketEmitterId).toBe("cl-1");
 
     handleWebSocketNodeConnect({
-      set: set as never,
+      set,
       get,
       connection: {
         source: "ws-1",
@@ -394,25 +372,12 @@ describe("handleWebSocketNodeConnect", () => {
       },
     };
 
-    const state = {
+    const { state, set, get } = createMockStoreHandlers({
       nodes: [wsNode, webPageNode],
-      edges: [] as BackendEdge[],
-      endpoints: [] as Endpoint[],
-      events: [] as Array<{ id: string; pipelineSteps?: unknown[] }>,
-      updateNode: (nodeId: string, patch: Partial<BackendNode>) => {
-        state.nodes = state.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
-      },
-      updateEndpoint: () => {},
-      updateEvent: () => {},
-    };
-    const set = vi.fn((updater: unknown) => {
-      const next = typeof updater === "function" ? updater(state) : updater;
-      Object.assign(state, next);
     });
-    const get = vi.fn(() => state as never);
 
     handleWebSocketNodeConnect({
-      set: set as never,
+      set,
       get,
       connection: {
         source: "ws-1",
@@ -483,29 +448,13 @@ describe("handleWebSocketNodeConnect", () => {
       ],
     };
 
-    const state = {
+    const { state, set, get } = createMockStoreHandlers({
       nodes: [serviceNode, wsNode],
-      edges: [] as BackendEdge[],
       endpoints: [ep1, ep2],
-      events: [] as Array<{ id: string; pipelineSteps?: unknown[] }>,
-      updateNode: (nodeId: string, patch: Partial<BackendNode>) => {
-        state.nodes = state.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
-      },
-      updateEndpoint: (endpointId: string, patch: Partial<Endpoint>) => {
-        state.endpoints = state.endpoints.map((e) =>
-          e.id === endpointId ? { ...e, ...patch } : e,
-        );
-      },
-      updateEvent: () => {},
-    };
-    const set = vi.fn((updater: unknown) => {
-      const next = typeof updater === "function" ? updater(state) : updater;
-      Object.assign(state, next);
     });
-    const get = vi.fn(() => state as never);
 
     handleWebSocketNodeConnect({
-      set: set as never,
+      set,
       get,
       connection: {
         source: "svc-left",

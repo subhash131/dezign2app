@@ -1,4 +1,5 @@
-import { BackendEdge } from "@/types/canvas";
+import { BackendEdge, BackendNode } from "@/types/canvas";
+import { Endpoint, PipelineStep } from "@workspace/canvas/types";
 import { EdgeCleanupContext } from "../types";
 
 const parseEpHandle = (handle?: string | null) => {
@@ -27,7 +28,7 @@ export function cleanServiceCallEdge(
   edge: BackendEdge,
   ctx: EdgeCleanupContext,
 ): void {
-  const edgeData = edge.data as any;
+  const edgeData = edge.data;
   const isServiceCallEdge =
     edgeData?.isServiceCall ||
     (edge.sourceHandle &&
@@ -42,12 +43,12 @@ export function cleanServiceCallEdge(
   const srcNode = ctx.currentState.nodes.find((n) => n.id === edge.source);
   const tgtNode = ctx.currentState.nodes.find((n) => n.id === edge.target);
 
-  const isServiceNode = (n?: any) =>
+  const isServiceNode = (n?: BackendNode) =>
     n &&
     (n.type === "service" ||
       n.type === "serverless" ||
       n.type === "worker" ||
-      Boolean(n.data?.endpoints));
+      Boolean(n.data && "endpoints" in n.data && n.data.endpoints));
 
   if (
     isServiceNode(srcNode) &&
@@ -78,7 +79,7 @@ export function cleanServiceCallEdge(
     callerEndpointsToClean.forEach((targetCallerEpId) => {
       const hasOtherEdge = ctx.nextEdges.some((e) => {
         if (!e || e.id === edge.id) return false;
-        const otherData = e.data as any;
+        const otherData = e.data;
         const otherSrc = parseEpHandle(e.sourceHandle);
         const otherTgt = parseEpHandle(e.targetHandle);
 
@@ -115,12 +116,12 @@ export function cleanServiceCallEdge(
                 !calleeNodeId ||
                 step.databaseId === calleeNodeId ||
                 step.serviceId === calleeNodeId ||
-                (step as any).externalNodeId === calleeNodeId;
+                step.externalNodeId === calleeNodeId;
               const matchesCalleeEp =
                 !calleeEpId ||
                 step.tableNodeId === calleeEpId ||
                 step.endpointId === calleeEpId ||
-                (step as any).externalEndpointId === calleeEpId;
+                step.externalEndpointId === calleeEpId;
 
               if (calleeEpId && matchesCalleeEp && matchesCalleeNode) {
                 return false;
@@ -148,13 +149,13 @@ export function cleanServiceCallEdge(
         if (liveCallerNode?.data?.endpoints) {
           let nodeEndpointsChanged = false;
           const updatedNodeEndpoints = liveCallerNode.data.endpoints.map(
-            (ep: any) => {
+            (ep: Endpoint) => {
               if (
                 ep.id === targetCallerEpId &&
                 ep.pipelineSteps &&
                 ep.pipelineSteps.length > 0
               ) {
-                const updatedSteps = ep.pipelineSteps.filter((step: any) => {
+                const updatedSteps = ep.pipelineSteps.filter((step: PipelineStep) => {
                   if (step.type !== "service_call") return true;
                   const matchesCalleeNode =
                     !calleeNodeId ||

@@ -2,7 +2,7 @@
 
 import { useMemo, useEffect, useRef, useCallback } from "react";
 import { BackendNode, BackendEdge, Endpoint, Parameter } from "@workspace/canvas/types";
-import { checkCheckpointerTablesStatus } from "../../../../backend-nodes/graph-nodes/langgraph/langgraph-canvas/utils/checkpointerTables";
+import { checkCheckpointerTablesStatus } from "../../../../backend-nodes/architecture-nodes/langgraph/langgraph-canvas/utils/checkpointerTables";
 import { PipelineStepDraft, StepBinding, AvailableSource } from "../../types";
 import {
   stepSourceToAccessor,

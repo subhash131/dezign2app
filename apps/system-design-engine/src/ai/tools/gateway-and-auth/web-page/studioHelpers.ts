@@ -2,6 +2,13 @@ import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
+  toConvexComponentBinding,
+  toConvexHookItem,
+  toConvexHookRef,
+  toConvexPageStateObject,
+  toConvexWebPageAction,
+} from "@workspace/backend/canvas/webPageSyncPayload";
+import {
   areSectionsComponentBindingsEqual,
   buildDefaultPageStudioRoot,
   buildStudioDocsMap,
@@ -123,8 +130,8 @@ export async function fetchProjectStudioState(
   ]);
 
   const studioDocsMap = buildStudioDocsMap(
-    (rawDocs ?? []) as unknown as StudioDocumentRecord[],
-    (rawNodes ?? []) as unknown as StudioNodeRowLike[],
+    rawDocs ?? [],
+    rawNodes ?? [],
   );
 
   return { studioDocsMap };
@@ -333,7 +340,7 @@ async function upsertWebPageActionWithFallback(params: {
   nodeId: string;
   sectionId: string;
   actionId: string;
-  action: Record<string, unknown>;
+  action: object;
 }): Promise<void> {
   const { convex, projectId, nodeId, sectionId, actionId, action } = params;
   const sanitized = sanitizeWebPageActionForConvex(action);
@@ -342,7 +349,7 @@ async function upsertWebPageActionWithFallback(params: {
     nodeId,
     sectionId,
     actionId,
-    data: sanitized as never,
+    data: toConvexWebPageAction(sanitized),
   };
   try {
     await convex.mutation(api.canvas.upsertWebPageAction, args);
@@ -356,7 +363,7 @@ async function upsertWebPageActionWithFallback(params: {
         try {
           await convex.mutation(api.canvas.upsertWebPageAction, {
             ...args,
-            data: legacyCompatible as never,
+            data: toConvexWebPageAction(legacyCompatible),
           });
           return;
         } catch (retryErr) {
@@ -426,8 +433,12 @@ export async function syncWebPageSectionsToTables(params: {
       ...(sec.uiPrompt !== undefined ? { uiPrompt: sec.uiPrompt } : {}),
       ...(sec.title !== undefined ? { title: sec.title } : {}),
       ...(sec.libraries !== undefined ? { libraries: sec.libraries } : {}),
-      ...(sec.stateObjects !== undefined ? { stateObjects: sec.stateObjects as never } : {}),
-      ...(sec.hookRefs !== undefined ? { hookRefs: sec.hookRefs as never } : {}),
+      ...(sec.stateObjects !== undefined
+        ? { stateObjects: sec.stateObjects.map(toConvexPageStateObject) }
+        : {}),
+      ...(sec.hookRefs !== undefined
+        ? { hookRefs: sec.hookRefs.map(toConvexHookRef) }
+        : {}),
       ...(sec.separateUiAndCode !== undefined
         ? { separateUiAndCode: sec.separateUiAndCode }
         : {}),
@@ -443,7 +454,7 @@ export async function syncWebPageSectionsToTables(params: {
         nodeId,
         sectionId: sec.id,
         actionId,
-        action: act as unknown as Record<string, unknown>,
+        action: act,
       });
     }
 
@@ -458,23 +469,21 @@ export async function syncWebPageSectionsToTables(params: {
         sectionId: sec.id,
         bindingId: binding.id,
         order: bIdx,
-        data: binding as never,
+        data: toConvexComponentBinding(binding),
       });
     }
 
     for (const hook of sec.localHooks ?? []) {
       if (!hook?.id) continue;
       nextHookIds.add(hook.id);
-      const sanitizedHook = sanitizeWebPageHookForConvex(
-        hook as unknown as Record<string, unknown>,
-      );
+      const sanitizedHook = sanitizeWebPageHookForConvex(hook);
       await convex.mutation(api.canvas.upsertWebPageHook, {
         projectId: typedProjectId,
         nodeId,
         sectionId: sec.id,
         hookId: hook.id,
         scope: "section",
-        data: sanitizedHook as never,
+        data: toConvexHookItem(sanitizedHook),
       });
     }
   }
@@ -557,7 +566,7 @@ export async function patchWebPageSectionsWithStudioSync(params: {
     convex,
     projectId,
     page,
-    sanitizedSections as unknown as PageSection[],
+    sanitizedSections as PageSection[],
   );
 }
 

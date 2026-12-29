@@ -13,7 +13,7 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 }
 
 export function stripNullishFields(
-  obj: Record<string, unknown>,
+  obj: object,
   keepNullKeys: ReadonlySet<string> = new Set(),
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};

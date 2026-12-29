@@ -1,4 +1,4 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type ObjectType } from "convex/values";
 import { mutation, query, MutationCtx } from "./_generated/server";
 import { paginationOptsValidator } from "convex/server";
 import { Doc, Id } from "./_generated/dataModel";
@@ -16,25 +16,39 @@ async function deepCopyProjectData(
 ) {
   // 1. Concurrently fetch all source project collections in parallel
   const [
-    nodes,
-    edges,
+    schemaNodes,
+    archNodes,
+    schemaEdges,
+    archEdges,
     endpoints,
     events,
     idps,
     testCases,
     transformerTestCases,
     frontendRecords,
+    langgraphGraphs,
+    langgraphTools,
+    langgraphAgents,
+    langgraphResources,
     langgraphSteps,
     langgraphEdges,
     reqs,
     plans,
   ] = await Promise.all([
     ctx.db
-      .query("canvas_backend_nodes")
+      .query("canvas_schema_nodes")
       .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
       .collect(),
     ctx.db
-      .query("canvas_backend_edges")
+      .query("canvas_architecture_nodes")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("canvas_schema_edges")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("canvas_architecture_edges")
       .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
       .collect(),
     ctx.db
@@ -62,6 +76,22 @@ async function deepCopyProjectData(
       .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
       .collect(),
     ctx.db
+      .query("langgraph_graphs")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("langgraph_tools")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("langgraph_agents")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("langgraph_resources")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
       .query("canvas_backend_langgraph_steps")
       .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
       .collect(),
@@ -81,16 +111,30 @@ async function deepCopyProjectData(
 
   // 2. Concurrently insert all records into the target project
   await Promise.all([
-    ...nodes.map((n) => {
+    ...schemaNodes.map((n) => {
       const { _id, _creationTime, projectId, ...nodeRest } = n;
-      return ctx.db.insert("canvas_backend_nodes", {
+      return ctx.db.insert("canvas_schema_nodes", {
         ...nodeRest,
         projectId: targetProjectId,
       });
     }),
-    ...edges.map((e) => {
+    ...archNodes.map((n) => {
+      const { _id, _creationTime, projectId, ...nodeRest } = n;
+      return ctx.db.insert("canvas_architecture_nodes", {
+        ...nodeRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...schemaEdges.map((e) => {
       const { _id, _creationTime, projectId, ...edgeRest } = e;
-      return ctx.db.insert("canvas_backend_edges", {
+      return ctx.db.insert("canvas_schema_edges", {
+        ...edgeRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...archEdges.map((e) => {
+      const { _id, _creationTime, projectId, ...edgeRest } = e;
+      return ctx.db.insert("canvas_architecture_edges", {
         ...edgeRest,
         projectId: targetProjectId,
       });
@@ -134,6 +178,34 @@ async function deepCopyProjectData(
       const { _id, _creationTime, projectId, ...recordRest } = r;
       return ctx.db.insert("canvas_frontend_records", {
         ...recordRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...langgraphGraphs.map((g) => {
+      const { _id, _creationTime, projectId, ...graphRest } = g;
+      return ctx.db.insert("langgraph_graphs", {
+        ...graphRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...langgraphTools.map((t) => {
+      const { _id, _creationTime, projectId, ...toolRest } = t;
+      return ctx.db.insert("langgraph_tools", {
+        ...toolRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...langgraphAgents.map((a) => {
+      const { _id, _creationTime, projectId, ...agentRest } = a;
+      return ctx.db.insert("langgraph_agents", {
+        ...agentRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...langgraphResources.map((resRow) => {
+      const { _id, _creationTime, projectId, ...resRest } = resRow;
+      return ctx.db.insert("langgraph_resources", {
+        ...resRest,
         projectId: targetProjectId,
       });
     }),
@@ -429,21 +501,31 @@ export const removeProject = mutation({
       throw new ConvexError("Unauthorized");
     }
 
-    // Cascade-delete: canvas backend nodes
-    const nodes = await ctx.db
-      .query("canvas_backend_nodes")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-    for (const node of nodes) {
+    // Cascade-delete: canvas schema & architecture nodes
+    const [schemaNodes, archNodes, schemaEdges, archEdges] = await Promise.all([
+      ctx.db
+        .query("canvas_schema_nodes")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_architecture_nodes")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_schema_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_architecture_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+    ]);
+    for (const node of [...schemaNodes, ...archNodes]) {
       await ctx.db.delete(node._id);
     }
 
-    // Cascade-delete: canvas backend edges
-    const edges = await ctx.db
-      .query("canvas_backend_edges")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-    for (const edge of edges) {
+    // Cascade-delete: canvas schema & architecture edges
+    for (const edge of [...schemaEdges, ...archEdges]) {
       await ctx.db.delete(edge._id);
     }
 
@@ -542,22 +624,23 @@ export const removeProject = mutation({
       await ctx.db.delete(tc._id);
     }
 
-    // Cascade-delete: canvas backend langgraph steps
-    const langgraphSteps = await ctx.db
-      .query("canvas_backend_langgraph_steps")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-    for (const step of langgraphSteps) {
-      await ctx.db.delete(step._id);
-    }
-
-    // Cascade-delete: canvas backend langgraph edges
-    const langgraphEdges = await ctx.db
-      .query("canvas_backend_langgraph_edges")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-    for (const lgEdge of langgraphEdges) {
-      await ctx.db.delete(lgEdge._id);
+    // Cascade-delete: normalized LangGraph Studio tables
+    const langgraphTablesToClean = [
+      "langgraph_graphs",
+      "langgraph_tools",
+      "langgraph_agents",
+      "langgraph_resources",
+      "canvas_backend_langgraph_steps",
+      "canvas_backend_langgraph_edges",
+    ] as const;
+    for (const table of langgraphTablesToClean) {
+      const rows = await ctx.db
+        .query(table)
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect();
+      for (const row of rows) {
+        await ctx.db.delete(row._id);
+      }
     }
 
     // Cascade-delete: langgraph thread checkpoints
@@ -586,35 +669,42 @@ export const removeProject = mutation({
   },
 });
 
+const duplicateProjectArgs = {
+  projectId: v.id("projects"),
+};
+
+export async function duplicateProjectHandler(
+  ctx: MutationCtx,
+  args: ObjectType<typeof duplicateProjectArgs>,
+) {
+  log(`[duplicateProject] Duplicating project ${args.projectId}`);
+  const { project, identity } = await assertActiveSubscriptionForProject(
+    ctx,
+    args.projectId,
+  );
+  await assertCanCreateProject(ctx, project.organizationId);
+
+  const newProjectId = await ctx.db.insert("projects", {
+    name: `${project.name} (Copy)`,
+    description: project.description,
+    category: project.category,
+    tags: project.tags,
+    organizationId: project.organizationId,
+    createdBy: identity.subject,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    isPublished: false,
+    cloneCount: 0,
+  });
+
+  await deepCopyProjectData(ctx, args.projectId, newProjectId);
+  log(`[duplicateProject] Created copy with new ID ${newProjectId}`);
+  return newProjectId;
+}
+
 export const duplicateProject = mutation({
-  args: {
-    projectId: v.id("projects"),
-  },
-  handler: async (ctx, args) => {
-    log(`[duplicateProject] Duplicating project ${args.projectId}`);
-    const { project, identity } = await assertActiveSubscriptionForProject(
-      ctx,
-      args.projectId,
-    );
-    await assertCanCreateProject(ctx, project.organizationId);
-
-    const newProjectId = await ctx.db.insert("projects", {
-      name: `${project.name} (Copy)`,
-      description: project.description,
-      category: project.category,
-      tags: project.tags,
-      organizationId: project.organizationId,
-      createdBy: identity.subject,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      isPublished: false,
-      cloneCount: 0,
-    });
-
-    await deepCopyProjectData(ctx, args.projectId, newProjectId);
-    log(`[duplicateProject] Created copy with new ID ${newProjectId}`);
-    return newProjectId;
-  },
+  args: duplicateProjectArgs,
+  handler: duplicateProjectHandler,
 });
 
 export const cloneProject = mutation({
@@ -778,12 +868,17 @@ export const getPublishedProjects = query({
           .withIndex("by_auth_id", (q) => q.eq("authId", project.createdBy))
           .first();
 
-        const nodesCount = (
-          await ctx.db
-            .query("canvas_backend_nodes")
+        const [schemaCount, archCount] = await Promise.all([
+          ctx.db
+            .query("canvas_schema_nodes")
             .withIndex("by_project", (q) => q.eq("projectId", project._id))
-            .collect()
-        ).length;
+            .collect(),
+          ctx.db
+            .query("canvas_architecture_nodes")
+            .withIndex("by_project", (q) => q.eq("projectId", project._id))
+            .collect(),
+        ]);
+        const nodesCount = schemaCount.length + archCount.length;
 
         const endpointsCount = (
           await ctx.db

@@ -1,3 +1,11 @@
+import type {
+  FrontendActionStepDraft,
+  PageSection,
+  RealtimeConnection,
+  SectionComponentBinding,
+  ComponentElementBinding,
+  UIEventItem,
+} from "@workspace/canvas/types";
 import type { ProjectSystemContextInput } from "./formatSystemContext";
 
 export type IssueCategory = "structural" | "execution" | "runtime" | "security";
@@ -60,8 +68,8 @@ export function validateArchitectureCompleteness(
   // ─────────────────────────────────────────────────────────────────────────────
   const messageActionPages = webPageNodes.filter((page) => {
     const sections = page.data.sections || [];
-    return sections.some((s: any) =>
-      (s.actions || []).some((act: any) => {
+    return sections.some((s: PageSection) =>
+      (s.actions || []).some((act: UIEventItem) => {
         const name = (act.name || "").toLowerCase();
         return name.includes("message") || name.includes("send") || name.includes("chat") || name.includes("prompt");
       })
@@ -108,8 +116,16 @@ export function validateArchitectureCompleteness(
       for (const act of section.actions || []) {
         for (const step of act.actionSteps || []) {
           if (step.type === "state_mutation") {
-            const val = (step as any).value;
-            const sourceKind = (step as any).bindingSource?.kind || (step as any).source?.kind;
+            const stepExt = step as FrontendActionStepDraft & {
+              value?: string;
+              bindingSource?: { kind?: string };
+              source?: { kind?: string };
+            };
+            const val = stepExt.value;
+            const sourceKind =
+              stepExt.bindingSource?.kind ||
+              stepExt.source?.kind ||
+              step.stateValueSource?.kind;
             if ((val === "" || val === undefined) && (!sourceKind || sourceKind === "inline")) {
               emptyLiteralMutations.push(`Page "${page.data.label || page.id}" in action "${act.name}"`);
             }
@@ -137,9 +153,10 @@ export function validateArchitectureCompleteness(
   // 3. Critical: Realtime Stream Payload-to-State Mapping
   // ─────────────────────────────────────────────────────────────────────────────
   const unmappedStreamPages = webPageNodes.filter((page) => {
-    const conns = page.data.realtimeConnections || [];
-    return conns.some((rc: any) => {
-      const isStream = rc.protocol === "sse" || rc.protocol === "websocket" || rc.isLangGraph;
+    const conns: RealtimeConnection[] = page.data.realtimeConnections || [];
+    return conns.some((rc) => {
+      const proto = (rc.protocol ?? "").toUpperCase();
+      const isStream = proto === "SSE" || proto === "WEBSOCKET" || rc.isLangGraph;
       if (!isStream) return false;
       const binding = rc.storeActionBinding;
       return !binding || !binding.targetFieldName;
@@ -172,7 +189,7 @@ export function validateArchitectureCompleteness(
 
   for (const ep of protectedParamEndpoints) {
     const steps = ep.pipelineSteps || [];
-    const hasOwnershipGuard = steps.some((step: any) => {
+    const hasOwnershipGuard = steps.some((step) => {
       if (step.type === "db_operation") {
         const opName = (step.functionRef?.name || step.name || "").toLowerCase();
         return opName.includes("owner") || opName.includes("user") || opName.includes("auth");
@@ -328,10 +345,15 @@ export function validateArchitectureCompleteness(
   for (const svc of serviceNodes) {
     const wsEnabled =
       svc.data.enableWebSocket === true ||
-      (svc.data.customDependencies || []).some((d: any) =>
+      (svc.data.customDependencies || []).some((d) =>
         (typeof d === "string" ? d : d.name || "").includes("ws")
       );
-    const hasSseEndpoints = endpoints.some((ep) => ep.nodeId === svc.id && (ep as any).isStreaming);
+    const hasSseEndpoints = endpoints.some(
+      (ep) =>
+        ep.nodeId === svc.id &&
+        "isStreaming" in ep &&
+        Boolean((ep as { isStreaming?: boolean }).isStreaming),
+    );
 
     if (wsEnabled && hasSseEndpoints) {
       issues.push({
@@ -351,7 +373,7 @@ export function validateArchitectureCompleteness(
   // 9. Medium: Endpoint Implementation Contract Completeness
   // ─────────────────────────────────────────────────────────────────────────────
   for (const ep of endpoints) {
-    const hasLgStep = (ep.pipelineSteps || []).some((s: any) => s.type === "langgraph_invoke");
+    const hasLgStep = (ep.pipelineSteps || []).some((s) => s.type === "langgraph_invoke");
     if (hasLgStep) {
       const hasReqBody = ep.requestBody && ep.requestBody.fields && ep.requestBody.fields.length > 0;
       if (!hasReqBody) {

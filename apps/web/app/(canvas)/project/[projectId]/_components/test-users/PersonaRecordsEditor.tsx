@@ -33,7 +33,10 @@ import {
   TableSeedRecord,
   generateRecordId,
 } from "./types";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { useTestUsersStore } from "./useTestUsersStore";
 import { seedTestUsers } from "@/lib/services/databaseService";
 import { toast } from "sonner";
@@ -135,7 +138,7 @@ function parseCommentedJson(text: string): Record<string, string | number | bool
 }
 
 export function PersonaRecordsEditor({ persona, className }: PersonaRecordsEditorProps) {
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allNodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const updatePersona = useTestUsersStore((s) => s.updatePersona);
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);

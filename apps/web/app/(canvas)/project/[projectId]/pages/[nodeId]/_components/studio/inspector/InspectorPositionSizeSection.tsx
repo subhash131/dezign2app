@@ -9,7 +9,7 @@ import {
   type StudioPositionMode,
   type StudioSizingMode,
 } from "@workspace/canvas";
-import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import { Lock } from "lucide-react";
 import { InspectorSelect, type InspectorSelectOption } from "./InspectorSelect";

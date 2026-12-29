@@ -91,12 +91,14 @@ export const createNodeSlice = (
 
   focusNodeOnCanvas: (nodeId) => {
     const state = get();
-    const target = state.nodes.find((n) => n.id === nodeId);
+    const target =
+      state.nodes.find((n) => n.id === nodeId) ??
+      state.schemaNodes.find((n) => n.id === nodeId);
     if (!target) return;
 
     const targetView: BackendCanvasView = isSchemaNodeType(target.type)
       ? "schema"
-      : "graph";
+      : "architecture";
 
     const updatedNodes = state.nodes.map((n) => {
       const shouldSelect = n.id === target.id;
@@ -179,7 +181,7 @@ export const createNodeSlice = (
 
   addNode: (nodeWithoutIndex) => {
     const isSchema = isSchemaNodeType(nodeWithoutIndex.type);
-    get().pushHistorySnapshot(isSchema ? "schema" : "graph");
+    get().pushHistorySnapshot(isSchema ? "schema" : "architecture");
 
     const prepared = prepareNodeForAddition(nodeWithoutIndex, get());
     set({
@@ -233,7 +235,7 @@ export const createNodeSlice = (
   },
 
   addLangGraphStepNode: (parentId, position, name, stepType) => {
-    get().pushHistorySnapshot("graph");
+    get().pushHistorySnapshot("architecture");
     const { nextNodes, nextPendingNodes } = createLangGraphStepNode(
       parentId,
       position,
@@ -248,11 +250,15 @@ export const createNodeSlice = (
   },
 
   updateNode: (id, changes) => {
-    const updatedNode = get().nodes.find((n) => n.id === id);
+    const inNodes = get().nodes.some((n) => n.id === id);
+    const inSchemaNodes = !inNodes && get().schemaNodes.some((n) => n.id === id);
+    const updatedNode = inNodes
+      ? get().nodes.find((n) => n.id === id)
+      : get().schemaNodes.find((n) => n.id === id);
     if (!updatedNode) return;
 
     const isSchema = isSchemaNodeType(updatedNode.type);
-    get().pushHistorySnapshot(isSchema ? "schema" : "graph");
+    get().pushHistorySnapshot(isSchema ? "schema" : "architecture");
 
     let effectiveChanges = changes;
 
@@ -324,7 +330,13 @@ export const createNodeSlice = (
     }
 
     // 1. Sync entity table rename references across referencing columns, db_ref nodes, and state_store nodes
-    const nodesBeforeSync = get().nodes;
+    const hasSchemaPool = get().schemaNodes.length > 0;
+    const schemaNodeIdSet = new Set(
+      hasSchemaPool ? get().schemaNodes.map((n) => n.id) : [],
+    );
+    const nodesBeforeSync = hasSchemaPool
+      ? [...get().nodes, ...get().schemaNodes]
+      : get().nodes;
     const currentNodes = syncEntityRenameReferences(
       nodesBeforeSync,
       id,
@@ -332,7 +344,7 @@ export const createNodeSlice = (
       effectiveChanges,
     );
 
-    let nextNodes = currentNodes.map((n) => {
+    let nextAllNodes = currentNodes.map((n) => {
       if (n.id === id) {
         return { ...n, ...effectiveChanges };
       }
@@ -343,8 +355,19 @@ export const createNodeSlice = (
       return n;
     });
 
-    const updated = nextNodes.find((n) => n.id === id);
+    const updated = nextAllNodes.find((n) => n.id === id);
     if (!updated) return;
+
+    let nextNodes = hasSchemaPool
+      ? nextAllNodes.filter((n) => !schemaNodeIdSet.has(n.id))
+      : nextAllNodes;
+    let nextSchemaNodes = hasSchemaPool
+      ? nextAllNodes.filter((n) => schemaNodeIdSet.has(n.id))
+      : get().schemaNodes;
+    const schemaNodesChanged =
+      hasSchemaPool &&
+      (inSchemaNodes ||
+        nextSchemaNodes.some((n, idx) => n !== get().schemaNodes[idx]));
 
     // 2. Synchronize dropdown updates to canvas edges
     const edgeSync = syncNodeDropdownEdges(
@@ -352,11 +375,12 @@ export const createNodeSlice = (
       updatedNode,
       effectiveChanges,
       get().edges,
-      nextNodes,
+      nextAllNodes,
     );
 
     const update: Partial<BackendCanvasState> = {
       nodes: nextNodes,
+      ...(schemaNodesChanged ? { schemaNodes: nextSchemaNodes } : {}),
       pendingNodeUpserts: [
         ...get().pendingNodeUpserts,
         updated,
@@ -477,13 +501,16 @@ export const createNodeSlice = (
         ("tableName" in effectiveChanges.data &&
           effectiveChanges.data.tableName !== updatedNode.data?.tableName))
     ) {
-      const parentDb = nextNodes.find(
+      nextAllNodes = inSchemaNodes
+        ? [...nextNodes, ...nextSchemaNodes]
+        : nextNodes;
+      const parentDb = nextAllNodes.find(
         (n) => n.type === "database" && (n.id === updated.data?.databaseId || n.nodeId === updated.data?.databaseId),
       );
       const engine = normalizeDbEngine(
         parentDb?.data?.dbEngine || parentDb?.data?.provider || parentDb?.data?.dbType,
       );
-      const refreshedOps = getEntityDbOperations({ ...updated, data: { ...updated.data } }, nextNodes, engine);
+      const refreshedOps = getEntityDbOperations({ ...updated, data: { ...updated.data } }, nextAllNodes, engine);
       const refreshedEntity: BackendNode = {
         ...updated,
         data: {
@@ -491,9 +518,18 @@ export const createNodeSlice = (
           dbOperations: refreshedOps,
         },
       };
-      nextNodes = nextNodes.map((n) => (n.id === id ? refreshedEntity : n));
+      nextAllNodes = nextAllNodes.map((n) => (n.id === id ? refreshedEntity : n));
+      nextNodes = inSchemaNodes
+        ? nextAllNodes.filter((n) => !schemaNodeIdSet.has(n.id))
+        : nextAllNodes;
+      nextSchemaNodes = inSchemaNodes
+        ? nextAllNodes.filter((n) => schemaNodeIdSet.has(n.id))
+        : get().schemaNodes;
       update.nodes = nextNodes;
-      const syncedModifiedNodes = nextNodes.filter((n) => {
+      if (inSchemaNodes) {
+        update.schemaNodes = nextSchemaNodes;
+      }
+      const syncedModifiedNodes = nextAllNodes.filter((n) => {
         if (n.id === id) return false;
         const prev = nodesBeforeSync.find((pn) => pn.id === n.id);
         return prev !== n;
@@ -509,7 +545,7 @@ export const createNodeSlice = (
       const modifiedEndpoints: typeof currentEndpoints = [];
       const nextEndpoints = currentEndpoints.map((ep) => {
         if (!ep.pipelineSteps || ep.pipelineSteps.length === 0) return ep;
-        const resolvedSteps = resolvePipelineDbSteps(ep.pipelineSteps, nextNodes);
+        const resolvedSteps = resolvePipelineDbSteps(ep.pipelineSteps, nextAllNodes);
         if (
           resolvedSteps &&
           resolvedSteps.some((s, idx) => s !== ep.pipelineSteps![idx])
@@ -532,7 +568,7 @@ export const createNodeSlice = (
       let eventsChanged = false;
       const nextEvents = currentEvents.map((ev) => {
         if (!ev.pipelineSteps || ev.pipelineSteps.length === 0) return ev;
-        const resolvedSteps = resolvePipelineDbSteps(ev.pipelineSteps, nextNodes);
+        const resolvedSteps = resolvePipelineDbSteps(ev.pipelineSteps, nextAllNodes);
         if (
           resolvedSteps &&
           resolvedSteps.some((s, idx) => s !== ev.pipelineSteps![idx])

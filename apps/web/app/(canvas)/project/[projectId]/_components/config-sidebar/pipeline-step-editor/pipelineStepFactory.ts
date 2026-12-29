@@ -281,7 +281,7 @@ export function createDefaultStepDraft({
           { name: "success", type: "boolean", required: true },
           { name: "message", type: "string", required: true },
         ]
-      : (firstEntity?.data?.columns || []).map((c: any) => ({
+      : (firstEntity?.data?.columns || []).map((c) => ({
           name: c.name,
           type: c.type || "string",
           required: Boolean(c.isPrimaryKey || c.isNotNull),

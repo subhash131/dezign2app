@@ -27,20 +27,36 @@ export interface EventSlice {
   deleteEvent: (id: string) => void;
 }
 
+export type EventSliceStoreState = Pick<
+  BackendCanvasState,
+  | "events"
+  | "pendingEventUpserts"
+  | "pendingEventRemovals"
+  | "endpoints"
+  | "pendingEndpointUpserts"
+  | "nodes"
+  | "pendingNodeUpserts"
+  | "edges"
+  | "pendingEdgeUpserts"
+  | "pendingEdgeRemovals"
+  | "activeConfigItem"
+  | "pushHistorySnapshot"
+>;
+
 export const createEventSlice = (
   set: (
     partial:
-      | Partial<BackendCanvasState>
-      | ((state: BackendCanvasState) => Partial<BackendCanvasState>),
+      | Partial<EventSliceStoreState>
+      | ((state: EventSliceStoreState) => Partial<EventSliceStoreState>),
   ) => void,
-  get: () => BackendCanvasState,
+  get: () => EventSliceStoreState,
 ): EventSlice => ({
   events: [],
   pendingEventUpserts: [],
   pendingEventRemovals: [],
 
   addEvent: (nodeId, variant, event) => {
-    get().pushHistorySnapshot("graph");
+    get().pushHistorySnapshot("architecture");
     const sanitizedName = event.name ? sanitizeTopicName(event.name) : event.name;
     const newEvent = { ...event, name: sanitizedName, nodeId, variant };
     set({
@@ -50,7 +66,7 @@ export const createEventSlice = (
   },
 
   updateEvent: (id, changes) => {
-    get().pushHistorySnapshot("graph");
+    get().pushHistorySnapshot("architecture");
     const sanitizedChanges = { ...changes };
     if (typeof sanitizedChanges.name === "string") {
       sanitizedChanges.name = sanitizeTopicName(sanitizedChanges.name);
@@ -133,7 +149,7 @@ export const createEventSlice = (
   },
 
   deleteEvent: (id) => {
-    get().pushHistorySnapshot("graph");
+    get().pushHistorySnapshot("architecture");
     const event = get().events.find((e) => e.id === id);
     const active = get().activeConfigItem;
 

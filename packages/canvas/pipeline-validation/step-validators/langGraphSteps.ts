@@ -11,10 +11,11 @@ import {
   matchesDeclaredPath,
   parseStepAccessorToSource,
 } from "../endpointContract";
-import type {
-  ValidationEndpointLike,
-  ValidationNodeLike,
-  ValidationStepLike,
+import {
+  readValidationNodeData,
+  type ValidationEndpointLike,
+  type ValidationNodeLike,
+  type ValidationStepLike,
 } from "../types";
 
 /**
@@ -96,7 +97,8 @@ export function getLangGraphStepValidationIssues(
   }
 
   // 1. Session Thread ID (Checkpointer Memory)
-  const rawMemoryConfig = targetNode.data?.memoryConfig;
+  const targetData = readValidationNodeData(targetNode);
+  const rawMemoryConfig = targetData?.memoryConfig;
   const memoryConfig =
     rawMemoryConfig ?? { checkpointer: "memory", enabled: true };
   const hasMemory =
@@ -259,7 +261,7 @@ export function getLangGraphStepValidationIssues(
     });
   };
 
-  const inputChannels = targetNode.data?.inputChannels;
+  const inputChannels = targetData?.inputChannels;
   if (Array.isArray(inputChannels) && inputChannels.length > 0) {
     const requiredChannels = inputChannels.filter(
       (c: { required?: boolean; key?: string }) => c.required && c.key,

@@ -8,6 +8,8 @@ import { compilePostgresDatabase } from "../databases/postgres";
 import { compileMysqlDatabase } from "../databases/mysql";
 import { compileRawSqliteDatabase } from "../databases/sqlite/raw";
 import { cleanupDeletedNodesState, cleanupDeletedEdgesState } from "@/lib/stores/backendCanvas/stateCleanup";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import type { BackendCanvasState } from "@/lib/stores/backendCanvas/types";
 import { compileExpressV4Service } from "../services/express/v4";
 
 describe("compileServiceNode - Conversations route & typing audit", () => {
@@ -444,14 +446,39 @@ export async function handler(req: any, res: any) {
   });
 
   it("stateCleanup cleans up db_operation pipeline steps when database nodes or edges are removed", () => {
-    const mockState: any = {
+    const mockState: BackendCanvasState = {
+      ...useBackendCanvasStore.getState(),
       nodes: [
-        { id: "srv-1", type: "service", data: { label: "srv" } },
-        { id: "entity-1", type: "entity", data: { label: "conversations" } },
-        { id: "db-1", type: "database", data: { label: "main-db" } },
+        {
+          id: "srv-1",
+          type: "service",
+          position: { x: 0, y: 0 },
+          fractionalIndex: "a0",
+          data: { label: "srv" },
+        },
+        {
+          id: "entity-1",
+          type: "entity",
+          position: { x: 200, y: 0 },
+          fractionalIndex: "a1",
+          data: { label: "conversations" },
+        },
+        {
+          id: "db-1",
+          type: "database",
+          position: { x: 400, y: 0 },
+          fractionalIndex: "a2",
+          data: { label: "main-db" },
+        },
       ],
       edges: [
-        { id: "edge-1", source: "srv-1", target: "db-1" },
+        {
+          id: "edge-1",
+          type: "connection",
+          fractionalIndex: "a0",
+          source: "srv-1",
+          target: "db-1",
+        },
       ],
       endpoints: [
         {
@@ -478,23 +505,18 @@ export async function handler(req: any, res: any) {
         },
       ],
       events: [],
-      pendingNodeUpserts: [],
-      pendingEndpointUpserts: [],
-      pendingEventUpserts: [],
-      pendingEdgeUpserts: [],
-      pendingEventRemovals: [],
     };
 
     // 1. Test node deletion cleanup
     const nodeCleaned = cleanupDeletedNodesState(mockState, ["entity-1"]);
-    const epAfterNodeDelete = nodeCleaned.endpoints?.find((e: any) => e.id === "ep-1");
+    const epAfterNodeDelete = nodeCleaned.endpoints?.find((e) => e.id === "ep-1");
     expect(epAfterNodeDelete).toBeDefined();
     expect(epAfterNodeDelete?.pipelineSteps).toHaveLength(1);
     expect(epAfterNodeDelete?.pipelineSteps?.[0]?.type).toBe("custom_code");
 
     // 2. Test edge deletion cleanup
     const edgeCleaned = cleanupDeletedEdgesState(mockState, ["edge-1"]);
-    const epAfterEdgeDelete = edgeCleaned.endpoints?.find((e: any) => e.id === "ep-1");
+    const epAfterEdgeDelete = edgeCleaned.endpoints?.find((e) => e.id === "ep-1");
     expect(epAfterEdgeDelete).toBeDefined();
     expect(epAfterEdgeDelete?.databaseNodeIds).toEqual([]);
     expect(epAfterEdgeDelete?.pipelineSteps).toHaveLength(1);

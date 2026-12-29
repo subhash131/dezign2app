@@ -6,6 +6,13 @@ import { isValidConnection } from "@workspace/canvas/validators";
 import { cleanupDeletedEdgesState, cleanupDeletedNodesState } from "../stateCleanup";
 import { BackendCanvasState } from "../types";
 
+function makeMockCanvasState(overrides: Partial<BackendCanvasState>): BackendCanvasState {
+  return {
+    ...useBackendCanvasStore.getState(),
+    ...overrides,
+  };
+}
+
 describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
   describe("classifyHandle and isValidConnection taxonomy", () => {
     it("correctly classifies store and section handles", () => {
@@ -200,7 +207,7 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
 
   describe("stateCleanup edge and node deletion handlers", () => {
     it("cleans up section state object when state subscription edge is removed", () => {
-      const mockState: BackendCanvasState = {
+      const mockState = makeMockCanvasState({
         nodes: [
           {
             id: "page-1",
@@ -212,9 +219,10 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
                 {
                   id: "sec-1",
                   name: "Main",
+                  actions: [],
                   stateObjects: [
-                    { id: "st-chats", name: "chats", storeId: "store-1", fieldId: "f1" },
-                    { id: "st-other", name: "other" },
+                    { id: "st-chats", name: "chats", type: "string", storeId: "store-1", fieldId: "f1" },
+                    { id: "st-other", name: "other", type: "string" },
                   ],
                 },
               ],
@@ -230,20 +238,11 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
             sourceHandle: "store-field-out-f1",
             targetHandle: "section-state-in-sec-1-st-chats",
             type: "connection",
+            fractionalIndex: "e0",
             data: { isStateSubscription: true },
           },
         ],
-        endpoints: [],
-        events: [],
-        pendingNodeUpserts: [],
-        pendingNodeRemovals: [],
-        pendingEdgeUpserts: [],
-        pendingEdgeRemovals: [],
-        pendingEndpointUpserts: [],
-        pendingEndpointRemovals: [],
-        pendingEventUpserts: [],
-        pendingEventRemovals: [],
-      } as unknown as BackendCanvasState;
+      });
 
       const result = cleanupDeletedEdgesState(mockState, ["edge-state-sub"]);
 
@@ -256,13 +255,14 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
     });
 
     it("resets custom type to any[] when type reference edge is removed", () => {
-      const mockState: BackendCanvasState = {
+      const mockState = makeMockCanvasState({
         nodes: [
           {
             id: "store-1",
             type: "state_store",
             position: { x: 0, y: 0 },
             data: {
+              label: "Store",
               fields: [{ id: "f1", name: "chats", type: "Chat[]", isArray: true }],
             },
             fractionalIndex: "a0",
@@ -276,20 +276,11 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
             sourceHandle: "type-out-t1",
             targetHandle: "store-field-in-f1",
             type: "type-reference",
+            fractionalIndex: "e0",
             data: { isTypeReference: true },
           },
         ],
-        endpoints: [],
-        events: [],
-        pendingNodeUpserts: [],
-        pendingNodeRemovals: [],
-        pendingEdgeUpserts: [],
-        pendingEdgeRemovals: [],
-        pendingEndpointUpserts: [],
-        pendingEndpointRemovals: [],
-        pendingEventUpserts: [],
-        pendingEventRemovals: [],
-      } as unknown as BackendCanvasState;
+      });
 
       const result = cleanupDeletedEdgesState(mockState, ["edge-type-ref"]);
 
@@ -299,7 +290,7 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
     });
 
     it("removes section stateObjects referencing a deleted state_store node", () => {
-      const mockState: BackendCanvasState = {
+      const mockState = makeMockCanvasState({
         nodes: [
           {
             id: "store-1",
@@ -317,9 +308,11 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
               sections: [
                 {
                   id: "sec-1",
+                  name: "Main",
+                  actions: [],
                   stateObjects: [
-                    { id: "st-chats", storeId: "store-1" },
-                    { id: "st-local", storeId: "store-local" },
+                    { id: "st-chats", name: "chats", type: "string", storeId: "store-1" },
+                    { id: "st-local", name: "local", type: "string", storeId: "store-local" },
                   ],
                 },
               ],
@@ -327,20 +320,7 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
             fractionalIndex: "a1",
           },
         ],
-        edges: [],
-        endpoints: [],
-        events: [],
-        identityProviders: [],
-        pendingNodeUpserts: [],
-        pendingNodeRemovals: [],
-        pendingEdgeUpserts: [],
-        pendingEdgeRemovals: [],
-        pendingEndpointUpserts: [],
-        pendingEndpointRemovals: [],
-        pendingEventUpserts: [],
-        pendingEventRemovals: [],
-        pendingIdentityProviderRemovals: [],
-      } as unknown as BackendCanvasState;
+      });
 
       const result = cleanupDeletedNodesState(mockState, ["store-1"]);
 
@@ -549,7 +529,7 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
     });
 
     it("cleans up storeActionBinding when action edge to state_store is removed", () => {
-      const mockState: BackendCanvasState = {
+      const mockState = makeMockCanvasState({
         nodes: [
           {
             id: "store-cart",
@@ -563,13 +543,17 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
             type: "webPage",
             position: { x: 400, y: 0 },
             data: {
+              label: "/shop",
               sections: [
                 {
                   id: "sec-1",
+                  name: "Main",
                   actions: [
                     {
                       id: "act-buy",
                       name: "BuyNow",
+                      event: "click",
+                      actionSteps: [],
                       storeActionBinding: {
                         storeNodeId: "store-cart",
                         storeName: "CartStore",
@@ -591,19 +575,10 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
             sourceHandle: "mutate-out",
             targetHandle: "event-in-act-buy",
             type: "connection",
+            fractionalIndex: "e0",
           },
         ],
-        endpoints: [],
-        events: [],
-        pendingNodeUpserts: [],
-        pendingNodeRemovals: [],
-        pendingEdgeUpserts: [],
-        pendingEdgeRemovals: [],
-        pendingEndpointUpserts: [],
-        pendingEndpointRemovals: [],
-        pendingEventUpserts: [],
-        pendingEventRemovals: [],
-      } as unknown as BackendCanvasState;
+      });
 
       const result = cleanupDeletedEdgesState(mockState, ["edge-act-store"]);
 
@@ -684,9 +659,7 @@ describe("StateStore <-> WebPage & TypesNode Connection and Cleanup", () => {
       expect(createdEdge?.data?.isStateSubscription).toBe(true);
 
       const cleaned = cleanupDeletedEdgesState(
-        {
-          ...useBackendCanvasStore.getState(),
-        } as unknown as BackendCanvasState,
+        useBackendCanvasStore.getState(),
         [createdEdge!.id],
       );
       expect(cleaned.edges).toHaveLength(0);

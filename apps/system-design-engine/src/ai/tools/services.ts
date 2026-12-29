@@ -282,6 +282,24 @@ function isReturnLikeStep(s: {
   );
 }
 
+function toNormalizedBranchSteps(
+  rawSteps: Record<string, unknown>[] | undefined,
+  existingSteps: PipelineStepLike[],
+  nodes: readonly NodeLike[],
+  edges: readonly EdgeLike[],
+  endpointId?: string,
+): PipelineStepLike[] | undefined {
+  if (!Array.isArray(rawSteps)) return undefined;
+  const parsedSteps: Array<z.infer<typeof pipelineStepToolSchema>> = [];
+  for (const item of rawSteps) {
+    const parsed = pipelineStepToolSchema.safeParse(item);
+    if (parsed.success) {
+      parsedSteps.push(parsed.data);
+    }
+  }
+  return buildNormalizedPipelineSteps(parsedSteps, existingSteps, nodes, edges, endpointId);
+}
+
 function buildNormalizedPipelineSteps(
   inputSteps: Array<z.infer<typeof pipelineStepToolSchema>>,
   existingSteps: PipelineStepLike[],
@@ -296,8 +314,21 @@ function buildNormalizedPipelineSteps(
         : "return_response"
       : s.type;
 
+    const {
+      thenSteps,
+      elseSteps,
+      trySteps,
+      catchSteps,
+      cacheMissSteps,
+      switchDefault,
+      loopBody,
+      switchCases,
+      parallelBranches,
+      ...restStep
+    } = s;
+
     const normalizedBase: PipelineStepLike = {
-      ...s,
+      ...restStep,
       type: recoveredType,
       name:
         s.name?.trim() ||
@@ -306,6 +337,55 @@ function buildNormalizedPipelineSteps(
         recoveredType,
       enabled: s.enabled ?? true,
       inputBindings: s.inputBindings || [],
+      ...(thenSteps
+        ? { thenSteps: toNormalizedBranchSteps(thenSteps, existingSteps, nodes, edges, endpointId) }
+        : {}),
+      ...(elseSteps
+        ? { elseSteps: toNormalizedBranchSteps(elseSteps, existingSteps, nodes, edges, endpointId) }
+        : {}),
+      ...(trySteps
+        ? { trySteps: toNormalizedBranchSteps(trySteps, existingSteps, nodes, edges, endpointId) }
+        : {}),
+      ...(catchSteps
+        ? { catchSteps: toNormalizedBranchSteps(catchSteps, existingSteps, nodes, edges, endpointId) }
+        : {}),
+      ...(cacheMissSteps
+        ? { cacheMissSteps: toNormalizedBranchSteps(cacheMissSteps, existingSteps, nodes, edges, endpointId) }
+        : {}),
+      ...(switchDefault
+        ? { switchDefault: toNormalizedBranchSteps(switchDefault, existingSteps, nodes, edges, endpointId) }
+        : {}),
+      ...(loopBody
+        ? { loopBody: toNormalizedBranchSteps(loopBody, existingSteps, nodes, edges, endpointId) }
+        : {}),
+      ...(Array.isArray(switchCases)
+        ? {
+            switchCases: switchCases.map((c) => ({
+              ...c,
+              steps: toNormalizedBranchSteps(
+                Array.isArray(c.steps) ? (c.steps as Record<string, unknown>[]) : undefined,
+                existingSteps,
+                nodes,
+                edges,
+                endpointId,
+              ),
+            })),
+          }
+        : {}),
+      ...(Array.isArray(parallelBranches)
+        ? {
+            parallelBranches: parallelBranches.map((b) => ({
+              ...b,
+              steps: toNormalizedBranchSteps(
+                Array.isArray(b.steps) ? (b.steps as Record<string, unknown>[]) : undefined,
+                existingSteps,
+                nodes,
+                edges,
+                endpointId,
+              ),
+            })),
+          }
+        : {}),
     };
 
     if (recoveredType === "db_operation" && !normalizedBase.dbRefNodeId) {

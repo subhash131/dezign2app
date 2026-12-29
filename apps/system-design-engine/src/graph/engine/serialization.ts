@@ -4,6 +4,7 @@ import type {
   GraphNode,
   NodeId,
   EndpointSummary,
+  RawEndpointRecord,
   TestCaseSummary,
 } from "@workspace/canvas";
 import {
@@ -51,10 +52,9 @@ export function serializeSubgraph(
     if (!list) endpointsByNodeId.set(ep.nodeId, (list = []));
     list.push(ep);
   }
-  const rawEndpointByKey = new Map<string, Record<string, unknown>>();
+  const rawEndpointByKey = new Map<string, RawEndpointRecord>();
   for (const rawEp of elements?.endpoints ?? []) {
-    const rec = rawEp as unknown as Record<string, unknown>;
-    rawEndpointByKey.set(`${String(rec.nodeId || "")}:${String(rec.id || "")}`, rec);
+    rawEndpointByKey.set(`${rawEp.nodeId}:${rawEp.id}`, rawEp);
   }
   const testCasesByNodeId = new Map<string, TestCaseSummary[]>();
   for (const tc of testCases) {

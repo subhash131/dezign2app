@@ -39,7 +39,8 @@ describe("PaywallModal", () => {
       refresh: vi.fn(),
       replace: vi.fn(),
       prefetch: vi.fn(),
-    } as any);
+      bfcacheId: "test-bfcache-id",
+    });
     vi.mocked(usePathname).mockReturnValue("/project/123"); // required route by default
   });
 

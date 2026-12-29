@@ -6,7 +6,7 @@ import {
   estimateStoreTargetHandleY,
   findMajorWebPagesForStore,
   resolveStateStoreZoneGroups,
-} from "../../backend-nodes/graph-nodes/nodes/frontend/useStateStoreHandLayout";
+} from "../../backend-nodes/architecture-nodes/nodes/frontend/useStateStoreHandLayout";
 
 export interface HangingStateStoreLayoutParams {
   nodes: LayoutNode[];

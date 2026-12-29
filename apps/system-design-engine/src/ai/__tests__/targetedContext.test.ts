@@ -12,14 +12,14 @@ const { mockQuery } = vi.hoisted(() => ({
   mockQuery: vi.fn(),
 }));
 
-vi.mock("../utils", async (importOriginal) => {
-  const orig = await importOriginal<typeof import("../utils")>();
-  return {
-    ...orig,
-    getConvexClient: () =>
-      ({ query: mockQuery }) as unknown as ReturnType<typeof orig.getConvexClient>,
-  };
-});
+vi.mock("convex/browser", () => ({
+  ConvexHttpClient: class {
+    setAuth(_token: string) {}
+    query(ref: unknown, args: Record<string, unknown>) {
+      return mockQuery(ref, args);
+    }
+  },
+}));
 
 describe("Targeted context references in system-design-engine", () => {
   const sampleRefs: CanvasContextReference[] = [

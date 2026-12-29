@@ -21,9 +21,25 @@ export interface ParamFieldLike {
   description?: string;
 }
 
+export interface SwitchCaseLike<TStep = PipelineStepLike> {
+  id?: string;
+  value?: string | number | boolean;
+  label?: string;
+  steps?: TStep[];
+  [key: string]: unknown;
+}
+
+export interface ParallelBranchLike<TStep = PipelineStepLike> {
+  id?: string;
+  label?: string;
+  steps?: TStep[];
+  [key: string]: unknown;
+}
+
 export interface PipelineStepLike {
   id?: string;
   name: string;
+  label?: string;
   type: string;
   description?: string;
   enabled?: boolean;
@@ -31,14 +47,61 @@ export interface PipelineStepLike {
   databaseId?: string;
   tableNodeId?: string;
   dbRefNodeId?: string;
+  serviceId?: string;
+  endpointId?: string;
+  externalNodeId?: string;
+  externalEndpointId?: string;
+  emailNodeId?: string;
+  emailTemplateId?: string;
+  paymentsNodeId?: string;
+  storageNodeId?: string;
+  bucketId?: string;
+  brokerNodeId?: string;
+  messagingResourceId?: string;
+  websocketNodeId?: string;
+  websocketResourceId?: string;
+  webrtcNodeId?: string;
+  webrtcResourceId?: string;
+  transformerNodeId?: string;
+  transformerRefNodeId?: string;
+  transformerName?: string;
+  transformerRef?: string;
+  langGraphTargetNodeId?: string;
+  pushProtocol?: "sse" | "websocket";
+  systemPrompt?: string;
+  llmConfig?: {
+    enabled?: boolean;
+    provider?: string;
+    model?: string;
+    temperature?: number;
+  };
+  clientDeliveryTargetWebAppId?: string;
+  clientDeliveryTargetPageId?: string;
+  clientDeliveryPageRefNodeId?: string;
+  clientDeliveryTargetServerId?: string;
+  clientDeliveryTargetEndpointId?: string;
   operationId?: string;
   functionRef?: {
     name?: string;
     importPath?: string;
+    path?: string;
     signature?: string;
+    isGlobal?: boolean;
+    inputSchema?: ParamFieldLike[];
+    returnSchema?: ParamFieldLike[];
+    returnType?: string;
     returnIsArray?: boolean;
   };
   inputBindings?: StepInputBindingLike[];
+  thenSteps?: PipelineStepLike[];
+  elseSteps?: PipelineStepLike[];
+  trySteps?: PipelineStepLike[];
+  catchSteps?: PipelineStepLike[];
+  cacheMissSteps?: PipelineStepLike[];
+  switchCases?: SwitchCaseLike<PipelineStepLike>[];
+  switchDefault?: PipelineStepLike[];
+  parallelBranches?: ParallelBranchLike<PipelineStepLike>[];
+  loopBody?: PipelineStepLike[];
   [key: string]: unknown;
 }
 

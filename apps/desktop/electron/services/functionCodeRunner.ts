@@ -84,12 +84,16 @@ function transpileFallback(code: string, fnName?: string): string {
   return js;
 }
 
+export interface SandboxDbLike {
+  prepare?: (sql: string) => unknown;
+}
+
 export interface ExecuteFunctionCodeOptions {
   code: string;
   name?: string;
   params?: { name: string; type?: string; required?: boolean }[];
   args?: Record<string, unknown>;
-  db?: any;
+  db?: SandboxDbLike | object | null;
   tableName?: string;
   safeTable?: string;
   timeoutMs?: number;
@@ -190,15 +194,22 @@ export async function executeFunctionCode(
 
   // Setup prepared statement helpers if SQLite db is available
   const preparedStmts: Record<string, unknown> = {};
-  if (db && typeof db.prepare === "function") {
+  const dbWithPrepare =
+    db &&
+    typeof db === "object" &&
+    "prepare" in db &&
+    typeof (db as SandboxDbLike).prepare === "function"
+      ? (db as { prepare: (sql: string) => unknown })
+      : null;
+  if (dbWithPrepare) {
     try {
-      preparedStmts.stmtFindAll = db.prepare(`SELECT * FROM ${safeTable} LIMIT ? OFFSET ?`);
+      preparedStmts.stmtFindAll = dbWithPrepare.prepare(`SELECT * FROM ${safeTable} LIMIT ? OFFSET ?`);
     } catch {}
     try {
-      preparedStmts.stmtFindById = db.prepare(`SELECT * FROM ${safeTable} WHERE id = ? LIMIT 1`);
+      preparedStmts.stmtFindById = dbWithPrepare.prepare(`SELECT * FROM ${safeTable} WHERE id = ? LIMIT 1`);
     } catch {}
     try {
-      preparedStmts.stmtDelete = db.prepare(`DELETE FROM ${safeTable} WHERE id = ?`);
+      preparedStmts.stmtDelete = dbWithPrepare.prepare(`DELETE FROM ${safeTable} WHERE id = ?`);
     } catch {}
   }
 

@@ -7,6 +7,20 @@ import { cleanupDeletedEdgesState } from "@/lib/stores/backendCanvas/stateCleanu
 import { BackendEdge, BackendNode } from "@/types/canvas";
 import { Endpoint } from "@workspace/canvas/types";
 import { BackendCanvasState } from "@/lib/stores/backendCanvas/types";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import type {
+  CanvasStoreGet,
+  CanvasStoreSet,
+} from "@/lib/stores/backendCanvas/edge/types";
+
+function makeMockCanvasState(
+  overrides: Partial<BackendCanvasState>,
+): BackendCanvasState {
+  return {
+    ...useBackendCanvasStore.getState(),
+    ...overrides,
+  };
+}
 
 describe("websocket_emit step compilation & canvas sync", () => {
   const wsNode: BackendNode = {
@@ -252,7 +266,7 @@ describe("websocket_emit step compilation & canvas sync", () => {
       targetHandle: "ws-client-emit-in-cem-send",
     };
 
-    const wpState = {
+    const wpState: BackendCanvasState = makeMockCanvasState({
       nodes: [webPageNode, wsNode],
       edges: [edge],
       endpoints: [],
@@ -261,15 +275,15 @@ describe("websocket_emit step compilation & canvas sync", () => {
       updateNode: (nodeId: string, patch: Partial<BackendNode>) => {
         wpState.nodes = wpState.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n));
       },
-    };
-    const set = vi.fn((updater: unknown) => {
+    });
+    const set: CanvasStoreSet = vi.fn((updater) => {
       const next = typeof updater === "function" ? updater(wpState) : updater;
       Object.assign(wpState, next);
     });
-    const get = vi.fn(() => wpState as never);
+    const get: CanvasStoreGet = vi.fn(() => wpState);
 
     const handled = handleWebPageActionConnect({
-      set: set as never,
+      set,
       get,
       connection: {
         source: "page-1",
@@ -291,18 +305,12 @@ describe("websocket_emit step compilation & canvas sync", () => {
 
     // Delete WebPage -> WebSocket edge cleanly removes websocket_emit step
     const cleanedWp = cleanupDeletedEdgesState(
-      {
+      makeMockCanvasState({
         nodes: wpState.nodes,
         edges: [edge],
         endpoints: [],
         events: [],
-        pendingNodeUpserts: [],
-        pendingEndpointUpserts: [],
-        pendingEventUpserts: [],
-        pendingEdgeUpserts: [],
-        pendingEdgeRemovals: [],
-        pendingEventRemovals: [],
-      } as unknown as BackendCanvasState,
+      }),
       ["edge-wp-ws"],
     );
     const afterDeletePage = cleanedWp.nodes?.find((n) => n.id === "page-1");
@@ -350,18 +358,12 @@ describe("websocket_emit step compilation & canvas sync", () => {
       ],
     };
     const cleanedSvc = cleanupDeletedEdgesState(
-      {
+      makeMockCanvasState({
         nodes: [serviceNode, wsNode],
         edges: [svcEdge],
         endpoints: [svcEp],
         events: [],
-        pendingNodeUpserts: [],
-        pendingEndpointUpserts: [],
-        pendingEventUpserts: [],
-        pendingEdgeUpserts: [],
-        pendingEdgeRemovals: [],
-        pendingEventRemovals: [],
-      } as unknown as BackendCanvasState,
+      }),
       ["edge-svc-ws"],
     );
     const remainingSteps = cleanedSvc.endpoints?.[0]?.pipelineSteps || [];
@@ -395,18 +397,12 @@ describe("websocket_emit step compilation & canvas sync", () => {
       targetHandle: "ws-emit-in-em-server-msg",
     };
     const cleanedLeft = cleanupDeletedEdgesState(
-      {
+      makeMockCanvasState({
         nodes: [serviceNode, wsNode],
         edges: [svcLeftEdge],
         endpoints: [epFirst, { ...svcEp, id: "ep-2" }],
         events: [],
-        pendingNodeUpserts: [],
-        pendingEndpointUpserts: [],
-        pendingEventUpserts: [],
-        pendingEdgeUpserts: [],
-        pendingEdgeRemovals: [],
-        pendingEventRemovals: [],
-      } as unknown as BackendCanvasState,
+      }),
       ["edge-svc-ws-left"],
     );
     expect(cleanedLeft.endpoints?.[0]?.pipelineSteps?.map((s) => s.id)).toEqual(["step-keep"]);

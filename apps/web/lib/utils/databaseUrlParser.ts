@@ -53,7 +53,7 @@ export function parsePostgresConnectionString(input: string): ParsedPostgresConn
   }
 
   const urlToParse = directUrl || pooledUrl;
-  let parsed: any;
+  let parsed: ParsedPostgresConnection["parsed"];
   let provider: DbProviderId | undefined;
 
   if (urlToParse) {

@@ -1,20 +1,29 @@
-import { v, ConvexError } from "convex/values";
-import { mutation } from "../_generated/server";
+import { v, ConvexError, type ObjectType } from "convex/values";
+import { mutation, type MutationCtx } from "../_generated/server";
 import { backendNodeDataValidator } from "../schema/canvasValidators";
 import { log } from "../logger";
 import { assertActiveSubscriptionForProject } from "../auth_guards";
 import { bumpCanvasRevision } from "./snapshotHelpers";
+import {
+  findCanvasNode,
+  getNodeTableForType,
+  listConnectedCanvasEdges,
+  toSchemaNodeData,
+} from "./tableRouting";
 
-export const upsertBackendNode = mutation({
-  args: {
-    projectId: v.id("projects"),
-    nodeId: v.string(),
-    type: v.string(),
-    position: v.object({ x: v.number(), y: v.number() }),
-    data: backendNodeDataValidator,
-    fractionalIndex: v.string(),
-  },
-  async handler(ctx, args) {
+const upsertBackendNodeArgs = {
+  projectId: v.id("projects"),
+  nodeId: v.string(),
+  type: v.string(),
+  position: v.object({ x: v.number(), y: v.number() }),
+  data: backendNodeDataValidator,
+  fractionalIndex: v.string(),
+};
+
+export async function upsertBackendNodeHandler(
+  ctx: MutationCtx,
+  args: ObjectType<typeof upsertBackendNodeArgs>,
+) {
     const labelToLog =
       "label" in args.data && typeof args.data.label === "string"
         ? args.data.label
@@ -41,10 +50,20 @@ export const upsertBackendNode = mutation({
       typeof args.data.label === "string" &&
       args.data.label.trim() !== ""
     ) {
-      const allNodes = await ctx.db
-        .query("canvas_backend_nodes")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect();
+      const targetTable = getNodeTableForType(args.type);
+      const [schemaNodes, archNodes] = await Promise.all([
+        ctx.db
+          .query("canvas_schema_nodes")
+          .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+          .collect(),
+        ctx.db
+          .query("canvas_architecture_nodes")
+          .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+          .collect(),
+      ]);
+      const allNodes = targetTable === "canvas_schema_nodes"
+        ? [...schemaNodes, ...archNodes]
+        : [...archNodes, ...schemaNodes];
 
       const label = args.data.label.trim();
       const isWebPage = args.type === "webPage";
@@ -89,118 +108,181 @@ export const upsertBackendNode = mutation({
       }
     }
 
-    const existing = await ctx.db
-      .query("canvas_backend_nodes")
-      .withIndex("by_project_node", (q) =>
-        q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
-      )
-      .unique();
+    const targetTable = getNodeTableForType(args.type);
 
-    if (existing) {
-      log(`[upsertBackendNode] Patching existing node ${args.nodeId} (${args.type}) in project ${args.projectId}`);
-      await ctx.db.patch(existing._id, {
-        type: args.type,
-        position: args.position,
-        data: args.data,
-        fractionalIndex: args.fractionalIndex,
-      });
+    if (targetTable === "canvas_schema_nodes") {
+      const existing = await ctx.db
+        .query("canvas_schema_nodes")
+        .withIndex("by_project_node", (q) =>
+          q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+        )
+        .unique();
+      const schemaData = toSchemaNodeData(args.type, args.data);
+
+      if (existing) {
+        log(`[upsertBackendNode] Patching existing schema node ${args.nodeId} (${args.type}) in project ${args.projectId}`);
+        await ctx.db.patch(existing._id, {
+          type: args.type,
+          position: args.position,
+          data: schemaData,
+          fractionalIndex: args.fractionalIndex,
+        });
+      } else {
+        log(`[upsertBackendNode] Inserting new schema node ${args.nodeId} (${args.type}) in project ${args.projectId}`);
+        await ctx.db.insert("canvas_schema_nodes", {
+          projectId: args.projectId,
+          nodeId: args.nodeId,
+          type: args.type,
+          position: args.position,
+          data: schemaData,
+          fractionalIndex: args.fractionalIndex,
+        });
+      }
     } else {
-      log(`[upsertBackendNode] Inserting new node ${args.nodeId} (${args.type}) in project ${args.projectId}`);
-      await ctx.db.insert("canvas_backend_nodes", {
-        projectId: args.projectId,
-        nodeId: args.nodeId,
-        type: args.type,
-        position: args.position,
-        data: args.data,
-        fractionalIndex: args.fractionalIndex,
-      });
+      const existing = await ctx.db
+        .query("canvas_architecture_nodes")
+        .withIndex("by_project_node", (q) =>
+          q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+        )
+        .unique();
+
+      if (existing) {
+        log(`[upsertBackendNode] Patching existing architecture node ${args.nodeId} (${args.type}) in project ${args.projectId}`);
+        await ctx.db.patch(existing._id, {
+          type: args.type,
+          position: args.position,
+          data: args.data,
+          fractionalIndex: args.fractionalIndex,
+        });
+      } else {
+        log(`[upsertBackendNode] Inserting new architecture node ${args.nodeId} (${args.type}) in project ${args.projectId}`);
+        await ctx.db.insert("canvas_architecture_nodes", {
+          projectId: args.projectId,
+          nodeId: args.nodeId,
+          type: args.type,
+          position: args.position,
+          data: args.data,
+          fractionalIndex: args.fractionalIndex,
+        });
+      }
     }
 
     // Trigger background sync to System Design Engine
     // TODO: ctx.scheduler.runAfter(0, internal.sync.triggerWebhook, { projectId: args.projectId });
     await bumpCanvasRevision(ctx, args.projectId);
-  },
+}
+
+export const upsertBackendNode = mutation({
+  args: upsertBackendNodeArgs,
+  handler: upsertBackendNodeHandler,
 });
 
-export const removeBackendNode = mutation({
-  args: { projectId: v.id("projects"), nodeId: v.string() },
-  async handler(ctx, args) {
+const removeBackendNodeArgs = {
+  projectId: v.id("projects"),
+  nodeId: v.string(),
+};
+
+export async function removeBackendNodeHandler(
+  ctx: MutationCtx,
+  args: ObjectType<typeof removeBackendNodeArgs>,
+) {
     log(`[removeBackendNode] Removing node ${args.nodeId} in project ${args.projectId}`);
     await assertActiveSubscriptionForProject(ctx, args.projectId);
 
-    const existing = await ctx.db
-      .query("canvas_backend_nodes")
-      .withIndex("by_project_node", (q) =>
-        q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
-      )
-      .unique();
+    const found = await findCanvasNode(ctx, args.projectId, args.nodeId);
 
-    if (existing) {
-      log(`[removeBackendNode] Deleting node document ${existing._id}`);
-      await ctx.db.delete(existing._id);
+    if (found) {
+      log(`[removeBackendNode] Deleting node document ${found.doc._id} from ${found.table}`);
+      await ctx.db.delete(found.doc._id);
     }
 
-    // Also remove all edges connected to this node
-    const connectedEdges = await ctx.db
-      .query("canvas_backend_edges")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
+    // Remove all connected edges across both canvas_schema_edges and canvas_architecture_edges
+    const connectedEdges = await listConnectedCanvasEdges(
+      ctx,
+      args.projectId,
+      args.nodeId,
+    );
 
     let removedEdgeCount = 0;
     for (const edge of connectedEdges) {
-      if (edge.source === args.nodeId || edge.target === args.nodeId) {
-        await ctx.db.delete(edge._id);
-        removedEdgeCount++;
-      }
+      await ctx.db.delete(edge.doc._id);
+      removedEdgeCount++;
     }
     if (removedEdgeCount > 0) {
       log(`[removeBackendNode] Deleted ${removedEdgeCount} connected edges for node ${args.nodeId}`);
     }
 
-    // Also remove any transformer test cases belonging to this node
-    const transformerTestCases = await ctx.db
-      .query("canvas_backend_transformer_test_cases")
-      .withIndex("by_project_node", (q) =>
-        q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
-      )
-      .collect();
-    for (const tc of transformerTestCases) {
-      await ctx.db.delete(tc._id);
-    }
-
-    // Also remove any Webpage Studio UI document belonging to this node
-    const studioDoc = await ctx.db
-      .query("webpage_studio_documents")
-      .withIndex("by_project_node", (q) =>
-        q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
-      )
-      .unique();
-    if (studioDoc) {
-      await ctx.db.delete(studioDoc._id);
-    }
-
-    // Also remove any normalized WebPage sub-resources belonging to this node
-    const webpageTables = [
-      "canvas_webpage_sections",
-      "canvas_webpage_actions",
-      "canvas_webpage_component_bindings",
-      "canvas_webpage_hooks",
-      "canvas_webpage_realtime_connections",
-    ] as const;
-    for (const table of webpageTables) {
-      const rows = await ctx.db
-        .query(table)
+    if (!found || found.table === "canvas_architecture_nodes") {
+      // Also remove any transformer test cases belonging to this node
+      const transformerTestCases = await ctx.db
+        .query("canvas_backend_transformer_test_cases")
         .withIndex("by_project_node", (q) =>
           q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
         )
         .collect();
-      for (const row of rows) {
-        await ctx.db.delete(row._id);
+      for (const tc of transformerTestCases) {
+        await ctx.db.delete(tc._id);
+      }
+
+      // Also remove any Webpage Studio UI document belonging to this node
+      const studioDoc = await ctx.db
+        .query("webpage_studio_documents")
+        .withIndex("by_project_node", (q) =>
+          q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+        )
+        .unique();
+      if (studioDoc) {
+        await ctx.db.delete(studioDoc._id);
+      }
+
+      // Also remove any normalized WebPage sub-resources belonging to this node
+      const webpageTables = [
+        "canvas_webpage_sections",
+        "canvas_webpage_actions",
+        "canvas_webpage_component_bindings",
+        "canvas_webpage_hooks",
+        "canvas_webpage_realtime_connections",
+      ] as const;
+      for (const table of webpageTables) {
+        const rows = await ctx.db
+          .query(table)
+          .withIndex("by_project_node", (q) =>
+            q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+          )
+          .collect();
+        for (const row of rows) {
+          await ctx.db.delete(row._id);
+        }
+      }
+
+      // Also remove any normalized LangGraph Studio records belonging to this node
+      const langgraphNodeTables = [
+        "langgraph_graphs",
+        "langgraph_tools",
+        "langgraph_agents",
+        "langgraph_resources",
+        "canvas_backend_langgraph_steps",
+        "canvas_backend_langgraph_edges",
+      ] as const;
+      for (const table of langgraphNodeTables) {
+        const rows = await ctx.db
+          .query(table)
+          .withIndex("by_project_node", (q) =>
+            q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+          )
+          .collect();
+        for (const row of rows) {
+          await ctx.db.delete(row._id);
+        }
       }
     }
 
     await bumpCanvasRevision(ctx, args.projectId);
-  },
+}
+
+export const removeBackendNode = mutation({
+  args: removeBackendNodeArgs,
+  handler: removeBackendNodeHandler,
 });
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -244,24 +326,25 @@ export const patchNodeData = mutation({
     log(`[patchNodeData] Patching node ${args.nodeId} in project ${args.projectId}:`, args.patch);
     await assertActiveSubscriptionForProject(ctx, args.projectId);
 
-    const existing = await ctx.db
-      .query("canvas_backend_nodes")
-      .withIndex("by_project_node", (q) =>
-        q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
-      )
-      .unique();
+    const found = await findCanvasNode(ctx, args.projectId, args.nodeId);
 
-    if (!existing) {
+    if (!found) {
       throw new ConvexError(
         `Node ${args.nodeId} not found in project ${args.projectId}`,
       );
     }
 
     const mergedData = deepMergePlainObjects(
-      isPlainObject(existing.data) ? existing.data : {},
+      isPlainObject(found.doc.data) ? found.doc.data : {},
       isPlainObject(args.patch) ? args.patch : {},
     );
-    await ctx.db.patch(existing._id, { data: mergedData });
+    if (found.table === "canvas_schema_nodes") {
+      await ctx.db.patch(found.doc._id, {
+        data: toSchemaNodeData(found.doc.type, mergedData),
+      });
+    } else {
+      await ctx.db.patch(found.doc._id, { data: mergedData });
+    }
     await bumpCanvasRevision(ctx, args.projectId);
   },
 });

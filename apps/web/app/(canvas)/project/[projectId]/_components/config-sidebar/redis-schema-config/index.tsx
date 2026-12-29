@@ -1,6 +1,10 @@
 import React from "react";
 import { DatabaseZap } from "lucide-react";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+  selectCanvasNodeById,
+} from "@/lib/stores/backendCanvasStore";
 import {
   BackendNode,
   RedisDataStructure,
@@ -46,7 +50,7 @@ const RedisSchemaConfigContent: React.FC<{
   const setActiveConfigItem = useBackendCanvasStore(
     (s) => s.setActiveConfigItem,
   );
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allNodes = useBackendCanvasStore(getCombinedCanvasNodes);
 
   const data = node.data || {};
   const label = data.label || "Redis_Schema";
@@ -299,7 +303,7 @@ export const RedisSchemaConfig: React.FC<RedisSchemaConfigProps> = ({
   nodeId,
 }) => {
   const node = useBackendCanvasStore((s) =>
-    s.nodes.find((n) => n.id === nodeId),
+    selectCanvasNodeById(s, nodeId),
   );
 
   if (!node || (node.type !== "redis_schema" && node.type !== "entity")) {

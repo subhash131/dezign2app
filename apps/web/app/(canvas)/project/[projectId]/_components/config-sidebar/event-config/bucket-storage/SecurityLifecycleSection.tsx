@@ -7,7 +7,7 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { Key } from "lucide-react";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import { BucketStorageSectionProps } from "./types";
 
 export const SecurityLifecycleSection: React.FC<BucketStorageSectionProps> = ({

@@ -7,7 +7,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BackendNode } from "@/types/canvas";
 
 vi.mock("@xyflow/react", () => ({
-  Handle: ({ id, ...rest }: any) => (
+  Handle: ({ id, ...rest }: React.HTMLAttributes<HTMLDivElement> & { id?: string }) => (
     <div data-testid={`handle-${id}`} data-handle-id={id} {...rest} />
   ),
   Position: { Left: "left", Right: "right", Top: "top", Bottom: "bottom" },
@@ -18,29 +18,35 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@workspace/ui/components/select", () => ({
-  Select: ({ children, value }: any) => (
+  Select: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
     <div data-testid="mock-select" data-value={value}>
       {children}
     </div>
   ),
-  SelectTrigger: ({ children, disabled }: any) => (
+  SelectTrigger: ({
+    children,
+    disabled,
+  }: {
+    children?: React.ReactNode;
+    disabled?: boolean;
+  }) => (
     <button type="button" disabled={disabled}>
       {children}
     </button>
   ),
-  SelectValue: ({ placeholder }: any) => <span>{placeholder}</span>,
-  SelectContent: ({ children }: any) => <div>{children}</div>,
-  SelectItem: ({ children, value }: any) => (
+  SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>,
+  SelectContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  SelectItem: ({ children, value }: { children?: React.ReactNode; value?: string }) => (
     <div data-value={value}>{children}</div>
   ),
 }));
 
 vi.mock("@workspace/ui/components/popover", () => ({
-  Popover: ({ children }: any) => <div>{children}</div>,
-  PopoverTrigger: ({ children }: any) => <div>{children}</div>,
-  PopoverContent: ({ children }: any) => <div>{children}</div>,
-  PopoverHeader: ({ children }: any) => <div>{children}</div>,
-  PopoverTitle: ({ children }: any) => <div>{children}</div>,
+  Popover: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  PopoverTrigger: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  PopoverContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  PopoverHeader: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  PopoverTitle: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
 describe("EntityNode read-only protection for BetterAuth tables", () => {
@@ -78,20 +84,11 @@ describe("EntityNode read-only protection for BetterAuth tables", () => {
   });
 
   it("locks canonical BetterAuth entity against renaming, column edits, index edits, and deletion", () => {
-    const nodeProps = {
+    const nodeProps: NodeProps<BackendNode> = {
       id: userAuthEntity.id,
-      type: "entity",
       data: userAuthEntity.data,
       selected: false,
-      isConnectable: true,
-      zIndex: 1,
-      positionAbsoluteX: 0,
-      positionAbsoluteY: 0,
-      dragging: false,
-      deletable: true,
-      selectable: true,
-      draggable: true,
-    } as unknown as NodeProps<BackendNode>;
+    };
 
     const { container, queryByTitle, getByText } = render(
       <EntityNode {...nodeProps} />,
@@ -152,20 +149,11 @@ describe("EntityNode read-only protection for BetterAuth tables", () => {
       edges: [],
     });
 
-    const nodeProps = {
+    const nodeProps: NodeProps<BackendNode> = {
       id: checkpointEntity.id,
-      type: "entity",
       data: checkpointEntity.data,
       selected: false,
-      isConnectable: true,
-      zIndex: 1,
-      positionAbsoluteX: 0,
-      positionAbsoluteY: 0,
-      dragging: false,
-      deletable: true,
-      selectable: true,
-      draggable: true,
-    } as unknown as NodeProps<BackendNode>;
+    };
 
     const { container, queryByTitle, getByText } = render(
       <EntityNode {...nodeProps} />,

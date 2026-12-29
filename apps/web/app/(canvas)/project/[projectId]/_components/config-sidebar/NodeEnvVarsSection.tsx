@@ -26,7 +26,7 @@ import {
   LOCAL_ENV_CHANGED_EVENT,
 } from "@/lib/utils/localEnvSync";
 import { AlertCircle } from "lucide-react";
-import { getFallbackEnvVarValue } from "../backend-nodes/graph-nodes/nodes/ai-security/ExternalEnvVarsDrawer";
+import { getFallbackEnvVarValue } from "../backend-nodes/architecture-nodes/nodes/ai-security/ExternalEnvVarsDrawer";
 import { toast } from "sonner";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {

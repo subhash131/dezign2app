@@ -1,7 +1,7 @@
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { MutationCtx, mutation, query } from "../_generated/server";
-import { Id } from "../_generated/dataModel";
+import { Doc, Id } from "../_generated/dataModel";
 
 import {
   DEFAULT_START_NODE_KEY,
@@ -413,7 +413,7 @@ export const updateNodeConfig = mutation({
       });
     }
 
-    const patch: Record<string, unknown> = { updatedAt: Date.now() };
+    const patch: Partial<Doc<"workflow_nodes">> = { updatedAt: Date.now() };
     if (args.config !== undefined) patch.config = args.config;
     if (args.label !== undefined) patch.label = args.label;
     if (args.type !== undefined) patch.type = args.type;

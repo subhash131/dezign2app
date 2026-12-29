@@ -1,13 +1,13 @@
 import type {
   CanvasNodeData,
   StepNodeData,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/types";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/types";
 import {
   NODE_ID_END,
   LANGGRAPH_CANVAS_NODE_END,
   LANGGRAPH_CANVAS_NODE_AGENT_REF,
   LANGGRAPH_CANVAS_NODE_NODE_REF,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/constants";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 import type { CompileContext, NodeMeta, LLMMeta, ToolMeta } from "../types";
 import {
   toIdentifier,

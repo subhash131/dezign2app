@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
-import { performGraphLayout } from "../graphLayout";
+import { performArchitectureLayout } from "../architectureLayout";
 import { performLangGraphLayout } from "../langGraphLayout";
 import { performSchemaLayout } from "../schemaLayout";
 import type { LayoutNode, LayoutEdge, PositionNodeChange } from "../types";
 
 describe("Auto-layout filtering - only moved nodes emit position changes", () => {
-  it("performGraphLayout only emits changes for nodes whose position actually moved", () => {
+  it("performArchitectureLayout only emits changes for nodes whose position actually moved", () => {
     const nodes: LayoutNode[] = [
       { id: "node-1", type: "service", position: { x: 0, y: 0 }, data: { label: "service-1" } },
       { id: "node-2", type: "service", position: { x: 0, y: 0 }, data: { label: "service-2" } },
@@ -19,7 +19,7 @@ describe("Auto-layout filtering - only moved nodes emit position changes", () =>
       changes1 = c;
     });
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: onNodesChange1,
@@ -43,7 +43,7 @@ describe("Auto-layout filtering - only moved nodes emit position changes", () =>
 
     // Run auto-layout a second time on the already-laid-out nodes
     const onNodesChange2 = vi.fn();
-    performGraphLayout({
+    performArchitectureLayout({
       nodes: laidOutNodes,
       edges,
       onNodesChange: onNodesChange2,
@@ -55,7 +55,7 @@ describe("Auto-layout filtering - only moved nodes emit position changes", () =>
     expect(onNodesChange2).not.toHaveBeenCalled();
   });
 
-  it("performGraphLayout only emits the single displaced node when others are already laid out", () => {
+  it("performArchitectureLayout only emits the single displaced node when others are already laid out", () => {
     const nodes: LayoutNode[] = [
       { id: "node-1", type: "service", position: { x: 0, y: 0 }, data: { label: "service-1" } },
       { id: "node-2", type: "service", position: { x: 0, y: 0 }, data: { label: "service-2" } },
@@ -65,7 +65,7 @@ describe("Auto-layout filtering - only moved nodes emit position changes", () =>
     ];
 
     let initialChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: (c) => { initialChanges = c; },
@@ -85,7 +85,7 @@ describe("Auto-layout filtering - only moved nodes emit position changes", () =>
     let secondChanges: PositionNodeChange[] = [];
     const onNodesChange = vi.fn((c) => { secondChanges = c; });
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes: testNodes,
       edges,
       onNodesChange,

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Database, Key, Server, Plus, Table2, Trash, CheckCircle2, DatabaseZap, HardDrive, Radio, AlertTriangle, Eye, EyeOff, Lock } from "lucide-react";
-import { LocalInput } from "../backend-nodes/graph-nodes/common";
+import { LocalInput } from "../backend-nodes/architecture-nodes/common";
 import { Label } from "@workspace/ui/components/label";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
@@ -12,7 +12,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+  selectCanvasNodeById,
+} from "@/lib/stores/backendCanvasStore";
 import { BackendNode, DEFAULT_DATABASE_ENV_VARS, DEFAULT_DATABASE_ENGINE, getUniqueNodeLabel, getDefaultNodeEnvVars } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "sonner";
@@ -66,7 +70,7 @@ function DatabaseConfigContent({
   nodeId,
   dbNode,
 }: DatabaseConfigProps & { dbNode: NonNullable<ReturnType<typeof useBackendCanvasStore.getState>["nodes"][0]> }) {
-  const nodes = useBackendCanvasStore((s) => s.nodes);
+  const nodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
   const addNode = useBackendCanvasStore((s) => s.addNode);
   const addEdge = useBackendCanvasStore((s) => s.addEdge);
@@ -82,7 +86,7 @@ function DatabaseConfigContent({
   // Reconcile and synchronize env vars whenever database configurations change
   useEffect(() => {
     const desired = syncDatabaseEnvVarsList(data, data.envVars);
-    const current = (data.envVars as any[]) || [];
+    const current = data.envVars || [];
     const isDifferent =
       desired.length !== current.length ||
       desired.some((d, idx) => d.name !== current[idx]?.name || d.id !== current[idx]?.id);
@@ -943,8 +947,9 @@ function DatabaseConfigContent({
 }
 
 export function DatabaseConfig({ id, nodeId }: DatabaseConfigProps) {
-  const nodes = useBackendCanvasStore((s) => s.nodes);
-  const dbNode = nodes.find((n) => n.id === nodeId);
+  const dbNode = useBackendCanvasStore((s) =>
+    selectCanvasNodeById(s, nodeId),
+  );
   if (!dbNode) return null;
 
   return <DatabaseConfigContent id={id} nodeId={nodeId} dbNode={dbNode} />;

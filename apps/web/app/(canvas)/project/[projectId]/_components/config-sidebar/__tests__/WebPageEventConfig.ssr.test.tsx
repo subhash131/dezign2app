@@ -40,7 +40,15 @@ vi.mock("@workspace/ui/components/accordion", () => ({
 }));
 
 vi.mock("@workspace/ui/components/checkbox", () => ({
-  Checkbox: ({ checked, onCheckedChange, id }: any) => (
+  Checkbox: ({
+    checked,
+    onCheckedChange,
+    id,
+  }: {
+    checked?: boolean;
+    onCheckedChange?: (checked: boolean) => void;
+    id?: string;
+  }) => (
     <input
       type="checkbox"
       id={id}
