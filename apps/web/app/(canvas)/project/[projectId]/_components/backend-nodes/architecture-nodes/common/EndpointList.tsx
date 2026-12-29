@@ -159,17 +159,16 @@ export const EndpointRow = ({
         className={cn(CANVAS_ROW_HANDLE_CLASS, CANVAS_ROW_HANDLE_LEFT_OFFSET_CLASS, "border-2 border-background transition-all hover:scale-125")}
         style={{ top: "15px" }}
       />
-      <Handle
-        type="source"
-        position={Position.Left}
-        id={`endpoint-left-out-${item.id}`}
-        className={cn(
-          "!w-2.5 !h-2.5 -left-[5px] !bg-cyan-500 border-2 border-background transition-all hover:scale-125",
-          hasLeftOutEdge ? "opacity-100" : "opacity-0 group-hover/row:opacity-100",
-        )}
-        style={{ top: "27px" }}
-        title="Connect from left side (e.g. emit to WebSocket)"
-      />
+      {hasLeftOutEdge && (
+        <Handle
+          type="source"
+          position={Position.Left}
+          id={`endpoint-left-out-${item.id}`}
+          className="!w-2.5 !h-2.5 -left-[5px] !bg-cyan-500 border-2 border-background transition-all hover:scale-125 opacity-100"
+          style={{ top: "27px" }}
+          title="Connect from left side (e.g. emit to WebSocket)"
+        />
+      )}
       <Handle
         type="source"
         position={Position.Right}
