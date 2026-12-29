@@ -57,21 +57,21 @@ function isInputChannelType(val: string): val is InputChannelType {
 }
 
 const TYPE_COLORS: Record<InputChannelType, string> = {
-  string:   "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+  string: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
   messages: "text-primary bg-primary/10 border-primary/30",
-  number:   "text-blue-600 dark:text-blue-400 bg-blue-500/10 border-blue-500/30",
-  boolean:  "text-rose-600 dark:text-rose-400 bg-rose-500/10 border-rose-500/30",
-  object:   "text-purple-600 dark:text-purple-400 bg-purple-500/10 border-purple-500/30",
-  array:    "text-orange-600 dark:text-orange-400 bg-orange-500/10 border-orange-500/30",
+  number: "text-blue-600 dark:text-blue-400 bg-blue-500/10 border-blue-500/30",
+  boolean: "text-rose-600 dark:text-rose-400 bg-rose-500/10 border-rose-500/30",
+  object: "text-purple-600 dark:text-purple-400 bg-purple-500/10 border-purple-500/30",
+  array: "text-orange-600 dark:text-orange-400 bg-orange-500/10 border-orange-500/30",
 };
 
 const STATE_TYPE_COLORS: Record<string, string> = {
   messages: "text-blue-600 dark:text-blue-400 bg-blue-500/10 border-blue-500/30",
-  string:   "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
-  number:   "text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/30",
-  boolean:  "text-rose-600 dark:text-rose-400 bg-rose-500/10 border-rose-500/30",
-  array:    "text-orange-600 dark:text-orange-400 bg-orange-500/10 border-orange-500/30",
-  object:   "text-purple-600 dark:text-purple-400 bg-purple-500/10 border-purple-500/30",
+  string: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+  number: "text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/30",
+  boolean: "text-rose-600 dark:text-rose-400 bg-rose-500/10 border-rose-500/30",
+  array: "text-orange-600 dark:text-orange-400 bg-orange-500/10 border-orange-500/30",
+  object: "text-purple-600 dark:text-purple-400 bg-purple-500/10 border-purple-500/30",
 };
 
 // ─── Inline channel row ───────────────────────────────────────────────────────
@@ -374,13 +374,13 @@ function StateMappingRow({
   const items = useMemo(() => {
     const channelKeys = allChannels.map((c) => c.key || c.id || "").filter(Boolean);
     return [
-      "— unmapped —",
+      "unmapped",
       ...channelKeys,
       `+ Create input for "${sc.key}"`,
     ];
   }, [allChannels, sc.key]);
 
-  const currentValue = mappedInput ? (mappedInput.key || mappedInput.id || "") : "— unmapped —";
+  const currentValue = mappedInput ? (mappedInput.key || mappedInput.id || "") : "unmapped";
 
   return (
     <div className="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-border/20 hover:bg-secondary/15 transition-colors nodrag">
@@ -420,7 +420,7 @@ function StateMappingRow({
           items={items}
           value={currentValue}
           onValueChange={(val) => {
-            if (!val || val === "— unmapped —" || val === "__none__") {
+            if (!val || val === "unmapped" || val === "__none__") {
               onMapToInput(undefined);
             } else if (typeof val === "string" && val.startsWith("+ Create input")) {
               onCreateInput();
@@ -431,7 +431,7 @@ function StateMappingRow({
           }}
         >
           <ComboboxInput
-            placeholder="— unmapped —"
+            placeholder="unmapped"
             className="h-5 text-[9px] font-mono bg-background/80 hover:bg-background border border-input/60 rounded px-1.5 w-full nodrag"
           />
           <ComboboxContent
@@ -444,14 +444,14 @@ function StateMappingRow({
             </ComboboxEmpty>
             <ComboboxList className="max-h-56 overflow-y-auto no-scrollbar p-1 bg-popover text-popover-foreground hide-scrollbar">
               {(item: string) => {
-                if (item === "— unmapped —") {
+                if (item === "unmapped") {
                   return (
                     <ComboboxItem
                       key={item}
                       value={item}
                       className="py-1 px-2 text-xs font-mono text-muted-foreground cursor-pointer rounded-md hover:bg-accent hover:text-accent-foreground"
                     >
-                      — unmapped —
+                      unmapped
                     </ComboboxItem>
                   );
                 }
@@ -592,21 +592,21 @@ export const LangGraphCanvasStartNode = ({
   selected,
 }: NodeProps<StartNode>) => {
   const openInspector = useStudioInspector();
-  const allChannels    = data.inputChannels || [];
-  const stateChannels  = (data.stateChannels || []);
+  const allChannels = data.inputChannels || [];
+  const stateChannels = (data.stateChannels || []);
   const suggestedParams = data.suggestedParams;
   const [collapsed, setCollapsed] = useState(false);
 
-  const onAddInputChannel     = data.onAddInputChannel;
+  const onAddInputChannel = data.onAddInputChannel;
   const onAddSuggestedChannel = data.onAddSuggestedChannel;
-  const onUpdateInputChannel  = data.onUpdateInputChannel;
-  const onDeleteInputChannel  = data.onDeleteInputChannel;
-  const onOpenInputsTab       = data.onOpenInputsTab;
-  const onOpenTestingTab      = data.onOpenTestingTab;
+  const onUpdateInputChannel = data.onUpdateInputChannel;
+  const onDeleteInputChannel = data.onDeleteInputChannel;
+  const onOpenInputsTab = data.onOpenInputsTab;
+  const onOpenTestingTab = data.onOpenTestingTab;
   const onAutoMapStateChannels = data.onAutoMapStateChannels;
-  const onMapStateToInput      = data.onMapStateToInput;
-  const onOpenStateTab         = data.onOpenStateTab;
-  const onRefreshInputs        = data.onRefreshInputs;
+  const onMapStateToInput = data.onMapStateToInput;
+  const onOpenStateTab = data.onOpenStateTab;
+  const onRefreshInputs = data.onRefreshInputs;
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const handleRefresh = useCallback(async (e: React.MouseEvent) => {
@@ -875,8 +875,8 @@ export const LangGraphCanvasStartNode = ({
                   idx={globalIdx(ch)}
                   stateChannels={stateChannels}
                   availableTransformers={availableTransformers}
-                  onUpdate={onUpdateInputChannel ?? (() => {})}
-                  onDelete={onDeleteInputChannel ?? (() => {})}
+                  onUpdate={onUpdateInputChannel ?? (() => { })}
+                  onDelete={onDeleteInputChannel ?? (() => { })}
                 />
               ))}
 
@@ -939,8 +939,8 @@ export const LangGraphCanvasStartNode = ({
                     idx={globalIdx(ch)}
                     stateChannels={stateChannels}
                     availableTransformers={availableTransformers}
-                    onUpdate={onUpdateInputChannel ?? (() => {})}
-                    onDelete={onDeleteInputChannel ?? (() => {})}
+                    onUpdate={onUpdateInputChannel ?? (() => { })}
+                    onDelete={onDeleteInputChannel ?? (() => { })}
                   />
                 ))
               )}
