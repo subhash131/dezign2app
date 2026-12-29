@@ -19,6 +19,7 @@ import {
   LANGGRAPH_CANVAS_NODE_MEMORY,
   LANGGRAPH_CANVAS_NODE_MEMORY_REF,
   LANGGRAPH_CANVAS_NODE_LLM,
+  LANGGRAPH_CANVAS_NODE_LLM_REF,
   LANGGRAPH_CANVAS_NODE_TOOL,
   LANGGRAPH_CANVAS_NODE_TOOL_REF,
   LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
@@ -27,6 +28,12 @@ import {
   LANGGRAPH_CANVAS_NODE_AGENT,
   LANGGRAPH_CANVAS_NODE_AGENT_REF,
   LANGGRAPH_CANVAS_NODE_NODE_REF,
+  LANGGRAPH_CANVAS_NODE_OUTPUT,
+  LANGGRAPH_CANVAS_NODE_STATE_REDUCER_REF,
+  LANGGRAPH_CANVAS_NODE_TRANSFORMER,
+  LANGGRAPH_CANVAS_NODE_TRANSFORMER_REF,
+  LANGGRAPH_CANVAS_NODE_TYPES,
+  LANGGRAPH_CANVAS_NODE_TYPES_REF,
   NODE_ID_START,
   NODE_ID_STATE_GLOBAL,
   NODE_ID_CHECKPOINTER,
@@ -158,6 +165,7 @@ export function useCanvasNodeSync({
               ...n.data,
               inputChannels,
               stateChannels,
+              customReducers,
               suggestedParams,
               connectedCallers,
               availableTransformers,
@@ -386,6 +394,36 @@ export function useCanvasNodeSync({
               },
             },
           };
+        }
+        const deleteSimpleNode = () => {
+          setNodes((nodes) => nodes.filter((node) => node.id !== n.id));
+          setEdges((edges) =>
+            edges.filter(
+              (edge) => edge.source !== n.id && edge.target !== n.id,
+            ),
+          );
+          setSelectedNodeId((curr) => (curr === n.id ? null : curr));
+        };
+        if (n.type === LANGGRAPH_CANVAS_NODE_TYPES) {
+          return { ...n, data: { ...n.data, onDeleteTypes: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_TYPES_REF) {
+          return { ...n, data: { ...n.data, onDeleteTypesRef: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_TRANSFORMER) {
+          return { ...n, data: { ...n.data, onDeleteTransformer: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_TRANSFORMER_REF) {
+          return { ...n, data: { ...n.data, onDeleteTransformerRef: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_STATE_REDUCER_REF) {
+          return { ...n, data: { ...n.data, onDeleteStateReducerRef: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_LLM_REF) {
+          return { ...n, data: { ...n.data, onDeleteLLMRef: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_OUTPUT) {
+          return { ...n, data: { ...n.data, onDeleteOutput: deleteSimpleNode } };
         }
         if (
           n.id === NODE_ID_CHECKPOINTER ||
