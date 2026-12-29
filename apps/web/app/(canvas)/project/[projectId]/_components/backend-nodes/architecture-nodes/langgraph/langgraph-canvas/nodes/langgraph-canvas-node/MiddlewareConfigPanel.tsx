@@ -8,6 +8,7 @@ import type {
   LangGraphMiddlewareRefNode,
   MiddlewareNode,
 } from "@workspace/canvas";
+import { getMiddlewareRefIds } from "../../constants";
 
 function isMiddlewareRefNode(
   node: LangGraphCanvasNode | undefined,
@@ -27,8 +28,17 @@ interface MiddlewareConfigPanelProps {
   };
   boundMiddlewares: Edge[];
   handleToggleMiddlewareConfig: (enabled: boolean) => void;
-  handleRemoveMiddleware?: (sourceId: string) => void;
+  handleRemoveMiddleware?: (sourceId: string, masterMwId?: string) => void;
   handleAddDefaultMiddleware?: () => void;
+}
+
+interface ResolvedChainItem {
+  key: string;
+  sourceId: string;
+  masterId?: string;
+  isRef: boolean;
+  label: string;
+  mwType: string;
 }
 
 export const MiddlewareConfigPanel: React.FC<MiddlewareConfigPanelProps> = ({
@@ -41,6 +51,64 @@ export const MiddlewareConfigPanel: React.FC<MiddlewareConfigPanelProps> = ({
   const isEnabled = Boolean(middlewareConfig?.enabled);
   const { getNodes } = useReactFlow<LangGraphCanvasNode>();
   const allNodes = getNodes();
+
+  const resolvedChainItems: ResolvedChainItem[] = [];
+  const seenMasterIds = new Set<string>();
+  for (const edge of boundMiddlewares) {
+    const sourceNode = allNodes.find((n) => n.id === edge.source);
+    if (isMiddlewareRefNode(sourceNode)) {
+      const refIds = getMiddlewareRefIds(sourceNode.data);
+      if (refIds.length === 0) {
+        resolvedChainItems.push({
+          key: edge.id,
+          sourceId: edge.source,
+          isRef: true,
+          label: sourceNode.data.label,
+          mwType:
+            (sourceNode.data as { type?: string }).type || "middleware",
+        });
+      } else {
+        for (const masterId of refIds) {
+          if (seenMasterIds.has(masterId)) continue;
+          seenMasterIds.add(masterId);
+          const masterNode = allNodes.find(
+            (n): n is MiddlewareNode => isMiddlewareNode(n) && n.id === masterId,
+          );
+          resolvedChainItems.push({
+            key: `${edge.id}:${masterId}`,
+            sourceId: edge.source,
+            masterId,
+            isRef: true,
+            label:
+              masterNode?.data.name ||
+              masterNode?.data.label ||
+              sourceNode.data.label ||
+              masterId,
+            mwType: masterNode?.data.type || "middleware",
+          });
+        }
+      }
+    } else if (isMiddlewareNode(sourceNode)) {
+      if (seenMasterIds.has(sourceNode.id)) continue;
+      seenMasterIds.add(sourceNode.id);
+      resolvedChainItems.push({
+        key: edge.id,
+        sourceId: edge.source,
+        masterId: sourceNode.id,
+        isRef: false,
+        label: sourceNode.data.name || sourceNode.data.label,
+        mwType: sourceNode.data.type,
+      });
+    } else {
+      resolvedChainItems.push({
+        key: edge.id,
+        sourceId: edge.source,
+        isRef: false,
+        label: edge.source,
+        mwType: "middleware",
+      });
+    }
+  }
 
   return (
     <div className="flex flex-col gap-2 p-2.5 rounded-lg bg-purple-500/5 border border-purple-500/20 nodrag">
@@ -58,9 +126,9 @@ export const MiddlewareConfigPanel: React.FC<MiddlewareConfigPanelProps> = ({
           <div className="flex flex-col min-w-0">
             <span className="text-xs font-bold text-foreground flex items-center gap-1.5 truncate">
               Middleware
-              {boundMiddlewares.length > 0 ? (
+              {resolvedChainItems.length > 0 ? (
                 <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-purple-500/20 text-purple-400 font-mono font-semibold shrink-0">
-                  {boundMiddlewares.length} active
+                  {resolvedChainItems.length} active
                 </span>
               ) : isEnabled ? (
                 <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-purple-500/20 text-purple-400 font-mono font-semibold shrink-0">
@@ -92,47 +160,35 @@ export const MiddlewareConfigPanel: React.FC<MiddlewareConfigPanelProps> = ({
 
       {isEnabled && (
         <div className="flex flex-col gap-1.5 mt-1 pt-2 border-t border-purple-500/20 nodrag">
-          {boundMiddlewares.length > 0 ? (
+          {resolvedChainItems.length > 0 ? (
             <div className="flex flex-col gap-1.5">
               <span className="text-[9px] font-semibold text-muted-foreground uppercase flex items-center justify-between">
                 <span>Active Middleware Chain</span>
                 <span className="text-[9px] font-mono text-purple-400">
-                  {boundMiddlewares.length}{" "}
-                  {boundMiddlewares.length === 1 ? "handler" : "handlers"}
+                  {resolvedChainItems.length}{" "}
+                  {resolvedChainItems.length === 1 ? "handler" : "handlers"}
                 </span>
               </span>
 
               <div className="flex flex-col gap-1 max-h-[140px] overflow-y-auto no-scrollbar">
-                {boundMiddlewares.map((edge) => {
-                  const sourceNode = allNodes.find((n) => n.id === edge.source);
-                  const isRef = isMiddlewareRefNode(sourceNode);
-                  let label = edge.source;
-                  let mwType = "middleware";
-
-                  if (isMiddlewareRefNode(sourceNode)) {
-                    label = sourceNode.data.label;
-                  } else if (isMiddlewareNode(sourceNode)) {
-                    label = sourceNode.data.name || sourceNode.data.label;
-                    mwType = sourceNode.data.type;
-                  }
-
+                {resolvedChainItems.map((item) => {
                   return (
                     <div
-                      key={edge.id}
+                      key={item.key}
                       className="flex items-center justify-between p-1.5 rounded-md bg-background/50 border border-purple-500/20 text-[11px] gap-2 hover:border-purple-500/40 transition-colors"
                     >
                       <div className="flex items-center gap-1.5 min-w-0 flex-1">
                         <ShieldCheck className="w-3 h-3 text-purple-400 shrink-0" />
                         <span className="font-mono font-medium text-foreground truncate">
-                          {label}
+                          {item.label}
                         </span>
-                        {isRef && (
+                        {item.isRef && (
                           <span className="text-[8px] px-1 py-0.2 rounded bg-purple-500/15 border border-purple-500/30 text-purple-400 font-mono font-bold uppercase shrink-0">
                             REF
                           </span>
                         )}
                         <span className="text-[9px] text-muted-foreground font-mono truncate hidden sm:inline">
-                          ({mwType})
+                          ({item.mwType})
                         </span>
                       </div>
 
@@ -144,7 +200,14 @@ export const MiddlewareConfigPanel: React.FC<MiddlewareConfigPanelProps> = ({
                           className="h-5 w-5 rounded p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleRemoveMiddleware(edge.source);
+                            if (item.masterId) {
+                              handleRemoveMiddleware(
+                                item.sourceId,
+                                item.masterId,
+                              );
+                            } else {
+                              handleRemoveMiddleware(item.sourceId);
+                            }
                           }}
                           onPointerDown={(e) => e.stopPropagation()}
                           onMouseDown={(e) => e.stopPropagation()}

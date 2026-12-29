@@ -32,7 +32,7 @@ import type {
   LangGraphMiddlewareRefNode,
   LangGraphCanvasNode,
 } from "../../../types";
-import { getToolRefIds } from "../../../constants";
+import { getToolRefIds, getMiddlewareRefIds } from "../../../constants";
 
 interface AgentAttachedComponentsSectionProps {
   availableLLMNodes?: (LangGraphLLMNode | LangGraphLLMRefNode)[];
@@ -48,7 +48,7 @@ interface AgentAttachedComponentsSectionProps {
   onAddToolRef?: (masterToolId: string) => void;
   onRemoveToolRef?: (toolRefId: string, masterToolId?: string) => void;
   onAddMiddlewareRef?: (masterMwId: string) => void;
-  onRemoveMiddlewareRef?: (mwRefId: string) => void;
+  onRemoveMiddlewareRef?: (mwRefId: string, masterMwId?: string) => void;
   onSelectLLM?: (llmId: string | null) => void;
   onToggleTool?: (toolId: string, connect: boolean) => void;
   onToggleMiddleware?: (mwId: string, connect: boolean) => void;
@@ -207,46 +207,64 @@ export function AgentAttachedComponentsSection({
     );
   }, [attachedToolRefs, toolSearch]);
 
-  // Resolve attached middleware refs
+  // Resolve attached middleware refs (expanding multi-middleware MiddlewareRef nodes)
   const attachedMwRefs = useMemo(() => {
-    return connectedMiddlewareIds
-      .map((mwId) => {
-        const node =
-          nodes.find((n) => n.id === mwId) ||
-          availableMiddlewareNodes.find((n) => n.id === mwId);
-        if (!node) return null;
+    const items: Array<{
+      key: string;
+      id: string;
+      isRef: boolean;
+      label: string;
+      masterName: string;
+      masterId?: string;
+      type: string;
+    }> = [];
+    const seenMasterIds = new Set<string>();
 
-        const isRef = node.type === "langgraph_middleware_ref";
-        const masterId = isRef
-          ? (node.data as { middlewareRef?: string })?.middlewareRef
-          : node.id;
-        const masterMw =
-          masterMiddlewareNodes.find((m) => m.id === masterId) ||
-          (node.type === "langgraph_middleware"
-            ? (node as MiddlewareNode)
-            : undefined);
+    for (const mwId of connectedMiddlewareIds) {
+      const node =
+        nodes.find((n) => n.id === mwId) ||
+        availableMiddlewareNodes.find((n) => n.id === mwId);
+      if (!node) continue;
 
-        return {
+      if (node.type === "langgraph_middleware_ref") {
+        const refIds = getMiddlewareRefIds(
+          node.data as { middlewareRef?: string; middlewareRefs?: string[] },
+        );
+        for (const masterId of refIds) {
+          if (seenMasterIds.has(masterId)) continue;
+          seenMasterIds.add(masterId);
+          const masterMw = masterMiddlewareNodes.find((m) => m.id === masterId);
+          items.push({
+            key: `${node.id}:${masterId}`,
+            id: node.id,
+            isRef: true,
+            label: (node.data as { label?: string })?.label || node.id,
+            masterName:
+              masterMw?.data?.name ||
+              masterMw?.data?.label ||
+              masterId,
+            masterId,
+            type: (masterMw?.data as { type?: string })?.type || "custom",
+          });
+        }
+      } else if (node.type === "langgraph_middleware") {
+        if (seenMasterIds.has(node.id)) continue;
+        seenMasterIds.add(node.id);
+        const masterMw = node as MiddlewareNode;
+        items.push({
+          key: node.id,
           id: node.id,
-          isRef,
-          label: (node.data as { label?: string })?.label || node.id,
+          isRef: false,
+          label: masterMw.data?.label || node.id,
           masterName:
-            masterMw?.data?.name ||
-            masterMw?.data?.label ||
-            (node.data as { label?: string })?.label ||
-            node.id,
-          masterId,
-          type: (masterMw?.data as { type?: string })?.type || "custom",
-        };
-      })
-      .filter(Boolean) as Array<{
-        id: string;
-        isRef: boolean;
-        label: string;
-        masterName: string;
-        masterId?: string;
-        type: string;
-      }>;
+            masterMw.data?.name || masterMw.data?.label || node.id,
+          masterId: node.id,
+          type: masterMw.data?.type || "custom",
+        });
+      }
+    }
+
+    return items;
   }, [connectedMiddlewareIds, nodes, availableMiddlewareNodes, masterMiddlewareNodes]);
 
   // Filtered attached middlewares
@@ -834,7 +852,7 @@ export function AgentAttachedComponentsSection({
               <div className="flex flex-col gap-1.5 max-h-[220px] overflow-y-auto pr-1">
                 {filteredAttachedMws.map((mwRef) => (
                   <div
-                    key={mwRef.id}
+                    key={mwRef.key}
                     className="flex items-center justify-between p-1.5 rounded-lg bg-background/60 border border-border/40 text-xs hover:border-purple-500/30 transition-colors"
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -858,7 +876,7 @@ export function AgentAttachedComponentsSection({
                       className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0 cursor-pointer"
                       onClick={() => {
                         if (mwRef.isRef) {
-                          onRemoveMiddlewareRef?.(mwRef.id);
+                          onRemoveMiddlewareRef?.(mwRef.id, mwRef.masterId);
                         } else {
                           onToggleMiddleware?.(mwRef.id, false);
                         }

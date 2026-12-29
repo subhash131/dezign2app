@@ -26,6 +26,7 @@ import type {
   LangGraphMiddlewareRefNode,
   LangGraphCanvasNode,
 } from "@workspace/canvas";
+import { getMiddlewareRefIds } from "../../../constants";
 
 export interface AgentMiddlewareSectionProps {
   agentId?: string;
@@ -36,7 +37,7 @@ export interface AgentMiddlewareSectionProps {
   masterMiddlewareNodes?: MiddlewareNode[];
   nodes?: LangGraphCanvasNode[];
   onAddMiddlewareRef?: (masterMwId: string) => void;
-  onRemoveMiddlewareRef?: (mwRefId: string) => void;
+  onRemoveMiddlewareRef?: (mwRefId: string, masterMwId?: string) => void;
   onToggleMiddleware?: (mwId: string, connect: boolean) => void;
 }
 
@@ -48,6 +49,7 @@ interface MwComboboxOption {
 }
 
 interface ResolvedAttachedMiddleware {
+  key: string;
   id: string;
   isRef: boolean;
   label: string;
@@ -82,9 +84,10 @@ export function AgentMiddlewareSection({
   const [selectedMasterMwId, setSelectedMasterMwId] = useState<string>("");
   const [mwSearch, setMwSearch] = useState("");
 
-  // Resolve attached middleware refs with full type safety
+  // Resolve attached middleware refs with full type safety (expanding multi-middleware MiddlewareRef nodes)
   const attachedMwRefs = useMemo<ResolvedAttachedMiddleware[]>(() => {
     const list: ResolvedAttachedMiddleware[] = [];
+    const seenMasterIds = new Set<string>();
 
     for (const mwId of connectedMiddlewareIds) {
       const node =
@@ -93,22 +96,33 @@ export function AgentMiddlewareSection({
       if (!node) continue;
 
       if (isMiddlewareRefNode(node)) {
-        const targetMasterId = node.data.middlewareRef ?? "";
-        const masterMw = masterMiddlewareNodes.find(
-          (m) => m.id === targetMasterId,
-        );
+        const refIds = getMiddlewareRefIds(node.data);
+        for (const targetMasterId of refIds) {
+          if (seenMasterIds.has(targetMasterId)) continue;
+          seenMasterIds.add(targetMasterId);
+          const masterMw = masterMiddlewareNodes.find(
+            (m) => m.id === targetMasterId,
+          );
 
-        list.push({
-          id: node.id,
-          isRef: true,
-          label: node.data.label,
-          masterName:
-            masterMw?.data.name || masterMw?.data.label || node.data.label,
-          masterId: targetMasterId,
-          type: masterMw?.data.type || "middleware",
-        });
+          list.push({
+            key: `${node.id}:${targetMasterId}`,
+            id: node.id,
+            isRef: true,
+            label: node.data.label,
+            masterName:
+              masterMw?.data.name ||
+              masterMw?.data.label ||
+              node.data.label ||
+              targetMasterId,
+            masterId: targetMasterId,
+            type: masterMw?.data.type || "middleware",
+          });
+        }
       } else if (isMiddlewareNode(node)) {
+        if (seenMasterIds.has(node.id)) continue;
+        seenMasterIds.add(node.id);
         list.push({
+          key: node.id,
           id: node.id,
           isRef: false,
           label: node.data.label,
@@ -382,7 +396,7 @@ export function AgentMiddlewareSection({
               <div className="flex flex-col gap-1.5 max-h-[220px] overflow-y-auto pr-1">
                 {filteredAttachedMws.map((mwRef) => (
                   <div
-                    key={mwRef.id}
+                    key={mwRef.key}
                     className="flex items-center justify-between p-1.5 rounded-lg bg-background/60 border border-border/40 text-xs hover:border-purple-500/30 transition-colors"
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -410,7 +424,12 @@ export function AgentMiddlewareSection({
                       variant="ghost"
                       size="icon"
                       className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0 cursor-pointer"
-                      onClick={() => onRemoveMiddlewareRef?.(mwRef.id)}
+                      onClick={() =>
+                        onRemoveMiddlewareRef?.(
+                          mwRef.id,
+                          mwRef.masterId || undefined,
+                        )
+                      }
                       title="Remove middleware reference"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

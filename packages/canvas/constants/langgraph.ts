@@ -98,6 +98,27 @@ export const TOOL_SOURCE_INLINE = "inline" as const;
 export const TOOL_SOURCE_MCP_SERVER = "mcp_server" as const;
 export const TOOL_SOURCE_API_ENDPOINT = "api_endpoint" as const;
 
+function extractUniqueRefIds(
+  list?: readonly string[],
+  legacy?: string,
+): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(list)) {
+    for (const id of list) {
+      if (typeof id === "string" && id.trim() && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+  }
+  if (typeof legacy === "string" && legacy.trim() && !seen.has(legacy)) {
+    seen.add(legacy);
+    ids.push(legacy);
+  }
+  return ids;
+}
+
 /**
  * Extracts deduplicated master ToolNode IDs from a `langgraph_tool_ref` node's data,
  * supporting both the multi-tool `toolRefs` list and the legacy single `toolRef` field.
@@ -105,25 +126,17 @@ export const TOOL_SOURCE_API_ENDPOINT = "api_endpoint" as const;
 export function getToolRefIds(
   data?: { toolRefs?: readonly string[]; toolRef?: string } | null,
 ): string[] {
-  const ids: string[] = [];
-  const seen = new Set<string>();
-  if (Array.isArray(data?.toolRefs)) {
-    for (const id of data.toolRefs) {
-      if (typeof id === "string" && id.trim() && !seen.has(id)) {
-        seen.add(id);
-        ids.push(id);
-      }
-    }
-  }
-  if (
-    typeof data?.toolRef === "string" &&
-    data.toolRef.trim() &&
-    !seen.has(data.toolRef)
-  ) {
-    seen.add(data.toolRef);
-    ids.push(data.toolRef);
-  }
-  return ids;
+  return extractUniqueRefIds(data?.toolRefs, data?.toolRef);
+}
+
+/**
+ * Extracts deduplicated master MiddlewareNode IDs from a `langgraph_middleware_ref` node's
+ * data, supporting both the multi-middleware `middlewareRefs` list and legacy `middlewareRef`.
+ */
+export function getMiddlewareRefIds(
+  data?: { middlewareRefs?: readonly string[]; middlewareRef?: string } | null,
+): string[] {
+  return extractUniqueRefIds(data?.middlewareRefs, data?.middlewareRef);
 }
 
 export interface LangGraphDataInput {

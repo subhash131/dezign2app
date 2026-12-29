@@ -1,5 +1,11 @@
 import React, { useState, useEffect } from "react";
-import { NodeProps, Handle, Position, useReactFlow } from "@xyflow/react";
+import {
+  NodeProps,
+  Handle,
+  Position,
+  useReactFlow,
+  type Connection,
+} from "@xyflow/react";
 import {
   Shield,
   UserCheck,
@@ -23,13 +29,16 @@ import {
 } from "lucide-react";
 import {
   CANVAS_HANDLE_CLASS,
-  CANVAS_HANDLE_BOTTOM_OFFSET_CLASS,
+  CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
 import type { MiddlewareNode, LangGraphCanvasNode } from "@workspace/canvas";
 import {
   LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
+  LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF,
+  HANDLE_MIDDLEWARE_IN,
   HANDLE_MIDDLEWARE_OUT,
+  getMiddlewareRefIds,
   MIDDLEWARE_TYPE_HUMAN_IN_THE_LOOP,
   MIDDLEWARE_TYPE_RATE_LIMIT,
   MIDDLEWARE_TYPE_LOGGING_TRACING,
@@ -54,6 +63,7 @@ import {
   StudioNodeHeader,
   useStudioInspector,
 } from "./shared/StudioNodePrimitives";
+import { removeMiddlewareIdFromMiddlewareRefNodes } from "../hooks/utils/middlewareRefHelpers";
 
 export const LangGraphCanvasMiddlewareNode = ({
   id,
@@ -61,9 +71,23 @@ export const LangGraphCanvasMiddlewareNode = ({
   selected,
 }: NodeProps<MiddlewareNode>) => {
   const openInspector = useStudioInspector();
-  const { setNodes } = useReactFlow<LangGraphCanvasNode>();
+  const { setNodes, getNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.name || "Middleware");
+
+  const handleDelete = () => {
+    if (data.onDeleteMiddleware) {
+      data.onDeleteMiddleware();
+    } else {
+      setNodes((nds) =>
+        removeMiddlewareIdFromMiddlewareRefNodes(
+          nds.filter((n) => n.id !== id),
+          id,
+        ),
+      );
+      setEdges((eds) => eds.filter((e) => e.source !== id && e.target !== id));
+    }
+  };
 
   useEffect(() => {
     setNameValue(data.name || "Middleware");
@@ -179,18 +203,30 @@ export const LangGraphCanvasMiddlewareNode = ({
       selected={selected}
       className="min-w-[240px] max-w-[320px]"
     >
-      {/* Outbound Middleware handle connecting to Agent */}
+      {/* Single outgoing handle on the right - strictly connects only to Middleware Ref nodes */}
       <Handle
         type="source"
-        position={Position.Bottom}
+        position={Position.Right}
         id={HANDLE_MIDDLEWARE_OUT}
-        style={{ left: "50%" }}
+        isValidConnection={(connection: Connection) => {
+          if (
+            !connection.target ||
+            connection.targetHandle !== HANDLE_MIDDLEWARE_IN
+          ) {
+            return false;
+          }
+          const targetNode = getNodes().find((n) => n.id === connection.target);
+          if (targetNode?.type !== LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF) {
+            return false;
+          }
+          return !getMiddlewareRefIds(targetNode.data).includes(id);
+        }}
         className={cn(
           CANVAS_HANDLE_CLASS,
-          CANVAS_HANDLE_BOTTOM_OFFSET_CLASS,
+          CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
           "!bg-purple-500 !border-2 !border-background hover:!scale-125 transition-transform z-10",
         )}
-        title="Connect to Agent Node (middleware_in)"
+        title="Connect to Middleware Ref node (middleware_in)"
       />
 
       <StudioNodeHeader
@@ -216,7 +252,7 @@ export const LangGraphCanvasMiddlewareNode = ({
         }}
         onConfigure={() => openInspector(id)}
         configureTitle="Configure Middleware"
-        onDelete={data.onDeleteMiddleware}
+        onDelete={handleDelete}
         deleteTitle="Delete Middleware"
         editTitle="Click to edit middleware name"
       />

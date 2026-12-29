@@ -62,7 +62,7 @@ interface InspectorTabContentProps {
   onAddToolRef?: (masterToolId: string) => void;
   onRemoveToolRef?: (toolRefId: string, masterToolId?: string) => void;
   onAddMiddlewareRef?: (masterMwId: string) => void;
-  onRemoveMiddlewareRef?: (mwRefId: string) => void;
+  onRemoveMiddlewareRef?: (mwRefId: string, masterMwId?: string) => void;
   onSelectLLM?: (llmId: string | null) => void;
   onToggleTool?: (toolId: string, connect: boolean) => void;
   onToggleMiddleware?: (mwId: string, connect: boolean) => void;

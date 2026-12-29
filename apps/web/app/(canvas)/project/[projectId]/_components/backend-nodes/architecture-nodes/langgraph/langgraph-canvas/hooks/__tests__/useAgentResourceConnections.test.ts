@@ -207,7 +207,7 @@ describe("LLM Ref Node Attachment Behavior", () => {
     expect(connectingEdge?.target).toBe("agent_node_1");
   });
 
-  it("automatically generates a Middleware Ref node and enables middlewareConfig on connect", () => {
+  it("blocks direct Middleware -> Agent edges and links via Middleware Ref in handleAddMiddlewareRefForAgent", () => {
     const masterMw: MiddlewareNode = {
       id: "mw_master_1",
       type: LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
@@ -239,6 +239,16 @@ describe("LLM Ref Node Attachment Behavior", () => {
       }),
     );
 
+    // Direct master Middleware -> Agent connection is strictly rejected
+    expect(
+      result.current.isValidConnection({
+        source: "mw_master_1",
+        sourceHandle: HANDLE_MIDDLEWARE_OUT,
+        target: "agent_node_1",
+        targetHandle: HANDLE_MIDDLEWARE_IN,
+      }),
+    ).toBe(false);
+
     act(() => {
       result.current.onConnect({
         source: "mw_master_1",
@@ -247,25 +257,37 @@ describe("LLM Ref Node Attachment Behavior", () => {
         targetHandle: HANDLE_MIDDLEWARE_IN,
       });
     });
+    expect(edges).toHaveLength(0);
 
-    // Should create a Middleware Ref node
+    // Adding via resource helper creates a Middleware Ref node with middlewareRefs and binds it to Agent
+    const { result: resourceResult } = renderHook(() =>
+      useAgentResourceConnections({
+        nodes,
+        edges,
+        setEdges,
+        setNodes,
+      }),
+    );
+
+    act(() => {
+      resourceResult.current.handleAddMiddlewareRefForAgent(
+        "agent_node_1",
+        "mw_master_1",
+      );
+    });
+
     const refNode = nodes.find(
       (n) =>
         n.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF &&
-        (n.data as { middlewareRef?: string }).middlewareRef === "mw_master_1",
+        (n.data as { middlewareRefs?: string[] }).middlewareRefs?.includes(
+          "mw_master_1",
+        ),
     );
     expect(refNode).toBeDefined();
     expect(refNode?.id).toMatch(/^mw_ref_/);
-
-    // The edge source should point to the generated ref node
-    expect(edges.length).toBeGreaterThan(0);
-    const connectingEdge = edges[0];
-    expect(connectingEdge?.source).toBe(refNode?.id);
-    expect(connectingEdge?.target).toBe("agent_node_1");
-
-    // Agent node middlewareConfig should be enabled
-    const updatedAgent = nodes.find((n) => n.id === "agent_node_1") as CanvasNode;
-    expect(updatedAgent.data.middlewareConfig?.enabled).toBe(true);
+    expect(edges).toHaveLength(1);
+    expect(edges[0]?.source).toBe(refNode?.id);
+    expect(edges[0]?.target).toBe("agent_node_1");
   });
 
   it("availableLLMNodes only includes master LLM nodes, excluding LLM ref nodes", () => {
