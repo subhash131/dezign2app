@@ -75,6 +75,7 @@ import {
   DEFAULT_LANGGRAPH_NODE_POSITIONS,
   DEFAULT_LANGGRAPH_AGENT_NODE_POSITION,
   createDefaultLangGraphNodeData,
+  getToolRefIds,
 } from "@workspace/canvas/constants";
 
 import { LLM_PROVIDER_PRESETS } from "./components/inspector/constants";
@@ -215,6 +216,7 @@ export {
   DEFAULT_LANGGRAPH_NODE_POSITIONS,
   DEFAULT_LANGGRAPH_AGENT_NODE_POSITION,
   createDefaultLangGraphNodeData,
+  getToolRefIds,
 };
 
 // ─── Event Stream Defaults & Constants ─────────────────────────────────────────
@@ -532,7 +534,7 @@ export const TOOL_PALETTE_ITEMS: ToolPaletteItem[] = [
   {
     type: LANGGRAPH_CANVAS_NODE_TOOL_REF,
     label: "Tool Ref",
-    desc: "Reference an existing Tool configuration across nodes",
+    desc: "Reference one or more Tools to attach to an Agent Node",
     icon: Link2,
   },
   {

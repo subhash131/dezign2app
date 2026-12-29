@@ -54,7 +54,12 @@ import {
   HANDLE_TYPES_OUT,
   DEFAULT_LLM_PROVIDER,
   DEFAULT_LLM_MODEL,
+  getToolRefIds,
 } from "../constants";
+import {
+  computeToolRefLabel,
+  isAgentToolTargetNode,
+} from "./utils/toolRefHelpers";
 
 function isOutputNode(node: LangGraphCanvasNode): node is OutputNode {
   return node.type === LANGGRAPH_CANVAS_NODE_OUTPUT;
@@ -273,6 +278,37 @@ export function useCanvasConnections({
             );
           }
 
+          // Clean up ToolRef toolRefs when a langgraph-reference edge to a ToolRef is removed
+          const removedToolRefEdges = removedEdges.filter((e) => {
+            if (e.type !== "langgraph-reference") return false;
+            const targetNode = nodes.find((n) => n.id === e.target);
+            return targetNode?.type === LANGGRAPH_CANVAS_NODE_TOOL_REF;
+          });
+          if (removedToolRefEdges.length > 0) {
+            setNodes((nds) =>
+              nds.map((n) => {
+                if (n.type !== LANGGRAPH_CANVAS_NODE_TOOL_REF) return n;
+                const matching = removedToolRefEdges.filter(
+                  (e) => e.target === n.id,
+                );
+                if (matching.length === 0) return n;
+                const removedSources = new Set(matching.map((e) => e.source));
+                const nextIds = getToolRefIds(n.data).filter(
+                  (tid) => !removedSources.has(tid),
+                );
+                return {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    toolRefs: nextIds,
+                    toolRef: nextIds[0],
+                    label: computeToolRefLabel(n.data.label, nextIds, nds),
+                  },
+                };
+              }),
+            );
+          }
+
           return applyEdgeChanges(changes, eds);
         });
         return;
@@ -314,12 +350,18 @@ export function useCanvasConnections({
         connection.source?.startsWith("llm_ref_");
       const isLLMTarget = connection.targetHandle === HANDLE_LLM_IN;
 
+      const isToolRefSource =
+        sourceNode?.type === LANGGRAPH_CANVAS_NODE_TOOL_REF ||
+        Boolean(connection.source?.startsWith("tool_ref_"));
+      const isMasterToolSource =
+        sourceNode?.type === LANGGRAPH_CANVAS_NODE_TOOL ||
+        (!isToolRefSource &&
+          Boolean(connection.source?.startsWith("tool_")) &&
+          sourceNode?.type !== LANGGRAPH_CANVAS_NODE_TOOL_REF);
       const isToolSource =
         connection.sourceHandle === HANDLE_TOOL_OUT ||
-        sourceNode?.type === LANGGRAPH_CANVAS_NODE_TOOL ||
-        sourceNode?.type === LANGGRAPH_CANVAS_NODE_TOOL_REF ||
-        connection.source?.startsWith("tool_") ||
-        connection.source?.startsWith("tool_ref_");
+        isMasterToolSource ||
+        isToolRefSource;
       const isToolTarget = connection.targetHandle === HANDLE_TOOL_IN;
 
       const isMiddlewareSource =
@@ -345,32 +387,74 @@ export function useCanvasConnections({
 
       const isAgentOrStepTarget = isAgentOrStepNode(targetNode);
 
-      // Only ToolRef nodes can connect to Agent/Step tool_in
-      if (isAgentOrStepTarget && connection.targetHandle === HANDLE_TOOL_IN) {
-        const isToolRefSource =
-          sourceNode?.type === LANGGRAPH_CANVAS_NODE_TOOL_REF ||
-          Boolean(connection.source?.startsWith("tool_ref_"));
-        if (!isToolRefSource) return false;
-
-        // Restrict: Cannot attach the same master tool twice to the same agent
-        if (edges) {
-          const sourceMasterId =
-            sourceNode && isToolRefNode(sourceNode)
-              ? sourceNode.data.toolRef
-              : sourceNode?.id;
-
-          const alreadyAttached = edges.some((e) => {
-            if (e.target !== connection.target || e.targetHandle !== HANDLE_TOOL_IN) return false;
-            const existingNode = nodes.find((n) => n.id === e.source);
-            const existingMasterId =
-              existingNode && isToolRefNode(existingNode)
-                ? existingNode.data.toolRef
-                : existingNode?.id;
-            return existingMasterId === sourceMasterId;
-          });
-
-          if (alreadyAttached) return false;
+      // Strict Tool Rule 1: Master ToolNode ALWAYS connects ONLY to ToolRefNode
+      if (isMasterToolSource) {
+        if (
+          targetNode?.type !== LANGGRAPH_CANVAS_NODE_TOOL_REF ||
+          connection.targetHandle !== HANDLE_TOOL_IN
+        ) {
+          return false;
         }
+        if (
+          connection.source &&
+          getToolRefIds(targetNode.data).includes(connection.source)
+        ) {
+          return false;
+        }
+        return true;
+      }
+
+      // Strict Tool Rule 2: ToolRefNode ALWAYS connects ONLY to Agent nodes (LangGraphCanvasNode)
+      if (isToolRefSource) {
+        if (
+          !isAgentToolTargetNode(targetNode) ||
+          connection.targetHandle !== HANDLE_TOOL_IN
+        ) {
+          return false;
+        }
+
+        if (edges) {
+          const alreadySameEdge = edges.some(
+            (e) =>
+              e.source === connection.source &&
+              e.target === connection.target &&
+              e.targetHandle === HANDLE_TOOL_IN,
+          );
+          if (alreadySameEdge) return false;
+
+          const sourceToolIds =
+            sourceNode && isToolRefNode(sourceNode)
+              ? getToolRefIds(sourceNode.data)
+              : [];
+
+          if (sourceToolIds.length > 0) {
+            const attachedToolIds = new Set<string>();
+            for (const e of edges) {
+              if (e.target !== connection.target || e.targetHandle !== HANDLE_TOOL_IN) continue;
+              const existingNode = nodes.find((n) => n.id === e.source);
+              if (existingNode && isToolRefNode(existingNode)) {
+                getToolRefIds(existingNode.data).forEach((tid) => attachedToolIds.add(tid));
+              } else if (existingNode) {
+                attachedToolIds.add(existingNode.id);
+              }
+            }
+            if (sourceToolIds.every((tid) => attachedToolIds.has(tid))) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+
+      // Block non-ToolNode / non-ToolRefNode connections to any tool_in handle
+      if (isAgentOrStepTarget && connection.targetHandle === HANDLE_TOOL_IN) {
+        return false;
+      }
+      if (
+        targetNode?.type === LANGGRAPH_CANVAS_NODE_TOOL_REF &&
+        connection.targetHandle === HANDLE_TOOL_IN
+      ) {
+        return false;
       }
 
       // Only MiddlewareRef nodes can connect to Agent/Step middleware_in
@@ -674,22 +758,35 @@ export function useCanvasConnections({
 
         if (isTool) {
           const srcNode = nodes.find((n) => n.id === params.source);
-          const srcMasterId =
-            srcNode && isToolRefNode(srcNode)
-              ? srcNode.data.toolRef
-              : srcNode?.id;
+          if (targetNode?.type !== LANGGRAPH_CANVAS_NODE_TOOL_REF) {
+            const alreadySameEdge = eds.some(
+              (e) =>
+                e.source === params.source &&
+                e.target === params.target &&
+                e.targetHandle === HANDLE_TOOL_IN,
+            );
+            if (alreadySameEdge) return eds;
 
-          const alreadyAttached = eds.some((e) => {
-            if (e.target !== params.target || e.targetHandle !== HANDLE_TOOL_IN) return false;
-            const existingNode = nodes.find((n) => n.id === e.source);
-            const existingMasterId =
-              existingNode && isToolRefNode(existingNode)
-                ? existingNode.data.toolRef
-                : existingNode?.id;
-            return existingMasterId === srcMasterId;
-          });
-
-          if (alreadyAttached) return eds;
+            const srcToolIds =
+              srcNode && isToolRefNode(srcNode)
+                ? getToolRefIds(srcNode.data)
+                : [];
+            if (srcToolIds.length > 0) {
+              const attachedToolIds = new Set<string>();
+              for (const e of eds) {
+                if (e.target !== params.target || e.targetHandle !== HANDLE_TOOL_IN) continue;
+                const existingNode = nodes.find((n) => n.id === e.source);
+                if (existingNode && isToolRefNode(existingNode)) {
+                  getToolRefIds(existingNode.data).forEach((tid) => attachedToolIds.add(tid));
+                } else if (existingNode) {
+                  attachedToolIds.add(existingNode.id);
+                }
+              }
+              if (srcToolIds.every((tid) => attachedToolIds.has(tid))) {
+                return eds;
+              }
+            }
+          }
         }
 
         if (isMiddleware) {
@@ -919,21 +1016,31 @@ export function useCanvasConnections({
         }
 
         if (isTool) {
-          if (srcNode?.type === LANGGRAPH_CANVAS_NODE_TOOL) {
+          if (
+            srcNode?.type === LANGGRAPH_CANVAS_NODE_TOOL &&
+            targetNode?.type === LANGGRAPH_CANVAS_NODE_TOOL_REF
+          ) {
             setNodes((nds) =>
               nds.map((n) => {
                 if (
                   n.id === params.target &&
                   n.type === LANGGRAPH_CANVAS_NODE_TOOL_REF
                 ) {
-                  const masterLabel =
-                    srcNode.data.name || srcNode.data.label || "Tool";
+                  const currentIds = getToolRefIds(n.data);
+                  if (currentIds.includes(srcNode.id)) return n;
+                  const nextIds = [...currentIds, srcNode.id];
+                  const nextLabel = computeToolRefLabel(
+                    n.data.label,
+                    nextIds,
+                    nds,
+                  );
                   return {
                     ...n,
                     data: {
                       ...n.data,
-                      toolRef: srcNode.id,
-                      label: `${masterLabel} (Ref)`,
+                      toolRefs: nextIds,
+                      toolRef: nextIds[0],
+                      label: nextLabel,
                     },
                   };
                 }

@@ -32,6 +32,7 @@ import type {
   LangGraphMiddlewareRefNode,
   LangGraphCanvasNode,
 } from "../../../types";
+import { getToolRefIds } from "../../../constants";
 
 interface AgentAttachedComponentsSectionProps {
   availableLLMNodes?: (LangGraphLLMNode | LangGraphLLMRefNode)[];
@@ -45,7 +46,7 @@ interface AgentAttachedComponentsSectionProps {
   connectedToolIds?: string[];
   connectedMiddlewareIds?: string[];
   onAddToolRef?: (masterToolId: string) => void;
-  onRemoveToolRef?: (toolRefId: string) => void;
+  onRemoveToolRef?: (toolRefId: string, masterToolId?: string) => void;
   onAddMiddlewareRef?: (masterMwId: string) => void;
   onRemoveMiddlewareRef?: (mwRefId: string) => void;
   onSelectLLM?: (llmId: string | null) => void;
@@ -128,46 +129,70 @@ export function AgentAttachedComponentsSection({
     setIsMiddlewareOpen(connectedMiddlewareIds.length > 0);
   }, [connectedMiddlewareIds.length]);
 
-  // Resolve attached tool refs
+  // Resolve attached tool refs (expanding multi-tool ToolRef nodes into individual tools)
   const attachedToolRefs = useMemo(() => {
-    return connectedToolIds
-      .map((toolId) => {
-        const node =
-          nodes.find((n) => n.id === toolId) ||
-          availableToolNodes.find((n) => n.id === toolId);
-        if (!node) return null;
+    const items: Array<{
+      key: string;
+      id: string;
+      isRef: boolean;
+      label: string;
+      masterName: string;
+      masterId?: string;
+      returnType: string;
+      source: string;
+    }> = [];
+    const seenMasterIds = new Set<string>();
 
-        const isRef = node.type === "langgraph_tool_ref";
-        const masterId = isRef
-          ? (node.data as { toolRef?: string })?.toolRef
-          : node.id;
-        const masterTool =
-          masterToolNodes.find((m) => m.id === masterId) ||
-          (node.type === "langgraph_tool" ? (node as ToolNode) : undefined);
+    for (const toolId of connectedToolIds) {
+      const node =
+        nodes.find((n) => n.id === toolId) ||
+        availableToolNodes.find((n) => n.id === toolId);
+      if (!node) continue;
 
-        return {
+      if (node.type === "langgraph_tool_ref") {
+        const refIds = getToolRefIds(
+          node.data as { toolRef?: string; toolRefs?: string[] },
+        );
+        for (const masterId of refIds) {
+          if (seenMasterIds.has(masterId)) continue;
+          seenMasterIds.add(masterId);
+          const masterTool = masterToolNodes.find((m) => m.id === masterId);
+          items.push({
+            key: `${node.id}:${masterId}`,
+            id: node.id,
+            isRef: true,
+            label: (node.data as { label?: string })?.label || node.id,
+            masterName:
+              masterTool?.data?.name ||
+              masterTool?.data?.label ||
+              masterId,
+            masterId,
+            returnType:
+              (masterTool?.data as { returnType?: string })?.returnType ||
+              "string",
+            source:
+              (masterTool?.data as { source?: string })?.source || "inline",
+          });
+        }
+      } else if (node.type === "langgraph_tool") {
+        if (seenMasterIds.has(node.id)) continue;
+        seenMasterIds.add(node.id);
+        const masterTool = node as ToolNode;
+        items.push({
+          key: node.id,
           id: node.id,
-          isRef,
-          label: (node.data as { label?: string })?.label || node.id,
+          isRef: false,
+          label: masterTool.data?.label || node.id,
           masterName:
-            masterTool?.data?.name ||
-            masterTool?.data?.label ||
-            (node.data as { label?: string })?.label ||
-            node.id,
-          masterId,
-          returnType: (masterTool?.data as { returnType?: string })?.returnType || "string",
-          source: (masterTool?.data as { source?: string })?.source || "inline",
-        };
-      })
-      .filter(Boolean) as Array<{
-        id: string;
-        isRef: boolean;
-        label: string;
-        masterName: string;
-        masterId?: string;
-        returnType: string;
-        source: string;
-      }>;
+            masterTool.data?.name || masterTool.data?.label || node.id,
+          masterId: node.id,
+          returnType: masterTool.data?.returnType || "string",
+          source: masterTool.data?.source || "inline",
+        });
+      }
+    }
+
+    return items;
   }, [connectedToolIds, nodes, availableToolNodes, masterToolNodes]);
 
   // Filtered attached tools
@@ -470,8 +495,8 @@ export function AgentAttachedComponentsSection({
               variant="secondary"
               className="text-[9px] px-1.5 py-0 h-4 bg-emerald-500/15 text-emerald-300 border-0 font-mono"
             >
-              {attachedToolRefs.length} tool{" "}
-              {attachedToolRefs.length === 1 ? "ref" : "refs"}
+              {attachedToolRefs.length}{" "}
+              {attachedToolRefs.length === 1 ? "tool" : "tools"}
             </Badge>
             {isToolsOpen ? (
               <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
@@ -607,7 +632,7 @@ export function AgentAttachedComponentsSection({
               <div className="flex flex-col gap-1.5 max-h-[220px] overflow-y-auto pr-1">
                 {filteredAttachedTools.map((toolRef) => (
                   <div
-                    key={toolRef.id}
+                    key={toolRef.key}
                     className="flex items-center justify-between p-1.5 rounded-lg bg-background/60 border border-border/40 text-xs hover:border-emerald-500/30 transition-colors"
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -619,7 +644,7 @@ export function AgentAttachedComponentsSection({
                           {toolRef.masterName}
                         </span>
                         <span className="text-[9px] text-muted-foreground font-mono truncate">
-                          id: {toolRef.id} • {toolRef.returnType}
+                          ref: {toolRef.id} • {toolRef.returnType}
                         </span>
                       </div>
                     </div>
@@ -631,12 +656,12 @@ export function AgentAttachedComponentsSection({
                       className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0 cursor-pointer"
                       onClick={() => {
                         if (toolRef.isRef) {
-                          onRemoveToolRef?.(toolRef.id);
+                          onRemoveToolRef?.(toolRef.id, toolRef.masterId);
                         } else {
                           onToggleTool?.(toolRef.id, false);
                         }
                       }}
-                      title="Disconnect & delete tool ref"
+                      title="Remove tool from tool ref"
                     >
                       <Trash2 className="w-3 h-3" />
                     </Button>

@@ -146,6 +146,7 @@ export interface UseLangGraphCanvasNodeReturn {
   handleNameSave: () => void;
   boundLLMs: Edge[];
   boundTools: Edge[];
+  boundToolCount?: number;
   boundMiddlewares: Edge[];
   boundMemories?: Edge[];
   boundStateReducers?: Edge[];
@@ -208,7 +209,9 @@ export interface LangGraphLLMRefNodeData extends Record<string, unknown> {
 export interface LangGraphToolRefNodeData extends Record<string, unknown> {
   label: string;
   refId: string;
+  /** @deprecated Use `toolRefs` list instead; retained for single-tool backward compatibility. */
   toolRef?: string;
+  toolRefs?: string[];
   onDeleteToolRef?: () => void;
 }
 

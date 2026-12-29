@@ -96,7 +96,7 @@ export const TOOL_PALETTE_ITEMS: ToolPaletteItem[] = [
   {
     type: LANGGRAPH_CANVAS_NODE_TOOL_REF,
     label: "Tool Ref",
-    desc: "Reference an existing Tool configuration across nodes",
+    desc: "Reference one or more Tools to attach to an Agent Node",
     icon: Link2,
   },
   {

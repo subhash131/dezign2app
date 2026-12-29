@@ -191,6 +191,7 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
           id: z.string(),
           label: z.string().optional(),
           toolRef: z.string().optional(),
+          toolRefs: z.array(z.string()).optional(),
           position: z.object({ x: z.number(), y: z.number() }).optional(),
         }),
       )

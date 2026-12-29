@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { Draggable } from "@hello-pangea/dnd";
 import {
   GripVertical,
@@ -27,6 +27,7 @@ import type {
   LangGraphCanvasEdge,
 } from "@workspace/canvas";
 import { useConnectedNodeResources } from "../../../hooks/useConnectedNodeResources";
+import { getToolRefIds } from "../../../constants";
 
 import { LANGGRAPH_STEP_META, isGenericPipelineStep } from "./stepTypes";
 import { toCamelCase } from "./AgentPromptVariablePicker";
@@ -63,7 +64,7 @@ interface AgentStepCardProps {
   connectedToolIds?: string[];
   connectedMiddlewareIds?: string[];
   onAddToolRef?: (masterToolId: string) => void;
-  onRemoveToolRef?: (toolRefId: string) => void;
+  onRemoveToolRef?: (toolRefId: string, masterToolId?: string) => void;
   onAddMiddlewareRef?: (masterMwId: string) => void;
   onRemoveMiddlewareRef?: (mwRefId: string) => void;
   onSelectLLM?: (llmId: string | null) => void;
@@ -144,6 +145,21 @@ export function AgentStepCard({
   const stateUpdates = selectedAgentData.stateUpdates || [];
   const streamConfig = selectedAgentData.streamConfig || { enabled: false, version: "v3" };
 
+  const resolvedToolCount = useMemo(() => {
+    const seen = new Set<string>();
+    for (const tid of connectedToolIds) {
+      const node = nodes.find((n) => n.id === tid);
+      if (node?.type === "langgraph_tool_ref") {
+        for (const mId of getToolRefIds(node.data)) {
+          seen.add(mId);
+        }
+      } else {
+        seen.add(tid);
+      }
+    }
+    return seen.size;
+  }, [connectedToolIds, nodes]);
+
   const renderStepSummary = (): React.ReactNode => {
     switch (step.type) {
       case "state_updates": {
@@ -170,8 +186,10 @@ export function AgentStepCard({
       }
       case "llm_call": {
         const parts: string[] = [connectedLLMName];
-        if (connectedToolIds.length > 0) {
-          parts.push(`${connectedToolIds.length} tools`);
+        if (resolvedToolCount > 0) {
+          parts.push(
+            `${resolvedToolCount} ${resolvedToolCount === 1 ? "tool" : "tools"}`,
+          );
         }
         if (rfConfig.enabled) {
           parts.push(`${schemaFieldsCount} schema fields`);

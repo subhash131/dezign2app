@@ -72,6 +72,7 @@ import {
   DEFAULT_LANGGRAPH_MEMORY_CONFIG,
   DEFAULT_LANGGRAPH_NODE_POSITIONS,
   DEFAULT_LANGGRAPH_AGENT_NODE_POSITION,
+  getToolRefIds,
 } from "../../constants";
 
 export function buildInitialNodes(
@@ -182,6 +183,7 @@ export function buildInitialNodes(
 
   const savedCustomToolRefs = data.customToolRefNodes || [];
   savedCustomToolRefs.forEach((tRef) => {
+    const toolRefs = getToolRefIds(tRef);
     const customToolRefNode: LangGraphToolRefNode = {
       id: tRef.id,
       type: LANGGRAPH_CANVAS_NODE_TOOL_REF,
@@ -189,7 +191,8 @@ export function buildInitialNodes(
       data: {
         label: tRef.label || "Tool Ref",
         refId: tRef.id,
-        toolRef: tRef.toolRef,
+        toolRefs,
+        ...(toolRefs[0] ? { toolRef: toolRefs[0] } : {}),
       },
     };
     result.push(customToolRefNode);

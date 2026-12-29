@@ -70,6 +70,7 @@ import type {
   LangGraphCanvasNode,
   LangGraphCanvasEdge,
 } from "./langgraph-canvas/types";
+import { getToolRefIds } from "./langgraph-canvas/constants";
 import type { LangGraphStepConfig } from "@/types/canvas";
 
 import { useConnectedRoutes } from "./LangGraphNode";
@@ -841,13 +842,14 @@ export function LangGraphStudioView({
         const refData = n.data as {
           llmRef?: string;
           toolRef?: string;
+          toolRefs?: string[];
           middlewareRef?: string;
           agentRef?: string;
           nodeRef?: string;
         };
         const targetId =
           refData.llmRef ||
-          refData.toolRef ||
+          getToolRefIds(refData)[0] ||
           refData.middlewareRef ||
           refData.agentRef ||
           refData.nodeRef;
@@ -1063,8 +1065,8 @@ export function LangGraphStudioView({
             selectedNodeId &&
             handleAddToolRefForAgent(selectedNodeId, masterToolId)
           }
-          onRemoveToolRef={(toolRefId) =>
-            handleRemoveToolRefForAgent(toolRefId)
+          onRemoveToolRef={(toolRefId, masterToolId) =>
+            handleRemoveToolRefForAgent(toolRefId, masterToolId)
           }
           onToggleMiddleware={(mwId, connect) =>
             selectedNodeId &&

@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
-import { NodeProps, Handle, Position, useReactFlow } from "@xyflow/react";
+import {
+  NodeProps,
+  Handle,
+  Position,
+  useReactFlow,
+  type Connection,
+} from "@xyflow/react";
 import { Wrench, Settings, Trash, Zap } from "lucide-react";
 import {
   CANVAS_HANDLE_CLASS,
@@ -9,13 +15,16 @@ import { cn } from "@workspace/ui/lib/utils";
 import type { ToolNode, LangGraphCanvasNode } from "@workspace/canvas";
 import {
   LANGGRAPH_CANVAS_NODE_TOOL,
+  LANGGRAPH_CANVAS_NODE_TOOL_REF,
+  HANDLE_TOOL_IN,
   HANDLE_TOOL_OUT,
-  TOOL_SOURCE_INLINE,
   TOOL_SOURCE_MCP_SERVER,
   TOOL_SOURCE_API_ENDPOINT,
+  getToolRefIds,
 } from "../constants";
 import { LocalInput } from "../../../common";
 import { useStudioInspector } from "./shared/StudioNodePrimitives";
+import { removeToolIdFromToolRefNodes } from "../hooks/utils/toolRefHelpers";
 
 export const LangGraphCanvasToolNode = ({
   id,
@@ -23,7 +32,7 @@ export const LangGraphCanvasToolNode = ({
   selected,
 }: NodeProps<ToolNode>) => {
   const openInspector = useStudioInspector();
-  const { setNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
+  const { setNodes, getNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.name || "my_tool");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -87,7 +96,12 @@ export const LangGraphCanvasToolNode = ({
     if (data.onDeleteTool) {
       data.onDeleteTool();
     } else {
-      setNodes((nds) => nds.filter((n) => n.id !== id));
+      setNodes((nds) =>
+        removeToolIdFromToolRefNodes(
+          nds.filter((n) => n.id !== id),
+          id,
+        ),
+      );
       setEdges((eds) => eds.filter((edge) => edge.source !== id && edge.target !== id));
     }
   };
@@ -254,17 +268,27 @@ export const LangGraphCanvasToolNode = ({
         </div>
       </div>
 
-      {/* Single outgoing handle on the right */}
+      {/* Single outgoing handle on the right - strictly connects only to Tool Ref nodes */}
       <Handle
         type="source"
         position={Position.Right}
         id={HANDLE_TOOL_OUT}
+        isValidConnection={(connection: Connection) => {
+          if (!connection.target || connection.targetHandle !== HANDLE_TOOL_IN) {
+            return false;
+          }
+          const targetNode = getNodes().find((n) => n.id === connection.target);
+          if (targetNode?.type !== LANGGRAPH_CANVAS_NODE_TOOL_REF) {
+            return false;
+          }
+          return !getToolRefIds(targetNode.data).includes(id);
+        }}
         className={cn(
           CANVAS_HANDLE_CLASS,
           CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
           "!bg-emerald-500 border-2 border-background hover:scale-125 transition-all",
         )}
-        title="Connect to Step, Agent, or Tool Ref node"
+        title="Connect to Tool Ref node (tool_in)"
       />
     </div>
   );

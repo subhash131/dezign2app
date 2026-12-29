@@ -153,7 +153,9 @@ export interface CustomLLMRefNodeDefinition {
 export interface CustomToolRefNodeDefinition {
   id: string;
   label?: string;
+  /** @deprecated Use `toolRefs` list instead; retained for single-tool backward compatibility. */
   toolRef?: string;
+  toolRefs?: string[];
   position?: { x: number; y: number };
 }
 

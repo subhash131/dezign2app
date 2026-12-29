@@ -33,7 +33,9 @@ import {
   HANDLE_MEMORY_OUT,
   DEFAULT_LLM_PROVIDER,
   DEFAULT_LLM_MODEL,
+  getToolRefIds,
 } from "../constants";
+import { computeToolRefLabel } from "./utils/toolRefHelpers";
 
 interface UseAgentResourceConnectionsProps {
   nodes: LangGraphCanvasNode[];
@@ -329,8 +331,221 @@ export function useAgentResourceConnections({
     [nodes, edges, setEdges, setNodes],
   );
 
+  const handleAddToolRefForAgent = useCallback(
+    (agentId: string, masterToolId: string) => {
+      if (!setNodes) return;
+
+      // Check if masterToolId is already attached to this agent via any connected ToolRef
+      const connectedToolEdges = (edges || []).filter(
+        (edge) => edge.target === agentId && edge.targetHandle === HANDLE_TOOL_IN,
+      );
+
+      const isAlreadyAttached = connectedToolEdges.some((edge) => {
+        const srcNode = nodes.find((n) => n.id === edge.source);
+        if (!srcNode) return false;
+        if (srcNode.type === LANGGRAPH_CANVAS_NODE_TOOL_REF) {
+          return getToolRefIds(srcNode.data).includes(masterToolId);
+        }
+        return srcNode.id === masterToolId;
+      });
+      if (isAlreadyAttached) return;
+
+      // Reuse an existing unshared ToolRefNode already connected to this agent
+      const reusableRefNode = connectedToolEdges
+        .map((edge) => nodes.find((n) => n.id === edge.source))
+        .find((srcNode): srcNode is LangGraphToolRefNode => {
+          if (!srcNode || srcNode.type !== LANGGRAPH_CANVAS_NODE_TOOL_REF) {
+            return false;
+          }
+          const sharedWithOtherAgent = (edges || []).some(
+            (e) =>
+              e.source === srcNode.id &&
+              e.targetHandle === HANDLE_TOOL_IN &&
+              e.target !== agentId,
+          );
+          return !sharedWithOtherAgent;
+        });
+
+      if (reusableRefNode) {
+        setNodes((nds) =>
+          nds.map((n) => {
+            if (
+              n.id !== reusableRefNode.id ||
+              n.type !== LANGGRAPH_CANVAS_NODE_TOOL_REF
+            ) {
+              return n;
+            }
+            const currentIds = getToolRefIds(n.data);
+            if (currentIds.includes(masterToolId)) return n;
+            const nextIds = [...currentIds, masterToolId];
+            return {
+              ...n,
+              data: {
+                ...n.data,
+                toolRefs: nextIds,
+                toolRef: nextIds[0],
+                label: computeToolRefLabel(n.data.label, nextIds, nds),
+              },
+            };
+          }),
+        );
+        return;
+      }
+
+      const master = nodes.find((n) => n.id === masterToolId);
+      const masterLabel =
+        (master?.data as { name?: string; label?: string })?.name ||
+        (master?.data as { label?: string })?.label ||
+        "Tool";
+
+      const refId = `tool_ref_${Date.now().toString(36).slice(-4)}_${Math.random().toString(36).slice(2, 6)}`;
+      const agentNode = nodes.find((n) => n.id === agentId);
+      const baseX = agentNode ? agentNode.position.x - 280 : 200;
+      const baseY = agentNode ? agentNode.position.y : 200;
+
+      setNodes((nds) => {
+        const existingToolRefs = nds.filter(
+          (n) => n.type === LANGGRAPH_CANVAS_NODE_TOOL_REF,
+        );
+        const newPos = {
+          x: baseX,
+          y: baseY + existingToolRefs.length * 80,
+        };
+
+        const newToolRefNode: LangGraphToolRefNode = {
+          id: refId,
+          type: LANGGRAPH_CANVAS_NODE_TOOL_REF,
+          position: newPos,
+          data: {
+            label: `${masterLabel} (Ref)`,
+            refId,
+            toolRef: masterToolId,
+            toolRefs: [masterToolId],
+            onDeleteToolRef: () => {
+              setNodes((all) => all.filter((n) => n.id !== refId));
+              setEdges((eds) =>
+                eds.filter((e) => e.source !== refId && e.target !== refId),
+              );
+            },
+          },
+        };
+        return [...nds, newToolRefNode];
+      });
+
+      setEdges((eds) => {
+        const exists = eds.some(
+          (edge) =>
+            edge.source === refId &&
+            edge.target === agentId &&
+            edge.targetHandle === HANDLE_TOOL_IN,
+        );
+        if (exists) return eds;
+
+        const newEdge: LangGraphCanvasEdge = {
+          id: `xy-edge__${refId}${HANDLE_TOOL_OUT}-${agentId}${HANDLE_TOOL_IN}`,
+          source: refId,
+          sourceHandle: HANDLE_TOOL_OUT,
+          target: agentId,
+          targetHandle: HANDLE_TOOL_IN,
+          animated: true,
+          style: { stroke: "#10b981", strokeWidth: 2, strokeDasharray: "5 5" },
+        };
+        return [...eds, newEdge];
+      });
+    },
+    [nodes, edges, setNodes, setEdges],
+  );
+
+  const handleRemoveToolRefForAgent = useCallback(
+    (toolRefId: string, masterToolId?: string) => {
+      const targetRefNode = nodes.find(
+        (n): n is LangGraphToolRefNode =>
+          n.id === toolRefId && n.type === LANGGRAPH_CANVAS_NODE_TOOL_REF,
+      );
+
+      if (masterToolId && targetRefNode) {
+        const remainingIds = getToolRefIds(targetRefNode.data).filter(
+          (tid) => tid !== masterToolId,
+        );
+        const shouldRemoveNode = remainingIds.length === 0;
+
+        if (setNodes) {
+          setNodes((nds) => {
+            let emptyAfterUpdate = false;
+            const mapped = nds.map((n) => {
+              if (
+                n.id !== toolRefId ||
+                n.type !== LANGGRAPH_CANVAS_NODE_TOOL_REF
+              ) {
+                return n;
+              }
+              const nextIds = getToolRefIds(n.data).filter(
+                (tid) => tid !== masterToolId,
+              );
+              if (nextIds.length === 0) {
+                emptyAfterUpdate = true;
+              }
+              return {
+                ...n,
+                data: {
+                  ...n.data,
+                  toolRefs: nextIds,
+                  toolRef: nextIds[0],
+                  label: computeToolRefLabel(n.data.label, nextIds, nds),
+                },
+              };
+            });
+            return emptyAfterUpdate
+              ? mapped.filter((n) => n.id !== toolRefId)
+              : mapped;
+          });
+        }
+
+        setEdges((eds) => {
+          if (shouldRemoveNode) {
+            return eds.filter(
+              (e) => e.source !== toolRefId && e.target !== toolRefId,
+            );
+          }
+          return eds.filter(
+            (e) =>
+              !(
+                e.type === "langgraph-reference" &&
+                e.target === toolRefId &&
+                e.source === masterToolId
+              ),
+          );
+        });
+        return;
+      }
+
+      if (setNodes) {
+        setNodes((nds) => nds.filter((n) => n.id !== toolRefId));
+      }
+      setEdges((eds) =>
+        eds.filter((e) => e.source !== toolRefId && e.target !== toolRefId),
+      );
+    },
+    [nodes, setNodes, setEdges],
+  );
+
   const handleToggleToolForAgent = useCallback(
     (agentId: string, toolId: string, connect: boolean) => {
+      if (connect) {
+        const srcNode = nodes.find((n) => n.id === toolId);
+        // Strict rule: master ToolNodes never connect directly to agents; route via ToolRef
+        if (srcNode?.type === LANGGRAPH_CANVAS_NODE_TOOL) {
+          handleAddToolRefForAgent(agentId, toolId);
+          return;
+        }
+        if (
+          srcNode?.type !== LANGGRAPH_CANVAS_NODE_TOOL_REF &&
+          !toolId.startsWith("tool_ref_")
+        ) {
+          return;
+        }
+      }
+
       setEdges((eds) => {
         if (!connect) {
           return eds.filter(
@@ -361,7 +576,7 @@ export function useAgentResourceConnections({
         return [...eds, newEdge];
       });
     },
-    [setEdges],
+    [nodes, setEdges, handleAddToolRefForAgent],
   );
 
   const handleToggleMiddlewareForAgent = useCallback(
@@ -432,103 +647,6 @@ export function useAgentResourceConnections({
       });
     },
     [setEdges],
-  );
-
-  const handleAddToolRefForAgent = useCallback(
-    (agentId: string, masterToolId: string) => {
-      if (!setNodes) return;
-
-      // Restrict duplicate attachments
-      if (edges) {
-        const isAlreadyAttached = edges.some((edge) => {
-          if (edge.target !== agentId || edge.targetHandle !== HANDLE_TOOL_IN) return false;
-          const srcNode = nodes.find((n) => n.id === edge.source);
-          const refMasterId =
-            srcNode?.type === LANGGRAPH_CANVAS_NODE_TOOL_REF
-              ? (srcNode.data as { toolRef?: string })?.toolRef
-              : srcNode?.id;
-          return refMasterId === masterToolId;
-        });
-
-        if (isAlreadyAttached) return;
-      }
-
-      const master = nodes.find((n) => n.id === masterToolId);
-      const masterLabel =
-        (master?.data as { name?: string; label?: string })?.name ||
-        (master?.data as { label?: string })?.label ||
-        "Tool";
-
-      const refId = `tool_ref_${Date.now().toString(36).slice(-4)}_${Math.random().toString(36).slice(2, 6)}`;
-      const agentNode = nodes.find((n) => n.id === agentId);
-      const baseX = agentNode ? agentNode.position.x - 280 : 200;
-      const baseY = agentNode ? agentNode.position.y : 200;
-
-      setNodes((nds) => {
-        const existingToolRefs = nds.filter(
-          (n) => n.type === LANGGRAPH_CANVAS_NODE_TOOL_REF,
-        );
-        const newPos = {
-          x: baseX,
-          y: baseY + existingToolRefs.length * 80,
-        };
-
-        const newToolRefNode: LangGraphToolRefNode = {
-          id: refId,
-          type: LANGGRAPH_CANVAS_NODE_TOOL_REF,
-          position: newPos,
-          data: {
-            label: `${masterLabel} (Ref)`,
-            refId,
-            toolRef: masterToolId,
-            onDeleteToolRef: () => {
-              setNodes((all) => all.filter((n) => n.id !== refId));
-              setEdges((eds) =>
-                eds.filter((e) => e.source !== refId && e.target !== refId),
-              );
-            },
-          },
-        };
-        return [...nds, newToolRefNode];
-      });
-
-      setEdges((eds) => {
-        const exists = eds.some((edge) => {
-          if (edge.target !== agentId || edge.targetHandle !== HANDLE_TOOL_IN) return false;
-          const srcNode = nodes.find((n) => n.id === edge.source);
-          const refMasterId =
-            srcNode?.type === LANGGRAPH_CANVAS_NODE_TOOL_REF
-              ? (srcNode.data as { toolRef?: string })?.toolRef
-              : srcNode?.id;
-          return refMasterId === masterToolId;
-        });
-        if (exists) return eds;
-
-        const newEdge: LangGraphCanvasEdge = {
-          id: `xy-edge__${refId}${HANDLE_TOOL_OUT}-${agentId}${HANDLE_TOOL_IN}`,
-          source: refId,
-          sourceHandle: HANDLE_TOOL_OUT,
-          target: agentId,
-          targetHandle: HANDLE_TOOL_IN,
-          animated: true,
-          style: { stroke: "#10b981", strokeWidth: 2, strokeDasharray: "5 5" },
-        };
-        return [...eds, newEdge];
-      });
-    },
-    [nodes, edges, setNodes, setEdges],
-  );
-
-  const handleRemoveToolRefForAgent = useCallback(
-    (toolRefId: string) => {
-      if (setNodes) {
-        setNodes((nds) => nds.filter((n) => n.id !== toolRefId));
-      }
-      setEdges((eds) =>
-        eds.filter((e) => e.source !== toolRefId && e.target !== toolRefId),
-      );
-    },
-    [setNodes, setEdges],
   );
 
   const handleAddMiddlewareRefForAgent = useCallback(

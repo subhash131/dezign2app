@@ -61,6 +61,7 @@ import {
   HANDLE_TRANSFORMER_OUT,
   TARGET_KIND_END,
   TARGET_KIND_PORT,
+  getToolRefIds,
 } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 
 export function reconstructNodes(
@@ -155,6 +156,7 @@ export function reconstructNodes(
 
   const customToolRefs = data.customToolRefNodes || [];
   customToolRefs.forEach((tRef) => {
+    const toolRefs = getToolRefIds(tRef);
     const customRefNode: LangGraphToolRefNode = {
       id: tRef.id,
       type: LANGGRAPH_CANVAS_NODE_TOOL_REF,
@@ -162,7 +164,8 @@ export function reconstructNodes(
       data: {
         label: tRef.label || "Tool Ref",
         refId: tRef.id,
-        toolRef: tRef.toolRef,
+        toolRefs,
+        ...(toolRefs[0] ? { toolRef: toolRefs[0] } : {}),
       },
     };
     reconstructedNodes.push(customRefNode);

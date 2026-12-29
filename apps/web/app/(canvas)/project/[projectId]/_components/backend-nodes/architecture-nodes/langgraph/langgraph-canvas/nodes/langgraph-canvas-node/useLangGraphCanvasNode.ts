@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useReactFlow, NodeProps, type Edge } from "@xyflow/react";
 import type {
   CanvasNode,
@@ -20,6 +20,8 @@ import {
   LANGGRAPH_CANVAS_NODE_STEP,
   LANGGRAPH_CANVAS_NODE_LLM,
   LANGGRAPH_CANVAS_NODE_LLM_REF,
+  LANGGRAPH_CANVAS_NODE_TOOL,
+  LANGGRAPH_CANVAS_NODE_TOOL_REF,
   LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
   LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF,
   LANGGRAPH_CANVAS_NODE_STATE_REDUCER_REF,
@@ -30,6 +32,7 @@ import {
   HANDLE_MIDDLEWARE_OUT,
   HANDLE_STATE_IN,
   HANDLE_STATE_OUT,
+  getToolRefIds,
   DEFAULT_STREAM_ENVELOPE,
   DEFAULT_STREAM_TRANSFORMER_MODE,
   DEFAULT_SELECTED_STREAM_EVENTS,
@@ -202,6 +205,21 @@ export function useLangGraphCanvasNode({
     };
 
   const allNodes = getNodes();
+  const boundToolCount = useMemo(() => {
+    const seenIds = new Set<string>();
+    for (const edge of boundTools) {
+      const srcNode = allNodes.find((n) => n.id === edge.source);
+      if (!srcNode) continue;
+      if (srcNode.type === LANGGRAPH_CANVAS_NODE_TOOL_REF) {
+        for (const tid of getToolRefIds(srcNode.data)) {
+          seenIds.add(tid);
+        }
+      } else if (srcNode.type === LANGGRAPH_CANVAS_NODE_TOOL) {
+        seenIds.add(srcNode.id);
+      }
+    }
+    return seenIds.size;
+  }, [boundTools, allNodes]);
   const connectedStateUpdates = boundStateReducers.map((edge) => {
     const srcNode = allNodes.find((n) => n.id === edge.source);
     if (isStateReducerRefNode(srcNode)) {
@@ -651,6 +669,7 @@ export function useLangGraphCanvasNode({
     handleNameSave,
     boundLLMs,
     boundTools,
+    boundToolCount,
     boundMiddlewares,
     boundStateReducers,
     llmConfig,

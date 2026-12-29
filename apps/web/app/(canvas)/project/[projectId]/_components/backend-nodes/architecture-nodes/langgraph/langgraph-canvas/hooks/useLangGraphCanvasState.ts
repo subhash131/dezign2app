@@ -20,6 +20,7 @@ import {
 import { getSuggestedReducerCodeForChannelType } from "../components/inspector/state-inspector/constants";
 
 import { buildInitialNodes, buildInitialEdges } from "./utils/initializers";
+import { removeToolIdFromToolRefNodes } from "./utils/toolRefHelpers";
 import { useAgentResourceConnections } from "./useAgentResourceConnections";
 import { useSelectedNodeState } from "./useSelectedNodeState";
 import { useNodeFactory } from "./useNodeFactory";
@@ -763,8 +764,8 @@ export function useLangGraphCanvasState({
   const handleDeleteStep = () => {
     if (!selectedNodeId || isReservedNodeId(selectedNodeId)) return;
     const nodeId = selectedNodeId;
-    setNodes((nds) =>
-      nds
+    setNodes((nds) => {
+      const cleaned = nds
         .filter((n) => n.id !== nodeId)
         .map((n) => {
           if (
@@ -783,8 +784,9 @@ export function useLangGraphCanvasState({
             };
           }
           return n;
-        }),
-    );
+        });
+      return removeToolIdFromToolRefNodes(cleaned, nodeId);
+    });
     const edgesToRemove = edges
       .filter((e) => e.source === nodeId || e.target === nodeId)
       .map((e) => e.id);
@@ -844,7 +846,33 @@ export function useLangGraphCanvasState({
     }
 
     if (nodesToDelete.size > 0) {
-      setNodes((nds) => nds.filter((n) => !nodesToDelete.has(n.id)));
+      setNodes((nds) => {
+        let next = nds
+          .filter((n) => !nodesToDelete.has(n.id))
+          .map((n) => {
+            if (
+              n.type === "langgraph_llm_ref" &&
+              n.data &&
+              "llmRef" in n.data &&
+              n.data.llmRef &&
+              nodesToDelete.has(n.data.llmRef)
+            ) {
+              return {
+                ...n,
+                data: {
+                  ...n.data,
+                  llmRef: undefined,
+                  label: "LLM Ref",
+                },
+              };
+            }
+            return n;
+          });
+        for (const deletedId of nodesToDelete) {
+          next = removeToolIdFromToolRefNodes(next, deletedId);
+        }
+        return next;
+      });
       const edgeIdsToRemove = new Set(
         edges
           .filter(

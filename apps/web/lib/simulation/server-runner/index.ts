@@ -7,11 +7,11 @@ import {
 import type {
   StepNodeData,
   AgentNodeData,
-  ToolNodeData,
   MiddlewareNodeData,
 } from "@workspace/canvas";
 import {
   evaluateRouterBranch,
+  resolveConnectedToolsForNode,
   resolveRouterFieldValue,
 } from "../langgraph";
 import type {
@@ -368,17 +368,15 @@ export async function executeServerLangGraph(
         }
 
         // Attach generic connected tools and middleware
-        const connectedTools = edges
-          .filter((e) => e.target === nodeId && e.targetHandle === "tool_in")
-          .map((e) => {
-            const tn = nodes.find((n) => n.id === e.source);
-            const tnData = tn?.data as ToolNodeData | undefined;
-            return {
-              id: tn?.id || e.source,
-              name: tnData?.name || tnData?.label || "Tool",
-              source: tnData?.source,
-            };
-          });
+        const connectedTools = resolveConnectedToolsForNode(
+          nodeId,
+          nodes,
+          edges,
+        ).map(({ id, name, source }) => ({
+          id,
+          name,
+          ...(source !== undefined ? { source } : {}),
+        }));
 
         const connectedMiddleware = edges
           .filter((e) => e.target === nodeId && e.targetHandle === "middleware_in")

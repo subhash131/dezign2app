@@ -179,8 +179,22 @@ export function getNodeDimensions(node: LayoutNodeLike): {
       return { width: 280, height: 160 };
     case "langgraph_memory":
       return { width: 300, height: 240 };
+    case "langgraph_tool_ref": {
+      const toolRefsCount =
+        node.data &&
+        typeof node.data === "object" &&
+        "toolRefs" in node.data &&
+        Array.isArray(node.data.toolRefs)
+          ? node.data.toolRefs.length
+          : node.data &&
+              typeof node.data === "object" &&
+              "toolRef" in node.data &&
+              typeof node.data.toolRef === "string"
+            ? 1
+            : 0;
+      return { width: 300, height: Math.max(140, 110 + toolRefsCount * 36) };
+    }
     case "langgraph_llm_ref":
-    case "langgraph_tool_ref":
     case "langgraph_middleware_ref":
     case "langgraph_memory_ref":
     case "langgraph_agent_ref":

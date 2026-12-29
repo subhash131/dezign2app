@@ -56,6 +56,7 @@ import {
 } from "../constants";
 import { generateDefaultTransformerCode } from "@/lib/utils/transformerCodeGenerator";
 import { toVarName } from "@/lib/compiler/utils";
+import { removeToolIdFromToolRefNodes } from "./utils/toolRefHelpers";
 
 interface UseNodeFactoryProps {
   setNodes: React.Dispatch<React.SetStateAction<LangGraphCanvasNode[]>>;
@@ -271,7 +272,12 @@ export function useNodeFactory({
               executionMode: "sandboxed_vm",
               returnType: "string",
               onDeleteTool: () => {
-                setNodes((nodes) => nodes.filter((node) => node.id !== toolId));
+                setNodes((nodes) =>
+                  removeToolIdFromToolRefNodes(
+                    nodes.filter((node) => node.id !== toolId),
+                    toolId,
+                  ),
+                );
                 setEdges((edges) =>
                   edges.filter(
                     (edge) => edge.source !== toolId && edge.target !== toolId,
@@ -311,7 +317,8 @@ export function useNodeFactory({
             data: {
               label: label || `${preselectedMasterLabel} (Ref)`,
               refId,
-              toolRef: preselectedMasterId,
+              toolRefs: preselectedMasterId ? [preselectedMasterId] : [],
+              ...(preselectedMasterId ? { toolRef: preselectedMasterId } : {}),
               onDeleteToolRef: () => {
                 setNodes((nodes) => nodes.filter((node) => node.id !== refId));
                 setEdges((edges) =>

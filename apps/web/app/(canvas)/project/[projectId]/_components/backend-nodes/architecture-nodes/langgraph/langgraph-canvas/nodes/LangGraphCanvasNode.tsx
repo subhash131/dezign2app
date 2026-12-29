@@ -21,6 +21,7 @@ export const LangGraphCanvasNode = (props: NodeProps<CanvasNode | StepNode>) => 
     handleNameSave,
     boundLLMs,
     boundTools,
+    boundToolCount,
     boundMiddlewares,
     boundStateReducers,
     llmConfig,
@@ -53,6 +54,7 @@ export const LangGraphCanvasNode = (props: NodeProps<CanvasNode | StepNode>) => 
         <NodeResourceBadges
           boundLLMs={boundLLMs}
           boundTools={boundTools}
+          boundToolCount={boundToolCount}
           boundMiddlewares={boundMiddlewares}
           boundStateReducers={boundStateReducers}
           llmConfig={llmConfig}

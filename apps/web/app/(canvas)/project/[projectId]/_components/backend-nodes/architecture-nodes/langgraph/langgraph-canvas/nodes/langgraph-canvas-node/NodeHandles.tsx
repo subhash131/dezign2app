@@ -1,5 +1,6 @@
 import React from "react";
-import { Handle, Position, Connection } from "@xyflow/react";
+import { Handle, Position, Connection, useReactFlow } from "@xyflow/react";
+import type { LangGraphCanvasNode } from "@workspace/canvas";
 import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_LEFT_OFFSET_CLASS,
@@ -9,10 +10,10 @@ import {
 } from "@workspace/canvas/constants";
 import { cn } from "@workspace/ui/lib/utils";
 import {
+  LANGGRAPH_CANVAS_NODE_TOOL_REF,
   HANDLE_LLM_IN,
   HANDLE_LLM_OUT,
   HANDLE_TOOL_IN,
-  HANDLE_TOOL_OUT,
   HANDLE_MIDDLEWARE_IN,
   HANDLE_MIDDLEWARE_OUT,
   HANDLE_STATE_IN,
@@ -22,6 +23,7 @@ import {
 } from "../../constants";
 
 export const NodeHandles: React.FC = () => {
+  const { getNodes } = useReactFlow<LangGraphCanvasNode>();
   return (
     <>
       {/* Target Handles for LLM, Tools, Middleware */}
@@ -46,16 +48,20 @@ export const NodeHandles: React.FC = () => {
         position={Position.Top}
         id={HANDLE_TOOL_IN}
         style={{ left: "50%" }}
-        isValidConnection={(connection: Connection) =>
-          connection.sourceHandle === HANDLE_TOOL_OUT ||
-          Boolean(connection.source?.startsWith("tool_"))
-        }
+        isValidConnection={(connection: Connection) => {
+          if (!connection.source) return false;
+          const srcNode = getNodes().find((n) => n.id === connection.source);
+          if (srcNode) {
+            return srcNode.type === LANGGRAPH_CANVAS_NODE_TOOL_REF;
+          }
+          return Boolean(connection.source.startsWith("tool_ref_"));
+        }}
         className={cn(
           CANVAS_HANDLE_CLASS,
           CANVAS_HANDLE_TOP_OFFSET_CLASS,
           "!bg-emerald-500 !border-2 !border-background hover:!scale-125 transition-transform",
         )}
-        title="Connect Tool Node (tool_out)"
+        title="Connect Tool Ref Node (tool_out)"
       />
       <Handle
         type="target"

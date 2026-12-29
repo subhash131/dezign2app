@@ -6,6 +6,7 @@ import type { LLMConfigState } from "@workspace/canvas";
 interface NodeResourceBadgesProps {
   boundLLMs: Edge[];
   boundTools: Edge[];
+  boundToolCount?: number;
   boundMiddlewares: Edge[];
   boundStateReducers?: Edge[];
   llmConfig: LLMConfigState;
@@ -17,11 +18,13 @@ interface NodeResourceBadgesProps {
 export const NodeResourceBadges: React.FC<NodeResourceBadgesProps> = ({
   boundLLMs,
   boundTools,
+  boundToolCount,
   boundMiddlewares,
   boundStateReducers = [],
   llmConfig,
   middlewareConfig,
 }) => {
+  const toolCount = boundToolCount ?? boundTools.length;
   return (
     <div className="grid grid-cols-4 gap-1.5">
       <div className="flex flex-col items-center justify-center p-1.5 rounded-lg bg-secondary/30 border border-border/50 text-center">
@@ -44,7 +47,7 @@ export const NodeResourceBadges: React.FC<NodeResourceBadgesProps> = ({
           Tools
         </span>
         <span className="text-[10px] font-bold text-foreground font-mono truncate max-w-full">
-          {boundTools.length} attached
+          {toolCount} attached
         </span>
       </div>
 

@@ -5,11 +5,11 @@ import type {
   LangGraphStateChannel,
   AgentNodeData,
   LangGraphLLMNodeData,
-  ToolNodeData,
   MiddlewareNodeData,
 } from "@workspace/canvas";
 import {
   extractJsonFromText,
+  resolveConnectedToolsForNode,
   resolveStructuredFieldValue,
 } from "../langgraph";
 import { formatStreamingBatch, type StreamBatchItem } from "../streamFormatter";
@@ -158,47 +158,17 @@ export async function executeAgentNode(
           ? process.env.ANTHROPIC_API_KEY
           : undefined);
 
-  // Extract connected tools (via edges and agent data)
-  const connectedTools: ConnectedToolInfo[] = [];
-  const seenToolIds = new Set<string>();
-
-  const toolEdges = edges.filter(
-    (e) =>
-      e.target === node.id &&
-      (e.targetHandle === "tool_in" ||
-        e.targetHandle === "tools_in" ||
-        e.targetHandle?.includes("tool")),
-  );
-  for (const e of toolEdges) {
-    const tn = nodes.find((n) => n.id === e.source);
-    const tnData = tn?.data as ToolNodeData | undefined;
-    const tId = tn?.id || e.source;
-    if (!seenToolIds.has(tId)) {
-      seenToolIds.add(tId);
-      connectedTools.push({
-        id: tId,
-        name: tnData?.name || tnData?.label || "Tool",
-        source: tnData?.source,
-      });
-    }
-  }
-  if (Array.isArray(agentData.tools)) {
-    for (const item of agentData.tools) {
-      const tName =
-        typeof item === "string"
-          ? item
-          : (item as { name?: string; id?: string })?.name ||
-            (item as { name?: string; id?: string })?.id;
-      const tId =
-        typeof item === "string"
-          ? item
-          : (item as { name?: string; id?: string })?.id || tName;
-      if (tId && !seenToolIds.has(tId)) {
-        seenToolIds.add(tId);
-        connectedTools.push({ id: tId, name: tName || "Tool" });
-      }
-    }
-  }
+  // Extract connected tools (expanding ToolRef lists via edges and agent data)
+  const connectedTools: ConnectedToolInfo[] = resolveConnectedToolsForNode(
+    node.id,
+    nodes,
+    edges,
+    Array.isArray(agentData.tools) ? agentData.tools : undefined,
+  ).map(({ id, name, source }) => ({
+    id,
+    name,
+    ...(source !== undefined ? { source } : {}),
+  }));
 
   // Extract connected middleware
   const connectedMiddleware: ConnectedMiddlewareInfo[] = [];

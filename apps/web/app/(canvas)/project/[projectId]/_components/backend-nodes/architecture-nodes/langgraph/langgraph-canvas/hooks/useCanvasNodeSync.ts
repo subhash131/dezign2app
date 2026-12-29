@@ -18,6 +18,7 @@ import {
   LANGGRAPH_CANVAS_NODE_MEMORY_REF,
   LANGGRAPH_CANVAS_NODE_LLM,
   LANGGRAPH_CANVAS_NODE_TOOL,
+  LANGGRAPH_CANVAS_NODE_TOOL_REF,
   LANGGRAPH_CANVAS_NODE_NODE,
   LANGGRAPH_CANVAS_NODE_AGENT,
   LANGGRAPH_CANVAS_NODE_AGENT_REF,
@@ -28,6 +29,7 @@ import {
   HANDLE_MEMORY_IN,
   HANDLE_MEMORY_OUT,
 } from "../constants";
+import { removeToolIdFromToolRefNodes } from "./utils/toolRefHelpers";
 
 interface UseCanvasNodeSyncProps {
   nodes: LangGraphCanvasNode[];
@@ -220,7 +222,12 @@ export function useCanvasNodeSync({
             data: {
               ...n.data,
               onDeleteTool: () => {
-                setNodes((nodes) => nodes.filter((node) => node.id !== n.id));
+                setNodes((nodes) =>
+                  removeToolIdFromToolRefNodes(
+                    nodes.filter((node) => node.id !== n.id),
+                    n.id,
+                  ),
+                );
                 setEdges((edges) =>
                   edges.filter(
                     (edge) => edge.source !== n.id && edge.target !== n.id,
@@ -234,6 +241,23 @@ export function useCanvasNodeSync({
               },
               onSelectNode: () => {
                 setSelectedNodeId(n.id);
+              },
+            },
+          };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_TOOL_REF) {
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              onDeleteToolRef: () => {
+                setNodes((nodes) => nodes.filter((node) => node.id !== n.id));
+                setEdges((edges) =>
+                  edges.filter(
+                    (edge) => edge.source !== n.id && edge.target !== n.id,
+                  ),
+                );
+                setSelectedNodeId((curr) => (curr === n.id ? null : curr));
               },
             },
           };

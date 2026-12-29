@@ -80,7 +80,7 @@ export interface InspectorSidebarProps {
   masterToolNodes?: ToolNode[];
   masterMiddlewareNodes?: MiddlewareNode[];
   onAddToolRef?: (masterToolId: string) => void;
-  onRemoveToolRef?: (toolRefId: string) => void;
+  onRemoveToolRef?: (toolRefId: string, masterToolId?: string) => void;
   onAddMiddlewareRef?: (masterMwId: string) => void;
   onRemoveMiddlewareRef?: (mwRefId: string) => void;
   onSelectLLM?: (llmId: string | null) => void;
