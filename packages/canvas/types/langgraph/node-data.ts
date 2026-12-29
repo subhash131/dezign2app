@@ -101,7 +101,10 @@ export interface MemoryNodeData
     Record<string, unknown> {
   label: string;
   enabled?: boolean;
+  /** Read-only list of input/request sources mapped to `configurable.thread_id` on the Start node */
+  threadIdSources?: string[];
   onOpenMemoryTab?: () => void;
+  onOpenStartInputsTab?: () => void;
   onToggleEnabled?: (enabled: boolean) => void;
   onUpdateMemoryConfig?: (changes: Partial<LangGraphMemoryConfig>) => void;
   onDeleteMemory?: () => void;

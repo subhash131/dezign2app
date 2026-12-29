@@ -157,6 +157,26 @@ export function useCanvasNodeSync({
         ),
       ];
 
+      const threadIdSources: string[] = [];
+      const seenThreadSources = new Set<string>();
+      for (const ch of inputChannels) {
+        if (ch.stateChannelKey === "configurable.thread_id") {
+          const suggested = (suggestedParams || []).find((s) => s.key === ch.key);
+          const src = (suggested?.sourceAccessor || ch.key || "").trim();
+          if (src && !seenThreadSources.has(src)) {
+            seenThreadSources.add(src);
+            threadIdSources.push(src);
+          }
+        }
+      }
+      for (const caller of connectedCallers || []) {
+        const src = caller.threadIdSource?.trim();
+        if (src && !seenThreadSources.has(src)) {
+          seenThreadSources.add(src);
+          threadIdSources.push(src);
+        }
+      }
+
       let updated = nds.map((n): LangGraphCanvasNode => {
         if (n.id === NODE_ID_START && n.type === LANGGRAPH_CANVAS_NODE_START) {
           return {
@@ -440,11 +460,16 @@ export function useCanvasNodeSync({
               checkpointer: memoryConfig?.checkpointer || "postgres",
               checkpointerConnectionId: memoryConfig?.checkpointerNodeId,
               threadIdKey: "thread_id",
+              threadIdSources,
               threadScope: memoryConfig?.threadScope || "session",
               autoSummarize: memoryConfig?.autoSummarize ?? true,
               onOpenMemoryTab: () => {
                 setSelectedNodeId(n.id);
                 setActiveSideTab("memory");
+              },
+              onOpenStartInputsTab: () => {
+                setSelectedNodeId(NODE_ID_START);
+                setActiveSideTab("inputs");
               },
               onToggleEnabled: (checked: boolean) => {
                 setMemoryConfig?.((prev) => ({ ...prev, enabled: checked }));
@@ -509,11 +534,16 @@ export function useCanvasNodeSync({
             checkpointer: memoryConfig?.checkpointer || "postgres",
             checkpointerConnectionId: memoryConfig?.checkpointerNodeId,
             threadIdKey: "thread_id",
+            threadIdSources,
             threadScope: memoryConfig?.threadScope || "session",
             autoSummarize: memoryConfig?.autoSummarize ?? true,
             onOpenMemoryTab: () => {
               setSelectedNodeId(NODE_ID_CHECKPOINTER);
               setActiveSideTab("memory");
+            },
+            onOpenStartInputsTab: () => {
+              setSelectedNodeId(NODE_ID_START);
+              setActiveSideTab("inputs");
             },
             onToggleEnabled: (checked: boolean) => {
               setMemoryConfig?.((prev) => ({ ...prev, enabled: checked }));

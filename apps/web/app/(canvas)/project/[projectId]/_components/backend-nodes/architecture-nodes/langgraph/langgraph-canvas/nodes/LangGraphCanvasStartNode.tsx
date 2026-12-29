@@ -358,7 +358,14 @@ function IncomingMappingRow({
                 })
               }
             >
-              <SelectTrigger className="h-6 text-[9.5px] font-mono bg-blue-500/10 border-blue-500/25 text-blue-600 dark:text-blue-400 font-semibold px-2 nodrag">
+              <SelectTrigger
+                className={cn(
+                  "h-6 text-[9.5px] font-mono font-semibold px-2 nodrag",
+                  primaryTargetKey === "configurable.thread_id"
+                    ? "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300"
+                    : "bg-blue-500/10 border-blue-500/25 text-blue-600 dark:text-blue-400",
+                )}
+              >
                 <SelectValue placeholder="select state" />
               </SelectTrigger>
               <SelectContent className="font-mono text-xs">
@@ -367,6 +374,12 @@ function IncomingMappingRow({
                   className="text-xs text-muted-foreground"
                 >
                   — unmapped —
+                </SelectItem>
+                <SelectItem
+                  value="configurable.thread_id"
+                  className="text-xs font-mono text-amber-600 dark:text-amber-300"
+                >
+                  configurable.thread_id
                 </SelectItem>
                 {validStateChannels.map((sc) => (
                   <SelectItem

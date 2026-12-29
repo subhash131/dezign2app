@@ -208,12 +208,25 @@ function ReadonlyIncomingFieldRow({
             })
           }
         >
-          <SelectTrigger className="h-8 w-[170px] text-xs bg-blue-500/10 border-blue-500/25 text-blue-300 font-mono font-semibold shrink-0">
+          <SelectTrigger
+            className={cn(
+              "h-8 w-[170px] text-xs font-mono font-semibold shrink-0",
+              input.stateChannelKey === "configurable.thread_id"
+                ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
+                : "bg-blue-500/10 border-blue-500/25 text-blue-300",
+            )}
+          >
             <SelectValue placeholder="Select state..." />
           </SelectTrigger>
           <SelectContent className="font-mono text-xs">
             <SelectItem value="__none__" className="text-xs text-muted-foreground">
               — unmapped —
+            </SelectItem>
+            <SelectItem
+              value="configurable.thread_id"
+              className="text-xs font-mono text-amber-300"
+            >
+              configurable.thread_id
             </SelectItem>
             {validStateChannels.map((sc) => (
               <SelectItem key={sc.key} value={sc.key} className="text-xs font-mono">
@@ -351,12 +364,25 @@ function CustomChannelRow({
             })
           }
         >
-          <SelectTrigger className="h-7 w-[140px] text-xs bg-blue-500/10 border-blue-500/25 text-blue-300 font-mono shrink-0">
+          <SelectTrigger
+            className={cn(
+              "h-7 w-[140px] text-xs font-mono shrink-0",
+              input.stateChannelKey === "configurable.thread_id"
+                ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
+                : "bg-blue-500/10 border-blue-500/25 text-blue-300",
+            )}
+          >
             <SelectValue placeholder="Select state..." />
           </SelectTrigger>
           <SelectContent className="font-mono text-xs">
             <SelectItem value="__none__" className="text-xs text-muted-foreground">
               — unmapped —
+            </SelectItem>
+            <SelectItem
+              value="configurable.thread_id"
+              className="text-xs font-mono text-amber-300"
+            >
+              configurable.thread_id
             </SelectItem>
             {validStateChannels.map((sc) => (
               <SelectItem key={sc.key} value={sc.key} className="text-xs font-mono">

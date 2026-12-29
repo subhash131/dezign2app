@@ -169,7 +169,7 @@ describe("LangGraphCanvasStartNode", () => {
     // API selector + thread_id row
     expect(screen.getByText("/api/chat")).toBeInTheDocument();
     expect(screen.getByText("body.thread_id")).toBeInTheDocument();
-    expect(screen.getByText("configurable.thread_id")).toBeInTheDocument();
+    expect(screen.getAllByText("configurable.thread_id").length).toBeGreaterThan(0);
 
     // Uneditable incoming fields + role hints
     expect(screen.getByText("body.message")).toBeInTheDocument();
@@ -526,6 +526,31 @@ describe("LangGraphCanvasStartNode", () => {
     fireEvent.click(screen.getByTestId("select-item-append"));
     expect(onUpdateInputChannel).toHaveBeenCalledWith(0, {
       reducerAction: "append",
+    });
+  });
+
+  it("allows mapping an input variable to configurable.thread_id", () => {
+    const onUpdateInputChannel = vi.fn();
+    const mockNode = createMockStartNode({
+      label: "START",
+      inputChannels: [
+        {
+          id: "inp-session",
+          key: "session_id",
+          type: "string",
+          source: "custom",
+        },
+      ],
+      stateChannels,
+      onUpdateInputChannel,
+    });
+
+    render(<LangGraphCanvasStartNode {...mockNode} />);
+
+    fireEvent.click(screen.getByTestId("select-item-configurable.thread_id"));
+    expect(onUpdateInputChannel).toHaveBeenCalledWith(0, {
+      stateChannelKey: "configurable.thread_id",
+      reducerAction: undefined,
     });
   });
 });
