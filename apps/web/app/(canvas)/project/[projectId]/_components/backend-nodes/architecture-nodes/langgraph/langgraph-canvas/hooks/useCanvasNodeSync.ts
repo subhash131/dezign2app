@@ -9,6 +9,8 @@ import {
   type MemoryNode,
   type LangGraphMemoryConfig,
   type LangGraphCustomReducer,
+  type StartNodeConnectedCaller,
+  type StartNodeSuggestedParam,
 } from "@workspace/canvas";
 import {
   LANGGRAPH_CANVAS_NODE_STEP,
@@ -68,7 +70,8 @@ interface UseCanvasNodeSyncProps {
   handleDeleteInputChannel?: (index: number) => void;
   handleAutoMapStateChannels?: () => void;
   handleMapStateToInput?: (stateKey: string, inputChannelIdOrKey?: string) => void;
-  suggestedParams?: Array<{ key: string; type: LangGraphInputChannel["type"]; description?: string; required?: boolean }>;
+  suggestedParams?: StartNodeSuggestedParam[];
+  connectedCallers?: StartNodeConnectedCaller[];
 }
 
 function extractTransformerInfo(
@@ -119,6 +122,7 @@ export function useCanvasNodeSync({
   handleAutoMapStateChannels,
   handleMapStateToInput,
   suggestedParams,
+  connectedCallers,
 }: UseCanvasNodeSyncProps) {
   useEffect(() => {
     setNodes((nds) => {
@@ -155,6 +159,7 @@ export function useCanvasNodeSync({
               inputChannels,
               stateChannels,
               suggestedParams,
+              connectedCallers,
               availableTransformers,
               onRefreshInputs: handleRefreshInputs,
               onAddInputChannel: handleAddInputChannel,
@@ -512,6 +517,8 @@ export function useCanvasNodeSync({
     memoryConfig,
     setMemoryConfig,
     suggestedParams,
+    connectedCallers,
+    handleRefreshInputs,
     handleAddChannel,
     handleUpdateChannel,
     handleDeleteChannel,

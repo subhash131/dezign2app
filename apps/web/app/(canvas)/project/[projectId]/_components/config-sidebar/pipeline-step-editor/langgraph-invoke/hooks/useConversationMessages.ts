@@ -10,6 +10,12 @@ export interface UseConversationMessagesParams {
   mapping: Record<string, string>;
   availableSources: AvailableSource[];
   onChange: (updated: PipelineStepDraft) => void;
+  syncAgentInputChannels?: (
+    bindings: StepBinding[],
+    mappingRecord: Record<string, string>,
+    threadIdSource?: string,
+    messagesConfigOverride?: LangGraphMessagesConfig,
+  ) => void;
 }
 
 export function useConversationMessages({
@@ -17,6 +23,7 @@ export function useConversationMessages({
   mapping,
   availableSources,
   onChange,
+  syncAgentInputChannels,
 }: UseConversationMessagesParams) {
   const effectiveMessagesMode: "single" | "bulk" = step.langGraphMessagesConfig?.mode || "single";
 
@@ -90,8 +97,14 @@ export function useConversationMessages({
         langGraphMessagesConfig: nextCfg,
         langGraphStateMapping: nextMapping,
       });
+      syncAgentInputChannels?.(
+        step.inputBindings || [],
+        nextMapping,
+        step.langGraphThreadIdSource,
+        nextCfg,
+      );
     },
-    [step, mapping, onChange],
+    [step, mapping, onChange, syncAgentInputChannels],
   );
 
   const handleUserMessageBindingChange = useCallback(
@@ -109,8 +122,14 @@ export function useConversationMessages({
         langGraphMessagesConfig: nextCfg,
         langGraphStateMapping: nextMapping,
       });
+      syncAgentInputChannels?.(
+        step.inputBindings || [],
+        nextMapping,
+        step.langGraphThreadIdSource,
+        nextCfg,
+      );
     },
-    [step, mapping, availableSources, onChange],
+    [step, mapping, availableSources, onChange, syncAgentInputChannels],
   );
 
   const handleSystemMessageBindingChange = useCallback(
@@ -126,8 +145,14 @@ export function useConversationMessages({
         ...step,
         langGraphMessagesConfig: nextCfg,
       });
+      syncAgentInputChannels?.(
+        step.inputBindings || [],
+        mapping,
+        step.langGraphThreadIdSource,
+        nextCfg,
+      );
     },
-    [step, availableSources, onChange],
+    [step, mapping, availableSources, onChange, syncAgentInputChannels],
   );
 
   const handleAddSystemPrompt = useCallback(() => {
@@ -153,7 +178,13 @@ export function useConversationMessages({
       ...step,
       langGraphMessagesConfig: nextCfg,
     });
-  }, [step, availableSources, onChange]);
+    syncAgentInputChannels?.(
+      step.inputBindings || [],
+      mapping,
+      step.langGraphThreadIdSource,
+      nextCfg,
+    );
+  }, [step, mapping, availableSources, onChange, syncAgentInputChannels]);
 
   const handleRemoveSystemPrompt = useCallback(() => {
     const currentCfg = step.langGraphMessagesConfig || {};
@@ -163,7 +194,13 @@ export function useConversationMessages({
       ...step,
       langGraphMessagesConfig: nextCfg,
     });
-  }, [step, onChange]);
+    syncAgentInputChannels?.(
+      step.inputBindings || [],
+      mapping,
+      step.langGraphThreadIdSource,
+      nextCfg,
+    );
+  }, [step, mapping, onChange, syncAgentInputChannels]);
 
   const handleAddAiMessage = useCallback(() => {
     const currentCfg = step.langGraphMessagesConfig || {};
@@ -188,7 +225,13 @@ export function useConversationMessages({
       ...step,
       langGraphMessagesConfig: nextCfg,
     });
-  }, [step, availableSources, onChange]);
+    syncAgentInputChannels?.(
+      step.inputBindings || [],
+      mapping,
+      step.langGraphThreadIdSource,
+      nextCfg,
+    );
+  }, [step, mapping, availableSources, onChange, syncAgentInputChannels]);
 
   const handleRemoveAiMessage = useCallback(() => {
     const currentCfg = step.langGraphMessagesConfig || {};
@@ -198,7 +241,13 @@ export function useConversationMessages({
       ...step,
       langGraphMessagesConfig: nextCfg,
     });
-  }, [step, onChange]);
+    syncAgentInputChannels?.(
+      step.inputBindings || [],
+      mapping,
+      step.langGraphThreadIdSource,
+      nextCfg,
+    );
+  }, [step, mapping, onChange, syncAgentInputChannels]);
 
   const handleAiMessageBindingChange = useCallback(
     (updated: StepBinding) => {
@@ -213,8 +262,14 @@ export function useConversationMessages({
         ...step,
         langGraphMessagesConfig: nextCfg,
       });
+      syncAgentInputChannels?.(
+        step.inputBindings || [],
+        mapping,
+        step.langGraphThreadIdSource,
+        nextCfg,
+      );
     },
-    [step, availableSources, onChange],
+    [step, mapping, availableSources, onChange, syncAgentInputChannels],
   );
 
   const handleBulkMessagesBindingChange = useCallback(
@@ -232,8 +287,14 @@ export function useConversationMessages({
         langGraphMessagesConfig: nextCfg,
         langGraphStateMapping: nextMapping,
       });
+      syncAgentInputChannels?.(
+        step.inputBindings || [],
+        nextMapping,
+        step.langGraphThreadIdSource,
+        nextCfg,
+      );
     },
-    [step, mapping, availableSources, onChange],
+    [step, mapping, availableSources, onChange, syncAgentInputChannels],
   );
 
   return {

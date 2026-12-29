@@ -1,5 +1,5 @@
 import React from "react";
-import { Plus, Trash, Sparkles, Globe, Sliders, ArrowRight, RefreshCw } from "lucide-react";
+import { Plus, Trash, Sparkles, Globe, Sliders, ArrowRight, RefreshCw, Key } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { LocalInput } from "../../../../common";
 import { Label } from "@workspace/ui/components/label";
@@ -14,6 +14,8 @@ import { Switch } from "@workspace/ui/components/switch";
 import {
   type LangGraphInputChannel,
   type LangGraphStateChannel,
+  type StartNodeConnectedCaller,
+  type StartNodeSuggestedParam,
   isLangGraphInputTransition,
   resolveInputTransition,
 } from "@workspace/canvas";
@@ -41,17 +43,11 @@ function isInputChannelType(val: string): val is InputChannelType {
   );
 }
 
-type SuggestedParam = {
-  key: string;
-  type: LangGraphInputChannel["type"];
-  description?: string;
-  required?: boolean;
-};
-
 interface InputsTabContentProps {
   inputChannels: LangGraphInputChannel[];
   setInputChannels: React.Dispatch<React.SetStateAction<LangGraphInputChannel[]>>;
-  suggestedParams?: SuggestedParam[];
+  suggestedParams?: StartNodeSuggestedParam[];
+  connectedCallers?: StartNodeConnectedCaller[];
   stateChannels?: LangGraphStateChannel[];
   availableTransformers?: Array<{ id: string; name: string }>;
   onRefreshInputs?: () => void;
@@ -70,6 +66,7 @@ const TYPE_COLORS: Record<LangGraphInputChannel["type"], string> = {
 function ChannelEditor({
   input,
   idx,
+  suggestion,
   stateChannels = [],
   availableTransformers = [],
   onChange,
@@ -77,6 +74,7 @@ function ChannelEditor({
 }: {
   input: LangGraphInputChannel;
   idx: number;
+  suggestion?: StartNodeSuggestedParam;
   stateChannels?: LangGraphStateChannel[];
   availableTransformers?: Array<{ id: string; name: string }>;
   onChange: (idx: number, changes: Partial<LangGraphInputChannel>) => void;
@@ -100,6 +98,16 @@ function ChannelEditor({
 
   return (
     <div className="flex flex-col gap-2.5 p-3.5 rounded-xl border bg-card/50 shadow-sm text-xs">
+      {suggestion?.sourceAccessor && (
+        <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-sky-400 bg-sky-500/10 border border-sky-500/20 rounded-md px-2 py-1">
+          <span className="truncate">Source: {suggestion.sourceAccessor}</span>
+          {suggestion.callerLabel && (
+            <span className="text-[9px] text-muted-foreground shrink-0">
+              {suggestion.callerLabel}
+            </span>
+          )}
+        </div>
+      )}
       {/* Key + type + delete */}
       <div className="flex items-center gap-2">
         <LocalInput
@@ -276,6 +284,7 @@ export function InputsTabContent({
   inputChannels,
   setInputChannels,
   suggestedParams = [],
+  connectedCallers = [],
   stateChannels = [],
   availableTransformers = [],
   onRefreshInputs,
@@ -284,18 +293,25 @@ export function InputsTabContent({
     (s) => !inputChannels.some((c) => c.key === s.key),
   );
 
-  // Split by source: show ONLY fields mapped to the LangGraph step
-  const hasSuggestedParams = Array.isArray(suggestedParams);
-  const mappedKeySet = hasSuggestedParams
+  // When pipeline callers exist (or suggestedParams has entries), restrict request vars to mapped step inputs.
+  // When standalone (no callers), preserve existing request channels (e.g. default "message" channel).
+  const hasCallerContract =
+    connectedCallers.length > 0 || suggestedParams.length > 0;
+  const mappedKeySet = hasCallerContract
     ? new Set(suggestedParams.map((s) => s.key))
     : null;
 
   const requestVars = inputChannels.filter((c) => {
     if (c.source === "custom") return false;
     if (mappedKeySet) return mappedKeySet.has(c.key);
-    return c.source === "request";
+    return true;
   });
   const customVars = inputChannels.filter((c) => c.source === "custom");
+
+  const suggestionByKey = new Map<string, StartNodeSuggestedParam>();
+  for (const s of suggestedParams) {
+    if (!suggestionByKey.has(s.key)) suggestionByKey.set(s.key, s);
+  }
 
   const globalIdx = (ch: LangGraphInputChannel) =>
     inputChannels.findIndex((c) => (c.id && ch.id ? c.id === ch.id : c === ch));
@@ -322,7 +338,7 @@ export function InputsTabContent({
     ]);
   };
 
-  const handleAddSuggested = (s: SuggestedParam) => {
+  const handleAddSuggested = (s: StartNodeSuggestedParam) => {
     setInputChannels((prev) => [
       ...prev,
       {
@@ -332,6 +348,8 @@ export function InputsTabContent({
         required: s.required ?? true,
         description: s.description || "",
         source: "request",
+        ...(s.targetStateChannel ? { stateChannelKey: s.targetStateChannel } : {}),
+        ...(s.transitionHint ? { transition: s.transitionHint } : {}),
       },
     ]);
   };
@@ -344,12 +362,42 @@ export function InputsTabContent({
       required: s.required ?? true,
       description: s.description || "",
       source: "request" as const,
+      ...(s.targetStateChannel ? { stateChannelKey: s.targetStateChannel } : {}),
+      ...(s.transitionHint ? { transition: s.transitionHint } : {}),
     }));
     setInputChannels((prev) => [...prev, ...toAdd]);
   };
 
   return (
     <div className="flex flex-col gap-4 p-4 overflow-y-auto hide-scrollbar">
+
+      {/* ── Connected Pipeline Callers ── */}
+      {connectedCallers.length > 0 && (
+        <div className="flex flex-col gap-2 p-3 rounded-xl border border-sky-500/25 bg-sky-500/5">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+              Invoked By Pipeline Steps ({connectedCallers.length})
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {connectedCallers.map((caller) => (
+              <div
+                key={`${caller.kind}:${caller.id}`}
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-background/80 border border-border/60 text-[10px] font-mono"
+              >
+                <span className="font-bold text-sky-400">{caller.method || "POST"}</span>
+                <span className="text-foreground">{caller.label}</span>
+                {caller.threadIdSource && (
+                  <span className="inline-flex items-center gap-1 text-[9px] text-amber-400 border-l border-border/50 pl-1.5">
+                    <Key className="w-2.5 h-2.5" />
+                    thread_id ← {caller.threadIdSource}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* ── Section 1: Incoming Request Variables ── */}
       <div className="flex flex-col gap-2">
@@ -419,6 +467,7 @@ export function InputsTabContent({
             key={ch.id || `req_${globalIdx(ch)}`}
             input={ch}
             idx={globalIdx(ch)}
+            suggestion={suggestionByKey.get(ch.key)}
             stateChannels={stateChannels}
             availableTransformers={availableTransformers}
             onChange={handleChange}

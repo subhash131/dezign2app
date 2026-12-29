@@ -20,6 +20,8 @@ import type {
   LangGraphCanvasEdge,
   LangGraphStepConfig,
   SimulationTestCase,
+  StartNodeConnectedCaller,
+  StartNodeSuggestedParam,
 } from "@workspace/canvas";
 import type { ConnectedRouteInfo } from "../../../LangGraphNode";
 import type { SimulationTestCaseResult } from "@/lib/simulation/runtime";
@@ -28,12 +30,8 @@ export interface StartNodeInspectorProps {
   inputChannels: LangGraphInputChannel[];
   setInputChannels: React.Dispatch<React.SetStateAction<LangGraphInputChannel[]>>;
   stateChannels: LangGraphStateChannel[];
-  suggestedParams?: Array<{
-    key: string;
-    type: LangGraphInputChannel["type"];
-    description?: string;
-    required?: boolean;
-  }>;
+  suggestedParams?: StartNodeSuggestedParam[];
+  connectedCallers?: StartNodeConnectedCaller[];
   nodes?: LangGraphCanvasNode[];
   edges?: LangGraphCanvasEdge[];
   memoryConfig?: LangGraphMemoryConfig;
@@ -60,6 +58,7 @@ export function StartNodeInspector({
   setInputChannels,
   stateChannels,
   suggestedParams,
+  connectedCallers,
   nodes = [],
   edges = [],
   memoryConfig,
@@ -148,6 +147,7 @@ export function StartNodeInspector({
             inputChannels={inputChannels}
             setInputChannels={setInputChannels}
             suggestedParams={suggestedParams}
+            connectedCallers={connectedCallers}
             stateChannels={stateChannels}
             availableTransformers={availableTransformers}
             onRefreshInputs={onRefreshInputs}

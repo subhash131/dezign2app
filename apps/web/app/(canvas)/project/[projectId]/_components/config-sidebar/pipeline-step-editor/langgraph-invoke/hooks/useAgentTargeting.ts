@@ -1,7 +1,12 @@
 "use client";
 
 import { useMemo, useEffect, useRef, useCallback } from "react";
-import { BackendNode, Endpoint, LangGraphInputChannel } from "@workspace/canvas/types";
+import {
+  BackendNode,
+  Endpoint,
+  LangGraphInputChannel,
+  LangGraphMessagesConfig,
+} from "@workspace/canvas/types";
 import { PipelineStepDraft, StepBinding } from "../../types";
 import { DeclaredChannel } from "../StateChannelPayloadSection";
 import { isDedicatedChannel } from "../utils";
@@ -163,11 +168,17 @@ export function useAgentTargeting({
       bindings: StepBinding[],
       mappingRecord: Record<string, string>,
       threadIdSource?: string,
+      messagesConfigOverride?: LangGraphMessagesConfig,
     ) => {
       syncAgentInputChannelsToStore({
         selectedAgentNode,
         bindings,
         endpoint,
+        langGraphMessagesConfig:
+          messagesConfigOverride !== undefined
+            ? messagesConfigOverride
+            : stepRef.current.langGraphMessagesConfig,
+        stateMapping: mappingRecord,
       });
     },
     [selectedAgentNode, endpoint],
@@ -179,7 +190,8 @@ export function useAgentTargeting({
       !hasSyncedAgentInputChannelsRef.current.has(selectedAgentNode.id) &&
       (!selectedAgentNode.data?.inputChannels || selectedAgentNode.data.inputChannels.length === 0) &&
       ((step.inputBindings && step.inputBindings.length > 0) ||
-        (step.langGraphStateMapping && Object.keys(step.langGraphStateMapping).length > 0))
+        (step.langGraphStateMapping && Object.keys(step.langGraphStateMapping).length > 0) ||
+        Boolean(step.langGraphMessagesConfig))
     ) {
       hasSyncedAgentInputChannelsRef.current.add(selectedAgentNode.id);
       syncAgentInputChannels(step.inputBindings || [], step.langGraphStateMapping || {}, step.langGraphThreadIdSource);

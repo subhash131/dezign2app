@@ -238,6 +238,7 @@ export function LangGraphStudioView({
     showCompileModal,
     setShowCompileModal,
     suggestedParams,
+    connectedCallers,
     handleRefreshInputs,
   } = useLangGraphCanvasState({ node, updateNode, persistDiff, onClose });
 
@@ -1120,6 +1121,7 @@ export function LangGraphStudioView({
           memoryConfig={memoryConfig}
           setMemoryConfig={setMemoryConfig}
           suggestedParams={suggestedParams}
+          connectedCallers={connectedCallers}
           onRefreshInputs={handleRefreshInputs}
           nodes={nodes}
           edges={edges}
