@@ -7,3 +7,4 @@ export { ToolTestCasesSection } from "./ToolTestCasesSection";
 export { ToolHeadlessConfigSection } from "./ToolHeadlessConfigSection";
 export { ToolAdvancedServerSection } from "./ToolAdvancedServerSection";
 export { ToolErrorHandlingSection } from "./ToolErrorHandlingSection";
+export { ToolInfoButton } from "./ToolInfoButton";

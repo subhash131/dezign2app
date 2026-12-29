@@ -88,13 +88,7 @@ export function ToolNodeInspector({
         handleUpdateCommandConfig={handleUpdateCommandConfig}
       />
 
-      {/* ─── 4. Test Cases Section ───────────────────────────────────────────── */}
-      <ToolTestCasesSection
-        selectedToolData={selectedToolData}
-        onUpdateTool={onUpdateTool}
-      />
-
-      {/* ─── Runtime & Error Handling Settings ──────────────────────────────── */}
+      {/* ─── 4. Runtime & Error Handling Settings ───────────────────────────── */}
       <ToolHeadlessConfigSection
         isHeadless={isHeadless}
         onUpdateTool={onUpdateTool}
@@ -108,6 +102,12 @@ export function ToolNodeInspector({
       )}
 
       <ToolErrorHandlingSection
+        selectedToolData={selectedToolData}
+        onUpdateTool={onUpdateTool}
+      />
+
+      {/* ─── 5. Test Cases Section ───────────────────────────────────────────── */}
+      <ToolTestCasesSection
         selectedToolData={selectedToolData}
         onUpdateTool={onUpdateTool}
       />

@@ -4,6 +4,7 @@ import { Switch } from "@workspace/ui/components/switch";
 import { Label } from "@workspace/ui/components/label";
 import type { ToolNodeData } from "@workspace/canvas";
 import { LocalInput } from "../../../../../common";
+import { ToolInfoButton } from "./ToolInfoButton";
 
 interface ToolAdvancedServerSectionProps {
   selectedToolData: ToolNodeData;
@@ -21,13 +22,55 @@ export function ToolAdvancedServerSection({
         <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
           Advanced Server Config
         </h3>
+        <ToolInfoButton
+          title="Advanced Server Config (ToolRuntime)"
+          ariaLabel="Explain Advanced Server Config"
+        >
+          <p>
+            In LangGraph / LangChain, server-side tools receive an injected{" "}
+            <code className="font-mono text-foreground">runtime: ToolRuntime</code>{" "}
+            (or <code className="font-mono text-foreground">config</code>)
+            second argument without exposing those resources in the LLM&apos;s
+            tool schema.
+          </p>
+          <p>
+            Use these options to grant scoped access to run context (
+            <code className="font-mono text-foreground">context</code>),
+            cross-thread long-term memory (
+            <code className="font-mono text-foreground">store</code>), and
+            custom streaming output (
+            <code className="font-mono text-foreground">writer</code>).
+          </p>
+        </ToolInfoButton>
       </div>
 
       <div className="flex flex-col gap-3 p-2 bg-background/50 rounded-lg border border-border/50">
         <div className="flex items-center justify-between">
-          <Label className="text-xs font-semibold text-foreground">
-            Context Access
-          </Label>
+          <div className="flex items-center gap-1.5">
+            <Label className="text-xs font-semibold text-foreground">
+              Context Access
+            </Label>
+            <ToolInfoButton
+              title="Context Access (runtime.context / config.context)"
+              ariaLabel="Explain Context Access"
+              iconClassName="w-3 h-3"
+            >
+              <p>
+                Reads immutable, run-scoped metadata passed into{" "}
+                <code className="font-mono text-foreground">
+                  graph.invoke(input, &#123; context &#125;)
+                </code>{" "}
+                (such as <code className="font-mono text-foreground">userId</code>{" "}
+                or <code className="font-mono text-foreground">tenantId</code>),
+                keeping trusted identity/config values hidden from the LLM.
+              </p>
+              <p>
+                <strong className="text-foreground">Whitelisted Fields</strong>{" "}
+                limits which keys are forwarded via scoped{" "}
+                <code className="font-mono text-foreground">config.context</code>.
+              </p>
+            </ToolInfoButton>
+          </div>
           <Switch
             checked={selectedToolData.contextAccess?.enabled || false}
             onCheckedChange={(c: boolean) =>
@@ -73,9 +116,34 @@ export function ToolAdvancedServerSection({
 
       <div className="flex flex-col gap-3 p-2 bg-background/50 rounded-lg border border-border/50">
         <div className="flex items-center justify-between">
-          <Label className="text-xs font-semibold text-foreground">
-            Store Access
-          </Label>
+          <div className="flex items-center gap-1.5">
+            <Label className="text-xs font-semibold text-foreground">
+              Store Access
+            </Label>
+            <ToolInfoButton
+              title="Store Access (runtime.store / BaseStore)"
+              ariaLabel="Explain Store Access"
+              iconClassName="w-3 h-3"
+            >
+              <p>
+                Provides access to LangGraph&apos;s cross-thread long-term
+                key-value store (<code className="font-mono text-foreground">BaseStore</code>{" "}
+                via <code className="font-mono text-foreground">runtime.store</code>),
+                allowing tools to read and persist data across separate
+                conversations.
+              </p>
+              <p>
+                Configure a <strong className="text-foreground">Store Namespace</strong>{" "}
+                (e.g. <code className="font-mono text-foreground">users</code>)
+                and <strong className="text-foreground">Allowed Operations</strong>{" "}
+                (<code className="font-mono text-foreground">get</code>,{" "}
+                <code className="font-mono text-foreground">put</code>,{" "}
+                <code className="font-mono text-foreground">delete</code>,{" "}
+                <code className="font-mono text-foreground">list</code>) to
+                inject a scoped wrapper rather than unrestricted store access.
+              </p>
+            </ToolInfoButton>
+          </div>
           <Switch
             checked={selectedToolData.storeAccess?.enabled || false}
             onCheckedChange={(c: boolean) =>
@@ -160,9 +228,31 @@ export function ToolAdvancedServerSection({
 
       <div className="flex items-center justify-between p-2 bg-background/50 rounded-lg border border-border/50">
         <div className="flex flex-col gap-0.5">
-          <Label className="text-xs font-semibold text-foreground">
-            Stream Writer
-          </Label>
+          <div className="flex items-center gap-1.5">
+            <Label className="text-xs font-semibold text-foreground">
+              Stream Writer
+            </Label>
+            <ToolInfoButton
+              title="Stream Writer (runtime.writer)"
+              ariaLabel="Explain Stream Writer"
+              iconClassName="w-3 h-3"
+            >
+              <p>
+                Injects LangGraph&apos;s stream writer (
+                <code className="font-mono text-foreground">runtime.writer</code>{" "}
+                / <code className="font-mono text-foreground">config.writer</code>)
+                so a tool can emit real-time progress updates or custom JSON
+                chunks while executing.
+              </p>
+              <p>
+                Callers receive these chunks when streaming the graph with{" "}
+                <code className="font-mono text-foreground">
+                  streamMode: &quot;custom&quot;
+                </code>{" "}
+                (or <code className="font-mono text-foreground">[&quot;updates&quot;, &quot;custom&quot;]</code>).
+              </p>
+            </ToolInfoButton>
+          </div>
           <span className="text-[9px] text-muted-foreground">
             Enable real-time custom chunk streaming
           </span>

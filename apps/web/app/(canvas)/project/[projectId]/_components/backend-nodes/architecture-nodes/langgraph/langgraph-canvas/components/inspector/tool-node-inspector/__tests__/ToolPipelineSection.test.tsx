@@ -139,12 +139,18 @@ describe("toolStepTypes, ToolPipelineSection, ToolTestCasesSection & ToolNodeIns
     const inputIdx = text.indexOf("Input Schema");
     const pipelineIdx = text.indexOf("Pipeline Steps");
     const outputIdx = text.indexOf("Output");
+    const headlessIdx = text.indexOf("Headless Tool");
+    const advancedIdx = text.indexOf("Advanced Server Config");
+    const errorIdx = text.indexOf("Error Handling");
     const testIdx = text.indexOf("Test Cases");
 
     expect(inputIdx).toBeGreaterThan(-1);
     expect(pipelineIdx).toBeGreaterThan(inputIdx);
     expect(outputIdx).toBeGreaterThan(pipelineIdx);
-    expect(testIdx).toBeGreaterThan(outputIdx);
+    expect(headlessIdx).toBeGreaterThan(outputIdx);
+    expect(advancedIdx).toBeGreaterThan(headlessIdx);
+    expect(errorIdx).toBeGreaterThan(advancedIdx);
+    expect(testIdx).toBeGreaterThan(errorIdx);
   });
 
   it("auto-generates and validates Tool test cases from inputFields", () => {

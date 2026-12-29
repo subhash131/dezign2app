@@ -2,6 +2,7 @@ import React from "react";
 import { Globe, AlertCircle } from "lucide-react";
 import { Switch } from "@workspace/ui/components/switch";
 import type { ToolNodeData } from "@workspace/canvas";
+import { ToolInfoButton } from "./ToolInfoButton";
 
 interface ToolHeadlessConfigSectionProps {
   isHeadless: boolean;
@@ -34,6 +35,36 @@ export function ToolHeadlessConfigSection({
           >
             Headless Tool
           </h3>
+          <ToolInfoButton
+            title="Headless Tool (Client-Side Execution)"
+            ariaLabel="Explain Headless Tool"
+            buttonClassName={
+              isHeadless
+                ? "text-purple-400/80 hover:text-purple-300"
+                : undefined
+            }
+          >
+            <p>
+              Registers only the tool&apos;s schema (name, description, and Zod
+              input arguments) on the server agent without a server-side
+              execution body.
+            </p>
+            <p>
+              When the LLM calls a headless tool, the graph pauses via an{" "}
+              <code className="font-mono text-foreground">interrupt</code> and
+              streams the tool call to the frontend. Your client binds browser
+              or device logic (e.g. <code className="font-mono text-foreground">localStorage</code>,
+              geolocation, clipboard, UI state) using{" "}
+              <code className="font-mono text-foreground">.implement(...)</code>{" "}
+              with <code className="font-mono text-foreground">useStream</code>{" "}
+              and resumes the run with the result.
+            </p>
+            <p>
+              Enabling this disables server{" "}
+              <strong className="text-foreground">Pipeline Steps</strong> and{" "}
+              <strong className="text-foreground">Advanced Server Config</strong>.
+            </p>
+          </ToolInfoButton>
         </div>
         <Switch
           checked={isHeadless}
