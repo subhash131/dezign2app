@@ -5,7 +5,7 @@ import { Plus, Sparkles, Trash2, Workflow } from "lucide-react";
 import { resolveServerTargets } from "@workspace/canvas";
 import { BackendEdge, BackendNode, ClientDeliveryTargetMapping } from "@workspace/canvas/types";
 import { Button } from "@workspace/ui/components/button";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/common/LocalInput";
 import { PipelineStepDraft } from "../types";
 import { StepCombobox, StepComboboxOption } from "../StepCombobox";
 import { buildTargetClientComboboxOptions } from "./targetComboboxOptions";

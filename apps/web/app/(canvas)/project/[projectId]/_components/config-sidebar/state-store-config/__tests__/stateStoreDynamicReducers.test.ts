@@ -12,8 +12,8 @@ import {
   getAvailableCustomTypes,
   resolveCustomType,
   getDefaultValueForField,
-} from "../../../backend-nodes/graph-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
-import { getSupportedActionsForType } from "../../../backend-nodes/graph-nodes/nodes/frontend/StateStoreNode";
+} from "../../../backend-nodes/architecture-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
+import { getSupportedActionsForType } from "../../../backend-nodes/architecture-nodes/nodes/frontend/StateStoreNode";
 import type { CustomTypeItem } from "@workspace/canvas/types";
 
 describe("StateStore Dynamic Reducer Generation", () => {

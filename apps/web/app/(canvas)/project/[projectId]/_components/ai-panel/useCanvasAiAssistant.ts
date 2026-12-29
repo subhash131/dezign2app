@@ -3,7 +3,10 @@
 import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useReactFlow } from "@xyflow/react";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { Id, Doc } from "@workspace/backend/_generated/dataModel";
 import { toast } from "sonner";
@@ -23,7 +26,7 @@ import {
   SerializedNodeData,
 } from "./types";
 import {
-  GRAPH_TOOL_NAMES,
+  ARCHITECTURE_TOOL_NAMES,
   SCHEMA_TOOL_NAMES,
   serializeBackendCanvasForAI,
 } from "./serializeCanvasForAI";
@@ -558,7 +561,7 @@ export function useCanvasAiAssistant({
         }
 
         const liveStoreState = useBackendCanvasStore.getState();
-        const currentStoreNodes = liveStoreState.nodes;
+        const currentStoreNodes = getCombinedCanvasNodes(liveStoreState);
         const knownNodeIds = currentStoreNodes.map((n) => n.id);
         const beforeNodeIds = new Set(knownNodeIds);
 
@@ -566,7 +569,7 @@ export function useCanvasAiAssistant({
           submittedReferences.length > 0
             ? undefined
             : serializeBackendCanvasForAI(
-                liveStoreState.nodes as Array<{
+                currentStoreNodes as Array<{
                   id: string;
                   type: string;
                   data?: SerializedNodeData;
@@ -983,8 +986,8 @@ export function useCanvasAiAssistant({
             if (setView) {
               if (SCHEMA_TOOL_NAMES.has(data.name)) {
                 setView("schema");
-              } else if (GRAPH_TOOL_NAMES.has(data.name)) {
-                setView("graph");
+              } else if (ARCHITECTURE_TOOL_NAMES.has(data.name)) {
+                setView("architecture");
               }
             }
 
@@ -1155,9 +1158,8 @@ export function useCanvasAiAssistant({
         const addedNodeIds =
           addedNodeIdsFromStream.length > 0
             ? addedNodeIdsFromStream
-            : useBackendCanvasStore
-                .getState()
-                .nodes.filter((n) => !beforeNodeIds.has(n.id))
+            : getCombinedCanvasNodes(useBackendCanvasStore.getState())
+                .filter((n) => !beforeNodeIds.has(n.id))
                 .map((n) => n.id);
 
         if (shouldRunAutoLayout && addedNodeIds.length > 0 && isActiveRequest()) {
@@ -1460,7 +1462,7 @@ export function useCanvasAiAssistant({
 
       const liveStoreState = useBackendCanvasStore.getState();
       const mentionTree = buildMentionNodeTree(
-        liveStoreState.nodes,
+        getCombinedCanvasNodes(liveStoreState),
         liveStoreState.endpoints,
         liveStoreState.events,
         useSimulationStore.getState().testCases,

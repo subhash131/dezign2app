@@ -14,6 +14,11 @@ import {
   insertLangGraphBundleIntoDb,
 } from "./canvas/langgraphConversion";
 import { bumpCanvasRevision } from "./canvas/snapshotHelpers";
+import {
+  findCanvasNode,
+  type AnyCanvasEdgeDoc,
+  type AnyCanvasNodeDoc,
+} from "./canvas/tableRouting";
 import { log } from "./logger";
 import {
   langgraphAgentFieldsValidator,
@@ -101,7 +106,7 @@ export const getLangGraphStudioState = query({
       allTestCases,
     ] = await Promise.all([
       ctx.db
-        .query("canvas_backend_nodes")
+        .query("canvas_architecture_nodes")
         .withIndex("by_project_node", (q) =>
           q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
         )
@@ -143,13 +148,13 @@ export const getLangGraphStudioState = query({
         )
         .collect(),
       ctx.db
-        .query("canvas_backend_edges")
+        .query("canvas_architecture_edges")
         .withIndex("by_project_source", (q) =>
           q.eq("projectId", args.projectId).eq("source", args.nodeId),
         )
         .collect(),
       ctx.db
-        .query("canvas_backend_edges")
+        .query("canvas_architecture_edges")
         .withIndex("by_project_target", (q) =>
           q.eq("projectId", args.projectId).eq("target", args.nodeId),
         )
@@ -168,7 +173,7 @@ export const getLangGraphStudioState = query({
         .collect(),
     ]);
 
-    const connectedEdgeMap = new Map<string, Doc<"canvas_backend_edges">>();
+    const connectedEdgeMap = new Map<string, AnyCanvasEdgeDoc>();
     for (const edge of [...outgoingEdges, ...incomingEdges]) {
       connectedEdgeMap.set(edge.edgeId, edge);
     }
@@ -183,15 +188,12 @@ export const getLangGraphStudioState = query({
     const peerNodeDocs = (
       await Promise.all(
         Array.from(connectedPeerNodeIds).map((peerNodeId) =>
-          ctx.db
-            .query("canvas_backend_nodes")
-            .withIndex("by_project_node", (q) =>
-              q.eq("projectId", args.projectId).eq("nodeId", peerNodeId),
-            )
-            .unique(),
+          findCanvasNode(ctx, args.projectId, peerNodeId).then(
+            (res) => res?.doc ?? null,
+          ),
         ),
       )
-    ).filter((doc): doc is Doc<"canvas_backend_nodes"> => doc !== null);
+    ).filter((doc): doc is AnyCanvasNodeDoc => doc !== null);
 
     const callerEndpoints = allEndpoints
       .filter(
@@ -298,24 +300,35 @@ export const getLangGraphResourceCatalog = query({
   async handler(ctx, args) {
     await assertProjectReadable(ctx, args.projectId);
 
-    const [allNodes, allEdges, allEndpoints, allEvents] = await Promise.all([
-      ctx.db
-        .query("canvas_backend_nodes")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect(),
-      ctx.db
-        .query("canvas_backend_edges")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect(),
-      ctx.db
-        .query("canvas_backend_endpoints")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect(),
-      ctx.db
-        .query("canvas_backend_events")
-        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-        .collect(),
-    ]);
+    const [schemaNodes, archNodes, schemaEdges, archEdges, allEndpoints, allEvents] =
+      await Promise.all([
+        ctx.db
+          .query("canvas_schema_nodes")
+          .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+          .collect(),
+        ctx.db
+          .query("canvas_architecture_nodes")
+          .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+          .collect(),
+        ctx.db
+          .query("canvas_schema_edges")
+          .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+          .collect(),
+        ctx.db
+          .query("canvas_architecture_edges")
+          .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+          .collect(),
+        ctx.db
+          .query("canvas_backend_endpoints")
+          .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+          .collect(),
+        ctx.db
+          .query("canvas_backend_events")
+          .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+          .collect(),
+      ]);
+    const allNodes: AnyCanvasNodeDoc[] = [...schemaNodes, ...archNodes];
+    const allEdges: AnyCanvasEdgeDoc[] = [...schemaEdges, ...archEdges];
 
     const catalogNodes = allNodes.filter((node) =>
       LANGGRAPH_CATALOG_NODE_TYPES.has(node.type),
@@ -989,7 +1002,7 @@ export const syncLangGraphStudioState = mutation({
 
 export async function migrateLegacyLangGraphNodeIfNeeded(
   ctx: MutationCtx,
-  nodeDoc: Doc<"canvas_backend_nodes">,
+  nodeDoc: Doc<"canvas_architecture_nodes">,
 ): Promise<boolean> {
   if (nodeDoc.type !== "langgraph" || !nodeDoc.data) return false;
 
@@ -1027,7 +1040,7 @@ export const migrateLegacyLangGraphNodes = internalMutation({
   },
   async handler(ctx, args) {
     const batchLimit = args.limit ?? 100;
-    const nodes = await ctx.db.query("canvas_backend_nodes").take(batchLimit);
+    const nodes = await ctx.db.query("canvas_architecture_nodes").take(batchLimit);
     let migrated = 0;
     for (const node of nodes) {
       if (node.type === "langgraph") {

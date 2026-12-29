@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "../backend-nodes/architecture-nodes/common/LocalInput";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";

@@ -13,7 +13,7 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { BackendNode, SocketIoStepConfig } from "@workspace/canvas/types";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/common/LocalInput";
 import { StepCombobox, StepComboboxOption } from "../StepCombobox";
 
 export interface SocketIoConnectInitSectionProps {

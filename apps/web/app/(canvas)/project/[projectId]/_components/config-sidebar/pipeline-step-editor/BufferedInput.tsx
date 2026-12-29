@@ -6,7 +6,7 @@ import {
   LocalTextarea,
   LocalInputProps,
   LocalTextareaProps,
-} from "../../backend-nodes/graph-nodes/shared";
+} from "../../backend-nodes/architecture-nodes/shared";
 
 export { LocalInput, LocalTextarea };
 export type { LocalInputProps, LocalTextareaProps };

@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { Button } from "@workspace/ui/components/button";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
@@ -80,7 +83,7 @@ export function TestUsersConfig({ id, nodeId }: TestUsersConfigProps) {
   const regeneratePersonaToken = useTestUsersStore((s) => s.regeneratePersonaToken);
   const upgradeAllToRealTokens = useTestUsersStore((s) => s.upgradeAllToRealTokens);
 
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allNodes = useBackendCanvasStore(getCombinedCanvasNodes);
 
   // Discover Auth node secret key if configured
   const authNode = useMemo(

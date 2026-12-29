@@ -7,12 +7,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { LocalInput, LocalTextarea } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput, LocalTextarea } from "../../backend-nodes/architecture-nodes/shared";
 import { ConfigItemData } from "./types";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { isEndpointPipelineUnconfigured } from "@/lib/utils/pipelineValidation";
 import { PipelineStepEditor } from "../PipelineStepEditor";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 
 interface ConsumerConfigProps {
   item: ConfigItemData;
@@ -30,7 +33,7 @@ export const ConsumerConfig: React.FC<ConsumerConfigProps> = ({
   nodeId,
 }) => {
   const [pipelineExpanded, setPipelineExpanded] = useState(true);
-  const storeNodes = useBackendCanvasStore((s) => s.nodes);
+  const storeNodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const storeEdges = useBackendCanvasStore((s) => s.edges);
 
   const isPipelineRed = React.useMemo(

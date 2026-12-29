@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { performGraphLayout } from "../graphLayout";
+import { performArchitectureLayout } from "../architectureLayout";
 import { getNodeDimensions } from "../nodeDimensions";
 import type { LayoutNode, LayoutEdge, PositionNodeChange } from "../types";
 
@@ -36,7 +36,7 @@ describe("websocketNodeLayout - Auto-Layout for WebSocket Nodes", () => {
     };
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes: [serviceNode, wsNode],
       edges: [],
       onNodesChange: (c) => {
@@ -80,7 +80,7 @@ describe("websocketNodeLayout - Auto-Layout for WebSocket Nodes", () => {
     };
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes: [serviceNode, wsNode],
       edges: [],
       onNodesChange: (c) => {
@@ -157,7 +157,7 @@ describe("websocketNodeLayout - Auto-Layout for WebSocket Nodes", () => {
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes: [webPageNode, wsNode, serviceNode],
       edges,
       onNodesChange: (c) => {
@@ -240,7 +240,7 @@ describe("websocketNodeLayout - Auto-Layout for WebSocket Nodes", () => {
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes: [serviceNode, dbRefNode, wsNode],
       edges,
       onNodesChange: (c) => {
@@ -297,7 +297,7 @@ describe("websocketNodeLayout - Auto-Layout for WebSocket Nodes", () => {
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes: [webPageNode, wsNode],
       edges,
       onNodesChange: (c) => {

@@ -4,7 +4,7 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   LocalInput,
   LocalTextarea,
-} from "../backend-nodes/graph-nodes/common/LocalInput";
+} from "../backend-nodes/architecture-nodes/common/LocalInput";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Button } from "@workspace/ui/components/button";

@@ -54,10 +54,10 @@ export default function ProjectCanvasPage({
   const [view, setView] = useQueryState<BackendCanvasView>(
     "view",
     parseAsStringEnum<BackendCanvasView>([
-      "graph",
+      "architecture",
       "sequence",
       "schema",
-    ]).withDefault("graph"),
+    ]).withDefault("architecture"),
   );
 
   const [commitDialogOpen, setCommitDialogOpen] = useState(false);
@@ -80,7 +80,7 @@ export default function ProjectCanvasPage({
       }
       const nextView = event.detail.view;
       if (
-        (nextView === "graph" || nextView === "schema" || nextView === "sequence") &&
+        (nextView === "architecture" || nextView === "schema" || nextView === "sequence") &&
         nextView !== view
       ) {
         setView(nextView);

@@ -87,3 +87,48 @@ export function parseResourceHandle(handleId: string | null | undefined): {
   }
   return null;
 }
+
+const mergedPoolCache = new WeakMap<
+  BackendNode[],
+  WeakMap<BackendNode[], BackendNode[]>
+>();
+
+/**
+ * Combines primary canvas `nodes` and read-only `schemaNodes` without duplicates,
+ * caching by `(nodes, schemaNodes)` references for selector stability.
+ */
+export function mergeNodePools(
+  nodes: BackendNode[],
+  schemaNodes: BackendNode[],
+): BackendNode[] {
+  if (schemaNodes.length === 0) return nodes;
+  if (nodes.length === 0) return schemaNodes;
+  let innerCache = mergedPoolCache.get(nodes);
+  if (innerCache) {
+    const cached = innerCache.get(schemaNodes);
+    if (cached) return cached;
+  } else {
+    innerCache = new WeakMap<BackendNode[], BackendNode[]>();
+    mergedPoolCache.set(nodes, innerCache);
+  }
+  const seen = new Set(nodes.map((n) => n.id));
+  const extra = schemaNodes.filter((n) => !seen.has(n.id));
+  const result = extra.length > 0 ? [...nodes, ...extra] : nodes;
+  innerCache.set(schemaNodes, result);
+  return result;
+}
+
+/**
+ * Finds a node by ID across primary `nodes` and `schemaNodes`.
+ */
+export function findNodeInPools(
+  nodes: BackendNode[],
+  schemaNodes: BackendNode[],
+  nodeId: string | null | undefined,
+): BackendNode | undefined {
+  if (!nodeId) return undefined;
+  return (
+    nodes.find((n) => n.id === nodeId) ??
+    schemaNodes.find((n) => n.id === nodeId)
+  );
+}

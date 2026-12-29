@@ -32,7 +32,7 @@ import {
 } from "@workspace/canvas/types";
 import { resolveSocketIoEventDeliveryOptions } from "@workspace/canvas/utils";
 import { AvailableSource, PipelineStepDraft, StepBinding } from "../types";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/common/LocalInput";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/common/LocalInput";
 import { stepSourceToAccessor } from "../langgraph-invoke/utils";
 import { ensureLayoutNodeForTarget, resolvePageRefTargets } from "../reference-connections/pageRefLayoutUtils";
 import { StepCombobox } from "../StepCombobox";

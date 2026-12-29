@@ -168,7 +168,7 @@ export interface FreshCanvasSnapshotResult {
 export async function fetchCanvasElements(
   convex: ConvexHttpClient,
   projectId: string,
-  view: "all" | "graph" | "schema" = "all",
+  view: "all" | "architecture" | "schema" = "all",
 ): Promise<FetchedCanvasElements> {
   const elements = await convex.query(api.canvas.getBackendElements, {
     projectId: projectId as Id<"projects">,

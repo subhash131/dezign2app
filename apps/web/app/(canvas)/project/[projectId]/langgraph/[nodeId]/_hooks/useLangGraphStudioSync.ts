@@ -42,7 +42,9 @@ const fullEventSchema = z.union([
   }),
 ]);
 
-function docToBackendNode(doc: Doc<"canvas_backend_nodes">): BackendNode | null {
+function docToBackendNode(
+  doc: Doc<"canvas_architecture_nodes"> | Doc<"canvas_schema_nodes">,
+): BackendNode | null {
   if (!isBackendNode(doc.type)) return null;
   const pos = doc.data?.position ?? doc.position;
   const schema = nodeDataSchemas[doc.type];
@@ -71,7 +73,9 @@ function docToBackendNode(doc: Doc<"canvas_backend_nodes">): BackendNode | null 
   };
 }
 
-function docToBackendEdge(doc: Doc<"canvas_backend_edges">): BackendEdge | null {
+function docToBackendEdge(
+  doc: Doc<"canvas_architecture_edges"> | Doc<"canvas_schema_edges">,
+): BackendEdge | null {
   if (!isBackendEdgeType(doc.type)) return null;
   const src = parseResourceHandle(doc.sourceHandle);
   const tgt = parseResourceHandle(doc.targetHandle);

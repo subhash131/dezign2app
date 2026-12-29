@@ -1,7 +1,7 @@
 import React from "react";
 import { Endpoint } from "@workspace/canvas";
 import { Parameter } from "@/types/canvas";
-import { ParameterEditor } from "../../backend-nodes/graph-nodes/Editors";
+import { ParameterEditor } from "../../backend-nodes/architecture-nodes/Editors";
 
 export interface WebPageParametersSectionProps {
   connectedEndpoint?: Endpoint | null;

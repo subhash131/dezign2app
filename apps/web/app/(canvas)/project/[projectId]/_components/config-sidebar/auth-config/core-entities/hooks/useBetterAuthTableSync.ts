@@ -21,7 +21,10 @@ import {
   DB_COLUMN_TYPES,
 } from "@workspace/canvas";
 import { BackendNode, BackendNodeData } from "@/types/canvas";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { useSchemaAutoLayout } from "../../../../hooks/useAutoLayout";
 import { toTableName, toSingular, toPlural } from "@/lib/compiler/utils";
 
@@ -191,7 +194,7 @@ export function checkEntitySchemaDiscrepancies(
   let targetEngine = engine;
   if (!targetEngine && entity?.data?.databaseId) {
     try {
-      const storeNodes = useBackendCanvasStore.getState().nodes;
+      const storeNodes = getCombinedCanvasNodes(useBackendCanvasStore.getState());
       const dbNode = storeNodes.find((n) => n.id === entity.data?.databaseId);
       if (dbNode?.data?.dbEngine) targetEngine = dbNode.data.dbEngine;
     } catch {
@@ -302,7 +305,7 @@ export function useBetterAuthTableSync({
   const addEdge = useBackendCanvasStore((s) => s.addEdge);
 
   const getTargetEngine = (): string => {
-    const storeNodes = useBackendCanvasStore.getState().nodes;
+    const storeNodes = getCombinedCanvasNodes(useBackendCanvasStore.getState());
     const dbId = selectedDatabaseId || data.databaseId;
     if (dbId) {
       const dbNode = storeNodes.find((n) => n.id === dbId);
@@ -318,7 +321,7 @@ export function useBetterAuthTableSync({
     currentTableId: string,
     currentMappings: BetterAuthTableMapping,
   ) => {
-    const currentNodes = useBackendCanvasStore.getState().nodes;
+    const currentNodes = getCombinedCanvasNodes(useBackendCanvasStore.getState());
 
     def.defaultColumns.forEach((col, colIdx) => {
       if (col.isForeignKey && col.references) {
@@ -372,7 +375,7 @@ export function useBetterAuthTableSync({
   };
 
   const createEntityForTable = (def: BetterAuthTableDefinition) => {
-    const storeNodes = useBackendCanvasStore.getState().nodes;
+    const storeNodes = getCombinedCanvasNodes(useBackendCanvasStore.getState());
     const authNode = storeNodes.find((n) => n.id === nodeId);
     const baseX = (authNode?.position?.x || 100) + 320;
     const baseY = (authNode?.position?.y || 100) + schemaEntities.length * 90;
@@ -543,7 +546,7 @@ export function useBetterAuthTableSync({
   };
 
   const autoCreateAllMissingTables = () => {
-    const storeNodes = useBackendCanvasStore.getState().nodes;
+    const storeNodes = getCombinedCanvasNodes(useBackendCanvasStore.getState());
     const existingEntities = storeNodes.filter(
       (n) =>
         n.type === BACKEND_NODE_ENTITY &&
@@ -720,7 +723,7 @@ export function useBetterAuthTableSync({
   };
 
   const syncAllTableRelationships = () => {
-    const storeNodes = useBackendCanvasStore.getState().nodes;
+    const storeNodes = getCombinedCanvasNodes(useBackendCanvasStore.getState());
     const existingEntities = storeNodes.filter(
       (n) =>
         n.type === BACKEND_NODE_ENTITY &&

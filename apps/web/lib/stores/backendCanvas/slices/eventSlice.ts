@@ -40,7 +40,7 @@ export const createEventSlice = (
   pendingEventRemovals: [],
 
   addEvent: (nodeId, variant, event) => {
-    get().pushHistorySnapshot("graph");
+    get().pushHistorySnapshot("architecture");
     const sanitizedName = event.name ? sanitizeTopicName(event.name) : event.name;
     const newEvent = { ...event, name: sanitizedName, nodeId, variant };
     set({
@@ -50,7 +50,7 @@ export const createEventSlice = (
   },
 
   updateEvent: (id, changes) => {
-    get().pushHistorySnapshot("graph");
+    get().pushHistorySnapshot("architecture");
     const sanitizedChanges = { ...changes };
     if (typeof sanitizedChanges.name === "string") {
       sanitizedChanges.name = sanitizeTopicName(sanitizedChanges.name);
@@ -133,7 +133,7 @@ export const createEventSlice = (
   },
 
   deleteEvent: (id) => {
-    get().pushHistorySnapshot("graph");
+    get().pushHistorySnapshot("architecture");
     const event = get().events.find((e) => e.id === id);
     const active = get().activeConfigItem;
 

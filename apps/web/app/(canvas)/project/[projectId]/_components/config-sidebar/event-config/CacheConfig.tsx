@@ -17,8 +17,8 @@ import {
   ComboboxItem,
   ComboboxEmpty,
 } from "@workspace/ui/components/combobox";
-import { SchemaEditor } from "../../backend-nodes/graph-nodes/Editors";
-import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
+import { SchemaEditor } from "../../backend-nodes/architecture-nodes/Editors";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 import { ConfigItemData } from "./types";
 
 interface CacheConfigProps {

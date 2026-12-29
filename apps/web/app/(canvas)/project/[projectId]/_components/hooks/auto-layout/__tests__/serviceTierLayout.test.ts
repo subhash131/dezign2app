@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { performGraphLayout } from "../graphLayout";
+import { performArchitectureLayout } from "../architectureLayout";
 import { computeTierRanks } from "../serviceTierLayout";
 import type { LayoutNode, LayoutEdge } from "../types";
 
@@ -59,7 +59,7 @@ describe("Service Tier Auto Layout - Level 1 alignment and intra-tier invocation
     expect(intraRankEdgeIds.has("e3")).toBe(true);
   });
 
-  it("positions service-1 and service-2 at the same X coordinate in performGraphLayout", () => {
+  it("positions service-1 and service-2 at the same X coordinate in performArchitectureLayout", () => {
     const nodes: LayoutNode[] = [
       { id: "client", type: "webPage", position: { x: 0, y: 0 }, data: { label: "client" } },
       { id: "service-1", type: "service", position: { x: 0, y: 0 }, data: { label: "service-1" } },
@@ -75,7 +75,7 @@ describe("Service Tier Auto Layout - Level 1 alignment and intra-tier invocation
     const onNodesChange = vi.fn();
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,

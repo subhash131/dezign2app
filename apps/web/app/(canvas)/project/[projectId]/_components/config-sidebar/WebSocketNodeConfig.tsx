@@ -36,12 +36,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { generateId } from "../backend-nodes/graph-nodes/common";
-import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
+import { generateId } from "../backend-nodes/architecture-nodes/common";
+import { LocalInput } from "../backend-nodes/architecture-nodes/common/LocalInput";
 import {
   syncHostServiceWsEdges,
   syncServiceWsListenerEdge,
-} from "../backend-nodes/graph-nodes/nodes/compute/serviceWebSocketUtils";
+} from "../backend-nodes/architecture-nodes/nodes/compute/serviceWebSocketUtils";
 import { SocketIoServerSection } from "./pipeline-step-editor/websocket/SocketIoServerSection";
 import { cleanupWebSocketListenerCanvasEffects } from "./pipeline-step-editor/pipelineStepCanvasCleanup";
 import { SocketIoClientSection } from "./pipeline-step-editor/websocket/SocketIoClientSection";

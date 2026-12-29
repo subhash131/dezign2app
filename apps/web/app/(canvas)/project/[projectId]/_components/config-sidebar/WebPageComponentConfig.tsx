@@ -75,7 +75,7 @@ import {
 import { Separator } from "@workspace/ui/components/separator";
 import { toast } from "sonner";
 import { toPascalCase } from "@/lib/utils";
-import { ensureNavItemTypeOnCanvas, ensureChatMessageTypeOnCanvas } from "../backend-nodes/graph-nodes/nodes/compute/TypesNode";
+import { ensureNavItemTypeOnCanvas, ensureChatMessageTypeOnCanvas } from "../backend-nodes/architecture-nodes/nodes/compute/TypesNode";
 import { Badge } from "@workspace/ui/components/badge";
 import { Sparkles } from "lucide-react";
 

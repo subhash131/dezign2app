@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { z } from "zod";
 import {
   backendNodeDataValidator,
+  schemaNodeDataValidator,
   backendEdgeDataValidator,
   backendTestCaseDataValidator,
   transformerTestCaseDataValidator,
@@ -201,8 +202,8 @@ export const featureTables = {
     .index("by_project", ["projectId"])
     .index("by_project_record", ["projectId", "recordId"]),
 
-  // Granular React Flow nodes
-  canvas_backend_nodes: defineTable({
+  // ArchitectureView React Flow nodes
+  canvas_architecture_nodes: defineTable({
     projectId: v.id("projects"),
     nodeId: v.string(),
     type: v.string(),
@@ -213,8 +214,8 @@ export const featureTables = {
     .index("by_project", ["projectId"])
     .index("by_project_node", ["projectId", "nodeId"]),
 
-  // Granular React Flow edges
-  canvas_backend_edges: defineTable({
+  // ArchitectureView React Flow edges
+  canvas_architecture_edges: defineTable({
     projectId: v.id("projects"),
     edgeId: v.string(),
     source: v.string(),
@@ -225,6 +226,36 @@ export const featureTables = {
     data: v.optional(backendEdgeDataValidator),
     fractionalIndex: v.string(),
     rulesVersion: v.optional(v.number()), // Edge validation rules version (backward compat: undefined for pre-validation edges)
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_edge", ["projectId", "edgeId"])
+    .index("by_project_source", ["projectId", "source"])
+    .index("by_project_target", ["projectId", "target"]),
+
+  // SchemaView React Flow nodes (databases, entities, redis instances/schemas, groups)
+  canvas_schema_nodes: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    type: v.string(),
+    position: v.object({ x: v.number(), y: v.number() }),
+    data: v.optional(schemaNodeDataValidator),
+    fractionalIndex: v.string(),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"]),
+
+  // SchemaView React Flow edges (foreign-key, database-connection)
+  canvas_schema_edges: defineTable({
+    projectId: v.id("projects"),
+    edgeId: v.string(),
+    source: v.string(),
+    target: v.string(),
+    type: v.string(),
+    sourceHandle: v.optional(v.string()),
+    targetHandle: v.optional(v.string()),
+    data: v.optional(backendEdgeDataValidator),
+    fractionalIndex: v.string(),
+    rulesVersion: v.optional(v.number()),
   })
     .index("by_project", ["projectId"])
     .index("by_project_edge", ["projectId", "edgeId"])
@@ -302,7 +333,7 @@ export const featureTables = {
     .index("by_project", ["projectId", "createdAt"])
     .index("by_project_version", ["projectId", "versionNumber"]),
 
-  // Dedicated Webpage Studio Framer-style UI documents (isolated from canvas_backend_nodes)
+  // Dedicated Webpage Studio Framer-style UI documents (isolated from canvas_architecture_nodes)
   webpage_studio_documents: defineTable({
     projectId: v.id("projects"),
     nodeId: v.string(),

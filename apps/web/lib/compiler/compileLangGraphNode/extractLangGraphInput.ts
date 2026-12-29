@@ -12,7 +12,7 @@ import {
   NODE_ID_STATE_GLOBAL,
   LANGGRAPH_CANVAS_NODE_START,
   LANGGRAPH_CANVAS_NODE_STATE_GLOBAL,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/constants";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 
 function isInputChannelArray(val: unknown): val is LangGraphInputChannel[] {
   return Array.isArray(val);

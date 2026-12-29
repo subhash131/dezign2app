@@ -359,7 +359,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       makeTestState({
         directCanvasEdit: true,
         messages: [new HumanMessage("Add a /billing page with Stripe checkout")],
-        implementationPlan: { content: "## GraphView", status: "edges_built" },
+        implementationPlan: { content: "## ArchitectureView", status: "edges_built" },
         verifyRetries: 0,
       }),
       {},
@@ -373,7 +373,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       routeAfterVerify(
         makeTestState({
           directCanvasEdit: true,
-          implementationPlan: { content: "## GraphView", status: "edges_built" },
+          implementationPlan: { content: "## ArchitectureView", status: "edges_built" },
           verificationResult: firstFail.verificationResult,
           verifyRetries: 1,
         }),
@@ -385,7 +385,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       makeTestState({
         directCanvasEdit: true,
         messages: [new HumanMessage("Add a /billing page with Stripe checkout")],
-        implementationPlan: { content: "## GraphView", status: "edges_built" },
+        implementationPlan: { content: "## ArchitectureView", status: "edges_built" },
         verifyRetries: 2,
       }),
       {},
@@ -398,7 +398,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
       routeAfterVerify(
         makeTestState({
           directCanvasEdit: true,
-          implementationPlan: { content: "## GraphView", status: "edges_built" },
+          implementationPlan: { content: "## ArchitectureView", status: "edges_built" },
           verificationResult: exhaustedFail.verificationResult,
           verifyRetries: 2,
         }),
@@ -3708,7 +3708,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     expect(capturedCanvasPrompts[0]).toContain("NODE BUILD FLOW");
     expect(capturedCanvasPrompts[0]).toContain(NODE_BUILD_FLOW_DIRECTIVE);
-    expect(capturedCanvasPrompts[0]).toContain("NEVER start GraphView with `db_ref`");
+    expect(capturedCanvasPrompts[0]).toContain("NEVER start ArchitectureView with `db_ref`");
 
     await nodes.architectOrchestrator(
       makeTestState({
@@ -3723,7 +3723,7 @@ describe("AI Architect workflow coordination (Phase 0 & Phase 1)", () => {
 
     const archPrompt = capturedArchitectPrompts[0] ?? "";
     expect(archPrompt).toContain("MANDATORY NODE BUILD FLOW");
-    expect(archPrompt).toContain("NEVER start GraphView with `db_ref` nodes");
+    expect(archPrompt).toContain("NEVER start ArchitectureView with `db_ref` nodes");
     expect(archPrompt.indexOf('"auth"')).toBeLessThan(archPrompt.indexOf('"service"'));
     expect(archPrompt.indexOf('"webApp"')).toBeLessThan(archPrompt.indexOf('"service"'));
     expect(archPrompt.indexOf('"service"')).toBeLessThan(archPrompt.indexOf('"cache"'));

@@ -7,7 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 import { ConfigItemData } from "./types";
 
 interface PublisherConfigProps {

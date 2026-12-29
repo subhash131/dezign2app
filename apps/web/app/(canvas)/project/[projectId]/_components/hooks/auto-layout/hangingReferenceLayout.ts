@@ -3,7 +3,7 @@ import { getNodeDimensions, getHandleYRatio } from "./nodeDimensions";
 import {
   getRefStackGroupKey,
   sortServiceStepNodes,
-} from "../../backend-nodes/graph-nodes/common/useServiceStepHandLayout";
+} from "../../backend-nodes/architecture-nodes/common/useServiceStepHandLayout";
 
 export interface HangingReferenceLayoutParams {
   nodes: LayoutNode[];

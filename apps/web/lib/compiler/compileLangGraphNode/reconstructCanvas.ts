@@ -27,7 +27,7 @@ import type {
   OutputNode,
   TransformerCanvasNode,
   TransformerRefCanvasNode,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/types";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/types";
 import {
   NODE_ID_STATE_GLOBAL,
   LANGGRAPH_CANVAS_NODE_STATE_GLOBAL,
@@ -61,7 +61,7 @@ import {
   HANDLE_TRANSFORMER_OUT,
   TARGET_KIND_END,
   TARGET_KIND_PORT,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/constants";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 
 export function reconstructNodes(
   data: CanvasLangGraphNodeData,

@@ -175,7 +175,7 @@ export function ProjectCanvasLayout({
 
         {/* ======================================================================== */}
         {/* SHARED UI OVERLAY - Sidebars + Terminal (persists across all tab routes)  */}
-        {/* In GraphView: Squeezed between NodePalette & AI Panel                     */}
+        {/* In ArchitectureView: Squeezed between NodePalette & AI Panel                     */}
         {/* In LangGraph: Squeezed between ToolsSidebar (w-60) & InspectorSidebar    */}
         {/* ======================================================================== */}
         <div className="absolute inset-0 w-full h-full z-20 pointer-events-none flex flex-col overflow-hidden">
@@ -185,7 +185,7 @@ export function ProjectCanvasLayout({
             style={{ height: `${56 + topBannerHeight}px` }}
           />
           <div className="flex-1 min-h-0 w-full flex overflow-hidden relative pointer-events-none">
-            {/* Left: ConfigSidebar spacer (when open) or Node Palette Sidebar in GraphView, or spacer matching InspectorSidebar / ToolsSidebar in LangGraph */}
+            {/* Left: ConfigSidebar spacer (when open) or Node Palette Sidebar in ArchitectureView, or spacer matching InspectorSidebar / ToolsSidebar in LangGraph */}
             {!isLangGraph && !isPageEditor ? (
               isConfigSidebarOpen ? (
                 <div
@@ -194,7 +194,7 @@ export function ProjectCanvasLayout({
                 />
               ) : (
                 <NodePaletteSidebar
-                  view={canvasView ?? "graph"}
+                  view={canvasView ?? "architecture"}
                   isOpen={paletteOpen}
                   onToggle={() => setPaletteOpen(!paletteOpen)}
                 />

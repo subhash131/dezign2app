@@ -152,7 +152,7 @@ export function computeWebAppCenterViewport({
   };
 }
 
-export function getGraphNodesFromStore(nodes: LayoutNode[]): LayoutNode[] {
+export function getArchitectureNodesFromStore(nodes: LayoutNode[]): LayoutNode[] {
   return nodes.filter(
     (n) =>
       n.type !== "group" &&

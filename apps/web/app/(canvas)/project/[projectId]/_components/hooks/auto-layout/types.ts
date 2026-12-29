@@ -37,7 +37,7 @@ export interface UseAutoLayoutOptions {
   nodes?: LayoutNode[];
   edges?: LayoutEdge[];
   onNodesChange?: (changes: PositionNodeChange[]) => void;
-  layoutType?: "schema" | "graph" | "langgraph";
+  layoutType?: "schema" | "architecture" | "langgraph";
 }
 
 export interface LayoutNodeLike {
@@ -65,7 +65,7 @@ export interface LayoutEdgeLike {
   targetHandle?: string | null;
 }
 
-export type UseGraphAutoLayoutOptions = UseAutoLayoutOptions;
+export type UseArchitectureAutoLayoutOptions = UseAutoLayoutOptions;
 export type UseSchemaAutoLayoutOptions = UseAutoLayoutOptions;
 
 export interface UseLangGraphAutoLayoutOptions<

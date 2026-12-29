@@ -1227,10 +1227,9 @@ export const langgraphResourceFieldsValidator = {
 };
 
 /**
- * Slim parent `langgraph` node validator for `canvas_backend_nodes.data`.
- * Deployment 1 keeps strictly-typed optional legacy fields so existing unmigrated
- * `canvas_backend_nodes` documents validate during push without any `v.any()`.
- * Deployment 2 removes the deprecated legacy studio arrays after backfill completes.
+ * Slim parent `langgraph` node validator for `canvas_architecture_nodes.data`.
+ * Keeps strictly-typed optional legacy fields so unnormalized `langgraph`
+ * documents validate cleanly without any `v.any()`.
  */
 export const langgraphConvexDataValidator = v.object({
   label: v.optional(v.string()),

@@ -8,7 +8,7 @@ import {
   IdPCapabilities,
   IdPOutputs,
 } from "@workspace/canvas";
-import { LocalTextarea } from "../backend-nodes/graph-nodes/shared";
+import { LocalTextarea } from "../backend-nodes/architecture-nodes/shared";
 import {
   ProviderPresetCombobox,
   LABEL_TO_KEY,

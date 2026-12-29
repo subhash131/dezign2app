@@ -11,7 +11,7 @@ import { RedisConfig } from "../entity-node/RedisConfig";
 import { DbOperationsList } from "../entity-node/DbOperationsList";
 import { useRedisInstanceConnection } from "./hooks/useRedisInstanceConnection";
 import { syncHashColumns } from "./utils";
-import { NodeHeader } from "../graph-nodes/common";
+import { NodeHeader } from "../architecture-nodes/common";
 import { DatabaseZap, Settings } from "lucide-react";
 import { Badge } from "@workspace/ui/components/badge";
 

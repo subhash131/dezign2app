@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { performGraphLayout } from "../graphLayout";
+import { performArchitectureLayout } from "../architectureLayout";
 import { AUTH_WEBAPP_GAP } from "../authNodeLayout";
 import type { LayoutNode, LayoutEdge, PositionNodeChange } from "../types";
 
@@ -44,7 +44,7 @@ describe("authNodeLayout - Auto-Layout for Better Auth and WebApp", () => {
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: (c) => {
@@ -96,7 +96,7 @@ describe("authNodeLayout - Auto-Layout for Better Auth and WebApp", () => {
     const edges: LayoutEdge[] = [];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: (c) => {

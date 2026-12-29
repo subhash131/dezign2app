@@ -11,7 +11,7 @@ import {
   getOperationAccessRestrictedReason,
   StorageOperationFunction,
 } from "@/lib/utils/storageOperationsHelper";
-import { StorageOperationDialog } from "../../../backend-nodes/graph-nodes/nodes/database/StorageOperationDialog";
+import { StorageOperationDialog } from "../../../backend-nodes/architecture-nodes/nodes/database/StorageOperationDialog";
 import { BucketStorageSectionProps } from "./types";
 
 export const BucketOperationsSection: React.FC<BucketStorageSectionProps> = ({

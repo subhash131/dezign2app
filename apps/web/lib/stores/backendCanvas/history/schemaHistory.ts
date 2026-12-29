@@ -1,20 +1,20 @@
 import { BackendCanvasState } from "../types";
 import { BackendNode, BackendEdge } from "@/types/canvas";
+import {
+  isSchemaCanvasEdgeType,
+  isSchemaCanvasNodeType,
+} from "@workspace/canvas";
 import { SchemaSnapshot } from "./types";
 
 export function isSchemaNode(node: BackendNode): boolean {
-  return (
-    node.type === "entity" ||
-    node.type === "database" ||
-    node.type === "group"
-  );
+  return isSchemaCanvasNodeType(node.type);
 }
 
 export function isSchemaEdge(
   edge: BackendEdge,
   nodesMap: Map<string, BackendNode>,
 ): boolean {
-  if (edge.type === "foreign-key" || edge.type === "database-connection") {
+  if (isSchemaCanvasEdgeType(edge.type)) {
     return true;
   }
   const src = nodesMap.get(edge.source);

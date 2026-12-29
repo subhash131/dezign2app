@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { performGraphLayout } from "../graphLayout";
+import { performArchitectureLayout } from "../architectureLayout";
 import type { LayoutNode, LayoutEdge, PositionNodeChange } from "../types";
 
 describe("typesNodeLayout - Auto-Layout for TypesNode", () => {
@@ -40,7 +40,7 @@ describe("typesNodeLayout - Auto-Layout for TypesNode", () => {
     };
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -99,7 +99,7 @@ describe("typesNodeLayout - Auto-Layout for TypesNode", () => {
     };
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -173,7 +173,7 @@ describe("typesNodeLayout - Auto-Layout for TypesNode", () => {
     };
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -215,7 +215,7 @@ describe("typesNodeLayout - Auto-Layout for TypesNode", () => {
     };
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -278,7 +278,7 @@ describe("typesNodeLayout - Auto-Layout for TypesNode", () => {
     };
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -363,7 +363,7 @@ describe("typesNodeLayout - Auto-Layout for TypesNode", () => {
     };
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges: [],
       onNodesChange,

@@ -46,7 +46,7 @@ export default function CompilerPage({
   const { projectId } = React.use(params);
 
   // Flush canvas store changes to DB
-  useBackendSync(projectId, "graph");
+  useBackendSync(projectId, "all");
 
   // Output directory workspace persistence (for desktop PTY / local sync)
   const { outputDir } = useTerminalWorkspace(projectId);
@@ -67,7 +67,7 @@ export default function CompilerPage({
   });
   const canvasElements = useQuery(api.canvas.getBackendElements, {
     projectId: projectId as Id<"projects">,
-    view: "graph",
+    view: "all",
   });
 
   // Hydrate Zustand store from Convex on direct URL open / hard refresh

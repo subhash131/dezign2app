@@ -6,7 +6,7 @@ import { Label } from "@workspace/ui/components/label";
 import { Schema, Parameter, BackendNode } from "@/types/canvas";
 import { TypeCombobox } from "./TypeCombobox";
 import { cn } from "@workspace/ui/lib/utils";
-import { generateId, LocalInput, LocalTextarea } from "../backend-nodes/graph-nodes/common";
+import { generateId, LocalInput, LocalTextarea } from "../backend-nodes/architecture-nodes/common";
 import { parseRelaxedJson } from "@/lib/compiler/generators/routeGenerator/jsonInterpolation";
 
 export type ResponseBodyMode = "field_builder" | "raw_json" | "custom_expression";

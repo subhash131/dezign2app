@@ -1828,9 +1828,9 @@ export async function insertLangGraphBundleIntoDb(
 }
 
 function isPlainLangGraphData(
-  rawData: Doc<"canvas_backend_nodes">["data"] | undefined,
+  rawData: Doc<"canvas_architecture_nodes">["data"] | undefined,
 ): rawData is Extract<
-  NonNullable<Doc<"canvas_backend_nodes">["data"]>,
+  NonNullable<Doc<"canvas_architecture_nodes">["data"]>,
   {
     toolDefinitions?: unknown;
     graphSteps?: unknown;
@@ -1853,10 +1853,10 @@ function isPlainLangGraphData(
 
 export function extractBundleFromLegacyLangGraphDoc(
   nodeId: string,
-  rawData: Doc<"canvas_backend_nodes">["data"] | undefined,
+  rawData: Doc<"canvas_architecture_nodes">["data"] | undefined,
   now = Date.now(),
 ): {
-  slimData: Doc<"canvas_backend_nodes">["data"];
+  slimData: Doc<"canvas_architecture_nodes">["data"];
   bundle: LangGraphBundleRecord;
 } | null {
   if (!isPlainLangGraphData(rawData)) return null;
@@ -2378,7 +2378,7 @@ export function extractBundleFromLegacyLangGraphDoc(
   split.bundle.steps = parsedSteps;
   split.bundle.edges = parsedEdges;
 
-  const slimData: Doc<"canvas_backend_nodes">["data"] = {
+  const slimData: Doc<"canvas_architecture_nodes">["data"] = {
     label: split.slimData.label || "AI Agent",
     ...(description !== undefined ? { description } : {}),
     ...(parentId !== undefined ? { parentId } : {}),

@@ -153,7 +153,7 @@ type GetElementsHandler = (
   ctx: QueryCtx,
   args: {
     projectId: Id<"projects">;
-    view?: "graph" | "schema" | "sequence" | "all";
+    view?: "architecture" | "schema" | "sequence" | "all";
   },
 ) => Promise<FunctionReturnType<typeof api.canvas.getBackendElements>>;
 
@@ -187,12 +187,12 @@ function toWireSnapshot(
 }
 
 describe("langgraph normalized Convex sync, view queries, and snapshots", () => {
-  it("syncs granular tables, isolates graph vs schema vs all views, and round-trips snapshots & diffs", async () => {
+  it("syncs granular tables, isolates architecture vs schema vs all views, and round-trips snapshots & diffs", async () => {
     const { db, ensureTable } = createInMemoryDb();
     const projectId = "proj_1" as Id<"projects">;
 
     await db.insert("projects", { projectId, name: "Test Project", isPublished: true });
-    await db.insert("canvas_backend_nodes", {
+    await db.insert("canvas_schema_nodes", {
       projectId,
       nodeId: "db_1",
       type: "database",
@@ -200,7 +200,7 @@ describe("langgraph normalized Convex sync, view queries, and snapshots", () => 
       fractionalIndex: "a0",
       data: { label: "Postgres", dbEngine: "postgres" },
     });
-    await db.insert("canvas_backend_nodes", {
+    await db.insert("canvas_architecture_nodes", {
       projectId,
       nodeId: "lg_1",
       type: "langgraph",
@@ -291,15 +291,18 @@ describe("langgraph normalized Convex sync, view queries, and snapshots", () => 
     );
     expect(schemaElements.nodes.map((n) => n.nodeId)).toEqual(["db_1"]);
 
-    // 2. Graph view excludes full toolDefinitions while keeping summary graphSteps
-    const graphElements = await getElementsHandler(
+    // 2. Architecture view excludes full toolDefinitions while keeping summary graphSteps
+    //    and returns read-only schemaNodes separately
+    const archElements = await getElementsHandler(
       mockCtx as unknown as QueryCtx,
       {
         projectId,
-        view: "graph",
+        view: "architecture",
       },
     );
-    const graphLgData = graphElements.nodes.find((n) => n.nodeId === "lg_1")?.data;
+    expect(archElements.nodes.map((n) => n.nodeId)).toEqual(["lg_1"]);
+    expect(archElements.schemaNodes?.map((n) => n.nodeId)).toEqual(["db_1"]);
+    const graphLgData = archElements.nodes.find((n) => n.nodeId === "lg_1")?.data;
     expect(
       graphLgData && "studioNormalized" in graphLgData ? graphLgData.studioNormalized : undefined,
     ).toBe(true);

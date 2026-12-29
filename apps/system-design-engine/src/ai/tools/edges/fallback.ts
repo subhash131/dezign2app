@@ -23,7 +23,7 @@ export const connectGraphNodesTool = tool(
   {
     name: "connect_graph_nodes",
     description:
-      "Generic fallback tool to validate and wire two GraphView or SchemaView nodes using `@workspace/canvas` `isValidConnection()`. Prefer the dedicated typed edge tools (`connect_web_page_to_zone`, `connect_foreign_key_edge`, `connect_database_edge`, `connect_identity_edge`, `connect_messaging_edge`, `connect_langgraph_edge`, `connect_websocket_edge`, `connect_state_store_edge`, `connect_storage_edge`, `connect_type_reference_edge`, `connect_payments_edge`, `connect_email_edge`, `connect_action_flow_edge`, `connect_service_call_edge`) whenever configuring edge-specific schema metadata or restrictions.",
+      "Generic fallback tool to validate and wire two ArchitectureView or SchemaView nodes using `@workspace/canvas` `isValidConnection()`. Prefer the dedicated typed edge tools (`connect_web_page_to_zone`, `connect_foreign_key_edge`, `connect_database_edge`, `connect_identity_edge`, `connect_messaging_edge`, `connect_langgraph_edge`, `connect_websocket_edge`, `connect_state_store_edge`, `connect_storage_edge`, `connect_type_reference_edge`, `connect_payments_edge`, `connect_email_edge`, `connect_action_flow_edge`, `connect_service_call_edge`) whenever configuring edge-specific schema metadata or restrictions.",
     schema: z.object({
       sourceNodeId: z
         .string()

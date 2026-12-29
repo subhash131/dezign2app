@@ -67,7 +67,7 @@ export function useStudioPersistence({
   externalStudioSyncVersion,
   onRestoreSelection,
 }: UseStudioPersistenceParams) {
-  // Dedicated webpage_studio_documents + webpage_studio_nodes tables (never mutates canvas_backend_nodes)
+  // Dedicated webpage_studio_documents + webpage_studio_nodes tables (never mutates canvas_architecture_nodes)
   const dbStudioDocs = useQuery(api.canvas.getStudioDocumentsByProject, {
     projectId: projectId as Id<"projects">,
   });
@@ -762,7 +762,7 @@ export function useStudioPersistence({
         (n) => n.id === effectiveWebAppNode.id,
       );
       if (rawWebAppNode) {
-        // Strip Studio-document-only overlay fields so canvas_backend_nodes
+        // Strip Studio-document-only overlay fields so canvas_architecture_nodes
         // matches Convex's webApp validator (studioSchemaVersion lives in webpage_studio_documents).
         const cleanWebAppData: BackendNode["data"] = {
           ...(rawWebAppNode.data || { label: effectiveWebAppNode.data?.label || "Web App" }),

@@ -164,7 +164,37 @@ export const convexNodeDataValidators: Record<string, GenericValidator> = {
   browser_storage: browserStorageConvexDataValidator,
 };
 
-// Combined Node Data Union Validator (for polymorphic canvas_backend_nodes.data)
+const schemaNodeFallbackValidator = v.object({
+  label: v.string(),
+  color: v.optional(v.string()),
+  parentId: v.optional(v.string()),
+  groupId: v.optional(v.string()),
+  group: v.optional(v.string()),
+  badge: v.optional(v.string()),
+  description: v.optional(v.string()),
+  position: v.optional(v.object({ x: v.number(), y: v.number() })),
+  style: v.optional(
+    v.record(
+      v.string(),
+      v.union(v.string(), v.number(), v.boolean(), v.null()),
+    ),
+  ),
+  width: v.optional(v.number()),
+  height: v.optional(v.number()),
+  isReadOnly: v.optional(v.boolean()),
+  readOnly: v.optional(v.boolean()),
+  systemBadge: v.optional(v.string()),
+  envVars: v.optional(v.array(envVarConvexValidator)),
+});
+
+export const schemaNodeDataValidator = v.union(
+  backendEntityDataValidator,
+  backendDatabaseDataValidator,
+  backendGroupDataValidator,
+  schemaNodeFallbackValidator,
+);
+
+// Combined Node Data Union Validator (for polymorphic canvas_architecture_nodes.data and unified upsert mutation)
 export const backendNodeDataValidator = v.union(
   serviceConvexValidator,
   backendDbRefDataValidator,

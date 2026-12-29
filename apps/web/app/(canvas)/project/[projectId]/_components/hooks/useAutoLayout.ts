@@ -8,7 +8,7 @@ import {
   type PositionNodeChange,
   type HandleLayoutOptions,
   type UseAutoLayoutOptions,
-  type UseGraphAutoLayoutOptions,
+  type UseArchitectureAutoLayoutOptions,
   type UseSchemaAutoLayoutOptions,
   type UseLangGraphAutoLayoutOptions,
   type LayoutNodeLike,
@@ -16,18 +16,18 @@ import {
 } from "./auto-layout/types";
 
 import { performSchemaLayout } from "./auto-layout/schemaLayout";
-import { performGraphLayout, getGraphFlowNodes } from "./auto-layout/graphLayout";
+import { performArchitectureLayout, getArchitectureFlowNodes } from "./auto-layout/architectureLayout";
 import { performLangGraphLayout, getLangGraphFlowNodes } from "./auto-layout/langGraphLayout";
 import { panToTargetNodes } from "./auto-layout/focusViewport";
 import {
   computeWebAppCenterViewport,
-  getGraphNodesFromStore,
+  getArchitectureNodesFromStore,
   type ViewportSize,
   type CanvasViewportInsets,
   type WebAppCenteredViewport,
 } from "./auto-layout/webAppViewport";
 
-export { getLangGraphFlowNodes, getGraphFlowNodes, computeWebAppCenterViewport };
+export { getLangGraphFlowNodes, getArchitectureFlowNodes, computeWebAppCenterViewport };
 
 export type {
   LayoutNode,
@@ -35,7 +35,7 @@ export type {
   PositionNodeChange,
   HandleLayoutOptions,
   UseAutoLayoutOptions,
-  UseGraphAutoLayoutOptions,
+  UseArchitectureAutoLayoutOptions,
   UseSchemaAutoLayoutOptions,
   UseLangGraphAutoLayoutOptions,
   LayoutNodeLike,
@@ -53,7 +53,7 @@ export interface AiAutoLayoutEventDetail {
 
 export interface UseAiAutoLayoutListenerOptions {
   projectId: string;
-  view: "graph" | "schema";
+  view: "architecture" | "schema";
   handleLayout: (direction?: string, layoutOptions?: HandleLayoutOptions) => void;
 }
 
@@ -282,7 +282,7 @@ export interface PanToWebAppOptions {
 /**
  * Dedicated Auto Layout Hook for Canvas Graph View (Services, Microservices, Gateways, Queues, etc.)
  */
-export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
+export function useArchitectureAutoLayout(options?: UseArchitectureAutoLayoutOptions) {
   const { fitView, setViewport, getNodes } = useReactFlow();
 
   const handleLayout = useCallback(
@@ -319,7 +319,7 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
         });
       });
 
-      performGraphLayout({
+      performArchitectureLayout({
         nodes,
         edges,
         onNodesChange,
@@ -378,7 +378,7 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
             e.type !== "storage-reference" &&
             e.type !== "reference",
         );
-      const flowNodes = getGraphFlowNodes(nodes, edges);
+      const flowNodes = getArchitectureFlowNodes(nodes, edges);
       const targetNodes = flowNodes.length > 0 ? flowNodes : nodes;
       fitView({
         nodes: targetNodes.map((n) => ({ id: n.id })),
@@ -398,7 +398,7 @@ export function useGraphAutoLayout(options?: UseGraphAutoLayoutOptions) {
         panOptions?.nodes ??
         (rfNodes.length > 0
           ? rfNodes
-          : options?.nodes ?? getGraphNodesFromStore(currentStore.nodes));
+          : options?.nodes ?? getArchitectureNodesFromStore(currentStore.nodes));
 
       const candidateEdges: LayoutEdge[] =
         options?.edges ??
@@ -535,7 +535,7 @@ export function useAutoLayout(options?: UseAutoLayoutOptions) {
               n.type === "group",
           ));
 
-      const isLangGraphView =
+      const isLangArchitectureView =
         options?.layoutType === "langgraph" ||
         nonHeadNodes.some(
           (n) =>
@@ -559,7 +559,7 @@ export function useAutoLayout(options?: UseAutoLayoutOptions) {
           direction,
           focusNodeIds: layoutOptions?.focusNodeIds,
         });
-      } else if (isLangGraphView) {
+      } else if (isLangArchitectureView) {
         performLangGraphLayout({
           nodes,
           edges,
@@ -577,7 +577,7 @@ export function useAutoLayout(options?: UseAutoLayoutOptions) {
           });
         });
 
-        performGraphLayout({
+        performArchitectureLayout({
           nodes,
           edges,
           onNodesChange,

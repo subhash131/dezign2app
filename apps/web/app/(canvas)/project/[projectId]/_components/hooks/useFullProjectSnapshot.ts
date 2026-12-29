@@ -16,7 +16,11 @@ import {
   consumedEventSchema,
   nodeDataSchemas,
 } from "@workspace/canvas/schemas";
-import { useBackendCanvasStore, parseResourceHandle } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  parseResourceHandle,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import type { BackendEdge, BackendNode, SimulationTestCase } from "@/types/canvas";
 
@@ -44,7 +48,7 @@ export function useFullProjectSnapshot(
   enabled = true,
 ): HydratedProjectCanvasSlice {
   const canvasView = useBackendCanvasStore((s) => s.canvasView);
-  const storeNodes = useBackendCanvasStore((s) => s.nodes);
+  const storeNodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const storeEdges = useBackendCanvasStore((s) => s.edges);
   const storeEndpoints = useBackendCanvasStore((s) => s.endpoints);
   const storeEvents = useBackendCanvasStore((s) => s.events);
@@ -54,7 +58,7 @@ export function useFullProjectSnapshot(
   const fullElements = useQuery(
     api.canvas.getBackendElements,
     needsFullFetch
-      ? { projectId: projectId as Id<"projects">, view: "graph" }
+      ? { projectId: projectId as Id<"projects">, view: "all" }
       : "skip",
   );
 
@@ -85,7 +89,7 @@ export function useFullProjectSnapshot(
       .filter(
         (
           row,
-        ): row is Doc<"canvas_backend_nodes"> & {
+        ): row is (Doc<"canvas_architecture_nodes"> | Doc<"canvas_schema_nodes">) & {
           type: BackendNode["type"];
         } => isBackendNode(row.type),
       )

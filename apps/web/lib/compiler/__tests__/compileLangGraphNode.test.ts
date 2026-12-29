@@ -12,7 +12,7 @@ import {
   HANDLE_LLM_IN,
   HANDLE_TOOL_IN,
   NODE_ID_START,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/constants";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 
 describe("compileLangGraph Compiler Fixes", () => {
   it("compiles graph canvas state into valid TypeScript npm project without any, unknown, or as assertions", () => {

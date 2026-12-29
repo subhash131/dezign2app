@@ -7,6 +7,11 @@ import { backendEdgeDataValidator } from "../schema/canvasValidators";
 import { assertActiveSubscriptionForProject } from "../auth_guards";
 import { log } from "../logger";
 import { bumpCanvasRevision } from "./snapshotHelpers";
+import {
+  findCanvasEdge,
+  findCanvasNode,
+  getEdgeTableForType,
+} from "./tableRouting";
 
 // Validates and upserts canvas backend edges with strict connection taxonomy
 
@@ -27,39 +32,39 @@ export const upsertBackendEdge = mutation({
     await assertActiveSubscriptionForProject(ctx, args.projectId);
 
     // --- Edge Validation (Primary Enforcement) ---
-    // Look up source & target nodes to get their types
-    const sourceNode = await ctx.db
-      .query("canvas_backend_nodes")
-      .withIndex("by_project_node", (q) =>
-        q.eq("projectId", args.projectId).eq("nodeId", args.source),
-      )
-      .unique();
+    // Look up source & target nodes across canvas_schema_nodes and canvas_architecture_nodes
+    const [sourceFound, targetFound] = await Promise.all([
+      findCanvasNode(ctx, args.projectId, args.source),
+      findCanvasNode(ctx, args.projectId, args.target),
+    ]);
 
-    const targetNode = await ctx.db
-      .query("canvas_backend_nodes")
-      .withIndex("by_project_node", (q) =>
-        q.eq("projectId", args.projectId).eq("nodeId", args.target),
-      )
-      .unique();
-
-    if (!sourceNode) {
+    if (!sourceFound) {
       throw new ConvexError({
         code: "SOURCE_NODE_NOT_FOUND",
         message: `Source node "${args.source}" not found in project.`,
       });
     }
-    if (!targetNode) {
+    if (!targetFound) {
       throw new ConvexError({
         code: "TARGET_NODE_NOT_FOUND",
         message: `Target node "${args.target}" not found in project.`,
       });
     }
+    const sourceNode = sourceFound.doc;
+    const targetNode = targetFound.doc;
 
-    // Fetch existing edges for duplicate detection (exclude current edgeId for upsert case)
-    const existingEdges = await ctx.db
-      .query("canvas_backend_edges")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
+    // Fetch existing edges across both tables for duplicate detection (exclude current edgeId)
+    const [schemaEdges, archEdges] = await Promise.all([
+      ctx.db
+        .query("canvas_schema_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_architecture_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+    ]);
+    const existingEdges = [...schemaEdges, ...archEdges];
 
     const otherEdges = existingEdges
       .filter((e) => e.edgeId !== args.edgeId)
@@ -107,16 +112,12 @@ export const upsertBackendEdge = mutation({
       ...(result.resourceKind && { resourceKind: result.resourceKind }),
     };
 
-    const existing = await ctx.db
-      .query("canvas_backend_edges")
-      .withIndex("by_project_edge", (q) =>
-        q.eq("projectId", args.projectId).eq("edgeId", args.edgeId),
-      )
-      .unique();
+    const targetEdgeTable = getEdgeTableForType(validatedType);
+    const existingFound = await findCanvasEdge(ctx, args.projectId, args.edgeId);
 
-    if (existing) {
-      log(`[upsertBackendEdge] Patching existing edge ${args.edgeId} (_id: ${existing._id})`);
-      await ctx.db.patch(existing._id, {
+    if (existingFound && existingFound.table === targetEdgeTable) {
+      log(`[upsertBackendEdge] Patching existing edge ${args.edgeId} (_id: ${existingFound.doc._id})`);
+      await ctx.db.patch(existingFound.doc._id, {
         source: args.source,
         target: args.target,
         type: validatedType,
@@ -127,8 +128,11 @@ export const upsertBackendEdge = mutation({
         rulesVersion: RULES_VERSION,
       });
     } else {
-      log(`[upsertBackendEdge] Inserting new edge ${args.edgeId}`);
-      await ctx.db.insert("canvas_backend_edges", {
+      if (existingFound) {
+        await ctx.db.delete(existingFound.doc._id);
+      }
+      log(`[upsertBackendEdge] Inserting new edge ${args.edgeId} into ${targetEdgeTable}`);
+      await ctx.db.insert(targetEdgeTable, {
         projectId: args.projectId,
         edgeId: args.edgeId,
         source: args.source,
@@ -151,16 +155,11 @@ export const removeBackendEdge = mutation({
     log(`[removeBackendEdge] Removing edge ${args.edgeId} in project ${args.projectId}`);
     await assertActiveSubscriptionForProject(ctx, args.projectId);
 
-    const existing = await ctx.db
-      .query("canvas_backend_edges")
-      .withIndex("by_project_edge", (q) =>
-        q.eq("projectId", args.projectId).eq("edgeId", args.edgeId),
-      )
-      .unique();
+    const found = await findCanvasEdge(ctx, args.projectId, args.edgeId);
 
-    if (existing) {
-      log(`[removeBackendEdge] Deleting edge document ${existing._id}`);
-      await ctx.db.delete(existing._id);
+    if (found) {
+      log(`[removeBackendEdge] Deleting edge document ${found.doc._id} from ${found.table}`);
+      await ctx.db.delete(found.doc._id);
       await bumpCanvasRevision(ctx, args.projectId);
     }
   },

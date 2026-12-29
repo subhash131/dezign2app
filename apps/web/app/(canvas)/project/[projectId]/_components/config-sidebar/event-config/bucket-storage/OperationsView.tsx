@@ -7,7 +7,7 @@ import { Badge } from "@workspace/ui/components/badge";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@workspace/ui/components/select";
-import { LocalInput, LocalTextarea } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput, LocalTextarea } from "../../../backend-nodes/architecture-nodes/shared";
 import { STORAGE_OPERATIONS } from "@workspace/canvas/constants";
 import { StorageTestingConfig } from "./useStorageTestingConfig";
 import { StorageTestingActions } from "./useStorageTestingActions";

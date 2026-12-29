@@ -21,7 +21,7 @@ import { Button } from "@workspace/ui/components/button";
 import { StateStoreConfig } from "../StateStoreConfig";
 import { StateStoreCombobox } from "../StateStoreCombobox";
 import { cn } from "@workspace/ui/lib/utils";
-import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 
 export interface SectionStateTabProps {
   nodeId?: string;

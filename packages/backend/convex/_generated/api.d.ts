@@ -28,6 +28,7 @@ import type * as canvas_langgraphSyncPayload from "../canvas/langgraphSyncPayloa
 import type * as canvas_nodes from "../canvas/nodes.js";
 import type * as canvas_snapshotHelpers from "../canvas/snapshotHelpers.js";
 import type * as canvas_studio from "../canvas/studio.js";
+import type * as canvas_tableRouting from "../canvas/tableRouting.js";
 import type * as canvas_testCases from "../canvas/testCases.js";
 import type * as canvas_transformerTestCases from "../canvas/transformerTestCases.js";
 import type * as canvas_versions from "../canvas/versions.js";
@@ -90,6 +91,7 @@ declare const fullApi: ApiFromModules<{
   "canvas/nodes": typeof canvas_nodes;
   "canvas/snapshotHelpers": typeof canvas_snapshotHelpers;
   "canvas/studio": typeof canvas_studio;
+  "canvas/tableRouting": typeof canvas_tableRouting;
   "canvas/testCases": typeof canvas_testCases;
   "canvas/transformerTestCases": typeof canvas_transformerTestCases;
   "canvas/versions": typeof canvas_versions;

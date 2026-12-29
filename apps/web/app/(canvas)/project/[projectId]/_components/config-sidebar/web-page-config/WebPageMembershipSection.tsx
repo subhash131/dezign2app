@@ -1,6 +1,6 @@
 import React from "react";
 import { Layers } from "lucide-react";
-import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 import { Label } from "@workspace/ui/components/label";
 
 interface WebPageMembershipSectionProps {

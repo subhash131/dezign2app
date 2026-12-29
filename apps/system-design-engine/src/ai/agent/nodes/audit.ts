@@ -88,7 +88,7 @@ function readZonesFromData(raw: unknown): ParsedZoneInfo[] {
 }
 
 /**
- * Deterministically audits GraphView & SchemaView canvas invariants (orphan global transformers,
+ * Deterministically audits ArchitectureView & SchemaView canvas invariants (orphan global transformers,
  * missing Auth connections, dangling zone redirect routes, zone vs page access mismatches,
  * BetterAuth RBAC/Org/Schema mappings, and disconnected pages).
  */

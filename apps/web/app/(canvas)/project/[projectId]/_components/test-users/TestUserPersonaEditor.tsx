@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import {
   Dialog,
   DialogContent,
@@ -79,7 +82,7 @@ export function TestUserPersonaEditor({
   initialPersona,
   onSave,
 }: TestUserPersonaEditorProps) {
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allNodes = useBackendCanvasStore(getCombinedCanvasNodes);
 
   // 1. Discover all databases in the project
   const databaseNodes = useMemo(() => {

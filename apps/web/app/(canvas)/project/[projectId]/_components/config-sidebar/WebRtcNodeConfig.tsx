@@ -47,12 +47,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { generateId } from "../backend-nodes/graph-nodes/common";
-import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
+import { generateId } from "../backend-nodes/architecture-nodes/common";
+import { LocalInput } from "../backend-nodes/architecture-nodes/common/LocalInput";
 import {
   syncHostServiceWebRtcEdges,
   syncServiceWebRtcListenerEdge,
-} from "../backend-nodes/graph-nodes/nodes/compute/serviceWebRtcUtils";
+} from "../backend-nodes/architecture-nodes/nodes/compute/serviceWebRtcUtils";
 
 export interface WebRtcNodeConfigProps {
   id: string;

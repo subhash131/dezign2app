@@ -26,7 +26,7 @@ import { EntityAffectedTypesBanner } from "./EntityAffectedTypesBanner";
 import { EntityDbSyncBanner } from "./EntityDbSyncBanner";
 import { EntityGroupSelect } from "./EntityGroupSelect";
 import { getUniqueNodeLabel, isBetterAuthTableName, isCanonicalBetterAuthEntityName, isCanonicalLangGraphEntityName, BETTER_AUTH_TABLE_DEFINITIONS } from "@workspace/canvas";
-import { NodeHeader } from "../graph-nodes/common";
+import { NodeHeader } from "../architecture-nodes/common";
 import { EntityRenameDialog } from "./EntityRenameDialog";
 import { renameDbTable } from "@/lib/services/databaseService";
 import { syncDerivedTypesForEntity } from "@/lib/stores/backendCanvas/packageTypesSync";

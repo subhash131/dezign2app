@@ -58,23 +58,23 @@ export function CanvasToolbar({
   const canUndo = useBackendCanvasStore((s) =>
     view === "schema"
       ? s.schemaUndoStack.length > 0
-      : s.graphUndoStack.length > 0,
+      : s.architectureUndoStack.length > 0,
   );
   const canRedo = useBackendCanvasStore((s) =>
     view === "schema"
       ? s.schemaRedoStack.length > 0
-      : s.graphRedoStack.length > 0,
+      : s.architectureRedoStack.length > 0,
   );
   const undoSchema = useBackendCanvasStore((s) => s.undoSchema);
-  const undoGraph = useBackendCanvasStore((s) => s.undoGraph);
+  const undoArchitecture = useBackendCanvasStore((s) => s.undoArchitecture);
   const redoSchema = useBackendCanvasStore((s) => s.redoSchema);
-  const redoGraph = useBackendCanvasStore((s) => s.redoGraph);
+  const redoArchitecture = useBackendCanvasStore((s) => s.redoArchitecture);
 
   const handleUndo = () => {
     if (view === "schema") {
       undoSchema();
     } else {
-      undoGraph();
+      undoArchitecture();
     }
   };
 
@@ -82,7 +82,7 @@ export function CanvasToolbar({
     if (view === "schema") {
       redoSchema();
     } else {
-      redoGraph();
+      redoArchitecture();
     }
   };
 
@@ -94,16 +94,16 @@ export function CanvasToolbar({
             variant="ghost"
             size="icon"
             className="h-8 w-8"
-            onClick={() => setView("graph")}
-            title="Back to Graph Canvas"
+            onClick={() => setView("architecture")}
+            title="Back to Architecture Canvas"
           >
             <ArrowLeft className="h-4 w-4" />
           </Button>
         ) : (
           <Button variant="ghost" size="icon" asChild className="h-8 w-8">
             <Link
-              href={view === "schema" ? `/project/${projectId}?view=graph` : "/projects"}
-              title={view === "schema" ? "Back to Graph Canvas" : "Back to Projects"}
+              href={view === "schema" ? `/project/${projectId}?view=architecture` : "/projects"}
+              title={view === "schema" ? "Back to Architecture Canvas" : "Back to Projects"}
             >
               <ArrowLeft className="h-4 w-4" />
             </Link>
@@ -158,16 +158,16 @@ export function CanvasToolbar({
             <>
               <button
                 type="button"
-                onClick={() => setView("graph")}
+                onClick={() => setView("architecture")}
                 className={cn(
                   "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium ring-offset-background transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-                  view === "graph"
+                  view === "architecture"
                     ? "bg-background text-foreground shadow-sm font-semibold"
                     : "text-muted-foreground hover:text-foreground hover:bg-background/50",
                 )}
               >
                 <Network className="w-3 h-3 mr-1.5" />
-                Graph
+                Architecture
               </button>
               <button
                 type="button"
@@ -186,16 +186,16 @@ export function CanvasToolbar({
           ) : (
             <>
               <Link
-                href={`/project/${projectId}?view=graph`}
+                href={`/project/${projectId}?view=architecture`}
                 className={cn(
                   "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium ring-offset-background transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-                  view === "graph"
+                  view === "architecture"
                     ? "bg-background text-foreground shadow-sm font-semibold"
                     : "text-muted-foreground hover:text-foreground hover:bg-background/50",
                 )}
               >
                 <Network className="w-3 h-3 mr-1.5" />
-                Graph
+                Architecture
               </Link>
               <Link
                 href={`/project/${projectId}?view=schema`}

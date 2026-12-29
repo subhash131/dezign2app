@@ -52,15 +52,21 @@ vi.mock("@/lib/ai/engineRouting", () => ({
 vi.mock("@/lib/stores/backendCanvasStore", () => {
   const state = {
     nodes: [],
+    schemaNodes: [],
     edges: [],
     endpoints: [],
     events: [],
   };
   const useBackendCanvasStore = Object.assign(
-    (selector: (s: Record<string, unknown>) => unknown) => selector(state),
+    (selector: (s: typeof state) => unknown) => selector(state),
     { getState: () => state },
   );
-  return { useBackendCanvasStore };
+  return {
+    useBackendCanvasStore,
+    getCombinedCanvasNodes: (s: typeof state) => s.nodes,
+    selectSchemaNodes: (s: typeof state) => s.schemaNodes,
+    selectCanvasNodeById: () => undefined,
+  };
 });
 
 vi.mock("@/lib/stores/aiModelStore", () => ({

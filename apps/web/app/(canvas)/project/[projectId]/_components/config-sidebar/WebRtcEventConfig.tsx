@@ -23,8 +23,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { SchemaEditor } from "../backend-nodes/graph-nodes/Editors";
-import { LocalInput } from "../backend-nodes/graph-nodes/common/LocalInput";
+import { SchemaEditor } from "../backend-nodes/architecture-nodes/Editors";
+import { LocalInput } from "../backend-nodes/architecture-nodes/common/LocalInput";
 import { PipelineStepEditor } from "./PipelineStepEditor";
 import {
   buildWebRtcSourceEmitterPatch,

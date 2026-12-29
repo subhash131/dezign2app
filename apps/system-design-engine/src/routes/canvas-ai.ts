@@ -820,7 +820,7 @@ canvasAiRouter.post("/", async (req, res) => {
     } else {
       const fullBeforeElements = await client.query(api.canvas.getBackendElements, {
         projectId: typedProjectId,
-        view: "graph",
+        view: "all",
       });
       registerNodesForLabels(fullBeforeElements.nodes);
       beforeNodeIds = new Set((fullBeforeElements.nodes ?? []).map((n) => n.nodeId));
@@ -1533,7 +1533,7 @@ canvasAiRouter.post("/", async (req, res) => {
       const afterElements = await queryWithTransientRetry("getBackendElements(after)", () =>
         client.query(api.canvas.getBackendElements, {
           projectId: typedProjectId,
-          view: "graph",
+          view: "all",
         }),
       );
       const addedNodeIds = (afterElements.nodes ?? [])

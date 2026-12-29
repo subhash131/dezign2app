@@ -8,29 +8,29 @@ import {
   buildLangGraphBundlesByNodeId,
   buildLangGraphSlimSummariesByNodeId,
 } from "./langgraphConversion";
+import {
+  findCanvasNode,
+  listConnectedCanvasEdges,
+  type AnyCanvasEdgeDoc,
+  type AnyCanvasNodeDoc,
+} from "./tableRouting";
 
-type CanvasViewMode = "graph" | "schema" | "sequence" | "all";
+type CanvasViewMode = "architecture" | "schema" | "sequence" | "all";
+type ConnectedCanvasEdgeItem =
+  | { table: "canvas_schema_edges"; doc: Doc<"canvas_schema_edges"> }
+  | { table: "canvas_architecture_edges"; doc: Doc<"canvas_architecture_edges"> };
 
-const SCHEMA_VIEW_NODE_TYPES = new Set<string>([
-  "entity",
-  "database",
-  "redis_instance",
-  "redis_schema",
-  "types",
-  "group",
-]);
-
-const SCHEMA_VIEW_EDGE_TYPES = new Set<string>([
-  "foreign-key",
-  "database-connection",
-  "generates",
-  "connection",
-]);
+const EMPTY_SCHEMA_NODES: Doc<"canvas_schema_nodes">[] = [];
+const EMPTY_SCHEMA_EDGES: Doc<"canvas_schema_edges">[] = [];
+const EMPTY_LG_GRAPHS: Doc<"langgraph_graphs">[] = [];
+const EMPTY_LG_STEPS: Doc<"canvas_backend_langgraph_steps">[] = [];
+const EMPTY_LG_AGENTS: Doc<"langgraph_agents">[] = [];
+const EMPTY_CONNECTED_EDGE_LISTS: ConnectedCanvasEdgeItem[][] = [];
 
 function overlaySlimLangGraphSummary(
-  node: Doc<"canvas_backend_nodes">,
+  node: Doc<"canvas_architecture_nodes">,
   summary: ReturnType<typeof buildLangGraphSlimSummariesByNodeId>[string],
-): Doc<"canvas_backend_nodes"> {
+): Doc<"canvas_architecture_nodes"> {
   const base = node.data;
   const label =
     base && "label" in base && typeof base.label === "string"
@@ -67,8 +67,8 @@ function overlaySlimLangGraphSummary(
       : undefined;
   const langGraphTrackTokenUsage =
     base &&
-    "langGraphTrackTokenUsage" in base &&
-    typeof base.langGraphTrackTokenUsage === "boolean"
+      "langGraphTrackTokenUsage" in base &&
+      typeof base.langGraphTrackTokenUsage === "boolean"
       ? base.langGraphTrackTokenUsage
       : undefined;
 
@@ -106,48 +106,48 @@ function overlaySlimLangGraphSummary(
         : {}),
       ...(summary.summarySteps.length > 0
         ? {
-            graphSteps: summary.summarySteps.map((s) => ({
-              id: s.id,
-              name: s.name,
-              type: s.type,
-              ...(s.hasUpdates
-                ? {
-                    stateUpdates: [
-                      { channelKey: "messages", mode: "set" as const },
-                    ],
-                  }
-                : {}),
-            })),
-          }
+          graphSteps: summary.summarySteps.map((s) => ({
+            id: s.id,
+            name: s.name,
+            type: s.type,
+            ...(s.hasUpdates
+              ? {
+                stateUpdates: [
+                  { channelKey: "messages", mode: "set" },
+                ],
+              }
+              : {}),
+          })),
+        }
         : {}),
       ...(summary.summaryAgents.length > 0
         ? {
-            agentDefinitions: summary.summaryAgents.map((a) => ({
-              agentId: a.id,
-              name: a.name,
-              ...(a.hasUpdates
-                ? {
-                    stateUpdates: [
-                      { channelKey: "messages", mode: "set" as const },
-                    ],
-                  }
-                : {}),
-              ...(a.responseFormat ? { responseFormat: a.responseFormat } : {}),
-            })),
-          }
+          agentDefinitions: summary.summaryAgents.map((a) => ({
+            agentId: a.id,
+            name: a.name,
+            ...(a.hasUpdates
+              ? {
+                stateUpdates: [
+                  { channelKey: "messages", mode: "set" },
+                ],
+              }
+              : {}),
+            ...(a.responseFormat ? { responseFormat: a.responseFormat } : {}),
+          })),
+        }
         : {}),
     },
   };
 }
 
 function hydrateWebPageNode(
-  node: Doc<"canvas_backend_nodes">,
+  node: Doc<"canvas_architecture_nodes">,
   wpSections: Doc<"canvas_webpage_sections">[],
   wpActions: Doc<"canvas_webpage_actions">[],
   wpBindings: Doc<"canvas_webpage_component_bindings">[],
   wpHooks: Doc<"canvas_webpage_hooks">[],
   wpRealtimeConnections: Doc<"canvas_webpage_realtime_connections">[],
-): Doc<"canvas_backend_nodes"> {
+): Doc<"canvas_architecture_nodes"> {
   if (node.type !== "webPage" || !node.data) return node;
   const nodeSections = wpSections.filter((s) => s.nodeId === node.nodeId);
   const nodeActions = wpActions.filter((a) => a.nodeId === node.nodeId);
@@ -221,9 +221,9 @@ function hydrateWebPageNode(
 async function hydrateFullLangGraphNodes(
   ctx: QueryCtx,
   projectId: Id<"projects">,
-  nodes: Doc<"canvas_backend_nodes">[],
+  nodes: Doc<"canvas_architecture_nodes">[],
   targetNodeIds?: Set<string>,
-): Promise<Doc<"canvas_backend_nodes">[]> {
+): Promise<Doc<"canvas_architecture_nodes">[]> {
   const langgraphNodes = nodes.filter(
     (n) =>
       n.type === "langgraph" && (!targetNodeIds || targetNodeIds.has(n.nodeId)),
@@ -233,96 +233,96 @@ async function hydrateFullLangGraphNodes(
   const [graphs, tools, agents, resources, steps, edges] = await Promise.all([
     targetNodeIds
       ? Promise.all(
-          langgraphNodes.map((n) =>
-            ctx.db
-              .query("langgraph_graphs")
-              .withIndex("by_project_node", (q) =>
-                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
-              )
-              .unique(),
-          ),
-        ).then((rows) =>
-          rows.filter((r): r is Doc<"langgraph_graphs"> => r !== null),
-        )
+        langgraphNodes.map((n) =>
+          ctx.db
+            .query("langgraph_graphs")
+            .withIndex("by_project_node", (q) =>
+              q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+            )
+            .unique(),
+        ),
+      ).then((rows) =>
+        rows.filter((r): r is Doc<"langgraph_graphs"> => r !== null),
+      )
       : ctx.db
-          .query("langgraph_graphs")
-          .withIndex("by_project", (q) => q.eq("projectId", projectId))
-          .collect(),
+        .query("langgraph_graphs")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
     targetNodeIds
       ? Promise.all(
-          langgraphNodes.map((n) =>
-            ctx.db
-              .query("langgraph_tools")
-              .withIndex("by_project_node", (q) =>
-                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
-              )
-              .collect(),
-          ),
-        ).then((lists) => lists.flat())
+        langgraphNodes.map((n) =>
+          ctx.db
+            .query("langgraph_tools")
+            .withIndex("by_project_node", (q) =>
+              q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+            )
+            .collect(),
+        ),
+      ).then((lists) => lists.flat())
       : ctx.db
-          .query("langgraph_tools")
-          .withIndex("by_project", (q) => q.eq("projectId", projectId))
-          .collect(),
+        .query("langgraph_tools")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
     targetNodeIds
       ? Promise.all(
-          langgraphNodes.map((n) =>
-            ctx.db
-              .query("langgraph_agents")
-              .withIndex("by_project_node", (q) =>
-                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
-              )
-              .collect(),
-          ),
-        ).then((lists) => lists.flat())
+        langgraphNodes.map((n) =>
+          ctx.db
+            .query("langgraph_agents")
+            .withIndex("by_project_node", (q) =>
+              q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+            )
+            .collect(),
+        ),
+      ).then((lists) => lists.flat())
       : ctx.db
-          .query("langgraph_agents")
-          .withIndex("by_project", (q) => q.eq("projectId", projectId))
-          .collect(),
+        .query("langgraph_agents")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
     targetNodeIds
       ? Promise.all(
-          langgraphNodes.map((n) =>
-            ctx.db
-              .query("langgraph_resources")
-              .withIndex("by_project_node", (q) =>
-                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
-              )
-              .collect(),
-          ),
-        ).then((lists) => lists.flat())
+        langgraphNodes.map((n) =>
+          ctx.db
+            .query("langgraph_resources")
+            .withIndex("by_project_node", (q) =>
+              q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+            )
+            .collect(),
+        ),
+      ).then((lists) => lists.flat())
       : ctx.db
-          .query("langgraph_resources")
-          .withIndex("by_project", (q) => q.eq("projectId", projectId))
-          .collect(),
+        .query("langgraph_resources")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
     targetNodeIds
       ? Promise.all(
-          langgraphNodes.map((n) =>
-            ctx.db
-              .query("canvas_backend_langgraph_steps")
-              .withIndex("by_project_node", (q) =>
-                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
-              )
-              .collect(),
-          ),
-        ).then((lists) => lists.flat())
+        langgraphNodes.map((n) =>
+          ctx.db
+            .query("canvas_backend_langgraph_steps")
+            .withIndex("by_project_node", (q) =>
+              q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+            )
+            .collect(),
+        ),
+      ).then((lists) => lists.flat())
       : ctx.db
-          .query("canvas_backend_langgraph_steps")
-          .withIndex("by_project", (q) => q.eq("projectId", projectId))
-          .collect(),
+        .query("canvas_backend_langgraph_steps")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
     targetNodeIds
       ? Promise.all(
-          langgraphNodes.map((n) =>
-            ctx.db
-              .query("canvas_backend_langgraph_edges")
-              .withIndex("by_project_node", (q) =>
-                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
-              )
-              .collect(),
-          ),
-        ).then((lists) => lists.flat())
+        langgraphNodes.map((n) =>
+          ctx.db
+            .query("canvas_backend_langgraph_edges")
+            .withIndex("by_project_node", (q) =>
+              q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+            )
+            .collect(),
+        ),
+      ).then((lists) => lists.flat())
       : ctx.db
-          .query("canvas_backend_langgraph_edges")
-          .withIndex("by_project", (q) => q.eq("projectId", projectId))
-          .collect(),
+        .query("canvas_backend_langgraph_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
   ]);
 
   const graphsByNodeId = new Map(graphs.map((g) => [g.nodeId, g]));
@@ -605,55 +605,55 @@ async function hydrateFullLangGraphNodes(
         ...(gDoc?.endNodes !== undefined ? { endNodes: gDoc.endNodes } : {}),
         ...(tDocs.length > 0
           ? {
-              toolDefinitions: tDocs.map((t) => {
-                const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, ...rest } = t;
-                void _id;
-                void _creationTime;
-                void _p;
-                void _n;
-                void _u;
-                return { ...rest, id: t.toolId };
-              }),
-            }
+            toolDefinitions: tDocs.map((t) => {
+              const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, ...rest } = t;
+              void _id;
+              void _creationTime;
+              void _p;
+              void _n;
+              void _u;
+              return { ...rest, id: t.toolId };
+            }),
+          }
           : {}),
         ...(aDocs.length > 0
           ? {
-              agentDefinitions: aDocs.map((a) => {
-                const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, ...rest } = a;
-                void _id;
-                void _creationTime;
-                void _p;
-                void _n;
-                void _u;
-                return rest;
-              }),
-            }
+            agentDefinitions: aDocs.map((a) => {
+              const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, ...rest } = a;
+              void _id;
+              void _creationTime;
+              void _p;
+              void _n;
+              void _u;
+              return rest;
+            }),
+          }
           : {}),
         ...(sDocs.length > 0
           ? {
-              graphSteps: sDocs.map((s) => {
-                const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, stepId, ...rest } = s;
-                void _id;
-                void _creationTime;
-                void _p;
-                void _n;
-                void _u;
-                return { id: stepId, ...rest };
-              }),
-            }
+            graphSteps: sDocs.map((s) => {
+              const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, stepId, ...rest } = s;
+              void _id;
+              void _creationTime;
+              void _p;
+              void _n;
+              void _u;
+              return { id: stepId, ...rest };
+            }),
+          }
           : {}),
         ...(eDocs.length > 0
           ? {
-              graphEdges: eDocs.map((e) => {
-                const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, edgeId, ...rest } = e;
-                void _id;
-                void _creationTime;
-                void _p;
-                void _n;
-                void _u;
-                return { id: edgeId, ...rest };
-              }),
-            }
+            graphEdges: eDocs.map((e) => {
+              const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, edgeId, ...rest } = e;
+              void _id;
+              void _creationTime;
+              void _p;
+              void _n;
+              void _u;
+              return { id: edgeId, ...rest };
+            }),
+          }
           : {}),
         ...(customLlmNodes.length > 0 ? { customLlmNodes } : {}),
         ...(customLlmRefNodes.length > 0 ? { customLlmRefNodes } : {}),
@@ -671,9 +671,9 @@ async function hydrateFullLangGraphNodes(
           : {}),
         ...(customTransformerNodes.length > 0
           ? {
-              customTransformerNodes,
-              transformerDefinitions: customTransformerNodes,
-            }
+            customTransformerNodes,
+            transformerDefinitions: customTransformerNodes,
+          }
           : {}),
         ...(customTransformerRefNodes.length > 0
           ? { customTransformerRefNodes }
@@ -693,33 +693,24 @@ async function loadHydratedBackendElements(
   view: CanvasViewMode = "all",
 ) {
   if (view === "schema") {
-    const [allNodes, allEdges] = await Promise.all([
+    const [schemaNodes, schemaEdges] = await Promise.all([
       ctx.db
-        .query("canvas_backend_nodes")
+        .query("canvas_schema_nodes")
         .withIndex("by_project", (q) => q.eq("projectId", projectId))
         .collect(),
       ctx.db
-        .query("canvas_backend_edges")
+        .query("canvas_schema_edges")
         .withIndex("by_project", (q) => q.eq("projectId", projectId))
         .collect(),
     ]);
 
-    const schemaNodes = allNodes
-      .filter((n) => SCHEMA_VIEW_NODE_TYPES.has(n.type))
-      .sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
-    const schemaNodeIdSet = new Set(schemaNodes.map((n) => n.nodeId));
-    const schemaEdges = allEdges
-      .filter(
-        (e) =>
-          SCHEMA_VIEW_EDGE_TYPES.has(e.type) &&
-          schemaNodeIdSet.has(e.source) &&
-          schemaNodeIdSet.has(e.target),
-      )
-      .sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
+    schemaNodes.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
+    schemaEdges.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
 
     return {
       nodes: schemaNodes,
       edges: schemaEdges,
+      schemaNodes: EMPTY_SCHEMA_NODES,
       endpoints: [],
       events: [],
       testCases: [],
@@ -728,8 +719,10 @@ async function loadHydratedBackendElements(
   }
 
   const [
-    nodes,
-    edges,
+    archNodes,
+    archEdges,
+    schemaNodes,
+    schemaEdges,
     endpoints,
     events,
     testCases,
@@ -744,13 +737,23 @@ async function loadHydratedBackendElements(
     lgAgents,
   ] = await Promise.all([
     ctx.db
-      .query("canvas_backend_nodes")
+      .query("canvas_architecture_nodes")
       .withIndex("by_project", (q) => q.eq("projectId", projectId))
       .collect(),
     ctx.db
-      .query("canvas_backend_edges")
+      .query("canvas_architecture_edges")
       .withIndex("by_project", (q) => q.eq("projectId", projectId))
       .collect(),
+    ctx.db
+      .query("canvas_schema_nodes")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    view === "all"
+      ? ctx.db
+        .query("canvas_schema_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect()
+      : Promise.resolve(EMPTY_SCHEMA_EDGES),
     ctx.db
       .query("canvas_backend_endpoints")
       .withIndex("by_project", (q) => q.eq("projectId", projectId))
@@ -787,27 +790,27 @@ async function loadHydratedBackendElements(
       .query("canvas_webpage_realtime_connections")
       .withIndex("by_project", (q) => q.eq("projectId", projectId))
       .collect(),
-    view === "graph" || view === "sequence"
+    view === "architecture" || view === "sequence"
       ? ctx.db
-          .query("langgraph_graphs")
-          .withIndex("by_project", (q) => q.eq("projectId", projectId))
-          .collect()
-      : Promise.resolve([] as Doc<"langgraph_graphs">[]),
-    view === "graph" || view === "sequence"
+        .query("langgraph_graphs")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect()
+      : Promise.resolve(EMPTY_LG_GRAPHS),
+    view === "architecture" || view === "sequence"
       ? ctx.db
-          .query("canvas_backend_langgraph_steps")
-          .withIndex("by_project", (q) => q.eq("projectId", projectId))
-          .collect()
-      : Promise.resolve([] as Doc<"canvas_backend_langgraph_steps">[]),
-    view === "graph" || view === "sequence"
+        .query("canvas_backend_langgraph_steps")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect()
+      : Promise.resolve(EMPTY_LG_STEPS),
+    view === "architecture" || view === "sequence"
       ? ctx.db
-          .query("langgraph_agents")
-          .withIndex("by_project", (q) => q.eq("projectId", projectId))
-          .collect()
-      : Promise.resolve([] as Doc<"langgraph_agents">[]),
+        .query("langgraph_agents")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect()
+      : Promise.resolve(EMPTY_LG_AGENTS),
   ]);
 
-  let hydratedNodes = nodes.map((node) =>
+  let hydratedArchNodes: Doc<"canvas_architecture_nodes">[] = archNodes.map((node) =>
     hydrateWebPageNode(
       node,
       wpSections,
@@ -819,10 +822,10 @@ async function loadHydratedBackendElements(
   );
 
   if (view === "all") {
-    hydratedNodes = await hydrateFullLangGraphNodes(
+    hydratedArchNodes = await hydrateFullLangGraphNodes(
       ctx,
       projectId,
-      hydratedNodes,
+      hydratedArchNodes,
     );
   } else {
     const slimSummaries = buildLangGraphSlimSummariesByNodeId({
@@ -830,23 +833,32 @@ async function loadHydratedBackendElements(
       steps: lgSteps,
       agents: lgAgents,
     });
-    hydratedNodes = hydratedNodes.map((node) => {
+    hydratedArchNodes = hydratedArchNodes.map((node) => {
       if (node.type !== "langgraph") return node;
       const summary = slimSummaries[node.nodeId];
       return summary ? overlaySlimLangGraphSummary(node, summary) : node;
     });
   }
 
-  hydratedNodes.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
-  edges.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
+  schemaNodes.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
+  const combinedNodes: AnyCanvasNodeDoc[] =
+    view === "all"
+      ? [...hydratedArchNodes, ...schemaNodes]
+      : hydratedArchNodes;
+  combinedNodes.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
+
+  const combinedEdges: AnyCanvasEdgeDoc[] =
+    view === "all" ? [...archEdges, ...schemaEdges] : archEdges;
+  combinedEdges.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
 
   log(
-    `[loadHydratedBackendElements] Returning (${view}): ${hydratedNodes.length} nodes, ${edges.length} edges, ${endpoints.length} endpoints, ${events.length} events, ${identityProviders.length} idps, ${testCases.length} testCases for project: ${projectId}`,
+    `[loadHydratedBackendElements] Returning (${view}): ${combinedNodes.length} nodes (${schemaNodes.length} schema), ${combinedEdges.length} edges, ${endpoints.length} endpoints, ${events.length} events, ${identityProviders.length} idps, ${testCases.length} testCases for project: ${projectId}`,
   );
 
   return {
-    nodes: hydratedNodes,
-    edges,
+    nodes: combinedNodes,
+    edges: combinedEdges,
+    schemaNodes: view === "all" ? EMPTY_SCHEMA_NODES : schemaNodes,
     endpoints: endpoints.map((e) => ({
       ...e.data,
       nodeId: e.nodeId,
@@ -885,7 +897,7 @@ export const getBackendElements = query({
     projectId: v.id("projects"),
     view: v.optional(
       v.union(
-        v.literal("graph"),
+        v.literal("architecture"),
         v.literal("schema"),
         v.literal("sequence"),
         v.literal("all"),
@@ -899,6 +911,7 @@ export const getBackendElements = query({
       return {
         nodes: [],
         edges: [],
+        schemaNodes: [],
         endpoints: [],
         events: [],
         testCases: [],
@@ -919,7 +932,7 @@ export const getBackendElementsByApiKey = query({
     projectId: v.id("projects"),
     view: v.optional(
       v.union(
-        v.literal("graph"),
+        v.literal("architecture"),
         v.literal("schema"),
         v.literal("sequence"),
         v.literal("all"),
@@ -1049,16 +1062,10 @@ export const getTargetedBackendElements = query({
       nodeProviderLists,
       specificProviderDocs,
       outgoingEdgeLists,
-      incomingEdgeLists,
     ] = await Promise.all([
       Promise.all(
         Array.from(allNodeIdsToFetch).map((nodeId) =>
-          ctx.db
-            .query("canvas_backend_nodes")
-            .withIndex("by_project_node", (q) =>
-              q.eq("projectId", args.projectId).eq("nodeId", nodeId),
-            )
-            .unique(),
+          findCanvasNode(ctx, args.projectId, nodeId).then((res) => res?.doc ?? null),
         ),
       ),
       Promise.all(
@@ -1129,38 +1136,21 @@ export const getTargetedBackendElements = query({
       ),
       includeEdges
         ? Promise.all(
-            Array.from(allNodeIdsToFetch).map((nodeId) =>
-              ctx.db
-                .query("canvas_backend_edges")
-                .withIndex("by_project_source", (q) =>
-                  q.eq("projectId", args.projectId).eq("source", nodeId),
-                )
-                .collect(),
-            ),
-          )
-        : Promise.resolve([] as Doc<"canvas_backend_edges">[][]),
-      includeEdges
-        ? Promise.all(
-            Array.from(allNodeIdsToFetch).map((nodeId) =>
-              ctx.db
-                .query("canvas_backend_edges")
-                .withIndex("by_project_target", (q) =>
-                  q.eq("projectId", args.projectId).eq("target", nodeId),
-                )
-                .collect(),
-            ),
-          )
-        : Promise.resolve([] as Doc<"canvas_backend_edges">[][]),
+          Array.from(allNodeIdsToFetch).map((nodeId) =>
+            listConnectedCanvasEdges(ctx, args.projectId, nodeId),
+          ),
+        )
+        : Promise.resolve(EMPTY_CONNECTED_EDGE_LISTS),
     ]);
 
-    const nodeMap = new Map<string, Doc<"canvas_backend_nodes">>();
+    const nodeMap = new Map<string, AnyCanvasNodeDoc>();
     for (const doc of explicitAndParentNodeDocs) {
       if (doc) nodeMap.set(doc.nodeId, doc);
     }
 
-    const edgeMap = new Map<string, Doc<"canvas_backend_edges">>();
-    for (const edge of [...outgoingEdgeLists.flat(), ...incomingEdgeLists.flat()]) {
-      edgeMap.set(edge.edgeId, edge);
+    const edgeMap = new Map<string, AnyCanvasEdgeDoc>();
+    for (const item of outgoingEdgeLists.flat()) {
+      edgeMap.set(item.doc.edgeId, item.doc);
     }
 
     // Fetch 1-hop neighbor nodes referenced by connected edges so connections format with labels
@@ -1173,12 +1163,7 @@ export const getTargetedBackendElements = query({
       if (neighborNodeIds.size > 0) {
         const neighborDocs = await Promise.all(
           Array.from(neighborNodeIds).map((nodeId) =>
-            ctx.db
-              .query("canvas_backend_nodes")
-              .withIndex("by_project_node", (q) =>
-                q.eq("projectId", args.projectId).eq("nodeId", nodeId),
-              )
-              .unique(),
+            findCanvasNode(ctx, args.projectId, nodeId).then((res) => res?.doc ?? null),
           ),
         );
         for (const doc of neighborDocs) {
@@ -1189,7 +1174,7 @@ export const getTargetedBackendElements = query({
         // also include its auth/payments/email integration edges and nodes so callers never
         // conclude that AuthNode is disconnected from the WebApp.
         const neighborWebApps = neighborDocs.filter(
-          (doc): doc is Doc<"canvas_backend_nodes"> =>
+          (doc): doc is Doc<"canvas_architecture_nodes"> =>
             doc !== null && doc.type === "webApp",
         );
         if (neighborWebApps.length > 0) {
@@ -1197,7 +1182,7 @@ export const getTargetedBackendElements = query({
             Promise.all(
               neighborWebApps.map((app) =>
                 ctx.db
-                  .query("canvas_backend_edges")
+                  .query("canvas_architecture_edges")
                   .withIndex("by_project_source", (q) =>
                     q.eq("projectId", args.projectId).eq("source", app.nodeId),
                   )
@@ -1207,7 +1192,7 @@ export const getTargetedBackendElements = query({
             Promise.all(
               neighborWebApps.map((app) =>
                 ctx.db
-                  .query("canvas_backend_edges")
+                  .query("canvas_architecture_edges")
                   .withIndex("by_project_target", (q) =>
                     q.eq("projectId", args.projectId).eq("target", app.nodeId),
                   )
@@ -1233,7 +1218,7 @@ export const getTargetedBackendElements = query({
             const secondHopDocs = await Promise.all(
               Array.from(secondHopNodeIds).map((nodeId) =>
                 ctx.db
-                  .query("canvas_backend_nodes")
+                  .query("canvas_architecture_nodes")
                   .withIndex("by_project_node", (q) =>
                     q.eq("projectId", args.projectId).eq("nodeId", nodeId),
                   )
@@ -1297,15 +1282,20 @@ export const getTargetedBackendElements = query({
     const rawNodes = Array.from(nodeMap.values()).sort((a, b) =>
       a.fractionalIndex < b.fractionalIndex ? -1 : 1,
     );
-    const nodes = await hydrateFullLangGraphNodes(
+    const rawArchNodes = rawNodes.filter(
+      (n): n is Doc<"canvas_architecture_nodes"> => n.type === "langgraph",
+    );
+    const hydratedLangGraphNodes = await hydrateFullLangGraphNodes(
       ctx,
       args.projectId,
-      rawNodes,
-      new Set(
-        rawNodes
-          .filter((n) => n.type === "langgraph")
-          .map((n) => n.nodeId),
-      ),
+      rawArchNodes,
+      new Set(rawArchNodes.map((n) => n.nodeId)),
+    );
+    const hydratedLangGraphById = new Map(
+      hydratedLangGraphNodes.map((n) => [n.nodeId, n]),
+    );
+    const nodes: AnyCanvasNodeDoc[] = rawNodes.map(
+      (n) => hydratedLangGraphById.get(n.nodeId) ?? n,
     );
     const edges = Array.from(edgeMap.values()).sort((a, b) =>
       a.fractionalIndex < b.fractionalIndex ? -1 : 1,

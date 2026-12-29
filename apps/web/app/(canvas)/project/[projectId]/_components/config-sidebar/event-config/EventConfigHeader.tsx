@@ -1,7 +1,7 @@
 import React from "react";
 import { ConfigItemData, ResourceArrayName } from "./types";
 import { AnyMessagingResource } from "@/types/canvas";
-import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 import { cn } from "@workspace/ui/lib/utils";
 import { Edit3 } from "lucide-react";
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { performGraphLayout } from "../graphLayout";
+import { performArchitectureLayout } from "../architectureLayout";
 import { getNodeDimensions } from "../nodeDimensions";
 import type { LayoutNode, LayoutEdge, PositionNodeChange } from "../types";
 
@@ -69,7 +69,7 @@ describe("hangingReferenceLayout - Auto-Layout for Hanging Reference Nodes (DB R
 
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -169,7 +169,7 @@ describe("hangingReferenceLayout - Auto-Layout for Hanging Reference Nodes (DB R
 
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -242,7 +242,7 @@ describe("hangingReferenceLayout - Auto-Layout for Hanging Reference Nodes (DB R
       appliedChanges = changes;
     };
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -343,7 +343,7 @@ describe("hangingReferenceLayout - Auto-Layout for Hanging Reference Nodes (DB R
       appliedChanges = changes;
     };
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -413,7 +413,7 @@ describe("hangingReferenceLayout - Auto-Layout for Hanging Reference Nodes (DB R
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes: [serviceNode, ...dbRefs],
       edges: [],
       onNodesChange: (changes) => {
@@ -471,7 +471,7 @@ describe("hangingReferenceLayout - Auto-Layout for Hanging Reference Nodes (DB R
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes: [serviceNode, ...dbRefs],
       edges: [],
       onNodesChange: (changes) => {
@@ -575,7 +575,7 @@ describe("hangingReferenceLayout - Auto-Layout for Hanging Reference Nodes (DB R
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes: [serviceNode, ...dbRefs, langgraphNode],
       edges,
       onNodesChange: (changes) => {

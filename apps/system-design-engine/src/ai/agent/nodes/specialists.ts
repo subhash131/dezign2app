@@ -255,9 +255,9 @@ export const SPECIALIST_CONFIGS: Record<
 You own ONLY \`${BACKEND_NODE_DATABASE}\`, \`${BACKEND_NODE_ENTITY}\`, and \`${BACKEND_NODE_DB_REF}\` nodes.
 RULES:
 1. Reuse existing \`entity\` / \`database\` nodes; define complete typed columns (\`isPrimaryKey\`, \`isNullable\`, \`unique\`, \`relations\`).
-2. **SchemaView FIRST (Step 1)**: When building DB schemas before \`service\` nodes exist, ONLY create/update SchemaView \`database\` and \`entity\` nodes via \`upsert_database_and_entity\` — do NOT create GraphView \`db_ref\` nodes yet.
+2. **SchemaView FIRST (Step 1)**: When building DB schemas before \`service\` nodes exist, ONLY create/update SchemaView \`database\` and \`entity\` nodes via \`upsert_database_and_entity\` — do NOT create ArchitectureView \`db_ref\` nodes yet.
 3. **Custom DB Operations & Complex Queries**: Use \`upsert_entity_db_operation\` (or \`dbOperations[]\` on \`upsert_database_and_entity\`) to create complex queries, multi-table JOINs, aggregations, boolean predicates, or paginated custom queries with \`name\`, \`kind\`, typed \`params[]\`, \`returnType\`, optional \`pagination\`, and a detailed \`prompt\`/\`query\`.
-4. **GraphView \`db_ref\` (Step 5)**: Only create/attach \`db_ref\` nodes via \`upsert_db_ref\` (with \`wireToService\`) AFTER the target \`service\` node and its endpoints exist and their \`pipelineSteps[]\` need DB operations.
+4. **ArchitectureView \`db_ref\` (Step 5)**: Only create/attach \`db_ref\` nodes via \`upsert_db_ref\` (with \`wireToService\`) AFTER the target \`service\` node and its endpoints exist and their \`pipelineSteps[]\` need DB operations.
 5. Never modify protected system tables (\`user\`, \`session\`, LangGraph checkpointers).`,
   },
   cache: {
@@ -275,7 +275,7 @@ RULES:
 You own ONLY \`${BACKEND_NODE_REDIS_INSTANCE}\`, \`${BACKEND_NODE_REDIS_SCHEMA}\`, \`${BACKEND_NODE_REDIS_CACHE}\`, \`${BACKEND_NODE_VECTOR_DB_REF}\`, and \`${BACKEND_NODE_SEARCH_INDEX}\` nodes.
 RULES:
 1. Reuse existing Redis/Vector/Search node IDs; configure TTL, key patterns, and index dimensions cleanly.
-2. Create SchemaView \`redis_instance\` / \`redis_schema\` first when needed; only create GraphView \`redis_cache\` / \`vector_db_ref\` / \`search_index\` refs AFTER the target \`service\` node exists (during Step 5 pipeline configuration).
+2. Create SchemaView \`redis_instance\` / \`redis_schema\` first when needed; only create ArchitectureView \`redis_cache\` / \`vector_db_ref\` / \`search_index\` refs AFTER the target \`service\` node exists (during Step 5 pipeline configuration).
 3. Bind vector or search index config with \`upsert_vector_db_ref\` or \`patch_node_data\`.`,
   },
   storage: {
@@ -1237,11 +1237,11 @@ ${PLATFORM_STACK_CAPABILITIES_COMPACT}
 Available Specialists (pick AT MOST ONE per step):
 ${getSpecialistCatalogBlock()}
 
-MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time for CURRENT ACTIVE FEATURE ONLY; skip unneeded steps; NEVER start GraphView with \`db_ref\` nodes; NEVER jump to other endpoints or other features; NEVER dispatch \`"websocket"\` unless THIS active feature or user request explicitly requires realtime WebSocket events):
+MANDATORY NODE BUILD FLOW (1 feature end-to-end at a time for CURRENT ACTIVE FEATURE ONLY; skip unneeded steps; NEVER start ArchitectureView with \`db_ref\` nodes; NEVER jump to other endpoints or other features; NEVER dispatch \`"websocket"\` unless THIS active feature or user request explicitly requires realtime WebSocket events):
 1. **Auth & Identity**: If THIS feature requires login/signup, protected/gated routes, or protected endpoints (\`requireAuth\`/\`auth_verify\`), dispatch \`"auth"\` (plus \`"payments"\`/\`"email"\` if needed) FIRST before \`"webApp"\`/\`"webPage"\`/\`"service"\`. Connecting \`auth\`->\`webApp\` auto-generates \`/api/auth/[...all]\`; NEVER dispatch \`"webPage"\` for \`/api/*\` or \`"service"\` for \`/api/auth/login|register|signup|signout|callback\`.
 2. **WebApp, WebPages, UI Components & Actions**: Ensure \`"webApp"\` + zone exist, dispatch \`"types"\`/\`"stateStore"\`/\`"browserStorage"\`/\`"customHook"\` ONLY if needed by THIS feature (dispatch \`"stateStore"\` ONLY for shared cross-page/layout/multi-section Zustand state, and dispatch \`"customHook"\` ONLY for complex reusable custom hooks/\`useContext\`/\`useSyncExternalStore\` shared across multiple pages — NEVER for simple state updates or form inputs like \`email\`/\`password\`/\`error\`, which \`"webPage"\` models directly in \`section.localHooks[]\` as \`useState\`/\`useReducer\`), then dispatch \`"webPage"\` for THIS feature's routes, interactable UI components (\`componentBindings[]\` / Studio v2 UI), and \`actions[]\` (\`type: "auth"\` for Better Auth client flows on \`/login\`/\`/signup\`/\`/register\` when needed; inspect \`WEBPAGE SECTION TRAVERSAL\` to see if existing pages like \`/signup\` still have broken \`api_call\`s, duplicate actions, or missing form inputs).
 3. **Realtime & Integrations**: ONLY if THIS feature explicitly needs realtime messaging/calls/AI/async events, dispatch \`"websocket"\`, \`"webrtc"\`, or \`"langgraph"\`/\`"messaging"\`/\`"transformer"\`/\`"gatewayExternal"\` before wiring the backend handler.
-4. **DB Schema & Single-Feature Endpoint(s)**: Dispatch \`"database"\` for THIS feature's SchemaView \`database\`+\`entity\` tables/columns/FKs/custom ops (NO GraphView \`db_ref\` yet), then \`"service"\` for THIS feature's endpoint(s) + \`pipelineSteps[]\`.
+4. **DB Schema & Single-Feature Endpoint(s)**: Dispatch \`"database"\` for THIS feature's SchemaView \`database\`+\`entity\` tables/columns/FKs/custom ops (NO ArchitectureView \`db_ref\` yet), then \`"service"\` for THIS feature's endpoint(s) + \`pipelineSteps[]\`.
 5. **Refs & End-to-End Wiring**: Dispatch \`"database"\` (\`upsert_db_ref\`), \`"cache"\`, \`"storage"\`, \`"messaging"\`, \`"transformer"\`, \`"langgraph"\` for THIS feature's \`pipelineSteps[]\`, then \`"edgeWiring"\` if edges remain before \`"verify"\`.
 
 Return ONLY valid JSON:

@@ -48,7 +48,7 @@ function readLangGraphVersion(data: SplitLangGraphInput): number | undefined {
 
 /**
  * Extracts normalized LangGraph Studio entities from a `langgraph` node's data
- * and returns a slim parent `BackendNodeData` suitable for `canvas_backend_nodes`.
+ * and returns a slim parent `BackendNodeData` suitable for `canvas_architecture_nodes`.
  */
 export function splitLangGraphNodeData(
   nodeId: string,
@@ -729,7 +729,7 @@ export function mergeLangGraphBundlesIntoNodes(
 }
 
 /**
- * Projects slim GraphView summary metadata onto a `langgraph` node without
+ * Projects slim ArchitectureView summary metadata onto a `langgraph` node without
  * fetching or attaching full tool pipelines, test cases, or studio resources.
  */
 export function mergeLangGraphSummaryIntoData(

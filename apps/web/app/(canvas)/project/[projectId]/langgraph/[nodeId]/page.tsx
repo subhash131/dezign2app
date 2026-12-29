@@ -8,7 +8,7 @@ import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@workspace/ui/components/button";
 import { useLangGraphStudioSync } from "./_hooks/useLangGraphStudioSync";
-import { LangGraphStudioView } from "../../_components/backend-nodes/graph-nodes/langgraph/LangGraphStudioView";
+import { LangGraphStudioView } from "../../_components/backend-nodes/architecture-nodes/langgraph/LangGraphStudioView";
 
 export default function LangGraphStudioPage({
   params,

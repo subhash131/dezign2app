@@ -23,7 +23,7 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { cn } from "@workspace/ui/lib/utils";
-import { LocalInput } from "../../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../../backend-nodes/architecture-nodes/shared";
 import { StateStoreVariablePicker } from "../StateStoreVariablePicker";
 import { ChatPropsConfigProps } from "./types";
 

@@ -298,7 +298,7 @@ function toEndpoint(
 export async function fetchMcpCanvasElements(
   projectId: string,
   authToken?: string,
-  view?: "all" | "graph" | "schema",
+  view?: "all" | "architecture" | "schema",
 ): Promise<CanvasElements> {
   const convexUrl = process.env.CONVEX_URL;
   if (!convexUrl) throw new Error("CONVEX_URL environment variable is not set.");
@@ -804,7 +804,7 @@ export function registerMcpTools(server: McpServer, opts: RegisterMcpToolsOption
       const elements = await fetchMcpCanvasElements(
         projectId,
         boundAuthToken,
-        "graph",
+        "all",
       );
       const graph = buildGraph(elements);
       const maxDepth = args.depth ?? 2;
@@ -881,7 +881,7 @@ export function registerMcpTools(server: McpServer, opts: RegisterMcpToolsOption
       const elements = await fetchMcpCanvasElements(
         projectId,
         boundAuthToken,
-        "graph",
+        "all",
       );
       const graph = buildGraph(elements);
 

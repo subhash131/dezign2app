@@ -118,7 +118,7 @@ describe("langgraphBundle split & merge helpers", () => {
     expect(rehydrated.stateChannels).toEqual(nodeData.stateChannels);
   });
 
-  it("applies slim summaries onto GraphView nodes without hydrating heavy tool/agent payloads", () => {
+  it("applies slim summaries onto ArchitectureView nodes without hydrating heavy tool/agent payloads", () => {
     const slimNodes: BackendNode[] = [
       {
         id: "lg_1",

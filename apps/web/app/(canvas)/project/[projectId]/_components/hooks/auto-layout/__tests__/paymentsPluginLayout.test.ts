@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { performGraphLayout } from "../graphLayout";
+import { performArchitectureLayout } from "../architectureLayout";
 import { PAYMENTS_PLUGIN_GAP } from "../paymentsPluginLayout";
 import type { LayoutNode, LayoutEdge, PositionNodeChange } from "../types";
 
@@ -52,7 +52,7 @@ describe("paymentsPluginLayout - Auto-Layout for Creem Payments and Better Auth"
 
     const fitView = vi.fn();
 
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange,
@@ -111,7 +111,7 @@ describe("paymentsPluginLayout - Auto-Layout for Creem Payments and Better Auth"
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: (c) => {
@@ -156,7 +156,7 @@ describe("paymentsPluginLayout - Auto-Layout for Creem Payments and Better Auth"
     ];
 
     let appliedChanges: PositionNodeChange[] = [];
-    performGraphLayout({
+    performArchitectureLayout({
       nodes,
       edges,
       onNodesChange: (c) => {

@@ -7,7 +7,7 @@ import {
 import { toast } from "sonner";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BackendNode, BackendCanvasView } from "@/types/canvas";
-import { resolveStateStoreZoneGroups } from "../backend-nodes/graph-nodes/nodes/frontend/useStateStoreHandLayout";
+import { resolveStateStoreZoneGroups } from "../backend-nodes/architecture-nodes/nodes/frontend/useStateStoreHandLayout";
 
 function appendSiblingDragChanges(
   siblingIds: Iterable<string>,

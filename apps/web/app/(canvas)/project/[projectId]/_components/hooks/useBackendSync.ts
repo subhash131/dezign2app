@@ -13,6 +13,8 @@ import {
 import {
   ensureLangGraphDataReachability,
   hasLegacyEmbeddedLangGraphData,
+  isBackendEdgeType,
+  isBackendNode,
   splitLangGraphNodeData,
 } from "@workspace/canvas";
 import { toSyncLangGraphStudioArgs } from "@workspace/backend/canvas/langgraphSyncPayload";
@@ -37,10 +39,106 @@ import {
   publishedEventSchema,
   consumedEventSchema,
   identityProviderSchema,
+  nodeDataSchemas,
 } from "@workspace/canvas/schemas";
 import { healEndpointPipelineStepImportPaths } from "@workspace/canvas";
 
-export function useBackendSync(projectId: string, view: BackendCanvasView) {
+type CanvasNodeDoc = Doc<"canvas_architecture_nodes"> | Doc<"canvas_schema_nodes">;
+type CanvasEdgeDoc = Doc<"canvas_architecture_edges"> | Doc<"canvas_schema_edges">;
+
+function mapConvexRowToBackendNode(row: CanvasNodeDoc): BackendNode {
+  const activePosition = row.data?.position ?? row.position;
+  const rowWidth =
+    typeof row.data?.width === "number" ? row.data.width : undefined;
+  const rowHeight =
+    typeof row.data?.height === "number" ? row.data.height : undefined;
+  const rowStyle = row.data?.style;
+  const nodeType: BackendNode["type"] = isBackendNode(row.type)
+    ? row.type
+    : "service";
+  const schema = nodeDataSchemas[nodeType];
+  const parsed = schema?.safeParse({
+    label: row.data?.label ?? row.nodeId,
+    ...row.data,
+    position: activePosition,
+  });
+  const data: BackendNode["data"] =
+    parsed && parsed.success
+      ? parsed.data
+      : { label: row.data?.label ?? row.nodeId, position: activePosition };
+
+  return {
+    id: row.nodeId,
+    type: nodeType,
+    position: activePosition,
+    data,
+    fractionalIndex: row.fractionalIndex,
+    parentId: row.data?.parentId,
+    width: rowWidth,
+    height: rowHeight,
+    style: rowStyle,
+  };
+}
+
+function reconcileHydratedNodes(
+  rawList: BackendNode[],
+  localList: BackendNode[],
+  isFirstHydration: boolean,
+  pendingNodeIds: Set<string>,
+  pendingNodeRemovalIds: Set<string>,
+): BackendNode[] {
+  const result: BackendNode[] = [];
+  const addedIds = new Set<string>();
+
+  const addNode = (node: BackendNode) => {
+    if (addedIds.has(node.id)) return;
+    if (!isFirstHydration && pendingNodeRemovalIds.has(node.id)) return;
+
+    if (node.parentId && !addedIds.has(node.parentId)) {
+      const parent =
+        rawList.find((n) => n.id === node.parentId) ||
+        (!isFirstHydration
+          ? localList.find((n) => n.id === node.parentId)
+          : undefined);
+      if (parent) addNode(parent);
+    }
+
+    // Preserve local state for nodes currently being edited/dragged
+    if (!isFirstHydration && pendingNodeIds.has(node.id)) {
+      const localNode = localList.find((n) => n.id === node.id);
+      if (localNode) {
+        result.push(localNode);
+        addedIds.add(node.id);
+        return;
+      }
+    }
+
+    result.push(node);
+    addedIds.add(node.id);
+  };
+
+  rawList.forEach(addNode);
+
+  // Also include any locally added nodes not yet returned by Convex
+  if (!isFirstHydration) {
+    localList.forEach((localNode) => {
+      if (
+        pendingNodeIds.has(localNode.id) &&
+        !addedIds.has(localNode.id) &&
+        !pendingNodeRemovalIds.has(localNode.id)
+      ) {
+        addNode(localNode);
+      }
+    });
+  }
+
+  return result;
+}
+
+export function useBackendSync(
+  projectId: string,
+  view: BackendCanvasView | "all",
+) {
   const {
     setNodesAndEdges,
     pendingNodeUpserts,
@@ -122,30 +220,11 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
     hasHydrated.current = true;
 
     const rawNodes: BackendNode[] = (initialElements.nodes ?? []).map(
-      (row: Doc<"canvas_backend_nodes">) => {
-        let activePosition = row.data?.position ?? row.position;
-        const rowWidth =
-          typeof row.data?.width === "number" ? row.data.width : undefined;
-        const rowHeight =
-          typeof row.data?.height === "number" ? row.data.height : undefined;
-        const rowStyle = row.data?.style;
-
-        return {
-          id: row.nodeId,
-          type: row.type as BackendNode["type"],
-          position: activePosition,
-          data: {
-            ...row.data,
-            position: activePosition,
-          },
-          fractionalIndex: row.fractionalIndex,
-          parentId: row.data?.parentId,
-          width: rowWidth,
-          height: rowHeight,
-          style: rowStyle,
-        } as BackendNode;
-      },
+      (row: CanvasNodeDoc) => mapConvexRowToBackendNode(row),
     );
+    const rawSchemaNodes: BackendNode[] = (
+      initialElements.schemaNodes ?? []
+    ).map((row: Doc<"canvas_schema_nodes">) => mapConvexRowToBackendNode(row));
 
     const store = useBackendCanvasStore.getState();
     const pendingNodeIds = new Set(store.pendingNodeUpserts.map((n) => n.id));
@@ -176,55 +255,25 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
     );
 
     // Ensure parent nodes appear before child nodes for React Flow
-    let nodesToSet: BackendNode[] = [];
-    const addedIds = new Set<string>();
-
-    const addNode = (node: BackendNode) => {
-      if (addedIds.has(node.id)) return;
-      if (!isFirstHydration && pendingNodeRemovalIds.has(node.id)) return;
-
-      if (node.parentId && !addedIds.has(node.parentId)) {
-        const parent =
-          rawNodes.find((n) => n.id === node.parentId) ||
-          (!isFirstHydration
-            ? store.nodes.find((n) => n.id === node.parentId)
-            : undefined);
-        if (parent) addNode(parent);
-      }
-
-      // Preserve local state for nodes currently being edited/dragged
-      if (!isFirstHydration && pendingNodeIds.has(node.id)) {
-        const localNode = store.nodes.find((n) => n.id === node.id);
-        if (localNode) {
-          nodesToSet.push(localNode);
-          addedIds.add(node.id);
-          return;
-        }
-      }
-
-      nodesToSet.push(node);
-      addedIds.add(node.id);
-    };
-
-    rawNodes.forEach(addNode);
-
-    // Also include any locally added nodes not yet returned by Convex
-    if (!isFirstHydration) {
-      store.nodes.forEach((localNode) => {
-        if (
-          pendingNodeIds.has(localNode.id) &&
-          !addedIds.has(localNode.id) &&
-          !pendingNodeRemovalIds.has(localNode.id)
-        ) {
-          addNode(localNode);
-        }
-      });
-    }
+    let nodesToSet = reconcileHydratedNodes(
+      rawNodes,
+      store.nodes,
+      isFirstHydration,
+      pendingNodeIds,
+      pendingNodeRemovalIds,
+    );
+    const schemaNodesToSet = reconcileHydratedNodes(
+      rawSchemaNodes,
+      store.schemaNodes,
+      isFirstHydration,
+      pendingNodeIds,
+      pendingNodeRemovalIds,
+    );
 
     const edgesToSet: BackendEdge[] = [];
     const addedEdgeIds = new Set<string>();
 
-    (initialElements.edges ?? []).forEach((row: Doc<"canvas_backend_edges">) => {
+    (initialElements.edges ?? []).forEach((row: CanvasEdgeDoc) => {
       if (!isFirstHydration && pendingEdgeRemovalIds.has(row.edgeId)) {
         return;
       }
@@ -238,13 +287,14 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
         }
       }
 
+      if (!isBackendEdgeType(row.type)) return;
       const sourceResource = parseResourceHandle(row.sourceHandle);
       const targetResource = parseResourceHandle(row.targetHandle);
       const edge: BackendEdge = {
         id: row.edgeId,
         source: row.source,
         target: row.target,
-        type: row.type as BackendEdge["type"],
+        type: row.type,
         sourceHandle: row.sourceHandle ?? undefined,
         targetHandle: row.targetHandle ?? undefined,
         sourceResourceId: sourceResource?.resourceId,
@@ -272,8 +322,10 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
       });
     }
 
-    // Only retain edges whose source and target nodes exist
-    const nodeMap = new Map(nodesToSet.map((n) => [n.id, n]));
+    // Only retain edges whose source and target nodes exist in the loaded node pools
+    const nodeMap = new Map(
+      [...nodesToSet, ...schemaNodesToSet].map((n) => [n.id, n]),
+    );
     const validEdges = edgesToSet.filter(
       (e) => nodeMap.has(e.source) && nodeMap.has(e.target),
     );
@@ -281,45 +333,50 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
     // Heal FK edges that were saved without column handles (e.g. created by AI).
     // Without handles, ReactFlow falls back to the first handle it finds on the node
     // which is `database-entity-target` at the top — making edges point to the card head.
-    let healedEdges = validEdges.map((edge) => {
-      if (
-        edge.type !== "foreign-key" ||
-        (edge.sourceHandle && edge.targetHandle)
-      ) {
-        return edge;
-      }
-      const srcNode = nodeMap.get(edge.source);
-      const tgtNode = nodeMap.get(edge.target);
-      if (
-        srcNode?.type !== "entity" ||
-        tgtNode?.type !== "entity" ||
-        !srcNode.data?.columns ||
-        !tgtNode.data?.columns
-      ) {
-        return edge;
-      }
-      const fkIdx = tgtNode.data.columns.findIndex(
-        (c) =>
-          c.isForeignKey &&
-          (c.references?.table === srcNode.data.label ||
-            c.references?.table === srcNode.data.tableName),
-      );
-      const fkCol = fkIdx !== -1 ? tgtNode.data.columns[fkIdx] : undefined;
-      let pkIdx = -1;
-      if (fkCol?.references?.column) {
-        pkIdx = srcNode.data.columns.findIndex(
-          (c) => c.name === fkCol.references?.column,
-        );
-      }
-      if (pkIdx === -1) {
-        pkIdx = srcNode.data.columns.findIndex((c) => c.isPrimaryKey);
-      }
-      return {
-        ...edge,
-        sourceHandle: edge.sourceHandle ?? (pkIdx !== -1 ? `source-${pkIdx}` : undefined),
-        targetHandle: edge.targetHandle ?? (fkIdx !== -1 ? `target-${fkIdx}` : undefined),
-      };
-    });
+    let healedEdges =
+      view === "schema" || view === "all"
+        ? validEdges.map((edge) => {
+            if (
+              edge.type !== "foreign-key" ||
+              (edge.sourceHandle && edge.targetHandle)
+            ) {
+              return edge;
+            }
+            const srcNode = nodeMap.get(edge.source);
+            const tgtNode = nodeMap.get(edge.target);
+            if (
+              srcNode?.type !== "entity" ||
+              tgtNode?.type !== "entity" ||
+              !srcNode.data?.columns ||
+              !tgtNode.data?.columns
+            ) {
+              return edge;
+            }
+            const fkIdx = tgtNode.data.columns.findIndex(
+              (c) =>
+                c.isForeignKey &&
+                (c.references?.table === srcNode.data.label ||
+                  c.references?.table === srcNode.data.tableName),
+            );
+            const fkCol = fkIdx !== -1 ? tgtNode.data.columns[fkIdx] : undefined;
+            let pkIdx = -1;
+            if (fkCol?.references?.column) {
+              pkIdx = srcNode.data.columns.findIndex(
+                (c) => c.name === fkCol.references?.column,
+              );
+            }
+            if (pkIdx === -1) {
+              pkIdx = srcNode.data.columns.findIndex((c) => c.isPrimaryKey);
+            }
+            return {
+              ...edge,
+              sourceHandle:
+                edge.sourceHandle ?? (pkIdx !== -1 ? `source-${pkIdx}` : undefined),
+              targetHandle:
+                edge.targetHandle ?? (fkIdx !== -1 ? `target-${fkIdx}` : undefined),
+            };
+          })
+        : validEdges;
 
     const fullEndpointSchema = endpointSchema.extend({ nodeId: z.string() });
     const fullEventSchema = z.union([
@@ -446,256 +503,299 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
     }
 
     // Auto-reconcile and consolidate companion TypesNodes into a single EntityTypes node
-    const entityNodes = nodesToSet.filter(
+    const schemaPoolForSync = view === "all" ? nodesToSet : schemaNodesToSet;
+    const entityNodes = schemaPoolForSync.filter(
       (n) =>
         (n.type === "entity" || n.type === "redis_schema") &&
         !n.data?.skipTypesNode,
     );
 
-    // Identify legacy individual entity types nodes to merge and eliminate
-    const legacyEntityTypesNodes = nodesToSet.filter(
-      (n) =>
-        n.type === "types" &&
-        n.id !== "types-entity-schemas" &&
-        !n.data?.isEntitySchemas &&
-        !n.data?.isExtended &&
-        !n.data?.isPackageNode &&
-        !n.data?.isServiceEndpointSchemas &&
-        !n.id.startsWith("types-service-") &&
-        (Boolean(n.data?.sourceEntityId) ||
-          n.id.startsWith("types-from-entity-") ||
-          n.data?.types?.some((t) => t.id.startsWith("type-entity-"))),
-    );
+    if (view !== "schema") {
+      // Identify legacy individual entity types nodes to merge and eliminate
+      const legacyEntityTypesNodes = nodesToSet.filter(
+        (n) =>
+          n.type === "types" &&
+          n.id !== "types-entity-schemas" &&
+          !n.data?.isEntitySchemas &&
+          !n.data?.isExtended &&
+          !n.data?.isPackageNode &&
+          !n.data?.isServiceEndpointSchemas &&
+          !n.id.startsWith("types-service-") &&
+          (Boolean(n.data?.sourceEntityId) ||
+            n.id.startsWith("types-from-entity-") ||
+            n.data?.types?.some((t) => t.id.startsWith("type-entity-"))),
+      );
 
-    let consolidatedNode = nodesToSet.find(
-      (n) =>
-        n.type === "types" &&
-        (n.id === "types-entity-schemas" ||
-          Boolean(n.data?.isEntitySchemas) ||
-          n.data?.label === "Entity Types"),
-    );
+      let consolidatedNode = nodesToSet.find(
+        (n) =>
+          n.type === "types" &&
+          (n.id === "types-entity-schemas" ||
+            Boolean(n.data?.isEntitySchemas) ||
+            n.data?.label === "Entity Types"),
+      );
 
-    if (legacyEntityTypesNodes.length > 0) {
-      const mergedTypes = [...(consolidatedNode?.data?.types || [])];
-      const legacyNodeIds = new Set(legacyEntityTypesNodes.map((n) => n.id));
+      if (legacyEntityTypesNodes.length > 0) {
+        const mergedTypes = [...(consolidatedNode?.data?.types || [])];
+        const legacyNodeIds = new Set(legacyEntityTypesNodes.map((n) => n.id));
 
-      legacyEntityTypesNodes.forEach((legNode) => {
-        (legNode.data?.types || []).forEach((t) => {
-          if (!mergedTypes.some((existing) => existing.id === t.id || existing.name === t.name)) {
-            mergedTypes.push(t);
+        legacyEntityTypesNodes.forEach((legNode) => {
+          (legNode.data?.types || []).forEach((t) => {
+            if (
+              !mergedTypes.some(
+                (existing) => existing.id === t.id || existing.name === t.name,
+              )
+            ) {
+              mergedTypes.push(t);
+            }
+          });
+        });
+
+        const firstLegacyNode = legacyEntityTypesNodes[0];
+        const fallbackIndex = generateKeyBetween(getLastIndex(nodesToSet), null);
+        const fractionalIndex = firstLegacyNode
+          ? firstLegacyNode.fractionalIndex
+          : fallbackIndex;
+        const initialPosition = firstLegacyNode
+          ? firstLegacyNode.position
+          : { x: 60, y: 60 };
+
+        if (!consolidatedNode) {
+          consolidatedNode = {
+            id: "types-entity-schemas",
+            type: "types",
+            position: initialPosition,
+            fractionalIndex,
+            data: {
+              label: "Entity Types",
+              scope: "global",
+              isEntitySchemas: true,
+              sourceEntityName: "All Entities",
+              entityUpdatedAt: Date.now(),
+              types: mergedTypes,
+            },
+          };
+          nodesToSet.push(consolidatedNode);
+        } else {
+          consolidatedNode = {
+            ...consolidatedNode,
+            data: {
+              ...consolidatedNode.data,
+              label: "Entity Types",
+              isEntitySchemas: true,
+              sourceEntityName: "All Entities",
+              types: mergedTypes,
+            },
+          };
+          const currentConsolidated = consolidatedNode;
+          nodesToSet = nodesToSet.map((n) =>
+            n.id === currentConsolidated.id ? currentConsolidated : n,
+          );
+        }
+
+        const consolidatedId = consolidatedNode.id;
+
+        const droppedEdgeIds = healedEdges
+          .filter((edge) => legacyNodeIds.has(edge.target))
+          .map((e) => e.id);
+
+        // Re-route outgoing edges from legacy nodes to consolidated node, and drop incoming 'generates' to legacy nodes
+        healedEdges = healedEdges
+          .map((edge) => {
+            if (legacyNodeIds.has(edge.source)) {
+              return { ...edge, source: consolidatedId };
+            }
+            return edge;
+          })
+          .filter((edge) => !legacyNodeIds.has(edge.target));
+
+        // Remove legacy nodes from state and record deletion in pendingNodeRemovals
+        nodesToSet = nodesToSet.filter((n) => !legacyNodeIds.has(n.id));
+        useBackendCanvasStore.setState((s) => ({
+          pendingNodeRemovals: [
+            ...s.pendingNodeRemovals,
+            ...Array.from(legacyNodeIds),
+          ],
+          pendingEdgeRemovals: [
+            ...s.pendingEdgeRemovals,
+            ...droppedEdgeIds,
+          ],
+        }));
+      }
+
+      // Track truly-new nodes (not yet in DB) vs existing ones (already persisted).
+      // Only new nodes go into pendingNodeUpserts — re-queuing existing nodes on every
+      // Convex delivery was the source of the infinite upsertBackendNode write loop.
+      const newlyCreatedTypesNodes: BackendNode[] = [];
+      const newlyCreatedTypesEdges: BackendEdge[] = [];
+
+      entityNodes.forEach((entity) => {
+        const { typesNode, typesEdge, isExistingNode } =
+          buildCompanionTypesNodeAndEdge(
+            entity,
+            [...nodesToSet, ...newlyCreatedTypesNodes],
+            [...healedEdges, ...newlyCreatedTypesEdges],
+          );
+
+        if (isExistingNode) {
+          // Node already exists in Convex — only update local state, do NOT enqueue a write.
+          nodesToSet = nodesToSet.map((n) =>
+            n.id === typesNode.id ? typesNode : n,
+          );
+        } else {
+          // Genuinely new node — add to local state AND queue a DB write.
+          nodesToSet.push(typesNode);
+          newlyCreatedTypesNodes.push(typesNode);
+        }
+
+        if (
+          !healedEdges.some((e) => e.id === typesEdge.id) &&
+          !newlyCreatedTypesEdges.some((e) => e.id === typesEdge.id)
+        ) {
+          newlyCreatedTypesEdges.push(typesEdge);
+          healedEdges.push(typesEdge);
+        }
+      });
+
+      if (
+        newlyCreatedTypesNodes.length > 0 ||
+        newlyCreatedTypesEdges.length > 0
+      ) {
+        useBackendCanvasStore.setState((s) => ({
+          pendingNodeUpserts: [
+            ...s.pendingNodeUpserts,
+            ...newlyCreatedTypesNodes,
+          ],
+          pendingEdgeUpserts: [
+            ...s.pendingEdgeUpserts,
+            ...newlyCreatedTypesEdges,
+          ],
+        }));
+      }
+    }
+
+    if (view === "schema" || view === "all") {
+      const schemaEntities = nodesToSet.filter(
+        (n) =>
+          (n.type === "entity" || n.type === "redis_schema") &&
+          !n.data?.skipTypesNode,
+      );
+      const newlyCreatedFkEdges: BackendEdge[] = [];
+      schemaEntities.forEach((entity) => {
+        (entity.data?.columns || []).forEach((col, colIdx) => {
+          if (
+            col.isForeignKey &&
+            col.references?.table &&
+            col.references?.column
+          ) {
+            const refTableName = col.references.table;
+            const refColName = col.references.column;
+            const refNode = schemaEntities.find(
+              (n) =>
+                n.id !== entity.id &&
+                (n.data?.label === refTableName ||
+                  n.data?.tableName === refTableName ||
+                  (refTableName === "checkpoints" &&
+                    (n.data?.label === "langgraph_checkpoints" ||
+                      n.data?.tableName === "langgraph_checkpoints"))),
+            );
+            if (refNode && refNode.data?.columns) {
+              const refColIdx = refNode.data.columns.findIndex(
+                (c) => c.name === refColName,
+              );
+              if (refColIdx !== -1) {
+                const expectedSourceHandle = `source-${refColIdx}`;
+                const expectedTargetHandle = `target-${colIdx}`;
+                const allEdgesPool = [
+                  ...healedEdges,
+                  ...newlyCreatedFkEdges,
+                  ...store.pendingEdgeUpserts,
+                ];
+                const existingFk = allEdgesPool.some(
+                  (e) =>
+                    (e.source === refNode.id &&
+                      e.target === entity.id &&
+                      (e.sourceHandle === expectedSourceHandle ||
+                        !e.sourceHandle) &&
+                      (e.targetHandle === expectedTargetHandle ||
+                        !e.targetHandle)) ||
+                    (e.source === entity.id &&
+                      e.target === refNode.id &&
+                      e.sourceHandle === expectedTargetHandle &&
+                      e.targetHandle === expectedSourceHandle),
+                );
+                if (!existingFk) {
+                  const lastEdgeIdx = getLastIndex(allEdgesPool);
+                  const fractionalIndex = generateKeyBetween(lastEdgeIdx, null);
+                  const newFkEdge: BackendEdge = {
+                    id: `edge-fk-${entity.id}-${refNode.id}-${col.name}`,
+                    source: refNode.id,
+                    target: entity.id,
+                    sourceHandle: expectedSourceHandle,
+                    targetHandle: expectedTargetHandle,
+                    type: "foreign-key",
+                    fractionalIndex,
+                  };
+                  newlyCreatedFkEdges.push(newFkEdge);
+                  healedEdges.push(newFkEdge);
+                }
+              }
+            }
           }
         });
       });
 
-      const firstLegacyNode = legacyEntityTypesNodes[0];
-      const fallbackIndex = generateKeyBetween(getLastIndex(nodesToSet), null);
-      const fractionalIndex = firstLegacyNode ? firstLegacyNode.fractionalIndex : fallbackIndex;
-      const initialPosition = firstLegacyNode ? firstLegacyNode.position : { x: 60, y: 60 };
-
-      if (!consolidatedNode) {
-        consolidatedNode = {
-          id: "types-entity-schemas",
-          type: "types",
-          position: initialPosition,
-          fractionalIndex,
-          data: {
-            label: "Entity Types",
-            scope: "global",
-            isEntitySchemas: true,
-            sourceEntityName: "All Entities",
-            entityUpdatedAt: Date.now(),
-            types: mergedTypes,
-          },
-        };
-        nodesToSet.push(consolidatedNode);
-      } else {
-        consolidatedNode = {
-          ...consolidatedNode,
-          data: {
-            ...consolidatedNode.data,
-            label: "Entity Types",
-            isEntitySchemas: true,
-            sourceEntityName: "All Entities",
-            types: mergedTypes,
-          },
-        };
-        const currentConsolidated = consolidatedNode;
-        nodesToSet = nodesToSet.map((n) =>
-          n.id === currentConsolidated.id ? currentConsolidated : n,
-        );
+      if (newlyCreatedFkEdges.length > 0) {
+        useBackendCanvasStore.setState((s) => ({
+          pendingEdgeUpserts: [
+            ...s.pendingEdgeUpserts,
+            ...newlyCreatedFkEdges,
+          ],
+        }));
       }
-
-      const consolidatedId = consolidatedNode.id;
-
-      const droppedEdgeIds = healedEdges
-        .filter((edge) => legacyNodeIds.has(edge.target))
-        .map((e) => e.id);
-
-      // Re-route outgoing edges from legacy nodes to consolidated node, and drop incoming 'generates' to legacy nodes
-      healedEdges = healedEdges
-        .map((edge) => {
-          if (legacyNodeIds.has(edge.source)) {
-            return { ...edge, source: consolidatedId };
-          }
-          return edge;
-        })
-        .filter((edge) => !legacyNodeIds.has(edge.target));
-
-      // Remove legacy nodes from state and record deletion in pendingNodeRemovals
-      nodesToSet = nodesToSet.filter((n) => !legacyNodeIds.has(n.id));
-      useBackendCanvasStore.setState((s) => ({
-        pendingNodeRemovals: [
-          ...s.pendingNodeRemovals,
-          ...Array.from(legacyNodeIds),
-        ],
-        pendingEdgeRemovals: [
-          ...s.pendingEdgeRemovals,
-          ...droppedEdgeIds,
-        ],
-      }));
     }
 
-    // Track truly-new nodes (not yet in DB) vs existing ones (already persisted).
-    // Only new nodes go into pendingNodeUpserts — re-queuing existing nodes on every
-    // Convex delivery was the source of the infinite upsertBackendNode write loop.
-    const newlyCreatedTypesNodes: BackendNode[] = [];
-    const newlyCreatedTypesEdges: BackendEdge[] = [];
+    if (view !== "schema") {
+      // Auto-heal legacy or direct edges saved between global transformers and WebPages / Services
+      const healedTrans = healDirectTransformerEdges({
+        nodes: nodesToSet,
+        edges: healedEdges,
+        pendingEdgeRemovals: Array.from(pendingEdgeRemovalIds),
+        pendingEdgeUpserts: store.pendingEdgeUpserts,
+        pendingNodeUpserts: store.pendingNodeUpserts,
+        pendingNodeRemovals: store.pendingNodeRemovals,
+      });
 
-    entityNodes.forEach((entity) => {
-      const { typesNode, typesEdge, isExistingNode } = buildCompanionTypesNodeAndEdge(
-        entity,
-        [...nodesToSet, ...newlyCreatedTypesNodes],
-        [...healedEdges, ...newlyCreatedTypesEdges],
-      );
-
-      if (isExistingNode) {
-        // Node already exists in Convex — only update local state, do NOT enqueue a write.
-        nodesToSet = nodesToSet.map((n) => (n.id === typesNode.id ? typesNode : n));
-      } else {
-        // Genuinely new node — add to local state AND queue a DB write.
-        nodesToSet.push(typesNode);
-        newlyCreatedTypesNodes.push(typesNode);
+      if (healedTrans.changed) {
+        nodesToSet = healedTrans.nodes;
+        healedEdges = healedTrans.edges;
+        useBackendCanvasStore.setState({
+          pendingEdgeRemovals: healedTrans.pendingEdgeRemovals,
+          pendingEdgeUpserts: healedTrans.pendingEdgeUpserts,
+          pendingNodeUpserts: healedTrans.pendingNodeUpserts,
+          pendingNodeRemovals: healedTrans.pendingNodeRemovals,
+        });
       }
 
-      if (
-        !healedEdges.some((e) => e.id === typesEdge.id) &&
-        !newlyCreatedTypesEdges.some((e) => e.id === typesEdge.id)
-      ) {
-        newlyCreatedTypesEdges.push(typesEdge);
-        healedEdges.push(typesEdge);
+      // Auto-heal orphaned edges connected to WebPage nodes whose handles were removed
+      const currentRemovals =
+        useBackendCanvasStore.getState().pendingEdgeRemovals || [];
+      const healedWpEdges = healOrphanedWebPageEdges({
+        nodes: nodesToSet,
+        edges: healedEdges,
+        pendingEdgeRemovals: currentRemovals,
+        pendingEdgeUpserts: store.pendingEdgeUpserts,
+        pendingNodeUpserts: store.pendingNodeUpserts,
+      });
+
+      if (healedWpEdges.changed) {
+        nodesToSet = healedWpEdges.nodes;
+        healedEdges = healedWpEdges.edges;
+        useBackendCanvasStore.setState({
+          pendingEdgeRemovals: healedWpEdges.pendingEdgeRemovals,
+          pendingEdgeUpserts: healedWpEdges.pendingEdgeUpserts,
+          pendingNodeUpserts: healedWpEdges.pendingNodeUpserts,
+        });
       }
-    });
-
-    const newlyCreatedFkEdges: BackendEdge[] = [];
-    entityNodes.forEach((entity) => {
-      (entity.data?.columns || []).forEach((col, colIdx) => {
-        if (col.isForeignKey && col.references?.table && col.references?.column) {
-          const refTableName = col.references.table;
-          const refColName = col.references.column;
-          const refNode = entityNodes.find(
-            (n) =>
-              n.id !== entity.id &&
-              (n.data?.label === refTableName ||
-                n.data?.tableName === refTableName ||
-                (refTableName === "checkpoints" &&
-                  (n.data?.label === "langgraph_checkpoints" ||
-                    n.data?.tableName === "langgraph_checkpoints"))),
-          );
-          if (refNode && refNode.data?.columns) {
-            const refColIdx = refNode.data.columns.findIndex(
-              (c) => c.name === refColName,
-            );
-            if (refColIdx !== -1) {
-              const expectedSourceHandle = `source-${refColIdx}`;
-              const expectedTargetHandle = `target-${colIdx}`;
-              const allEdgesPool = [
-                ...healedEdges,
-                ...newlyCreatedTypesEdges,
-                ...newlyCreatedFkEdges,
-                ...store.pendingEdgeUpserts,
-              ];
-              const existingFk = allEdgesPool.some(
-                (e) =>
-                  (e.source === refNode.id &&
-                    e.target === entity.id &&
-                    (e.sourceHandle === expectedSourceHandle || !e.sourceHandle) &&
-                    (e.targetHandle === expectedTargetHandle || !e.targetHandle)) ||
-                  (e.source === entity.id &&
-                    e.target === refNode.id &&
-                    e.sourceHandle === expectedTargetHandle &&
-                    e.targetHandle === expectedSourceHandle),
-              );
-              if (!existingFk) {
-                const lastEdgeIdx = getLastIndex(allEdgesPool);
-                const fractionalIndex = generateKeyBetween(lastEdgeIdx, null);
-                const newFkEdge: BackendEdge = {
-                  id: `edge-fk-${entity.id}-${refNode.id}-${col.name}`,
-                  source: refNode.id,
-                  target: entity.id,
-                  sourceHandle: expectedSourceHandle,
-                  targetHandle: expectedTargetHandle,
-                  type: "foreign-key",
-                  fractionalIndex,
-                };
-                newlyCreatedFkEdges.push(newFkEdge);
-                healedEdges.push(newFkEdge);
-              }
-            }
-          }
-        }
-      });
-    });
-
-    if (newlyCreatedTypesNodes.length > 0 || newlyCreatedFkEdges.length > 0) {
-      useBackendCanvasStore.setState((s) => ({
-        pendingNodeUpserts: [...s.pendingNodeUpserts, ...newlyCreatedTypesNodes],
-        pendingEdgeUpserts: [
-          ...s.pendingEdgeUpserts,
-          ...newlyCreatedTypesEdges,
-          ...newlyCreatedFkEdges,
-        ],
-      }));
-    }
-
-    // Auto-heal legacy or direct edges saved between global transformers and WebPages / Services
-    const healedTrans = healDirectTransformerEdges({
-      nodes: nodesToSet,
-      edges: healedEdges,
-      pendingEdgeRemovals: Array.from(pendingEdgeRemovalIds),
-      pendingEdgeUpserts: store.pendingEdgeUpserts,
-      pendingNodeUpserts: store.pendingNodeUpserts,
-      pendingNodeRemovals: store.pendingNodeRemovals,
-    });
-
-    if (healedTrans.changed) {
-      nodesToSet = healedTrans.nodes;
-      healedEdges = healedTrans.edges;
-      useBackendCanvasStore.setState({
-        pendingEdgeRemovals: healedTrans.pendingEdgeRemovals,
-        pendingEdgeUpserts: healedTrans.pendingEdgeUpserts,
-        pendingNodeUpserts: healedTrans.pendingNodeUpserts,
-        pendingNodeRemovals: healedTrans.pendingNodeRemovals,
-      });
-    }
-
-    // Auto-heal orphaned edges connected to WebPage nodes whose handles were removed
-    const currentRemovals = useBackendCanvasStore.getState().pendingEdgeRemovals || [];
-    const healedWpEdges = healOrphanedWebPageEdges({
-      nodes: nodesToSet,
-      edges: healedEdges,
-      pendingEdgeRemovals: currentRemovals,
-      pendingEdgeUpserts: store.pendingEdgeUpserts,
-      pendingNodeUpserts: store.pendingNodeUpserts,
-    });
-
-    if (healedWpEdges.changed) {
-      nodesToSet = healedWpEdges.nodes;
-      healedEdges = healedWpEdges.edges;
-      useBackendCanvasStore.setState({
-        pendingEdgeRemovals: healedWpEdges.pendingEdgeRemovals,
-        pendingEdgeUpserts: healedWpEdges.pendingEdgeUpserts,
-        pendingNodeUpserts: healedWpEdges.pendingNodeUpserts,
-      });
     }
 
     setNodesAndEdges(
@@ -705,12 +805,13 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
       eventsToSet,
       providersToSet,
       projectId,
+      schemaNodesToSet,
     );
     useSimulationStore
       .getState()
       .setTestCases(initialElements.testCases || []);
     setIsHydrated(true);
-  }, [initialElements, setNodesAndEdges, projectId, isPreviewMode]);
+  }, [initialElements, setNodesAndEdges, projectId, isPreviewMode, view]);
 
   // Handle view changes: swap active positions for existing nodes
   const prevViewRef = useRef(view);

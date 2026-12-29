@@ -4,8 +4,8 @@ import {
   parseSectionComponentInHandle,
 } from "@workspace/canvas";
 import { EdgeCleanupContext } from "../types";
-import { getSupportedActionsForType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/nodes/frontend/StateStoreNode";
-import { getSuggestedReducerCodeForChannelType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
+import { getSupportedActionsForType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/nodes/frontend/StateStoreNode";
+import { getSuggestedReducerCodeForChannelType } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
 
 /**
  * Handles edge cleanup for StateStore connections, including component-in

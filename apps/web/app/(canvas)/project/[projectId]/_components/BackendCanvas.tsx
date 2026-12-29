@@ -7,7 +7,7 @@ import { ChatContainer } from "@/app/(protected)/_components/chat/chat-container
 import { ConfigSidebar } from "./ConfigSidebar";
 import { useBackendSync } from "./hooks/useBackendSync";
 import { SchemaView } from "./SchemaView";
-import { GraphView } from "./GraphView";
+import { ArchitectureView } from "./ArchitectureView";
 import { SequenceView } from "./SequenceView";
 import { useChatStore } from "@/app/(protected)/_components/chat/chat-store";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
@@ -73,7 +73,7 @@ function Flow({ projectId, projectName, view }: BackendCanvasProps) {
     return <SchemaView key={projectId} projectId={projectId} />;
   }
 
-  return <GraphView key={projectId} projectId={projectId} projectName={projectName} />;
+  return <ArchitectureView key={projectId} projectId={projectId} projectName={projectName} />;
 }
 
 export function BackendCanvas(props: BackendCanvasProps) {

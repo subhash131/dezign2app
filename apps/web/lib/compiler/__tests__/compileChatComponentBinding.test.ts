@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { compileWebPageNodes } from "../compileWebPageNode";
 import { generateCustomTypesModule } from "../generators/typesGenerator";
-import { CHAT_MESSAGE_CUSTOM_TYPE } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/nodes/compute/TypesNode";
+import { CHAT_MESSAGE_CUSTOM_TYPE } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/nodes/compute/TypesNode";
 import { BackendNode } from "@/types/canvas";
 
 describe("Chat component binding compilation (shadcn AI Elements)", () => {

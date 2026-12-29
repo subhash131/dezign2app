@@ -2,6 +2,7 @@ import { PipelineStep } from "@workspace/canvas/types";
 import { toFolderName, toVarName } from "@/lib/compiler/utils";
 import { getEntityDbOperations } from "@/lib/utils/entityOperationsHelper";
 import { ConnectionContext } from "../types";
+import { mergeNodePools } from "../../utils";
 import {
   appendStepToWebSocketListener,
   resolveWebSocketListenerTarget,
@@ -82,7 +83,7 @@ export function handleRedisCacheConnect({
     }
   }
 
-  const allNodes = get().nodes;
+  const allNodes = mergeNodePools(get().nodes, get().schemaNodes);
   const schemaRef = cacheNode.data?.schemaRef;
   const targetSchemaNode = allNodes.find((n) => n.id === schemaRef) || cacheNode;
   const instanceId = cacheNode.data?.databaseId || targetSchemaNode?.data?.databaseId;

@@ -15,7 +15,7 @@ import {
 import { generateKeyBetween } from "fractional-indexing";
 import { BackendCanvasState } from "../types";
 import { cleanupDeletedEdgesState } from "../stateCleanup";
-import { getLastIndex, parseResourceHandle } from "../utils";
+import { getLastIndex, parseResourceHandle, mergeNodePools, findNodeInPools } from "../utils";
 import {
   validateDatabaseEngine,
   autoDeriveForeignKeyHandles,
@@ -80,7 +80,7 @@ export const createEdgeSlice = (
           removedIds.includes(e.id) &&
           (e.type === "foreign-key" || e.type === "database-connection"),
       );
-      get().pushHistorySnapshot(isSchema ? "schema" : "graph");
+      get().pushHistorySnapshot(isSchema ? "schema" : "architecture");
     }
 
     const upserts = next.filter((e) => persistentChangedEdgeIds.has(e.id));
@@ -99,8 +99,16 @@ export const createEdgeSlice = (
   },
 
   onConnect: (connection) => {
-    const sourceNode = get().nodes.find((n) => n.id === connection.source);
-    const targetNode = get().nodes.find((n) => n.id === connection.target);
+    const sourceNode = findNodeInPools(
+      get().nodes,
+      get().schemaNodes,
+      connection.source,
+    );
+    const targetNode = findNodeInPools(
+      get().nodes,
+      get().schemaNodes,
+      connection.target,
+    );
     if (!sourceNode || !targetNode) return;
 
     const isGlobalTrans = (node?: BackendNode) =>
@@ -176,7 +184,7 @@ export const createEdgeSlice = (
     const edgeType = result.edgeType;
     const isSchema =
       edgeType === "foreign-key" || edgeType === "database-connection";
-    get().pushHistorySnapshot(isSchema ? "schema" : "graph");
+    get().pushHistorySnapshot(isSchema ? "schema" : "architecture");
 
     const parsedTarget = parseResourceHandle(connection.targetHandle);
     const parsedSource = parseResourceHandle(connection.sourceHandle);
@@ -374,7 +382,7 @@ export const createEdgeSlice = (
   },
 
   addEdge: (edgeWithoutIndex) => {
-    const nodes = get().nodes;
+    const nodes = mergeNodePools(get().nodes, get().schemaNodes);
     const sourceExists = nodes.some((n) => n.id === edgeWithoutIndex.source);
     const targetExists = nodes.some((n) => n.id === edgeWithoutIndex.target);
 
@@ -418,7 +426,7 @@ export const createEdgeSlice = (
 
     const isSchema =
       edge.type === "foreign-key" || edge.type === "database-connection";
-    get().pushHistorySnapshot(isSchema ? "schema" : "graph");
+    get().pushHistorySnapshot(isSchema ? "schema" : "architecture");
     const next = [...get().edges, edge];
     set({
       edges: next,
@@ -492,7 +500,7 @@ export const createEdgeSlice = (
     const isSchema =
       edgeToUpdate?.type === "foreign-key" ||
       edgeToUpdate?.type === "database-connection";
-    get().pushHistorySnapshot(isSchema ? "schema" : "graph");
+    get().pushHistorySnapshot(isSchema ? "schema" : "architecture");
     const next = get().edges.map((e) =>
       e.id === id ? { ...e, ...changes } : e,
     );
@@ -508,7 +516,7 @@ export const createEdgeSlice = (
     const isSchema =
       edgeToDelete?.type === "foreign-key" ||
       edgeToDelete?.type === "database-connection";
-    get().pushHistorySnapshot(isSchema ? "schema" : "graph");
+    get().pushHistorySnapshot(isSchema ? "schema" : "architecture");
     const updates = cleanupDeletedEdgesState(get(), [id]);
     set(updates);
   },

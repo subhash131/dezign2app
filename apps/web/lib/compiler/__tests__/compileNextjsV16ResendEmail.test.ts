@@ -6,7 +6,7 @@ import { compileFastAPIService } from "../services/fastapi/v0";
 import { compileGoV1Service } from "../services/go/v1";
 import { prepareNodeForAddition } from "../../stores/backendCanvas/node/nodeCreation";
 import { NodeCreationCanvasState } from "../../stores/backendCanvas/node/types";
-import { createGraphNodeData } from "@/app/(canvas)/project/[projectId]/_components/GraphView/utils";
+import { createArchitectureNodeData } from "@/app/(canvas)/project/[projectId]/_components/ArchitectureView/utils";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 
 describe("Resend Email, Incoming Mails & Mailbox Compiler Integration", () => {
@@ -42,8 +42,8 @@ describe("Resend Email, Incoming Mails & Mailbox Compiler Integration", () => {
     expect(addedNode?.data?.mailboxConfig?.receivingDomain).toBe("inbox.resend.app");
   });
 
-  it("creates default graph node data for email type in createGraphNodeData", () => {
-    const data = createGraphNodeData("email", "Transactional Mail", []);
+  it("creates default graph node data for email type in createArchitectureNodeData", () => {
+    const data = createArchitectureNodeData("email", "Transactional Mail", []);
     expect(data.label).toBe("Transactional Mail");
     expect(data.provider).toBe("resend");
     expect(data.apiKeyEnv).toBe("RESEND_API_KEY");

@@ -16,8 +16,10 @@ async function deepCopyProjectData(
 ) {
   // 1. Concurrently fetch all source project collections in parallel
   const [
-    nodes,
-    edges,
+    schemaNodes,
+    archNodes,
+    schemaEdges,
+    archEdges,
     endpoints,
     events,
     idps,
@@ -34,11 +36,19 @@ async function deepCopyProjectData(
     plans,
   ] = await Promise.all([
     ctx.db
-      .query("canvas_backend_nodes")
+      .query("canvas_schema_nodes")
       .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
       .collect(),
     ctx.db
-      .query("canvas_backend_edges")
+      .query("canvas_architecture_nodes")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("canvas_schema_edges")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("canvas_architecture_edges")
       .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
       .collect(),
     ctx.db
@@ -101,16 +111,30 @@ async function deepCopyProjectData(
 
   // 2. Concurrently insert all records into the target project
   await Promise.all([
-    ...nodes.map((n) => {
+    ...schemaNodes.map((n) => {
       const { _id, _creationTime, projectId, ...nodeRest } = n;
-      return ctx.db.insert("canvas_backend_nodes", {
+      return ctx.db.insert("canvas_schema_nodes", {
         ...nodeRest,
         projectId: targetProjectId,
       });
     }),
-    ...edges.map((e) => {
+    ...archNodes.map((n) => {
+      const { _id, _creationTime, projectId, ...nodeRest } = n;
+      return ctx.db.insert("canvas_architecture_nodes", {
+        ...nodeRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...schemaEdges.map((e) => {
       const { _id, _creationTime, projectId, ...edgeRest } = e;
-      return ctx.db.insert("canvas_backend_edges", {
+      return ctx.db.insert("canvas_schema_edges", {
+        ...edgeRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...archEdges.map((e) => {
+      const { _id, _creationTime, projectId, ...edgeRest } = e;
+      return ctx.db.insert("canvas_architecture_edges", {
         ...edgeRest,
         projectId: targetProjectId,
       });
@@ -477,21 +501,31 @@ export const removeProject = mutation({
       throw new ConvexError("Unauthorized");
     }
 
-    // Cascade-delete: canvas backend nodes
-    const nodes = await ctx.db
-      .query("canvas_backend_nodes")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-    for (const node of nodes) {
+    // Cascade-delete: canvas schema & architecture nodes
+    const [schemaNodes, archNodes, schemaEdges, archEdges] = await Promise.all([
+      ctx.db
+        .query("canvas_schema_nodes")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_architecture_nodes")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_schema_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_architecture_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect(),
+    ]);
+    for (const node of [...schemaNodes, ...archNodes]) {
       await ctx.db.delete(node._id);
     }
 
-    // Cascade-delete: canvas backend edges
-    const edges = await ctx.db
-      .query("canvas_backend_edges")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-    for (const edge of edges) {
+    // Cascade-delete: canvas schema & architecture edges
+    for (const edge of [...schemaEdges, ...archEdges]) {
       await ctx.db.delete(edge._id);
     }
 
@@ -827,12 +861,17 @@ export const getPublishedProjects = query({
           .withIndex("by_auth_id", (q) => q.eq("authId", project.createdBy))
           .first();
 
-        const nodesCount = (
-          await ctx.db
-            .query("canvas_backend_nodes")
+        const [schemaCount, archCount] = await Promise.all([
+          ctx.db
+            .query("canvas_schema_nodes")
             .withIndex("by_project", (q) => q.eq("projectId", project._id))
-            .collect()
-        ).length;
+            .collect(),
+          ctx.db
+            .query("canvas_architecture_nodes")
+            .withIndex("by_project", (q) => q.eq("projectId", project._id))
+            .collect(),
+        ]);
+        const nodesCount = schemaCount.length + archCount.length;
 
         const endpointsCount = (
           await ctx.db

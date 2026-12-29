@@ -2,7 +2,7 @@ import React from "react";
 import { Lock, ExternalLink, AlertCircle } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { SchemaEditor } from "../backend-nodes/graph-nodes/Editors";
+import { SchemaEditor } from "../backend-nodes/architecture-nodes/Editors";
 import {
   EventConfigProps,
   useEventConfig,

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { LocalInput } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 import { Label } from "@workspace/ui/components/label";
 import { Badge } from "@workspace/ui/components/badge";
 import { Link as LinkIcon, AlertCircle } from "lucide-react";

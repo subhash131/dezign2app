@@ -13,6 +13,11 @@ import {
   extractBundleFromLegacyLangGraphDoc,
   insertLangGraphBundleIntoDb,
 } from "./langgraphConversion";
+import {
+  getEdgeTableForType,
+  getNodeTableForType,
+  toSchemaNodeData,
+} from "./tableRouting";
 
 export type WireSnapshotNode = {
   nodeId: string;
@@ -158,15 +163,27 @@ export async function collectCanvasSnapshot(
   ctx: MutationCtx,
   projectId: Id<"projects">,
 ) {
-  const rawNodes = await ctx.db
-    .query("canvas_backend_nodes")
-    .withIndex("by_project", (q) => q.eq("projectId", projectId))
-    .collect();
-
-  const rawEdges = await ctx.db
-    .query("canvas_backend_edges")
-    .withIndex("by_project", (q) => q.eq("projectId", projectId))
-    .collect();
+  const [rawSchemaNodes, rawArchNodes, rawSchemaEdges, rawArchEdges] =
+    await Promise.all([
+      ctx.db
+        .query("canvas_schema_nodes")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_architecture_nodes")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_schema_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_architecture_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+    ]);
+  const rawNodes = [...rawSchemaNodes, ...rawArchNodes];
+  const rawEdges = [...rawSchemaEdges, ...rawArchEdges];
 
   const rawEndpoints = await ctx.db
     .query("canvas_backend_endpoints")
@@ -346,18 +363,31 @@ export async function applyCanvasSnapshot(
   restoredStudioDocsCount: number;
   restoredStudioNodesCount: number;
 }> {
-  const currentNodes = await ctx.db
-    .query("canvas_backend_nodes")
-    .withIndex("by_project", (q) => q.eq("projectId", projectId))
-    .collect();
+  const [currentSchemaNodes, currentArchNodes, currentSchemaEdges, currentArchEdges] =
+    await Promise.all([
+      ctx.db
+        .query("canvas_schema_nodes")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_architecture_nodes")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_schema_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_architecture_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+    ]);
+  const currentNodes = [...currentSchemaNodes, ...currentArchNodes];
   for (const n of currentNodes) {
     await ctx.db.delete(n._id);
   }
 
-  const currentEdges = await ctx.db
-    .query("canvas_backend_edges")
-    .withIndex("by_project", (q) => q.eq("projectId", projectId))
-    .collect();
+  const currentEdges = [...currentSchemaEdges, ...currentArchEdges];
   for (const e of currentEdges) {
     await ctx.db.delete(e._id);
   }
@@ -395,11 +425,12 @@ export async function applyCanvasSnapshot(
   }
 
   for (const node of snapshot.nodes || []) {
+    const targetTable = getNodeTableForType(node.type);
     if (
       node.type === "langgraph" &&
       snapshot.langgraphGraphs === undefined
     ) {
-      const inserted = await ctx.db.insert("canvas_backend_nodes", {
+      const inserted = await ctx.db.insert("canvas_architecture_nodes", {
         projectId,
         nodeId: node.nodeId,
         type: node.type,
@@ -421,18 +452,30 @@ export async function applyCanvasSnapshot(
       continue;
     }
 
-    await ctx.db.insert("canvas_backend_nodes", {
-      projectId,
-      nodeId: node.nodeId,
-      type: node.type,
-      position: node.position,
-      data: node.data,
-      fractionalIndex: node.fractionalIndex,
-    });
+    if (targetTable === "canvas_schema_nodes") {
+      await ctx.db.insert("canvas_schema_nodes", {
+        projectId,
+        nodeId: node.nodeId,
+        type: node.type,
+        position: node.position,
+        data: toSchemaNodeData(node.type, node.data),
+        fractionalIndex: node.fractionalIndex,
+      });
+    } else {
+      await ctx.db.insert("canvas_architecture_nodes", {
+        projectId,
+        nodeId: node.nodeId,
+        type: node.type,
+        position: node.position,
+        data: node.data,
+        fractionalIndex: node.fractionalIndex,
+      });
+    }
   }
 
   for (const edge of snapshot.edges || []) {
-    await ctx.db.insert("canvas_backend_edges", {
+    const targetEdgeTable = getEdgeTableForType(edge.type);
+    await ctx.db.insert(targetEdgeTable, {
       projectId,
       edgeId: edge.edgeId,
       source: edge.source,

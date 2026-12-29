@@ -10,7 +10,7 @@ import { NodeCreationCanvasState } from "../../stores/backendCanvas/node/types";
 import { handleDatabaseConnect } from "../../stores/backendCanvas/edge/handlers/databaseConnect";
 import { cleanupDeletedEdgesState } from "../../stores/backendCanvas/stateCleanup";
 import type { BackendCanvasState } from "../../stores/backendCanvas/types";
-import { createGraphNodeData } from "@/app/(canvas)/project/[projectId]/_components/GraphView/utils";
+import { createArchitectureNodeData } from "@/app/(canvas)/project/[projectId]/_components/ArchitectureView/utils";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 
 describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
@@ -45,8 +45,8 @@ describe("Creem Payments Node & Next.js 16 Compiler Integration", () => {
     expect(addedNode?.data?.plans?.[1]?.name).toBe("Pro Plan");
   });
 
-  it("creates default graph node data for payments type in createGraphNodeData", () => {
-    const data = createGraphNodeData("payments", "Billing Service", []);
+  it("creates default graph node data for payments type in createArchitectureNodeData", () => {
+    const data = createArchitectureNodeData("payments", "Billing Service", []);
     expect(data.label).toBe("Billing Service");
     expect(data.provider).toBe("creem");
     expect(data.apiKeyEnv).toBe("CREEM_API_KEY");

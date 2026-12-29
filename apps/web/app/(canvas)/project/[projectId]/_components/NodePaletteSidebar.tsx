@@ -38,8 +38,8 @@ import {
 import { useCanvasCenterPosition } from "./hooks/useCanvasCenterPosition";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSidebarStore } from "@/lib/stores/sidebarStore";
-import { createGraphNodeData } from "./GraphView/utils";
-import type { GraphNodeType, BackendCanvasView } from "@workspace/canvas";
+import { createArchitectureNodeData } from "./ArchitectureView/utils";
+import type { ArchitectureNodeType, BackendCanvasView } from "@workspace/canvas";
 import { useSchemaAutoLayout } from "./hooks/useAutoLayout";
 
 interface NodePaletteSidebarProps {
@@ -49,7 +49,7 @@ interface NodePaletteSidebarProps {
 }
 
 export function NodePaletteSidebar({
-  view = "graph",
+  view = "architecture",
   isOpen: propIsOpen,
   onToggle: propOnToggle,
 }: NodePaletteSidebarProps) {
@@ -67,12 +67,12 @@ export function NodePaletteSidebar({
 
   const { getCenterPosition } = useCanvasCenterPosition(isOpen);
 
-  const handleAddGraphNode = (type: GraphNodeType, label: string) => {
+  const handleAddArchitectureNode = (type: ArchitectureNodeType, label: string) => {
     const isContainer = type === "webAppGroup";
     const width = isContainer ? 560 : 220;
     const height = isContainer ? 380 : 100;
     const { x, y } = getCenterPosition(width, height);
-    const data = createGraphNodeData(type, label, nodes);
+    const data = createArchitectureNodeData(type, label, nodes);
 
     addNode({
       id: crypto.randomUUID(),
@@ -169,7 +169,7 @@ export function NodePaletteSidebar({
                 variant="outline"
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() => handleAddGraphNode("webApp", "")}
+                onClick={() => handleAddArchitectureNode("webApp", "")}
               >
                 <Globe className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
                 Web App
@@ -178,7 +178,7 @@ export function NodePaletteSidebar({
                 variant="outline"
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() => handleAddGraphNode("webPage", "")}
+                onClick={() => handleAddArchitectureNode("webPage", "")}
               >
                 <Globe className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
                 Web Page
@@ -187,7 +187,7 @@ export function NodePaletteSidebar({
                 variant="outline"
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() => handleAddGraphNode("page_ref", "")}
+                onClick={() => handleAddArchitectureNode("page_ref", "")}
               >
                 <Compass className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
                 Page Ref
@@ -196,7 +196,7 @@ export function NodePaletteSidebar({
                 variant="outline"
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() => handleAddGraphNode("auth", "")}
+                onClick={() => handleAddArchitectureNode("auth", "")}
               >
                 <ShieldCheck className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
                 Auth Node
@@ -206,7 +206,7 @@ export function NodePaletteSidebar({
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
                 onClick={() =>
-                  handleAddGraphNode("hook", "")
+                  handleAddArchitectureNode("hook", "")
                 }
               >
                 <Anchor className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
@@ -217,7 +217,7 @@ export function NodePaletteSidebar({
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
                 onClick={() =>
-                  handleAddGraphNode("state_store", "")
+                  handleAddArchitectureNode("state_store", "")
                 }
               >
                 <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
@@ -228,7 +228,7 @@ export function NodePaletteSidebar({
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
                 onClick={() =>
-                  handleAddGraphNode("browser_storage", "")
+                  handleAddArchitectureNode("browser_storage", "")
                 }
               >
                 <HardDrive className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
@@ -246,7 +246,7 @@ export function NodePaletteSidebar({
                 variant="outline"
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-                onClick={() => handleAddGraphNode("service", "")}
+                onClick={() => handleAddArchitectureNode("service", "")}
               >
                 <Server className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
                 Service
@@ -267,7 +267,7 @@ export function NodePaletteSidebar({
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
                 onClick={() =>
-                  handleAddGraphNode("transformer", "")
+                  handleAddArchitectureNode("transformer", "")
                 }
               >
                 <Shuffle className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
@@ -278,7 +278,7 @@ export function NodePaletteSidebar({
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
                 onClick={() =>
-                  handleAddGraphNode("transformer_ref", "")
+                  handleAddArchitectureNode("transformer_ref", "")
                 }
               >
                 <Shuffle className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
@@ -295,7 +295,7 @@ export function NodePaletteSidebar({
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
               onClick={() =>
-                handleAddGraphNode("types", "")
+                handleAddArchitectureNode("types", "")
               }
             >
               <Braces className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
@@ -310,7 +310,7 @@ export function NodePaletteSidebar({
               variant="outline"
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-              onClick={() => handleAddGraphNode("kafka", "")}
+              onClick={() => handleAddArchitectureNode("kafka", "")}
             >
               <Waves className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
               Kafka
@@ -319,7 +319,7 @@ export function NodePaletteSidebar({
               variant="outline"
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-              onClick={() => handleAddGraphNode("websocket", "")}
+              onClick={() => handleAddArchitectureNode("websocket", "")}
             >
               <Radio className="w-3.5 h-3.5 mr-2 text-cyan-500 shrink-0" />
               WebSocket
@@ -328,7 +328,7 @@ export function NodePaletteSidebar({
               variant="outline"
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-              onClick={() => handleAddGraphNode("webrtc", "")}
+              onClick={() => handleAddArchitectureNode("webrtc", "")}
             >
               <Video className="w-3.5 h-3.5 mr-2 text-teal-500 shrink-0" />
               WebRTC
@@ -339,7 +339,7 @@ export function NodePaletteSidebar({
                 size="sm"
                 className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
                 onClick={() =>
-                  handleAddGraphNode("redis-streams", "")
+                  handleAddArchitectureNode("redis-streams", "")
                 }
               >
                 <Waves className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
@@ -355,7 +355,7 @@ export function NodePaletteSidebar({
               variant="outline"
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-              onClick={() => handleAddGraphNode("email", "")}
+              onClick={() => handleAddArchitectureNode("email", "")}
             >
               <Mail className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
               Email
@@ -369,7 +369,7 @@ export function NodePaletteSidebar({
               variant="outline"
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-              onClick={() => handleAddGraphNode("payments", "")}
+              onClick={() => handleAddArchitectureNode("payments", "")}
             >
               <CreditCard className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
               Payment
@@ -383,7 +383,7 @@ export function NodePaletteSidebar({
               variant="outline"
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-              onClick={() => handleAddGraphNode("db_ref", "")}
+              onClick={() => handleAddArchitectureNode("db_ref", "")}
             >
               <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
               Database
@@ -392,7 +392,7 @@ export function NodePaletteSidebar({
               variant="outline"
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-              onClick={() => handleAddGraphNode("redis-cache", "")}
+              onClick={() => handleAddArchitectureNode("redis-cache", "")}
             >
               <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
               Redis Cache
@@ -402,7 +402,7 @@ export function NodePaletteSidebar({
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
               onClick={() =>
-                handleAddGraphNode("storage", "")
+                handleAddArchitectureNode("storage", "")
               }
             >
               <HardDrive className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
@@ -413,7 +413,7 @@ export function NodePaletteSidebar({
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
               onClick={() =>
-                handleAddGraphNode("storage_operation_ref", "")
+                handleAddArchitectureNode("storage_operation_ref", "")
               }
             >
               <HardDrive className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
@@ -424,7 +424,7 @@ export function NodePaletteSidebar({
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
               onClick={() =>
-                handleAddGraphNode("vector_db_ref", "")
+                handleAddArchitectureNode("vector_db_ref", "")
               }
             >
               <Database className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
@@ -439,7 +439,7 @@ export function NodePaletteSidebar({
               variant="outline"
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
-              onClick={() => handleAddGraphNode("external", "")}
+              onClick={() => handleAddArchitectureNode("external", "")}
             >
               <Globe className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
               External API
@@ -454,7 +454,7 @@ export function NodePaletteSidebar({
               size="sm"
               className="bg-sidebar-accent/50 hover:bg-sidebar-accent border-sidebar-border/60 text-sidebar-foreground text-xs justify-start h-8 shrink-0 w-full"
               onClick={() =>
-                handleAddGraphNode("langgraph", "")
+                handleAddArchitectureNode("langgraph", "")
               }
             >
               <Network className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />

@@ -1,5 +1,9 @@
 import React, { useState, useMemo, useCallback } from "react";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+  selectCanvasNodeById,
+} from "@/lib/stores/backendCanvasStore";
 import { DbOperationFunction } from "@workspace/canvas/types";
 import {
   generateDefaultDbOperationsForEngine,
@@ -35,7 +39,7 @@ const EntityFunctionsConfigContent: React.FC<{
   nodeId: string;
 }> = ({ node, nodeId }) => {
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
-  const allNodes = useBackendCanvasStore((s) => s.nodes);
+  const allNodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const edges = useBackendCanvasStore((s) => s.edges);
 
   // Selected operation ID for detail editing view
@@ -409,7 +413,7 @@ export const EntityFunctionsConfig: React.FC<EntityFunctionsConfigProps> = ({
   nodeId,
 }) => {
   const node = useBackendCanvasStore((s) =>
-    s.nodes.find((n) => n.id === nodeId),
+    selectCanvasNodeById(s, nodeId),
   );
 
   if (!node || (node.type !== "entity" && node.type !== "redis_schema")) {

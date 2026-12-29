@@ -5,7 +5,10 @@ import type { Id } from "@workspace/backend/_generated/dataModel";
 import { Resizable } from "re-resizable";
 import { ChevronLeft, Sparkles } from "lucide-react";
 import { useSidebarStore } from "@/lib/stores/sidebarStore";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  useBackendCanvasStore,
+  getCombinedCanvasNodes,
+} from "@/lib/stores/backendCanvasStore";
 import {
   AiPanelProps,
   useProjectChats,
@@ -19,7 +22,7 @@ export function AiPanel({ projectId, isOpen, onClose, setView }: AiPanelProps) {
   const aiPanelWidth = useSidebarStore((s) => s.aiPanelWidth);
   const setAiPanelWidth = useSidebarStore((s) => s.setAiPanelWidth);
   const setAiPanelOpen = useSidebarStore((s) => s.setAiPanelOpen);
-  const nodes = useBackendCanvasStore((s) => s.nodes);
+  const nodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const edges = useBackendCanvasStore((s) => s.edges);
   const canvasView = useBackendCanvasStore((s) => s.canvasView);
   const [isResizing, setIsResizing] = useState(false);

@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { Label } from "@workspace/ui/components/label";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
-import { LocalInput, LocalTextarea } from "../../backend-nodes/graph-nodes/shared";
+import { LocalInput, LocalTextarea } from "../../backend-nodes/architecture-nodes/shared";
 import {
   Select,
   SelectContent,

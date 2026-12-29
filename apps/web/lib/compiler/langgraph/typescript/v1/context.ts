@@ -5,7 +5,7 @@ import type {
   StepNodeData,
   MemoryNodeData,
   MiddlewareNodeData,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/types";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/types";
 import {
   LANGGRAPH_CANVAS_NODE_LLM,
   LANGGRAPH_CANVAS_NODE_TOOL,
@@ -24,7 +24,7 @@ import {
   HANDLE_MEMORY_IN,
   MIDDLEWARE_TYPE_HUMAN_IN_THE_LOOP,
   LANGGRAPH_CANVAS_NODE_OUTPUT,
-} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/graph-nodes/langgraph/langgraph-canvas/constants";
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 import type {
   CompileLangGraphInput,
   CompileContext,

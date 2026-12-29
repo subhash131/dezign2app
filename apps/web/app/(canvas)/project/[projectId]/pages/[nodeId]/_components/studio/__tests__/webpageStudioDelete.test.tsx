@@ -92,7 +92,7 @@ describe("WebpageStudioWorkspace Delete key handling", () => {
 
     fireEvent.keyDown(window, { key: "Delete" });
 
-    // Studio UI edits persist strictly to webpage_studio_documents / webpage_studio_nodes, never canvas_backend_nodes
+    // Studio UI edits persist strictly to webpage_studio_documents / webpage_studio_nodes, never canvas_architecture_nodes
     expect(mockUpdateNode).not.toHaveBeenCalled();
     expect(mockUpsertStudioDocument).toHaveBeenCalledTimes(1);
     const payload = mockUpsertStudioDocument.mock.calls[0]![0];
