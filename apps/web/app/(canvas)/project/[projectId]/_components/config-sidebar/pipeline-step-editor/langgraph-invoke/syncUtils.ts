@@ -119,6 +119,7 @@ export function syncAgentInputChannelsToStore({
         : transitionHint
           ? { transition: transitionHint }
           : {}),
+      ...(prev?.reducerAction ? { reducerAction: prev.reducerAction } : {}),
       ...(prev?.transformerRef ? { transformerRef: prev.transformerRef } : {}),
     });
   };
@@ -247,6 +248,7 @@ export function syncAgentInputChannelsToStore({
         chA.required === chB.required &&
         chA.stateChannelKey === chB.stateChannelKey &&
         chA.transition === chB.transition &&
+        chA.reducerAction === chB.reducerAction &&
         chA.transformerRef === chB.transformerRef
       );
     });

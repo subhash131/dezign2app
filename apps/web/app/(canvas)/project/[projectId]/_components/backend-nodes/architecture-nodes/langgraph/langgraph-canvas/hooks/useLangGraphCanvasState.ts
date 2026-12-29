@@ -105,6 +105,7 @@ function mergeStepParamsIntoInputChannels(
           : p.transitionHint
             ? { transition: p.transitionHint }
             : {}),
+        ...(existing.reducerAction ? { reducerAction: existing.reducerAction } : {}),
       };
     }
 
@@ -134,6 +135,7 @@ function mergeStepParamsIntoInputChannels(
         c.source === n.source &&
         c.stateChannelKey === n.stateChannelKey &&
         c.transition === n.transition &&
+        c.reducerAction === n.reducerAction &&
         c.transformerRef === n.transformerRef
       );
     })

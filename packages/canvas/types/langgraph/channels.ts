@@ -101,6 +101,8 @@ export type LangGraphInputChannel = {
   stateChannelKey?: string;
   /** Transition mode to transform raw input value before updating state channel */
   transition?: LangGraphInputTransition;
+  /** Reducer action to dispatch on the target state variable's reducer (e.g. 'default', 'append', 'increment', 'replace') */
+  reducerAction?: string;
   /** ID or function name of a TransformerNode if transition === "transformer" */
   transformerRef?: string;
 };

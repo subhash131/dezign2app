@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Key,
   Lock,
+  Zap,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { LocalInput } from "../../../../common";
@@ -22,10 +23,18 @@ import {
 import {
   type LangGraphInputChannel,
   type LangGraphStateChannel,
+  type LangGraphCustomReducer,
   type StartNodeConnectedCaller,
   type StartNodeSuggestedParam,
+  type CustomTypeItem,
   resolveInputTransition,
 } from "@workspace/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import {
+  resolveChannelReducerInfo,
+  isValuelessAction,
+  collectLangGraphAvailableTypes,
+} from "./state-inspector/constants";
 import { cn } from "@workspace/ui/lib/utils";
 
 type InputChannelType = LangGraphInputChannel["type"];
@@ -56,6 +65,7 @@ interface InputsTabContentProps {
   suggestedParams?: StartNodeSuggestedParam[];
   connectedCallers?: StartNodeConnectedCaller[];
   stateChannels?: LangGraphStateChannel[];
+  customReducers?: LangGraphCustomReducer[];
   availableTransformers?: Array<{ id: string; name: string }>;
   onRefreshInputs?: () => void;
 }
@@ -128,81 +138,148 @@ function ReadonlyIncomingFieldRow({
   idx,
   suggestion,
   stateChannels = [],
+  customReducers = [],
+  availableCustomTypes = [],
   onChange,
 }: {
   input: LangGraphInputChannel;
   idx: number;
   suggestion?: StartNodeSuggestedParam;
   stateChannels?: LangGraphStateChannel[];
+  customReducers?: LangGraphCustomReducer[];
+  availableCustomTypes?: CustomTypeItem[];
   onChange: (idx: number, changes: Partial<LangGraphInputChannel>) => void;
 }) {
   const validStateChannels = stateChannels.filter((sc) => Boolean(sc.key?.trim()));
   const targetChannel = validStateChannels.find(
     (sc) => sc.key === input.stateChannelKey,
   );
+  const reducerInfo = resolveChannelReducerInfo(
+    targetChannel,
+    customReducers,
+    availableCustomTypes,
+  );
+  const selectedAction = input.reducerAction || "default";
   const roleDisplay = resolveRoleDisplay(input, suggestion, targetChannel);
   const fieldName = suggestion?.sourceAccessor || input.key || "unnamed";
 
   return (
-    <div className="flex items-center gap-2 p-2.5 rounded-xl border bg-card/50 text-xs">
-      {/* Uneditable Incoming Field */}
-      <div
-        className="flex items-center gap-1.5 min-w-0 flex-1 bg-muted/40 border border-border/50 rounded-lg px-2.5 py-1.5"
-        title={`Incoming field from API (${fieldName}) — configured in Pipeline Step Editor`}
-      >
-        <Lock className="w-3 h-3 text-muted-foreground/60 shrink-0" />
-        <span
-          className={cn(
-            "text-[8px] font-mono font-bold px-1 py-0.5 rounded border shrink-0 uppercase",
-            TYPE_COLORS[input.type],
-          )}
+    <div className="flex flex-col gap-2 p-2.5 rounded-xl border bg-card/50 text-xs">
+      <div className="flex items-center gap-2">
+        {/* Uneditable Incoming Field */}
+        <div
+          className="flex items-center gap-1.5 min-w-0 flex-1 bg-muted/40 border border-border/50 rounded-lg px-2.5 py-1.5"
+          title={`Incoming field from API (${fieldName}) — configured in Pipeline Step Editor`}
         >
-          {input.type.slice(0, 3)}
-        </span>
-        <span className="font-mono font-semibold text-foreground truncate select-text">
-          {fieldName}
-          {input.required && <span className="text-rose-400 ml-0.5">*</span>}
-        </span>
-        {roleDisplay && (
+          <Lock className="w-3 h-3 text-muted-foreground/60 shrink-0" />
           <span
             className={cn(
-              "text-[8.5px] font-mono px-1.5 py-0.2 rounded border shrink-0 ml-auto",
-              roleDisplay.badgeClass,
+              "text-[8px] font-mono font-bold px-1 py-0.5 rounded border shrink-0 uppercase",
+              TYPE_COLORS[input.type],
             )}
           >
-            {roleDisplay.label}
+            {input.type.slice(0, 3)}
           </span>
-        )}
+          <span className="font-mono font-semibold text-foreground truncate select-text">
+            {fieldName}
+            {input.required && <span className="text-rose-400 ml-0.5">*</span>}
+          </span>
+          {roleDisplay && (
+            <span
+              className={cn(
+                "text-[8.5px] font-mono px-1.5 py-0.2 rounded border shrink-0 ml-auto",
+                roleDisplay.badgeClass,
+              )}
+            >
+              {roleDisplay.label}
+            </span>
+          )}
+        </div>
+
+        <ArrowRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+
+        {/* Select State Variable */}
+        <Select
+          value={input.stateChannelKey || "__none__"}
+          onValueChange={(v) =>
+            onChange(idx, {
+              stateChannelKey: v === "__none__" ? undefined : v,
+              reducerAction: undefined,
+            })
+          }
+        >
+          <SelectTrigger className="h-8 w-[170px] text-xs bg-blue-500/10 border-blue-500/25 text-blue-300 font-mono font-semibold shrink-0">
+            <SelectValue placeholder="Select state..." />
+          </SelectTrigger>
+          <SelectContent className="font-mono text-xs">
+            <SelectItem value="__none__" className="text-xs text-muted-foreground">
+              — unmapped —
+            </SelectItem>
+            {validStateChannels.map((sc) => (
+              <SelectItem key={sc.key} value={sc.key} className="text-xs font-mono">
+                state.{sc.key}
+                <span className="ml-1 text-[9px] text-muted-foreground opacity-70">
+                  ({sc.type})
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
-      <ArrowRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+      {reducerInfo && (
+        <div className="flex items-center justify-between gap-2 pl-2 pt-1.5 border-t border-border/30">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[10px] text-muted-foreground shrink-0">
+              Reducer:
+            </span>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border truncate",
+                reducerInfo.isCustom
+                  ? "border-violet-500/35 bg-violet-500/10 text-violet-300"
+                  : "border-emerald-500/30 bg-emerald-500/5 text-emerald-300",
+              )}
+            >
+              <Zap className="w-2.5 h-2.5 shrink-0" />
+              {reducerInfo.reducerName}
+            </span>
+          </div>
 
-      {/* Select State Variable */}
-      <Select
-        value={input.stateChannelKey || "__none__"}
-        onValueChange={(v) =>
-          onChange(idx, {
-            stateChannelKey: v === "__none__" ? undefined : v,
-          })
-        }
-      >
-        <SelectTrigger className="h-8 w-[170px] text-xs bg-blue-500/10 border-blue-500/25 text-blue-300 font-mono font-semibold shrink-0">
-          <SelectValue placeholder="Select state..." />
-        </SelectTrigger>
-        <SelectContent className="font-mono text-xs">
-          <SelectItem value="__none__" className="text-xs text-muted-foreground">
-            — unmapped —
-          </SelectItem>
-          {validStateChannels.map((sc) => (
-            <SelectItem key={sc.key} value={sc.key} className="text-xs font-mono">
-              state.{sc.key}
-              <span className="ml-1 text-[9px] text-muted-foreground opacity-70">
-                ({sc.type})
-              </span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+          <Select
+            value={selectedAction}
+            onValueChange={(v) =>
+              onChange(idx, {
+                reducerAction: v === "default" ? undefined : v,
+              })
+            }
+          >
+            <SelectTrigger
+              className={cn(
+                "h-7 w-[170px] text-[11px] font-mono shrink-0",
+                selectedAction !== "default"
+                  ? isValuelessAction(selectedAction)
+                    ? "bg-amber-500/10 border-amber-500/30 text-amber-300 font-semibold"
+                    : "bg-violet-500/10 border-violet-500/30 text-violet-300 font-semibold"
+                  : "bg-background border-border/70 text-muted-foreground",
+              )}
+            >
+              <SelectValue placeholder="Select action..." />
+            </SelectTrigger>
+            <SelectContent className="font-mono text-xs">
+              {reducerInfo.actions.map((act) => (
+                <SelectItem
+                  key={act.action}
+                  value={act.action}
+                  className="text-xs font-mono"
+                >
+                  ⚡ {act.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
     </div>
   );
 }
@@ -212,77 +289,147 @@ function CustomChannelRow({
   input,
   idx,
   stateChannels = [],
+  customReducers = [],
+  availableCustomTypes = [],
   onChange,
   onDelete,
 }: {
   input: LangGraphInputChannel;
   idx: number;
   stateChannels?: LangGraphStateChannel[];
+  customReducers?: LangGraphCustomReducer[];
+  availableCustomTypes?: CustomTypeItem[];
   onChange: (idx: number, changes: Partial<LangGraphInputChannel>) => void;
   onDelete: (idx: number) => void;
 }) {
   const validStateChannels = stateChannels.filter((sc) => Boolean(sc.key?.trim()));
+  const targetChannel = validStateChannels.find(
+    (sc) => sc.key === input.stateChannelKey,
+  );
+  const reducerInfo = resolveChannelReducerInfo(
+    targetChannel,
+    customReducers,
+    availableCustomTypes,
+  );
+  const selectedAction = input.reducerAction || "default";
 
   return (
-    <div className="flex items-center gap-2 p-2.5 rounded-xl border bg-card/50 text-xs">
-      <LocalInput
-        className="h-7 text-xs font-mono font-medium bg-background flex-1 min-w-0"
-        value={input.key}
-        onChange={(e) => onChange(idx, { key: e.target.value })}
-        placeholder="field_key"
-      />
-      <Select
-        value={input.type}
-        onValueChange={(v) => {
-          if (isInputChannelType(v)) {
-            onChange(idx, { type: v });
+    <div className="flex flex-col gap-2 p-2.5 rounded-xl border bg-card/50 text-xs">
+      <div className="flex items-center gap-2">
+        <LocalInput
+          className="h-7 text-xs font-mono font-medium bg-background flex-1 min-w-0"
+          value={input.key}
+          onChange={(e) => onChange(idx, { key: e.target.value })}
+          placeholder="field_key"
+        />
+        <Select
+          value={input.type}
+          onValueChange={(v) => {
+            if (isInputChannelType(v)) {
+              onChange(idx, { type: v });
+            }
+          }}
+        >
+          <SelectTrigger className="h-7 text-xs w-24 bg-background font-mono shrink-0">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {INPUT_CHANNEL_TYPES.map((t) => (
+              <SelectItem key={t} value={t} className="text-xs font-mono">
+                {t}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <ArrowRight className="w-3 h-3 text-muted-foreground shrink-0" />
+        <Select
+          value={input.stateChannelKey || "__none__"}
+          onValueChange={(v) =>
+            onChange(idx, {
+              stateChannelKey: v === "__none__" ? undefined : v,
+              reducerAction: undefined,
+            })
           }
-        }}
-      >
-        <SelectTrigger className="h-7 text-xs w-24 bg-background font-mono shrink-0">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {INPUT_CHANNEL_TYPES.map((t) => (
-            <SelectItem key={t} value={t} className="text-xs font-mono">
-              {t}
+        >
+          <SelectTrigger className="h-7 w-[140px] text-xs bg-blue-500/10 border-blue-500/25 text-blue-300 font-mono shrink-0">
+            <SelectValue placeholder="Select state..." />
+          </SelectTrigger>
+          <SelectContent className="font-mono text-xs">
+            <SelectItem value="__none__" className="text-xs text-muted-foreground">
+              — unmapped —
             </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <ArrowRight className="w-3 h-3 text-muted-foreground shrink-0" />
-      <Select
-        value={input.stateChannelKey || "__none__"}
-        onValueChange={(v) =>
-          onChange(idx, {
-            stateChannelKey: v === "__none__" ? undefined : v,
-          })
-        }
-      >
-        <SelectTrigger className="h-7 w-[140px] text-xs bg-blue-500/10 border-blue-500/25 text-blue-300 font-mono shrink-0">
-          <SelectValue placeholder="Select state..." />
-        </SelectTrigger>
-        <SelectContent className="font-mono text-xs">
-          <SelectItem value="__none__" className="text-xs text-muted-foreground">
-            — unmapped —
-          </SelectItem>
-          {validStateChannels.map((sc) => (
-            <SelectItem key={sc.key} value={sc.key} className="text-xs font-mono">
-              state.{sc.key}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0"
-        onClick={() => onDelete(idx)}
-        title="Delete custom variable"
-      >
-        <Trash className="w-3.5 h-3.5" />
-      </Button>
+            {validStateChannels.map((sc) => (
+              <SelectItem key={sc.key} value={sc.key} className="text-xs font-mono">
+                state.{sc.key}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0"
+          onClick={() => onDelete(idx)}
+          title="Delete custom variable"
+        >
+          <Trash className="w-3.5 h-3.5" />
+        </Button>
+      </div>
+
+      {reducerInfo && (
+        <div className="flex items-center justify-between gap-2 pl-2 pt-1.5 border-t border-border/30">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[10px] text-muted-foreground shrink-0">
+              Reducer:
+            </span>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border truncate",
+                reducerInfo.isCustom
+                  ? "border-violet-500/35 bg-violet-500/10 text-violet-300"
+                  : "border-emerald-500/30 bg-emerald-500/5 text-emerald-300",
+              )}
+            >
+              <Zap className="w-2.5 h-2.5 shrink-0" />
+              {reducerInfo.reducerName}
+            </span>
+          </div>
+
+          <Select
+            value={selectedAction}
+            onValueChange={(v) =>
+              onChange(idx, {
+                reducerAction: v === "default" ? undefined : v,
+              })
+            }
+          >
+            <SelectTrigger
+              className={cn(
+                "h-7 w-[170px] text-[11px] font-mono shrink-0",
+                selectedAction !== "default"
+                  ? isValuelessAction(selectedAction)
+                    ? "bg-amber-500/10 border-amber-500/30 text-amber-300 font-semibold"
+                    : "bg-violet-500/10 border-violet-500/30 text-violet-300 font-semibold"
+                  : "bg-background border-border/70 text-muted-foreground",
+              )}
+            >
+              <SelectValue placeholder="Select action..." />
+            </SelectTrigger>
+            <SelectContent className="font-mono text-xs">
+              {reducerInfo.actions.map((act) => (
+                <SelectItem
+                  key={act.action}
+                  value={act.action}
+                  className="text-xs font-mono"
+                >
+                  ⚡ {act.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
     </div>
   );
 }
@@ -293,8 +440,14 @@ export function InputsTabContent({
   suggestedParams = [],
   connectedCallers = [],
   stateChannels = [],
+  customReducers = [],
   onRefreshInputs,
 }: InputsTabContentProps) {
+  const backendNodes = useBackendCanvasStore((s) => s.nodes);
+  const availableCustomTypes = useMemo(
+    () => collectLangGraphAvailableTypes([], backendNodes),
+    [backendNodes],
+  );
   const [selectedCallerId, setSelectedCallerId] = useState<string>(
     () => connectedCallers[0]?.id || "__all__",
   );
@@ -575,6 +728,8 @@ export function InputsTabContent({
               idx={globalIdx(ch)}
               suggestion={suggestionByKey.get(ch.key)}
               stateChannels={stateChannels}
+              customReducers={customReducers}
+              availableCustomTypes={availableCustomTypes}
               onChange={handleChange}
             />
           ) : (
@@ -583,6 +738,8 @@ export function InputsTabContent({
               input={ch}
               idx={globalIdx(ch)}
               stateChannels={stateChannels}
+              customReducers={customReducers}
+              availableCustomTypes={availableCustomTypes}
               onChange={handleChange}
               onDelete={handleDelete}
             />
@@ -639,6 +796,8 @@ export function InputsTabContent({
             input={ch}
             idx={globalIdx(ch)}
             stateChannels={stateChannels}
+            customReducers={customReducers}
+            availableCustomTypes={availableCustomTypes}
             onChange={handleChange}
             onDelete={handleDelete}
           />

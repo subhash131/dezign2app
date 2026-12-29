@@ -16,15 +16,14 @@ import {
   BUILT_IN_REDUCERS,
   getSuggestedReducerCodeForChannelType,
   getChannelReducerName,
+  collectLangGraphAvailableTypes,
+  resolveChannelTypeSchema,
 } from "../constants";
 import {
   isLangGraphChannelType,
-  isTypesNode,
-  isTypesRefNode,
   type LangGraphCanvasNode,
-  type LangGraphTypesNode,
-  type CustomTypeItem,
 } from "@workspace/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { ChannelReducerConfig } from "./ChannelReducerConfig";
 import type { LangGraphStateChannel, LangGraphCustomReducer } from "@/types/canvas";
 
@@ -68,30 +67,15 @@ export function StateChannelItem({
 
   const { getNodes } = useReactFlow<LangGraphCanvasNode>();
   const allNodes = getNodes();
-  const availableCustomTypes = useMemo(() => {
-    const types: CustomTypeItem[] = [];
-    allNodes.forEach((n) => {
-      if (isTypesNode(n) && n.data.types) {
-        n.data.types.forEach((t) => {
-          if (t && t.name && !types.some((existing) => existing.id === t.id)) {
-            types.push(t);
-          }
-        });
-      } else if (isTypesRefNode(n) && n.data.typesRef) {
-        const master = allNodes.find(
-          (m): m is LangGraphTypesNode => isTypesNode(m) && m.id === n.data.typesRef,
-        );
-        if (master?.data.types) {
-          master.data.types.forEach((t) => {
-            if (t && t.name && !types.some((existing) => existing.id === t.id)) {
-              types.push(t);
-            }
-          });
-        }
-      }
-    });
-    return types;
-  }, [allNodes]);
+  const backendNodes = useBackendCanvasStore((s) => s.nodes);
+  const availableCustomTypes = useMemo(
+    () => collectLangGraphAvailableTypes(allNodes, backendNodes),
+    [allNodes, backendNodes],
+  );
+  const activeChannelSchema = useMemo(
+    () => resolveChannelTypeSchema(ch, availableCustomTypes),
+    [ch, availableCustomTypes],
+  );
 
   const initialValueString = useMemo(() => {
     if (isBuiltin || ch.key === "messages" || ch.type === "messages") {
@@ -374,12 +358,18 @@ export function StateChannelItem({
               )}
             </SelectContent>
           </Select>
-          {ch.customTypeName && (
+          {(ch.customTypeName || activeChannelSchema?.name) && (
             <Badge
               variant="secondary"
               className="text-[9px] h-5 px-1.5 font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shrink-0"
+              title={
+                activeChannelSchema?.packageSource
+                  ? `From ${activeChannelSchema.packageSource}`
+                  : undefined
+              }
             >
-              {ch.customTypeName}
+              {ch.customTypeName || activeChannelSchema?.name}
+              {ch.type === "messages" ? "[]" : ""}
             </Badge>
           )}
         </div>
@@ -473,15 +463,10 @@ export function StateChannelItem({
           <div className="animate-in fade-in-50 slide-in-from-top-1 duration-150 pt-1">
             <ChannelReducerConfig
               channel={
-                ch.customTypeId || ch.customTypeName
+                activeChannelSchema
                   ? {
                       ...ch,
-                      customTypeSchema:
-                        availableCustomTypes.find(
-                          (t) =>
-                            t.id === ch.customTypeId ||
-                            t.name === ch.customTypeName,
-                        ) || ch.customTypeSchema,
+                      customTypeSchema: activeChannelSchema,
                     }
                   : ch
               }

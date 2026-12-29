@@ -184,6 +184,7 @@ describe("LangGraphCanvasStartNode", () => {
     fireEvent.click(stateOptions[stateOptions.length - 1]!);
     expect(onUpdateInputChannel).toHaveBeenCalledWith(2, {
       stateChannelKey: "message",
+      reducerAction: undefined,
     });
   });
 
@@ -448,5 +449,83 @@ describe("LangGraphCanvasStartNode", () => {
     expect(screen.queryByText("Authorization")).not.toBeInTheDocument();
     expect(screen.queryByText("id")).not.toBeInTheDocument();
     expect(screen.queryByText("thread_id")).not.toBeInTheDocument();
+  });
+
+  it("displays target state reducer and lets user select a reducer action", () => {
+    const onUpdateInputChannel = vi.fn();
+    const inputChannels: LangGraphInputChannel[] = [
+      {
+        id: "inp-1",
+        key: "delta",
+        type: "number",
+        source: "request",
+        stateChannelKey: "count",
+      },
+    ];
+    const customStateChannels: LangGraphStateChannel[] = [
+      { key: "messages", type: "messages", reducer: "add_messages" },
+      { key: "count", type: "number", reducer: "counterReducer" },
+    ];
+
+    const mockNode = createMockStartNode({
+      label: "START",
+      inputChannels,
+      stateChannels: customStateChannels,
+      customReducers: [
+        {
+          id: "cr-1",
+          name: "counterReducer",
+          code: `(prev, next) => { if (next?.action === "increment") return (prev || 0) + (next.value ?? 1); if (next?.action === "reset") return 0; return next; }`,
+        },
+      ],
+      onUpdateInputChannel,
+    });
+
+    render(<LangGraphCanvasStartNode {...mockNode} />);
+
+    expect(screen.getByText("counterReducer")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("select-item-increment"));
+    expect(onUpdateInputChannel).toHaveBeenCalledWith(0, {
+      reducerAction: "increment",
+    });
+
+    fireEvent.click(screen.getByTestId("select-item-default"));
+    expect(onUpdateInputChannel).toHaveBeenCalledWith(0, {
+      reducerAction: undefined,
+    });
+  });
+
+  it("exposes append action for default messages channel with BaseMessage schema", () => {
+    const onUpdateInputChannel = vi.fn();
+    const mockNode = createMockStartNode({
+      label: "START",
+      inputChannels: [
+        {
+          id: "inp-msg",
+          key: "message",
+          type: "string",
+          source: "request",
+          stateChannelKey: "messages",
+        },
+      ],
+      stateChannels: [
+        {
+          key: "messages",
+          type: "messages",
+          reducer: "add_messages",
+          customTypeId: "type_langgraph_base_message",
+          customTypeName: "BaseMessage",
+        },
+      ],
+      onUpdateInputChannel,
+    });
+
+    render(<LangGraphCanvasStartNode {...mockNode} />);
+
+    expect(screen.getByText("add_messages")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("select-item-append"));
+    expect(onUpdateInputChannel).toHaveBeenCalledWith(0, {
+      reducerAction: "append",
+    });
   });
 });

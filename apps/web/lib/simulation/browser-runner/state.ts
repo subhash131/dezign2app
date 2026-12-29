@@ -158,6 +158,73 @@ export function executeBrowserBuiltInAction(
   return val;
 }
 
+/**
+ * Applies a reducer (custom reducer code or built-in reducer + action) for a state channel.
+ */
+export function reduceBrowserStateChannelValue(params: {
+  targetChannel?: LangGraphStateChannel;
+  customReducerCode?: string;
+  action?: string;
+  prevVal: unknown;
+  val: unknown;
+  state: Record<string, unknown>;
+  fallbackReducer?: string;
+}): unknown {
+  const {
+    targetChannel,
+    customReducerCode,
+    action,
+    prevVal,
+    val,
+    state,
+    fallbackReducer = "replace",
+  } = params;
+  const channelReducer = targetChannel?.reducer || fallbackReducer;
+  const effectiveCode = customReducerCode || targetChannel?.customReducerCode;
+
+  const actionPayload =
+    action && action !== "default"
+      ? val !== undefined
+        ? { action, value: val }
+        : { action }
+      : val;
+
+  if (effectiveCode && effectiveCode.trim()) {
+    try {
+      const fn = new Function(
+        "prev",
+        "next",
+        "state",
+        `"use strict";
+        const customFn = (${effectiveCode});
+        if (typeof customFn === "function") {
+          return customFn(prev, next, state);
+        }
+        return customFn;`,
+      );
+      return fn(prevVal, actionPayload, state);
+    } catch {
+      return executeBrowserBuiltInAction(
+        action,
+        channelReducer,
+        targetChannel?.type,
+        prevVal,
+        val,
+        actionPayload,
+      );
+    }
+  }
+
+  return executeBrowserBuiltInAction(
+    action,
+    channelReducer,
+    targetChannel?.type,
+    prevVal,
+    val,
+    actionPayload,
+  );
+}
+
 export function applyAgentStateUpdates(params: {
   stateUpdates?: Array<{
     channelKey: string;

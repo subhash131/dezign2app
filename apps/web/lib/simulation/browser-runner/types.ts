@@ -3,6 +3,7 @@ import type {
   LangGraphCanvasEdge,
   LangGraphStateChannel,
   LangGraphInputChannel,
+  LangGraphCustomReducer,
   LangGraphMemoryConfig,
   LangGraphLLMNodeData,
   LangGraphAgentResponseFormatConfig,
@@ -17,6 +18,7 @@ export interface BrowserExecutionParams {
   edges: LangGraphCanvasEdge[];
   stateChannels: LangGraphStateChannel[];
   inputChannels: LangGraphInputChannel[];
+  customReducers?: LangGraphCustomReducer[];
   memoryConfig?: LangGraphMemoryConfig;
   inputValues: Record<string, unknown>;
   threadId: string;

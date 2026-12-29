@@ -66,4 +66,64 @@ describe("browserLangGraphRunner: Infinite Loop Guard", () => {
     // Should NOT falsely report END as reached
     expect(result.visitedNodes[result.visitedNodes.length - 1]).not.toBe("END");
   });
+
+  it("dispatches inputChannel reducerAction through state reducer on START", async () => {
+    const nodes: LangGraphCanvasNode[] = [
+      {
+        id: "START",
+        type: "start",
+        position: { x: 0, y: 0 },
+        data: { label: "START" },
+      },
+      {
+        id: "END",
+        type: "end",
+        position: { x: 200, y: 0 },
+        data: { label: "END" },
+      },
+    ];
+    const edges: LangGraphCanvasEdge[] = [
+      { id: "e1", source: "START", target: "END" },
+    ];
+    const stateChannels: LangGraphStateChannel[] = [
+      { key: "messages", type: "messages", reducer: "add_messages", defaultValue: [] },
+      {
+        key: "count",
+        type: "number",
+        reducer: "counterReducer",
+        defaultValue: 10,
+        customReducerCode: `(prev, next) => { if (next?.action === "increment") return (prev || 0) + (next.value ?? 1); return next; }`,
+      },
+      { key: "notes", type: "string", reducer: "replace", defaultValue: "stale" },
+    ];
+
+    const result = await executeBrowserLangGraph({
+      nodes,
+      edges,
+      stateChannels,
+      inputChannels: [
+        {
+          id: "inp-inc",
+          key: "stepAmount",
+          type: "number",
+          source: "request",
+          stateChannelKey: "count",
+          reducerAction: "increment",
+        },
+        {
+          id: "inp-clear",
+          key: "clearNotes",
+          type: "string",
+          source: "request",
+          stateChannelKey: "notes",
+          reducerAction: "reset",
+        },
+      ],
+      inputValues: { stepAmount: 5 },
+      threadId: "test-reducer-action-thread",
+    });
+
+    expect(result.finalState.count).toBe(15);
+    expect(result.finalState.notes).toBe("");
+  });
 });

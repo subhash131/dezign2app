@@ -391,6 +391,8 @@ export interface StartNodeData extends Record<string, unknown> {
   connectedCallers?: StartNodeConnectedCaller[];
   /** Available state channels for mapping dropdowns */
   stateChannels?: LangGraphStateChannel[];
+  /** Custom reducers defined in Global Graph State */
+  customReducers?: LangGraphCustomReducer[];
   /** Available transformer nodes for custom transition transformations */
   availableTransformers?: Array<{
     id: string;

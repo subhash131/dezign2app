@@ -22,6 +22,7 @@ import type {
   SimulationTestCase,
   StartNodeConnectedCaller,
   StartNodeSuggestedParam,
+  LangGraphCustomReducer,
 } from "@workspace/canvas";
 import type { ConnectedRouteInfo } from "../../../LangGraphNode";
 import type { SimulationTestCaseResult } from "@/lib/simulation/runtime";
@@ -30,6 +31,7 @@ export interface StartNodeInspectorProps {
   inputChannels: LangGraphInputChannel[];
   setInputChannels: React.Dispatch<React.SetStateAction<LangGraphInputChannel[]>>;
   stateChannels: LangGraphStateChannel[];
+  customReducers?: LangGraphCustomReducer[];
   suggestedParams?: StartNodeSuggestedParam[];
   connectedCallers?: StartNodeConnectedCaller[];
   nodes?: LangGraphCanvasNode[];
@@ -57,6 +59,7 @@ export function StartNodeInspector({
   inputChannels,
   setInputChannels,
   stateChannels,
+  customReducers,
   suggestedParams,
   connectedCallers,
   nodes = [],
@@ -149,6 +152,7 @@ export function StartNodeInspector({
             suggestedParams={suggestedParams}
             connectedCallers={connectedCallers}
             stateChannels={stateChannels}
+            customReducers={customReducers}
             availableTransformers={availableTransformers}
             onRefreshInputs={onRefreshInputs}
           />

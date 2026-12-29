@@ -19,11 +19,14 @@ import {
   type StartNode,
   type LangGraphInputChannel,
   type LangGraphStateChannel,
+  type LangGraphCustomReducer,
   type StartNodeSuggestedParam,
+  type CustomTypeItem,
   resolveInputTransition,
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
 } from "@workspace/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Button } from "@workspace/ui/components/button";
 import { LocalInput } from "../../../common";
 import {
@@ -39,6 +42,11 @@ import {
   StudioNodeHeader,
   useStudioInspector,
 } from "./shared/StudioNodePrimitives";
+import {
+  resolveChannelReducerInfo,
+  isValuelessAction,
+  collectLangGraphAvailableTypes,
+} from "../components/inspector/state-inspector/constants";
 
 type InputChannelType = LangGraphInputChannel["type"];
 
@@ -168,6 +176,8 @@ interface MappingRowProps {
   idx: number;
   suggestion?: StartNodeSuggestedParam;
   stateChannels: LangGraphStateChannel[];
+  customReducers: LangGraphCustomReducer[];
+  availableCustomTypes: CustomTypeItem[];
   onUpdate: (idx: number, changes: Partial<LangGraphInputChannel>) => void;
   onDelete: (idx: number) => void;
 }
@@ -177,6 +187,8 @@ function IncomingMappingRow({
   idx,
   suggestion,
   stateChannels,
+  customReducers,
+  availableCustomTypes,
   onUpdate,
   onDelete,
 }: MappingRowProps) {
@@ -188,6 +200,12 @@ function IncomingMappingRow({
   const primaryTargetChannel = stateChannels.find(
     (sc) => sc.key === primaryTargetKey,
   );
+  const reducerInfo = resolveChannelReducerInfo(
+    primaryTargetChannel,
+    customReducers,
+    availableCustomTypes,
+  );
+  const selectedReducerAction = ch.reducerAction || "default";
   const resolvedTransition = resolveInputTransition(ch, primaryTargetChannel);
   const roleHint = getRoleHint(ch, resolvedTransition, suggestion);
   const isCustom = ch.source === "custom";
@@ -265,116 +283,175 @@ function IncomingMappingRow({
 
   return (
     <div
-      className="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-border/25 last:border-b-0 hover:bg-secondary/20 transition-colors group/row nodrag"
+      className="flex flex-col gap-1 px-2.5 py-1.5 border-b border-border/25 last:border-b-0 hover:bg-secondary/20 transition-colors group/row nodrag"
       onPointerDown={stop}
     >
-      {/* Left: Uneditable Incoming Field Name */}
-      <div
-        className={cn(
-          "flex items-center gap-1.5 min-w-0 flex-1",
-          isCustom && "cursor-pointer",
-        )}
-        onClick={
-          isCustom
-            ? (e) => {
-                stop(e);
-                setIsEditingCustom(true);
-              }
-            : undefined
-        }
-        title={
-          isCustom
-            ? "Custom variable (click to rename)"
-            : `Incoming field: ${fieldLabel} (configured in Pipeline Step Editor)`
-        }
-      >
-        <span
+      <div className="flex items-center gap-1.5">
+        {/* Left: Uneditable Incoming Field Name */}
+        <div
           className={cn(
-            "text-[7px] font-mono font-bold px-1 py-0.5 rounded border shrink-0 uppercase leading-none",
-            typeColor,
+            "flex items-center gap-1.5 min-w-0 flex-1",
+            isCustom && "cursor-pointer",
           )}
+          onClick={
+            isCustom
+              ? (e) => {
+                  stop(e);
+                  setIsEditingCustom(true);
+                }
+              : undefined
+          }
+          title={
+            isCustom
+              ? "Custom variable (click to rename)"
+              : `Incoming field: ${fieldLabel} (configured in Pipeline Step Editor)`
+          }
         >
-          {ch.type.slice(0, 3)}
-        </span>
-        <span className="text-[10px] font-mono font-medium text-foreground truncate select-text">
-          {fieldLabel}
-          {ch.required && (
-            <span className="text-rose-500 ml-0.5 text-[8px]">*</span>
-          )}
-        </span>
-        {roleHint && (
           <span
             className={cn(
-              "text-[7px] font-mono px-1 py-0.2 rounded border shrink-0 leading-tight",
-              roleHint.className,
+              "text-[7px] font-mono font-bold px-1 py-0.5 rounded border shrink-0 uppercase leading-none",
+              typeColor,
             )}
           >
-            {roleHint.label}
+            {ch.type.slice(0, 3)}
           </span>
+          <span className="text-[10px] font-mono font-medium text-foreground truncate select-text">
+            {fieldLabel}
+            {ch.required && (
+              <span className="text-rose-500 ml-0.5 text-[8px]">*</span>
+            )}
+          </span>
+          {roleHint && (
+            <span
+              className={cn(
+                "text-[7px] font-mono px-1 py-0.2 rounded border shrink-0 leading-tight",
+                roleHint.className,
+              )}
+            >
+              {roleHint.label}
+            </span>
+          )}
+        </div>
+
+        <ArrowRight className="w-2.5 h-2.5 text-muted-foreground/70 shrink-0" />
+
+        {/* Right: Select State Variable */}
+        <div
+          className="w-[128px] shrink-0 nodrag"
+          onClick={stop}
+          onPointerDown={stop}
+        >
+          {targetKeys.length > 1 ? (
+            <div
+              className="h-6 px-2 rounded border border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-400 text-[9px] font-mono font-semibold flex items-center truncate"
+              title={targetKeys.map((k) => `state.${k}`).join(", ")}
+            >
+              {targetKeys.map((k) => `state.${k}`).join(", ")}
+            </div>
+          ) : (
+            <Select
+              value={primaryTargetKey || "__none__"}
+              onValueChange={(v) =>
+                onUpdate(idx, {
+                  stateChannelKey: v === "__none__" ? undefined : v,
+                  reducerAction: undefined,
+                })
+              }
+            >
+              <SelectTrigger className="h-6 text-[9.5px] font-mono bg-blue-500/10 border-blue-500/25 text-blue-600 dark:text-blue-400 font-semibold px-2 nodrag">
+                <SelectValue placeholder="select state" />
+              </SelectTrigger>
+              <SelectContent className="font-mono text-xs">
+                <SelectItem
+                  value="__none__"
+                  className="text-xs text-muted-foreground"
+                >
+                  — unmapped —
+                </SelectItem>
+                {validStateChannels.map((sc) => (
+                  <SelectItem
+                    key={sc.key}
+                    value={sc.key}
+                    className="text-xs font-mono"
+                  >
+                    state.{sc.key}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+
+        {isCustom && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-4 w-4 text-muted-foreground hover:text-destructive opacity-0 group-hover/row:opacity-100 transition-opacity shrink-0 nodrag"
+            onMouseDown={(e) => {
+              stop(e);
+              onDelete(idx);
+            }}
+            title="Delete custom input"
+          >
+            <Trash2 className="w-2.5 h-2.5" />
+          </Button>
         )}
       </div>
 
-      <ArrowRight className="w-2.5 h-2.5 text-muted-foreground/70 shrink-0" />
-
-      {/* Right: Select State Variable */}
-      <div
-        className="w-[128px] shrink-0 nodrag"
-        onClick={stop}
-        onPointerDown={stop}
-      >
-        {targetKeys.length > 1 ? (
-          <div
-            className="h-6 px-2 rounded border border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-400 text-[9px] font-mono font-semibold flex items-center truncate"
-            title={targetKeys.map((k) => `state.${k}`).join(", ")}
+      {/* Sub-row: Target State Reducer & Action */}
+      {reducerInfo && (
+        <div
+          className="flex items-center justify-between gap-1.5 pl-4 text-[9px] font-mono nodrag"
+          onClick={stop}
+          onPointerDown={stop}
+        >
+          <span
+            className={cn(
+              "inline-flex items-center gap-1 px-1.5 py-0.5 rounded border truncate max-w-[155px]",
+              reducerInfo.isCustom
+                ? "border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400"
+                : "border-emerald-500/25 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400",
+            )}
+            title={`Reducer configured on state.${primaryTargetKey}: ${reducerInfo.reducerName}`}
           >
-            {targetKeys.map((k) => `state.${k}`).join(", ")}
-          </div>
-        ) : (
+            <Zap className="w-2 h-2 shrink-0" />
+            <span className="truncate">{reducerInfo.reducerName}</span>
+          </span>
+
           <Select
-            value={primaryTargetKey || "__none__"}
+            value={selectedReducerAction}
             onValueChange={(v) =>
               onUpdate(idx, {
-                stateChannelKey: v === "__none__" ? undefined : v,
+                reducerAction: v === "default" ? undefined : v,
               })
             }
           >
-            <SelectTrigger className="h-6 text-[9.5px] font-mono bg-blue-500/10 border-blue-500/25 text-blue-600 dark:text-blue-400 font-semibold px-2 nodrag">
-              <SelectValue placeholder="select state" />
+            <SelectTrigger
+              className={cn(
+                "h-5 w-[128px] text-[9px] font-mono px-1.5 shrink-0 nodrag",
+                selectedReducerAction !== "default"
+                  ? isValuelessAction(selectedReducerAction)
+                    ? "bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400 font-semibold"
+                    : "bg-violet-500/10 border-violet-500/30 text-violet-600 dark:text-violet-400 font-semibold"
+                  : "bg-secondary/50 border-border/50 text-muted-foreground",
+              )}
+              title="Select reducer action to dispatch on invoke"
+            >
+              <SelectValue placeholder="action" />
             </SelectTrigger>
             <SelectContent className="font-mono text-xs">
-              <SelectItem
-                value="__none__"
-                className="text-xs text-muted-foreground"
-              >
-                — unmapped —
-              </SelectItem>
-              {validStateChannels.map((sc) => (
+              {reducerInfo.actions.map((act) => (
                 <SelectItem
-                  key={sc.key}
-                  value={sc.key}
+                  key={act.action}
+                  value={act.action}
                   className="text-xs font-mono"
                 >
-                  state.{sc.key}
+                  ⚡ {act.label}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-        )}
-      </div>
-
-      {isCustom && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-4 w-4 text-muted-foreground hover:text-destructive opacity-0 group-hover/row:opacity-100 transition-opacity shrink-0 nodrag"
-          onMouseDown={(e) => {
-            stop(e);
-            onDelete(idx);
-          }}
-          title="Delete custom input"
-        >
-          <Trash2 className="w-2.5 h-2.5" />
-        </Button>
+        </div>
       )}
     </div>
   );
@@ -389,6 +466,12 @@ export const LangGraphCanvasStartNode = ({
   const openInspector = useStudioInspector();
   const allChannels = data.inputChannels || [];
   const stateChannels = data.stateChannels || [];
+  const customReducers = data.customReducers || [];
+  const backendNodes = useBackendCanvasStore((s) => s.nodes);
+  const availableCustomTypes = useMemo(
+    () => collectLangGraphAvailableTypes([], backendNodes),
+    [backendNodes],
+  );
   const suggestedParams = data.suggestedParams;
   const connectedCallers = data.connectedCallers || [];
   const [collapsed, setCollapsed] = useState(false);
@@ -847,6 +930,8 @@ export const LangGraphCanvasStartNode = ({
                   idx={globalIdx(ch)}
                   suggestion={suggestionByKey.get(ch.key)}
                   stateChannels={stateChannels}
+                  customReducers={customReducers}
+                  availableCustomTypes={availableCustomTypes}
                   onUpdate={onUpdateInputChannel ?? (() => {})}
                   onDelete={onDeleteInputChannel ?? (() => {})}
                 />

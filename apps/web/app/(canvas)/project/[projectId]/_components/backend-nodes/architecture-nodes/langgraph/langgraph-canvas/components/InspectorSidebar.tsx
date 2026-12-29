@@ -355,6 +355,7 @@ export function InspectorSidebar({
             inputChannels={inputChannels}
             setInputChannels={setInputChannels}
             stateChannels={stateChannels}
+            customReducers={customReducers}
             suggestedParams={suggestedParams}
             connectedCallers={connectedCallers}
             nodes={nodes}

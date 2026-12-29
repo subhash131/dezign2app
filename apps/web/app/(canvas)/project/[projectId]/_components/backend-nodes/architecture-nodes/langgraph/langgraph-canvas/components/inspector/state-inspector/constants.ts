@@ -1,4 +1,14 @@
-import type { CustomTypeItem, CustomTypeField } from "@workspace/canvas";
+import {
+  isTypesNode,
+  isTypesRefNode,
+  type CustomTypeItem,
+  type CustomTypeField,
+  type LangGraphStateChannel,
+  type LangGraphCustomReducer,
+  type LangGraphCanvasNode,
+  type LangGraphTypesNode,
+  isValuelessReducerAction,
+} from "@workspace/canvas";
 
 export interface BuiltInReducer {
   name: string;
@@ -1073,6 +1083,7 @@ export function getSuggestedReducerCodeForChannelType(
     isArray ||
     cleanType.endsWith("[]") ||
     cleanType.toLowerCase() === "array" ||
+    cleanType.toLowerCase() === "messages" ||
     cleanType.toLowerCase().startsWith("array<")
   );
 
@@ -1166,6 +1177,7 @@ export function isReducerCodeCompatibleWithType(
     isArray ||
     clean.endsWith("[]") ||
     clean.toLowerCase() === "array" ||
+    clean.toLowerCase() === "messages" ||
     clean.toLowerCase().startsWith("array<")
   );
 
@@ -1249,19 +1261,7 @@ export interface ReducerActionMeta {
  * Supports composite action labels like "reset | clear".
  */
 export function isValuelessAction(action?: string): boolean {
-  if (!action) return false;
-  const lower = action.toLowerCase().trim();
-  const parts = lower.split("|").map((p) => p.trim());
-  return parts.some(
-    (p) =>
-      p === "reset" ||
-      p === "clear" ||
-      p === "toggle" ||
-      p === "empty" ||
-      p === "pop" ||
-      p.startsWith("clear_") ||
-      p.startsWith("reset_")
-  );
+  return isValuelessReducerAction(action);
 }
 
 /**
@@ -1648,5 +1648,141 @@ export function resolveCustomType({
   if (!typeName) return undefined;
   const clean = typeName.replace(/\[\]$/, "").trim();
   return availableTypes.find((t) => t.name === clean);
+}
+
+export interface BackendTypesNodeLike {
+  id?: string;
+  type?: string;
+  data?: {
+    types?: CustomTypeItem[];
+    isPackageNode?: boolean;
+    packageName?: string;
+    packageSources?: unknown[];
+    isExtended?: boolean;
+    isEntitySchemas?: boolean;
+    sourceEntityId?: string;
+    isServiceEndpointSchemas?: boolean;
+    sourceServiceId?: string;
+    isLangGraphPackage?: boolean;
+  };
+}
+
+/**
+ * Collects custom and package types from both local LangGraph Studio nodes
+ * and ArchitectureView (`backendNodes`) TypesNodes (e.g. `@workspace/langgraph-*`, `@langchain/*`).
+ */
+export function collectLangGraphAvailableTypes(
+  studioNodes: LangGraphCanvasNode[] = [],
+  backendNodes: BackendTypesNodeLike[] = [],
+): CustomTypeItem[] {
+  const types: CustomTypeItem[] = [];
+  const pushType = (t?: CustomTypeItem | null) => {
+    if (!t || !t.name) return;
+    if (!types.some((existing) => existing.id === t.id)) {
+      types.push(t);
+    }
+  };
+
+  // 1. Local LangGraph Studio TypesNodes & TypesRefNodes
+  studioNodes.forEach((n) => {
+    if (isTypesNode(n) && Array.isArray(n.data.types)) {
+      n.data.types.forEach(pushType);
+    } else if (isTypesRefNode(n) && n.data.typesRef) {
+      const master = studioNodes.find(
+        (m): m is LangGraphTypesNode =>
+          isTypesNode(m) && m.id === n.data.typesRef,
+      );
+      master?.data.types?.forEach(pushType);
+    }
+  });
+
+  // 2. ArchitectureView TypesNodes (package contracts like BaseMessage, entity/service schemas, custom types)
+  const archTypes = getAvailableCustomTypes(backendNodes);
+  archTypes.forEach(pushType);
+
+  return types;
+}
+
+/**
+ * Resolves the effective CustomTypeItem for a LangGraph state channel,
+ * matching explicit customTypeId/customTypeName first and falling back to
+ * `BaseMessage` from ArchitectureView package TypesNodes for `messages` channels.
+ */
+export function resolveChannelTypeSchema(
+  channel:
+    | Pick<
+        LangGraphStateChannel,
+        "key" | "type" | "customTypeId" | "customTypeName" | "customTypeSchema"
+      >
+    | undefined,
+  availableTypes: CustomTypeItem[] = [],
+): CustomTypeItem | undefined {
+  if (!channel) return undefined;
+  const resolved = resolveCustomType({
+    availableTypes,
+    typeId: channel.customTypeId,
+    typeName: channel.customTypeName,
+  });
+  if (resolved) return resolved;
+  if (channel.customTypeSchema) return channel.customTypeSchema;
+  if (channel.key === "messages" || channel.type === "messages") {
+    return (
+      availableTypes.find((t) => t.name === "BaseMessage") ||
+      availableTypes.find((t) => t.name === "HumanMessage")
+    );
+  }
+  return undefined;
+}
+
+export interface ResolvedChannelReducerInfo {
+  reducerName: string;
+  isCustom: boolean;
+  effectiveCode?: string;
+  actions: ReducerActionMeta[];
+  nonDefaultActions: ReducerActionMeta[];
+}
+
+/**
+ * Resolves a state channel's effective reducer name, custom/suggested code, and supported actions.
+ */
+export function resolveChannelReducerInfo(
+  channel:
+    | Pick<
+        LangGraphStateChannel,
+        | "key"
+        | "type"
+        | "reducer"
+        | "customReducerCode"
+        | "customTypeId"
+        | "customTypeName"
+        | "customTypeSchema"
+      >
+    | undefined,
+  customReducers: LangGraphCustomReducer[] = [],
+  availableTypes: CustomTypeItem[] = [],
+): ResolvedChannelReducerInfo | undefined {
+  if (!channel) return undefined;
+  const reducerName = channel.reducer || "replace";
+  const matchedCustom = customReducers.find((r) => r.name === reducerName);
+  const customCode = matchedCustom?.code || channel.customReducerCode;
+  const isCustom = Boolean(
+    matchedCustom || (channel.customReducerCode && channel.customReducerCode.trim()),
+  );
+  const resolvedSchema = resolveChannelTypeSchema(channel, availableTypes);
+  const effectiveCode =
+    customCode && customCode.trim()
+      ? customCode
+      : getSuggestedReducerCodeForChannelType(
+          channel.type,
+          resolvedSchema,
+        );
+  const actions = getActionsForReducer(channel.type, reducerName, effectiveCode);
+  return {
+    reducerName,
+    isCustom,
+    effectiveCode,
+    actions,
+    nonDefaultActions: actions.filter((a) => a.action !== "default"),
+  };
 }
 

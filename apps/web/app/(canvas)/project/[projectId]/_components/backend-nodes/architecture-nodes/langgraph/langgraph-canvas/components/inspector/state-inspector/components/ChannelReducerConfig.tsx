@@ -96,7 +96,8 @@ export function ChannelReducerConfig({
           raw.includes("action") &&
           isReducerCodeCompatibleWithType(raw, ch.type) &&
           raw !== REDUCER_CODE_PRESETS.object &&
-          raw.includes("Initial shape guaranteed by type schema"),
+          (raw.includes("Initial shape guaranteed by type schema") ||
+            raw.includes("Array reducer")),
       );
       if (isSchemaAware && raw) {
         return raw;
@@ -115,7 +116,13 @@ export function ChannelReducerConfig({
     return getSuggestedReducerCodeForChannelType(ch.type, activeSchema);
   }, [ch.customReducerCode, matchedCustom?.code, ch.type, activeSchema]);
 
-  const reducerName = useMemo(() => getChannelReducerName(ch.key), [ch.key]);
+  const reducerName = useMemo(
+    () =>
+      ch.key === "messages" && ch.reducer !== "custom"
+        ? ch.reducer || "add_messages"
+        : getChannelReducerName(ch.key),
+    [ch.key, ch.reducer],
+  );
   const [customCode, setCustomCode] = useState<string>(resolveInitialCode());
   const [customDesc, setCustomDesc] = useState<string>(
     matchedCustom?.description || "",
@@ -166,7 +173,8 @@ export function ChannelReducerConfig({
       activeSchema &&
         (!raw ||
           raw === REDUCER_CODE_PRESETS.object ||
-          !raw.includes("Initial shape guaranteed by type schema")),
+          (!raw.includes("Initial shape guaranteed by type schema") &&
+            !raw.includes("Array reducer"))),
     );
 
     const shouldRegenerate =

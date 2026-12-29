@@ -1511,6 +1511,9 @@ function toConvexInputChannel(
       ? { stateChannelKey: ch.stateChannelKey }
       : {}),
     ...(ch.transition !== undefined ? { transition: ch.transition } : {}),
+    ...(ch.reducerAction !== undefined
+      ? { reducerAction: ch.reducerAction }
+      : {}),
     ...(ch.transformerRef !== undefined
       ? { transformerRef: ch.transformerRef }
       : {}),
@@ -1919,6 +1922,9 @@ export function extractBundleFromLegacyLangGraphDoc(
             ? { stateChannelKey: ch.stateChannelKey }
             : {}),
           ...(ch.transition !== undefined ? { transition: ch.transition } : {}),
+          ...(ch.reducerAction !== undefined
+            ? { reducerAction: ch.reducerAction }
+            : {}),
           ...(ch.transformerRef !== undefined
             ? { transformerRef: ch.transformerRef }
             : {}),
