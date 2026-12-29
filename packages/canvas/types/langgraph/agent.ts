@@ -19,6 +19,7 @@ import type {
 } from "./memory";
 import type { LangGraphMiddlewareDefinition } from "./middleware";
 import type { CustomTypeItem } from "../custom-types";
+import type { NodeDependencyItem } from "../services";
 
 
 export type LangGraphEventStreamType =
@@ -316,4 +317,5 @@ export interface CanvasLangGraphNodeData {
   agentNodePosition?: { x: number; y: number };
   endNodes?: LangGraphEndNodeDefinition[];
   envVars?: Array<{ id: string; name: string; description?: string }>;
+  customDependencies?: NodeDependencyItem[];
 }

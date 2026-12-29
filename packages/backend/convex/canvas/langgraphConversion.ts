@@ -1534,6 +1534,9 @@ function toConvexStateChannel(
     ...(ch.customReducerCode !== undefined
       ? { customReducerCode: ch.customReducerCode }
       : {}),
+    ...(ch.packageImports !== undefined
+      ? { packageImports: ch.packageImports }
+      : {}),
     ...(ch.customTypeId !== undefined
       ? { customTypeId: ch.customTypeId }
       : {}),
@@ -1945,6 +1948,9 @@ export function extractBundleFromLegacyLangGraphDoc(
             : {}),
           ...(ch.customReducerCode !== undefined
             ? { customReducerCode: ch.customReducerCode }
+            : {}),
+          ...(ch.packageImports !== undefined
+            ? { packageImports: ch.packageImports }
             : {}),
           ...(ch.customTypeId !== undefined
             ? { customTypeId: ch.customTypeId }

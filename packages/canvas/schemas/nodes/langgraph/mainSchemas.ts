@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { baseNodeDataSchema } from "../base";
 import { customTypeItemSchema } from "../typesNode/item";
+import { transformerPackageImportSchema } from "../transformer";
+import { nodeDependencyItemSchema } from "../services";
 import { graphEdgeSchema } from "./conditionsAndEdges";
 import {
   toolDefinitionSchema,
@@ -106,6 +108,7 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
             ])
             .optional(),
           customReducerCode: z.string().optional(),
+          packageImports: z.array(transformerPackageImportSchema).optional(),
           customTypeId: z.string().optional(),
           customTypeName: z.string().optional(),
           customTypeSchema: z.record(z.unknown()).optional(),
@@ -245,6 +248,7 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
       )
       .optional()
       .default([]),
+    customDependencies: z.array(nodeDependencyItemSchema).optional(),
     customReducers: z
       .array(
         z.object({

@@ -1,7 +1,15 @@
 import { v } from "convex/values";
 import { zodToConvex } from "convex-helpers/server/zod";
 import { z } from "zod";
-import { envVarConvexValidator } from "./shared";
+import { transformerPackageImportSchema } from "@workspace/canvas/schemas";
+import {
+  envVarConvexValidator,
+  nodeDependencyItemConvexValidator,
+} from "./shared";
+
+const langgraphPackageImportValidator = zodToConvex(
+  transformerPackageImportSchema,
+);
 
 const compactScalarSchema = z.union([
   z.string(),
@@ -346,6 +354,7 @@ export const langgraphStateChannelValidator = v.object({
   description: v.optional(v.string()),
   defaultValue: v.optional(langgraphChannelDefaultValueValidator),
   customReducerCode: v.optional(v.string()),
+  packageImports: v.optional(v.array(langgraphPackageImportValidator)),
   customTypeId: v.optional(v.string()),
   customTypeName: v.optional(v.string()),
   customTypeSchema: v.optional(langgraphCustomTypeItemValidator),
@@ -1267,6 +1276,7 @@ export const langgraphConvexDataValidator = v.object({
   targetServiceId: v.optional(v.string()),
   serviceNodeId: v.optional(v.string()),
   envVars: v.optional(v.array(envVarConvexValidator)),
+  customDependencies: v.optional(v.array(nodeDependencyItemConvexValidator)),
   version: v.optional(v.number()),
   recursionLimit: v.optional(v.number()),
   stepTimeoutMs: v.optional(v.number()),

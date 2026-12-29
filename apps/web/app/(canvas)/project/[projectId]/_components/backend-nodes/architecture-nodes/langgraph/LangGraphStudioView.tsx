@@ -65,6 +65,7 @@ import type {
   CanvasNode,
   StepNode,
   SimulationTestCase,
+  NodeDependencyItem,
 } from "@workspace/canvas";
 import type {
   LangGraphCanvasNode,
@@ -165,6 +166,28 @@ export function LangGraphStudioView({
     [addNodeAndPersist, addEdgeAndPersist, patchNodeEnvVars, updateNodeAndPersist],
   );
   const connectedRoutes = useConnectedRoutes(node.id);
+  const customDependencies = useMemo<NodeDependencyItem[]>(
+    () => (node.data.customDependencies as NodeDependencyItem[] | undefined) || [],
+    [node.data.customDependencies],
+  );
+  const handleUpdateCustomDependencies = useCallback(
+    (deps: NodeDependencyItem[]) => {
+      updateNode(node.id, {
+        data: {
+          ...node.data,
+          customDependencies: deps,
+        },
+      });
+      if (projectId) {
+        void patchNodeData({
+          projectId: projectId as Id<"projects">,
+          nodeId: node.id,
+          patch: { customDependencies: deps },
+        });
+      }
+    },
+    [node.id, node.data, updateNode, projectId, patchNodeData],
+  );
   const allTestCases = useSimulationStore((state) => state.testCases);
   const graphTestCases = useMemo(
     () => allTestCases.filter((testCase) => testCase.targetNodeId === node.id),
@@ -1115,6 +1138,8 @@ export function LangGraphStudioView({
           stateChannels={stateChannels}
           setStateChannels={setStateChannels}
           customReducers={customReducers}
+          customDependencies={customDependencies}
+          onUpdateCustomDependencies={handleUpdateCustomDependencies}
           onAddCustomReducer={handleAddCustomReducer}
           onUpdateCustomReducer={handleUpdateCustomReducer}
           onDeleteCustomReducer={handleDeleteCustomReducer}
@@ -1235,6 +1260,7 @@ export function LangGraphStudioView({
             memoryConfig,
             testCases: graphTestCases,
             outputMode,
+            customDependencies,
           });
         }, [
           showCompileModal,
@@ -1246,6 +1272,7 @@ export function LangGraphStudioView({
           memoryConfig,
           graphTestCases,
           outputMode,
+          customDependencies,
         ])}
       />
       </div>

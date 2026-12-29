@@ -23,19 +23,34 @@ import {
   getActionMetadata,
   getChannelReducerName,
 } from "../constants";
-import type { CustomTypeItem } from "@workspace/canvas";
+import type {
+  CustomTypeItem,
+  NodeDependencyItem,
+  TransformerPackageImport,
+} from "@workspace/canvas";
 import type { LangGraphStateChannel, LangGraphCustomReducer } from "@/types/canvas";
+import { TransformerPackageImportsSection } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/transformer-config/TransformerPackageImportsSection";
+
+const DEFAULT_LANGGRAPH_REDUCER_PACKAGES: NodeDependencyItem[] = [
+  { name: "@langchain/langgraph", version: "^1.1.2" },
+  { name: "@langchain/core/messages", version: "^1.1.17" },
+  { name: "@langchain/core", version: "^1.1.17" },
+  { name: "zod", version: "^3.24.1" },
+];
 
 export interface ChannelReducerConfigProps {
+  graphNodeId?: string;
   channel: LangGraphStateChannel;
   index: number;
   customReducers: LangGraphCustomReducer[];
+  customDependencies?: NodeDependencyItem[];
   availableCustomTypes?: CustomTypeItem[];
   onUpdateField: (
     index: number,
     changes: Partial<LangGraphStateChannel>,
   ) => void;
   onTestChannel?: (channelKey: string, reducerName: string) => void;
+  onOpenPackagesTab?: () => void;
   onAddCustomReducer?: (reducer: LangGraphCustomReducer) => void;
   onUpdateCustomReducer?: (
     idOrName: string,
@@ -61,15 +76,35 @@ export function getBuiltInReducerCode(name: string): string {
 }
 
 export function ChannelReducerConfig({
+  graphNodeId,
   channel: ch,
   index: idx,
   customReducers,
+  customDependencies = [],
   availableCustomTypes,
   onUpdateField,
   onTestChannel,
+  onOpenPackagesTab,
   onAddCustomReducer,
   onUpdateCustomReducer,
 }: ChannelReducerConfigProps) {
+  const availableReducerPackages = useMemo<NodeDependencyItem[]>(() => {
+    const map = new Map<string, NodeDependencyItem>();
+    for (const dep of DEFAULT_LANGGRAPH_REDUCER_PACKAGES) {
+      map.set(dep.name, dep);
+    }
+    for (const dep of customDependencies) {
+      if (dep.name) {
+        map.set(dep.name, dep);
+      }
+    }
+    return Array.from(map.values());
+  }, [customDependencies]);
+
+  const packageImports: TransformerPackageImport[] = useMemo(
+    () => ch.packageImports || [],
+    [ch.packageImports],
+  );
   const activeSchema = useMemo(() => {
     if (ch.customTypeSchema) return ch.customTypeSchema;
     if (availableCustomTypes && (ch.customTypeId || ch.customTypeName)) {
@@ -304,6 +339,21 @@ export function ChannelReducerConfig({
           {reducerName}
         </Badge>
       </div>
+
+      {/* ── Package Function Imports ── */}
+      <TransformerPackageImportsSection
+        currentNodeId={graphNodeId || "langgraph"}
+        customDependencies={availableReducerPackages}
+        packageImports={packageImports}
+        onChangePackageImports={(imports) =>
+          onUpdateField(idx, { packageImports: imports })
+        }
+        onNavigateToPackagesTab={onOpenPackagesTab}
+        onInsertCodeSnippet={(snippet) => {
+          const next = customCode ? `${snippet}\n${customCode}` : snippet;
+          handleCodeChange(next);
+        }}
+      />
 
       {/* ── Action Presets / Quick Templates ── */}
       <div className="flex flex-col gap-1">

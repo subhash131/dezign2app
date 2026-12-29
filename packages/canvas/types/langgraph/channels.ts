@@ -1,4 +1,5 @@
 import type { CustomTypeItem } from "../custom-types";
+import type { TransformerPackageImport } from "../services";
 
 export type LangGraphStateChannel = {
   key: string;
@@ -24,6 +25,7 @@ export type LangGraphStateChannel = {
     | Record<string, string | number | boolean>
     | string[];
   customReducerCode?: string;
+  packageImports?: TransformerPackageImport[];
   customTypeId?: string;
   customTypeName?: string;
   customTypeSchema?: CustomTypeItem;

@@ -384,5 +384,13 @@ export function buildDependencies(ctx: CompileContext): Record<string, string> {
     deps["@aws-sdk/client-s3"] = "^3.670.0";
   }
 
+  if (Array.isArray(ctx.input.customDependencies)) {
+    for (const dep of ctx.input.customDependencies) {
+      if (dep.name && !dep.isDev && !deps[dep.name]) {
+        deps[dep.name] = dep.version || "latest";
+      }
+    }
+  }
+
   return deps;
 }

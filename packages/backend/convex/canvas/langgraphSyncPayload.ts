@@ -479,6 +479,9 @@ export function toSyncGraphPayload(
       ...(ch.customReducerCode !== undefined
         ? { customReducerCode: ch.customReducerCode }
         : {}),
+      ...(ch.packageImports !== undefined
+        ? { packageImports: ch.packageImports }
+        : {}),
       ...(ch.customTypeId !== undefined
         ? { customTypeId: ch.customTypeId }
         : {}),

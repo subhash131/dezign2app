@@ -1,6 +1,26 @@
-import type { CompiledFile } from "@workspace/canvas/types";
+import type { CompiledFile, TransformerPackageImport } from "@workspace/canvas/types";
 import type { CompileContext } from "../types";
 import { toCamelCase, getChannelReducerName } from "../utils";
+import { formatPackageImportStatement } from "@/lib/utils/packageExportsRegistry";
+
+function buildReducerPackageImportLines(
+  packageImports: TransformerPackageImport[] | undefined,
+  existingImports: string[],
+): string[] {
+  if (!Array.isArray(packageImports) || packageImports.length === 0) {
+    return [];
+  }
+  const seen = new Set(existingImports.map((line) => line.trim()));
+  const lines: string[] = [];
+  for (const imp of packageImports) {
+    const stmt = formatPackageImportStatement(imp).trim();
+    if (stmt && !seen.has(stmt)) {
+      seen.add(stmt);
+      lines.push(stmt);
+    }
+  }
+  return lines;
+}
 
 function normalizeReducerCode(
   code: string,
@@ -143,15 +163,30 @@ export function buildReducerFiles(ctx: CompileContext): CompiledFile[] {
           updateType === "MessagesChannelUpdate"
             ? `import type { MessagesChannelUpdate } from "../state";\n`
             : "";
-        content = `import type { BaseMessage } from "@langchain/core/messages";
-${stateImport}
+        const baseImports = [
+          `import type { BaseMessage } from "@langchain/core/messages";`,
+          ...(stateImport ? [stateImport.trimEnd()] : []),
+        ];
+        const pkgImportLines = buildReducerPackageImportLines(
+          ch.packageImports,
+          baseImports,
+        );
+        const allImports = [...baseImports, ...pkgImportLines].join("\n");
+        content = `${allImports}
+
 /**
  * Reducer for "${ch.key}" messages channel
  */
 export const ${reducerName} = ${customFn};
 `;
       } else {
-        content = `import { addMessages } from "@langchain/langgraph";
+        const baseImports = [`import { addMessages } from "@langchain/langgraph";`];
+        const pkgImportLines = buildReducerPackageImportLines(
+          ch.packageImports,
+          baseImports,
+        );
+        const allImports = [...baseImports, ...pkgImportLines].join("\n");
+        content = `${allImports}
 
 /**
  * Reducer for "${ch.key}" messages channel: LangGraph native append, ID deduplication & Overwrite support
@@ -207,6 +242,11 @@ export const ${reducerName} = addMessages;
       if (customFn.includes("BaseMessage")) {
         imports.push(`import type { BaseMessage } from "@langchain/core/messages";`);
       }
+      const pkgImportLines = buildReducerPackageImportLines(
+        ch.packageImports,
+        imports,
+      );
+      imports.push(...pkgImportLines);
 
       content = `${imports.length > 0 ? imports.join("\n") + "\n\n" : ""}/**
  * Reducer for "${ch.key}" state variable

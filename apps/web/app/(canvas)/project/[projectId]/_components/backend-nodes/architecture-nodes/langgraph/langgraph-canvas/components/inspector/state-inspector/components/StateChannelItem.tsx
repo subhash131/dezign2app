@@ -22,21 +22,25 @@ import {
 import {
   isLangGraphChannelType,
   type LangGraphCanvasNode,
+  type NodeDependencyItem,
 } from "@workspace/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { ChannelReducerConfig } from "./ChannelReducerConfig";
 import type { LangGraphStateChannel, LangGraphCustomReducer } from "@/types/canvas";
 
 export interface StateChannelItemProps {
+  graphNodeId?: string;
   channel: LangGraphStateChannel;
   index: number;
   customReducers: LangGraphCustomReducer[];
+  customDependencies?: NodeDependencyItem[];
   onUpdateField: (
     index: number,
     changes: Partial<LangGraphStateChannel>,
   ) => void;
   onDeleteField: (index: number) => void;
   onTestChannel?: (channelKey: string, reducerName: string) => void;
+  onOpenPackagesTab?: () => void;
   onAddCustomReducer?: (reducer: LangGraphCustomReducer) => void;
   onUpdateCustomReducer?: (
     idOrName: string,
@@ -46,12 +50,15 @@ export interface StateChannelItemProps {
 }
 
 export function StateChannelItem({
+  graphNodeId,
   channel: ch,
   index: idx,
   customReducers,
+  customDependencies,
   onUpdateField,
   onDeleteField,
   onTestChannel,
+  onOpenPackagesTab,
   onAddCustomReducer,
   onUpdateCustomReducer,
   onDeleteCustomReducer,
@@ -462,6 +469,7 @@ export function StateChannelItem({
         {isExpanded && (
           <div className="animate-in fade-in-50 slide-in-from-top-1 duration-150 pt-1">
             <ChannelReducerConfig
+              graphNodeId={graphNodeId}
               channel={
                 activeChannelSchema
                   ? {
@@ -472,9 +480,11 @@ export function StateChannelItem({
               }
               index={idx}
               customReducers={customReducers}
+              customDependencies={customDependencies}
               availableCustomTypes={availableCustomTypes}
               onUpdateField={onUpdateField}
               onTestChannel={onTestChannel}
+              onOpenPackagesTab={onOpenPackagesTab}
               onAddCustomReducer={onAddCustomReducer}
               onUpdateCustomReducer={onUpdateCustomReducer}
               onDeleteCustomReducer={onDeleteCustomReducer}

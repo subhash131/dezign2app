@@ -32,6 +32,7 @@ import type {
   LangGraphTypesRefNodeData,
   StartNodeConnectedCaller,
   StartNodeSuggestedParam,
+  NodeDependencyItem,
 } from "@workspace/canvas";
 import { InspectorTabContent } from "./inspector/InspectorTabContent";
 import { LangGraphTestCasesInspector } from "./inspector/LangGraphTestCasesInspector";
@@ -112,6 +113,8 @@ export interface InspectorSidebarProps {
     React.SetStateAction<LangGraphStateChannel[]>
   >;
   customReducers?: LangGraphCustomReducer[];
+  customDependencies?: NodeDependencyItem[];
+  onUpdateCustomDependencies?: (deps: NodeDependencyItem[]) => void;
   onAddCustomReducer?: (reducer: LangGraphCustomReducer) => void;
   onUpdateCustomReducer?: (
     idOrName: string,
@@ -176,6 +179,8 @@ export function InspectorSidebar({
   stateChannels,
   setStateChannels,
   customReducers,
+  customDependencies,
+  onUpdateCustomDependencies,
   onAddCustomReducer,
   onUpdateCustomReducer,
   onDeleteCustomReducer,
@@ -340,9 +345,12 @@ export function InspectorSidebar({
       {isStateSelected && setStateChannels ? (
         <div className="flex-1 min-h-0 overflow-hidden">
           <StateTabContent
+            graphNodeId={graphNodeId}
             stateChannels={stateChannels}
             setStateChannels={setStateChannels}
             customReducers={customReducers}
+            customDependencies={customDependencies}
+            onUpdateCustomDependencies={onUpdateCustomDependencies}
             onAddCustomReducer={onAddCustomReducer}
             onUpdateCustomReducer={onUpdateCustomReducer}
             onDeleteCustomReducer={onDeleteCustomReducer}
